@@ -88,6 +88,9 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 /// the same Hypercurve filled-region operation when their exact axis lines
 /// coincide. Native and retained procedural boundaries, cavities, opposite
 /// axis directions and axial-origin shifts retain their source definitions.
+/// Refused profile or component tables abort the operation through
+/// [`BooleanError::Geometry`]. A failed native contour copy retains
+/// the planar uncertainty reason. No subset of the components is returned.
 /// Certified world-Z prisms with provably equal filled profiles also support
 /// partial-height difference and unions across touching or overlapping slabs.
 /// Positive gaps remain separate components. Matching bounds or outer curves

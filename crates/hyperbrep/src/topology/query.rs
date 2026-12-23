@@ -2041,23 +2041,13 @@ impl ArenaModel {
             })
     }
 
-    /// Borrow the solid's cached proof to clone its axis and complete set
-    /// of boundary definitions. A missing or out-of-range entry returns `None`.
+    /// Borrow the full turn and all of its cavity meridians from this
+    /// revision. A missing certificate or out-of-range ID returns `None`.
     pub(crate) fn certified_revolution_profile(
         &self,
         solid: SolidId,
-    ) -> Option<CertifiedRevolutionProfile> {
-        let revolution = self
-            .data
-            .certified_revolutions
-            .get(solid.index())
-            .and_then(Option::as_ref)?;
-        Some(CertifiedRevolutionProfile {
-            axis_origin: revolution.axis_origin.clone(),
-            axis: revolution.axis.clone(),
-            profile: revolution.profile.clone(),
-            holes: revolution.voids.clone(),
-        })
+    ) -> Option<&CertifiedRevolutionShell> {
+        self.data.certified_revolutions.get(solid.index())?.as_ref()
     }
 
     /// Project a horizontal cap edge into xy in use order. For circles

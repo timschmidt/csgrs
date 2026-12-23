@@ -691,11 +691,11 @@ enum CertifiedTorusRegion {
 /// Meridian and axis recovered from oriented, closed face records.
 /// The outer and cavity loops use positive radial coordinates.
 #[derive(Clone, Debug)]
-struct CertifiedRevolutionShell {
+pub(crate) struct CertifiedRevolutionShell {
     /// Reference point for axial heights.
-    axis_origin: Point3,
+    pub(crate) axis_origin: Point3,
     /// Unit vector defining increasing height.
-    axis: Vector3,
+    pub(crate) axis: Vector3,
     /// Boundary of the outer material profile.
     profile: CertifiedRevolutionBoundary,
     /// Cavity profiles to remove from the outer interior.
@@ -772,17 +772,13 @@ impl CertifiedRevolutionBoundary {
             .map_err(GeometryError::from)
     }
 
-    /// Promote each native segment in order or share the existing path.
+    /// Promote native segments in order after checking the curve array,
+    /// or share the existing path. Propagate refused storage and invalid joins.
     fn as_curve_path(&self) -> Result<CurvePath2, GeometryError> {
         match self {
-            Self::Native(contour) => CurvePath2::try_new(
-                contour
-                    .segments()
-                    .iter()
-                    .cloned()
-                    .map(curve2_from_segment)
-                    .collect(),
-            )
+            Self::Native(contour) => CurvePath2::try_new(crate::reservation::geometry_table(
+                contour.segments().iter().cloned().map(curve2_from_segment),
+            )?)
             .map_err(GeometryError::from),
             Self::Curved(path) => Ok(path.clone()),
         }
@@ -1067,38 +1063,31 @@ pub(crate) struct CertifiedConeFrustumProfile {
     pub(crate) v_max: Real,
 }
 
-/// Owned view of a validated solid's full turn for pairwise operations.
-#[derive(Clone, Debug)]
-pub(crate) struct CertifiedRevolutionProfile {
-    /// Origin for profile heights.
-    pub(crate) axis_origin: Point3,
-    /// Unit axis of the full turn.
-    pub(crate) axis: Vector3,
-    /// Exterior meridian.
-    profile: CertifiedRevolutionBoundary,
-    /// Meridians of enclosed cavities.
-    holes: Vec<CertifiedRevolutionBoundary>,
-}
-
-impl CertifiedRevolutionProfile {
-    /// Copy the exterior and all holes only if every retained loop already
-    /// has a native line and circle representation.
-    fn native_contours(&self) -> Option<(Contour2, Vec<Contour2>)> {
-        Some((
-            self.profile.native_contour()?.clone(),
-            self.holes
-                .iter()
-                .map(|hole| hole.native_contour().cloned())
-                .collect::<Option<Vec<_>>>()?,
-        ))
+impl CertifiedRevolutionShell {
+    /// Borrow the original material contour and all cavities in shell
+    /// order. A single retained path requires the general region route.
+    fn native_contours(
+        &self,
+    ) -> Option<(&Contour2, impl ExactSizeIterator<Item = &Contour2> + Clone)> {
+        let outer = self.profile.native_contour()?;
+        for hole in &self.voids {
+            hole.native_contour()?;
+        }
+        let holes = self.voids.iter().map(|hole| {
+            hole.native_contour()
+                .expect("all voids checked on the same immutable shell")
+        });
+        Some((outer, holes))
     }
 
-    /// Preserve the existing polygon construction path without projecting a
-    /// curved or selected profile to scalar vertices.
-    pub(crate) fn native_polygons(&self) -> Option<(Contour2, Vec<Contour2>)> {
+    /// Borrow polygonal boundaries without converting arcs or retained
+    /// paths to chords. A single curved segment declines this route.
+    pub(crate) fn native_polygons(
+        &self,
+    ) -> Option<(&Contour2, impl ExactSizeIterator<Item = &Contour2>)> {
         let (outer, holes) = self.native_contours()?;
-        std::iter::once(&outer)
-            .chain(&holes)
+        std::iter::once(outer)
+            .chain(holes.clone())
             .all(|contour| {
                 contour
                     .segments()
@@ -1108,30 +1097,37 @@ impl CertifiedRevolutionProfile {
             .then_some((outer, holes))
     }
 
-    /// The solid's independently admitted shell/cavity roles establish this
-    /// filled region. Hypercurve replays its planar winding and contact proof.
+    /// Replay the certified material and cavity roles as one filled region.
+    /// Preserve the planar reason for a refused contour copy. Check the
+    /// path, role and fill tables before admitting a mixed profile.
     pub(crate) fn region(&self) -> Result<CurveRegion2, GeometryError> {
+        use crate::reservation::{collect_geometry, geometry_table, geometry_vec};
         if let Some((outer, holes)) = self.native_contours() {
-            return CurveRegion2::try_from_native_contours(vec![outer], holes)
-                .map_err(GeometryError::from);
-        }
-        let paths = std::iter::once(&self.profile)
-            .chain(&self.holes)
-            .map(CertifiedRevolutionBoundary::as_curve_path)
-            .collect::<Result<Vec<_>, _>>()?;
-        let roles = std::iter::once(hypercurve::CurveRegionLoopRole::Material)
-            .chain(
-                self.holes
-                    .iter()
-                    .map(|_| hypercurve::CurveRegionLoopRole::Hole),
+            let copy = |boundary: &Contour2| resolve_planar_classification(boundary.try_clone());
+            return CurveRegion2::try_from_native_contours(
+                geometry_vec([copy(outer)?])?,
+                collect_geometry(holes.map(copy))?,
             )
-            .collect::<Vec<_>>();
-        CurveRegion2::try_from_boundary_paths_with_loop_semantics(
-            &paths,
-            &roles,
-            &vec![hypercurve::FillRule::NonZero; paths.len()],
-        )
-        .map_err(GeometryError::from)
+            .map_err(GeometryError::from);
+        }
+        let paths = collect_geometry(
+            std::iter::once(&self.profile)
+                .chain(&self.voids)
+                .map(CertifiedRevolutionBoundary::as_curve_path),
+        )?;
+        let roles = geometry_table((0..paths.len()).map(|index| {
+            if index == 0 {
+                hypercurve::CurveRegionLoopRole::Material
+            } else {
+                hypercurve::CurveRegionLoopRole::Hole
+            }
+        }))?;
+        let fills = geometry_table(std::iter::repeat_n(
+            hypercurve::FillRule::NonZero,
+            paths.len(),
+        ))?;
+        CurveRegion2::try_from_boundary_paths_with_loop_semantics(&paths, &roles, &fills)
+            .map_err(GeometryError::from)
     }
 }
 

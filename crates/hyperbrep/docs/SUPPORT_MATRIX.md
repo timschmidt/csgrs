@@ -1451,6 +1451,13 @@ spans alone cannot exclude isolated contacts.
 Geometrically identical ring tori support union, intersection, and difference
 even when their periodic frames use opposite axis directions.
 
+[Coaxial profile storage](../../../docs/research/rustdoc-audit.md#coaxial-profile-storage-22-december-2026)
+uses the cached full-turn certificates and borrows grouped boundaries
+from the planar result. A refused profile, cavity or component table
+fails the entire operation. Native contour copies retain the planar
+storage reason. Allocations inside curve and scalar operations have
+separate limits.
+
 Coaxial full-turn revolutions reduce exactly to their radial/axial Hypercurve
 regions after proving a common axis line. Native polygonal carriers keep their
 existing path; native arcs/NURBS, analytic parallels and Boolean-selected

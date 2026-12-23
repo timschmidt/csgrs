@@ -5499,19 +5499,21 @@ fn planar_face_region(model: &ArenaModel, face: FaceId) -> Result<CurveRegion2, 
 
 /// One material component of a native planar result, grouped by Hypercurve loop
 /// ownership for solid reconstruction.
-struct NativeContourProfile {
+struct NativeContourProfile<'a> {
     /// Directed material boundary.
-    material: Contour2,
+    material: &'a Contour2,
     /// Hole boundaries owned by that material loop.
-    holes: Vec<Contour2>,
+    holes: Vec<&'a Contour2>,
 }
 
 /// Reconstruct native contour order from loop roles, then group boundaries by
 /// material component. Preserve undecided classification. Inconsistent loop indices
-/// or contour counts are an unsupported contour error.
+/// or contour counts are an unsupported contour error. Borrow the
+/// contours so no segment storage is copied. A refused index, component
+/// or hole array discards the complete grouping.
 fn native_contour_profiles(
     region: &CurveRegion2,
-) -> Result<Classification<Vec<NativeContourProfile>>, GeometryError> {
+) -> Result<Classification<Vec<NativeContourProfile<'_>>>, GeometryError> {
     let roles = hypersolve::decided!(
         crate::error::classified(region.loop_roles()).map_err(GeometryError::from)?,
         Ok
@@ -5523,7 +5525,7 @@ fn native_contour_profiles(
     );
     let mut material_index = 0;
     let mut hole_index = 0;
-    let mut contours_by_loop = Vec::with_capacity(roles.len());
+    let mut contours_by_loop = reserved_geometry_buffer(roles.len())?;
     for role in roles {
         let contour = match role {
             CurveRegionLoopRole::Material => {
@@ -5549,29 +5551,18 @@ fn native_contour_profiles(
         crate::error::classified(region.boundary_profiles()).map_err(GeometryError::from)?,
         Ok
     );
-    profiles
-        .into_iter()
-        .map(|profile| {
-            let material = contours_by_loop
-                .get(profile.material_loop_index())
-                .ok_or(GeometryError::UnsupportedPcurveContour)?;
-            let holes = profile
-                .hole_loop_indices()
-                .iter()
-                .map(|index| {
-                    contours_by_loop
-                        .get(*index)
-                        .map(|contour| (*contour).clone())
-                        .ok_or(GeometryError::UnsupportedPcurveContour)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(NativeContourProfile {
-                material: (*material).clone(),
-                holes,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Classification::Decided)
+    collect_geometry(profiles.into_iter().map(|profile| {
+        let contour = |index: usize| {
+            contours_by_loop
+                .get(index)
+                .copied()
+                .ok_or(GeometryError::UnsupportedPcurveContour)
+        };
+        let material = contour(profile.material_loop_index())?;
+        let holes = collect_geometry(profile.hole_loop_indices().iter().copied().map(contour))?;
+        Ok(NativeContourProfile { material, holes })
+    }))
+    .map(Classification::Decided)
 }
 
 /// Solve the two-by-two Gram system of a validated plane frame for the orthogonal
@@ -13304,6 +13295,20 @@ mod tests {
             .certified_revolution_profile(solid)
             .expect("the curved revolution profile remains available to later Booleans");
         assert!(certificate.native_polygons().is_none());
+        // No native contour exists here. Reject incomplete path, role and
+        // winding tables before retrying the exact curved region.
+        let region = || certificate.region();
+        use crate::reservation::with_refused_layout;
+        for attempt in [
+            with_refused_layout::<CurvePath2, _>(Some(1), 0, region),
+            with_refused_layout::<CurveRegionLoopRole, _>(Some(1), 0, region),
+            with_refused_layout::<FillRule, _>(Some(1), 0, region),
+        ] {
+            assert_eq!(
+                attempt.unwrap_err(),
+                GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            );
+        }
         assert_eq!(
             certificate
                 .region()
@@ -17232,6 +17237,122 @@ mod tests {
             difference(&first, solid, &second, solid).unwrap(),
             ArenaBooleanResult::Empty
         ));
+    }
+
+    /// Split a hollow full turn across its entire height. Only the inner
+    /// component retains the cavity. A refused table must discard both
+    /// components, including any solid already rebuilt.
+    #[test]
+    fn coaxial_profile_storage_retry() {
+        use crate::reservation::with_refused_layout;
+        let rectangle = |lo: i32, hi: i32, bottom: i32, top: i32| {
+            [(lo, bottom), (hi, bottom), (hi, top), (lo, top)]
+                .map(|(r, z)| crate::Point2::new(r.into(), z.into()))
+        };
+        let (body, solid) = crate::construction::revolve_region(
+            &rectangle(1, 10, 0, 8),
+            &[rectangle(2, 4, 1, 3).to_vec()],
+        )
+        .unwrap();
+        let (tool, cutter) = crate::construction::revolve(&rectangle(5, 7, -1, 9)).unwrap();
+        let source = body.to_json().unwrap();
+        let run = || difference(&body, solid, &tool, cutter);
+        let check = |result: Result<ArenaBooleanResult, BooleanError>| {
+            assert!(
+                matches!(
+                    result,
+                    Err(BooleanError::Geometry(GeometryError::Numeric(
+                        hyperreal::Problem::Exhausted
+                    )))
+                ),
+                "{result:?}"
+            );
+        };
+        // First material, first cavity and mapped cutter exterior.
+        for skip in 0..3 {
+            check(with_refused_layout::<Contour2, _>(Some(1), skip, run));
+        }
+        check(with_refused_layout::<&Contour2, _>(Some(3), 0, run));
+        check(with_refused_layout::<NativeContourProfile, _>(
+            Some(2),
+            0,
+            run,
+        ));
+        check(with_refused_layout::<&Contour2, _>(Some(1), 0, run));
+        check(with_refused_layout::<(ArenaModel, SolidId), _>(
+            Some(2),
+            0,
+            run,
+        ));
+        check(with_refused_layout::<Vec<crate::Point2>, _>(
+            Some(1),
+            0,
+            run,
+        ));
+        assert_eq!(body.to_json().unwrap(), source);
+        let ArenaBooleanResult::Solids { model, solids } = run().unwrap() else {
+            panic!("the missing radial band separates the two annuli");
+        };
+        assert_eq!(solids.len(), 2);
+        let mut seen = [false; 2];
+        for id in solids {
+            let inner =
+                model.classify_point(id, &p(3, 0, 5)).unwrap() == SolidPointLocation::Inside;
+            seen[usize::from(inner)] = true;
+            assert_eq!(model.solid(id).unwrap().voids().len(), usize::from(inner));
+            assert_eq!(
+                model.classify_point(id, &p(3, 0, 2)).unwrap(),
+                SolidPointLocation::Outside
+            );
+            assert_eq!(
+                model.classify_point(id, &p(6, 0, 5)).unwrap(),
+                SolidPointLocation::Outside
+            );
+            assert_eq!(
+                model.classify_point(id, &p(8, 0, 5)).unwrap() == SolidPointLocation::Inside,
+                !inner
+            );
+            let factor = if inner { 168 } else { 408 };
+            assert_eq!(
+                compare_reals(
+                    &model.solid_volume(id).unwrap(),
+                    &(Real::from(factor) * Real::pi()),
+                    crate::STRICT_PREDICATES
+                )
+                .value(),
+                Some(Ordering::Equal)
+            );
+        }
+        assert_eq!(seen, [true, true]);
+
+        #[cfg(feature = "dispatch-trace")]
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let measured =
+                hypercurve::evaluate_under(policy, || dispatch_trace::with_recording(run));
+            let counts = dispatch_trace::take_trace();
+            let ArenaBooleanResult::Solids {
+                model: repeated,
+                solids,
+            } = measured.certified().unwrap().unwrap()
+            else {
+                panic!("expected two certified components");
+            };
+            assert_eq!(solids.len(), 2);
+            assert_eq!(repeated.to_json().unwrap(), model.to_json().unwrap());
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                14192
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                7000
+            );
+        }
     }
 
     /// Compare volume sums before and after replay for coaxial profiles with opposed

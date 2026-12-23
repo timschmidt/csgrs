@@ -693,6 +693,20 @@ mod tests {
         ])
         .unwrap();
         let spline = crate::construction::revolve_path(&spline).unwrap();
+        // Promotion of the native rectangle requires four curve slots.
+        // Refusing those slots must leave the cached meridian reusable.
+        assert_eq!(
+            crate::reservation::with_refused_layout::<Curve2, _>(Some(4), 0, || {
+                polygon
+                    .0
+                    .certified_revolution_profile(polygon.1)
+                    .unwrap()
+                    .profile
+                    .as_curve_path()
+            })
+            .unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
         for (model, solid) in [polygon, spline] {
             let source = model.to_json().unwrap();
             let expected = model

@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Coaxial profile storage (22 December 2026)
+
+**Keep the borrowed profiles and checked buffers.** The
+[full-turn cut](rustdoc-audit.md#coaxial-profile-storage-22-december-2026)
+eliminated redundant copies of complete meridians. Every sampled
+refusal permitted a successful retry. The two-solid split saved eight requests,
+2,112 cumulative bytes and 1,080 peak live bytes. The reversed cutter
+with a cavity saved 13 requests, 3,104 cumulative bytes and 1,296
+peak live bytes. Live deltas with the output retained were unchanged
+at 407,478 and 520,691 bytes, respectively, in both policies.
+
+Ten alternating release process pairs on CPU 18 each ran five warm
+public differences, including component count and drop. The table gives
+median milliseconds per query, parent then revised. Both clients linked
+dispatch support. Builds and other tests shared the host.
+
+| Cutter and policy | Without allocator probe | With allocator probe |
+| --- | ---: | ---: |
+| Forward STRICT | 14.550 → 14.267 | 15.059 → 15.009 |
+| Forward APPROXIMATE_512 | 14.308 → 13.975 | 15.103 → 14.933 |
+| Reversed STRICT | 18.769 → 18.323 | 19.892 → 19.783 |
+| Reversed APPROXIMATE_512 | 19.074 → 18.869 | 20.456 → 20.208 |
+
+The unmetered development client lost 23,876 text and 24,564 total
+bytes. The metered client lost 3,608 text and 4,152 total bytes.
+These observations cover the two completed cases. Shipped size and
+other profile families remain unmeasured.
+
 ### Ray face clipping (22 December 2026)
 
 **Keep the checked reservations.** [HyperBREP generator clips](rustdoc-audit.md#ray-face-clipping-22-december-2026)

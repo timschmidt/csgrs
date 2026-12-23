@@ -55138,6 +55138,76 @@ Local evidence branch `rustdoc-ray-face-clipping-20261222` at
 `d4422cc09fe719615679f53994b62bdf0f4b92a1` retains `docs/evidence/2026-12-22-ray-face-clipping`
 (78 files, 4,536,799 bytes, digest `f4023302f77197b808286d6b4c7781e9118f9ed5aa81b0208082411ce8830930`).
 
+## Coaxial profile storage (22 December 2026)
+
+**Scope and reproduction.** Reviewed `crates/hyperbrep/src/boolean_kernel/revolution.rs`
+in full, `native_contour_profiles` and the affected tests in
+`boolean_kernel.rs`, the certificate and region methods in
+`topology/mod.rs`, their lookup in `topology/query.rs`, the cold
+replay test in `topology/validation/revolution.rs` and the public
+Boolean contract in `ownership/boolean.rs`. P1, P4, P6, P8–P11,
+P15–P20, P30 and P35–P37 apply. At `5da587efd`, three tests
+missed the expected reservations for a reflected triangle, a
+three-loop grouping and a retained NURBS profile.
+
+**Ownership and failure.** The Boolean kernel now borrows the
+revision's full-turn certificate instead of copying its meridians
+before checking the common axis. The duplicate owned profile type
+is gone. The first region uses checked native copies when available.
+The second polygon maps into the first frame. Reversing the axis
+reflects height and reverses traversal in the same segment buffer.
+A retained path keeps its original source, material or hole role and
+nonzero fill. Hypercurve still determines which holes belong to each
+material loop. Grouping borrows those exact contours until the
+polygon vertices have been recovered. Checked arrays cover promoted
+curves, paths, roles, fills, mapped contours, loop indices, components,
+holes and vertices. A refused array fails the whole operation.
+
+**Independent cases.** Removing the radial band [5, 7] through
+height [0, 8] from radii [1, 10] leaves volumes 168π and 408π.
+Only the inner component loses 24π to the original cavity at
+radii [2, 4] and heights [1, 3]. The second client case maps the
+cutter height to 8 − z. Its own cavity at radii [11/2, 13/2] and
+source heights [4, 6] leaves a third component of volume 24π.
+Checked material, boundary and excluded points and inward shells.
+Native input replay repeated the query. Each revalidated output
+component survived a further cut with the same volume and cavity
+count. Under STRICT and APPROXIMATE_512, certified results matched
+the parent in full native bytes and recorded dispatch. The split
+test pins 14,192 exact-rational and 7,000 certified-real ordering
+comparisons. The reflected triangle checks all directed starts.
+
+In separate processes, all 100 sampled parent refusals aborted.
+Of 62 requests tested after removing copies, 54 returned numeric
+exhaustion and eight returned planar storage unavailability. All
+retried successfully with identical output bytes. Allocations within
+scalar arithmetic, planar arrangements and shell construction remain
+separate. [Cost record](feature-tradeoffs.md#coaxial-profile-storage-22-december-2026).
+
+**Checks.** Seven focused tests passed on host with all features
+and without defaults, and on WASI with all features. Passed 696
+library, 25 face chart and work budget, nine documentation and 49
+release integration tests. The release run covered native, selected,
+procedural, coaxial and conical revolutions and contacts. Rebuilding
+after the last test assertions produced the same release executable.
+Formatting and all-feature HyperBREP library and test Clippy passed.
+Full workflows were waived.
+
+Public and private Rustdoc passed in both host feature configurations.
+Checked rendered prose, links, 1,640 fields and 1,207 private and
+404 public derived methods. Verified the supplement for 61 generated
+Eq methods and documentation for 696 expanded tests. Of 901
+declarations in the touched sources, 873 have literal documentation
+and 28 reference documented modules. Repository totals are 99,453
+literal declarations out of 101,206. All 1,248 block locals have prose.
+The remaining declarations resolve to 1,750 module references with
+1,444 documented targets and three README inclusions. Semantic review
+remains open.
+
+Local evidence branch `rustdoc-coaxial-profile-storage-20261222` at
+`7e66b5cbb37d7862d2eab2d1ab133d66088f3b28` retains `docs/evidence/2026-12-22-coaxial-profile-storage`
+(83 files, 9,122,052 bytes, digest `9336d688ba756abb52fa4040dd0de0141e2cd8708377bb75a7a3d70ad712fbd0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55190,9 +55260,10 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Trace unchecked loop, hole and profile arrays in `native_contour_profiles`
-through the coaxial polygon path in `boolean_kernel/revolution.rs`.
-Check contour copies in `CertifiedRevolutionProfile::native_polygons`.
+Check side, turn, edge and projected curve storage in the coplanar
+`planar_image` and `planar_sheet` paths of `boolean_kernel/revolution.rs`.
+Verify refusal across a recovered radial turn and the subsequent
+region union. Sorted levels and angles already reserve before insertion.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)

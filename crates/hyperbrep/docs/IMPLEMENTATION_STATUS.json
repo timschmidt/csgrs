@@ -6688,6 +6688,21 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#ray-face-clipping-22-december-2026",
       "limits": "Positive spans exclude isolated contacts from curve output. Scalar, solver and nested curve storage have separate allocation paths."
+    },
+    {
+      "id": "coaxial-profile-storage",
+      "source_base_revision": "5da587efd",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Borrow the validated full turns and grouped contour references. Check meridian, loop, cavity, vertex and component tables and preserve native copy failures.",
+      "source": "../src/boolean_kernel/revolution.rs",
+      "regressions": [
+        "coaxial_profile_storage_retry",
+        "coaxial_remap_storage_retry",
+        "transverse_nurbs_revolution_slab_retains_exact_spline_profile",
+        "cold_revolution_admission_preserves_profile_source_order"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#coaxial-profile-storage-22-december-2026",
+      "limits": "The checked tables do not cover every allocation inside scalar arithmetic, planar arrangements or shell construction. The full-turn specialization requires a common axis line."
     }
   ],
   "work_packages": [

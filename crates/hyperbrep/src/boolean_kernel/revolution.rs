@@ -15,7 +15,9 @@ use super::*;
 /// axis line declines this specialization. A proved empty region succeeds.
 /// Rebuild every component and cavity in the first frame, keeping polygonal
 /// profiles on the native path. Unresolved comparisons, planar failures and
-/// invalid output shells propagate to the caller.
+/// invalid output shells propagate to the caller. Borrow the input
+/// certificates and check storage for every mapped or reconstructed
+/// polygon and the complete result list before publishing solids.
 pub(super) fn coaxial_revolution_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -42,42 +44,38 @@ pub(super) fn coaxial_revolution_boolean(
     if exact_order(&radial_offset.norm_squared(), &Real::zero())? != Ordering::Equal {
         return Ok(None);
     }
-    let (first_region, second_region) =
-        if let (Some((first_outer, first_holes)), Some((second_outer, second_holes))) =
-            (first.native_polygons(), second.native_polygons())
-        {
-            // Keep the established native polygon maps and carrier ordering.
-            let second_outer = remap_revolution_profile(&second_outer, &axial_offset, opposite)?;
-            let second_holes = second_holes
-                .iter()
-                .map(|hole| remap_revolution_profile(hole, &axial_offset, opposite))
-                .collect::<Result<Vec<_>, _>>()?;
-            (
-                CurveRegion2::try_from_native_contours(vec![first_outer], first_holes)
-                    .map_err(GeometryError::from)?,
-                CurveRegion2::try_from_native_contours(vec![second_outer], second_holes)
-                    .map_err(GeometryError::from)?,
-            )
-        } else {
-            // A full turn has no distinguished meridian ray. Only the axial
-            // coordinate changes when origins or unit-axis directions differ.
-            let map = hypercurve::Similarity2::try_from_real_affine(
-                Real::one(),
-                Real::zero(),
-                Real::zero(),
-                Real::from(if opposite { -1 } else { 1 }),
-                Real::zero(),
-                axial_offset,
-            )
-            .map_err(GeometryError::from)?;
-            (
-                first.region()?,
-                second
-                    .region()?
-                    .transform_similarity(&map)
-                    .map_err(GeometryError::from)?,
-            )
-        };
+    let (first_region, second_region) = if let (Some(_), Some((second_outer, second_holes))) =
+        (first.native_polygons(), second.native_polygons())
+    {
+        let second_outer = remap_revolution_profile(second_outer, &axial_offset, opposite)?;
+        let second_holes = collect_geometry(
+            second_holes.map(|hole| remap_revolution_profile(hole, &axial_offset, opposite)),
+        )?;
+        (
+            first.region()?,
+            CurveRegion2::try_from_native_contours(geometry_vec([second_outer])?, second_holes)
+                .map_err(GeometryError::from)?,
+        )
+    } else {
+        // A full turn has no distinguished meridian ray. Only the axial
+        // coordinate changes when origins or unit-axis directions differ.
+        let map = hypercurve::Similarity2::try_from_real_affine(
+            Real::one(),
+            Real::zero(),
+            Real::zero(),
+            Real::from(if opposite { -1 } else { 1 }),
+            Real::zero(),
+            axial_offset,
+        )
+        .map_err(GeometryError::from)?;
+        (
+            first.region()?,
+            second
+                .region()?
+                .transform_similarity(&map)
+                .map_err(GeometryError::from)?,
+        )
+    };
     let result = first_region
         .boolean_region(&second_region, operation)
         .map_err(GeometryError::from)?;
@@ -112,14 +110,10 @@ pub(super) fn coaxial_revolution_boolean(
         Classification::Decided(profiles) => profiles,
         Classification::Uncertain(reason) => return Err(BooleanError::Unresolved(reason)),
     };
-    let mut solids = Vec::with_capacity(profiles.len());
+    let mut solids = reserved_geometry_buffer(profiles.len())?;
     for profile in profiles {
-        let outer = line_profile_points(&profile.material)?;
-        let holes = profile
-            .holes
-            .iter()
-            .map(line_profile_points)
-            .collect::<Result<Vec<_>, _>>()?;
+        let outer = line_profile_points(profile.material)?;
+        let holes = collect_geometry(profile.holes.into_iter().map(line_profile_points))?;
         solids.push(oriented_revolution_region(
             &outer,
             &holes,
@@ -137,7 +131,8 @@ pub(super) fn coaxial_revolution_boolean(
 
 /// Translate polygon heights between coaxial frames. An opposite axis
 /// also reflects height, so reverse edge order and direction to preserve
-/// winding. Arcs require the general region transformation.
+/// winding. Arcs require the general region transformation. Reuse the
+/// checked segment array for reversal and propagate invalid joins.
 fn remap_revolution_profile(
     profile: &Contour2,
     axial_offset: &Real,
@@ -153,23 +148,20 @@ fn remap_revolution_profile(
             },
         )
     };
-    let mut segments = profile
-        .segments()
-        .iter()
-        .map(|segment| match segment {
+    let mut segments = collect_geometry(profile.segments().iter().map(|segment| {
+        match segment {
             Segment2::Line(line) => LineSeg2::try_new(map(line.start()), map(line.end()))
                 .map(Segment2::Line)
                 .map_err(GeometryError::from)
                 .map_err(BooleanError::from),
             Segment2::Arc(_) => Err(BooleanError::UnsupportedOperand),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        }
+    }))?;
     if opposite {
         segments.reverse();
-        segments = segments
-            .into_iter()
-            .map(|segment| segment.reversed())
-            .collect();
+        for segment in &mut segments {
+            *segment = segment.reversed();
+        }
     }
     Contour2::try_new(segments)
         .map_err(GeometryError::from)
@@ -177,19 +169,16 @@ fn remap_revolution_profile(
 }
 
 /// Recover one vertex per directed side of a closed polygon. The last
-/// side ends at the first vertex. Refuse to replace arcs with chords.
+/// side ends at the first vertex. Refuse arcs and propagate vertex
+/// storage failure before returning any points.
 fn line_profile_points(contour: &Contour2) -> Result<Vec<crate::Point2>, BooleanError> {
-    contour
-        .segments()
-        .iter()
-        .map(|segment| match segment {
-            Segment2::Line(line) => Ok(crate::Point2::new(
-                line.start().x().clone(),
-                line.start().y().clone(),
-            )),
-            Segment2::Arc(_) => Err(BooleanError::UnsupportedOperand),
-        })
-        .collect()
+    collect_geometry(contour.segments().iter().map(|segment| match segment {
+        Segment2::Line(line) => Ok(crate::Point2::new(
+            line.start().x().clone(),
+            line.start().y().clone(),
+        )),
+        Segment2::Arc(_) => Err(BooleanError::UnsupportedOperand),
+    }))
 }
 
 /// Revolve one polygon and its owned cavities about z, then move that
@@ -422,4 +411,37 @@ fn planar_sheet(
             &[FillRule::NonZero],
         )?,
     ))
+}
+
+/// Refuse both the reflected polygon and the reconstructed vertex list.
+/// Height maps to 5 − z, with reversed traversal to preserve winding.
+#[test]
+fn coaxial_remap_storage_retry() {
+    use crate::reservation::with_refused_layout;
+    let [a, b, c] = [(1, 0), (4, 0), (1, 2)].map(|(r, z)| hypercurve::Point2::from_values(r, z));
+    let contour = Contour2::try_new(
+        [(a.clone(), b.clone()), (b, c.clone()), (c, a)]
+            .map(|(x, y)| Segment2::Line(LineSeg2::try_new(x, y).unwrap()))
+            .to_vec(),
+    )
+    .unwrap();
+    let run = || remap_revolution_profile(&contour, &5.into(), true);
+    assert!(matches!(
+        with_refused_layout::<Segment2, _>(Some(3), 0, run),
+        Err(BooleanError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    let mapped = run().unwrap();
+    let points = || line_profile_points(&mapped);
+    assert!(matches!(
+        with_refused_layout::<crate::Point2, _>(Some(3), 0, points),
+        Err(BooleanError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    assert_eq!(
+        points().unwrap(),
+        [(1, 5), (1, 3), (4, 5)].map(|(r, z)| crate::Point2::new(r.into(), z.into()))
+    );
 }
