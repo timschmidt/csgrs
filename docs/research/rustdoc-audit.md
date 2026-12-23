@@ -54829,6 +54829,74 @@ Local evidence branch `rustdoc-subnormal-dyadic-bounds-20261222` at
 `c22688e36131f3569019d850bfdf8078fb174aca` retains `docs/evidence/2026-12-22-subnormal-dyadic-bounds`
 (155 files, 2,566,265 bytes, digest `2424b02d9f9b05f5a3185500bc1350f896a25e53368d41dfb4d7e5e7cc7fb80a`).
 
+## Mixed site projections (22 December 2026)
+
+**Failure and domain.** Under P1, P3–P6, P8–P11 and P35–P37, reviewed
+Hypertri's exclusion tests on indexed planar sites, constraint pairs
+and faces. On `db74e843f` a single symbolic x coordinate discarded
+both axes for every site. Use the upper triangle (3, 0), (3, 4),
+(0, 4) and lower triangle (3 + z, −1), (2, −2), (4, −2), with z the
+zero residual of the sine addition formula at e and 1. Despite
+the unit gap in y, STRICT returned an undecided segment intersection
+and APPROXIMATE_512 consumed a terminal decision. Both public
+constrained record audits now certify separation under either policy.
+
+**Proof and limits.** In `crates/hypertri/src/cdt.rs`, project
+retained rational axes independently. Nearest binary64 rounding
+is nondecreasing, so a strict gap between closed projected ranges
+implies a strict gap in the source. A missing coordinate is unordered
+in the private row. Require an ordered inequality for distinctness,
+check both endpoints for point exclusion and require all four
+endpoint pairs to prove the same strict order for two segments.
+Widen a triangle range with any missing coordinate to the entire
+axis. Floating min and max alone could omit a vertex.
+The filter never evaluates symbolic axes or uses rounded values
+to assert equality or contact. Surviving candidates retain predicate order
+and operation-local certainty.
+
+Followed the row through constraint checks, planarization, splitting,
+corridor recovery and canonical diagonal selection in
+`crates/hypertri/src/cdt_insert.rs`. The first table covers original
+segments. Splitting rebuilds it with the new crossings.
+`crates/hypertri/src/cdt_validate.rs` reuses face bounds for each
+foreign site. The first usable coordinate triggers fallible storage
+including earlier blank rows. A wholly unavailable table needs no
+row allocation. Growth can now fail on mixed inputs with a typed
+reservation error. More coordinates can require scalar scratch.
+There is still no total work cap or new cancellation guarantee. See `crates/hypertri/CHANGELOG.md` and the
+[tradeoffs](feature-tradeoffs.md#mixed-site-projections-22-december-2026).
+
+**Permanent controls.** Five tests cover the two audits, a moved
+apex on the edge, a point inside a triangle with a symbolic extreme,
+directed crossings and separated edges, swapped axes, overflow,
+signed underflow, rounded ties, missing leading sites, refused
+reservations and retry. The moved apex still needs a strict turn
+decision and the terminal policy rejects the contact. Recovery
+skips all Hyperlimit calls for the separated edge and takes four
+orientations for the crossing.
+
+**Checks.** Both policies and both revisions produced the expected
+63 positive faces and 189 directed incidences for each of three
+34-site hulls. Independent enumeration used rational sign checks in
+Q(√2). Passed 303 all-feature Hypertri cases, four narrower test
+and Clippy configurations, all-feature Clippy, four cache layouts,
+six benchmark smoke cases, 207 WASI cases, 86 Hypermesh surface
+arrangement tests and formatting. Full workflows were waived.
+
+Public and private Rustdoc passed in four configurations. Checked
+fields, rendered text, links and derived members, expanded 174
+unit tests and 14 storage cases, and matched the 44 hidden Eq
+methods to the separate supplement. The three touched Rust files
+have 341 literal declarations and one module documented in its
+own file. Across tracked Rust sources 99,424 of 101,177 declarations
+and all 1,247 block locals have literal prose. The other declarations
+resolve to 1,750 module references with 1,444 documented targets
+and three README inclusions. Semantic review remains open.
+
+Local evidence branch `rustdoc-mixed-site-projections-20261222` at
+`7b5e04d5b926fcf2777b966dc0e5daf7a3f01ad7` retains `docs/evidence/2026-12-22-mixed-site-projections`
+(80 files, 1,483,281 bytes, digest `4e6d983c4cdcd1d2e6a7de8e3935d8b3ce86b1769bd22eed0d4a1566743bebed`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54869,8 +54937,9 @@ Check the two measured summary slowdowns when revisiting symbolic
 orientation and structural edge counts. Revisit direct parity replay
 costs and check certainty in the remaining triangle, plane and
 coplanar source comparisons in `crates/hyperlimit/src`.
-Check per-site exclusion proofs when a symbolic site prevents
-the full rational projection in `crates/hypertri/src/cdt.rs`.
+Recheck retained projection capacity when most sites lack
+rational coordinates, and the remaining symbolic orientation
+costs with the radical site first in the 34-site hull.
 For binary64 import, investigate fallible ownership of both
 integer limbs and shared rational data while preserving weak
 cache identities and stable borrowed access. Keep the six

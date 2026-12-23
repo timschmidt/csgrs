@@ -391,20 +391,15 @@ fn validate_embedding(
         });
     }
     for triangle @ [a, b, c] in triangles {
-        let bounds = approximate.as_ref().map(|coords| {
-            [0, 1].map(|axis| {
-                let [a, b, c] = triangle.map(|i| coords[i][axis]);
-                (a.min(b).min(c), a.max(b).max(c))
-            })
-        });
+        let bounds = approximate
+            .as_ref()
+            .map(|coords| crate::cdt::RoundedSite::triangle_bounds(coords, *triangle));
         for (i, point) in points.iter().enumerate() {
             if triangle.contains(&i) {
                 continue;
             }
             if let (Some(coords), Some(bounds)) = (&approximate, bounds)
-                && (0..2).any(|axis| {
-                    coords[i][axis] < bounds[axis].0 || coords[i][axis] > bounds[axis].1
-                })
+                && coords[i].outside(bounds)
             {
                 continue;
             }
@@ -1035,6 +1030,72 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The lower apex lies on the extension of the upper vertical edge.
+    /// The unit gap in y proves separation without resolving its x identity.
+    /// Moving the same apex onto the edge must still trigger that decision.
+    #[test]
+    fn mixed_site_embedding_uses_only_proved_separation() {
+        use crate::cdt::ConstrainedTriangulation;
+        let x = Real::from(3) + crate::test_uncertainty::terminal_zero(Real::zero());
+        let mut points = vec![
+            p(3, 0),
+            p(3, 4),
+            p(0, 4),
+            ExactPoint::new(x, (-1).into()),
+            p(2, -2),
+            p(4, -2),
+        ];
+        let separate = ConstrainedTriangulation::from_parts(
+            points.clone(),
+            vec![],
+            vec![[0, 1, 2], [3, 4, 5]],
+        );
+        assert_constrained_validation(&separate, true);
+        points.truncate(4);
+        points[3].y = Real::from(2);
+        let touching = ConstrainedTriangulation::from_parts(points, vec![], vec![[0, 1, 2]]);
+        let strict = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let approximate = TriangulationContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
+        assert!(matches!(
+            touching.validate(&strict),
+            Err(Error::PredicateUndecided {
+                predicate: "orient2",
+                ..
+            })
+        ));
+        assert_eq!(
+            touching.validate(&approximate),
+            Err(Error::InvalidInput {
+                reason: "triangle contains a nonincident site"
+            })
+        );
+    }
+
+    /// A missing x extreme cannot shrink the triangle box to its vertical edge.
+    /// The site (1,1) lies strictly inside because 1/sqrt(2) + 1/4 < 1.
+    #[test]
+    fn mixed_triangle_bounds_keep_interior_sites() {
+        let points = vec![
+            p(0, 0),
+            ExactPoint::new(Real::from(2).sqrt().unwrap(), Real::zero()),
+            p(0, 4),
+            p(1, 1),
+        ];
+        let mesh =
+            crate::cdt::ConstrainedTriangulation::from_parts(points, vec![], vec![[0, 1, 2]]);
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            assert_eq!(
+                mesh.validate(&TriangulationContext::new(policy)),
+                Err(Error::InvalidInput {
+                    reason: "triangle contains a nonincident site"
+                })
+            );
         }
     }
 

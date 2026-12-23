@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Use strict separation along either rational coordinate when checking
+  sites, constraints and faces. A symbolic coordinate could previously
+  force an undecided or approximate intersection test between disjoint
+  triangles. Mixed inputs can now retain a projection table for all sites.
+
 - Preserve repeated visits to collinear sites when retrying a constraint
   corridor around protected edges. Erasing one visit could lose a protected
   chord or a face and reject a valid graph.

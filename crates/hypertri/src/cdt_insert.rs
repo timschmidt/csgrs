@@ -15,7 +15,7 @@
 //! Callers must discard that working mesh on error. A refused buffer
 //! preserves its collection cause and never triggers a geometric retry.
 
-use crate::cdt::{reserve_more, reset_buffer, try_push};
+use crate::cdt::{RoundedSite, reserve_more, reset_buffer, try_push};
 use crate::error::{Error, Result};
 use crate::polygon::{copy_buffer, polygon_buffer};
 use crate::predicate_evaluator::PredicateEvaluator;
@@ -439,7 +439,7 @@ struct ConstraintRecovery<'a> {
     constrained_edges: &'a [EdgeKey],
     /// Optional monotone rounded coordinates for rejecting disjoint bounding boxes before
     /// testing crossings.
-    approximate_points: Option<&'a [[f64; 2]]>,
+    approximate_points: Option<&'a [RoundedSite]>,
     /// Membership flags for triangles removed together in a multi-edge walk.
     cavity: &'a mut Vec<bool>,
     /// Work list for the starting fan, reused for sorted cavity slot indices.
@@ -486,7 +486,7 @@ fn locate_constraint_from_endpoint(
     triangles: &[Triangle],
     topology: &TriangleTopology,
     constraint: Constraint,
-    approximate_points: Option<&[[f64; 2]]>,
+    approximate_points: Option<&[RoundedSite]>,
     incident_triangles: &mut Vec<usize>,
 ) -> Result<ConstraintLocation> {
     incident_triangles.clear();
@@ -1120,7 +1120,7 @@ fn edge_proper_crossing_sides(
     points: &[Point2],
     edge: EdgeKey,
     constraint: Constraint,
-    approximate_points: Option<&[[f64; 2]]>,
+    approximate_points: Option<&[RoundedSite]>,
 ) -> Result<Option<[Sign; 2]>> {
     if edge.contains(constraint.from) || edge.contains(constraint.to) {
         return Ok(None);
@@ -1332,7 +1332,7 @@ fn canonical_edge_is_admissible(
     points: &[Point2],
     constraint: Constraint,
     protected: &[EdgeKey],
-    approximate_points: Option<&[[f64; 2]]>,
+    approximate_points: Option<&[RoundedSite]>,
 ) -> Result<bool> {
     for &edge in protected {
         if edge_proper_crossing_sides(evaluator, points, edge, constraint, approximate_points)?
@@ -2362,6 +2362,58 @@ mod tests {
     /// Lift integral fixture coordinates directly into exact planar sites.
     fn p(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
+    }
+
+    /// Recovery must skip the unresolved turn on a disjoint extension,
+    /// yet detect a crossing when a symbolic endpoint spans the target.
+    #[test]
+    fn mixed_corridor_excludes_only_disjoint_edges() {
+        let x = Real::from(3) + crate::test_uncertainty::terminal_zero(Real::zero());
+        let points = [
+            p(3, 0),
+            p(3, 4),
+            Point2::new(x, (-1).into()),
+            p(4, -2),
+            Point2::new(Real::from(2).sqrt().unwrap(), Real::from(2)),
+            p(4, 2),
+        ];
+        let projected = crate::cdt::rounded_sites(&points).unwrap();
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let evaluator = PredicateEvaluator::new(&TriangulationContext::new(policy));
+            let sides = |a, b| {
+                edge_proper_crossing_sides(
+                    &evaluator,
+                    &points,
+                    EdgeKey::new(a, b),
+                    Constraint::new(0, 1),
+                    projected.as_deref(),
+                )
+            };
+            #[cfg(feature = "dispatch-trace")]
+            let _recording = {
+                hyperreal::dispatch_trace::reset();
+                hyperreal::dispatch_trace::recording_scope()
+            };
+            assert_eq!(sides(2, 3), Ok(None));
+            #[cfg(feature = "dispatch-trace")]
+            assert_eq!(
+                hyperreal::dispatch_trace::take_trace().layer_count("hyperlimit"),
+                0
+            );
+            assert_eq!(sides(4, 5), Ok(Some([Sign::Positive, Sign::Negative])));
+            #[cfg(feature = "dispatch-trace")]
+            assert_eq!(
+                hyperreal::dispatch_trace::take_trace().operation_count("hyperlimit", "orient2d"),
+                4
+            );
+            assert_eq!(
+                evaluator.finish(()).certainty,
+                crate::TriangulationCertainty::Certified
+            );
+        }
     }
 
     /// Require the same three certified faces from two valid starts beside collinear

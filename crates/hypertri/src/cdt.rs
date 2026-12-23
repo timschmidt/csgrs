@@ -6,6 +6,11 @@
 //! order without empty-circle tests. Each operation reports its weakest consumed
 //! predicate decision, including any authorized approximation.
 //!
+//! Strict separation along either axis can rule out contact, even if
+//! another coordinate is symbolic. These exclusions use only finite,
+//! monotonically rounded rational coordinates. Rounded ties and missing
+//! bounds cannot prove separation, equality or incidence.
+//!
 //! The checked builders and mesh validators report refused site, projection,
 //! face and adjacency tables as [`Error::ReservationFailed`] with the original
 //! collection error. This includes orientation-only insertion, constraint
@@ -1641,12 +1646,12 @@ fn validate_constraint_geometry(
 /// Return the first proper crossing or positive-length overlap among indexed
 /// segments. Repeated edges count as identical. Other pairs sharing an endpoint
 /// are skipped; callers check nonincident sites separately to detect a segment
-/// passing through a vertex. A finite rounded table may exclude disjoint boxes.
+/// passing through a vertex. One strictly separated projected axis excludes a pair.
 pub(super) fn crossing_or_overlap(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     constraints: &[Constraint],
-    approximate_points: Option<&[[f64; 2]]>,
+    approximate_points: Option<&[RoundedSite]>,
 ) -> Result<Option<predicates::SegmentIntersection>> {
     for first in 0..constraints.len() {
         for second in first + 1..constraints.len() {
@@ -1712,7 +1717,7 @@ pub(super) fn validate_unique_points(
         for j in i + 1..points.len() {
             if approximate_points
                 .as_ref()
-                .is_some_and(|points| points[i] != points[j])
+                .is_some_and(|points| points[i].distinct_from(points[j]))
             {
                 continue;
             }
@@ -1727,27 +1732,79 @@ pub(super) fn validate_unique_points(
     Ok(())
 }
 
-/// Round directly from each exact rational to nearest finite binary64. This
-/// monotone projection can prove disjoint bounds from strict inequalities.
-/// Equal rounded coordinates still require exact comparison. Decline the
-/// entire filter if any coordinate lacks a rational or a finite rounded view.
-/// A missing projection keeps the exact path available. A failed
-/// table reservation is a separate error. Already reduced dyadic sites
-/// need no scalar scratch allocation here, including subnormal values.
-/// Grow only after each successful projection so an early symbolic
-/// site need not reserve the whole table.
-pub(crate) fn rounded_sites(points: &[Point2]) -> Result<Option<Vec<[f64; 2]>>> {
-    let mut projected = Vec::new();
-    for point in points {
-        let Some(x) = point.x.exact_rational_ref().and_then(|r| r.to_f64_lossy()) else {
-            return Ok(None);
-        };
-        let Some(y) = point.y.exact_rational_ref().and_then(|r| r.to_f64_lossy()) else {
-            return Ok(None);
-        };
-        try_push(&mut projected, [x, y], "project rational sites")?;
+/// Monotone projections for rejection only. Keep missing axes unordered
+/// without increasing the 16-byte site entry or exposing sentinel values
+/// to callers. Only strict, ordered comparisons can exclude a candidate.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RoundedSite {
+    /// Nearest finite binary64 for each rational coordinate, NaN otherwise.
+    axes: [f64; 2],
+}
+
+impl RoundedSite {
+    /// One ordered inequality proves distinctness. NaN compares unequal
+    /// even to itself, so ordinary array inequality would be unsound.
+    fn distinct_from(self, other: Self) -> bool {
+        (0..2).any(|axis| {
+            self.axes[axis]
+                .partial_cmp(&other.axes[axis])
+                .is_some_and(|order| !order.is_eq())
+        })
     }
-    Ok(Some(projected))
+
+    /// Reuse each closed axis range across all foreign sites of a face.
+    /// Widen to the whole line if any vertex lacks a projection. Floating
+    /// min and max alone would silently drop a missing extreme.
+    pub(super) fn triangle_bounds(sites: &[Self], face: Triangle) -> [(f64, f64); 2] {
+        [0, 1].map(|axis| {
+            let [a, b, c] = face.map(|i| sites[i].axes[axis]);
+            if a.is_nan() || b.is_nan() || c.is_nan() {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            } else {
+                (a.min(b).min(c), a.max(b).max(c))
+            }
+        })
+    }
+
+    /// An unordered coordinate and a boundary tie both fail to prove a gap.
+    pub(super) fn outside(self, bounds: [(f64, f64); 2]) -> bool {
+        (0..2).any(|axis| self.axes[axis] < bounds[axis].0 || self.axes[axis] > bounds[axis].1)
+    }
+}
+
+/// Project each axis independently from retained rationals without
+/// evaluating symbolic coordinates. Preserve original indices, delaying
+/// allocation until at least one coordinate projects. A wholly unavailable
+/// table leaves every decision to the predicates. Refused growth propagates
+/// separately. Reduced dyadics need no scalar scratch even for subnormals.
+pub(super) fn rounded_sites(points: &[Point2]) -> Result<Option<Vec<RoundedSite>>> {
+    let mut projected = Vec::new();
+    for (index, point) in points.iter().enumerate() {
+        let axes = [&point.x, &point.y].map(|coordinate| {
+            coordinate
+                .exact_rational_ref()
+                .and_then(|r| r.to_f64_lossy())
+                .unwrap_or(f64::NAN)
+        });
+        if projected.is_empty() && axes.iter().all(|v| v.is_nan()) {
+            continue;
+        }
+        if projected.len() < index {
+            reserve_more(&mut projected, index + 1, "project rational sites")?;
+            projected.resize(
+                index,
+                RoundedSite {
+                    axes: [f64::NAN; 2],
+                },
+            );
+        }
+        try_push(
+            &mut projected,
+            RoundedSite { axes },
+            "project rational sites",
+        )?;
+    }
+    Ok((!projected.is_empty()).then_some(projected))
 }
 
 /// Make room for a batch before editing a live table. Growth can change
@@ -1770,29 +1827,35 @@ pub(super) fn try_push<T>(values: &mut Vec<T>, value: T, operation: &'static str
     Ok(())
 }
 
-/// Compare closed boxes in the monotone rational projection; touching boxes are candidates.
-pub(crate) fn approximate_constraint_bounds_overlap(
-    points: &[[f64; 2]],
+/// Keep touching boxes and pairs without a strictly separated axis.
+pub(super) fn approximate_constraint_bounds_overlap(
+    points: &[RoundedSite],
     first: Constraint,
     second: Constraint,
 ) -> bool {
-    (0..2).all(|axis| {
-        points[first.from][axis].max(points[first.to][axis])
-            >= points[second.from][axis].min(points[second.to][axis])
-            && points[second.from][axis].max(points[second.to][axis])
-                >= points[first.from][axis].min(points[first.to][axis])
+    !(0..2).any(|axis| {
+        let a = points[first.from].axes[axis];
+        let b = points[first.to].axes[axis];
+        let c = points[second.from].axes[axis];
+        let d = points[second.to].axes[axis];
+        // A gap requires every endpoint pair to be strictly ordered
+        // in the same direction. A missing endpoint defeats both proofs.
+        (a < c && b < c && a < d && b < d) || (a > c && b > c && a > d && b > d)
     })
 }
 
-/// Keep sites inside the projected closed segment box, including rounded ties at its extremes.
-pub(crate) fn approximate_point_within_constraint_bounds(
-    points: &[[f64; 2]],
+/// Exclude a site only if it lies strictly beyond both endpoints on one
+/// axis. Any missing coordinate on that axis prevents the proof.
+pub(super) fn approximate_point_within_constraint_bounds(
+    points: &[RoundedSite],
     constraint: Constraint,
     point: usize,
 ) -> bool {
-    (0..2).all(|axis| {
-        points[point][axis] >= points[constraint.from][axis].min(points[constraint.to][axis])
-            && points[point][axis] <= points[constraint.from][axis].max(points[constraint.to][axis])
+    !(0..2).any(|axis| {
+        let a = points[constraint.from].axes[axis];
+        let b = points[constraint.to].axes[axis];
+        let x = points[point].axes[axis];
+        (x < a && x < b) || (x > a && x > b)
     })
 }
 
@@ -1875,8 +1938,88 @@ mod tests {
         let (result, refused) = try_refuse(None, 1, project);
         assert!(refused.is_none());
         let table = result.unwrap().unwrap();
-        assert_eq!(table[0].map(f64::to_bits), [1, (1 << 63) | 1]);
-        assert_eq!(table[1].map(f64::to_bits), [1 << 63, 2]);
+        assert_eq!(table[0].axes.map(f64::to_bits), [1, (1 << 63) | 1]);
+        assert_eq!(table[1].axes.map(f64::to_bits), [1 << 63, 2]);
+    }
+
+    /// A missing endpoint cannot shorten a segment. Ties at unit scale
+    /// and opposite signed zeros cannot separate even distinct sites.
+    #[test]
+    fn mixed_projection_requires_strict_order_on_one_complete_axis() {
+        let tiny = Real::from(2).powi_i64(-1200).unwrap();
+        let huge = Real::from(2).powi_i64(1024).unwrap();
+        for end in [Real::from(2).sqrt().unwrap(), huge] {
+            for swap in [false, true] {
+                let points = [
+                    p(0, 0),
+                    Point2::new(end.clone(), Real::from(2)),
+                    p(1, 0),
+                    p(1, 2),
+                    Point2::new(Real::one() + &tiny, Real::zero()),
+                    Point2::new(-tiny.clone(), Real::zero()),
+                    Point2::new(tiny.clone(), Real::zero()),
+                    p(0, 3),
+                ]
+                .map(|p| if swap { Point2::new(p.y, p.x) } else { p });
+                let sites = rounded_sites(&points).unwrap().unwrap();
+                assert!(!sites[2].distinct_from(sites[4]));
+                assert!(!sites[5].distinct_from(sites[6]));
+                assert!(!sites[1].distinct_from(sites[3]));
+                assert!(sites[1].distinct_from(sites[7]));
+                for diagonal in [Constraint::new(0, 1), Constraint::new(1, 0)] {
+                    for cross in [Constraint::new(2, 3), Constraint::new(3, 2)] {
+                        assert!(approximate_constraint_bounds_overlap(
+                            &sites, diagonal, cross
+                        ));
+                        assert!(approximate_constraint_bounds_overlap(
+                            &sites, cross, diagonal
+                        ));
+                        assert!(approximate_point_within_constraint_bounds(&sites, cross, 4));
+                    }
+                    assert!(approximate_point_within_constraint_bounds(
+                        &sites, diagonal, 2
+                    ));
+                    assert!(!approximate_point_within_constraint_bounds(
+                        &sites, diagonal, 7
+                    ));
+                    assert!(!approximate_constraint_bounds_overlap(
+                        &sites,
+                        diagonal,
+                        Constraint::new(7, 7)
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Leading unprojectable sites retain their indices once a usable
+    /// coordinate arrives. Refusing either table growth publishes no prefix.
+    #[test]
+    fn mixed_projection_reserves_only_after_a_usable_axis() {
+        use crate::test_allocation::{refuse, try_refuse};
+        let opaque = Point2::new(Real::pi(), Real::e());
+        let points = [opaque.clone(), p(0, 0), p(1, 1), opaque, p(2, 2)];
+        let (empty, refused) = try_refuse(None, 0, || rounded_sites(&points[..1]));
+        assert!(empty.unwrap().is_none() && refused.is_none());
+        for skip in 0..2 {
+            assert!(matches!(
+                refuse(None, skip, || rounded_sites(&points)),
+                Err(Error::ReservationFailed {
+                    operation: "project rational sites",
+                    ..
+                })
+            ));
+        }
+        let (result, refused) = try_refuse(None, 2, || rounded_sites(&points));
+        assert!(refused.is_none());
+        let sites = result.unwrap().unwrap();
+        assert_eq!(sites.len(), points.len());
+        for i in [0, 3] {
+            assert!(sites.iter().all(|site| !sites[i].distinct_from(*site)));
+        }
+        assert_eq!(sites[1].axes, [0.0; 2]);
+        assert_eq!(sites[2].axes, [1.0; 2]);
+        assert_eq!(sites[4].axes, [2.0; 2]);
     }
 
     /// Match the first edge of two oppositely traversed faces and leave the four hull

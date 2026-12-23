@@ -14,6 +14,60 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mixed site projections (22 December 2026)
+
+Keep the new separation proof for [mixed planar meshes](rustdoc-audit.md#mixed-site-projections-22-december-2026).
+The formerly undecided disjoint record now returns a certified
+result. It has no matched STRICT timing. For completed controls,
+compare `db74e843f` and the retained implementation on Linux x86-64,
+Rust 1.95, all Hypertri features. Times are warm medians in ns
+from twelve alternating release process pairs pinned to CPU 18.
+Each operation includes heap metering, comparison of output and
+certainty, and drop. Requests include reallocations. Peak is
+additional live heap in bytes above the warm baseline.
+
+The 34-site hull has outer sites (0, 0), (40, 0), (0, 40), thirty
+sites at (i, 1/3) for i from 1 through 30 and a last site (√2, 3).
+The rotated order moves the last site to the front. The rational
+control replaces √2 with 3/2. All returned faces and certainty
+matched each baseline. Both orders used fewer orientation decisions,
+56,294 → 32,453 and 71,395 → 47,267 respectively. Rational controls
+retained the entire dispatch trace.
+
+| Case | Requests before → after | Peak before → after | Median ns before → after |
+| --- | ---: | ---: | ---: |
+| Mixed STRICT | 137,004 → 132,135 | 15,959 → 16,983 | 31,774,169 → 26,846,480 |
+| Mixed APPROXIMATE_512 | 137,004 → 132,135 | 15,959 → 16,983 | 31,796,140 → 26,842,285 |
+| Rotated STRICT | 443,226 → 432,492 | 13,330 → 13,330 | 78,468,793 → 71,864,466 |
+| Rotated APPROXIMATE_512 | 443,226 → 432,492 | 13,330 → 13,330 | 78,299,940 → 71,644,049 |
+| Rational STRICT | 175 → 175 | 14,151 → 14,151 | 4,600,544 → 4,522,263 |
+| Rational APPROXIMATE_512 | 175 → 175 | 14,151 → 14,151 | 4,596,516 → 4,520,946 |
+| Wide triangle STRICT | 13 → 13 | 203 → 203 | 2,500.4 → 2,537.4 |
+| Runtime triangle STRICT | 12 → 12 | 688 → 688 | 2,061.0 → 2,066.1 |
+| Lifted triangle STRICT | 9 → 9 | 640 → 640 | 1,103.3 → 1,118.5 |
+
+The table uses 16 bytes per slot and can now grow past an unavailable
+coordinate. The mixed hull retained 1,024 more peak bytes on both
+cold and warm calls. Its first call fell from 137,858 to 132,989
+requests. With the rotated order the first call fell from 443,910
+to 433,176 at the same extra peak of 80,650 bytes. Required table
+allocation is fallible. Revisit retained capacity for sparse inputs.
+
+A common min/max helper for triangle and segment ranges raised
+the STRICT rational hull median from 4.598 to 4.620 ms. Kept
+direct endpoint comparisons for segments. For points, ordinary
+inequality would treat missing coordinates as distinct. The
+ordered comparison retains the tie and missing-axis tests.
+The wide and lifted STRICT triangles slowed in eleven and ten
+pairs respectively. Recheck short inputs when changing table
+construction. On this shared host the larger hulls improved in
+all twelve pairs under both policies.
+
+Development meter text grew by 1,600 bytes, data stayed fixed
+and BSS fell by 1,616 bytes. The small validation client gained
+four total bytes with all features and with CDT plus tracing.
+These probes do not establish shipped size or a general speedup.
+
 ### Subnormal dyadic bounds (22 December 2026)
 
 Kept borrowed subnormal rounding and adjacent bounds for stored
