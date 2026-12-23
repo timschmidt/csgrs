@@ -14,6 +14,54 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational Horner storage (23 December 2026)
+
+Keep the [rational Horner change](rustdoc-audit.md#rational-horner-storage-23-december-2026).
+A refused coefficient buffer used to abort an exact root comparison
+before its checked Sturm allocation. Replaying borrowed coefficients
+removes that request. This does not bound wide integer arithmetic.
+
+Compare `b4ae2db0d` with the archived patch in release mode on x86-64
+Linux. On three warmed calls per case under each of `STRICT` and
+`APPROXIMATE_512`, the seven scalar workloads each saved one allocation
+of eight bytes per input coefficient. For x⁶−2x at −2/3, requests
+fell from 8 to 7, total bytes from 208 to 152 and peak live bytes
+above baseline from 192 to 136. Padding to 257 terms gave the same
+final totals, down from 2,208 requested and 2,192 peak. Both cases
+retained 120 bytes through the result. A 65-term zero row went from
+520 requested bytes to zero. Two refinement steps on (0,2] went
+from 100 requests and 3,808 bytes to 97 and 3,648, with the same
+1,840 peak and zero retained. These are requested heap bytes,
+excluding allocator overhead, process memory and stack.
+
+The rejected draft repeated class and reduction checks. Its padded
+and zero cases cost 31.3 and 16.3 percent more in 24 alternating
+process pairs. For the retained version, 128 alternating pairs on
+CPU 13 used 100 calls per sample. The sums of the two policy medians
+in ns per call were 1,027.9 → 1,051.5 for degree six, 2,459.0 →
+2,498.6 padded, 447.4 → 403.0 all zero and 14,207.9 → 14,217.6
+for refinement. The four remaining rows varied by less than one
+percent. A separately linked scalar probe measured a 7.32 percent
+padded increase. The 24-pair run under build load measured a
+2.28 percent decrease. These short samples establish no speedup.
+
+Ten alternating process pairs per six-step `successive_operations`
+workload matched per-step certification, manifold and representation
+summaries. Total requested bytes, largest per-step peak growth and
+allocation calls matched at 3,389,117 / 180,562 / 19,465 for the
+extruded L and 991,544,155 / 1,242,659 / 18,934,182 for the revolved
+ring. Median total step, validation and drop time in ms was
+19.623 → 19.593 and 2,720.941 → 2,788.028 respectively. The ring
+was 2.47 percent slower. Neither chain entered the two instrumented
+rational routines in a separate build. A positive control reached
+both. The timing difference remains unexplained. Recheck the ring
+and larger generated polynomial workloads at the next review.
+
+GNU size section totals in bytes changed from 3,826,618 to 3,830,714
+for timing, 3,847,139 to 3,851,235 for allocation tracing and
+19,277,591 to 19,285,799 for the chain benchmark. These are development
+artifacts. Shipped-client costs remain unmeasured.
+
 ### Root refinement storage (23 December 2026)
 
 Hypersolve distinguishes refused proof storage during root refinement

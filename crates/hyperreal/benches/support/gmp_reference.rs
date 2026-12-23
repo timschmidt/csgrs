@@ -1,4 +1,4 @@
-//! Rounded MPFR points and exact GMP predicates used by the numeric API benchmarks.
+//! Rounded MPFR points and exact GMP arithmetic used by the numeric API benchmarks.
 
 use rug::ops::Pow;
 use rug::{
@@ -64,6 +64,32 @@ pub(crate) fn gmp_rational_exact_f64(value: &GmpRational) -> Option<f64> {
 pub(crate) fn gmp_float_exact_f64(value: &Float) -> Option<f64> {
     let candidate = value.to_f64();
     (candidate.is_finite() && value == &candidate).then_some(candidate)
+}
+
+/// Replace the output with the primitive signed integer row on the same
+/// positive ray. Multiply by the LCM of the positive GMP denominators,
+/// then divide by the nonnegative GCD of the resulting numerators.
+/// An all-zero row keeps every slot. Empty input clears the output.
+/// The benchmark supplies reusable capacity. Vector and limb growth can
+/// still allocate and this reference has no recoverable storage error.
+pub(crate) fn gmp_write_primitive_ratio(values: &[GmpRational], output: &mut Vec<Integer>) {
+    let mut scale = Integer::from(1);
+    for value in values {
+        scale.lcm_mut(value.denom());
+    }
+    output.clear();
+    let mut content = Integer::new();
+    for value in values {
+        let mut component = Integer::from(&scale / value.denom());
+        component *= value.numer();
+        content.gcd_mut(&component);
+        output.push(component);
+    }
+    if content > 1 {
+        for component in output {
+            *component /= &content;
+        }
+    }
 }
 
 /// Match the checked rational quotient's zero-divisor contract before invoking GMP.

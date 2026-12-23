@@ -57995,6 +57995,123 @@ Local evidence branch `rustdoc-root-refinement-storage-20261223` at
 `92895924b44926f41d913ddb5b5662602cde8274` retains `docs/evidence/2026-12-23-root-refinement-storage`
 (208 files, 988,240 bytes, digest `0526063a13c3bb040d01f5ed67f2fb5f35a93970b17e652f4ba8e09fbe34fd41`).
 
+## Rational Horner storage (23 December 2026)
+
+**Scope.** P4, P6, P10, P14, P17–P20 and P35–P37, admission §7.
+Continued the [root refinement review](#root-refinement-storage-23-december-2026)
+through the rational evaluation below the Sturm proof. Hyperreal
+owns scalar arithmetic and lazy reduction. Hypersolve owns the
+attempted subdivision and its failure report. No public signature
+changed.
+
+**Failure and tests.** On `b4ae2db0d`, refusing seven rational
+references aborted both direct evaluation and a root comparison
+at 56 bytes on x86-64 Linux. The direct witness evaluates x⁶−2x
+at −2/3. The comparison selects the fifth root of two in (0,2],
+excluding zero, and compares it with √2. The allocation used to
+fail before the checked proof row.
+
+In `crates/hypersolve/tests/tensor_sign_storage.rs`, the original
+cube-root case and the new fifth-root case require a refused left
+refinement to report storage failure, preserve both brackets and
+leave the right root untouched. Retry must prove strict order.
+The direct case requires 1036/729 with seven and 257 coefficients
+and verifies that neither reference array was requested. At the
+same argument, each 2+3x pair vanishes. Tests check the exact
+residual and dispatch counts for zero, integer, dyadic and general
+denominators, including 28 word GCDs for the last row.
+
+**Source review.** In `crates/hyperreal/src/real/arithmetic/linear_algebra.rs`,
+traced the zero and unit shortcuts, complete rational class scan,
+five-coefficient cutoff and mixed and symbolic fallbacks. Long
+rational inputs borrow the rational fields after the scan.
+In `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`,
+reviewed the reducer, common denominator and its four other callers.
+The cloned slice iterator initializes reductions in ascending order,
+including the zero tail. Reduction preserves the stored zero sign.
+The reverse degree scan therefore needs no second reduction lookup.
+The retained prefix uses canonical coefficients. Equal denominators,
+powers of two and the ordered LCM fold retain their separate paths.
+A vanishing suffix resets the denominator power. Wide arithmetic and
+lazy reductions can still allocate without a recoverable error.
+
+Sixteen certified result and dispatch snapshots matched under
+`STRICT` and `APPROXIMATE_512`. Nine fresh-process scalar cases
+and their repeats matched independent exact fraction sums. JSON,
+CBOR and dispatch records agreed byte for byte between builds.
+Two of these cases feed polynomial outputs back as coefficients
+and argument. Initial lazy reductions numbered two and nine, then
+zero on repeat. See [allocation and timing results](feature-tradeoffs.md#rational-horner-storage-23-december-2026),
+including the slower ring workload.
+
+**Benchmark coverage.** The original catalogue test failed on
+`write_primitive_bigint_ratio` at the parent. In
+`crates/hyperreal/benches/gmp_api.rs` and
+`crates/hyperreal/benches/support/gmp_reference.rs`, reviewed
+the paired construction, positive denominator LCM, signed entries,
+content removal, output reuse and benchmark registration.
+`crates/hyperreal/tests/gmp_api_coverage.rs` checks both backends
+against explicit integer rows through shorter, zero and empty
+replacements. Both registrations ran and each appeared once in
+the Criterion list. Checked the six finite counts in
+`crates/hyperreal/COVERAGE.md` against compiler output. The guide
+now distinguishes textual name matching from actual registration.
+
+**Automated inventory.** The combined reports contain source
+locations for all 303 tracked Rust files under Hyperreal and 436
+under Hypersolve. This is source visibility, separate from the
+targeted reading above. Public and private nightly pages, fields,
+links, generated members and public API checks passed for all 32
+Hyperreal subsets. Hypersolve passed 19 selections covering no
+features, each of 15 individual features with its dependencies,
+two combinations and all features. Stable private builds passed
+at both extremes. Checked the Hyperreal CLI separately.
+
+With all features, compiler expansion checked prose for 1,184
+Hyperreal and 714 Hypersolve library tests, with 1,068 and 705
+respectively under no defaults. Private integration, example and
+benchmark checks covered 115 and 152 builds with all features,
+105 and 130 with no defaults. These include separate ordinary
+and test builds of examples and benches. Hidden Eq witnesses
+lacked prose in unmodified HTML. Verified generated supplements
+for 51 and 201 library methods with all features, 42 and 196
+under no defaults, plus 39 Hypersolve supporting-target occurrences
+in each configuration.
+
+Checked 6 Hyperreal and 69 Hypersolve fuzz binaries and 36 derived
+methods after building Arbitrary documentation first. The shared
+registry also appears in the retained benchmark and integration
+test. Anonymous macro callbacks can escape these inventories.
+The verification dependency and ten proof files were checked
+separately. Verus verified 614 units, covering 95 named production
+contracts and 119 model theorems. Thirteen obligation groups remain
+open. The private proof build retained 548 parentheses warnings.
+Verusdoc links and the supplement for 29 hidden Eq methods passed.
+
+The repository scanner found literal docs on 553 of 553 declarations
+in the edited Rust files, 99,807 of 101,567 across the tree and
+1,248 of 1,248 block locals. The same 1,757 module declarations
+resolve to documented files and three include README examples.
+
+**Validation.** Formatting, all-target all-feature Clippy for
+both crates and the affected downstream library checks passed.
+Hyperreal release passed 1,179 unit and 414 integration cases.
+Four existing billion-bit tests remain ignored. Also passed
+46 doctests, 12 focused no-default cases and 13 GMP tests.
+Hypersolve passed 2,065 all-feature debug cases including the
+performance atlas, 1,007 focused release cases and 18 doctests.
+The three no-default integration targets passed 56 cases on
+Linux and 56 on WASI. Hyperpath passed 533 release and 530 WASI
+cases. The selected Hypercurve release run passed 1,501, including
+the degree-fifteen projection. Seven existing ignores cover five
+manual drivers, an open independent-source query and a long Boolean
+case. Full CI was waived. Repository-wide semantic and configuration
+review remains open.
+
+Local evidence branch `rustdoc-rational-horner-storage-20261223` at
+`b6f481f70cfbdf2414e40411d4a9da0ae87f7c8c` retains `docs/evidence/2026-12-23-rational-horner-storage`
+(377 files, 1,910,772 bytes, digest `a88d232f5cf5f76c92e52e8b34a8208c2edfbccd65b7a5308ee4b205c0ad31f8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58005,7 +58122,8 @@ Review shared plane ownership and reconstruction of prism profiles.
 Follow optional Sturm and GCD results in shared-root comparison,
 remaining resultants and selected fibers. Check the tagged tensor norm,
 relation normalization, rank-one cancellation, optional inverse proofs,
-scalar polynomial evaluation and unchanged-bound convenience paths.
+scalar limb growth, mixed and unit-argument polynomial evaluation
+and unchanged-bound convenience paths.
 Audit selected-root and radical callers that still project failures
 to optional bounds.
 Check modular reconstruction, exact division, inverse arithmetic,

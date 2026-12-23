@@ -2737,10 +2737,13 @@ impl Real {
     /// Evaluate a finite coefficient slice in constant-first order.
     ///
     /// `[c0,c1,c2]` means `c0+c1*x+c2*x²`; empty input is zero. Rational zero/unit arguments
-    /// have direct shortcuts. Fully rational data uses short Horner evaluation or the
-    /// rational polynomial reducer; mixed coefficients at rational x split rational and
-    /// symbolic sums. A symbolic quadratic may prove a root through completing the square;
-    /// unproved candidates retain ordinary evaluation, without asserting root equality.
+    /// have direct shortcuts. With a rational argument and rational coefficients,
+    /// at most five coefficients use scalar Horner steps. Longer slices are replayed
+    /// directly to clear denominators and run integer Horner without a separate
+    /// coefficient buffer. Big integers and cached reductions can still allocate.
+    /// Mixed coefficients at rational x split rational and symbolic sums.
+    /// A symbolic quadratic may prove a root through completing the square.
+    /// Unproved candidates retain ordinary evaluation without asserting root equality.
     ///
     /// For other nonrational arguments, at least 64 coefficients use shared repeated
     /// squares and even/odd decomposition with Horner leaves of at most eight terms.
@@ -2775,12 +2778,10 @@ impl Real {
                     }
                     return Real::new(value);
                 }
+                // The complete slice passed the rational class check above.
+                // Replaying the coefficients needs no further class tests.
                 return Real::new(Rational::eval_polynomial(
-                    coeffs.iter().map(|coeff| {
-                        coeff
-                            .exact_rational_ref()
-                            .expect("checked exact rational coefficients")
-                    }),
+                    coeffs.iter().map(|coefficient| &coefficient.rational),
                     x,
                 ));
             }

@@ -298,6 +298,53 @@ fn every_public_numeric_api_is_benchmarked_or_explicitly_classified() {
     );
 }
 
+/// Check the signed primitive row against explicit integer coordinates
+/// while reusing both output vectors across changes of length and content.
+/// Multiplying the first row by 70 gives [−12, 0, 45, −21] with GCD three.
+#[test]
+fn primitive_ratio_replaces_the_previous_row_without_reversing_signs() {
+    let mut native = Vec::new();
+    let mut reference = Vec::new();
+    for (row, expected) in [
+        (
+            &[(-6_i64, 35_u64), (0, 1), (9, 14), (-3, 10)][..],
+            &[-4, 0, 15, -7][..],
+        ),
+        (&[(0, 1), (-5, 9)], &[0, -1]),
+        (&[(0, 1), (0, 1), (0, 1)], &[0, 0, 0]),
+        (&[], &[]),
+    ] {
+        let values = row
+            .iter()
+            .map(|&(n, d)| Rational::fraction(n, d).unwrap())
+            .collect::<Vec<_>>();
+        let refs = values.iter().collect::<Vec<_>>();
+        let gmp = row
+            .iter()
+            .copied()
+            .map(GmpRational::from)
+            .collect::<Vec<_>>();
+        Rational::write_primitive_bigint_ratio(&refs, &mut native).unwrap();
+        gmp_write_primitive_ratio(&gmp, &mut reference);
+        assert_eq!(
+            native,
+            expected
+                .iter()
+                .copied()
+                .map(num::BigInt::from)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            reference,
+            expected
+                .iter()
+                .copied()
+                .map(Integer::from)
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 /// Compare the rounded MPFR point with a certified enclosure of the native difference.
 /// The absolute margin covers working-precision rounding on these small fixtures.
 fn check_point(

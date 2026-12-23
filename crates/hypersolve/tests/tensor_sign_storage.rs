@@ -1054,34 +1054,101 @@ fn refused_denominator_allows_in_batch_retry() {
 }
 
 /// A failed left subdivision must stop the round before the right root
-/// moves. On retry, 2^(1/3) < 2^(1/2) since the base exceeds one.
+/// moves. The left root is the cube or fifth root of two, both less
+/// than √2. The degree-six case reaches rational integer Horner first.
+/// It must leave the first matching reservation for the Sturm proof.
 #[test]
 fn refused_comparison_stops_before_second_root() {
     use hypersolve::{
         AlgebraicRootComparisonStatus, IsolatedRootRefinementStatus,
         compare_algebraic_root_representations_with_refinement,
     };
-    let left = support::root(&[0, -2, 0, 0, 1], Real::zero(), Real::from(2));
-    let right = sqrt2();
-    let run = || {
-        compare_algebraic_root_representations_with_refinement(&left, &right, Default::default())
-    };
-    let report = refuse_row::<&hyperreal::Rational, _>(5, run);
-    assert_eq!(
-        report.comparison.status,
-        AlgebraicRootComparisonStatus::StorageUnavailable
-    );
-    assert_eq!(report.comparison.ordering, None);
-    assert_eq!(report.refinement_rounds, 1);
-    assert_eq!(report.left_refinements.len(), 1);
-    assert_eq!(
-        report.left_refinements[0].status,
-        IsolatedRootRefinementStatus::StorageUnavailable
-    );
-    assert!(report.right_refinements.is_empty());
-    assert_eq!(report.refined_left, left);
-    assert_eq!(report.refined_right, right);
-    assert_eq!(run().comparison.ordering, Some(std::cmp::Ordering::Less));
+    for coefficients in [&[0, -2, 0, 0, 1][..], &[0, -2, 0, 0, 0, 0, 1]] {
+        let left = support::root(coefficients, Real::zero(), Real::from(2));
+        let right = sqrt2();
+        let run = || {
+            compare_algebraic_root_representations_with_refinement(
+                &left,
+                &right,
+                Default::default(),
+            )
+        };
+        let report = refuse_row::<&hyperreal::Rational, _>(coefficients.len(), run);
+        assert_eq!(
+            report.comparison.status,
+            AlgebraicRootComparisonStatus::StorageUnavailable
+        );
+        assert_eq!(report.comparison.ordering, None);
+        assert_eq!(report.refinement_rounds, 1);
+        assert_eq!(report.left_refinements.len(), 1);
+        assert_eq!(
+            report.left_refinements[0].status,
+            IsolatedRootRefinementStatus::StorageUnavailable
+        );
+        assert!(report.right_refinements.is_empty());
+        assert_eq!(report.refined_left, left);
+        assert_eq!(report.refined_right, right);
+        assert_eq!(run().comparison.ordering, Some(std::cmp::Ordering::Less));
+    }
+}
+
+/// Horner evaluation of x⁶−2x at −2/3 yields 1036/729. A long
+/// zero tail must neither change the value nor require a row of
+/// borrowed coefficients, even when the argument is rational.
+#[test]
+fn rational_horner_borrows_original_coefficients() {
+    let x = support::q(-2, 3);
+    let expected = support::q(1036, 729);
+    let mut coefficients = ints(&[0, -2, 0, 0, 0, 0, 1]);
+    for length in [7, 257] {
+        coefficients.resize(length, Real::zero());
+        let layout = Layout::array::<&hyperreal::Rational>(length).unwrap();
+        ROW.set(Some((layout, 0)));
+        let value = Real::eval_poly(&coefficients, &x);
+        assert_eq!(ROW.take(), Some((layout, 0)));
+        assert_eq!(value, expected);
+    }
+}
+
+/// At x = −2/3 each pair 2 + 3x vanishes. Scaling the pairs by 1/4
+/// leaves dyadic denominators. The residual −7/11 instead requires the
+/// general LCM fold. Only nonconstant inputs need integer Horner steps.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn rational_horner_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    let x = support::q(-2, 3);
+    for (residual, scale, steps, gcds) in [
+        (Real::zero(), 0, 0, 0),
+        (Real::one(), 1, 1, 0),
+        (support::q(1, 8), 4, 1, 0),
+        (support::q(-7, 11), 1, 1, 28),
+    ] {
+        let mut coefficients = vec![Real::zero(); 29];
+        coefficients[0] = residual.clone();
+        if scale != 0 {
+            for pair in coefficients[1..].chunks_exact_mut(2) {
+                pair[0] = support::q(2, scale);
+                pair[1] = support::q(3, scale);
+            }
+        }
+        dispatch_trace::reset();
+        let value = dispatch_trace::with_recording(|| Real::eval_poly(&coefficients, &x));
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(value, residual);
+        assert_eq!(
+            trace.path_count("real", "polynomial", "eval-poly-exact-rational"),
+            1
+        );
+        assert_eq!(
+            trace.path_count("rational", "polynomial", "homogeneous-integer-horner"),
+            steps
+        );
+        assert_eq!(
+            trace.path_count("rational_algorithm", "gcd", "binary-word"),
+            gcds
+        );
+    }
 }
 
 /// For −x/1, reversing the interval excludes the zero at the old

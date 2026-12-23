@@ -2015,7 +2015,7 @@ impl Rational {
         if values.is_empty() {
             return Vec::new();
         }
-        let common_denominator = Self::common_denominator(values);
+        let common_denominator = Self::common_denominator(values.iter().copied());
         crate::trace_dispatch!("rational", "common-scale", "clear-denominator-slice");
         values
             .iter()
@@ -2121,7 +2121,7 @@ impl Rational {
                 }
             });
         }
-        let common_denominator = Self::common_denominator(&values);
+        let common_denominator = Self::common_denominator(values.iter().copied());
         let mut integers = values.map(|value| {
             if value.sign == NoSign {
                 return Self::zero();
@@ -2195,7 +2195,7 @@ impl Rational {
         if values.is_empty() {
             return;
         }
-        let common_denominator = Self::common_denominator(values);
+        let common_denominator = Self::common_denominator(values.iter().copied());
         crate::trace_dispatch!("rational", "common-scale", "primitive-bigint-ratio");
         integers.extend(values.iter().map(|value| {
             if value.sign == NoSign {
@@ -2236,10 +2236,10 @@ impl Rational {
     /// normalization can remove before self-dot and square-root work. No canonical
     /// cache observation is required, including for internally unreduced inputs.
     /// Requires N > 0: unlike the slice entry, an empty array reaches the helper's
-    /// nonempty assertion/indexing and panics. This routine always emits its clearing
+    /// nonempty check and panics. This routine always emits its clearing
     /// trace after LCM construction; wide arithmetic has no resource budget.
     pub(crate) fn clear_common_denominator<const N: usize>(values: [&Self; N]) -> [Self; N] {
-        let common_denominator = Self::common_denominator(&values);
+        let common_denominator = Self::common_denominator(values.iter().copied());
 
         crate::trace_dispatch!("rational", "common-scale", "clear-denominator");
         core::array::from_fn(|index| {
@@ -2254,34 +2254,39 @@ impl Rational {
 
     /// Evaluate a finite constant-first rational polynomial using integer Horner steps.
     ///
-    /// Collect and canonicalize the entire coefficient iterator before selecting
-    /// the last nonzero coefficient. Empty/all-zero polynomials yield zero; a
-    /// constant or zero argument returns the canonical constant coefficient. The
-    /// iterator is still consumed in those cases, so it must terminate and its
-    /// later panics remain observable.
+    /// The iterator and its clones must replay the same borrowed coefficients.
+    /// Canonicalize from the constant term up before scanning backward for the
+    /// degree. Reuse the cached values for denominator clearing and evaluation.
+    /// Empty and all-zero inputs give zero. A constant or zero argument gives
+    /// the canonical constant coefficient. Even these cases read the entire
+    /// input, so the iterator must terminate and any panic remains observable.
     ///
     /// For remaining inputs, clear coefficient denominators by D and maintain the
     /// suffix as numerator/(D*denominator_power) while multiplying by argument p/q.
     /// A zero suffix resets the denominator power before continuing. Only this
     /// Horner path emits the homogeneous-integer-horner trace. Nonzero noninteger
-    /// output retains an exact internally unreduced ratio for later observation;
-    /// integer and zero outputs use their direct constructors. Allocation and
-    /// coefficient/power growth have no total-work or cancellation budget.
+    /// output retains an exact internally unreduced ratio for later observation.
+    /// Integer and zero outputs use their direct constructors. Replaying a slice
+    /// needs no coefficient buffer. Canonicalization, limb growth and the result
+    /// can still allocate without a local work or cancellation budget.
     pub(crate) fn eval_polynomial<'a>(
-        coefficients: impl Iterator<Item = &'a Self>,
+        coefficients: impl DoubleEndedIterator<Item = &'a Self> + ExactSizeIterator + Clone,
         argument: &Self,
     ) -> Self {
-        let coefficients = coefficients
-            .map(Self::canonicalized_ref)
-            .collect::<Vec<_>>();
-        let Some(degree) = coefficients.iter().rposition(|value| !value.is_zero()) else {
+        // Initialize lazy reductions in source order, including trailing zeros.
+        for coefficient in coefficients.clone() {
+            coefficient.canonicalized_ref();
+        }
+        // Reduction preserves the stored zero sign. Skip a zero tail without
+        // consulting its canonical forms a second time.
+        let Some(degree) = coefficients.clone().rposition(|value| !value.is_zero()) else {
             return Self::zero();
         };
+        let mut coefficients = coefficients.take(degree + 1).map(Self::canonicalized_ref);
         if degree == 0 || argument.is_zero() {
-            return coefficients[0].clone();
+            return coefficients.next().expect("nonzero polynomial").clone();
         }
-        let coefficients = &coefficients[..=degree];
-        let common_denominator = Self::common_denominator(coefficients);
+        let common_denominator = Self::common_denominator(coefficients.clone());
         let integer_coefficient = |value: &Self| {
             if value.is_zero() {
                 BigInt::ZERO
@@ -2295,9 +2300,10 @@ impl Rational {
         let argument = argument.canonicalized_ref();
         let p = BigInt::from_biguint(argument.sign, argument.numerator.clone());
         let q = BigInt::from_biguint(Plus, argument.denominator.clone());
-        let mut numerator = integer_coefficient(coefficients[degree]);
+        let leading = coefficients.next_back().expect("nonzero polynomial");
+        let mut numerator = integer_coefficient(leading);
         let mut denominator_power = BigInt::one();
-        for coefficient in coefficients[..degree].iter().rev() {
+        for coefficient in coefficients.rev() {
             if numerator.is_zero() {
                 // A vanishing suffix has no remaining denominator dependence.
                 denominator_power = BigInt::one();
@@ -2326,39 +2332,37 @@ impl Rational {
         Self::from_parts_raw_unreduced(sign, numerator, denominator)
     }
 
-    /// Compute the positive LCM of stored denominators in a nonempty rational slice.
+    /// Compute the positive LCM of stored denominators in a nonempty sequence.
     ///
-    /// Return the shared denominator if all agree; otherwise use the largest power
-    /// of two when every denominator is dyadic, then an ordered GCD/LCM fold for
-    /// the general case. This reads stored parts without canonicalization, so the
-    /// result can exceed the minimal denominator of reduced values. Positive input
-    /// denominators are a Rational invariant. Empty input panics: the debug guard
-    /// is followed by paths that index the first element. Wide work is unbudgeted.
-    fn common_denominator(values: &[&Self]) -> BigUint {
-        debug_assert!(!values.is_empty());
+    /// Each clone must reproduce the same rational values in the same order.
+    /// Use a shared denominator directly, the largest power of two for dyadics,
+    /// or an ordered GCD/LCM fold otherwise. Reading stored parts leaves
+    /// canonicalization to the caller, so the LCM can exceed that of reduced
+    /// inputs. Denominators are positive by construction. Empty input panics.
+    /// Wide arithmetic has no local resource budget.
+    fn common_denominator<'a>(values: impl Iterator<Item = &'a Self> + Clone) -> BigUint {
+        let first = values.clone().next().expect("nonempty rational set");
         if values
-            .iter()
-            .all(|value| value.denominator == values[0].denominator)
+            .clone()
+            .all(|value| value.denominator == first.denominator)
         {
-            values[0].denominator.clone()
+            first.denominator.clone()
         } else if values
-            .iter()
+            .clone()
             .all(|value| Self::is_power_of_two(&value.denominator))
         {
             values
-                .iter()
                 .max_by_key(|value| value.denominator.bits())
-                .expect("fixed rational set is nonempty")
+                .expect("nonempty rational set")
                 .denominator
                 .clone()
         } else {
-            values.iter().skip(1).fold(
-                values[0].denominator.clone(),
-                |common, value| {
+            values
+                .skip(1)
+                .fold(first.denominator.clone(), |common, value| {
                     let divisor = Self::gcd_magnitudes(&common, &value.denominator);
                     (common / divisor) * &value.denominator
-                },
-            )
+                })
         }
     }
 

@@ -97,11 +97,24 @@ cargo bench --bench real_representations
 
 The construction, clone, and binary64-export boundaries have paired 192-bit
 Rug/MPFR rows for the same mathematical values. MPFR supplies a
-fixed-precision approximation while Hyperreal retains exact symbolic meaning;
-the distinction is part of the benchmark interpretation. The separate
-`gmp_api` suite compares or explicitly classifies every public numeric API,
-and `tests/gmp_api_coverage.rs` prevents that competitive inventory from
-silently drifting.
+fixed-precision approximation while Hyperreal retains exact symbolic meaning.
+
+`tests/gmp_api_coverage.rs` scans literal `pub fn` and `pub const fn` names
+under `src/rational`, `src/real` and `src/computable`. It checks each name
+against the text of `benches/gmp_api.rs` or an explicit classification and
+rejects stale classifications. Equal names across types share one entry.
+Comments can match, and macro-generated methods can escape the scan.
+Confirm actual registrations and output contracts separately.
+
+For example, the paired `write_primitive_bigint_ratio` benchmark checks
+that both implementations reduce `[-6/35, 0, 9/14, -3/10]` to
+`[-4, 0, 15, -7]` before timing. Each iteration replaces the contents
+of a previously filled vector. This measures reuse of the outer buffer.
+Integer magnitudes can still allocate.
+
+```sh
+HYPERREAL_SKIP_BENCHMARK_REPORTS=1 cargo bench --bench gmp_api -- write_primitive_bigint_ratio
+```
 
 Run the counting-allocator profile with a chosen lifecycle count:
 

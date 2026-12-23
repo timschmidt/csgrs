@@ -19,10 +19,12 @@
 //! thread-local retention policy or enclosure failure contract.
 //!
 //! All timing uses ordinary Criterion iteration, including clones/constructions
-//! spelled inside closures and output destruction. Prepared sources and constants
-//! can retain caches. Most results are merely black-boxed; pairing names is not a
-//! numerical equivalence assertion. Unwraps can panic, rounded helpers lack typed
-//! failure/convergence guarantees, and precision is not a total-resource limit.
+//! spelled inside closures. Primitive integer rows retain vector capacity across
+//! calls and replace their contents. Other outputs are dropped within each
+//! iteration. Prepared sources and constants can retain caches. Most results
+//! are black-boxed without an equivalence check. Unwraps can panic,
+//! rounded helpers lack typed failure or convergence guarantees, and
+//! precision alone cannot bound total resource use.
 //! No explicit MPFR cache-cleanup hook is installed by this runner.
 //!
 //! After the last group, the report writer checks its command-line and environment
@@ -40,7 +42,7 @@ use gmp_reference::{
     GMP_PRECISION, gmp_checked_div, gmp_cosc, gmp_float_exact_f64, gmp_normal_inverse_mills,
     gmp_rational_exact_f64, gmp_rational_f64_enclosure, gmp_rational_is_perfect_power,
     gmp_regularized_beta_integer, gmp_sinc_pi, gmp_sqrt_two, gmp_standard_normal_cdf,
-    gmp_standard_normal_pdf,
+    gmp_standard_normal_pdf, gmp_write_primitive_ratio,
 };
 
 /// Aggregate Criterion estimates through the shared report writer and its skip guards.
@@ -412,6 +414,31 @@ fn bench_rational_api(c: &mut Criterion) {
     pair!("one", Rational::one(), GmpRational::from(1));
     pair!("from_integer", Rational::new(17), GmpRational::from(17));
     pair!("from_fraction", rational(355, 113), gmp_rational(355, 113));
+
+    // Clearing by 70 gives [−12, 0, 45, −21] with content three.
+    // Retain both outer buffers, including their last results, between calls.
+    let row = [(-6, 35), (0, 1), (9, 14), (-3, 10)];
+    let native = row.map(|(n, d)| rational(n, d));
+    let refs = native.each_ref();
+    let reference = row.map(|(n, d)| gmp_rational(n, d));
+    let mut integers = Vec::with_capacity(row.len());
+    let mut gmp_integers = Vec::with_capacity(row.len());
+    Rational::write_primitive_bigint_ratio(&refs, &mut integers).unwrap();
+    gmp_write_primitive_ratio(&reference, &mut gmp_integers);
+    let expected = [-4, 0, 15, -7];
+    assert_eq!(integers, expected.map(BigInt::from));
+    assert_eq!(gmp_integers, expected.map(Integer::from));
+    pair!(
+        "write_primitive_bigint_ratio",
+        {
+            Rational::write_primitive_bigint_ratio(black_box(&refs), &mut integers).unwrap();
+            black_box(&integers);
+        },
+        {
+            gmp_write_primitive_ratio(black_box(&reference), &mut gmp_integers);
+            black_box(&gmp_integers);
+        }
+    );
 
     let mixed = || Rational::from_mixed_fraction(black_box("-3 16/113")).unwrap();
     assert_eq!(mixed(), rational(-355, 113));
