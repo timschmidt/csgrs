@@ -676,3 +676,250 @@ fn control_storage_chart_dispatch() {
         .unwrap();
     }
 }
+
+/// At the middle u and the selected t³=1/2 the weighted patch gives
+/// (2,2t,4t). Transport t into the authored spline chart without
+/// materializing its root as an independent coordinate.
+fn selected_patch(spline: bool) -> (Surface, hypercurve::CurvePoint2) {
+    let (surface, mid) = patch(spline);
+    let (scale, shift) = if spline { (8, -3) } else { (1, 0) };
+    let uv = selected_pcurves::selected()
+        .affine_point(r(0), mid.x, r(scale), r(shift))
+        .unwrap();
+    assert!(uv.coordinates().is_none());
+    (surface, uv)
+}
+
+/// Refuse the homogeneous weight guard and the two charts' W²
+/// copies. Retry must retain the selected point and both partials
+/// in the original parameter units.
+#[test]
+fn selected_patch_storage_retry() {
+    for spline in [false, true] {
+        let (surface, uv) = selected_patch(spline);
+        let point = || surface.point_at(&uv);
+        let partials = || surface.partials_at(&uv);
+        // Six tensor basis products supply X, Y, Z copies and W by move.
+        // Bézier conversion uses one row table and four component grids.
+        let before_guard = if spline { 18 } else { 5 };
+        if spline {
+            for skip in [0, 17] {
+                exhausted::<Vec<Real>, _>(skip, point);
+            }
+        }
+        exhausted::<Vec<Real>, _>(before_guard, point);
+        let image = point().unwrap();
+        assert_eq!(image.surface_source().unwrap().1, &uv);
+        assert_eq!(
+            image.compare_linear_form(&Vector3::x(), &r(2)),
+            Ok(Ordering::Equal)
+        );
+        assert_eq!(
+            image.compare_linear_form(&Vector3::new([r(0), r(-2), r(1)]), &r(0)),
+            Ok(Ordering::Equal)
+        );
+        for skip in 1..=4 {
+            exhausted::<Vec<Real>, _>(before_guard + skip, partials);
+        }
+        let result = partials().unwrap();
+        let (dx, dy) = if spline {
+            (q(2, 3), q(1, 4))
+        } else {
+            (q(8, 3), r(2))
+        };
+        assert_eq!(
+            result.u().compare_coordinate(Axis::X, &dx),
+            Ok(Ordering::Equal)
+        );
+        assert_eq!(
+            result.v().compare_coordinate(Axis::Y, &dy),
+            Ok(Ordering::Equal)
+        );
+        assert_eq!(
+            result.v().compare_coordinate(Axis::Z, &(&dy * r(2))),
+            Ok(Ordering::Equal)
+        );
+    }
+}
+
+/// Reject both outer grids and individual rows when forming coordinates
+/// and plane tests. A refused generic direction cannot prove separation.
+#[test]
+fn selected_point_query_storage_retry() {
+    let (surface, uv) = selected_patch(false);
+    let image = surface.point_at(&uv).unwrap();
+    let other = surface.point_at(&uv).unwrap();
+    let reference = p(2, 0, 0).into();
+    let coordinate = || image.compare_coordinate(&reference, Axis::X);
+    let side = || image.compare_linear_form(&Vector3::new([r(1), r(2), r(-1)]), &r(2));
+    for skip in 0..4 {
+        exhausted::<Vec<Real>, _>(skip, coordinate);
+        exhausted::<Vec<Real>, _>(skip, side);
+    }
+    exhausted::<Real, _>(0, coordinate);
+    exhausted::<Real, _>(0, side);
+    exhausted::<Vec<Real>, _>(7, || image.coincides_with(&other));
+    exhausted::<Vec<Real>, _>(5, || image.bounds());
+    assert_eq!(coordinate(), Ok(Ordering::Equal));
+    assert_eq!(side(), Ok(Ordering::Equal));
+    assert_eq!(image.coincides_with(&other), Ok(true));
+    let bounds = image.bounds().unwrap();
+    for axis in [Axis::X, Axis::Y, Axis::Z] {
+        assert_ne!(
+            image
+                .compare_coordinate(&bounds.mins.clone().into(), axis)
+                .unwrap(),
+            Ordering::Less
+        );
+        assert_ne!(
+            image
+                .compare_coordinate(&bounds.maxs.clone().into(), axis)
+                .unwrap(),
+            Ordering::Greater
+        );
+    }
+}
+
+/// Project (2,2t,4t) onto a translated xy frame. The selected
+/// plane point and the weighted image must both return (1,2t−1).
+#[test]
+fn selected_plane_frame_storage_retry() {
+    let (surface, uv) = selected_patch(false);
+    let plane = Surface::plane(
+        Point3::origin(),
+        Vector3::new([r(4), r(0), r(0)]),
+        Vector3::new([r(0), r(2), r(4)]),
+    )
+    .unwrap();
+    let expected = selected_pcurves::selected()
+        .affine_point(r(0), r(1), r(2), r(-1))
+        .unwrap();
+    for (source, count) in [(surface, 11), (plane, 3)] {
+        let image = source.point_at(&uv).unwrap();
+        let project = || image.projected_to_plane_frame(&p(1, 1, 1), &Vector3::x(), &Vector3::y());
+        for skip in 0..count {
+            exhausted::<Vec<Real>, _>(skip, project);
+        }
+        let projected = project().unwrap();
+        for axis in [hypercurve::Axis2::X, hypercurve::Axis2::Y] {
+            assert_eq!(
+                projected.compare_coordinate(&expected, axis).unwrap(),
+                Ordering::Equal
+            );
+        }
+    }
+}
+
+/// Preserve the original u coordinate and selected height through a
+/// swept line, rational Bézier profile and native NURBS knot interval.
+#[test]
+fn selected_extrusion_storage_retry() {
+    let line = Curve3::line(p(0, 0, 0), p(4, 8, -4)).unwrap();
+    for (curve, u) in [
+        (line, q(1, 2)),
+        (profile(false), q(1, 2)),
+        (profile(true), r(4)),
+    ] {
+        let wall = Surface::extrusion(curve, Vector3::z()).unwrap();
+        let uv = selected_pcurves::selected()
+            .affine_point(r(0), u, r(1), r(0))
+            .unwrap();
+        let run = || wall.point_at(&uv);
+        for skip in 0..4 {
+            exhausted::<Vec<Real>, _>(skip, run);
+        }
+        exhausted::<Real, _>(0, run);
+        let image = run().unwrap();
+        assert_eq!(image.surface_source().unwrap().1, &uv);
+        assert_eq!(
+            image.compare_linear_form(&Vector3::y(), &r(4)),
+            Ok(Ordering::Equal)
+        );
+        assert_eq!(
+            image.compare_linear_form(&Vector3::z(), &q(-5, 4)),
+            Ok(Ordering::Greater)
+        );
+        assert_eq!(
+            image.compare_linear_form(&Vector3::z(), &q(-9, 8)),
+            Ok(Ordering::Less)
+        );
+    }
+}
+
+/// Record the selected point, plane-side and derivative decisions
+/// for both rational charts and both predicate policies.
+#[test]
+#[cfg(feature = "dispatch-trace")]
+fn selected_patch_dispatch() {
+    use hyperreal::dispatch_trace;
+    for spline in [false, true] {
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let (surface, uv) = selected_patch(spline);
+            dispatch_trace::reset();
+            let result = hypercurve::evaluate_under(policy, || {
+                dispatch_trace::with_recording(|| {
+                    let point = surface.point_at(&uv).unwrap();
+                    let side = point.compare_linear_form(&Vector3::x(), &r(2)).unwrap();
+                    let partials = surface.partials_at(&uv).unwrap();
+                    (side, partials)
+                })
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hypercurve", "point-polynomial-sign", "dispatch"),
+                11
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hypercurve",
+                    "algebraic-parameter-sign",
+                    "retained-interval-sign"
+                ),
+                if spline { 16 } else { 0 }
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                if spline { 8 } else { 4 }
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                if spline { 794 } else { 768 }
+            );
+            assert_eq!(
+                trace.path_count("hypersolve", "represented-root-refinement", "advance"),
+                11
+            );
+            let (side, partials) = result.certified().unwrap();
+            assert_eq!(side, Ordering::Equal);
+            assert_eq!(
+                partials
+                    .v()
+                    .compare_coordinate(Axis::Z, &if spline { q(1, 2) } else { r(4) }),
+                Ok(Ordering::Equal)
+            );
+        }
+    }
+}
+
+/// Compare the selected v partial against a represented direction.
+/// Its z component is 4. Neither a missing numerator nor a missing
+/// denominator may discard a component of the direction.
+#[test]
+fn selected_partial_dot_storage_retry() {
+    let (surface, uv) = selected_patch(false);
+    let partials = surface.partials_at(&uv).unwrap();
+    let axis = GeometricVector3::from_coordinates(Vector3::z());
+    let run = || partials.v().compare_dot(&axis, &r(4));
+    assert_eq!(run(), Ok(Ordering::Equal));
+    for skip in 0..6 {
+        exhausted::<Vec<Real>, _>(skip, run);
+    }
+    assert_eq!(run(), Ok(Ordering::Equal));
+}

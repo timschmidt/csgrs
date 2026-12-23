@@ -55559,6 +55559,81 @@ Local evidence branch `rustdoc-tensor-section-storage-20261222` at
 `c7ba73c228a1c8a546c213473421b40df959cc4c` retains `docs/evidence/2026-12-22-tensor-section-storage`
 (121 files, 3,815,815 bytes, digest `6fc50b30ffe318fd199fd2792df7d8c64f8a68a383d040186b7806c61717300a`).
 
+## Selected surface storage (22 December 2026)
+
+**Scope.** Reviewed the selected rational evaluator in
+`crates/hyperbrep/src/geometry/surface_point/rational.rs` and its
+point and differential callers. Traced shared UV evidence through
+spatial coordinates, projection, bounds, comparison, plane frames,
+mixed dot products and the NURBS section consumers. Checked the
+new chart polynomials against the Jacobian and swapped-axis
+fallbacks. P1, P4, P6, P8–P11, P15–P20, P30 and P35–P37 apply.
+
+**Reproduction.** On `ebf287be6` five tests reached unchecked
+storage during image construction, coordinate queries, projection,
+profile extrusion and the dot product of a selected partial with
+a represented direction. The earlier 38 focused tests passed.
+In release clients, 670 isolated refusals of identified direct
+table allocations aborted on the parent. All 526 sampled refusals
+in the revision returned numeric exhaustion and succeeded on
+retry with the same inputs. Both policies were exercised. Removing
+copies changed the request list. These counts exclude shared
+owners, scalar storage and allocations inside the planar and
+solver libraries.
+
+**Contract.** Preserve the UV selector and check the original
+nonzero weight W. Form each quotient-rule partial with two
+checked copies of W² and move the original into the last form.
+Keep the u derivative before the v derivative. NURBS basis
+products now supply X, Y and Z through checked copies, then W
+by move. Reuse the directional projection of the three homogeneous
+numerators. Check both dual projections and the retained weight
+before returning a point in a plane frame. Share constant,
+affine and chart-coordinate polynomials with vector queries and
+tensor contacts. See the
+[support record](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md#surface-carriers)
+and [resource measurements](feature-tradeoffs.md#selected-surface-storage-22-december-2026).
+
+**Witnesses.** For 2t³=1 with 3/4<t<7/8 the weighted patch at
+(1/2,t) gives (2,2t,4t). The NURBS chart at (4,8t−3) gives the
+same point. Changing chart scales the x component of the first
+partial from 8/3 to 2/3 and the z component of the second from
+4 to 1/2. A translated xy frame gives (1,2t−1) for the patch and
+an independently defined plane. Sweeping the three profiles along
+z preserves the selected height. The release probes require
+certification, validate a fresh decode of a native vertex, check
+coincidence and another linear form, and compare re-encoded JSON.
+
+The release probes matched entire traces and verified outputs
+under STRICT and APPROXIMATE_512. Two fresh pairs of isolated
+test processes also matched. Tests pin 11 point-polynomial
+dispatches and 11 represented root advances per chart. Bézier
+and NURBS give 4 and 8 rational comparisons, 768 and 794
+structural sign resolutions, and 0 and 16 retained interval signs.
+
+**Validation.** Passed 723 library tests, 25 face and budget
+tests, nine doctests, 280 release tests across 31 targets,
+69 focused tests on both host and WASI, and 63 focused
+tests without default features. All-feature library and test
+Clippy and workspace formatting passed. The owner waived full
+workflow checks.
+
+Public and private Rustdoc passed with all features and without
+default features. Checked rendered contracts, links, all 723
+expanded test registrations, 1,640 fields, 1,207 private and
+404 public derived methods. The 61 raw hidden Eq gaps have a
+separately verified supplement. The ten changed files contain
+217 literal declarations and two documented module references.
+Across the repository 99,499 of 101,253 parsed declarations have
+literal documentation, including all 1,248 block locals. The
+remaining 1,751 module references resolve to 1,445 documented
+files, with three further README inclusions. Semantic review
+continues.
+
+Local evidence branch `rustdoc-selected-surface-storage-20261222` at
+`971247e1ef93ec89b0476f5b01b50b3df8716be3` retains `docs/evidence/2026-12-22-selected-surface-storage`
+(147 files, 2,884,342 bytes, digest `4298a7fbbc799a58ff2dcb67556cc5fcaf173118387016389e163c512ae3ee5a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55611,8 +55686,10 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Check the copies used to evaluate selected rational surface points
-in `geometry/surface_point/rational.rs`. Trace the axis-factor
+Check retained rational form copies in
+`crates/hypercurve/src/curve_point/rational.rs` and its arithmetic
+module, including operand history and selected vector queries in
+`crates/hyperbrep/src/geometry/vector/algebra.rs`. Trace the axis-factor
 fallback into the swapped chart when an isolated crossing has
 already projected a shared component to a scalar uncertainty.
 Check the shared solver allocations

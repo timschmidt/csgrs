@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use hypercurve::{Axis2, Curve2, CurvePoint2, CurvePointAffineForm2, Point2, RationalBezier2};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
+use super::tensor;
 use super::{
     Curve3, CurveGeometry3, Surface, SurfaceGeometry, TransformMetric, affine_transform_orientation,
 };
@@ -271,6 +272,9 @@ impl GeometricPoint3 {
     }
 
     /// Certifies the order of one coordinate without materializing a selected point.
+    /// A rational surface image supplies its numerator and weight in the
+    /// same UV chart. An affine coordinate compared against it has unit
+    /// denominator. A refused local coefficient table returns numeric exhaustion.
     pub fn compare_coordinate(&self, other: &Self, axis: Axis) -> GeometryResult<Ordering> {
         crate::context::strict(|| {
             if let (Some(first), Some(second)) = (self.try_coordinates(), other.try_coordinates()) {
@@ -307,9 +311,11 @@ impl GeometricPoint3 {
     ///
     /// A selected image evaluates the linear form through its source controls
     /// or retained planar frame and reuses its selected parameter. This proves
-    /// plane membership and sides
-    /// without constructing independent scalar coordinates or using a bounding
-    /// box as the point. Unresolved proof work returns a typed error.
+    /// plane membership and sides without constructing independent
+    /// scalar coordinates. For a rational surface image the projection
+    /// combines all three numerators before division by the original
+    /// weight. A refused local grid copy returns numeric exhaustion.
+    /// Unresolved proof work returns a typed error.
     pub fn compare_linear_form(&self, direction: &Vector3, rhs: &Real) -> GeometryResult<Ordering> {
         crate::context::strict(|| {
             if let Some((image, uv)) = self.rational_surface_source() {
@@ -349,7 +355,9 @@ impl GeometricPoint3 {
     /// Returns a conservative exact enclosure, which may have nonzero extent.
     ///
     /// This does not promise a requested width or replace retained point evidence
-    /// with a representative coordinate. Failed certificate work remains retryable.
+    /// with a representative coordinate. A rational image needs all
+    /// three coordinate bounds. A failed copy or certificate leaves the
+    /// original point available for retry.
     pub fn bounds(&self) -> GeometryResult<Aabb> {
         crate::context::strict(|| {
             if let Some(point) = self.try_coordinates() {
@@ -458,8 +466,8 @@ impl GeometricPoint3 {
         let affine = self.affine_coordinate(axis)?;
         let [a, b, c] = affine.coefficients();
         Ok(affine.source().rational_form(
-            hypersolve::BivariatePolynomial::new(vec![vec![c.clone(), b.clone()], vec![a.clone()]]),
-            hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]),
+            tensor::affine_pullback(c.clone(), a.clone(), b.clone())?,
+            tensor::constant_pullback(Real::one())?,
         )?)
     }
 

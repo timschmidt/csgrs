@@ -201,6 +201,43 @@ pub(super) fn copy_pullback(source: &BivariatePolynomial) -> GeometryResult<Biva
     Ok(BivariatePolynomial::new(copy_net(&source.coefficients)?))
 }
 
+/// Single coefficient for a constant numerator or a unit denominator.
+/// Reserve the row and its owning table before constructing the polynomial.
+pub(super) fn constant_pullback(value: Real) -> GeometryResult<BivariatePolynomial> {
+    Ok(BivariatePolynomial::new(geometry_vec([geometry_vec([
+        value,
+    ])?])?))
+}
+
+/// Encode constant + u_scale·u + v_scale·v in ascending powers of u.
+/// The two rows have distinct lengths. Refuse either without publishing a map.
+pub(super) fn affine_pullback(
+    constant: Real,
+    u_scale: Real,
+    v_scale: Real,
+) -> GeometryResult<BivariatePolynomial> {
+    Ok(BivariatePolynomial::new(geometry_vec([
+        geometry_vec([constant, v_scale])?,
+        geometry_vec([u_scale])?,
+    ])?))
+}
+
+/// The chart coordinate u with an empty degree-zero row.
+pub(super) fn u_pullback() -> GeometryResult<BivariatePolynomial> {
+    Ok(BivariatePolynomial::new(geometry_vec([
+        Vec::new(),
+        geometry_vec([Real::one()])?,
+    ])?))
+}
+
+/// The chart coordinate v in the degree-zero row of u.
+pub(super) fn v_pullback() -> GeometryResult<BivariatePolynomial> {
+    Ok(BivariatePolynomial::new(geometry_vec([geometry_vec([
+        Real::zero(),
+        Real::one(),
+    ])?])?))
+}
+
 /// Homogeneous displacement X−pW in each spatial coordinate. The same
 /// positive denominator W serves both graph frames and inverse queries.
 /// Return the three numerators and the unmodified weight. Discard the
@@ -262,7 +299,7 @@ pub(super) fn pullback_zero_test()
     let unit = Real::one();
     move |uv, polynomial| {
         let numerator = copy_pullback(polynomial)?;
-        let denominator = BivariatePolynomial::new(geometry_vec([geometry_vec([unit.clone()])?])?);
+        let denominator = constant_pullback(unit.clone())?;
         Ok(uv
             .rational_form(numerator, denominator)?
             .compare_to_real(&Real::zero())?

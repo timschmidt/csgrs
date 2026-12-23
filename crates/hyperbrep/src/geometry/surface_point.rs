@@ -20,9 +20,12 @@ impl Surface {
     /// Closed and lower-bounded domains are checked before evaluation; periodic
     /// axes accept every real parameter. Selected angular images and other
     /// unavailable fields return a typed blocker.
-    /// A refused grid or evaluation buffer for a represented rational
-    /// tensor returns numeric exhaustion. Scalar operations and selected
-    /// coefficient construction can allocate independently.
+    ///
+    /// A refused local control grid, evaluation buffer or coefficient
+    /// copy returns numeric exhaustion. For a selected rational image
+    /// the original weight must pass its nonzero check before the point
+    /// is retained. Scalar arithmetic, solver tables and shared point
+    /// storage allocate separately.
     ///
     /// ```
     /// use hyperbrep::{Surface, Point3, Vector3};
@@ -67,8 +70,12 @@ impl Surface {
     /// analytic family remains supported. At a nonsmooth NURBS knot the result
     /// is the derivative of the span to the right, except at the final closed
     /// endpoint where the last span supplies the left derivative. Selected
-    /// angular fields remain typed blockers. Represented rational tensor
-    /// partials propagate grid and derivative buffer failures as numeric errors.
+    /// angular fields remain typed blockers.
+    ///
+    /// For a selected tensor with homogeneous numerator X and weight W,
+    /// each component uses `(X′W − XW′) / W²` at that same UV selection.
+    /// Refusal of a local grid, derivative buffer or denominator copy
+    /// returns numeric exhaustion before either partial is published.
     pub fn partials_at(
         &self,
         parameter: &hypercurve::CurvePoint2,

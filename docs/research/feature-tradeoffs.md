@@ -14,6 +14,70 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected surface storage (22 December 2026)
+
+**Keep the checked coefficient tables and last-use moves.**
+The [selected point tests](rustdoc-audit.md#selected-surface-storage-22-december-2026)
+cover projection, partials and recovery. Both predicate policies
+gave the same allocation totals on the measured release clients.
+Reallocations count at their requested new size. Peak and retained
+bytes are increases above warm entry.
+
+| Surface | Requests | Cumulative requested bytes | Peak live increase | Retained increase |
+| --- | ---: | ---: | ---: | ---: |
+| Bézier | 28,285 → 28,273 | 1,666,008 → 1,664,328 | 23,808 → 22,968 | 10,872 |
+| NURBS | 28,781 → 28,721 | 1,701,264 → 1,695,264 | 23,984 → 23,144 | 11,048 |
+| Line extrusion | 9,145 | 551,576 | 9,952 | 936 |
+
+On x86-64 Linux the first version added 16 stack bytes for both
+patches and 192 for extrusion. Isolating the sweep calculation
+reduced extrusion use from the parent's 17,680 to 17,632 bytes.
+Two versions of the component closure still added 112 and 80
+bytes on the patches. Inlining the single-use partials method
+with a numerator closure reduced patch use from 19,056 to 18,672.
+Three processes per policy each ran cold and warm queries on
+separate 2 MiB workers. The deepest changed byte excludes input
+preparation, postconditions and disposal.
+
+Twelve alternating process pairs per policy on CPU 18 timed
+12 Bézier, 10 NURBS or 15 extrusion queries each after warmup.
+Each query includes point evaluation, x comparison, both partials,
+certification, checking the comparison and source, and drop.
+Native replay runs separately. Both clients link dispatch support.
+Values are median milliseconds per query, parent then revised.
+
+| Surface and policy | Without allocator probe | With allocator probe |
+| --- | ---: | ---: |
+| Bézier STRICT | 2.438 → 2.437 | 3.401 → 3.406 |
+| Bézier APPROXIMATE_512 | 2.434 → 2.432 | 3.404 → 3.403 |
+| NURBS STRICT | 2.621 → 2.607 | 3.595 → 3.585 |
+| NURBS APPROXIMATE_512 | 2.611 → 2.599 | 3.601 → 3.584 |
+| Extrusion STRICT | 0.759 → 0.769 | 1.075 → 1.075 |
+| Extrusion APPROXIMATE_512 | 0.757 → 0.766 | 1.078 → 1.075 |
+
+The short unmetered extrusion medians rose 1.3% and 1.2%.
+A repeat with 24 process pairs of 120 warm queries gave
+0.755 → 0.751 ms under STRICT and 0.7557 → 0.7561 under
+APPROXIMATE_512. The median paired ratios were 0.998 in
+both cases. The longer runs did not reproduce the initial
+increase consistently. The metered strict Bézier median rose
+0.15%. Treat the timings as focused observations.
+
+For the first query after construction, 24 unmetered process
+pairs per case and policy gave the following medians in ms.
+The timer excludes process startup and input setup.
+
+| Surface | STRICT | APPROXIMATE_512 |
+| --- | ---: | ---: |
+| Bézier | 2.924 → 2.773 | 2.953 → 2.739 |
+| NURBS | 3.105 → 2.951 | 3.100 → 2.955 |
+| Extrusion | 0.992 → 0.943 | 0.994 → 0.943 |
+
+The development client without
+the allocator probe lost 4,584 text bytes and 8,184 bytes across
+text, data and BSS. The metered client lost 4,520 and 4,088 bytes
+respectively. Shipped binaries were outside this measurement.
+
 ### Tensor section storage (22 December 2026)
 
 **Keep the local reservation checks and shared projections.**

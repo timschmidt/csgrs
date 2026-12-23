@@ -1,6 +1,7 @@
 //! Rational surface coefficients evaluated in the original joint UV chart.
 
 use super::super::*;
+use crate::reservation::geometry_vec;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{
     bivariate_add, bivariate_multiply, bivariate_outer_product, bivariate_scale,
@@ -23,6 +24,9 @@ pub(in crate::geometry) struct RationalSurfacePoint {
 impl RationalSurfacePoint {
     /// Form both quotient-rule partials at the original joint UV. Each component
     /// has denominator W². At a knot the polynomials differentiate the selected span.
+    /// Each partial moves its squared weight into the last form. A failed copy
+    /// for either preceding component prevents publication of both partials.
+    #[inline(always)]
     pub(in crate::geometry) fn partials(
         &self,
         uv: &hypercurve::CurvePoint2,
@@ -33,17 +37,16 @@ impl RationalSurfacePoint {
         let partial = |axis| -> GeometryResult<GeometricVector3> {
             let weight_derivative = derivative(&self.weight, axis);
             let denominator = bivariate_multiply(&self.weight, &self.weight);
-            let component = |i: usize| -> GeometryResult<hypercurve::CurvePointRationalForm2> {
-                let numerator = bivariate_subtract(
+            let numerator = |i: usize| {
+                bivariate_subtract(
                     &bivariate_multiply(&derivative(&self.coordinates[i], axis), &self.weight),
                     &bivariate_multiply(&self.coordinates[i], &weight_derivative),
-                );
-                Ok(uv.rational_form(numerator, denominator.clone())?)
+                )
             };
             Ok(GeometricVector3::from_forms([
-                component(0)?,
-                component(1)?,
-                component(2)?,
+                uv.rational_form(numerator(0), tensor::copy_pullback(&denominator)?)?,
+                uv.rational_form(numerator(1), tensor::copy_pullback(&denominator)?)?,
+                uv.rational_form(numerator(2), denominator)?,
             ]))
         };
         Ok(SurfacePartials {
@@ -56,6 +59,7 @@ impl RationalSurfacePoint {
     /// NURBS span pair, or an extrusion of a line or rational profile. The
     /// caller checks the surface domain. Knot selections and the original
     /// weight must be decidable at this UV before a finite image can be retained.
+    /// A refused local basis, sweep or weight copy discards all four maps.
     pub(in crate::geometry) fn new(
         surface: &Surface,
         uv: &hypercurve::CurvePoint2,
@@ -81,24 +85,15 @@ impl RationalSurfacePoint {
                 )?;
                 nurbs_span_coefficients(surface, u_span, v_span)?
             }
-            SurfaceGeometry::Extrusion(surface) => {
-                let profile = profile_coefficients(&surface.profile, uv)?;
-                let mut coefficients = profile.map(|p| bivariate_outer_product(&p, &[Real::one()]));
-                for i in 0..3 {
-                    let direction = &surface.direction[i];
-                    let displacement = bivariate_multiply(
-                        &coefficients[3],
-                        &BivariatePolynomial::new(vec![vec![Real::zero(), direction.clone()]]),
-                    );
-                    coefficients[i] = bivariate_add(&coefficients[i], &displacement);
-                }
-                coefficients
-            }
+            SurfaceGeometry::Extrusion(surface) => extrusion_coefficients(surface, uv)?,
             _ => return Err(GeometryError::UnsupportedSelectedEvaluation),
         };
         let [x, y, z, weight] = coefficients;
         // Check the original weight at this joint UV before retaining a finite image.
-        uv.rational_form(BivariatePolynomial::new(Vec::new()), weight.clone())?;
+        uv.rational_form(
+            BivariatePolynomial::new(Vec::new()),
+            tensor::copy_pullback(&weight)?,
+        )?;
         Ok(Self {
             coordinates: [x, y, z],
             weight,
@@ -112,7 +107,10 @@ impl RationalSurfacePoint {
         uv: &hypercurve::CurvePoint2,
         axis: usize,
     ) -> GeometryResult<hypercurve::CurvePointRationalForm2> {
-        Ok(uv.rational_form(self.coordinates[axis].clone(), self.weight.clone())?)
+        Ok(uv.rational_form(
+            tensor::copy_pullback(&self.coordinates[axis])?,
+            tensor::copy_pullback(&self.weight)?,
+        )?)
     }
 
     /// Combine all three homogeneous numerators before dividing by the common
@@ -122,18 +120,15 @@ impl RationalSurfacePoint {
         uv: &hypercurve::CurvePoint2,
         direction: &Vector3,
     ) -> GeometryResult<hypercurve::CurvePointRationalForm2> {
-        let numerator = self.coordinates.iter().enumerate().fold(
-            BivariatePolynomial::new(Vec::new()),
-            |sum, (i, polynomial)| {
-                bivariate_add(&sum, &bivariate_scale(polynomial.clone(), &direction[i]))
-            },
-        );
-        Ok(uv.rational_form(numerator, self.weight.clone())?)
+        let numerator = tensor::projection(&self.coordinates, direction)?;
+        Ok(uv.rational_form(numerator, tensor::copy_pullback(&self.weight)?)?)
     }
 }
 
 /// Expand one positive-length native knot cell into homogeneous X, Y, Z and W
 /// in the original knot coordinates. Both indices identify active spans.
+/// Scale a checked basis copy for each spatial numerator, then consume
+/// the original basis for W. Refusal discards the whole cell.
 pub(in crate::geometry) fn nurbs_span_coefficients(
     surface: &NurbsSurface,
     u_span: usize,
@@ -147,12 +142,16 @@ pub(in crate::geometry) fn nurbs_span_coefficients(
             let basis = bivariate_outer_product(u, v);
             let point = &surface.homogeneous_controls()?[v_span - surface.v_degree + j]
                 [u_span - surface.u_degree + i];
-            for (component, coefficient) in coefficients.iter_mut().enumerate() {
+            for (component, coefficient) in coefficients[..3].iter_mut().enumerate() {
                 *coefficient = bivariate_add(
                     coefficient,
-                    &bivariate_scale(basis.clone(), &homogeneous_component(point, component)),
+                    &bivariate_scale(
+                        tensor::copy_pullback(&basis)?,
+                        &homogeneous_component(point, component),
+                    ),
                 );
             }
+            coefficients[3] = bivariate_add(&coefficients[3], &bivariate_scale(basis, &point.w));
         }
     }
     Ok(coefficients)
@@ -241,6 +240,30 @@ fn span_basis(knots: &[Real], degree: usize, span: usize) -> GeometryResult<Vec<
         .map_err(GeometryError::SplineBasisSubstitution)
 }
 
+/// Lift the homogeneous profile in u by v·W(u) times the sweep
+/// direction. Finish the temporary profile and displacement tables
+/// before performing the joint weight test in the caller.
+#[inline(never)]
+fn extrusion_coefficients(
+    surface: &ExtrusionSurface,
+    uv: &hypercurve::CurvePoint2,
+) -> GeometryResult<[BivariatePolynomial; 4]> {
+    let profile = profile_coefficients(&surface.profile, uv)?;
+    let mut coefficients = profile.map(|p| bivariate_outer_product(&p, &[Real::one()]));
+    for i in 0..3 {
+        let direction = &surface.direction[i];
+        let displacement = bivariate_multiply(
+            &coefficients[3],
+            &BivariatePolynomial::new(geometry_vec([geometry_vec([
+                Real::zero(),
+                direction.clone(),
+            ])?])?),
+        );
+        coefficients[i] = bivariate_add(&coefficients[i], &displacement);
+    }
+    Ok(coefficients)
+}
+
 /// Expand a line, rational Bézier or selected NURBS profile in u for extrusion.
 /// Return the four homogeneous power series. Other profile families report
 /// unsupported selected evaluation.
@@ -250,10 +273,10 @@ fn profile_coefficients(
 ) -> GeometryResult<[Vec<Real>; 4]> {
     match &curve.data.geometry {
         CurveGeometry3::Line(line) => Ok([
-            vec![line.start.x.clone(), &line.end.x - &line.start.x],
-            vec![line.start.y.clone(), &line.end.y - &line.start.y],
-            vec![line.start.z.clone(), &line.end.z - &line.start.z],
-            vec![Real::one()],
+            geometry_vec([line.start.x.clone(), &line.end.x - &line.start.x])?,
+            geometry_vec([line.start.y.clone(), &line.end.y - &line.start.y])?,
+            geometry_vec([line.start.z.clone(), &line.end.z - &line.start.z])?,
+            geometry_vec([Real::one()])?,
         ]),
         CurveGeometry3::RationalBezier(curve) => {
             let controls = curve.homogeneous_controls()?;

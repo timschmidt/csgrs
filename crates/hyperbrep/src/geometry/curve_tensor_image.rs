@@ -422,7 +422,7 @@ fn contact_kind(
         let image = |second| -> GeometryResult<Curve2> {
             Ok(original.rational_image(&hypercurve::RationalMap2::new(
                 [tensor::copy_pullback(equation)?, second],
-                BivariatePolynomial::new(geometry_vec([geometry_vec([Real::one()])?])?),
+                tensor::constant_pullback(Real::one())?,
             ))?)
         };
         let residual = image(BivariatePolynomial::new(vec![]))?;
@@ -436,15 +436,9 @@ fn contact_kind(
                 // otherwise. The resulting Jacobian is invertible here,
                 // preserving a regular tangent even at a repeated contact.
                 let complement = if gu_zero {
-                    BivariatePolynomial::new(geometry_vec([
-                        Vec::new(),
-                        geometry_vec([Real::one()])?,
-                    ])?)
+                    tensor::u_pullback()?
                 } else {
-                    BivariatePolynomial::new(geometry_vec([geometry_vec([
-                        Real::zero(),
-                        Real::one(),
-                    ])?])?)
+                    tensor::v_pullback()?
                 };
                 let chart = image(complement)?;
                 chart

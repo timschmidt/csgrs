@@ -12,7 +12,7 @@ fn q(n: i32, d: i32) -> Real {
 }
 
 /// Isolate the unique real cube root of one half between 3/4 and 7/8.
-fn selected() -> CurveParameter2 {
+pub(super) fn selected() -> CurveParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
             BezierParameterPolynomial::try_new_power_basis(vec![

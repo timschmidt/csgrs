@@ -2,7 +2,6 @@
 
 use super::*;
 use hypercurve::{CurvePoint2, CurvePointRationalForm2 as Form};
-use hypersolve::BivariatePolynomial;
 
 /// Rational numerators and an optional common positive square-root denominator.
 struct Parts {
@@ -10,19 +9,6 @@ struct Parts {
     coordinates: [Form; 3],
     /// Absent for unscaled forms, otherwise the square of their common positive divisor.
     divisor_squared: Option<PositiveForm>,
-}
-
-/// Unit polynomial denominator for constant and affine coordinate queries.
-fn one() -> BivariatePolynomial {
-    BivariatePolynomial::new(vec![vec![Real::one()]])
-}
-/// Project the first planar coordinate with numerator x.
-fn x() -> BivariatePolynomial {
-    BivariatePolynomial::new(vec![vec![], vec![Real::one()]])
-}
-/// Project the second planar coordinate with numerator y.
-fn y() -> BivariatePolynomial {
-    BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]])
 }
 
 /// Build x, y and z in order, propagating the first failed coordinate query.
@@ -161,8 +147,8 @@ impl GeometricVector3 {
                 let origin: CurvePoint2 = hypercurve::Point2::from_values(0, 0).into();
                 forms3(|i| {
                     Ok(origin.rational_form(
-                        BivariatePolynomial::new(vec![vec![vector[i].clone()]]),
-                        one(),
+                        tensor::constant_pullback(vector[i].clone())?,
+                        tensor::constant_pullback(Real::one())?,
                     )?)
                 })?
             }
@@ -183,9 +169,18 @@ impl GeometricVector3 {
                 let xy = derivative(Axis::X)?;
                 let xz = derivative(Axis::Z)?;
                 let coordinates = [
-                    xy.rational_form(x(), one())?,
-                    xy.rational_form(y(), one())?,
-                    xz.rational_form(y(), one())?,
+                    xy.rational_form(
+                        tensor::u_pullback()?,
+                        tensor::constant_pullback(Real::one())?,
+                    )?,
+                    xy.rational_form(
+                        tensor::v_pullback()?,
+                        tensor::constant_pullback(Real::one())?,
+                    )?,
+                    xz.rational_form(
+                        tensor::v_pullback()?,
+                        tensor::constant_pullback(Real::one())?,
+                    )?,
                 ];
                 match &image.transform {
                     Some(map) => transform_forms(&coordinates, map)?,
@@ -233,6 +228,9 @@ impl GeometricVector3 {
     /// Compares the exact dot product with an authored value. Correlated
     /// fields and positive root divisors survive the comparison. Unavailable
     /// joins of different selected fields return a typed blocker.
+    /// When a represented operand joins a selected one, each stored
+    /// component enters as a constant over one. A refused coefficient
+    /// table stops the comparison with numeric exhaustion.
     /// A structurally zero right-hand side needs only oriented directions, so it also
     /// admits selected parallel vectors whose radical speeds are unavailable.
     pub fn compare_dot(&self, other: &Self, rhs: &Real) -> GeometryResult<Ordering> {
@@ -383,8 +381,14 @@ impl GeometricVector3 {
         direction: &CurveVector2,
     ) -> GeometryResult<Self> {
         let velocity = direction.coordinate_image()?;
-        let a = velocity.rational_form(x(), one())?;
-        let b = velocity.rational_form(y(), one())?;
+        let a = velocity.rational_form(
+            tensor::u_pullback()?,
+            tensor::constant_pullback(Real::one())?,
+        )?;
+        let b = velocity.rational_form(
+            tensor::v_pullback()?,
+            tensor::constant_pullback(Real::one())?,
+        )?;
         let u = u.parts()?;
         let v = v.parts()?;
         if u.divisor_squared.is_some() || v.divisor_squared.is_some() {
@@ -402,8 +406,8 @@ impl GeometricVector3 {
 fn planar_forms(point: &CurvePoint2, u: &Vector3, v: &Vector3) -> GeometryResult<[Form; 3]> {
     forms3(|i| {
         Ok(point.rational_form(
-            BivariatePolynomial::new(vec![vec![Real::zero(), v[i].clone()], vec![u[i].clone()]]),
-            one(),
+            tensor::affine_pullback(Real::zero(), u[i].clone(), v[i].clone())?,
+            tensor::constant_pullback(Real::one())?,
         )?)
     })
 }

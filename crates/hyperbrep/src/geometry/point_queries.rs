@@ -53,6 +53,8 @@ impl GeometricPoint3 {
 
     /// Exact affine projection into a nonsingular plane frame, retaining the
     /// whole joint point and the source's original denominator guards.
+    /// Both dual projections use the same original weight. Refusal of a
+    /// numerator or denominator table discards the entire projected point.
     pub(crate) fn projected_to_plane_frame(
         &self,
         origin: &Point3,
@@ -82,28 +84,31 @@ impl GeometricPoint3 {
                     image.linear_form(point, &dual[1])?,
                 ];
                 use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale};
-                let numerators = std::array::from_fn(|i| {
-                    bivariate_add(
+                let numerator = |i: usize| -> GeometryResult<BivariatePolynomial> {
+                    Ok(bivariate_add(
                         forms[i].numerator(),
-                        &bivariate_scale(forms[i].denominator().clone(), &constants[i]),
-                    )
-                });
-                let map = hypercurve::RationalMap2::new(numerators, forms[0].denominator().clone());
+                        &bivariate_scale(
+                            tensor::copy_pullback(forms[i].denominator())?,
+                            &constants[i],
+                        ),
+                    ))
+                };
+                let map = hypercurve::RationalMap2::new(
+                    [numerator(0)?, numerator(1)?],
+                    tensor::copy_pullback(forms[0].denominator())?,
+                );
                 return Ok(point.rational_image(&map)?);
             }
             if let Some(frame) = self.planar_source() {
-                let polynomials = std::array::from_fn(|i| {
-                    BivariatePolynomial::new(vec![
-                        vec![
-                            dual[i].dot(&Vector3::from(frame.origin.clone())) + &constants[i],
-                            dual[i].dot(frame.v),
-                        ],
-                        vec![dual[i].dot(frame.u)],
-                    ])
-                });
+                let numerator = |i: usize| {
+                    let constant =
+                        dual[i].dot(&Vector3::from(frame.origin.clone())) + &constants[i];
+                    let v_scale = dual[i].dot(frame.v);
+                    tensor::affine_pullback(constant, dual[i].dot(frame.u), v_scale)
+                };
                 return Ok(frame.point.rational_image(&hypercurve::RationalMap2::new(
-                    polynomials,
-                    BivariatePolynomial::new(vec![vec![Real::one()]]),
+                    [numerator(0)?, numerator(1)?],
+                    tensor::constant_pullback(Real::one())?,
                 ))?);
             }
             let PointData3::CurveImage(image) = &self.data else {

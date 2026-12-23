@@ -6785,6 +6785,29 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#tensor-section-storage-22-december-2026",
       "limits": "Line sections require isolated contacts. Carrier sections depend on UV topology and injectivity evidence. Scalar operations, shared owners and solver allocation remain outside the local checks."
+    },
+    {
+      "id": "selected-surface-storage",
+      "source_base_revision": "ebf287be6",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check local tables for selected rational surface images, first partials, spatial projections and vector forms. Preserve the joint chart and original denominator guard on retry.",
+      "source": "../src/geometry/surface_point/rational.rs",
+      "regressions": [
+        "selected_patch_storage_retry",
+        "selected_point_query_storage_retry",
+        "selected_plane_frame_storage_retry",
+        "selected_extrusion_storage_retry",
+        "selected_partial_dot_storage_retry",
+        "selected_patch_dispatch",
+        "joint_tensor_images_compose_transform_and_replay",
+        "selected_rational_extrusions_and_knot_boundaries",
+        "nurbs_second_span_and_final_endpoint",
+        "tensor_coincidence_preserves_projection_failure",
+        "selected_tensors_normals_and_native_knot_charts",
+        "native_vector_algebra_affine_transport_and_replay"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#selected-surface-storage-22-december-2026",
+      "limits": "Selected queries require a supported field and the original denominator evidence. Scalar operations, shared owners and solver allocation remain outside the local checks."
     }
   ],
   "work_packages": [

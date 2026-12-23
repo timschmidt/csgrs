@@ -610,6 +610,20 @@ profile fields remain typed frontiers. NURBS preserve native knot ownership,
 including nonsmooth internal knots and the closed final endpoint. The derivative
 at a nonsmooth knot is the owned span's derivative, not a two-sided limit.
 
+For a [selected rational surface point](../../../docs/research/rustdoc-audit.md#selected-surface-storage-22-december-2026),
+retain the UV selection and the original nonzero weight W.
+A component X/W has partial (X′W−XW′)/W² in the selected
+chart. The two NURBS partials use the original knot units.
+An extruded line, rational Bézier or NURBS profile uses the
+homogeneous displacement vW times the sweep direction.
+The v partial is the direction itself.
+
+Refusal of a local basis copy, weight grid, plane projection
+or coefficient table returns numeric exhaustion. The same
+applies to the constant forms that represent a Cartesian
+direction in a mixed dot product. Scalar and solver storage,
+shared owners and copies inside Hypercurve have separate limits.
+
 Shared-field spatial cross/dot/length/equality and normalization queries retain
 positive root branches. Parallel-offset unit normals and zero-dot comparisons
 can discard a proved positive speed factor; full radical derivative magnitudes

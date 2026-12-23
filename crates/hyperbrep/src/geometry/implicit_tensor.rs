@@ -363,13 +363,13 @@ fn swapped_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZer
     let set = decompose_unit_square(&bivariate_swap_parameters(equation))?;
     let swap = RationalMap2::new(
         [
-            BivariatePolynomial::new(geometry_vec([geometry_vec([Real::zero(), Real::one()])?])?),
+            tensor::v_pullback()?,
             BivariatePolynomial::new(geometry_vec([
                 geometry_vec([Real::zero()])?,
                 geometry_vec([Real::one()])?,
             ])?),
         ],
-        BivariatePolynomial::new(geometry_vec([geometry_vec([Real::one()])?])?),
+        tensor::constant_pullback(Real::one())?,
     );
     Ok(UnitSquareZeros {
         curves: collect_geometry(
