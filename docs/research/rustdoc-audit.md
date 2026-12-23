@@ -58317,6 +58317,96 @@ Local evidence branch `rustdoc-selected-sign-rotation-20261223` at
 `f4c5e77e090d354c0508f182dbe0c6a6e390cc06` retains `docs/evidence/2026-12-23-selected-sign-rotation`
 (160 files, 1,109,836 bytes, digest `5d878823d5228d1249e664f4e7ec3cf833c269040fccc7fc177629412490c454`).
 
+## Semicircle signs (23 December 2026)
+
+**Scope.** P4, P6, P8–P10, P14, P19–P20 and P35–P37. Reviewed
+the selected sign consumers in `crates/hypercurve/src/bezier_offset.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+and `crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`.
+Traced the contact and projection fallbacks, finite clipping,
+authored tangency, translated frames and the general pair solver.
+This is a partial review. No public signature changed.
+
+**Reproduction and correction.** On `b5b47392e`, extracted the
+existing clipping closure unchanged for a direct test. The sole
+real root of (8t³ − 1)² is 1/2. With its isolator spanning zero,
+a denied first refinement and a refused seven-entry comparison row
+both yielded `Predicate`. The typed strict sign now reports
+`BudgetExhausted` and `StorageUnavailable` separately. The original
+selection retries strictly between zero and one. Both projection
+orders stop on a refused sign before any approximate tie. The
+optional bounds and displaced endpoint attempts preserve explicit
+resource refusals. A declined proof can still lead to a tensor solve.
+
+The translated pair helper formerly declined a supplied center
+relation despite a prior denial. Its caller already polled before
+fallback. The helper now returns the stop itself. In
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` the live
+relation still defers. Independent unit halves two units apart
+share just the first start and second end with zero tangent cross.
+The line y = 2 misses the upper unit half and y = 1 touches at
+(0, 1), with and without clipping. The line tests already passed
+on the parent. The translation test pins ten exact rational
+comparisons with debug assertions and five without. The first test
+assumed ten in both profiles. The original release probe also
+reported five. See the [measurements](feature-tradeoffs.md#semicircle-signs-23-december-2026)
+and `crates/hypercurve/CHANGELOG.md`.
+
+**Test infrastructure.** Rechecked the thread-local counter and
+deadline in `crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs`.
+The allocator refuses one matching request only when armed by the
+clipping regression. The existing zero-duration test aborted on
+WASI Preview 1 during watchdog startup. Unsupported threads now
+leave elapsed-time checks at entry and return. Other startup failures
+fail the route. The test also checks cancellation inside the callback.
+A threadless host cannot interrupt a running callback.
+
+Reviewed `crates/hyperpath/tests/dispatch_trace.rs` in full. Its
+warm keepout fixture failed on the merged baseline. Compared with
+`226f7ae13`, all 29 original dispatch rows matched in isolation and
+with prior clearance work in the same order. The only addition was
+14 pooled integer negations introduced by `d8728dded`. The test
+requires exactly those 14 plus the original 2,562 events, including
+1,427 original exact reducer events. The original 715 predicate events and 674 sign or zero
+queries remain fixed. Temporary rational counts fell from 516 to 502 in isolation
+and 540 to 526 after clearance. An experimental absolute count
+failed with that different cache history. The permanent checks pin
+dispatch independently of that history.
+
+**Rustdoc.** Both public and private Hypercurve builds passed with
+all features and without defaults. Checked hidden pages, fields,
+links and expanded tests for all-feature native (3,104), no-default
+native (3,014) and all-feature WASI (3,100). All test names matched
+and had prose. The 24 omitted files without defaults belong to SVG,
+Hershey, interval ranges, triangulation and comparative benchmarks.
+Both all-feature test builds included every source. Plain hidden docs omitted
+prose for 110, 105 and 110 compiler-generated Eq checks respectively.
+Verified annotated companions and indexes. Checked test functions in
+compiler expansions because Rustdoc omits harness entries. The Hyperpath integration
+target had three documented items and two documented tests.
+
+The six edited Rust files have 2,695 literal descriptions for 2,725
+declarations. All 30 exceptions are module declarations. Across
+the tree 99,854 of 101,614 declarations have literal docs, including
+all 1,249 block locals. Verified 1,757 external declarations against
+1,451 files with inner docs. Three inclusions use README examples.
+Semantic review, other configurations and optional selected-root
+equality and order proofs remain open.
+
+**Validation.** Formatting, affected Clippy checks, repository checks,
+Hyperpath private links and downstream library checks passed.
+Hypercurve passed 33 selected release library tests and 144
+release integration cases. The no-default and WASI suites each
+passed 26 tests. The two ignored long K06 experiments stayed
+outside these runs. Hyperpath passed 673 release cases and the two
+dispatch tests in debug and on WASI. Five Hypersolve sign and order
+tests passed. The expanded-test tool passed its six cases on nightly after stable
+rejected the compiler expansion flag. The owner waived full CI.
+
+Local evidence branch `rustdoc-semicircle-signs-20261223` at
+`84dda614be939b85ffa6d478267506c3864933aa` retains `docs/evidence/2026-12-23-semicircle-signs`
+(195 files, 1,951,237 bytes, digest `47ebb2d9f8f521bd3f80c2f6480af7b549acdb71810a44ee467bca72213c7b78`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58325,9 +58415,10 @@ inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
 Follow optional Sturm and GCD results in remaining resultants and
-selected fibers. Follow the remaining optional order, equality,
-sign and parameter proofs in Hypercurve, including semicircle frame,
-center, chord, pair and translation fallbacks. Check Hyperpath arrangement
+selected fibers. Hypercurve has migrated its direct selected sign
+calls. Check optional order, equality and parameter proofs next,
+including semicircle frame and center identification, certified
+translation and affine tensor basis construction. Check Hyperpath arrangement
 order after a refused proof. Check the tagged tensor norm,
 relation normalization, rank-one cancellation, optional inverse proofs,
 scalar limb growth, mixed and unit-argument polynomial evaluation

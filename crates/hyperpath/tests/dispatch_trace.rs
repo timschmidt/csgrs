@@ -49,8 +49,9 @@ fn exact_clearance_fast_path_does_not_request_approximation() {
     assert_eq!(correlation.unknown_fact_events, 0);
 }
 
-/// Pin the existing integer path when a four-sided keepout blocks the
-/// preferred bump. Extra endpoint proof work belongs only to a missing fact.
+/// A four-sided keepout blocks the preferred bump. Pin the original
+/// integer dispatch separately from negations that now reuse a published
+/// opposite integer. Each such reuse saves one rational temporary.
 #[test]
 fn orthogonal_keepout_integer_dispatch() {
     use hyperpath::{MeanderKeepout, OffsetSide, keepout_aware_detour_meander};
@@ -76,8 +77,12 @@ fn orthogonal_keepout_integer_dispatch() {
         let _recording = hyperreal::dispatch_trace::recording_scope();
         let routed = route();
         assert_eq!(routed.selected_sides, [OffsetSide::Right]);
-        let observed = hyperreal::dispatch_trace::snapshot_trace().correlation_summary();
-        assert_eq!(observed.dispatch_events, 2562);
+        let trace = hyperreal::dispatch_trace::snapshot_trace();
+        let observed = trace.correlation_summary();
+        let pooled = trace.path_count("rational", "neg", "pooled-integer");
+        assert_eq!(pooled, 14);
+        assert_eq!(observed.dispatch_events, 2562 + pooled);
+        assert_eq!(observed.exact_reducer_events, 1427 + pooled);
         assert_eq!(observed.predicate_events, 715);
         assert_eq!(observed.sign_or_zero_query_events, 674);
         assert_eq!(observed.approximation_events, 0);

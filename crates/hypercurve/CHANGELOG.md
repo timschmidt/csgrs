@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Semicircle intersections and chord ordering preserve work and
+  storage failures from strict signs of selected roots. A refused
+  sign stops contact selection or ordering before a fallback can
+  report a result.
+
 - Semicircle parameter recovery from selected dot and cross products
   preserves resource failures from strict sign queries. A stopped
   quarter-turn proof on unit radials blocks the general product

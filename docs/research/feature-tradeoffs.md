@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Semicircle signs (23 December 2026)
+
+Keep the [contact and order changes](rustdoc-audit.md#semicircle-signs-23-december-2026).
+Strict sign decisions now preserve a refused comparison. Optional
+specializations check the work scope before trying another proof.
+
+Against `b5b47392e`, debug probes on x86-64 Linux matched the four
+dispatch snapshots and selected outputs for a finite tangent and an
+externally tangent pair under both policies. All 20 batches of 20
+warmed calls matched in allocation traffic. Per line section the
+caller requested 41,318 bytes in 697 calls. Per circle pair it
+requested 6,364 bytes in 53 calls. Median times per call ranged
+from 1.28 to 1.30 ms and 164 to 170 µs across both revisions.
+These concurrent development runs support no speed claim.
+
+The instrumented test executable grew by 4,796 text bytes and
+536 data bytes. The probes include the test allocator and precede
+the watchdog and profile-specific test edits. They measure neither
+peak memory nor shipped sizes. The allocator checks for a single
+comparison layout in the library test binary. The additional check
+can affect benchmark overhead.
+
 ### Selected signs and quarter turns (23 December 2026)
 
 Keep the [strict comparison and rotation change](rustdoc-audit.md#selected-signs-and-quarter-turns-23-december-2026).

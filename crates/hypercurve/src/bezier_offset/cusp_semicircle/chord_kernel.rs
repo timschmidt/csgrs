@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Compare a represented line parameter with a finite chord endpoint
+/// by translating the selected root before taking its strict sign.
+/// Preserve resource refusals from either stage for a later retry.
+fn represented_chord_parameter_difference_sign(
+    parameter: &AlgebraicRootRepresentation,
+    value: &Real,
+) -> Classification<RealSign> {
+    let difference = decided!(represented_affine_coordinate(
+        &[(parameter, &Real::one())],
+        &(-value)
+    ));
+    represented_policy_sign(&difference, &CurveContext::STRICT)
+}
+
 impl BezierAlgebraicCuspSemicircle2 {
     /// Express the rational cusp frame over a common denominator positive at the selected root.
     /// Propagates an undecided denominator sign and rejects a zero denominator.
@@ -4935,6 +4949,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// bevels joining a normal-displaced endpoint to a two-support
     /// intersection point without carrying the unused start-radial axes
     /// through the line solve.
+    /// Unresolved bounds may defer to the endpoint or tensor solve. A work
+    /// or storage refusal stops before another proof or a contact report.
     pub(in crate::bezier_offset) fn represented_oblique_chord_intersections_in_domain(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -4942,6 +4958,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         certified_endpoint_incidence: Option<BezierCertifiedFiniteChordEndpointIncidence2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleChordIntersections2>> {
+        use crate::policy::{optional_predicate, optional_specialization};
         chord.validate_policy(policy)?;
         #[cfg(feature = "dispatch-trace")]
         {
@@ -4985,7 +5002,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         // from exact refining endpoint boxes before asking Hypersolve to
         // materialize either unit-displaced endpoint.  Interval dependency can
         // only delay this rejection; it cannot create a false negative.
-        if let Classification::Decided(center) = self.center_point_evidence(policy)? {
+        if let Some(center) = decided!(optional_predicate(self.center_point_evidence(policy)?), Ok)
+        {
             let radius_squared = self.radial_distance() * self.radial_distance();
             let radius_squared = RealInterval {
                 lower: radius_squared.clone(),
@@ -4996,14 +5014,20 @@ impl BezierAlgebraicCuspSemicircle2 {
             let mut end_bounds = AlgebraicChordEndpointBoundsRefinement2::new(chord.end(), policy);
             let mut center_bounds = AlgebraicChordEndpointBoundsRefinement2::new(&center, policy);
             for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-                let start_bounds = start_bounds.refine_to(refinement_steps);
-                let end_bounds = end_bounds.refine_to(refinement_steps);
-                let center_bounds = center_bounds.refine_to(refinement_steps);
-                let (
-                    Classification::Decided(start_bounds),
-                    Classification::Decided(end_bounds),
-                    Classification::Decided(center_bounds),
-                ) = (start_bounds, end_bounds, center_bounds)
+                let start_bounds = decided!(
+                    optional_predicate(start_bounds.refine_to(refinement_steps)),
+                    Ok
+                );
+                let end_bounds = decided!(
+                    optional_predicate(end_bounds.refine_to(refinement_steps)),
+                    Ok
+                );
+                let center_bounds = decided!(
+                    optional_predicate(center_bounds.refine_to(refinement_steps)),
+                    Ok
+                );
+                let (Some(start_bounds), Some(end_bounds), Some(center_bounds)) =
+                    (start_bounds, end_bounds, center_bounds)
                 else {
                     continue;
                 };
@@ -5092,17 +5116,18 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
             }
         }
-        match self.represented_parallel_endpoint_oblique_chord_intersections_in_domain(
-            chord,
-            clip_to_finite_chord,
-            certified_endpoint_incidence,
-            policy,
-        )? {
-            Classification::Decided(Some(intersections)) => {
-                return Ok(Classification::Decided(intersections));
-            }
-            Classification::Decided(None) => {}
-            Classification::Uncertain(_) => {}
+        if let Some(intersections) = decided!(
+            optional_specialization(
+                self.represented_parallel_endpoint_oblique_chord_intersections_in_domain(
+                    chord,
+                    clip_to_finite_chord,
+                    certified_endpoint_incidence,
+                    policy,
+                )?
+            ),
+            Ok
+        ) {
+            return Ok(Classification::Decided(intersections));
         }
         let start = match represented_point_evidence_coordinates(chord.start(), policy)? {
             Classification::Decided(point) => point,
@@ -5238,31 +5263,35 @@ impl BezierAlgebraicCuspSemicircle2 {
             represented_dense_value_refined(&direction_squared, &sources),
             Ok
         );
-        match represented_strict_sign(&direction_squared_value) {
-            Some(RealSign::Positive) => {}
-            Some(RealSign::Zero) => {
+        match decided!(
+            represented_policy_sign(&direction_squared_value, &CurveContext::STRICT),
+            Ok
+        ) {
+            RealSign::Positive => {}
+            RealSign::Zero => {
                 return Err(CurveError::Topology(
                     "a retained affine chord collapsed during represented circle incidence".into(),
                 ));
             }
-            Some(RealSign::Negative) => {
+            RealSign::Negative => {
                 return Err(CurveError::Topology(
                     "a represented chord direction had negative squared length".into(),
                 ));
             }
-            None => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
         }
         let discriminant_value =
             decided!(represented_dense_value_refined(&discriminant, &sources), Ok);
-        let branches: &[i8] = match represented_strict_sign(&discriminant_value) {
-            Some(RealSign::Negative) => {
+        let branches: &[i8] = match decided!(
+            represented_policy_sign(&discriminant_value, &CurveContext::STRICT),
+            Ok
+        ) {
+            RealSign::Negative => {
                 return Ok(Classification::Decided(
                     BezierAlgebraicCuspSemicircleChordIntersections2::NoContacts,
                 ));
             }
-            Some(RealSign::Zero) => &[0],
-            Some(RealSign::Positive) => &[-1, 1],
-            None => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
+            RealSign::Zero => &[0],
+            RealSign::Positive => &[-1, 1],
         };
         let tangent_dot = decided!(represented_dense_value_refined(&tangent_dot, &sources), Ok);
         let chord_normal_angular_system = if let Some(chord_normal) = self.data.frame.chord_normal()
@@ -5305,15 +5334,6 @@ impl BezierAlgebraicCuspSemicircle2 {
             None
         };
         let radius_squared = self.radial_distance() * self.radial_distance();
-        let parameter_difference_sign = |parameter: &AlgebraicRootRepresentation, value: &Real| {
-            match represented_affine_coordinate(&[(parameter, &Real::one())], &(-value)) {
-                Classification::Decided(difference) => match represented_strict_sign(&difference) {
-                    Some(sign) => Classification::Decided(sign),
-                    None => Classification::Uncertain(UncertaintyReason::Predicate),
-                },
-                Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            }
-        };
         let mut contacts = Vec::with_capacity(branches.len());
         let mut retained_contacts = Vec::with_capacity(branches.len());
         for &branch in branches {
@@ -5435,11 +5455,11 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let chord_location = if clip_to_finite_chord {
                 let start_sign = decided!(
-                    parameter_difference_sign(&chord_parameter, &Real::zero()),
+                    represented_chord_parameter_difference_sign(&chord_parameter, &Real::zero()),
                     Ok
                 );
                 let end_sign = decided!(
-                    parameter_difference_sign(&chord_parameter, &Real::one()),
+                    represented_chord_parameter_difference_sign(&chord_parameter, &Real::one()),
                     Ok
                 );
                 if start_sign == RealSign::Negative || end_sign == RealSign::Positive {
@@ -5466,10 +5486,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                     Ok
                 )
             };
-            let tangent_cross_sign = match represented_strict_sign(&tangent_cross) {
-                Some(sign) => sign,
-                None => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
-            };
+            let tangent_cross_sign = decided!(
+                represented_policy_sign(&tangent_cross, &CurveContext::STRICT),
+                Ok
+            );
             contacts.push(BezierAlgebraicCuspSemicircleChordContact2 {
                 branch,
                 projective_parameter: None,
@@ -8626,4 +8646,45 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
             }
         }
     }
+}
+
+/// The only real root of (8t³ − 1)² is 1/2. Its wide isolator forces a
+/// comparison at the left endpoint. Distinguish a refused comparison row
+/// from denied refinement and retry both endpoints on the same selection.
+#[test]
+fn represented_chord_clip_preserves_refusal() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let mut parameter = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    parameter.polynomial_coefficients = [1, 0, 0, -16, 0, 0, 64].map(Real::from).to_vec();
+    parameter.interval.lower = Real::from(-1);
+    parameter.interval.upper = Real::one();
+    parameter.interval.exact_root = None;
+    parameter.validation = hypersolve::validate_algebraic_root_representation(
+        &parameter,
+        hypersolve::PredicatePolicy::STRICT,
+    );
+    assert!(parameter.is_valid());
+    let sign = |endpoint| represented_chord_parameter_difference_sign(&parameter, &endpoint);
+    assert_eq!(
+        crate::bezier_offset::k06_selected_field_bench::refuse_comparison_row(
+            || sign(Real::zero())
+        ),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let attempt = with_budget(WorkBudget::ZERO, || {
+        assert_eq!(
+            sign(Real::zero()),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(attempt.usage.refinements, 0);
+    assert_eq!(
+        sign(Real::zero()),
+        Classification::Decided(RealSign::Positive)
+    );
+    assert_eq!(
+        sign(Real::one()),
+        Classification::Decided(RealSign::Negative)
+    );
 }

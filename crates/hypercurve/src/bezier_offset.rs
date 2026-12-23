@@ -136,9 +136,9 @@ use hypersolve::represented_root::{
     represented_affine_coordinate, represented_affine_tensor_basis,
     represented_dense_value_refined, represented_order_to_real, represented_policy_sign,
     represented_projective_line_intersection, represented_quarter_turns, represented_ratio,
-    represented_roots_strictly_equal, represented_strict_order, represented_strict_sign,
-    represented_tensor_nested_ratio, represented_tensor_ratio, represented_univariate_coordinate,
-    represented_vector_dot_cross, same_positive_root_sheet_signs,
+    represented_roots_strictly_equal, represented_strict_order, represented_tensor_nested_ratio,
+    represented_tensor_ratio, represented_univariate_coordinate, represented_vector_dot_cross,
+    same_positive_root_sheet_signs,
 };
 use hypersolve::tensor_support::{
     bivariate_dense_tensor, bivariate_tensor_with_output_axis,
@@ -11384,6 +11384,7 @@ fn admit_optional_projection(admission: Classification<()>) -> CurveResult<bool>
 /// Try small boxes, retained field comparisons and exact coordinate
 /// differences before deeper refinement. A bounded pass stops at eight
 /// steps. Only overlapping valid 512-step boxes permit a qualified tie.
+/// Refused difference construction or sign comparison stops refinement.
 fn algebraic_chord_point_coordinate_order_fallback(
     first: &CurvePoint2,
     second: &CurvePoint2,
@@ -11454,9 +11455,10 @@ fn algebraic_chord_point_coordinate_order_fallback(
                 (&second_coordinates[coordinate_index], &Real::from(-1_i8)),
             ],
             &Real::zero(),
-        ))) && let Some(sign) =
-            decided!(decided_after_work(represented_strict_sign(&difference)))
-        {
+        ))) && let Some(sign) = decided!(optional_predicate(represented_policy_sign(
+            &difference,
+            &CurveContext::STRICT
+        ))) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -14689,6 +14691,7 @@ fn projected_delta_order(
 /// Try native and cardinal decisions, then local boxes and the selected
 /// coordinate field. Only a certified overlap after 512 refinement steps
 /// permits the requested approximate tie. A zero vector projects to zero.
+/// A refused strict sign proof stops before terminal refinement.
 pub(crate) fn algebraic_chord_point_linear_order_to_exact(
     point: &CurvePoint2,
     origin: &Point2,
@@ -14810,8 +14813,10 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
                 &offset
             )),
             Ok
-        ) && let Some(sign) = represented_strict_sign(&projection)
-        {
+        ) && let Some(sign) = decided!(
+            optional_predicate(represented_policy_sign(&projection, &CurveContext::STRICT)),
+            Ok
+        ) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",

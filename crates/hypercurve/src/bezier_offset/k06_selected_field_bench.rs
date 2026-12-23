@@ -19,9 +19,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-/// Test allocator forwarding requests to the system after recording their
-/// sizes on the calling thread. Counts allocation traffic, including requests
-/// that may fail. It does not measure peak live storage or worker traffic.
+/// Count allocation traffic on this thread, including failed requests.
+/// The clipping regression can refuse one checked comparison row. Other
+/// requests go to the system. Neither peak live storage nor worker traffic
+/// contributes to the benchmark totals on the calling thread.
 struct CountingAllocator;
 /// Shared by all tests linked into this library test binary.
 #[global_allocator]
@@ -31,18 +32,43 @@ thread_local! {
     static CALLS: Cell<u64> = const { Cell::new(0) };
     /// Sum of requested sizes, counting a resize at its full new size.
     static BYTES: Cell<u64> = const { Cell::new(0) };
+    /// Reject the next seven-entry borrowed rational row on this thread only.
+    static REFUSE_ROW: Cell<bool> = const { Cell::new(false) };
 }
+
+/// Exercise the checked comparison allocation for the degree-six clipping
+/// fixture. Require the exact layout to be requested and disarm before retry.
+/// Only use with a query whose first matching allocation is fallible.
+pub(super) fn refuse_comparison_row<T>(query: impl FnOnce() -> T) -> T {
+    REFUSE_ROW.set(true);
+    let result = query();
+    assert!(
+        !REFUSE_ROW.replace(false),
+        "comparison row was never requested"
+    );
+    result
+}
+
 /// Add a request to each available thread-local counter. The benchmark
 /// assumes totals fit in u64. During thread teardown either update can decline.
 fn count(bytes: usize) {
     let _ = CALLS.try_with(|calls| calls.set(calls.get() + 1));
     let _ = BYTES.try_with(|total| total.set(total.get() + bytes as u64));
 }
-// SAFETY: every operation forwards unchanged to the system allocator.
+// SAFETY: refusal returns null before allocating. All successful requests
+// and all deallocations use System with the original layout.
 unsafe impl GlobalAlloc for CountingAllocator {
-    /// Record the layout size and pass the caller's valid layout to `System`.
+    /// Count the request. Refuse the armed layout once, including it in
+    /// the totals. During thread teardown always delegate to the system.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(layout.size());
+        if layout == Layout::new::<[&hyperreal::Rational; 7]>()
+            && REFUSE_ROW
+                .try_with(|armed| armed.replace(false))
+                .unwrap_or(false)
+        {
+            return std::ptr::null_mut();
+        }
         unsafe { System.alloc(layout) }
     }
     /// Count one request and preserve the allocator's zero-initialization contract.
@@ -426,6 +452,8 @@ const AGREEMENT_DEADLINE: Duration = Duration::from_secs(120);
 /// publish success even if no work checkpoint observed cancellation.
 /// Blocking work can still overrun the allowance. Dropping the sender on
 /// unwind wakes the scoped watchdog without leaving a sleeping thread.
+/// Threadless hosts check elapsed time at entry and return. They cannot
+/// interrupt an active callback. Other watchdog startup errors fail the route.
 fn with_deadline<T>(
     limit: Duration,
     work: impl FnOnce() -> Result<T, Outcome>,
@@ -437,13 +465,21 @@ fn with_deadline<T>(
     std::thread::scope(|scope| {
         let (done, receiver) = channel();
         let watchdog = token.clone();
-        scope.spawn(move || {
+        let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
             if receiver.recv_timeout(limit.saturating_sub(start.elapsed()))
                 == Err(RecvTimeoutError::Timeout)
             {
                 watchdog.cancel();
             }
         });
+        if let Err(error) = worker
+            && error.kind() != std::io::ErrorKind::Unsupported
+        {
+            return Err(Outcome::Failed(format!("watchdog startup failed: {error}")));
+        }
+        if start.elapsed() >= limit {
+            token.cancel();
+        }
         let result = with_cancellable_budget(WorkBudget::UNLIMITED, &token, work);
         let elapsed = start.elapsed();
         let _ = done.send(());
@@ -902,6 +938,13 @@ fn k06_qualified_agreement_is_not_certified() {
 #[test]
 fn k06_overdue_route_is_not_certified() {
     let overdue = with_deadline(Duration::ZERO, || Ok(42)).unwrap_err();
+    let checked = with_deadline(Duration::ZERO, || {
+        let stop = hypersolve::work_budget::exhaustion().expect("expired budget");
+        assert_eq!(stop.kind(), hypersolve::work_budget::WorkKind::Cancellation);
+        Ok(42)
+    })
+    .unwrap_err();
+    assert!(matches!(&checked, Outcome::Uncertain(reason) if reason.contains("deadline")));
     assert!(matches!(&overdue, Outcome::Uncertain(reason) if reason.contains("deadline")));
     let empty = Outcome::Certified(Vec::new());
     let error = agreement(&empty, &overdue, &CurveContext::STRICT).unwrap_err();

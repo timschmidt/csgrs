@@ -35017,10 +35017,13 @@ fn independently_encoded_scaled_rotated_recursive_circles_intersect_exactly() {
             panic!("the transformed unit norm must remain representable");
         };
         assert_eq!(
-            represented_strict_sign(&unit_norm_residual),
-            Some(RealSign::Zero)
+            represented_policy_sign(&unit_norm_residual, &CurveContext::STRICT),
+            Classification::Decided(RealSign::Zero)
         );
-        assert_eq!(represented_strict_sign(&unit_cross), Some(RealSign::Zero));
+        assert_eq!(
+            represented_policy_sign(&unit_cross, &CurveContext::STRICT),
+            Classification::Decided(RealSign::Zero)
+        );
 
         let second = transformed.complementary_half();
         for (left, right) in [(&first, &second), (&second, &first)] {
@@ -63090,5 +63093,107 @@ fn represented_radial_rotation_preserves_denial_and_scale() {
         };
         assert_eq!(dot.exact_point_witness(), Some(&Real::from(-6 * x)));
         assert_eq!(cross.exact_point_witness(), Some(&Real::from(-6 * y)));
+    }
+}
+
+/// Neither the finite chord filter nor its supporting line may publish
+/// disjointness after denial. On retry y = 2 misses the unit circle and
+/// y = 1 touches the retained upper half at the chord midpoint.
+#[test]
+fn represented_chord_filter_preserves_refusal() {
+    use crate::test_support::{assert_same_point, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        for y in [2, 1] {
+            let chord = decided_ok(BezierAlgebraicChord2::try_new(
+                crate::test_support::point(-1, y).into(),
+                crate::test_support::point(1, y).into(),
+                &policy,
+            ));
+            for clip in [true, false] {
+                let query = || {
+                    circle
+                        .retained_represented_oblique_chord_intersections_in_domain(
+                            &chord, clip, None, &policy,
+                        )
+                        .unwrap()
+                };
+                crate::test_support::after_denial(|| {
+                    assert!(matches!(
+                        query(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ));
+                });
+                let Classification::Decided(contacts) = query() else {
+                    panic!("expected a decided line section")
+                };
+                if y == 2 {
+                    assert!(contacts.is_empty());
+                } else {
+                    let [contact] = contacts.as_slice() else {
+                        panic!("expected exactly one tangent")
+                    };
+                    assert_eq!(contact.tangent_cross_sign, RealSign::Zero);
+                    assert_same_point(&contact.point, &pt!(0, 1).into(), &policy);
+                }
+            }
+        }
+    }
+}
+
+/// The authored center relation normally defers to the general pair
+/// solver. A denied scope must stop before that handoff.
+#[test]
+fn represented_translation_preserves_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let other =
+            synthetic_independent_unit_cusp_semicircle_with_center_x(vec![Real::from(2)], &policy);
+        let query = |authored| {
+            circle
+                .represented_translation_pair_intersections(&other, authored, None, &policy)
+                .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                query(true),
+                Some(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        assert!(query(true).is_none());
+        #[cfg(feature = "dispatch-trace")]
+        let result = {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| query(false));
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                if cfg!(debug_assertions) { 10 } else { 5 }
+            );
+            result
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let result = query(false);
+        let Some(Classification::Decided(
+            BezierAlgebraicCuspSemicirclePairIntersections2::Contacts { contacts, .. },
+        )) = result
+        else {
+            panic!("expected a tangent")
+        };
+        let [contact] = contacts.as_slice() else {
+            panic!("expected one shared endpoint")
+        };
+        assert_eq!(contact.tangent_cross_sign, RealSign::Zero);
+        assert_eq!(
+            contact.first_location,
+            BezierAlgebraicCuspSemicircleContactLocation2::Start
+        );
+        assert_eq!(
+            contact.second_location,
+            BezierAlgebraicCuspSemicircleContactLocation2::End
+        );
     }
 }

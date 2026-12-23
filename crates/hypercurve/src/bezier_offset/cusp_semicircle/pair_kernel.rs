@@ -760,14 +760,23 @@ impl BezierAlgebraicCuspSemicircle2 {
             ) else {
                 return Ok(Classification::Decided(None));
             };
-            let location = match represented_strict_sign(&oriented_cross) {
+            let location = match decided!(
+                optional_predicate(represented_policy_sign(
+                    &oriented_cross,
+                    &CurveContext::STRICT
+                )),
+                Ok
+            ) {
                 Some(RealSign::Positive) => BezierAlgebraicCuspSemicircleContactLocation2::Interior,
                 Some(RealSign::Negative) => {
                     return Ok(decided_after_work(Some(
                         BezierRepresentedAuthoredTangent2::OutsideRetainedHalf,
                     )));
                 }
-                Some(RealSign::Zero) => match represented_strict_sign(&dot) {
+                Some(RealSign::Zero) => match decided!(
+                    optional_predicate(represented_policy_sign(&dot, &CurveContext::STRICT)),
+                    Ok
+                ) {
                     Some(RealSign::Positive) => {
                         BezierAlgebraicCuspSemicircleContactLocation2::Start
                     }
@@ -964,6 +973,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// after exact affine-image replay proves both rational center deltas. The
     /// support discriminant remains a canonical `Real`, and each accepted
     /// contact keeps its exact radial for lazy angular predicates.
+    /// Denied work precludes a handoff to the general solver. Refusal of
+    /// the strict tangent sign precludes publication of the contact list.
     pub(in crate::bezier_offset) fn represented_translation_pair_intersections(
         &self,
         other: &Self,
@@ -971,6 +982,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         structural_translation: Option<&[Real; 2]>,
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<BezierAlgebraicCuspSemicirclePairIntersections2>>> {
+        if let Classification::Uncertain(reason) = decided_after_work(()) {
+            return Ok(Some(Classification::Uncertain(reason)));
+        }
         let mut materialized_frames = None;
         let [dx, dy] = if let Some(translation) = structural_translation {
             translation.clone()
@@ -1131,11 +1145,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                 AlgebraicRootRepresentation::from_exact_value(&(&turn_product * &signed_radical));
             let tangent_dot =
                 AlgebraicRootRepresentation::from_exact_value(&(&turn_product * &radial_dot));
-            let Some(tangent_cross_sign) = represented_strict_sign(&tangent_cross) else {
-                return Ok(Some(Classification::Uncertain(
-                    UncertaintyReason::Predicate,
-                )));
-            };
+            let tangent_cross_sign =
+                match represented_policy_sign(&tangent_cross, &CurveContext::STRICT) {
+                    Classification::Decided(sign) => sign,
+                    Classification::Uncertain(reason) => {
+                        return Ok(Some(Classification::Uncertain(reason)));
+                    }
+                };
             contacts.push(BezierAlgebraicCuspSemicirclePairContact2 {
                 branch,
                 first_location,
@@ -1193,6 +1209,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Rank-independent exact circle-pair fallback. Compact fixed-field
     /// systems remain the first choice; this path materializes only the two
     /// circle frames and the retained outputs needed by later topology.
+    /// A refused center, discriminant or tangent sign aborts the whole
+    /// classification, including when an earlier branch yielded a contact.
     pub(in crate::bezier_offset) fn represented_pair_intersections(
         &self,
         other: &Self,
@@ -1376,10 +1394,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let q_value = decided!(represented_dense_value_refined(&q, &sources), Ok);
-        let q_sign = represented_strict_sign(&q_value);
+        let q_sign = decided!(represented_policy_sign(&q_value, &CurveContext::STRICT), Ok);
         match q_sign {
-            Some(RealSign::Positive) => {}
-            Some(RealSign::Zero) => {
+            RealSign::Positive => {}
+            RealSign::Zero => {
                 return self.represented_coincident_pair_intersections(
                     other,
                     &first_frame,
@@ -1389,29 +1407,26 @@ impl BezierAlgebraicCuspSemicircle2 {
                     policy,
                 );
             }
-            Some(RealSign::Negative) => {
+            RealSign::Negative => {
                 return Err(CurveError::Topology(
                     "a represented circle-pair center distance squared was negative".into(),
                 ));
             }
-            None => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-            }
         }
         let discriminant_value =
             decided!(represented_dense_value_refined(&discriminant, &sources), Ok);
-        let discriminant_sign = represented_strict_sign(&discriminant_value);
+        let discriminant_sign = decided!(
+            represented_policy_sign(&discriminant_value, &CurveContext::STRICT),
+            Ok
+        );
         let branches: &[i8] = match discriminant_sign {
-            Some(RealSign::Negative) => {
+            RealSign::Negative => {
                 return Ok(Classification::Decided(
                     BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts,
                 ));
             }
-            Some(RealSign::Zero) => &[0],
-            Some(RealSign::Positive) => &[-1, 1],
-            None => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-            }
+            RealSign::Zero => &[0],
+            RealSign::Positive => &[-1, 1],
         };
         let radial_dot_value = decided!(represented_dense_value_refined(&radial_dot, &sources), Ok);
         let turn_product = self.turn_sign() * other.turn_sign();
@@ -1630,9 +1645,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 );
                 (tangent_cross, tangent_dot)
             };
-            let Some(tangent_cross_sign) = represented_strict_sign(&tangent_cross) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-            };
+            let tangent_cross_sign = decided!(
+                represented_policy_sign(&tangent_cross, &CurveContext::STRICT),
+                Ok
+            );
             contacts.push(BezierAlgebraicCuspSemicirclePairContact2 {
                 branch,
                 first_location: first.location,
