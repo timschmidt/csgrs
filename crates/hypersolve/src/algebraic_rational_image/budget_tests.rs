@@ -89,7 +89,13 @@ fn rational_map_budget_failure_cannot_poison_elimination_or_later_selected_roots
         assert!(map.resultant_polynomial.get().is_none());
 
         assert_eq!(map.transform(&positive), expected);
-        assert!(map.resultant_polynomial.get().unwrap().is_some());
+        // Multiplying the three linear image factors yields y(y²−4y+2).
+        let eliminant = map.resultant_polynomial.get().unwrap();
+        assert_eq!(eliminant.len(), 4);
+        assert_eq!(eliminant[0], Real::zero());
+        assert_ne!(eliminant[3], Real::zero());
+        assert_eq!(eliminant[1], &eliminant[3] * Real::from(2));
+        assert_eq!(eliminant[2], &eliminant[3] * Real::from(-4));
         let radical = Real::from(2).sqrt().unwrap();
         for (source, selected_value) in [
             (&positive, Real::from(2) + &radical),
@@ -378,5 +384,63 @@ fn rational_image_domain_refinement_exhaustion_stops_before_elimination() {
             transform,
         );
         assert_eq!(retry.result.unwrap(), expected);
+    }
+}
+
+/// The cold cache belongs to the equation, but each thread must
+/// select its own value 2±√2 before and after the shared promotion.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn concurrent_map_selections_preserve_each_conjugate() {
+    use std::sync::Barrier;
+    let positive = root(&[0, -2, 0, 1], Real::one(), Real::from(2));
+    let negative = root(&[0, -2, 0, 1], Real::from(-2), Real::from(-1));
+    let numerator = [Real::zero(), Real::one(), Real::one()];
+    let denominator = [Real::one()];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let map = AlgebraicRootRationalMap::new(
+            &positive.polynomial_coefficients,
+            &numerator,
+            &denominator,
+            policy,
+        );
+        let start = Barrier::new(4);
+        std::thread::scope(|scope| {
+            for source in [&positive, &negative, &negative, &positive] {
+                let map = &map;
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    let report = map.transform(source);
+                    assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
+                    let image = report.representation.unwrap();
+                    let radical = Real::from(2).sqrt().unwrap();
+                    let expected = if source.interval.lower > Real::zero() {
+                        Real::from(2) + radical
+                    } else {
+                        Real::from(2) - radical
+                    };
+                    assert!(image.interval.lower < expected && expected <= image.interval.upper);
+                    assert_eq!(
+                        polynomial_vanishes_at_owned_root(
+                            &image.polynomial_coefficients,
+                            &[Real::from(2), Real::from(-4), Real::one()],
+                            &image.interval,
+                            policy
+                        ),
+                        Ok(true)
+                    );
+                    let warm = with_budget(
+                        WorkBudget {
+                            refinements: 4096,
+                            promotions: 0,
+                        },
+                        || map.transform(source),
+                    );
+                    assert_eq!(warm.usage.promotions, 0);
+                    assert_eq!(warm.result.unwrap().representation, Some(image));
+                });
+            }
+        });
     }
 }

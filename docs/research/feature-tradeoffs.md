@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational map retry (23 December 2026)
+
+Keep the checked point and rational map rows. A failed reduction on
+`6d4204206` could disable a valid map for later selections. A refused
+derivative or point equation could abort the process. See the
+[cache and retry regressions](rustdoc-audit.md#rational-map-retry-23-december-2026).
+
+On the positive sixth root of two, the same instrumented release
+test measured 12 paths under STRICT and APPROXIMATE_512. Reports,
+policies and dispatch trace text matched byte for byte. The table
+shows medians for 50 completed calls in µs from 32 alternating pairs
+on CPU 13. The last column shows the reduction in allocation calls
+and requested bytes per construction.
+
+| Map | STRICT before → after | APPROXIMATE_512 before → after | Calls and bytes saved |
+| --- | ---: | ---: | ---: |
+| Cancel x⁴+1 from (1+x²)(1+x⁴)/(1+x⁴) | 12,327 → 12,309 | 12,118 → 12,132 | 2 and 80 |
+| Same, prepared and warm | 7,364 → 7,330 | 7,391 → 7,353 | 0 and 0 |
+| Reduce x¹²−3 modulo x⁶−2 | 444 → 460 | 445 → 465 | 3 and 136 |
+| (1+x⁵)/(1+x⁴) | 8,193 → 8,315 | 8,158 → 8,273 | 4 and 216 |
+
+Revisit the slower source reduction and degree-five quotient when
+profiling determinant and map scratch. In the same run, the eight
+controls included both faster and slower medians. The warm square
+over one took 5,874 → 5,843 µs under STRICT. No measured maximum
+net live or peak live byte count increased. The probe counts heap
+requests on the constructing thread until the result is available,
+excluding allocator overhead, stack, prior retained inputs and
+concurrent work. Cold threads may duplicate preparation. No bound
+on global work or memory follows. The instrumented development
+binary grew from 7,107,880 to 7,114,936 bytes. Shipped artifact
+sizes were outside this comparison.
+
 ### Selected image storage (23 December 2026)
 
 Hypersolve now stops image construction when a checked proof or map

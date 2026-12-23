@@ -46,15 +46,15 @@ use crate::algebraic_polynomial_image::{
     transform_algebraic_root_polynomial_image,
 };
 use crate::integer_interpolation::{
-    interpolate_integer_samples_up_to_scale, primitive_integer_polynomial,
-    primitive_integer_polynomial_gcd,
+    interpolate_integer_samples_up_to_scale, primitive_gcd_rows, reserved_row, sturm_primitive_row,
 };
 use crate::interval::rational_interval_product;
+use crate::represented_root::copy_represented_root;
 use crate::resultant::{quotient_ring_resultant_polynomial, resultant_univariate_polynomials};
 use crate::root_isolation::{
     ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, AlgebraicImageEnclosure,
     IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
-    certify_algebraic_image_interval, copy_row, polynomial_div_rem,
+    certify_algebraic_image_interval, copy_row, derivative_row, divide_for_proof,
     polynomial_vanishes_at_owned_root, refine_isolated_univariate_polynomial_interval,
     square_free_for_proof,
 };
@@ -101,7 +101,7 @@ pub enum AlgebraicRootRationalImageStatus {
     /// A required component image encountered exact scalar data outside its
     /// rational-storage domain. Its nested report identifies the component.
     UnsupportedScalarRepresentation,
-    /// A checked domain, image, quotient or report row could not be
+    /// A checked domain, map, image, quotient or report row could not be
     /// reserved. A refused selection cannot trigger quotient fallback.
     StorageUnavailable,
 }
@@ -145,7 +145,7 @@ struct RationalImageBatchContext<'a> {
     /// proof row leaves this slot empty so a later numerator can retry.
     strengthened_domain: Option<RationalImageDomainEvidence>,
     /// Lazy primitive source coefficients for direct elimination.
-    source_polynomial: OnceLock<Option<Vec<Real>>>,
+    source_polynomial: OnceLock<Vec<Real>>,
     /// Certified predicate stages used for evaluation and selection.
     policy: PredicatePolicy,
 }
@@ -154,11 +154,11 @@ struct RationalImageBatchContext<'a> {
 /// Optional borrowed caches for map algebra that can be reused independently of the selected interval.
 struct RationalImageRetention<'a> {
     /// Optional cache of coefficient normalization and reduction.
-    direct_map: Option<&'a OnceLock<Option<DirectRationalMap>>>,
+    direct_map: Option<&'a OnceLock<DirectRationalMap>>,
     /// Optional cache of the prepared source coefficients.
-    source_polynomial: Option<&'a OnceLock<Option<Vec<Real>>>>,
+    source_polynomial: Option<&'a OnceLock<Vec<Real>>>,
     /// Optional cache of the image eliminant before selecting a real root.
-    resultant_polynomial: Option<&'a OnceLock<Option<Vec<Real>>>>,
+    resultant_polynomial: Option<&'a OnceLock<Vec<Real>>>,
 }
 
 /// Outcome of checking the original denominator more closely on the selected source root.
@@ -191,21 +191,32 @@ struct DirectRationalMap {
     /// Proved constant quotient when the coefficient vectors are proportional.
     constant_value: Option<Real>,
     /// Lazy numerator and denominator reduced modulo the defining source polynomial.
-    source_reduced_map: OnceLock<Option<Box<DirectRationalMap>>>,
+    source_reduced_map: OnceLock<Box<DirectRationalMap>>,
     /// Shared coefficients of p′q−pq′ for derivative bounds.
-    derivative_numerator: OnceLock<Option<Vec<Real>>>,
+    derivative_numerator: OnceLock<Vec<Real>>,
     /// Numerator and denominator scaled together to integer coefficients.
-    cleared_coefficients: OnceLock<Option<(Vec<Real>, Vec<Real>)>>,
+    cleared_coefficients: OnceLock<(Vec<Real>, Vec<Real>)>,
+}
+
+/// Publish a completed stage only. Callers racing on a cold slot can
+/// compute concurrently. They share the first successful publication,
+/// and a caller whose own computation failed still reports that error.
+fn retained_stage<T, E>(slot: &OnceLock<T>, build: impl FnOnce() -> Result<T, E>) -> Result<&T, E> {
+    if let Some(value) = slot.get() {
+        return Ok(value);
+    }
+    let value = build()?;
+    Ok(slot.get_or_init(|| value))
 }
 
 impl DirectRationalMap {
-    /// Cache the numerator of the derivative for monotonicity checks on pole-free intervals.
-    fn derivative_numerator(&self, policy: PredicatePolicy) -> Option<&[Real]> {
-        self.derivative_numerator
-            .get_or_init(|| {
-                rational_derivative_numerator(&self.numerator, &self.denominator, policy)
-            })
-            .as_deref()
+    /// Retain p′q−pq′ for monotonicity checks on pole-free intervals.
+    /// A failed product leaves the slot available for a later retry.
+    fn derivative_numerator(&self, policy: PredicatePolicy) -> Result<&[Real], SturmError> {
+        retained_stage(&self.derivative_numerator, || {
+            rational_derivative_numerator(&self.numerator, &self.denominator, policy)
+        })
+        .map(Vec::as_slice)
     }
 }
 
@@ -329,6 +340,14 @@ pub fn transform_algebraic_root_rational_images<const N: usize>(
 /// An explicit [`crate::work_budget`] scope may reuse an existing eliminant,
 /// but does not populate the elimination cache. Resource exhaustion therefore
 /// cannot become a retained negative result that prevents a later retry.
+/// Each map owns one slot each for its normalized map, primitive source
+/// and eliminant. A normalized map can retain one reduction modulo the
+/// source. Each form can retain its derivative numerator and one pair of
+/// jointly scaled rows. Only completed stages are published. Concurrent
+/// calls can duplicate cold work and share the first completed value.
+/// These counts do not limit coefficient bytes. There is no eviction.
+/// Dropping the map releases its slots. Construct a new map to reset them.
+///
 /// A refused copy, isolation or point-promotion row leaves a completed
 /// eliminant reusable. The eliminant alone never proves which image to select.
 pub struct AlgebraicRootRationalMap {
@@ -339,17 +358,19 @@ pub struct AlgebraicRootRationalMap {
     /// Authored denominator retained for every pole check.
     denominator_coefficients: Vec<Real>,
     /// Lazy algebraic reduction shared across matched roots.
-    direct_map: OnceLock<Option<DirectRationalMap>>,
+    direct_map: OnceLock<DirectRationalMap>,
     /// Primitive coefficients for matching source equations.
-    source_polynomial: OnceLock<Option<Vec<Real>>>,
+    source_polynomial: OnceLock<Vec<Real>>,
     /// Eliminant shared across matched roots before interval selection.
-    resultant_polynomial: OnceLock<Option<Vec<Real>>>,
+    resultant_polynomial: OnceLock<Vec<Real>>,
     /// Certified policy stages retained at map creation.
     policy: PredicatePolicy,
 }
 
 impl AlgebraicRootRationalMap {
-    /// Constructs one rational map over a defining source polynomial.
+    /// Copy the three coefficient slices and keep certified policy stages.
+    /// Allocation of these initial owned copies is infallible at the API
+    /// boundary. Domain checks and algebraic preparation start on use.
     pub fn new(
         source_polynomial_coefficients: &[Real],
         numerator_coefficients: &[Real],
@@ -439,7 +460,7 @@ impl AlgebraicRootRationalMap {
 /// coefficients and a combined degree of at most sixteen after map reduction.
 /// Selection checks the branch over the isolator, including pole separation
 /// for a reduced denominator and endpoint ownership for decreasing maps.
-/// A refused image count, source refinement or point-promotion row
+/// A refused map reduction, derivative, image count, source refinement or point-promotion row
 /// reports [`AlgebraicRootRationalImageStatus::StorageUnavailable`]
 /// without switching to a quotient of component images. Preparing the
 /// map and constructing a determinant have separate allocation costs.
@@ -667,22 +688,13 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
         }
         AlgebraicRootRationalEvaluationStatus::EvaluatedExactRationalWitness => {
             if let Some(value) = evaluation.exact_value.clone() {
-                let representation = exact_constant_representation(root, value, policy);
-                let status = if representation.is_valid() {
-                    AlgebraicRootRationalImageStatus::Transformed
-                } else {
-                    AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
-                };
-                return rational_image_report(
-                    status,
+                return selected_image_report(
                     numerator_coefficients,
                     denominator_coefficients,
                     evaluation,
-                    RationalImageArtifacts {
-                        representation: Some(representation),
-                        ..RationalImageArtifacts::default()
-                    },
-                    None,
+                    RationalImageArtifacts::default(),
+                    exact_constant_representation(root, value, policy)
+                        .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable),
                 );
             }
             return rational_image_report(
@@ -696,22 +708,13 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
         }
         AlgebraicRootRationalEvaluationStatus::EvaluatedExactRealWitness => {
             if let Some(value) = evaluation.exact_value.clone() {
-                let representation = canonical_linear_value_representation(root, value);
-                let status = if representation.is_valid() {
-                    AlgebraicRootRationalImageStatus::Transformed
-                } else {
-                    AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
-                };
-                return rational_image_report(
-                    status,
+                return selected_image_report(
                     numerator_coefficients,
                     denominator_coefficients,
                     evaluation,
-                    RationalImageArtifacts {
-                        representation: Some(representation),
-                        ..RationalImageArtifacts::default()
-                    },
-                    None,
+                    RationalImageArtifacts::default(),
+                    canonical_linear_value_representation(root, value)
+                        .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable),
                 );
             }
             return rational_image_report(
@@ -726,41 +729,20 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
         AlgebraicRootRationalEvaluationStatus::IntervalEvaluated => {}
     }
 
-    if let Some(attempt) = direct_rational_image_representation(
+    let attempt = direct_rational_image_representation(
         root,
         numerator_coefficients,
         denominator_coefficients,
         policy,
         retention,
-    ) {
-        let representation = match attempt {
-            Ok(representation) => representation,
-            Err(status) => {
-                return rational_image_report(
-                    status,
-                    numerator_coefficients,
-                    denominator_coefficients,
-                    evaluation,
-                    RationalImageArtifacts::default(),
-                    None,
-                );
-            }
-        };
-        let status = if representation.is_valid() {
-            AlgebraicRootRationalImageStatus::Transformed
-        } else {
-            AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
-        };
-        return rational_image_report(
-            status,
+    );
+    if !matches!(attempt, Err(AlgebraicRootRationalImageStatus::Undecided)) {
+        return selected_image_report(
             numerator_coefficients,
             denominator_coefficients,
             evaluation,
-            RationalImageArtifacts {
-                representation: Some(representation),
-                ..RationalImageArtifacts::default()
-            },
-            None,
+            RationalImageArtifacts::default(),
+            attempt,
         );
     }
 
@@ -859,14 +841,15 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
             Some("the enclosing operation exhausted its work budget".into()),
         ),
         AlgebraicRootArithmeticStatus::ComputedRepresentation => {
-            let representation = quotient.result_representation.clone();
-            let status = if representation.as_ref().is_some_and(|root| root.is_valid()) {
-                AlgebraicRootRationalImageStatus::Transformed
-            } else {
-                AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
-            };
-            rational_image_report(
-                status,
+            let selection = quotient
+                .result_representation
+                .as_ref()
+                .ok_or(AlgebraicRootRationalImageStatus::InvalidTransformedEvidence)
+                .and_then(|root| {
+                    copy_represented_root(root)
+                        .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable)
+                });
+            selected_image_report(
                 numerator_coefficients,
                 denominator_coefficients,
                 evaluation,
@@ -874,21 +857,14 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
                     numerator_image: Some(numerator_image),
                     denominator_image: Some(denominator_image),
                     quotient: Some(quotient),
-                    representation,
+                    representation: None,
                 },
-                None,
+                selection,
             )
         }
         AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => {
             if let Some(value) = quotient.exact_result.clone() {
-                let representation = exact_constant_representation(root, value, policy);
-                let status = if representation.is_valid() {
-                    AlgebraicRootRationalImageStatus::Transformed
-                } else {
-                    AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
-                };
-                rational_image_report(
-                    status,
+                selected_image_report(
                     numerator_coefficients,
                     denominator_coefficients,
                     evaluation,
@@ -896,9 +872,10 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
                         numerator_image: Some(numerator_image),
                         denominator_image: Some(denominator_image),
                         quotient: Some(quotient),
-                        representation: Some(representation),
+                        representation: None,
                     },
-                    None,
+                    exact_constant_representation(root, value, policy)
+                        .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable),
                 )
             } else {
                 rational_image_report(
@@ -918,14 +895,7 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
         }
         AlgebraicRootArithmeticStatus::ComputedExactRealWitness => {
             if let Some(value) = quotient.exact_result.clone() {
-                let representation = canonical_linear_value_representation(root, value);
-                let status = if representation.is_valid() {
-                    AlgebraicRootRationalImageStatus::Transformed
-                } else {
-                    AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
-                };
-                rational_image_report(
-                    status,
+                selected_image_report(
                     numerator_coefficients,
                     denominator_coefficients,
                     evaluation,
@@ -933,9 +903,10 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
                         numerator_image: Some(numerator_image),
                         denominator_image: Some(denominator_image),
                         quotient: Some(quotient),
-                        representation: Some(representation),
+                        representation: None,
                     },
-                    None,
+                    canonical_linear_value_representation(root, value)
+                        .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable),
                 )
             } else {
                 rational_image_report(
@@ -1065,7 +1036,8 @@ fn strengthen_rational_image_denominator(
         }
         Err(_) => return Ok(RationalImageDomainEvidence::Unchanged),
     }
-    let mut refined_root = root.clone();
+    let mut refined_root = copy_represented_root(root)
+        .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable)?;
     for _ in 0..ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         let refinement = refine_isolated_univariate_polynomial_interval(
             &refined_root.polynomial_coefficients,
@@ -1151,47 +1123,58 @@ fn mark_rational_image_evaluation_as_certified_pole(
 }
 
 /// Try the constant and Möbius cases, then a source-reduced rational map and bounded elimination with image selection.
+/// Only an inconclusive direct proof permits the component quotient path.
 fn direct_rational_image_representation(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
     denominator_coefficients: &[Real],
     policy: PredicatePolicy,
     retention: RationalImageRetention<'_>,
-) -> Option<Result<AlgebraicRootRepresentation, AlgebraicRootRationalImageStatus>> {
+) -> Result<AlgebraicRootRepresentation, AlgebraicRootRationalImageStatus> {
+    use AlgebraicRootRationalImageStatus::{BudgetExhausted, StorageUnavailable, Undecided};
+    let proof_failure = |error| match error {
+        SturmError::StorageUnavailable => StorageUnavailable,
+        _ => Undecided,
+    };
+    let prepare = || {
+        direct_rational_map(
+            copy_row(numerator_coefficients)?,
+            copy_row(denominator_coefficients)?,
+            policy,
+        )
+    };
     let owned_direct_map;
     let direct_map = if let Some(retained) = retention.direct_map {
-        retained
-            .get_or_init(|| {
-                direct_rational_map(numerator_coefficients, denominator_coefficients, policy)
-            })
-            .as_ref()?
+        retained_stage(retained, prepare).map_err(proof_failure)?
     } else {
-        owned_direct_map =
-            direct_rational_map(numerator_coefficients, denominator_coefficients, policy)?;
+        owned_direct_map = prepare().map_err(proof_failure)?;
         &owned_direct_map
     };
     if let Some(value) = &direct_map.constant_value {
-        return Some(Ok(canonical_linear_value_representation(
-            root,
-            value.clone(),
-        )));
+        return canonical_linear_value_representation(root, value.clone())
+            .map_err(|_| StorageUnavailable);
     }
     if let Some(representation) = direct_mobius_image_representation(root, direct_map, policy) {
-        return Some(representation);
+        return representation;
     }
 
     if !has_exact_rational_coefficients(&root.polynomial_coefficients)
         || !has_exact_rational_coefficients(&direct_map.numerator)
         || !has_exact_rational_coefficients(&direct_map.denominator)
     {
-        return None;
+        return Err(Undecided);
     }
-    let source_degree = root.polynomial_coefficients.len().checked_sub(1)?;
+    let source_degree = root
+        .polynomial_coefficients
+        .len()
+        .checked_sub(1)
+        .ok_or(Undecided)?;
     let original_rational_degree = direct_map
         .numerator
         .len()
         .max(direct_map.denominator.len())
-        .checked_sub(1)?;
+        .checked_sub(1)
+        .ok_or(Undecided)?;
     let denominator_reduced = direct_map.denominator.len() >= root.polynomial_coefficients.len();
     let reduce_modulo_source =
         direct_map.numerator.len() >= root.polynomial_coefficients.len() || denominator_reduced;
@@ -1200,63 +1183,60 @@ fn direct_rational_image_representation(
             .checked_add(original_rational_degree.max(1))
             .is_none_or(|dimension| dimension > MAX_RATIONAL_IMAGE_SYLVESTER_DIMENSION)
     {
-        return None;
+        return Err(Undecided);
     }
+    let normalize =
+        || sturm_primitive_row(&root.polynomial_coefficients)?.ok_or(SturmError::Undecided);
     let owned_source_polynomial;
     let source_polynomial = if let Some(retained) = retention.source_polynomial {
-        retained
-            .get_or_init(|| primitive_integer_polynomial(&root.polynomial_coefficients))
-            .as_deref()?
+        retained_stage(retained, normalize).map_err(proof_failure)?
     } else {
-        owned_source_polynomial = primitive_integer_polynomial(&root.polynomial_coefficients)?;
+        owned_source_polynomial = normalize().map_err(proof_failure)?;
         &owned_source_polynomial
     };
     let owned_reduced_map;
     let original_branch = denominator_reduced.then_some(direct_map);
+    let reduce = || reduce_rational_map_modulo_source(direct_map, source_polynomial, policy);
     let direct_map = if reduce_modulo_source && retention.direct_map.is_some() {
-        direct_map
-            .source_reduced_map
-            .get_or_init(|| {
-                reduce_rational_map_modulo_source(direct_map, source_polynomial, policy)
-                    .map(Box::new)
-            })
-            .as_deref()?
+        retained_stage(&direct_map.source_reduced_map, || reduce().map(Box::new))
+            .map_err(proof_failure)?
+            .as_ref()
     } else if reduce_modulo_source {
-        owned_reduced_map =
-            reduce_rational_map_modulo_source(direct_map, source_polynomial, policy)?;
+        owned_reduced_map = reduce().map_err(proof_failure)?;
         &owned_reduced_map
     } else {
         direct_map
     };
     if let Some(value) = &direct_map.constant_value {
-        return Some(Ok(canonical_linear_value_representation(
-            root,
-            value.clone(),
-        )));
+        return canonical_linear_value_representation(root, value.clone())
+            .map_err(|_| StorageUnavailable);
     }
     if let Some(representation) = direct_mobius_image_representation(root, direct_map, policy) {
-        return Some(representation);
+        return representation;
     }
     let rational_degree = direct_map
         .numerator
         .len()
         .max(direct_map.denominator.len())
-        .checked_sub(1)?;
+        .checked_sub(1)
+        .ok_or(Undecided)?;
     if source_degree
         .checked_add(rational_degree.max(1))
         .is_none_or(|dimension| dimension > MAX_RATIONAL_IMAGE_SYLVESTER_DIMENSION)
     {
-        return None;
+        return Err(Undecided);
     }
-    let derivative_numerator = direct_map.derivative_numerator(policy)?;
-    let (resultant_numerator, resultant_denominator) = direct_map
-        .cleared_coefficients
-        .get_or_init(|| {
+    let derivative_numerator = direct_map
+        .derivative_numerator(policy)
+        .map_err(proof_failure)?;
+    let (resultant_numerator, resultant_denominator) =
+        retained_stage(&direct_map.cleared_coefficients, || {
             clear_rational_map_denominators(&direct_map.numerator, &direct_map.denominator)
         })
-        .as_ref()?;
+        .map_err(proof_failure)?;
     let construct_resultant = || {
-        crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).ok()?;
+        crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
+            .map_err(|_| BudgetExhausted)?;
         resultant_polynomial_for_rational_image(
             source_polynomial,
             resultant_numerator,
@@ -1264,35 +1244,26 @@ fn direct_rational_image_representation(
             source_degree,
             policy,
         )
+        .map_err(proof_failure)
     };
-    let retained = retention.resultant_polynomial.and_then(|slot| {
-        if crate::work_budget::is_active() {
-            slot.get()
-        } else {
-            Some(slot.get_or_init(construct_resultant))
+    let polynomial_coefficients = match retention.resultant_polynomial {
+        Some(slot) if !crate::work_budget::is_active() => {
+            let row = retained_stage(slot, construct_resultant)?;
+            copy_row(row).map_err(|_| StorageUnavailable)?
         }
-    });
-    let polynomial_coefficients = if let Some(row) = retained {
-        let Ok(copy) = copy_row(row.as_deref()?) else {
-            return Some(Err(AlgebraicRootRationalImageStatus::StorageUnavailable));
-        };
-        copy
-    } else {
-        construct_resultant()?
+        slot => match slot.and_then(OnceLock::get) {
+            Some(row) => copy_row(row).map_err(|_| StorageUnavailable)?,
+            None => construct_resultant()?,
+        },
     };
-    let interval = match certified_rational_image_interval(
+    let interval = certified_rational_image_interval(
         root,
         direct_map,
         derivative_numerator,
         &polynomial_coefficients,
         original_branch,
-    ) {
-        Ok(interval) => interval,
-        Err(SturmError::StorageUnavailable) => {
-            return Some(Err(AlgebraicRootRationalImageStatus::StorageUnavailable));
-        }
-        Err(_) => return None,
-    };
+    )
+    .map_err(proof_failure)?;
     let mut representation = AlgebraicRootRepresentation {
         constraint_index: root.constraint_index,
         symbol: root.symbol,
@@ -1304,12 +1275,9 @@ fn direct_rational_image_representation(
             message: None,
         },
     };
-    representation = match promote_linear_square_free_image_root(representation, policy) {
-        Ok(root) => root,
-        Err(status) => return Some(Err(status)),
-    };
+    representation = promote_linear_square_free_image_root(representation, policy)?;
     representation.validation = validate_algebraic_root_representation(&representation, policy);
-    Some(Ok(representation))
+    Ok(representation)
 }
 
 /// Use numerator and denominator of degree at most one to transport an accepted selection by a linear-fractional map.
@@ -1366,21 +1334,22 @@ fn reduce_rational_map_modulo_source(
     direct_map: &DirectRationalMap,
     source_polynomial: &[Real],
     policy: PredicatePolicy,
-) -> Option<DirectRationalMap> {
+) -> Result<DirectRationalMap, SturmError> {
     let reduce = |polynomial: &[Real]| {
-        if polynomial.len() < source_polynomial.len() {
-            Some(polynomial.to_vec())
+        let row = copy_row(polynomial)?;
+        if row.len() < source_polynomial.len() {
+            Ok(row)
         } else {
-            polynomial_div_rem(polynomial.to_vec(), source_polynomial, policy)
-                .map(|(_, remainder)| remainder)
+            divide_for_proof(row, source_polynomial, policy).map(|(_, remainder)| remainder)
         }
     };
-    let numerator = reduce(&direct_map.numerator)?;
-    let denominator = reduce(&direct_map.denominator)?;
-    direct_rational_map(&numerator, &denominator, policy)
+    direct_rational_map(
+        reduce(&direct_map.numerator)?,
+        reduce(&direct_map.denominator)?,
+        policy,
+    )
 }
 
-/// Recover a point when a linear carrier, repeated quadratic or linear square-free factor determines one value.
 /// Inconclusive promotion keeps the certified interval. A refused copy
 /// or square-free proof stops publication even for a cached eliminant.
 fn promote_linear_square_free_image_root(
@@ -1397,7 +1366,7 @@ fn promote_linear_square_free_image_root(
             return Ok(representation);
         };
         let root = -constant.clone() * linear_reciprocal;
-        return Ok(promote_image_root_candidate(representation, root, policy));
+        return promote_image_root_candidate(representation, root, policy);
     }
     if let [constant, linear, quadratic] = representation.polynomial_coefficients.as_slice() {
         let discriminant = linear * linear - Real::from(4_i8) * quadratic * constant;
@@ -1411,7 +1380,7 @@ fn promote_linear_square_free_image_root(
                     return Ok(representation);
                 };
                 let root = -linear.clone() * reciprocal;
-                return Ok(promote_image_root_candidate(representation, root, policy));
+                return promote_image_root_candidate(representation, root, policy);
             }
             None => {}
         }
@@ -1433,7 +1402,7 @@ fn promote_linear_square_free_image_root(
         return Ok(representation);
     };
     let root = -constant.clone() * linear_reciprocal;
-    Ok(promote_image_root_candidate(representation, root, policy))
+    promote_image_root_candidate(representation, root, policy)
 }
 
 /// Replace an interval representation by a candidate point only after checking its bounds and defining equation.
@@ -1441,7 +1410,7 @@ fn promote_image_root_candidate(
     representation: AlgebraicRootRepresentation,
     root: Real,
     policy: PredicatePolicy,
-) -> AlgebraicRootRepresentation {
+) -> Result<AlgebraicRootRepresentation, AlgebraicRootRationalImageStatus> {
     let inside = matches!(
         compare_reals(&representation.interval.lower, &root, policy).value(),
         Some(Ordering::Less | Ordering::Equal)
@@ -1458,58 +1427,46 @@ fn promote_image_root_candidate(
         .value()
             != Some(Ordering::Equal)
     {
-        return representation;
+        return Ok(representation);
     }
     canonical_linear_value_representation(&representation, root)
+        .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable)
 }
 
 /// Trim and normalize map storage, recognize proportional coefficients and cancel rational common factors after domain admission.
 fn direct_rational_map(
-    numerator_coefficients: &[Real],
-    denominator_coefficients: &[Real],
+    numerator: Vec<Real>,
+    denominator: Vec<Real>,
     policy: PredicatePolicy,
-) -> Option<DirectRationalMap> {
-    let mut numerator = trim_real_polynomial(numerator_coefficients.to_vec(), policy)?;
-    let mut denominator = trim_real_polynomial(denominator_coefficients.to_vec(), policy)?;
-    let constant_value = constant_rational_map_value(&numerator, &denominator, policy);
-    if constant_value.is_some() || (numerator.len() <= 2 && denominator.len() <= 2) {
-        return Some(DirectRationalMap {
-            numerator,
-            denominator,
-            constant_value,
-            source_reduced_map: OnceLock::new(),
-            derivative_numerator: OnceLock::new(),
-            cleared_coefficients: OnceLock::new(),
-        });
-    }
-    if !has_exact_rational_coefficients(&numerator)
-        || !has_exact_rational_coefficients(&denominator)
-    {
-        return None;
-    }
-    // Two nonconstant linears either are coprime or describe a constant map;
-    // `constant_rational_map_value` handles the latter without a polynomial GCD.
-    if constant_value.is_none()
-        && numerator.len() > 1
-        && denominator.len() > 1
-        && (numerator.len() != 2 || denominator.len() != 2)
-    {
-        let gcd = primitive_integer_polynomial_gcd(&numerator, &denominator)?;
-        if gcd.len() > 1 {
-            let (reduced_numerator, numerator_remainder) =
-                polynomial_div_rem(numerator, &gcd, policy)?;
-            let (reduced_denominator, denominator_remainder) =
-                polynomial_div_rem(denominator, &gcd, policy)?;
-            if !is_exact_zero_polynomial(&numerator_remainder, policy)
-                || !is_exact_zero_polynomial(&denominator_remainder, policy)
-            {
-                return None;
+) -> Result<DirectRationalMap, SturmError> {
+    let mut numerator = trim_real_polynomial(numerator, policy).ok_or(SturmError::Undecided)?;
+    let mut denominator = trim_real_polynomial(denominator, policy).ok_or(SturmError::Undecided)?;
+    let constant_value = constant_rational_map_value(&numerator, &denominator, policy)?;
+    // The constant and linear-fractional cases also admit nonrational scalars.
+    if constant_value.is_none() && (numerator.len() > 2 || denominator.len() > 2) {
+        if !has_exact_rational_coefficients(&numerator)
+            || !has_exact_rational_coefficients(&denominator)
+        {
+            return Err(SturmError::Undecided);
+        }
+        if numerator.len() > 1 && denominator.len() > 1 {
+            let gcd = primitive_gcd_rows(&numerator, &denominator)?.ok_or(SturmError::Undecided)?;
+            if gcd.len() > 1 {
+                let (reduced_numerator, numerator_remainder) =
+                    divide_for_proof(numerator, &gcd, policy)?;
+                let (reduced_denominator, denominator_remainder) =
+                    divide_for_proof(denominator, &gcd, policy)?;
+                if !is_exact_zero_polynomial(&numerator_remainder, policy)
+                    || !is_exact_zero_polynomial(&denominator_remainder, policy)
+                {
+                    return Err(SturmError::Undecided);
+                }
+                numerator = reduced_numerator;
+                denominator = reduced_denominator;
             }
-            numerator = reduced_numerator;
-            denominator = reduced_denominator;
         }
     }
-    Some(DirectRationalMap {
+    Ok(DirectRationalMap {
         numerator,
         denominator,
         constant_value,
@@ -1541,43 +1498,59 @@ fn is_exact_zero_polynomial(polynomial: &[Real], policy: PredicatePolicy) -> boo
 fn clear_rational_map_denominators(
     numerator: &[Real],
     denominator: &[Real],
-) -> Option<(Vec<Real>, Vec<Real>)> {
-    let rationals = numerator
-        .iter()
-        .chain(denominator)
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()?;
-    let mut integers = Rational::primitive_bigint_ratio(&rationals)
+) -> Result<(Vec<Real>, Vec<Real>), SturmError> {
+    let len = numerator
+        .len()
+        .checked_add(denominator.len())
+        .ok_or(SturmError::StorageUnavailable)?;
+    let mut rationals = reserved_row(len)?;
+    for coefficient in numerator.iter().chain(denominator) {
+        rationals.push(
+            coefficient
+                .exact_rational_ref()
+                .ok_or(SturmError::Undecided)?,
+        );
+    }
+    let mut integers = Vec::new();
+    Rational::write_primitive_bigint_ratio(&rationals, &mut integers)?;
+    let mut values = integers
         .into_iter()
         .map(Rational::from_bigint)
         .map(Real::from);
-    let numerator = integers.by_ref().take(numerator.len()).collect();
-    let denominator = integers.collect();
-    Some((numerator, denominator))
+    let mut top = reserved_row(numerator.len())?;
+    let mut bottom = reserved_row(denominator.len())?;
+    top.extend(values.by_ref().take(numerator.len()));
+    bottom.extend(values);
+    Ok((top, bottom))
 }
 
-/// Construct the eliminant of the source and p−yq, using quotient-ring arithmetic or exact interpolation.
+/// Construct the eliminant of the source and p−yq. An inconclusive norm
+/// permits interpolation. A refused coefficient row stops either route.
 fn resultant_polynomial_for_rational_image(
     source_polynomial: &[Real],
     numerator: &[Real],
     denominator: &[Real],
     source_degree: usize,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
-    let polynomial = quotient_ring_resultant_polynomial(source_polynomial, numerator, denominator)
-        .or_else(|| {
-            let mut samples = Vec::with_capacity(source_degree + 1);
-            for sample in 0..=source_degree {
-                let y = Real::from(sample as i64);
-                let relation = polynomial_sub(numerator, &polynomial_scale(denominator, &y));
-                let resultant = resultant_univariate_polynomials(source_polynomial, &relation, -64)
-                    .ok()?
-                    .resultant;
-                samples.push(resultant);
-            }
-            interpolate_integer_samples_up_to_scale(&samples)
-        })?;
-    trim_real_polynomial(primitive_integer_polynomial(&polynomial)?, policy)
+) -> Result<Vec<Real>, SturmError> {
+    let polynomial = if let Some(row) =
+        quotient_ring_resultant_polynomial(source_polynomial, numerator, denominator)?
+    {
+        row
+    } else {
+        let mut samples = reserved_row(source_degree + 1)?;
+        for sample in 0..=source_degree {
+            let y = Real::from(sample as i64);
+            let relation = polynomial_sub(numerator, &polynomial_scale(denominator, &y)?)?;
+            let resultant = resultant_univariate_polynomials(source_polynomial, &relation, -64)
+                .map_err(|_| SturmError::Undecided)?
+                .resultant;
+            samples.push(resultant);
+        }
+        interpolate_integer_samples_up_to_scale(&samples).ok_or(SturmError::Undecided)?
+    };
+    let primitive = sturm_primitive_row(&polynomial)?.ok_or(SturmError::Undecided)?;
+    trim_real_polynomial(primitive, policy).ok_or(SturmError::Undecided)
 }
 
 /// Transport a singleton or the endpoints of a monotone, pole-free branch through the rational map.
@@ -1610,26 +1583,30 @@ fn certified_rational_image_interval(
         &root.interval,
         image_polynomial,
         |source_interval| {
-            rational_image_enclosure(
+            let enclosure = rational_image_enclosure(
                 source_interval,
                 map,
                 derivative_numerator,
                 original_branch.is_none(),
                 PredicatePolicy::STRICT,
-            )
-            .or_else(|| {
-                // Source remainders agree at the selected root. If their
-                // quotient cannot bound it on this interval, the original
-                // pole-free branch still encloses the same selected value.
-                let original = original_branch?;
-                rational_image_enclosure(
+            );
+            // The reduced quotient may have a pole inside the isolator.
+            // Request the original derivative only when its branch is needed.
+            if let (None, Some(original)) = (&enclosure, original_branch) {
+                let derivative = match original.derivative_numerator(PredicatePolicy::STRICT) {
+                    Ok(row) => row,
+                    Err(SturmError::Undecided) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                return Ok(rational_image_enclosure(
                     source_interval,
                     original,
-                    original.derivative_numerator(PredicatePolicy::STRICT)?,
+                    derivative,
                     true,
                     PredicatePolicy::STRICT,
-                )
-            })
+                ));
+            }
+            Ok(enclosure)
         },
     )
 }
@@ -1705,11 +1682,11 @@ fn constant_rational_map_value(
     numerator: &[Real],
     denominator: &[Real],
     policy: PredicatePolicy,
-) -> Option<Real> {
+) -> Result<Option<Real>, SturmError> {
     if has_exact_rational_coefficients(numerator) && has_exact_rational_coefficients(denominator) {
         let zero = Rational::zero();
         let max_len = numerator.len().max(denominator.len());
-        let denominator_pivot_index = (0..max_len).find(|index| {
+        let Some(denominator_pivot_index) = (0..max_len).find(|index| {
             !denominator
                 .get(*index)
                 .map_or(&zero, |coefficient| {
@@ -1718,7 +1695,9 @@ fn constant_rational_map_value(
                         .expect("exact coefficients were checked")
                 })
                 .is_zero()
-        })?;
+        }) else {
+            return Ok(None);
+        };
         let denominator_pivot = denominator[denominator_pivot_index]
             .exact_rational_ref()
             .expect("exact coefficients were checked");
@@ -1743,34 +1722,42 @@ fn constant_rational_map_value(
             if numerator_coefficient * denominator_pivot
                 != denominator_coefficient * numerator_pivot
             {
-                return None;
+                return Ok(None);
             }
         }
-        return Some(Real::from(numerator_pivot / denominator_pivot));
+        return Ok(Some(Real::from(numerator_pivot / denominator_pivot)));
     }
 
     let max_len = numerator.len().max(denominator.len());
     let mut scale = None;
     for index in 0..max_len {
         let denominator_coefficient = denominator.get(index).cloned().unwrap_or_else(Real::zero);
-        if compare_reals(&denominator_coefficient, &Real::zero(), policy).value()?
-            == Ordering::Equal
-        {
+        let Some(sign) = compare_reals(&denominator_coefficient, &Real::zero(), policy).value()
+        else {
+            return Ok(None);
+        };
+        if sign == Ordering::Equal {
             continue;
         }
         let numerator_coefficient = numerator.get(index).cloned().unwrap_or_else(Real::zero);
-        scale = Some(
-            numerator_coefficient
-                * crate::policy_division::reciprocal_with_policy(&denominator_coefficient, policy)?,
-        );
+        let Some(inverse) =
+            crate::policy_division::reciprocal_with_policy(&denominator_coefficient, policy)
+        else {
+            return Ok(None);
+        };
+        scale = Some(numerator_coefficient * inverse);
         break;
     }
-    let scale = scale?;
-    let scaled_denominator = polynomial_scale(denominator, &scale);
-    let difference = trim_real_polynomial(polynomial_sub(numerator, &scaled_denominator), policy)?;
-    (difference.len() == 1
-        && compare_reals(&difference[0], &Real::zero(), policy).value()? == Ordering::Equal)
-        .then_some(scale)
+    let Some(scale) = scale else { return Ok(None) };
+    let scaled_denominator = polynomial_scale(denominator, &scale)?;
+    let Some(difference) =
+        trim_real_polynomial(polynomial_sub(numerator, &scaled_denominator)?, policy)
+    else {
+        return Ok(None);
+    };
+    Ok((difference.len() == 1
+        && compare_reals(&difference[0], &Real::zero(), policy).value() == Some(Ordering::Equal))
+    .then_some(scale))
 }
 
 /// Form p′q−pq′, whose sign controls monotonicity wherever the original denominator stays nonzero.
@@ -1778,33 +1765,19 @@ fn rational_derivative_numerator(
     numerator: &[Real],
     denominator: &[Real],
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
-    if let [denominator] = denominator {
-        let derivative = derivative_coefficients(numerator);
-        return trim_real_polynomial(polynomial_scale(&derivative, denominator), policy);
-    }
-    if let [numerator] = numerator {
+) -> Result<Vec<Real>, SturmError> {
+    let row = if let [denominator] = denominator {
+        polynomial_scale(&derivative_row(numerator)?, denominator)?
+    } else if let [numerator] = numerator {
         let scale = -numerator.clone();
-        let derivative = derivative_coefficients(denominator);
-        return trim_real_polynomial(polynomial_scale(&derivative, &scale), policy);
-    }
-    trim_real_polynomial(
+        polynomial_scale(&derivative_row(denominator)?, &scale)?
+    } else {
         polynomial_sub(
-            &polynomial_mul(&derivative_coefficients(numerator), denominator),
-            &polynomial_mul(numerator, &derivative_coefficients(denominator)),
-        ),
-        policy,
-    )
-}
-
-/// Multiply each positive-power coefficient by its original exponent, dropping the constant term.
-fn derivative_coefficients(polynomial: &[Real]) -> Vec<Real> {
-    polynomial
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(degree, coefficient)| coefficient.clone() * Real::from(degree as i64))
-        .collect()
+            &polynomial_mul(&derivative_row(numerator)?, denominator)?,
+            &polynomial_mul(numerator, &derivative_row(denominator)?)?,
+        )?
+    };
+    trim_real_polynomial(row, policy).ok_or(SturmError::Undecided)
 }
 
 /// Enclose polynomial values over ordered finite bounds with interval Horner arithmetic.
@@ -1885,37 +1858,45 @@ fn interval_excludes_zero(interval: &RealInterval, policy: PredicatePolicy) -> O
 }
 
 /// Multiply each coefficient by the supplied scalar in its original order.
-fn polynomial_scale(polynomial: &[Real], scale: &Real) -> Vec<Real> {
-    polynomial
-        .iter()
-        .map(|coefficient| coefficient.clone() * scale.clone())
-        .collect()
+fn polynomial_scale(polynomial: &[Real], scale: &Real) -> Result<Vec<Real>, SturmError> {
+    let mut scaled = reserved_row(polynomial.len())?;
+    scaled.extend(
+        polynomial
+            .iter()
+            .map(|coefficient| coefficient.clone() * scale.clone()),
+    );
+    Ok(scaled)
 }
 
 /// Subtract corresponding powers, supplying zero beyond the shorter coefficient vector.
-fn polynomial_sub(left: &[Real], right: &[Real]) -> Vec<Real> {
+fn polynomial_sub(left: &[Real], right: &[Real]) -> Result<Vec<Real>, SturmError> {
     let len = left.len().max(right.len());
-    (0..len)
-        .map(|index| {
-            left.get(index).cloned().unwrap_or_else(Real::zero)
-                - right.get(index).cloned().unwrap_or_else(Real::zero)
-        })
-        .collect()
+    let mut difference = reserved_row(len)?;
+    difference.extend((0..len).map(|index| {
+        left.get(index).cloned().unwrap_or_else(Real::zero)
+            - right.get(index).cloned().unwrap_or_else(Real::zero)
+    }));
+    Ok(difference)
 }
 
 /// Convolve the two ascending power arrays, treating empty storage as a zero factor.
-fn polynomial_mul(left: &[Real], right: &[Real]) -> Vec<Real> {
-    if left.is_empty() || right.is_empty() {
-        return vec![Real::zero()];
-    }
-    let mut product = vec![Real::zero(); left.len() + right.len() - 1];
+fn polynomial_mul(left: &[Real], right: &[Real]) -> Result<Vec<Real>, SturmError> {
+    let len = if left.is_empty() || right.is_empty() {
+        1
+    } else {
+        left.len()
+            .checked_add(right.len() - 1)
+            .ok_or(SturmError::StorageUnavailable)?
+    };
+    let mut product = reserved_row(len)?;
+    product.resize(len, Real::zero());
     for (left_index, left_coefficient) in left.iter().enumerate() {
         for (right_index, right_coefficient) in right.iter().enumerate() {
             product[left_index + right_index] = product[left_index + right_index].clone()
                 + left_coefficient.clone() * right_coefficient.clone();
         }
     }
-    product
+    Ok(product)
 }
 
 /// Discard verified high zero coefficients, declining an unresolved leading sign.
@@ -2006,26 +1987,10 @@ fn exact_constant_representation(
     source: &AlgebraicRootRepresentation,
     value: Real,
     policy: PredicatePolicy,
-) -> AlgebraicRootRepresentation {
-    let interval = IsolatedRootInterval {
-        lower: value.clone(),
-        upper: value.clone(),
-        exact_root: Some(value.clone()),
-        distinct_root_count: 1,
-    };
-    let mut representation = AlgebraicRootRepresentation {
-        constraint_index: source.constraint_index,
-        symbol: source.symbol,
-        interval_index: source.interval_index,
-        polynomial_coefficients: vec![-value, Real::one()],
-        interval,
-        validation: AlgebraicRootValidationReport {
-            status: AlgebraicRootValidationStatus::Valid,
-            message: None,
-        },
-    };
+) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
+    let mut representation = crate::algebraic::linear_point_carrier(source, value)?;
     representation.validation = validate_algebraic_root_representation(&representation, policy);
-    representation
+    Ok(representation)
 }
 
 #[derive(Default)]
@@ -2039,6 +2004,30 @@ struct RationalImageArtifacts {
     quotient: Option<AlgebraicRootArithmeticReport>,
     /// Selected final image or failed evidence available for inspection.
     representation: Option<AlgebraicRootRepresentation>,
+}
+
+/// Preserve completed component evidence when copying or constructing the
+/// final representation fails. Keep an invalid selection for diagnostics.
+fn selected_image_report(
+    numerator: &[Real],
+    denominator: &[Real],
+    evaluation: AlgebraicRootRationalEvaluationReport,
+    mut artifacts: RationalImageArtifacts,
+    selection: Result<AlgebraicRootRepresentation, AlgebraicRootRationalImageStatus>,
+) -> AlgebraicRootRationalImageReport {
+    let status = match selection {
+        Ok(root) => {
+            let valid = root.is_valid();
+            artifacts.representation = Some(root);
+            if valid {
+                AlgebraicRootRationalImageStatus::Transformed
+            } else {
+                AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
+            }
+        }
+        Err(status) => status,
+    };
+    rational_image_report(status, numerator, denominator, evaluation, artifacts, None)
 }
 
 /// Keep completed component reports and the domain evaluation. If either

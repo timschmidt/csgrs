@@ -2669,7 +2669,7 @@ fn derivative_terms(polynomial: &[Real]) -> impl Iterator<Item = Real> + '_ {
 }
 
 /// Reserve the exact Taylor or field-chain derivative length before arithmetic.
-fn derivative_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+pub(crate) fn derivative_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
     let mut row = reserved_row(polynomial.len().saturating_sub(1).max(1))?;
     row.extend(derivative_terms(polynomial));
     Ok(row)
@@ -3266,7 +3266,8 @@ impl AlgebraicImageEnclosure {
 /// is checked before producing a selected-root `(lower, upper]` isolator.
 /// An owned endpoint root becomes an exact point. An excluded upper root is
 /// refined away before that endpoint can become included in the output.
-/// A refused count or source refinement row stops selection immediately.
+/// An unavailable enclosure permits refinement. An error constructing
+/// the enclosure propagates just like a refused count or refinement row.
 /// Other inconclusive counts permit the next source enclosure. An
 /// unresolved sign or exhausted schedule leaves the selection undecided.
 pub(crate) fn certify_algebraic_image_interval<F>(
@@ -3276,7 +3277,7 @@ pub(crate) fn certify_algebraic_image_interval<F>(
     mut enclosure: F,
 ) -> Result<IsolatedRootInterval, SturmError>
 where
-    F: FnMut(&IsolatedRootInterval) -> Option<AlgebraicImageEnclosure>,
+    F: FnMut(&IsolatedRootInterval) -> Result<Option<AlgebraicImageEnclosure>, SturmError>,
 {
     let policy = PredicatePolicy::STRICT;
     let image_polynomial =
@@ -3287,7 +3288,7 @@ where
     let mut refined_source_interval = None;
     for round in 0..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         let current_source_interval = refined_source_interval.as_ref().unwrap_or(source_interval);
-        if let Some(image) = enclosure(current_source_interval) {
+        if let Some(image) = enclosure(current_source_interval)? {
             let point = match compare_reals(&image.lower, &image.upper, policy)
                 .value()
                 .ok_or(SturmError::Undecided)?
@@ -4841,7 +4842,7 @@ mod tests {
             &source_polynomial,
             &source_interval,
             &lower_endpoint_and_interior,
-            |_| Some(candidate.clone()),
+            |_| Ok(Some(candidate.clone())),
         )
         .expect("the excluded lower root does not add an owned root");
         assert_eq!(accepted.distinct_root_count, 1);
@@ -4854,7 +4855,7 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &lower_endpoint_and_interior,
-                |_| Some(closed.clone()),
+                |_| Ok(Some(closed.clone())),
             )
             .is_err_and(|error| error == SturmError::Undecided),
             "a closed enclosure must count the lower root too"
@@ -4870,7 +4871,7 @@ mod tests {
             &source_polynomial,
             &source_interval,
             &lower_endpoint_and_interior,
-            |_| Some(reversed.clone()),
+            |_| Ok(Some(reversed.clone())),
         )
         .unwrap();
         assert_eq!(exact.exact_root, Some(Real::zero()));
@@ -4882,7 +4883,7 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &upper_endpoint_and_interior,
-                |_| Some(candidate.clone()),
+                |_| Ok(Some(candidate.clone())),
             )
             .is_err_and(|error| error == SturmError::Undecided),
             "the included upper endpoint makes the enclosure nonunit"
@@ -4892,14 +4893,14 @@ mod tests {
             &source_interval,
             &upper_endpoint_and_interior,
             |source| {
-                Some(if source.exact_root.is_some() {
+                Ok(Some(if source.exact_root.is_some() {
                     AlgebraicImageEnclosure::point(half.clone())
                 } else {
                     AlgebraicImageEnclosure {
                         upper_included: false,
                         ..candidate.clone()
                     }
-                })
+                }))
             },
         )
         .unwrap();
@@ -4914,7 +4915,7 @@ mod tests {
                     &source_polynomial,
                     &source_interval,
                     &[real(-1), real(2)],
-                    |_| Some(AlgebraicImageEnclosure::point(value.clone())),
+                    |_| Ok(Some(AlgebraicImageEnclosure::point(value.clone()))),
                 )
                 .is_err_and(|error| error == SturmError::Undecided),
                 "an exact point must annihilate the image polynomial"
@@ -4925,7 +4926,7 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &[Real::zero()],
-                |_| Some(AlgebraicImageEnclosure::point(half.clone())),
+                |_| Ok(Some(AlgebraicImageEnclosure::point(half.clone()))),
             )
             .is_err_and(|error| error == SturmError::Undecided),
             "a point cannot turn the zero polynomial into an isolated root"
@@ -4935,10 +4936,10 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &[real(-1), real(2)],
-                |_| Some(AlgebraicImageEnclosure {
+                |_| Ok(Some(AlgebraicImageEnclosure {
                     lower_included: false,
                     ..AlgebraicImageEnclosure::point(half.clone())
-                }),
+                })),
             )
             .is_err_and(|error| error == SturmError::Undecided),
             "a singleton missing either endpoint is empty"

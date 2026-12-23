@@ -355,7 +355,20 @@ pub(crate) fn quotient_ring_resultant_polynomial(
     source: &[Real],
     numerator: &[Real],
     denominator: &[Real],
-) -> Option<Vec<Real>> {
+) -> Result<Option<Vec<Real>>, std::collections::TryReserveError> {
+    quotient_ring_integer_norm(source, numerator, denominator)
+        .map(crate::integer_interpolation::real_row)
+        .transpose()
+}
+
+/// Compute the integer norm before allocating its scalar output. A
+/// missing determinant permits interpolation. A refused output row
+/// must reach the caller without requesting a second determinant.
+fn quotient_ring_integer_norm(
+    source: &[Real],
+    numerator: &[Real],
+    denominator: &[Real],
+) -> Option<Vec<BigInt>> {
     let degree = source.len().checked_sub(1)?;
     if degree == 0 || numerator.is_empty() || denominator.is_empty() {
         return None;
@@ -368,15 +381,7 @@ pub(crate) fn quotient_ring_resultant_polynomial(
         return None;
     }
 
-    determinant_linear_polynomial_matrix(&numerator_entries, &denominator_entries, degree).map(
-        |coefficients| {
-            coefficients
-                .into_iter()
-                .map(Rational::from_bigint)
-                .map(Real::from)
-                .collect()
-        },
-    )
+    determinant_linear_polynomial_matrix(&numerator_entries, &denominator_entries, degree)
 }
 
 /// Coefficient convention required by the consumer of a quotient-ring norm.
@@ -1559,7 +1564,9 @@ mod tests {
         let quotient_samples =
             quotient_ring_resultant_samples(&source, &numerator, &denominator).unwrap();
         let quotient_polynomial =
-            quotient_ring_resultant_polynomial(&source, &numerator, &denominator).unwrap();
+            quotient_ring_resultant_polynomial(&source, &numerator, &denominator)
+                .unwrap()
+                .unwrap();
         let polynomial_samples = (0..source.len())
             .map(|sample| {
                 let image = real(i64::try_from(sample).unwrap());
@@ -1939,7 +1946,7 @@ mod tests {
             let samples =
                 quotient_ring_resultant_samples(&source, &numerator, &denominator).unwrap();
             let polynomial =
-                quotient_ring_resultant_polynomial(&source, &numerator, &denominator).unwrap();
+                quotient_ring_resultant_polynomial(&source, &numerator, &denominator).unwrap().unwrap();
             let polynomial_samples = (0..source.len())
                 .map(|sample| {
                     let image = real(i64::try_from(sample).unwrap());

@@ -59351,6 +59351,124 @@ Local evidence branch `rustdoc-selected-image-storage-20261223` at
 `850bbc9a2f773011bd9c5e9b46e5b2af751a59b0` retains `docs/evidence/2026-12-23-selected-image-storage`
 (186 files, 947,779 bytes, digest `2063fcba43211ae1413279d351054ec98406c0490c368d394fd4248a5ebd296e`).
 
+## Rational map retry (23 December 2026)
+
+**Contract and reproduction.** P4, P6, P8–P10, P14, P19–P20 and
+P35–P37. On `6d4204206`, select the positive sixth root of two
+and apply (1+x²)(1+x⁴)/(1+x⁴). A fresh map gives 1+∛2. Refusing
+seven rational references during the GCD sent the call to the
+component quotient, where the numerator exceeded the dimension
+limit. The same prepared map kept returning `NumeratorImageFailed`
+after storage became available. Refusing a source division for
+x¹²−3 had the same effect. Unchecked map, source, norm, derivative
+and point allocations also aborted separate processes. The original
+derivative case uses (x²−2x−2)/x³ on the root of x³−20x+25 in
+(1, 2]. The reduced denominator 20x−25 crosses zero in that interval.
+
+**Review.** Read both `crates/hypersolve/src/algebraic_rational_image/tests.rs`
+and `crates/hypersolve/src/algebraic_rational_image/budget_tests.rs`.
+Rechecked the changed parts of `algebraic_rational_image.rs` and
+`algebraic_polynomial_image.rs` against the preceding review. Followed
+the affected paths through `algebraic.rs`, `algebraic_mobius.rs`,
+`algebraic_sqrt.rs`, `represented_root.rs`, `resultant.rs`,
+`root_isolation.rs` and `tests/tensor_sign_storage.rs`. These are
+partial reviews of the larger files. Updated the Hypersolve changelog.
+
+The source polynomial, numerator, denominator and certified policy
+belong to the immutable map. A different source equation bypasses
+the caches. Each matched root still needs its own original domain
+check, selection and validation. Only completed stages enter the
+slots. A failed proof cannot install a permanent absence. An active
+work scope can consume an existing eliminant but cannot populate
+that slot. The first successful publication wins when cold callers
+race. Their temporary work can overlap. Returned rows are independent
+of retained rows. There is no per-entry eviction or byte bound.
+
+Use the classified primitive GCD, division and source-copy helpers
+before selecting the reduced branch. Reuse owned remainders and the
+checked derivative routine. Reserve both derivative products, their
+difference, the shared scale table, both scaled rows, the scalar norm
+and its normalization. Checked failures stop direct construction.
+The original branch can still provide an enclosure if reduction
+introduces a pole. Its derivative stays lazy. A refused row there
+propagates through the enclosure callback. Completed quotient evidence
+survives a refused copy of the final selection. Affine, Möbius,
+square-root and rational images use the same checked linear equation
+for known points. Rational singleton evaluation still replays validation
+in release builds. The existing public storage variants suffice.
+
+**Regressions.** Six allocation and dispatch tests pin retries for
+GCD cancellation, source reduction, denominator refinement, original
+and reduced derivatives, coefficient scaling, point construction,
+cache reuse and mutation of returned coefficients. Thirty injected
+row failures in the isolated replay all gave `StorageUnavailable`
+and matched fresh reports on retry. The five point probes that
+aborted at 96 bytes also returned the typed failure. A four-thread
+test across both conjugates of √2 and both policies passed 100
+successive runs. It checks 2±√2 before and after cache reuse.
+The nested budget test now checks the eliminant y(y²−4y+2) up to
+scale. The original test of (x²+x)/(1+x²) on 2x²−4 did not reach
+the norm. Confirmed on the parent by inspecting the reduction and
+eliminant slots. Retained that input and added (x²−2)(2x²−5).
+The new test requires a retained norm proportional to
+(9y²−12y+2)(49y²−70y+15) and selects both positive source roots
+separately. The relation loses its quadratic term at y=1.
+
+Independent product expansions gave the degree-six equations used
+for the derivative and domain regressions. Repeated the 216 rational
+and 108 polynomial comparisons from the preceding review. For 216
+additional rational cases, extend the source to P=(x−3)(xⁿ−2),
+add P(1+x²) to the numerator and multiply both components by x−3.
+The map rejects the pole at three before and after use. Checked the
+other real selections, zero-promotion reuse and affine negation of
+the selected image. See the
+[measurements](feature-tradeoffs.md#rational-map-retry-23-december-2026).
+
+**Coverage and checks.** Literal documentation rose from 99,958 of
+101,718 declarations to 99,969 of 101,729. The same 1,757 module
+declarations refer to 1,451 documented source files. Three modules
+include package READMEs. All 1,249 block-local declarations have
+literal documentation. In eleven changed Rust files, 1,229 of
+1,236 declarations have literal docs and seven module declarations
+resolve to documented targets.
+
+Two independent scans agreed on the 540 current lexical candidates
+in the changed files. Refreshed those paths in `interval-inventory.tsv`
+after finding stale locations and the removed affine helper. Preserved
+all 439 historical review rows and every unrelated candidate. All 13
+inventory checks passed. Lexical status remains separate from this
+source review.
+
+Verified 46 rendered passages and eight expanded test descriptions.
+The ordinary library inventory omits 22 sources with all features
+and 42 without defaults. Only the two changed test modules were
+absent among changed sources. The test-enabled hidden inventory
+included all solver sources. Verified field documentation, links
+and generated indexes. The raw private derived-method omissions
+were compiler-generated Eq witnesses with verified annotations.
+Expanded coverage includes 717 library, 88 storage, 83 represented
+root and one scale test. These checks do not establish a full
+repository audit.
+
+Hypersolve passed 717 library tests in both debug and release,
+1,401 debug and 401 focused release integration tests, 14 debug
+example tests and 21 doctests. Reran the full library and storage suites in both profiles
+after their respective final test additions. Without defaults, 211 integration
+tests passed on both native and WASI plus 45 rational image tests
+on native and 44 on WASI. The concurrent test requires threads.
+Another 60 focused all-feature WASI tests passed with dispatch tracing.
+Hyperpath passed 674 release tests and Hypercurve passed 219
+focused release tests. Formatting, all-target solver Clippy and
+downstream library checks for Hypercurve, HyperBREP, Hyperpath
+and csgrs passed. The owner waived the full workflow matrix.
+Constructor copies, boxed allocations, determinant internals,
+interpolation, scalar payloads and diagnostics remain outside
+the checked row guarantee.
+
+Local evidence branch `rustdoc-rational-map-retry-20261223` at
+`94df994a268b06868ff3f4a860d95748d2c962cf` retains `docs/evidence/2026-12-23-rational-map-retry`
+(278 files, 1,333,352 bytes, digest `e45f77897c1d5e04d75a869ccf004a9983b7dbd0d850f2cc19a7fd889b526b8c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59364,9 +59482,11 @@ calls and the frame identification and translation proofs. Check
 remaining optional order, equality and parameter proofs, including
 multivariate parameter relations and recursive field matching.
 Review general resultant grid sizing, interpolation scratch and
-canonicalization after the quadratic path. Follow direct rational map
-GCD and division failures through cached reduction. Check denominator
-refinement copies, derivative products and scaled eliminant scratch.
+canonicalization after the quadratic path. Check shared multiplication
+matrix construction, integer determinants and interpolation below the
+rational map and polynomial norm output. Review storage for retained
+map inputs, boxed reductions and domain evidence. Measure simultaneous
+cold preparation before changing synchronization.
 Trace remaining optional image comparisons in Hyperpath Bézier and
 mixed arrangement callers.
 Check fallible storage in frame projections, retained translation

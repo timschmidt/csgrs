@@ -215,7 +215,7 @@ pub enum AlgebraicRootAffineTransformStatus {
     Undecided,
     /// The enclosing work scope denied refinement or stopped publication.
     BudgetExhausted,
-    /// Endpoint refinement or substitution of an interval polynomial could not reserve a row.
+    /// Endpoint refinement, substitution or a linear point image could not reserve a row.
     StorageUnavailable,
 }
 
@@ -1848,16 +1848,20 @@ fn exact_point_arithmetic_report(
 
 #[inline(always)]
 /// Represent the supplied point v by y−v and a closed singleton, preserving the source identifiers.
-pub(crate) fn canonical_linear_value_representation(
+/// Reserve both coefficients before publishing either endpoint. Callers
+/// that need a fresh validation report replay the resulting polynomial.
+pub(crate) fn linear_point_carrier(
     source: &AlgebraicRootRepresentation,
     value: Real,
-) -> AlgebraicRootRepresentation {
+) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
+    let mut polynomial_coefficients = reserved_row(2)?;
+    polynomial_coefficients.extend([-value.clone(), Real::one()]);
     let exact_root = Some(value.clone());
-    let representation = AlgebraicRootRepresentation {
+    Ok(AlgebraicRootRepresentation {
         constraint_index: source.constraint_index,
         symbol: source.symbol,
         interval_index: source.interval_index,
-        polynomial_coefficients: vec![-value.clone(), Real::one()],
+        polynomial_coefficients,
         interval: IsolatedRootInterval {
             lower: value.clone(),
             upper: value,
@@ -1865,13 +1869,23 @@ pub(crate) fn canonical_linear_value_representation(
             distinct_root_count: 1,
         },
         validation: AlgebraicRootValidationReport::valid(),
-    };
+    })
+}
+
+/// The equation y−v and its singleton select v by construction. Check
+/// this invariant under strict predicates in debug builds.
+#[inline(always)]
+pub(crate) fn canonical_linear_value_representation(
+    source: &AlgebraicRootRepresentation,
+    value: Real,
+) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
+    let representation = linear_point_carrier(source, value)?;
     debug_assert_eq!(
         validate_algebraic_root_representation(&representation, PredicatePolicy::STRICT).status,
         AlgebraicRootValidationStatus::Valid,
         "canonical linear exact-value representation must validate",
     );
-    representation
+    Ok(representation)
 }
 
 /// Lower a supported mixed exact-point/interval operation to an affine image.
@@ -2507,9 +2521,9 @@ pub(super) fn transform_input_failure<S>(
 /// inconclusive source or image proof returns [`AlgebraicRootAffineTransformStatus::Undecided`].
 /// The alternative enclosure costs one root-refinement unit in an active work
 /// scope. A resource refusal or observed cancellation suppresses the output.
-/// A refused interval polynomial row reports
+/// A refused point or interval polynomial row reports
 /// [`AlgebraicRootAffineTransformStatus::StorageUnavailable`]. Scalar arithmetic,
-/// point carriers and owned diagnostic copies can still allocate.
+/// scalar payloads and owned diagnostic copies can still allocate.
 pub fn transform_algebraic_root_affine(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2575,7 +2589,7 @@ pub fn transform_algebraic_root_affine(
             offset.exact_rational_ref(),
         ) {
             let value = Real::from(scale_value * source_value + offset_value);
-            return exact_rational_affine_image(root, scale, offset, value);
+            return exact_affine_image(root, scale, offset, value);
         }
         let value = eval_affine(source_value, &scale, &offset);
         return exact_affine_image(root, scale, offset, value);
@@ -2823,49 +2837,11 @@ fn exact_affine_image(
     offset: Real,
     value: Real,
 ) -> AlgebraicRootAffineTransformReport {
-    let representation = canonical_linear_value_representation(root, value);
-    algebraic_affine_transform_report(
-        AlgebraicRootAffineTransformStatus::Transformed,
-        scale,
-        offset,
-        Some(representation),
-        None,
-    )
-}
-
-#[inline(always)]
-/// Build the canonical linear equation and point interval for a rational affine image.
-fn exact_rational_affine_image(
-    root: &AlgebraicRootRepresentation,
-    scale: Real,
-    offset: Real,
-    value: Real,
-) -> AlgebraicRootAffineTransformReport {
-    let representation = AlgebraicRootRepresentation {
-        constraint_index: root.constraint_index,
-        symbol: root.symbol,
-        interval_index: root.interval_index,
-        polynomial_coefficients: vec![-value.clone(), Real::one()],
-        interval: IsolatedRootInterval {
-            lower: value.clone(),
-            upper: value.clone(),
-            exact_root: Some(value),
-            distinct_root_count: 1,
-        },
-        validation: AlgebraicRootValidationReport::valid(),
+    let (status, representation) = match canonical_linear_value_representation(root, value) {
+        Ok(point) => (AlgebraicRootAffineTransformStatus::Transformed, Some(point)),
+        Err(_) => (AlgebraicRootAffineTransformStatus::StorageUnavailable, None),
     };
-    debug_assert_eq!(
-        validate_algebraic_root_representation(&representation, PredicatePolicy::STRICT).status,
-        AlgebraicRootValidationStatus::Valid,
-        "canonical exact affine image must validate",
-    );
-    algebraic_affine_transform_report(
-        AlgebraicRootAffineTransformStatus::Transformed,
-        scale,
-        offset,
-        Some(representation),
-        None,
-    )
+    algebraic_affine_transform_report(status, scale, offset, representation, None)
 }
 
 /// Validate the mapped isolator first. If a predicate stays undecided, try

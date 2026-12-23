@@ -38,8 +38,8 @@ pub enum AlgebraicRootSquareRootStatus {
     /// The radicand sign, endpoint ownership or signed image bounds could
     /// not be certified. The report message identifies the failed step.
     UndecidedSign,
-    /// A proof row for reversing ownership or the coefficient array for the
-    /// squared-argument polynomial could not be sized or reserved.
+    /// An endpoint proof, a linear point equation or the squared-argument
+    /// polynomial could not be sized or reserved.
     StorageUnavailable,
     /// The constructed representation failed exact validation.
     InvalidTransformedEvidence,
@@ -357,7 +357,14 @@ fn transformed_exact_root(
     branch: i8,
     root: Real,
 ) -> AlgebraicRootSquareRootReport {
-    let representation = canonical_linear_value_representation(source, root);
+    let Ok(representation) = canonical_linear_value_representation(source, root) else {
+        return AlgebraicRootSquareRootReport {
+            branch,
+            status: AlgebraicRootSquareRootStatus::StorageUnavailable,
+            representation: None,
+            message: None,
+        };
+    };
     debug_assert_eq!(
         validate_algebraic_root_representation(&representation, PredicatePolicy::STRICT).status,
         AlgebraicRootValidationStatus::Valid,
@@ -707,7 +714,8 @@ mod tests {
     #[test]
     fn square_root_of_an_arbitrary_exact_witness_keeps_its_quadratic_relation() {
         let value = real(2).sqrt().unwrap();
-        let source = canonical_linear_value_representation(&positive_sqrt_two(), value.clone());
+        let source =
+            canonical_linear_value_representation(&positive_sqrt_two(), value.clone()).unwrap();
         for branch in [-1, 1] {
             let image = square_root_algebraic_root_representation(&source, branch);
             assert_eq!(image.status, AlgebraicRootSquareRootStatus::Transformed);

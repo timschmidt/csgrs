@@ -698,7 +698,7 @@ pub fn refine_source_bounds(
     if crate::work_budget::exhaustion().is_some() {
         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
     }
-    let Ok(mut refined) = copy_tensor_source(source) else {
+    let Ok(mut refined) = copy_represented_root(source) else {
         return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
     if refinement_steps == 0 || source.interval.exact_root.is_some() {
@@ -927,13 +927,13 @@ fn retain_tensor_source(
     source: &AlgebraicRootRepresentation,
 ) -> Result<(), std::collections::TryReserveError> {
     sources.try_reserve(1)?;
-    sources.push(copy_tensor_source(source)?);
+    sources.push(copy_represented_root(source)?);
     Ok(())
 }
 
 /// Reserve the validation message and polynomial row before returning
 /// a separate owner of the same selected root and its local evidence.
-fn copy_tensor_source(
+pub(crate) fn copy_represented_root(
     source: &AlgebraicRootRepresentation,
 ) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
     let message = if let Some(original) = &source.validation.message {

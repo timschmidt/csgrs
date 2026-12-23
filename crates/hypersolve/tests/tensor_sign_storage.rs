@@ -3485,3 +3485,393 @@ fn selected_image_dispatch_counts() {
         check(12, 11);
     }
 }
+
+/// Reject each identified row in a new map, then use the same map twice.
+/// Compare the selected value independently of cache state or equation scale.
+fn check_map_retry(
+    source: &hypersolve::AlgebraicRootRepresentation,
+    numerator: &[Real],
+    denominator: &[Real],
+    rows: &[(usize, usize)],
+    expected: &Real,
+    equation: &[i64],
+) {
+    use hypersolve::{
+        AlgebraicRootRationalImageStatus as Status, AlgebraicRootRationalMap,
+        transform_algebraic_root_rational_image,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let direct =
+            || transform_algebraic_root_rational_image(source, numerator, denominator, policy);
+        let reference = direct();
+        // Domain refinement may itself be the refused operation. Keep the original evaluation.
+        let initial = hypersolve::evaluate_rational_expression_at_algebraic_root(
+            source,
+            numerator,
+            denominator,
+            policy,
+        );
+        assert_eq!(reference.status, Status::Transformed);
+        support::assert_selects_root_of(
+            reference.representation.as_ref().unwrap(),
+            expected,
+            equation,
+        );
+        for &(len, skip) in rows {
+            let map = AlgebraicRootRationalMap::new(
+                &source.polynomial_coefficients,
+                numerator,
+                denominator,
+                policy,
+            );
+            let query = || map.transform(source);
+            let refused = refuse_matching_row::<Real, _>(len, skip, query);
+            assert_eq!(
+                refused.status,
+                Status::StorageUnavailable,
+                "row {len}, skip {skip}"
+            );
+            assert!(refused.representation.is_none());
+            assert!(
+                refused.numerator_image.is_none()
+                    && refused.denominator_image.is_none()
+                    && refused.quotient.is_none()
+            );
+            assert_eq!(refused.evaluation, initial);
+            assert_eq!(refused.numerator_coefficients, numerator);
+            assert_eq!(refused.denominator_coefficients, denominator);
+            assert_eq!(query(), reference);
+            assert_eq!(query(), reference);
+        }
+    }
+}
+
+/// Cancel x⁴+1 after checking its sign. The two real roots of x⁶−2
+/// map to 1+∛2. A rejected primitive GCD cannot disable this map.
+#[test]
+fn map_storage_common_factor() {
+    use hypersolve::{
+        AlgebraicRootRationalImageStatus as Status, AlgebraicRootRationalMap,
+        transform_algebraic_root_rational_image,
+        work_budget::{WorkBudget, with_budget},
+    };
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let other = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::from(-2), Real::from(-1));
+    let n = ints(&[1, 0, 1, 0, 1, 0, 1]);
+    let d = ints(&[1, 0, 0, 0, 1]);
+    let expected = Real::one() + support::cbrt(2);
+    let equation = [-3, 3, -3, 1];
+    // Numerator, primitive source, norm, primitive image, retained
+    // image copy, denominator, GCD and both division steps.
+    check_map_retry(
+        &source,
+        &n,
+        &d,
+        &[
+            (7, 0),
+            (7, 1),
+            (7, 2),
+            (7, 3),
+            (7, 4),
+            (5, 0),
+            (5, 1),
+            (5, 2),
+            (5, 3),
+        ],
+        &expected,
+        &equation,
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let map = AlgebraicRootRationalMap::new(&source.polynomial_coefficients, &n, &d, policy);
+        for failed in [
+            refuse_row::<&hyperreal::Rational, _>(7, || map.transform(&source)),
+            refuse_row::<&hyperreal::Rational, _>(7, || {
+                transform_algebraic_root_rational_image(&source, &n, &d, policy)
+            }),
+        ] {
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert!(failed.representation.is_none() && failed.numerator_image.is_none());
+        }
+        let mut retry = map.transform(&other).representation.unwrap();
+        support::assert_selects_root_of(&retry, &expected, &equation);
+        retry.polynomial_coefficients.clear();
+        let warm = with_budget(WorkBudget::ZERO, || map.transform(&source))
+            .result
+            .unwrap();
+        assert_eq!(warm.status, Status::Transformed);
+        support::assert_selects_root_of(&warm.representation.unwrap(), &expected, &equation);
+    }
+}
+
+/// Modulo x⁶−2 the degree-twelve numerator x¹²−3 is one. The
+/// polynomial-image fallback cannot represent the unreduced degree.
+#[test]
+fn map_storage_source_reduction() {
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    check_map_retry(
+        &source,
+        &ints(&[-3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+        &[Real::one()],
+        &[(13, 0), (13, 1), (7, 0), (7, 1), (7, 2)],
+        &Real::one(),
+        &[-1, 1],
+    );
+    check_map_retry(
+        &source,
+        &[Real::from(2)],
+        &[Real::one()],
+        &[(2, 0)],
+        &Real::from(2),
+        &[-2, 1],
+    );
+}
+
+/// Both derivative products and their difference have nine coefficients.
+/// The defining equation comes from multiplying (1+x⁴)y−1−x⁵ over
+/// the six conjugates of x. The denominator has no real zeros.
+#[test]
+fn map_storage_products_and_clearing() {
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let x = Real::from(2).root_n(6).unwrap();
+    let x2 = &x * &x;
+    let x4 = &x2 * &x2;
+    let value = ((Real::one() + &x4 * x) / (Real::one() + x4)).unwrap();
+    let n = ints(&[1, 0, 0, 0, 0, 1]);
+    let d = ints(&[1, 0, 0, 0, 1]);
+    let equation = [-31, -102, 39, 116, -33, -30, 25];
+    check_map_retry(
+        &source,
+        &n,
+        &d,
+        &[(9, 0), (9, 1), (9, 2)],
+        &value,
+        &equation,
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let map = hypersolve::AlgebraicRootRationalMap::new(
+            &source.polynomial_coefficients,
+            &n,
+            &d,
+            policy,
+        );
+        let failed = refuse_row::<&hyperreal::Rational, _>(11, || map.transform(&source));
+        assert_eq!(
+            failed.status,
+            hypersolve::AlgebraicRootRationalImageStatus::StorageUnavailable
+        );
+        assert!(failed.representation.is_none() && failed.quotient.is_none());
+        support::assert_selects_root_of(
+            &map.transform(&source).representation.unwrap(),
+            &value,
+            &equation,
+        );
+    }
+}
+
+/// Refinement needs a separate copy of the selected source. For the
+/// second input, x³ reduces to 20x−25 with a pole at 5/4. The original
+/// branch still encloses the smaller root of 125y²+125y−11.
+#[test]
+fn map_storage_domain_and_original_branch() {
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let x = Real::from(2).root_n(6).unwrap();
+    let t = x - Real::one();
+    let value = (Real::one() / (&t * &t + Real::one())).unwrap();
+    check_map_retry(
+        &source,
+        &[Real::one()],
+        &ints(&[2, -2, 1]),
+        &[(7, 1)],
+        &value,
+        &[1, -12, 60, -164, 192, -144, 68],
+    );
+    let source = support::root(&[25, -20, 0, 1], Real::one(), Real::from(2));
+    let value = ((Real::from(-125) - support::sqrt(21125)) / Real::from(250)).unwrap();
+    check_map_retry(
+        &source,
+        &ints(&[-2, -2, 1]),
+        &ints(&[0, 0, 0, 1]),
+        &[(5, 0), (5, 1), (5, 2)],
+        &value,
+        &[-11, 125, 125],
+    );
+}
+
+/// The singleton x=4 requires one two-term output row for each map.
+/// Refusing it must retain the failure classification across point APIs.
+#[test]
+fn map_storage_point_images() {
+    use hypersolve::{
+        AlgebraicRootAffineTransformStatus as Affine, AlgebraicRootMobiusTransformStatus as Mobius,
+        AlgebraicRootRationalImageStatus as Ratio, AlgebraicRootSquareRootStatus as Square,
+        square_root_algebraic_root_representation as sqrt,
+        transform_algebraic_root_affine as affine, transform_algebraic_root_mobius as mobius,
+        transform_algebraic_root_rational_image as ratio,
+    };
+    let mut source = support::exact(&Real::from(4));
+    source.constraint_index = 3;
+    source.interval_index = 7;
+    let check = |image: hypersolve::AlgebraicRootRepresentation, expected: Real| {
+        assert_eq!(image.constraint_index, source.constraint_index);
+        assert_eq!(image.interval_index, source.interval_index);
+        assert_eq!(image.symbol, source.symbol);
+        assert!(image.is_valid());
+        assert_eq!(image.exact_point_witness(), Some(&expected));
+        assert_eq!(image.polynomial_coefficients, [-expected, Real::one()]);
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for offset in [Real::one(), support::sqrt(2)] {
+            let run = || affine(&source, Real::one(), offset.clone(), policy);
+            let failed = refuse_row::<Real, _>(2, run);
+            assert_eq!(failed.status, Affine::StorageUnavailable);
+            assert!(failed.representation.is_none());
+            let retry = run();
+            assert_eq!(retry.status, Affine::Transformed);
+            check(retry.representation.unwrap(), Real::from(4) + offset);
+        }
+        let run = || {
+            mobius(
+                &source,
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                Real::zero(),
+                policy,
+            )
+        };
+        let failed = refuse_row::<Real, _>(2, run);
+        assert_eq!(failed.status, Mobius::StorageUnavailable);
+        assert!(failed.representation.is_none());
+        let retry = run();
+        assert_eq!(retry.status, Mobius::Transformed);
+        check(retry.representation.unwrap(), support::q(5, 4));
+        let run = || ratio(&source, &[Real::from(2)], &[Real::from(3)], policy);
+        let failed = refuse_row::<Real, _>(2, run);
+        assert_eq!(failed.status, Ratio::StorageUnavailable);
+        assert!(failed.representation.is_none());
+        let retry = run();
+        assert_eq!(retry.status, Ratio::Transformed);
+        check(retry.representation.unwrap(), support::q(2, 3));
+    }
+    let run = || sqrt(&source, 1);
+    let failed = refuse_row::<Real, _>(2, run);
+    assert_eq!(failed.status, Square::StorageUnavailable);
+    assert!(failed.representation.is_none());
+    let retry = run();
+    assert_eq!(retry.status, Square::Transformed);
+    check(retry.representation.unwrap(), Real::from(2));
+}
+
+/// Count rational comparisons and primitive scalings before and after
+/// cancellation, source division, and a fully warmed direct elimination.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn map_storage_dispatch() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{AlgebraicRootRationalMap, transform_algebraic_root_rational_image};
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let factor = ints(&[1, 0, 0, 0, 1]);
+    let common = ints(&[1, 0, 1, 0, 1, 0, 1]);
+    let check = |comparisons, scales| {
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            scales
+        );
+    };
+    use hypersolve::{
+        square_root_algebraic_root_representation, transform_algebraic_root_affine,
+        transform_algebraic_root_mobius,
+    };
+    let point = support::exact(&Real::from(4));
+    // Debug builds replay the linear carrier. The square-root consumer
+    // also validates the point on return from the shared constructor.
+    let point_count = |debug| if cfg!(debug_assertions) { debug } else { 5 };
+    dispatch_trace::reset();
+    assert!(
+        dispatch_trace::with_recording(|| square_root_algebraic_root_representation(&point, 1))
+            .representation
+            .is_some()
+    );
+    check(point_count(15), 0);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (offset, comparisons) in [(Real::one(), 10), (support::sqrt(2), 7)] {
+            dispatch_trace::reset();
+            assert!(
+                dispatch_trace::with_recording(|| transform_algebraic_root_affine(
+                    &point,
+                    Real::one(),
+                    offset,
+                    policy
+                ))
+                .representation
+                .is_some()
+            );
+            check(point_count(comparisons), 0);
+        }
+        dispatch_trace::reset();
+        assert!(
+            dispatch_trace::with_recording(|| transform_algebraic_root_mobius(
+                &point,
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                Real::zero(),
+                policy
+            ))
+            .representation
+            .is_some()
+        );
+        check(point_count(10), 0);
+        dispatch_trace::reset();
+        assert!(
+            dispatch_trace::with_recording(|| transform_algebraic_root_rational_image(
+                &point,
+                &[Real::from(2)],
+                &[Real::from(3)],
+                policy
+            ))
+            .representation
+            .is_some()
+        );
+        check(5, 0);
+        for (n, d, comparisons, scales) in [
+            (&common, &factor, 30, 19),
+            (&ints(&[1, 0, 0, 0, 0, 1]), &factor, 16, 8),
+            (
+                &ints(&[-3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+                &ints(&[1]),
+                if cfg!(debug_assertions) { 22 } else { 17 },
+                1,
+            ),
+        ] {
+            dispatch_trace::reset();
+            assert!(
+                dispatch_trace::with_recording(|| transform_algebraic_root_rational_image(
+                    &source, n, d, policy
+                ))
+                .representation
+                .is_some()
+            );
+            check(comparisons, scales);
+        }
+        let map = AlgebraicRootRationalMap::new(
+            &source.polynomial_coefficients,
+            &common,
+            &factor,
+            policy,
+        );
+        assert!(map.transform(&source).representation.is_some());
+        dispatch_trace::reset();
+        assert!(
+            dispatch_trace::with_recording(|| map.transform(&source))
+                .representation
+                .is_some()
+        );
+        check(18, 14);
+    }
+}

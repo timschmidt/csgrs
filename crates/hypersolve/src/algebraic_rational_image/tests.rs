@@ -36,6 +36,7 @@ fn rational_image_divisions_reuse_policy_nonzero_evidence() {
             core::slice::from_ref(&denominator),
             PredicatePolicy::STRICT,
         )
+        .unwrap()
         .and_then(|value| value.exact_rational_normal_form()),
         half.exact_rational()
     );
@@ -387,7 +388,6 @@ fn rational_map_reuses_elimination_across_source_roots() {
         let direct_map = map
             .direct_map
             .get()
-            .and_then(Option::as_ref)
             .expect("direct map is retained after a transformed root");
         assert!(direct_map.derivative_numerator.get().is_some());
         assert!(direct_map.cleared_coefficients.get().is_some());
@@ -762,9 +762,11 @@ fn rational_image_reduces_an_oversized_map_before_the_degree_budget() {
         &polynomial_mul(
             &sqrt_two_positive().polynomial_coefficients,
             &source_multiple,
-        ),
+        )
+        .unwrap(),
         &[Real::zero(), real(-1)],
-    );
+    )
+    .unwrap();
     assert_eq!(oversized.len(), 21);
 
     let report = transform_algebraic_root_rational_image(
@@ -808,7 +810,6 @@ fn rational_map_caches_a_source_reduced_map_without_forcing_a_resultant() {
     let direct_map = map
         .direct_map
         .get()
-        .and_then(Option::as_ref)
         .expect("the retained direct map was initialized");
     assert!(direct_map.source_reduced_map.get().is_some());
     assert!(map.resultant_polynomial.get().is_none());
@@ -1006,7 +1007,9 @@ fn rational_image_clears_disparate_denominators_before_elimination() {
     }));
 }
 
-/// Require the integer carrier 9y²−12y+2 for (2+√2)/3 over the nonmonic source 2x²−4.
+/// For 2x²−4, source reduction turns (x²+x)/(1+x²) into (2+x)/3.
+/// Keep this case alongside the unreduced norm below. Both paths must
+/// preserve one scale for all coefficients of the image equation.
 #[test]
 fn rational_image_norm_keeps_a_shared_scale_when_sample_degree_drops() {
     let represented = AlgebraicRootRepresentation {
@@ -1027,6 +1030,85 @@ fn rational_image_norm_keeps_a_shared_scale_when_sample_degree_drops() {
         vec![real(2), real(-12), real(9)]
     );
     assert!(image.is_valid());
+}
+
+/// A quartic source keeps the quadratic map unreduced. The relation
+/// x²+x−y(1+x²) loses its leading term at y=1. The two source factors
+/// x²−2 and 2x²−5 give image factors 9y²−12y+2 and 49y²−70y+15.
+/// Check their product up to one scale and distinguish the two positive source selections.
+#[test]
+fn rational_map_norm_preserves_scale_across_a_degree_drop() {
+    let mut first = AlgebraicRootRepresentation {
+        polynomial_coefficients: vec![real(10), real(0), real(-9), real(0), real(2)],
+        interval: IsolatedRootInterval {
+            lower: real(1),
+            upper: fraction(3, 2),
+            exact_root: None,
+            distinct_root_count: 1,
+        },
+        ..sqrt_two_positive()
+    };
+    first.validation = validate_algebraic_root_representation(&first, PredicatePolicy::STRICT);
+    assert!(first.is_valid());
+    let mut second = AlgebraicRootRepresentation {
+        interval: IsolatedRootInterval {
+            lower: fraction(3, 2),
+            upper: real(2),
+            exact_root: None,
+            distinct_root_count: 1,
+        },
+        interval_index: 1,
+        ..first.clone()
+    };
+    second.validation = validate_algebraic_root_representation(&second, PredicatePolicy::STRICT);
+    assert!(second.is_valid());
+    let expected = [30, -320, 1073, -1218, 441].map(real);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let map = AlgebraicRootRationalMap::new(
+            &first.polynomial_coefficients,
+            &[real(0), real(1), real(1)],
+            &[real(1), real(0), real(1)],
+            policy,
+        );
+        for (source, value) in [
+            (
+                &first,
+                ((real(2) + real(2).sqrt().unwrap()) / real(3)).unwrap(),
+            ),
+            (
+                &second,
+                ((real(5) + real(10).sqrt().unwrap()) / real(7)).unwrap(),
+            ),
+        ] {
+            let report = map.transform(source);
+            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
+            assert!(report.quotient.is_none());
+            let image = report.representation.unwrap();
+            let norm = map
+                .resultant_polynomial
+                .get()
+                .expect("a direct norm must be retained");
+            assert_eq!(norm, &image.polynomial_coefficients);
+            assert_eq!(norm.len(), expected.len());
+            assert_ne!(norm[4], Real::zero());
+            for i in 0..4 {
+                assert_eq!(&norm[i] * &expected[4], &expected[i] * &norm[4]);
+            }
+            assert_eq!(image.interval_index, source.interval_index);
+            assert!(image.interval.lower < value && value < image.interval.upper);
+            assert_eq!(
+                crate::root_isolation::prove_one_owned_root(
+                    &expected,
+                    &image.interval.lower,
+                    &image.interval.upper,
+                    PredicatePolicy::STRICT,
+                    false,
+                    true
+                ),
+                Ok(true)
+            );
+        }
+    }
 }
 
 /// Build the reciprocal of 10−3x+x² on a bracket containing its stationary point.
@@ -1201,8 +1283,8 @@ proptest! {
             real(i64::from(numerator_linear)),
         ];
         let reduced_denominator = [real(i64::from(denominator_constant))];
-        let authored_numerator = polynomial_mul(&factor, &reduced_numerator);
-        let authored_denominator = polynomial_mul(&factor, &reduced_denominator);
+        let authored_numerator = polynomial_mul(&factor, &reduced_numerator).unwrap();
+        let authored_denominator = polynomial_mul(&factor, &reduced_denominator).unwrap();
 
         let authored = transform_algebraic_root_rational_image(
             &sqrt_two_positive(),

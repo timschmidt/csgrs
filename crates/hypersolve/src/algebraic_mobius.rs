@@ -47,7 +47,7 @@ pub enum AlgebraicRootMobiusTransformStatus {
     Undecided,
     /// The enclosing work scope denied a proof step or stopped publication.
     BudgetExhausted,
-    /// A refinement needed to separate a pole or reverse endpoint ownership could not reserve a proof row.
+    /// Pole or endpoint refinement or an exact point image could not reserve a row.
     StorageUnavailable,
 }
 
@@ -628,14 +628,17 @@ fn exact_mobius_image(
     denominator_offset: Real,
     value: Real,
 ) -> AlgebraicRootMobiusTransformReport {
-    let representation = canonical_linear_value_representation(root, value);
+    let (status, representation) = match canonical_linear_value_representation(root, value) {
+        Ok(point) => (AlgebraicRootMobiusTransformStatus::Transformed, Some(point)),
+        Err(_) => (AlgebraicRootMobiusTransformStatus::StorageUnavailable, None),
+    };
     mobius_report(
-        AlgebraicRootMobiusTransformStatus::Transformed,
+        status,
         numerator_scale,
         numerator_offset,
         denominator_scale,
         denominator_offset,
-        Some(representation),
+        representation,
         None,
     )
 }

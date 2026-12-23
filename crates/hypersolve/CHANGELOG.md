@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Prepared rational maps retain completed stages across calls. Retry
+  the same map after `StorageUnavailable` during reduction, scaling,
+  derivative construction or image selection. Affine, Möbius, square
+  root and rational point images report a refused linear equation
+  through their existing storage statuses.
 - Handle `AlgebraicRootPolynomialImageStatus::StorageUnavailable` in
   exhaustive matches. Polynomial and rational images and shared-root
   arithmetic propagate refused selection rows. If a report cannot

@@ -453,7 +453,7 @@ fn resultant_polynomial_for_image(
         &source_polynomial,
         &image_polynomial,
         std::slice::from_ref(&image_scale),
-    ) {
+    )? {
         coefficients
     } else {
         let mut samples = reserved_row(source_degree + 1)?;
@@ -528,7 +528,11 @@ fn certified_polynomial_image_interval(
         source_interval,
         resultant_polynomial,
         |source_interval| {
-            polynomial_image_enclosure(source_interval, image_polynomial, &derivative)
+            Ok(polynomial_image_enclosure(
+                source_interval,
+                image_polynomial,
+                &derivative,
+            ))
         },
     )
 }
