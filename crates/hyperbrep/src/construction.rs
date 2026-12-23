@@ -2920,7 +2920,9 @@ pub fn sweep_moving_frame_region(
 /// cap placements and connectors. The original controls on the walls let
 /// later cap cuts and reunions recover the same longitudinal coordinates.
 /// Compact derived coordinates before expanding them into every wall.
-/// Exact quadratic reduction has no independent total work limit.
+/// Check storage for the rings, both control nets, weights and fixed
+/// axes before publishing the shell. Refusal propagates through the
+/// build error. Exact reduction has no independent total work limit.
 pub(crate) fn sweep_translation_interval(
     section: &crate::topology::TranslationSection<'_>,
     source: &Curve3,
@@ -2932,29 +2934,36 @@ pub(crate) fn sweep_translation_interval(
     let direction = |axis: &Vector3| Vector3(axis.0.each_ref().map(reduce));
     let offset = direction(&section.offset);
     let polygon = |contour: &Contour2| {
-        contour
-            .segments()
-            .iter()
-            .map(|edge| Point2::new(reduce(edge.start().x()), reduce(edge.start().y())))
-            .collect::<Vec<_>>()
+        geometry_table(
+            contour
+                .segments()
+                .iter()
+                .map(|edge| Point2::new(reduce(edge.start().x()), reduce(edge.start().y()))),
+        )
     };
-    let outer = polygon(section.profile);
-    let holes = section.holes.iter().map(polygon).collect::<Vec<_>>();
+    let outer = polygon(section.profile)?;
+    let holes = collect_geometry(section.holes.iter().map(polygon))?;
     let translated = |curve: &Curve3| {
         let data = curve
             .rational_bezier_geometry()
             .ok_or(ConstructionError::UnsupportedSweepPath)?;
-        let points = data
-            .control_points
-            .iter()
-            .map(|point| point.clone() + &offset)
-            .collect::<Vec<_>>();
-        Ok::<_, ConstructionError>((points, data.weights.to_vec()))
+        let points = geometry_table(
+            data.control_points
+                .iter()
+                .map(|point| point.clone() + &offset),
+        )?;
+        Ok::<_, ConstructionError>((points, copy_slice(data.weights)?))
     };
     let (origins, wall_weights) = translated(source)?;
     let (control_points, weights) = translated(&source.subcurve(&start, &end)?)?;
-    let u_axes = vec![direction(&section.u); control_points.len()];
-    let v_axes = vec![direction(&section.v); control_points.len()];
+    let u_axes = geometry_table(std::iter::repeat_n(
+        direction(&section.u),
+        control_points.len(),
+    ))?;
+    let v_axes = geometry_table(std::iter::repeat_n(
+        direction(&section.v),
+        control_points.len(),
+    ))?;
     sweep_rational_bezier_frame_region(
         &outer,
         &holes,

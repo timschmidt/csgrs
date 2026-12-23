@@ -118,7 +118,7 @@ fn append_result(
 
 /// Return canonical empty, reuse a single component, or import multiple
 /// components into a common validated revision.
-fn pack(mut components: Vec<Component>) -> Result<ArenaBooleanResult, BooleanError> {
+pub(super) fn pack(mut components: Vec<Component>) -> Result<ArenaBooleanResult, BooleanError> {
     if components.is_empty() {
         return Ok(ArenaBooleanResult::Empty);
     }

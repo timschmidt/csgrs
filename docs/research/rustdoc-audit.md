@@ -57455,6 +57455,69 @@ Local evidence branch `rustdoc-sweep-interval-storage-20261223` at
 `841672f51c64719ac9daf7372a7655655b360128` retains `docs/evidence/2026-12-23-sweep-interval-storage`
 (188 files, 636,205 bytes, digest `3d0b22404c675746e227d109de4b699b6e56f789595c293c56bec7fd35c656e4`).
 
+## Clipped sweep storage (23 December 2026)
+
+**Scope.** P4–P6, P10, P20, P27 and P35–P37, admission §7.
+Reviewed the corresponding sweep continuation in
+`crates/hyperbrep/src/boolean_kernel/sweep.rs`, the moved and new
+witnesses in `crates/hyperbrep/src/boolean_kernel/sweep/tests.rs`,
+`construction.rs` interval rebuilding, `ownership/boolean.rs` error
+routing, `boolean_kernel.rs` interval and import callers and
+`boolean_kernel/sets.rs` component packing. These are selected paths.
+
+**Contract.** On f65271fda the section hole table, clipped hole table
+and prism component append bypassed the reservation hook. Check the
+displacement rings and unmatched holes before removing any match.
+Keep the existing comparisons and swap removal. On reconstruction,
+copy the full wall net separately from the restricted connectors.
+Check the profiles, translated points, weights and both frame axes.
+A section or component refusal carries `GeometryError::Numeric`
+through the Boolean geometry error. A rebuild refusal carries it
+through construction and build. Neither publishes an incomplete set.
+
+Keep both candidate prism intervals inline. Resolve both bounds
+before the ordered length tests. Append the resulting solids with
+checked growth and reuse the set packer. Import fixed pairs inline
+and variable batches in order through the same loop. Drop each source
+after its import and validate the combined revision before publication.
+
+**Acceptance.** A five-by-five square with two unit bores follows
+x = 2t(1 − t), z = 4t for 0 ≤ t ≤ 1. The middle slice from z = 1
+to 3 retains volume 46 and round-trips byte for byte. Its complement
+has two ordered ends of volume 23 each. Refuse each end in turn.
+On retry, reuniting them with the cut gives empty symmetric difference
+against the input. A separate product slab checks component refusal.
+Instrumented backtraces locate 16 refusals. In-tree assertions pin
+comparison and constructor counts for the clipped, touching, separated
+and overlapping cases under both policies. The
+[cost record](feature-tradeoffs.md#clipped-sweep-storage-23-december-2026)
+separates replay, dispatch and resource evidence. The reservations
+do not bound scalar arithmetic or total work. A separate planar
+regression reproduced unchecked segment buffers during normalization.
+
+**Validation.** HyperBREP passed 753 debug and 753 release unit
+tests, 739 release integration tests across 87 targets, 331 selected
+WASI tests, 331 selected tests without default features and nine
+doctests. HyperBREP I/O passed 81 selected tests. All-feature library
+and test Clippy with warnings denied, workspace formatting and diff
+checks passed. The root `successive_operations` benchmark has no
+HyperBREP dependency in the all-target, all-feature tree. Full
+workflows were waived.
+
+Nightly public and private builds denied warnings and passed link
+checks. All-feature and no-default inventories checked 1,654 and
+1,625 fields, 404 and 383 public derived appearances and 1,207 and
+1,163 private appearances. All 753 expanded tests had prose. The
+integrated inventory covered all 26 sources omitted from the ordinary
+all-feature build. The companion index matched 61 compiler-generated
+`Eq` assertions without rendered descriptions among 868 derived
+appearances including hidden items. This is a coverage inventory.
+Semantic review remains open outside the paths above.
+
+Local evidence branch `rustdoc-clipped-sweep-storage-20261223` at
+`f97fd4bcfed506e154265c9b3fae869ecf5e24d6` retains `docs/evidence/2026-12-23-clipped-sweep-storage`
+(201 files, 730,857 bytes, digest `5990e9b10cc69d49b57f3b7ced41b8b5cccc0ace733a545790d81dd9be585c0f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57462,11 +57525,13 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Check clipped sweep translation storage, including displacement
-vectors, hole matches, component arrays, translated controls and
-axis copies in `sweep_translation_interval`. Review the nested
-solver arrays for frame power conversion,
-Sturm chains and sign subdivision. Check the two revolution area
+Review the solver storage used by `geometry/sweep_progress.rs`.
+Follow `bernstein_scalar_power_basis` through the native coefficient
+buffer and the higher-degree difference and output buffers,
+`UnivariateSturmSequence::new` through both integer and field
+chains, and
+`certify_univariate_polynomial_nonnegative` through the polynomial copy
+and sign subdivision stack. Check the two revolution area
 parameter lists. Check the remaining
 owned surface and curve exports, planar image reconstruction and
 persistent path allocations in revolution recognition. Follow

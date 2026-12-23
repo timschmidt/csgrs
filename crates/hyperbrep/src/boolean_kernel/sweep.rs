@@ -2,26 +2,29 @@
 
 use super::*;
 use crate::Vector3;
+use crate::reservation::geometry_table;
 use crate::topology::TranslationSection;
 
 /// Displacements of the polygon vertices from one candidate corner
 /// trajectory. Cap partitions can split straight edges. Merge only
 /// codirected collinear runs for this comparison, including across the
 /// loop seam. Reconstruction still has the original certified contour.
+/// A failed planar proof or displacement reservation aborts comparison.
 fn section_loop(
     section: &TranslationSection<'_>,
     contour: &Contour2,
 ) -> Result<Vec<Vector3>, GeometryError> {
-    Ok(contour
-        .merge_adjacent_collinear_lines()?
-        .segments()
-        .iter()
-        .map(|edge| {
-            section.offset.clone()
-                + section.u.clone() * edge.start().x()
-                + section.v.clone() * edge.start().y()
-        })
-        .collect())
+    geometry_table(
+        contour
+            .merge_adjacent_collinear_lines()?
+            .segments()
+            .iter()
+            .map(|edge| {
+                section.offset.clone()
+                    + section.u.clone() * edge.start().x()
+                    + section.v.clone() * edge.start().y()
+            }),
+    )
 }
 
 /// Match one complete oriented polygon up to the choice of initial vertex.
@@ -43,6 +46,8 @@ fn same_loop(first: &[Vector3], second: &[Vector3]) -> Result<bool, GeometryErro
 
 /// Match the exterior separately from a bijection of through-holes.
 /// Different frame origins and bases may encode the same spatial section.
+/// A matched hole leaves the candidate list exactly once. Storage errors
+/// propagate even when other candidates would have matched.
 fn same_section(
     a: &TranslationSection<'_>,
     b: &TranslationSection<'_>,
@@ -52,11 +57,7 @@ fn same_section(
     {
         return Ok(false);
     }
-    let mut remaining = b
-        .holes
-        .iter()
-        .map(|hole| section_loop(b, hole))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut remaining = collect_geometry(b.holes.iter().map(|hole| section_loop(b, hole)))?;
     'hole: for hole in a.holes {
         let ring = section_loop(a, hole)?;
         for (i, candidate) in remaining.iter().enumerate() {
@@ -133,7 +134,7 @@ pub(super) fn sweep_interval_boolean(
     };
     let component = match operation {
         BooleanOp::Union if overlap == Ordering::Greater => {
-            return Ok(Some(merge_owned_solids(vec![left(), right()])?));
+            return Ok(Some(merge_owned_solids([left(), right()])?));
         }
         BooleanOp::Union => span(exact_min(lo, other_lo)?, exact_max(hi, other_hi)?)?,
         BooleanOp::Intersection if overlap != Ordering::Less => {
@@ -149,7 +150,7 @@ pub(super) fn sweep_interval_boolean(
             (true, false) => span(lo.clone(), start)?,
             (false, true) => span(end, hi.clone())?,
             (true, true) => {
-                return Ok(Some(merge_owned_solids(vec![
+                return Ok(Some(merge_owned_solids([
                     span(lo.clone(), start)?,
                     span(end, hi.clone())?,
                 ])?));
@@ -161,56 +162,5 @@ pub(super) fn sweep_interval_boolean(
     Ok(Some(ArenaBooleanResult::Solid { model, solid }))
 }
 
-/// Guard the interval specialization independently of general graph support.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The same caps can bound different paths. Matching exterior motion
-    /// and equal area can also hide a displaced bore.
-    #[test]
-    fn shared_cap_sweep_requires_motion_and_all_holes() {
-        let square = |x: i32, width: i32| {
-            [
-                (x, x),
-                (x + width, x),
-                (x + width, x + width),
-                (x, x + width),
-            ]
-            .map(|(x, y)| crate::Point2::new(x.into(), y.into()))
-            .to_vec()
-        };
-        let sweep = |bow: i32, hole: i32| {
-            let path = Curve3::rational_bezier(
-                vec![
-                    Point3::origin(),
-                    Point3::new(bow.into(), 0.into(), 1.into()),
-                    Point3::new(0.into(), 0.into(), 2.into()),
-                ],
-                vec![Real::one(); 3],
-            )
-            .unwrap();
-            crate::construction::sweep_curve_region(
-                &square(0, 5),
-                &[square(hole, 1)],
-                Vector3::x(),
-                Vector3::y(),
-                path,
-            )
-            .unwrap()
-        };
-        let (model, id) = sweep(1, 1);
-        for (other, other_id) in [sweep(-1, 1), sweep(1, 3)] {
-            assert!(
-                sweep_interval_boolean(&model, id, &other, other_id, BooleanOp::Difference)
-                    .unwrap()
-                    .is_none()
-            );
-        }
-        let (copy, copy_id) = sweep(1, 1);
-        assert!(matches!(
-            sweep_interval_boolean(&model, id, &copy, copy_id, BooleanOp::Difference).unwrap(),
-            Some(ArenaBooleanResult::Empty)
-        ));
-    }
-}
+mod tests;

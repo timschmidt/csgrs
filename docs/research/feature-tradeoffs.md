@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Clipped sweep storage (23 December 2026)
+
+Keep the [checked section and component storage](rustdoc-audit.md#clipped-sweep-storage-23-december-2026).
+A failed reservation can now stop a cut or reunion before any
+partial model escapes. The shared import loop consumes each source
+in order and accepts fixed pairs without an extra heap table.
+
+Against `f65271fda`, all seven operations gave identical archive
+bytes, exact volumes, certified results and complete dispatch traces
+under both policies. Reimport reproduced the bytes. All 128 kernel
+checksum rows matched. Each row below reports a change per completed
+operation, identical across six allocation samples. Calls include
+growth. Retained requested bytes were unchanged.
+
+| Fixture | Calls | Bytes requested | Peak growth in bytes |
+| --- | ---: | ---: | ---: |
+| Split a perforated sweep | −1 | −80 | −32 |
+| Touching or overlapping sweep union | 0 | −48 | 0 |
+| Separated sweep union | −1 | −80 | 0 |
+| Prism difference | 0 | 0 | 0 |
+| Cylinder difference | −1 | −32 | 0 |
+| Cone frustum difference | −1 | −32 | −32 |
+
+In 12 rotating rounds on CPU 19 the split, touching union and
+overlap took 1.54–1.77% longer with the shared loop, 4.63–5.52%
+longer with a generic loop per iterator type and 6.61–7.25% longer
+with heap pairs. These are sums of per-policy medians, four
+operations per sample. The subsequent 16-pair and 20-pair runs
+overlapped compilation and disagreed even on the sign for the split.
+After compilation and most integration tests finished, 20 alternating
+pairs on CPU 19 still showed increases of 2.03% for split, 1.86%
+for touching, 1.01% for a gap, 2.65% for overlap, 1.90% for cylinder,
+1.65% for cone and 0.85% for prism. The timing cost remains open.
+
+GNU text in the linked allocation probe grew by 36,780 bytes.
+Distinct linked text attributed to HyperBREP grew by 28,201–28,733
+bytes across the allocation, timing and kernel probes. These are
+development binaries. Recheck sweep and curved primitive timing
+and import code size after changes to assembly or compiler layout.
+Retain the explicit refusal paths in future comparisons.
+
 ### Sweep interval storage (23 December 2026)
 
 Keep the [shared wall proof and checked connector tables](rustdoc-audit.md#sweep-interval-storage-23-december-2026).

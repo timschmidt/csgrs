@@ -100,7 +100,11 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 /// Fixed-frame polygon sweeps can combine cap cuts when both solids
 /// prove the same translated section, including holes, on a common
 /// rational Bézier wall chart with strictly positive transverse speed.
-/// New intervals retain that chart for further cuts. Moving frames,
+/// New intervals retain that chart for further cuts. Refused displacement
+/// and hole matching buffers return [`BooleanError::Geometry`]. Failure
+/// to store a reconstructed section or frame propagates through
+/// [`BooleanError::Construction`], even on the second of two pieces.
+/// Moving frames,
 /// nonlinear parameter changes and general wall intersections still
 /// depend on other routes and can return [`BooleanError::FallbackFailed`].
 ///

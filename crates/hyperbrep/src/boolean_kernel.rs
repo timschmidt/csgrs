@@ -6210,7 +6210,7 @@ fn prism_interval_continuation(
                     .map_err(GeometryError::from)?,
             )? == 2
         {
-            return Ok(Some(merge_owned_solids(vec![
+            return Ok(Some(merge_owned_solids([
                 (first_model.clone(), first_solid),
                 (second_model.clone(), second_solid),
             ])?));
@@ -6227,43 +6227,38 @@ fn prism_interval_continuation(
                 // The positive gap remains two components. Retain their
                 // existing models so normalization can continue with another
                 // interval without inventing connecting material.
-                return Ok(Some(merge_owned_solids(vec![
+                return Ok(Some(merge_owned_solids([
                     (first_model.clone(), first_solid),
                     (second_model.clone(), second_solid),
                 ])?));
             }
-            vec![(
-                exact_min(&first.z_min, &second.z_min)?,
-                exact_max(&first.z_max, &second.z_max)?,
-            )]
+            [
+                Some((
+                    exact_min(&first.z_min, &second.z_min)?,
+                    exact_max(&first.z_max, &second.z_max)?,
+                )),
+                None,
+            ]
         }
         BooleanOp::Difference => {
-            let mut ranges = Vec::with_capacity(2);
-            for (start, end) in [
-                (first.z_min.clone(), exact_min(&first.z_max, &second.z_min)?),
-                (exact_max(&first.z_min, &second.z_max)?, first.z_max.clone()),
-            ] {
-                if exact_order(&start, &end)? == Ordering::Less {
-                    ranges.push((start, end));
-                }
-            }
-            ranges
+            // Resolve both candidate endpoints before either length test.
+            let below = (first.z_min.clone(), exact_min(&first.z_max, &second.z_min)?);
+            let above = (exact_max(&first.z_min, &second.z_max)?, first.z_max.clone());
+            let positive = |span: (Real, Real)| -> Result<_, GeometryError> {
+                Ok((exact_order(&span.0, &span.1)? == Ordering::Less).then_some(span))
+            };
+            [positive(below)?, positive(above)?]
         }
         _ => unreachable!("only union and difference reach interval continuation"),
     };
     let mut components = Vec::new();
-    for (start, end) in ranges {
+    for (start, end) in ranges.into_iter().flatten() {
         let (model, solids) = extrude_curve_region(&first.region, start, end)?;
-        components.extend(solids.into_iter().map(|solid| (model.clone(), solid)));
-    }
-    Ok(Some(match components.len() {
-        0 => ArenaBooleanResult::Empty,
-        1 => {
-            let (model, solid) = components.pop().expect("one product component");
-            ArenaBooleanResult::Solid { model, solid }
+        for solid in solids {
+            push_geometry(&mut components, (model.clone(), solid))?;
         }
-        _ => merge_owned_solids(components)?,
-    }))
+    }
+    Ok(Some(sets::pack(components)?))
 }
 
 /// Recognize identical uncut ring tori by center, radii and axis line through the
@@ -6453,7 +6448,7 @@ fn oriented_cylinder_boolean(
                 solid: first_solid,
             }
         } else {
-            merge_owned_solids(vec![
+            merge_owned_solids([
                 (first_model.clone(), first_solid),
                 (second_model.clone(), second_solid),
             ])?
@@ -6521,7 +6516,7 @@ fn coaxial_cylinder_interval_boolean(
             let separated = exact_order(&first_max, &second_min)? == Ordering::Less
                 || exact_order(&second_max, &first_min)? == Ordering::Less;
             if separated {
-                merge_owned_solids(vec![
+                merge_owned_solids([
                     oriented_cylinder_segment(first, first_min, first_max)?,
                     oriented_cylinder_segment(first, second_min, second_max)?,
                 ])
@@ -6549,7 +6544,7 @@ fn coaxial_cylinder_interval_boolean(
                 (true, true) => {
                     let lower = oriented_cylinder_segment(first, first_min, overlap_min)?;
                     let upper = oriented_cylinder_segment(first, overlap_max, first_max)?;
-                    merge_owned_solids(vec![lower, upper])
+                    merge_owned_solids([lower, upper])
                 }
             }
         }
@@ -6670,7 +6665,7 @@ fn cone_frustum_interval_boolean(
             let separated = exact_order(&first.v_max, &second.v_min)? == Ordering::Less
                 || exact_order(&second.v_max, &first.v_min)? == Ordering::Less;
             if separated {
-                merge_owned_solids(vec![
+                merge_owned_solids([
                     oriented_cone_frustum_segment(
                         &first,
                         first.v_min.clone(),
@@ -6707,7 +6702,7 @@ fn cone_frustum_interval_boolean(
                     (false, true) => {
                         cone_frustum_interval_result(&first, overlap_max, first.v_max.clone())?
                     }
-                    (true, true) => merge_owned_solids(vec![
+                    (true, true) => merge_owned_solids([
                         oriented_cone_frustum_segment(&first, first.v_min.clone(), overlap_min)?,
                         oriented_cone_frustum_segment(&first, overlap_max, first.v_max.clone())?,
                     ])?,
@@ -6794,9 +6789,19 @@ fn transform_boolean_result(
 
 /// Import the selected component of each source in order, remapping its topology into
 /// a shared arena. Callers establish that no union or sewing remains to be done.
-/// Validate the assembled revision before returning any identifiers.
+/// A pair can be passed inline. Consume variable-length batches in
+/// place, releasing each revision after import. Check the identifier
+/// buffer first and validate the assembled revision before publication.
 fn merge_owned_solids(
-    sources: Vec<(ArenaModel, SolidId)>,
+    sources: impl IntoIterator<Item = (ArenaModel, SolidId), IntoIter: ExactSizeIterator>,
+) -> Result<ArenaBooleanResult, BooleanError> {
+    import_components(&mut sources.into_iter())
+}
+
+/// Share the import and validation loop between fixed pairs and
+/// variable batches while dropping each source after its last use.
+fn import_components(
+    sources: &mut dyn ExactSizeIterator<Item = (ArenaModel, SolidId)>,
 ) -> Result<ArenaBooleanResult, BooleanError> {
     let mut builder = ArenaModelBuilder::new();
     let mut solids = reserved_geometry_buffer(sources.len())?;
@@ -9509,6 +9514,28 @@ mod tests {
                 .unwrap(),
             json
         );
+    }
+
+    /// A central cut of a product slab leaves two disjoint intervals.
+    /// Reject a failed component append before publishing either end.
+    #[test]
+    fn prism_interval_storage_retry() {
+        let (a, i) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 5)).unwrap();
+        let (b, j) = crate::construction::cuboid(p(0, 0, 1), p(2, 2, 3)).unwrap();
+        let run = || prism_interval_continuation(&a, i, &b, j, BooleanOp::Difference);
+        assert!(matches!(
+            crate::reservation::with_refused_reservation::<(ArenaModel, SolidId), _>(0, run),
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+        let Some(ArenaBooleanResult::Solids { model, solids }) = run().unwrap() else {
+            panic!("expected separated slabs")
+        };
+        assert_eq!(solids.len(), 2);
+        for (id, expected) in solids.into_iter().zip([4, 8]) {
+            assert_eq!(model.solid_volume(id).unwrap(), Real::from(expected));
+        }
     }
 
     /// Rotate by an exact orthonormal frame and place the lowest corner of
