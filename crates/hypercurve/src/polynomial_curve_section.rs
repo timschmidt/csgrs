@@ -60,19 +60,12 @@ fn decided<T>(value: CurveResult<Classification<T>>) -> ExactCurveResult<T> {
     }
 }
 
-/// Publish the complete contact and overlap lists for the single admitted span pair.
-fn publish(
-    contacts: Vec<CurveIntersectionContact2>,
-    overlaps: Vec<CurveIntersectionOverlap2>,
-) -> CurveIntersectionResult2 {
-    CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count: 1,
-            contacts: contacts.into(),
-            overlaps: overlaps.into(),
-            blockers: Arc::from([]),
-            parameter_components: None,
-        }),
+/// Recover the caller's operand order for errors on graph and chord sections.
+fn section_families(line: &Curve2, branch_first: bool) -> [CurveFamily2; 2] {
+    if branch_first {
+        [CurveFamily2::ImplicitPolynomial, line.family()]
+    } else {
+        [line.family(), CurveFamily2::ImplicitPolynomial]
     }
 }
 
@@ -134,22 +127,27 @@ fn shared_line_section(
                 },
             )
         };
-        return Ok(publish(
+        return publish_complete_intersection(
+            section_families(line_curve, branch_first),
+            1,
             Vec::new(),
-            vec![CurveIntersectionOverlap2 {
-                first_span_index: 0,
-                second_span_index: 0,
-                first_range,
-                second_range,
-                orientation: if reversed_map ^ branch_reversed ^ line_reversed {
-                    CurveOverlapOrientation2::Reversed
-                } else {
-                    CurveOverlapOrientation2::Same
+            singleton_intersection_entry(
+                section_families(line_curve, branch_first),
+                CurveIntersectionOverlap2 {
+                    first_span_index: 0,
+                    second_span_index: 0,
+                    first_range,
+                    second_range,
+                    orientation: if reversed_map ^ branch_reversed ^ line_reversed {
+                        CurveOverlapOrientation2::Reversed
+                    } else {
+                        CurveOverlapOrientation2::Same
+                    },
+                    endpoint_inclusion: [true, true],
+                    parameter_correspondence,
                 },
-                endpoint_inclusion: [true, true],
-                parameter_correspondence,
-            }],
-        ));
+            )?,
+        );
     }
 
     // Positive-length clipping deliberately omits singleton intersections.
@@ -210,18 +208,28 @@ fn shared_line_section(
         } else {
             (line_location, branch_location)
         };
-        return Ok(publish(
-            vec![CurveIntersectionContact2 {
-                first,
-                second,
-                point,
-                certified_transverse: false,
-                tangent_cross_sign: Some(hyperreal::RealSign::Zero),
-            }],
+        return publish_complete_intersection(
+            section_families(line_curve, branch_first),
+            1,
+            singleton_intersection_entry(
+                section_families(line_curve, branch_first),
+                CurveIntersectionContact2 {
+                    first,
+                    second,
+                    point,
+                    certified_transverse: false,
+                    tangent_cross_sign: Some(hyperreal::RealSign::Zero),
+                },
+            )?,
             Vec::new(),
-        ));
+        );
     }
-    Ok(publish(Vec::new(), Vec::new()))
+    publish_complete_intersection(
+        section_families(line_curve, branch_first),
+        1,
+        Vec::new(),
+        Vec::new(),
+    )
 }
 
 /// Admits a line parameter in the active domain of `curve`.
@@ -367,7 +375,7 @@ pub(super) fn polynomial_line_section(
     // line's source direction, with the branch first. Each reversed traversal
     // and the swapped operand order negates it.
     let flip = (branch.is_reversed() != line_curve.source_traversal_is_reversed()) == branch_first;
-    let mut contacts = Vec::with_capacity(sections.len());
+    let mut contacts = Vec::new();
     for section in sections {
         let parameter = decided(crate::bezier_offset::point_affine_form_parameter(
             &section.point,
@@ -396,16 +404,25 @@ pub(super) fn polynomial_line_section(
         } else {
             (line_location, branch_location)
         };
-        contacts.push(CurveIntersectionContact2 {
-            first,
-            second,
-            point: section.point,
-            certified_transverse: tangent_cross_sign
-                .is_some_and(|sign| sign != hyperreal::RealSign::Zero),
-            tangent_cross_sign,
-        });
+        append_intersection_entries(
+            section_families(line_curve, branch_first),
+            &mut contacts,
+            [CurveIntersectionContact2 {
+                first,
+                second,
+                point: section.point,
+                certified_transverse: tangent_cross_sign
+                    .is_some_and(|sign| sign != hyperreal::RealSign::Zero),
+                tangent_cross_sign,
+            }],
+        )?;
     }
-    Ok(Some(publish(contacts, Vec::new())))
+    Ok(Some(publish_complete_intersection(
+        section_families(line_curve, branch_first),
+        1,
+        contacts,
+        Vec::new(),
+    )?))
 }
 
 #[cfg(test)]

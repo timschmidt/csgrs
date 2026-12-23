@@ -5063,7 +5063,7 @@ fn build_unary_carrier_pairs(
                     prepared_carrier_curve(carriers, &mut curves, index, policy)?,
                     policy,
                     &mut intersection_cache,
-                )),
+                )?),
             };
             ExactCurveError::decided(
                 CurveOperation2::Boolean,

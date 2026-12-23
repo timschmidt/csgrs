@@ -555,6 +555,8 @@ impl LineSeg2 {
     ///
     /// A positive overlap follows this segment. The other parameter range
     /// may descend. Denied work or cancellation blocks even an early box rejection.
+    /// A nonparallel crossing can reuse a known endpoint. Refusal to
+    /// store a newly constructed crossing point returns a storage blocker.
     pub fn intersect_line(&self, other: &Self) -> crate::ExactCurveResult<LineLineIntersection> {
         self.intersect_line_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -611,7 +613,7 @@ impl LineSeg2 {
                     )
             {
                 return Ok(LineLineIntersection::Point {
-                    point: Point2::new(x, y),
+                    point: Point2::try_new(x, y)?,
                     a_param,
                     b_param,
                     kind: IntersectionKind::Crossing,
@@ -1566,7 +1568,7 @@ fn intersect_non_parallel(
         )?;
         let other_parameter =
             Real::exact_rational_quotient_known_dyadic(&u_numerator, &denominator)?;
-        (parameter, other_parameter, Some(Point2::new(x, y)))
+        (parameter, other_parameter, Some(Point2::try_new(x, y)?))
     } else {
         let reciprocal = denominator.inverse_ref_assuming_nonzero()?;
         (&t_numerator * &reciprocal, &u_numerator * reciprocal, None)
@@ -1627,12 +1629,12 @@ fn intersect_non_parallel(
         point
     } else if t_endpoint {
         line_point_at_unit_endpoint(a, &t, policy)
-            .unwrap_or_else(|| line_intersection_point_at(a, &t, rx, ry))
+            .map_or_else(|| line_intersection_point_at(a, &t, rx, ry), Ok)?
     } else if u_endpoint {
         line_point_at_unit_endpoint(b, &u, policy)
-            .unwrap_or_else(|| line_intersection_point_at(a, &t, rx, ry))
+            .map_or_else(|| line_intersection_point_at(a, &t, rx, ry), Ok)?
     } else {
-        line_intersection_point_at(a, &t, rx, ry)
+        line_intersection_point_at(a, &t, rx, ry)?
     };
 
     Ok(LineLineIntersection::Point {
@@ -1699,8 +1701,8 @@ fn line_intersection_point_at(
     parameter: &Real,
     delta_x: &Real,
     delta_y: &Real,
-) -> Point2 {
-    Point2::new(
+) -> CurveResult<Point2> {
+    Point2::try_new(
         Real::affine(line.start().x(), parameter, delta_x),
         Real::affine(line.start().y(), parameter, delta_y),
     )

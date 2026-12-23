@@ -331,22 +331,27 @@ fn shared(
         let reversed = (direction == Ordering::Greater)
             ^ branch_curve.source_traversal_is_reversed()
             ^ line_curve.source_traversal_is_reversed();
-        return Ok(publish(
+        return publish_complete_intersection(
+            section_families(line_curve, branch_first),
+            1,
             Vec::new(),
-            vec![CurveIntersectionOverlap2 {
-                first_span_index: 0,
-                second_span_index: 0,
-                first_range: first,
-                second_range: second,
-                orientation: if reversed {
-                    CurveOverlapOrientation2::Reversed
-                } else {
-                    CurveOverlapOrientation2::Same
+            singleton_intersection_entry(
+                section_families(line_curve, branch_first),
+                CurveIntersectionOverlap2 {
+                    first_span_index: 0,
+                    second_span_index: 0,
+                    first_range: first,
+                    second_range: second,
+                    orientation: if reversed {
+                        CurveOverlapOrientation2::Reversed
+                    } else {
+                        CurveOverlapOrientation2::Same
+                    },
+                    endpoint_inclusion: [true, true],
+                    parameter_correspondence: correspondence,
                 },
-                endpoint_inclusion: [true, true],
-                parameter_correspondence: correspondence,
-            }],
-        ));
+            )?,
+        );
     }
     for (parameter, image_bound) in [
         (
@@ -377,20 +382,30 @@ fn shared(
                 let point = branch_curve
                     .point_at_with_policy(parameter, policy)?
                     .into_value();
-                return Ok(publish(
-                    vec![contact(
-                        parameter.clone(),
-                        boundary.clone(),
-                        point,
-                        Some(hyperreal::RealSign::Zero),
-                        branch_first,
-                    )],
+                return publish_complete_intersection(
+                    section_families(line_curve, branch_first),
+                    1,
+                    singleton_intersection_entry(
+                        section_families(line_curve, branch_first),
+                        contact(
+                            parameter.clone(),
+                            boundary.clone(),
+                            point,
+                            Some(hyperreal::RealSign::Zero),
+                            branch_first,
+                        ),
+                    )?,
                     Vec::new(),
-                ));
+                );
             }
         }
     }
-    Ok(publish(Vec::new(), Vec::new()))
+    publish_complete_intersection(
+        section_families(line_curve, branch_first),
+        1,
+        Vec::new(),
+        Vec::new(),
+    )
 }
 
 /// Run chord predicates strictly while retaining the caller's authority for replaying selected points.
@@ -483,7 +498,12 @@ fn intersect_certified(
                 } else {
                     // Distinct selected constant ordinates give disjoint entire
                     // supports, regardless of the finite interval overlap.
-                    Ok(Some(publish(Vec::new(), Vec::new())))
+                    Ok(Some(publish_complete_intersection(
+                        section_families(line_curve, branch_first),
+                        1,
+                        Vec::new(),
+                        Vec::new(),
+                    )?))
                 };
             }
         }
@@ -544,15 +564,24 @@ fn chord_contacts(
         else {
             continue;
         };
-        contacts.push(contact(
-            section.parameter,
-            parameter,
-            section.point,
-            section
-                .cross
-                .map(|sign| if flip { negate(sign) } else { sign }),
-            branch_first,
-        ));
+        append_intersection_entries(
+            section_families(line_curve, branch_first),
+            &mut contacts,
+            [contact(
+                section.parameter,
+                parameter,
+                section.point,
+                section
+                    .cross
+                    .map(|sign| if flip { negate(sign) } else { sign }),
+                branch_first,
+            )],
+        )?;
     }
-    Ok(publish(contacts, Vec::new()))
+    publish_complete_intersection(
+        section_families(line_curve, branch_first),
+        1,
+        contacts,
+        Vec::new(),
+    )
 }

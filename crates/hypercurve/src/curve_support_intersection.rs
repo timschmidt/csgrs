@@ -64,28 +64,45 @@ pub(super) fn decided<T>(
 /// Extract source spans in curve order. Preserve selected endpoint witnesses in
 /// support order and keep chart reversal separate from the active range.
 pub(super) fn spans(curve: &Curve2, policy: &CurveContext) -> ExactCurveResult<Vec<Span>> {
-    Ok(curve
-        .source_spans(policy, CurveOperation2::Intersection)?
-        .iter()
-        .map(|span| Span {
-            support: CurveSupport2::from_fragment(&span.fragment),
-            range: if matches!(span.fragment, BezierSplitFragment2::Materialized { .. }) {
-                CurveParameterRange2::unit()
+    ExactCurveError::decided_for(
+        CurveOperation2::Intersection,
+        curve.family(),
+        collect_spans(curve, policy)?,
+    )
+}
+
+/// Keep errors preparing an individual operand separate from a refusal
+/// to allocate the support table, which a pair query attributes to both
+/// operands. Borrow cached ranges and stream the other fragments.
+fn collect_spans(
+    curve: &Curve2,
+    policy: &CurveContext,
+) -> ExactCurveResult<Classification<Vec<Span>>> {
+    let project = |span: &crate::curve::CurveSourceSpan2| Span {
+        support: CurveSupport2::from_fragment(&span.fragment),
+        range: if matches!(span.fragment, BezierSplitFragment2::Materialized { .. }) {
+            CurveParameterRange2::unit()
+        } else {
+            span.fragment.curve_region_parameter_range()
+        },
+        chart: span.chart(),
+        reversed: span.fragment.source_is_reversed(),
+        endpoint_points: match &span.fragment {
+            BezierSplitFragment2::SelectedFiber(fragment) => Some(if fragment.is_reversed() {
+                [fragment.end_point().clone(), fragment.start_point().clone()]
             } else {
-                span.fragment.curve_region_parameter_range()
-            },
-            chart: span.chart(),
-            reversed: span.fragment.source_is_reversed(),
-            endpoint_points: match &span.fragment {
-                BezierSplitFragment2::SelectedFiber(fragment) => Some(if fragment.is_reversed() {
-                    [fragment.end_point().clone(), fragment.start_point().clone()]
-                } else {
-                    [fragment.start_point().clone(), fragment.end_point().clone()]
-                }),
-                _ => None,
-            },
-        })
-        .collect())
+                [fragment.start_point().clone(), fragment.end_point().clone()]
+            }),
+            _ => None,
+        },
+    };
+    let operation = CurveOperation2::Intersection;
+    if let Some(spans) = curve.restricted_source_spans(policy, operation)? {
+        let mut result = decided!(crate::storage::workspace(spans.len()), Ok);
+        result.extend(spans.iter().map(project));
+        return Ok(Classification::Decided(result));
+    }
+    curve.map_uncached_source_spans(policy, operation, |span| project(&span))
 }
 
 /// Test finite parameter membership and report unresolved order against the queried
@@ -126,6 +143,12 @@ fn reverse_sign(sign: hyperreal::RealSign) -> hyperreal::RealSign {
 }
 
 impl Pair<'_> {
+    /// Identify the support operands in report order, including when
+    /// an internal solver visits them in the opposite order.
+    fn families(&self) -> [CurveFamily2; 2] {
+        [self.first.support.family(), self.second.support.family()]
+    }
+
     /// Order both ranges along the first traversal and reverse endpoint flags with the
     /// ranges. Flip the relative orientation when exactly one span is reversed.
     fn overlap(
@@ -219,12 +242,16 @@ impl Pair<'_> {
                         first_range: first_range.clone(),
                         second_range: second_range.clone(),
                     };
-                    result.overlaps.push(self.overlap(
-                        [first_range, second_range],
-                        overlap.orientation(),
-                        [true, true],
-                        correspondence,
-                    )?);
+                    append_intersection_entries(
+                        self.families(),
+                        &mut result.overlaps,
+                        [self.overlap(
+                            [first_range, second_range],
+                            overlap.orientation(),
+                            [true, true],
+                            correspondence,
+                        )?],
+                    )?;
                 }
             }
         }
@@ -289,7 +316,7 @@ impl Pair<'_> {
                     }
                     return Ok(());
                 }
-                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent);
+                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent)?;
                 return Ok(());
             }
             BezierAlgebraicChordRationalIntersections2::NotSourceRelated => {
@@ -338,15 +365,19 @@ impl Pair<'_> {
                 } else {
                     [source_range, chord_range]
                 };
-                result.overlaps.push(self.overlap(
-                    ranges,
-                    overlap.orientation(),
-                    [true, true],
-                    CurveOverlapCorrespondence2::ChordRational {
-                        source: Arc::new(overlap),
-                        chord_first,
-                    },
-                )?);
+                append_intersection_entries(
+                    self.families(),
+                    &mut result.overlaps,
+                    [self.overlap(
+                        ranges,
+                        overlap.orientation(),
+                        [true, true],
+                        CurveOverlapCorrespondence2::ChordRational {
+                            source: Arc::new(overlap),
+                            chord_first,
+                        },
+                    )?],
+                )?;
             } else {
                 // Positive-length clipping intentionally omits a singleton;
                 // open curves retain it as an exact endpoint contact.
@@ -438,7 +469,7 @@ impl Pair<'_> {
                 result.contacts[index].tangent_cross_sign = contact.tangent_cross_sign;
             }
         } else {
-            result.contacts.push(contact);
+            append_intersection_entries(self.families(), &mut result.contacts, [contact])?;
         }
         Ok(())
     }
@@ -692,12 +723,11 @@ impl Pair<'_> {
             correspondence.clipped_ranges(&self.first.range, &self.second.range, self.policy),
             self.first.support.family(),
         )? {
-            result.overlaps.push(self.overlap(
-                [first, second],
-                orientation,
-                [true, true],
-                correspondence,
-            )?);
+            append_intersection_entries(
+                self.families(),
+                &mut result.overlaps,
+                [self.overlap([first, second], orientation, [true, true], correspondence)?],
+            )?;
             return Ok(());
         }
         let (circle_span, other_span) = if circle_first {
@@ -939,7 +969,7 @@ impl Pair<'_> {
             Intersections::DegenerateProjection => self.blocker(
                 result,
                 CurveIntersectionPairBlockerKind2::Uncertain(UncertaintyReason::Unsupported),
-            ),
+            )?,
         }
         Ok(())
     }
@@ -999,7 +1029,11 @@ impl Pair<'_> {
                 for contact in candidate.contacts {
                     self.append_contact(result, contact)?;
                 }
-                result.overlaps.extend(candidate.overlaps);
+                append_intersection_entries(
+                    self.families(),
+                    &mut result.overlaps,
+                    candidate.overlaps,
+                )?;
                 return Ok(());
             }
         }
@@ -1072,12 +1106,12 @@ impl Pair<'_> {
                 }
             }
             Intersections::CoincidentCircleComponent => {
-                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent)
+                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent)?
             }
             Intersections::DegenerateProjection => self.blocker(
                 result,
                 CurveIntersectionPairBlockerKind2::Uncertain(UncertaintyReason::Unsupported),
-            ),
+            )?,
         }
         Ok(())
     }
@@ -1391,12 +1425,16 @@ impl Pair<'_> {
             overlap.restrict_raw(&self.first.range, &self.second.range, self.policy),
             self.first.support.family(),
         )? {
-            result.overlaps.push(self.overlap(
-                [clipped.first_range, clipped.second_range],
-                clipped.orientation,
-                clipped.endpoint_inclusion,
-                clipped.parameter_correspondence,
-            )?);
+            append_intersection_entries(
+                self.families(),
+                &mut result.overlaps,
+                [self.overlap(
+                    [clipped.first_range, clipped.second_range],
+                    clipped.orientation,
+                    clipped.endpoint_inclusion,
+                    clipped.parameter_correspondence,
+                )?],
+            )?;
         } else {
             // A regularized filled region can discard a singleton overlap.
             // An open curve must retain the shared endpoint contact.
@@ -1579,15 +1617,17 @@ impl Pair<'_> {
         let Some(second_parameters) = domain(self.second, parameters[1].as_ref())? else {
             return Ok(());
         };
-        result
-            .parameter_components
-            .push(CurveIntersectionParameterComponent2 {
+        append_intersection_entries(
+            self.families(),
+            &mut result.parameter_components,
+            [CurveIntersectionParameterComponent2 {
                 first_span_index: self.indices[0],
                 second_span_index: self.indices[1],
                 first_parameters,
                 second_parameters,
                 point: point.clone(),
-            });
+            }],
+        )?;
         Ok(())
     }
 
@@ -1654,12 +1694,16 @@ impl Pair<'_> {
                     lower_first.end(),
                 )?,
             ];
-            result.overlaps.push(self.overlap(
-                [first_range, second_range],
-                overlap.orientation(),
-                inclusion,
-                correspondence,
-            )?);
+            append_intersection_entries(
+                self.families(),
+                &mut result.overlaps,
+                [self.overlap(
+                    [first_range, second_range],
+                    overlap.orientation(),
+                    inclusion,
+                    correspondence,
+                )?],
+            )?;
             return Ok(());
         }
         // Filled regions discard a singleton. Open curves retain its exact
@@ -1898,7 +1942,7 @@ impl Pair<'_> {
                         family,
                     )?
                     else {
-                        self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent);
+                        self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent)?;
                         continue;
                     };
                     rational_image.insert(image)
@@ -1913,7 +1957,7 @@ impl Pair<'_> {
             )?;
         }
         if evidence.incomplete_candidates().is_some() {
-            self.blocker(result, CurveIntersectionPairBlockerKind2::IncompleteReplay);
+            self.blocker(result, CurveIntersectionPairBlockerKind2::IncompleteReplay)?;
         }
         Ok(())
     }
@@ -1960,7 +2004,7 @@ impl Pair<'_> {
             )?;
         }
         if evidence.incomplete_candidates().is_some() {
-            self.blocker(result, CurveIntersectionPairBlockerKind2::IncompleteReplay);
+            self.blocker(result, CurveIntersectionPairBlockerKind2::IncompleteReplay)?;
         }
         Ok(())
     }
@@ -2007,7 +2051,7 @@ impl Pair<'_> {
                 false,
                 result,
             )? {
-                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent);
+                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent)?;
             }
         }
         Ok(())
@@ -2257,24 +2301,33 @@ impl Pair<'_> {
                 }
             }
             Intersections::CoincidentSupportComponent { .. } => {
-                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent)
+                self.blocker(result, CurveIntersectionPairBlockerKind2::SharedComponent)?
             }
             Intersections::DegenerateProjection => self.blocker(
                 result,
                 CurveIntersectionPairBlockerKind2::Uncertain(UncertaintyReason::Unsupported),
-            ),
+            )?,
         }
         Ok(())
     }
 
     /// Record the unresolved geometric condition against the original ordered span
     /// indices.
-    fn blocker(&self, result: &mut Evidence, kind: CurveIntersectionPairBlockerKind2) {
-        result.blockers.push(CurveIntersectionPairBlocker2 {
-            first_span_index: self.indices[0],
-            second_span_index: self.indices[1],
-            kind,
-        });
+    fn blocker(
+        &self,
+        result: &mut Evidence,
+        kind: CurveIntersectionPairBlockerKind2,
+    ) -> ExactCurveResult<()> {
+        append_intersection_entries(
+            self.families(),
+            &mut result.blockers,
+            [CurveIntersectionPairBlocker2 {
+                first_span_index: self.indices[0],
+                second_span_index: self.indices[1],
+                kind,
+            }],
+        )?;
+        Ok(())
     }
 }
 
@@ -2419,7 +2472,8 @@ pub(super) fn self_intersections(
     policy: &CurveContext,
     unit_parallel: Option<&UnitParallelSelfIntersections>,
 ) -> ExactCurveResult<CurveIntersectionResult2> {
-    let spans = spans(curve, policy)?;
+    let spans =
+        spans(curve, policy).map_err(|error| attribute_pair_refusal(error, [curve.family(); 2]))?;
     let family = curve.family();
     let count = self_span_pair_count(spans.len(), family)?;
     let mut result = Evidence::default();
@@ -2446,17 +2500,19 @@ pub(super) fn self_intersections(
                 let [first, second] = [contact.first(), contact.second()]
                     .map(|location| decided(location.parameter_with_policy(policy), family));
                 if !decided(first?.same_value(&second?, policy), family)? {
-                    result.contacts.push(contact);
+                    append_intersection_entries([family; 2], &mut result.contacts, [contact])?;
                 }
             }
-            result.overlaps.extend(pair_result.overlaps);
-            result.blockers.extend(pair_result.blockers);
-            result
-                .parameter_components
-                .extend(pair_result.parameter_components);
+            append_intersection_entries([family; 2], &mut result.overlaps, pair_result.overlaps)?;
+            append_intersection_entries([family; 2], &mut result.blockers, pair_result.blockers)?;
+            append_intersection_entries(
+                [family; 2],
+                &mut result.parameter_components,
+                pair_result.parameter_components,
+            )?;
         }
     }
-    Ok(result.publish(count))
+    result.publish([family; 2], count)
 }
 
 /// Find distinct visits within one span, retaining only one ordering of symmetric
@@ -2509,9 +2565,9 @@ fn span_self_intersections(
         Ok(()) => {}
         Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => pair
             .blocker(
-                &mut result,
-                CurveIntersectionPairBlockerKind2::Uncertain(blocker.reason()),
-            ),
+            &mut result,
+            CurveIntersectionPairBlockerKind2::Uncertain(blocker.reason()),
+        )?,
         Err(error) => return Err(error),
     }
     for contact in result.contacts {
@@ -2524,7 +2580,7 @@ fn span_self_intersections(
         )?
         .is_lt()
         {
-            evidence.contacts.push(contact);
+            append_intersection_entries(pair.families(), &mut evidence.contacts, [contact])?;
         }
     }
     for overlap in result.overlaps {
@@ -2545,13 +2601,15 @@ fn span_self_intersections(
             )?;
         }
         if order.is_lt() {
-            evidence.overlaps.push(overlap);
+            append_intersection_entries(pair.families(), &mut evidence.overlaps, [overlap])?;
         }
     }
-    evidence.blockers.extend(result.blockers);
-    evidence
-        .parameter_components
-        .extend(result.parameter_components);
+    append_intersection_entries(pair.families(), &mut evidence.blockers, result.blockers)?;
+    append_intersection_entries(
+        pair.families(),
+        &mut evidence.parameter_components,
+        result.parameter_components,
+    )?;
     Ok(())
 }
 
@@ -2566,20 +2624,7 @@ impl Pair<'_> {
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
         let pair = self;
-        let attribute_refusal = |error| match error {
-            ExactCurveError::Blocked(blocker)
-                if blocker.reason().is_resource_failure()
-                    && blocker.counterpart_family().is_none() =>
-            {
-                ExactCurveError::blocked_pair(
-                    blocker.operation(),
-                    self.first.support.family(),
-                    self.second.support.family(),
-                    blocker.reason(),
-                )
-            }
-            error => error,
-        };
+        let attribute_refusal = |error| attribute_pair_refusal(error, self.families());
         let rational = |curve: &BezierSubcurve2| {
             RationalBezier2::try_from_subcurve(curve).map_err(|cause| {
                 ExactCurveError::invalid(
@@ -2600,24 +2645,27 @@ impl Pair<'_> {
                 second_range,
                 orientation,
             }) => {
-                result.overlaps.push(
-                    pair.overlap(
-                        [
-                            CurveParameterRange2::new_validated(
-                                first_range.start().clone().into(),
-                                first_range.end().clone().into(),
-                            ),
-                            CurveParameterRange2::new_validated(
-                                second_range.start().clone().into(),
-                                second_range.end().clone().into(),
-                            ),
-                        ],
-                        *orientation,
-                        [true, true],
-                        CurveOverlapCorrespondence2::affine(first_range, second_range),
-                    )
-                    .map_err(attribute_refusal)?,
-                );
+                append_intersection_entries(
+                    self.families(),
+                    &mut result.overlaps,
+                    [pair
+                        .overlap(
+                            [
+                                CurveParameterRange2::new_validated(
+                                    first_range.start().clone().into(),
+                                    first_range.end().clone().into(),
+                                ),
+                                CurveParameterRange2::new_validated(
+                                    second_range.start().clone().into(),
+                                    second_range.end().clone().into(),
+                                ),
+                            ],
+                            *orientation,
+                            [true, true],
+                            CurveOverlapCorrespondence2::affine(first_range, second_range),
+                        )
+                        .map_err(attribute_refusal)?],
+                )?;
                 Ok(())
             }
             Some(PreparedRationalPair::Blocked(reason)) => Err(ExactCurveError::blocked_pair(
@@ -2690,7 +2738,7 @@ impl Pair<'_> {
                 pair.blocker(
                     result,
                     CurveIntersectionPairBlockerKind2::Uncertain(blocker.reason()),
-                );
+                )?;
                 Ok(())
             }
             Err(error) => Err(attribute_refusal(error)),
@@ -2719,8 +2767,8 @@ pub(super) fn intersect(
             UncertaintyReason::Unsupported,
         ));
     }
-    let first_spans = spans(first, policy)?;
-    let second_spans = spans(second, policy)?;
+    let first_spans = pair_decision(first, second, collect_spans(first, policy)?)?;
+    let second_spans = pair_decision(first, second, collect_spans(second, policy)?)?;
     let count = checked_span_pair_count(
         [first_spans.len(), second_spans.len()],
         [first.family(), second.family()],
@@ -2741,23 +2789,25 @@ pub(super) fn intersect(
             )?;
         }
     }
-    Ok(result.publish(count))
+    result.publish([first.family(), second.family()], count)
 }
 
 impl Evidence {
-    /// Freeze the collected evidence with the checked pair count. Omit the optional
-    /// component array when no parameter component was found.
-    fn publish(self, span_pair_count: usize) -> CurveIntersectionResult2 {
-        CurveIntersectionResult2 {
-            data: Arc::new(CurveIntersectionResultData {
-                span_pair_count,
-                contacts: self.contacts.into(),
-                overlaps: self.overlaps.into(),
-                blockers: self.blockers.into(),
-                parameter_components: (!self.parameter_components.is_empty())
-                    .then(|| self.parameter_components.into()),
-            }),
-        }
+    /// Move every list into one report. Owner refusal discards the
+    /// pending evidence, even when some pairs already have blockers.
+    fn publish(
+        self,
+        families: [CurveFamily2; 2],
+        span_pair_count: usize,
+    ) -> ExactCurveResult<CurveIntersectionResult2> {
+        publish_intersection(
+            families,
+            span_pair_count,
+            self.contacts,
+            self.overlaps,
+            self.blockers,
+            self.parameter_components,
+        )
     }
 }
 

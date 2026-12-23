@@ -2414,6 +2414,8 @@ impl RationalBezier2 {
     }
 
     /// Returns a conservative exact bound, subdividing homogeneous controls when needed.
+    /// Refusal of the affine control projection or either final box corner
+    /// blocks the query. Mixed-weight subdivision has separate storage costs.
     pub fn certified_bounds(&self) -> ExactCurveResult<Aabb2> {
         match self.certified_bounds_classified() {
             Classification::Decided(bounds) => Ok(bounds),
@@ -2430,7 +2432,9 @@ impl RationalBezier2 {
     /// homogeneous coordinates until each local net admits a hull and take their union.
     pub(crate) fn certified_bounds_classified(&self) -> Classification<Aabb2> {
         if matches!(self.control_weight_sign(), Classification::Decided(_))
-            && let Some(points) = self.affine_control_points()
+            && let Some(points) = decided!(crate::policy::optional_predicate(
+                self.project_affine_controls()
+            ))
         {
             return Aabb2::from_points(points);
         }

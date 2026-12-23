@@ -346,47 +346,70 @@ impl Curve2 {
 
     /// Prepares connected spans with their original public parameter charts.
     /// Native curves, selected restrictions and generated supports use the
-    /// same shape; cached authored restrictions remain borrowed.
+    /// same shape. Cached authored restrictions remain borrowed. Reserve
+    /// owned span tables before filling them. Nested branch boxes and
+    /// copies of fragment data can allocate independently.
     pub(crate) fn source_spans(
         &self,
         policy: &CurveContext,
         operation: CurveOperation2,
     ) -> ExactCurveResult<std::borrow::Cow<'_, [CurveSourceSpan2]>> {
-        if let Some(branch) = self.polynomial_branch() {
-            return Ok(std::borrow::Cow::Owned(vec![CurveSourceSpan2 {
-                fragment: BezierSplitFragment2::Polynomial(Box::new(branch.clone())),
-                source_chart: CurveSpanRange2::from_endpoints(Real::zero(), Real::one()),
-                native_lineage: None,
-            }]));
-        }
         if let Some(spans) = self.restricted_source_spans(policy, operation)? {
             return Ok(std::borrow::Cow::Borrowed(spans));
         }
-        if let Some(fragment) = self.retained_fragment() {
-            return Ok(std::borrow::Cow::Owned(vec![CurveSourceSpan2 {
-                fragment: fragment.clone(),
+        let spans = self.map_uncached_source_spans(policy, operation, std::convert::identity)?;
+        ExactCurveError::decided_for(operation, self.family(), spans).map(std::borrow::Cow::Owned)
+    }
+
+    /// Lower a curve without a cached range to its source spans. Project
+    /// directly into the consumer's table so it need not retain an
+    /// intermediate copy of every fragment. Preparation errors identify
+    /// this curve. The caller attributes table refusal to its own operation.
+    pub(crate) fn map_uncached_source_spans<T>(
+        &self,
+        policy: &CurveContext,
+        operation: CurveOperation2,
+        map: impl Fn(CurveSourceSpan2) -> T,
+    ) -> ExactCurveResult<Classification<Vec<T>>> {
+        let single = |fragment| {
+            map(CurveSourceSpan2 {
+                fragment,
                 source_chart: CurveSpanRange2::from_endpoints(Real::zero(), Real::one()),
                 native_lineage: None,
-            }]));
+            })
+        };
+        if let Some(branch) = self.polynomial_branch() {
+            let mut result = decided!(crate::storage::workspace(1), Ok);
+            result.push(single(BezierSplitFragment2::Polynomial(Box::new(
+                branch.clone(),
+            ))));
+            return Ok(Classification::Decided(result));
         }
-        Ok(std::borrow::Cow::Owned(
-            self.native_bezier_fragments_for_operation(policy, operation)?
-                .iter()
-                .map(|span| CurveSourceSpan2 {
-                    fragment: BezierSplitFragment2::Materialized {
-                        start: BezierParameter2::Exact(Real::zero()),
-                        end: BezierParameter2::Exact(Real::one()),
-                        curve: span.native_curve().clone(),
-                    },
-                    source_chart: span.span_range.clone(),
-                    native_lineage: Some(span.lineage.clone()),
-                })
-                .collect(),
-        ))
+        if let Some(fragment) = self.retained_fragment() {
+            let mut result = decided!(crate::storage::workspace(1), Ok);
+            result.push(single(fragment.clone()));
+            return Ok(Classification::Decided(result));
+        }
+        let spans = self.native_bezier_fragments_for_operation(policy, operation)?;
+        let mut result = decided!(crate::storage::workspace(spans.len()), Ok);
+        for span in spans.iter() {
+            result.push(map(CurveSourceSpan2 {
+                fragment: BezierSplitFragment2::Materialized {
+                    start: BezierParameter2::Exact(Real::zero()),
+                    end: BezierParameter2::Exact(Real::one()),
+                    curve: span.native_curve().clone(),
+                },
+                source_chart: span.span_range.clone(),
+                native_lineage: Some(span.lineage.clone()),
+            }));
+        }
+        Ok(Classification::Decided(result))
     }
 
     /// Splits in this curve's public chart, retaining traversal and selected
     /// parameters. Repeated and endpoint cuts do not create empty pieces.
+    /// Reserve each distinct cut before insertion and the full piece table
+    /// before subdivision. A refused list never yields a partial split.
     pub(crate) fn split_at_parameters(
         &self,
         parameters: impl IntoIterator<Item = CurveParameter2>,
@@ -413,12 +436,20 @@ impl Curve2 {
                     Ordering::Greater => break,
                 }
             }
+            decided(crate::storage::reserve_for_append(&mut cuts, 1), family)?;
             cuts.insert(index, parameter);
         }
         if cuts.is_empty() {
-            return Ok(vec![(domain.clone(), self.clone())]);
+            return decided(
+                crate::storage::singleton((domain.clone(), self.clone())),
+                family,
+            );
         }
-        let mut pieces = Vec::with_capacity(cuts.len() + 1);
+        let count = cuts
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| subdivision_error(family, CurveError::StorageUnavailable))?;
+        let mut pieces = decided(crate::storage::workspace(count), family)?;
         let mut start = domain.start().clone();
         for end in cuts
             .into_iter()

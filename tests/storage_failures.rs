@@ -228,8 +228,10 @@ fn circle_membership_retries_the_single_parameter_allocation() {
     }
 }
 
-/// Two affine rational charts cross at their midpoints. Refuse the single
-/// shared contact and check both ordered families and the modeling cause.
+/// Two affine rational charts cross at their midpoints. Refuse each
+/// allocation of the warmed query, including both bounds, the crossing,
+/// the source and support tables, the two visits and the report owner.
+/// Check both ordered families and the modeling cause on every refusal.
 /// The retry must recover the common point and both exact parameters.
 #[test]
 fn rational_pair_retries_contact_publication() {
@@ -251,7 +253,7 @@ fn rational_pair_retries_contact_publication() {
     let second = diagonal(2);
     // One strong count followed by the private contact fields. Match the
     // target's layout instead of relying on an absolute allocation index.
-    let layout = Some(std::alloc::Layout::new::<(
+    let kernel = Some(std::alloc::Layout::new::<(
         usize,
         (
             BezierParameter2,
@@ -271,35 +273,49 @@ fn rational_pair_retries_contact_publication() {
                 .unwrap()
         };
         assert!(run().unwrap().is_complete());
-        let denied = refuse(layout, 0, run).unwrap_err();
-        assert!(matches!(&denied, ExactCurveError::Blocked(b)
+        // Keep the original one-owner assertion independent of the
+        // allocation sweep. An unexpected duplicate must fail the retry.
+        let mut requests = 0;
+        for skip in 0.. {
+            let (result, refused) = test_allocation::try_refuse(None, skip, run);
+            let Some(_) = refused else {
+                assert!(result.unwrap().is_complete());
+                break;
+            };
+            requests += 1;
+            let denied = result.unwrap_err();
+            assert!(matches!(&denied, ExactCurveError::Blocked(b)
             if b.operation() == CurveOperation2::Intersection
                 && b.family() == Some(CurveFamily2::RationalBezier)
                 && b.counterpart_family() == b.family()
                 && b.reason() == UncertaintyReason::StorageUnavailable));
-        let error = ValidationError::from(denied.clone());
-        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
-        assert_eq!(
-            std::error::Error::source(&error)
-                .unwrap()
-                .downcast_ref::<ExactCurveError>(),
-            Some(&denied)
-        );
-        let (result, extra) = test_allocation::try_refuse(layout, 1, run);
-        assert_eq!(extra, None);
-        let result = result.unwrap();
-        assert!(result.is_complete());
-        assert!(result.overlaps().is_empty());
-        assert!(result.parameter_components().is_empty());
-        let [crossing] = result.contacts() else {
-            panic!("expected exactly one isolated crossing");
-        };
-        assert_eq!(
-            crossing.point(),
-            &CurvePoint2::from(Point2::from_values(1, 1))
-        );
-        assert_eq!(crossing.first().local_parameter(), &half);
-        assert_eq!(crossing.second().local_parameter(), &half);
+            let error = ValidationError::from(denied.clone());
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            assert_eq!(
+                std::error::Error::source(&error)
+                    .unwrap()
+                    .downcast_ref::<ExactCurveError>(),
+                Some(&denied)
+            );
+            let (result, extra) = test_allocation::try_refuse(kernel, 1, run);
+            assert_eq!(extra, None);
+            let result = result.unwrap();
+            assert!(result.is_complete());
+            assert!(result.overlaps().is_empty());
+            assert!(result.parameter_components().is_empty());
+            let [crossing] = result.contacts() else {
+                panic!("expected exactly one isolated crossing");
+            };
+            assert_eq!(
+                crossing.point(),
+                &CurvePoint2::from(Point2::from_values(1, 1))
+            );
+            assert_eq!(crossing.first().local_parameter(), &half);
+            assert_eq!(crossing.second().local_parameter(), &half);
+        }
+        assert!(requests > 0);
+        assert!(matches!(refuse(kernel,0,run),
+            Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::StorageUnavailable));
     }
 }
 

@@ -54,6 +54,8 @@ impl Aabb2 {
     /// Ordering uses strict comparisons. An undecided comparison or a denied
     /// work scope stops the scan without publishing partial bounds. The work
     /// checks cannot interrupt an iterator while it produces the next point.
+    /// A singleton shares its point. For longer inputs, refusal of either
+    /// final corner returns [`UncertaintyReason::StorageUnavailable`].
     pub fn from_points<'a, I>(points: I) -> Classification<Self>
     where
         I: IntoIterator<Item = &'a Point2>,
@@ -87,9 +89,13 @@ impl Aabb2 {
                 }
             }
 
+            let corner = |x, y| match Point2::try_new(x, y) {
+                Ok(point) => Classification::Decided(point),
+                Err(error) => crate::policy::projection_failure(error),
+            };
             Classification::Decided(Self {
-                min: Point2::new(min_x, min_y),
-                max: Point2::new(max_x, max_y),
+                min: decided!(corner(min_x, min_y)),
+                max: decided!(corner(max_x, max_y)),
             })
         })
     }

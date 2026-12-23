@@ -59,22 +59,6 @@ fn order(
     decided(a.cmp_by_refinement(b, policy).map_err(invalid)?)
 }
 
-/// Publish a completed intersection of one selected span pair with its contacts and overlaps.
-fn publish(
-    contacts: Vec<CurveIntersectionContact2>,
-    overlaps: Vec<CurveIntersectionOverlap2>,
-) -> CurveIntersectionResult2 {
-    CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count: 1,
-            contacts: contacts.into(),
-            overlaps: overlaps.into(),
-            blockers: Arc::from([]),
-            parameter_components: None,
-        }),
-    }
-}
-
 /// Eliminate the ordinate to obtain candidate source abscissas, preserving the solver's failure status.
 fn resultant(equations: &[BivariatePolynomial; 2]) -> ExactCurveResult<Vec<Real>> {
     let report = hypersolve::curve_resultant::resultant_bivariate_polynomial_system_complete(
@@ -367,18 +351,27 @@ fn cross_chart_intersect(
     for (first_parameter, point) in first_points {
         for (second_parameter, other) in &second_points {
             if decided(point.same_point(other, policy))? {
-                contacts.push(CurveIntersectionContact2 {
-                    first: location(first_parameter),
-                    second: location(second_parameter.clone()),
-                    point,
-                    certified_transverse: false,
-                    tangent_cross_sign: None,
-                });
+                append_intersection_entries(
+                    [first.family(), second.family()],
+                    &mut contacts,
+                    [CurveIntersectionContact2 {
+                        first: location(first_parameter),
+                        second: location(second_parameter.clone()),
+                        point,
+                        certified_transverse: false,
+                        tangent_cross_sign: None,
+                    }],
+                )?;
                 break;
             }
         }
     }
-    Ok(Some(publish(contacts, Vec::new())))
+    Ok(Some(publish_complete_intersection(
+        [first.family(), second.family()],
+        1,
+        contacts,
+        Vec::new(),
+    )?))
 }
 
 /// Candidate parameters and points of `curve` (carried by `own`) that can
@@ -503,7 +496,12 @@ pub(super) fn intersect(
     };
     let interval_order = order(low, high, policy)?;
     if interval_order == Ordering::Greater {
-        return Ok(Some(publish(Vec::new(), Vec::new())));
+        return Ok(Some(publish_complete_intersection(
+            [first.family(), second.family()],
+            1,
+            Vec::new(),
+            Vec::new(),
+        )?));
     }
 
     let original = [
@@ -557,27 +555,32 @@ pub(super) fn intersect(
                 // overlap supplies its selected branch and active trim.
                 let [source_low, source_high] = &a.topology().domain().first;
                 let source_range = ParamRange::new(source_low.clone(), source_high.clone());
-                return Ok(Some(publish(
+                return Ok(Some(publish_complete_intersection(
+                    [first.family(), second.family()],
+                    1,
                     Vec::new(),
-                    vec![CurveIntersectionOverlap2 {
-                        first_span_index: 0,
-                        second_span_index: 0,
-                        first_range: range.clone(),
-                        second_range: range,
-                        orientation: if first.source_traversal_is_reversed()
-                            ^ second.source_traversal_is_reversed()
-                        {
-                            CurveOverlapOrientation2::Reversed
-                        } else {
-                            CurveOverlapOrientation2::Same
+                    singleton_intersection_entry(
+                        [first.family(), second.family()],
+                        CurveIntersectionOverlap2 {
+                            first_span_index: 0,
+                            second_span_index: 0,
+                            first_range: range.clone(),
+                            second_range: range,
+                            orientation: if first.source_traversal_is_reversed()
+                                ^ second.source_traversal_is_reversed()
+                            {
+                                CurveOverlapOrientation2::Reversed
+                            } else {
+                                CurveOverlapOrientation2::Same
+                            },
+                            endpoint_inclusion: [true, true],
+                            parameter_correspondence: CurveOverlapCorrespondence2::affine(
+                                &source_range,
+                                &source_range,
+                            ),
                         },
-                        endpoint_inclusion: [true, true],
-                        parameter_correspondence: CurveOverlapCorrespondence2::affine(
-                            &source_range,
-                            &source_range,
-                        ),
-                    }],
-                )));
+                    )?,
+                )?));
             }
         }
         tangent_supports = [
@@ -673,13 +676,22 @@ pub(super) fn intersect(
             span_range: CurveSpanRange2::from_affine_chart(&Real::one(), &Real::zero()),
             local_parameter: parameter,
         };
-        contacts.push(CurveIntersectionContact2 {
-            first: location(first_parameter),
-            second: location(second_parameter),
-            point,
-            certified_transverse: tangent_cross_sign.is_some_and(|sign| sign != RealSign::Zero),
-            tangent_cross_sign,
-        });
+        append_intersection_entries(
+            [first.family(), second.family()],
+            &mut contacts,
+            [CurveIntersectionContact2 {
+                first: location(first_parameter),
+                second: location(second_parameter),
+                point,
+                certified_transverse: tangent_cross_sign.is_some_and(|sign| sign != RealSign::Zero),
+                tangent_cross_sign,
+            }],
+        )?;
     }
-    Ok(Some(publish(contacts, Vec::new())))
+    Ok(Some(publish_complete_intersection(
+        [first.family(), second.family()],
+        1,
+        contacts,
+        Vec::new(),
+    )?))
 }

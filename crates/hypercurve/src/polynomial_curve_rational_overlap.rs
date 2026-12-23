@@ -192,6 +192,7 @@ type Sections = (
 /// point before pairing its span with the matching selected graph visit.
 /// A nonconstant vertical trace still declines this chart.
 pub(super) fn intersect(
+    families: [CurveFamily2; 2],
     branch: &Curve2,
     input: Span<'_>,
     branch_first: bool,
@@ -237,13 +238,17 @@ pub(super) fn intersect(
                 } else {
                     (input.index, span, 0, visit)
                 };
-            components.push(CurveIntersectionParameterComponent2 {
-                first_span_index,
-                second_span_index,
-                first_parameters,
-                second_parameters,
-                point,
-            });
+            append_intersection_entries(
+                families,
+                components,
+                [CurveIntersectionParameterComponent2 {
+                    first_span_index,
+                    second_span_index,
+                    first_parameters,
+                    second_parameters,
+                    point,
+                }],
+            )?;
         }
         return Ok(Some((Vec::new(), Vec::new())));
     }
@@ -368,21 +373,25 @@ pub(super) fn intersect(
                 let reversed = decreasing
                     ^ branch.source_traversal_is_reversed()
                     ^ input.span.fragment.source_is_reversed();
-                overlaps.push(CurveIntersectionOverlap2 {
-                    first_span_index: if branch_first { 0 } else { input.index },
-                    second_span_index: if branch_first { input.index } else { 0 },
-                    first_range,
-                    second_range,
-                    orientation: if reversed {
-                        CurveOverlapOrientation2::Reversed
-                    } else {
-                        CurveOverlapOrientation2::Same
-                    },
-                    endpoint_inclusion: [true, true],
-                    parameter_correspondence: CurveOverlapCorrespondence2::PolynomialRational(
-                        Arc::new(source),
-                    ),
-                });
+                append_intersection_entries(
+                    families,
+                    &mut overlaps,
+                    [CurveIntersectionOverlap2 {
+                        first_span_index: if branch_first { 0 } else { input.index },
+                        second_span_index: if branch_first { input.index } else { 0 },
+                        first_range,
+                        second_range,
+                        orientation: if reversed {
+                            CurveOverlapOrientation2::Reversed
+                        } else {
+                            CurveOverlapOrientation2::Same
+                        },
+                        endpoint_inclusion: [true, true],
+                        parameter_correspondence: CurveOverlapCorrespondence2::PolynomialRational(
+                            Arc::new(source),
+                        ),
+                    }],
+                )?;
                 continue;
             }
         }
@@ -414,6 +423,7 @@ pub(super) fn intersect(
                 .cross(&t, policy)?
                 .map(|sign| if flip { negate(sign) } else { sign });
             append_contact(
+                families,
                 &mut contacts,
                 CurveIntersectionContact2 {
                     first,

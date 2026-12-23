@@ -56642,6 +56642,104 @@ The inventory does not prove line-by-line coverage or general closure.
 Local evidence branch `rustdoc-rational-contact-storage-20261223` at
 `f9485f4110cad61f4bec6ab10dd5fc73bec2ab08` retains `docs/evidence/2026-12-23-rational-contact-storage` (93 files, 971,314 bytes, digest `19f7f14a895fc28917bcbf4c7cc74456b25862fc3d20ad133105032fdf183614`).
 
+## Intersection report storage (23 December 2026)
+
+**Reproduction.** On `ab638a8ff`, a test that denied the next report
+reservation missed its target. A release client intersected two
+unit-weight rational lines (2t, 2t) and (2u, 2 − 2u) on the unit
+interval. The unique crossing has t = u = 1/2 and point (1,1).
+After warmup, separate processes refused each of 17 allocation requests
+under each policy. Only requests 0 and 6 returned a typed refusal.
+The other 15 aborted the process. On the revised path all 12 requests
+returned `StorageUnavailable` when refused. Each retry returned the
+complete certified report.
+
+**Partial review.** P6, P14, P15, P17–P20, P30 and P37 govern the
+ordered operand evidence, completed geometry, refusals and retries.
+The following paths are relative to `crates/hypercurve/src/`.
+
+- In `bbox.rs` and `intersect.rs`, checked final box corners and
+  endpoint, dyadic and affine line crossings. Newly allocated points
+  can fail. In `rational_bezier_general.rs` and
+  `rational_bezier_general/intersections.rs`, followed control bounds
+  through box separation. An undecided geometric filter permits replay.
+  Storage or work denial must stop the query even when replay would
+  return a valid intersection.
+- In `curve_subdivision.rs` and `curve_support_intersection.rs`, traced
+  borrowed restrictions, uncached source charts and the pair table.
+  Project each uncached span directly into the requested representation.
+  A failure preparing a single source can identify just that family.
+  Pair reservations identify both operands in order. Checked duplicate midpoint
+  cuts and retries in `curve_subdivision/tests.rs`.
+- In `curve_intersection.rs`, followed native and retained pair
+  dispatch, incomplete reports, self queries, parallel cache insertion,
+  cut enumeration and topology. Reserve each growing evidence vector
+  before appending. Move the vectors into one fallible owner and check
+  work again before publishing. Disjoint topology still needs both
+  unsplit operands. Check cancellation before caching self evidence.
+  Traced fallible self preparation into `curve_region_boolean.rs`
+  and checked cold and warm retained parallel tangent refusals in
+  `curve_region_boolean/certified_successor_tests.rs`.
+- Checked operand order and report construction in
+  `polynomial_curve_chord.rs`, `polynomial_curve_pair.rs`,
+  `polynomial_curve_pair_charts.rs`, `polynomial_curve_section.rs`,
+  `polynomial_curve_rational.rs` and
+  `polynomial_curve_rational_overlap.rs`. The shared publication path
+  retains point components separately from contacts and overlaps.
+- The public regression in `tests/storage_failures.rs` walks requests
+  until the query completes without hitting the chosen index. It checks
+  the operation, both families, modeling error kind and original source,
+  both exact parameters, a single crossing and no extra evidence on
+  retry. It retains the independent check against a duplicate contact
+  owner. The test does not assume a fixed total allocation count.
+
+**Verification.** Under `STRICT` and `APPROXIMATE_512`, the crossing
+report and trace matched the parent byte for byte. Disk offsets by
++1 and −1 also matched in SVG bytes and dispatch traces. Checked
+membership, SVG replay and a further offset. Heap and development
+size results are in the [tradeoff ledger](feature-tradeoffs.md#intersection-report-storage-23-december-2026).
+
+Selected Hypercurve tests passed with all features (438 native, 32
+WASI) and without defaults (257 native). The release runs passed 346
+tests across 28 polynomial, intersection, path and subdivision suites
+and 172 across 11 additional suites. Another 39 rational and parallel
+checks passed. Downstream, 36 HyperBREP, six modeling adapter and 40
+modeling storage tests passed, plus 41 storage tests with tracing.
+Selections overlap. Workspace formatting and warning-denied Clippy
+passed for all-feature Hypercurve library and tests and the modeling
+storage test with curve support. Full CI was waived.
+
+Minimal and all-feature Rustdoc builds passed with warnings denied.
+Link checks covered 497 and 606 public pages and 3,710 and 4,063
+private-build pages respectively. Checked changed rendered text,
+3,084 expanded Hypercurve tests and 41 expanded storage tests. The
+private and hidden test inventory included every Hypercurve source
+and 3,464 fields. Raw docs covered 14,505 of 16,289 entries. The
+1,784 exceptions were derived members. The rendered check flagged
+110 generated `Eq::assert_fields_are_eq` descriptions. The separate
+generated companion and annotated pages verified.
+
+The syntax scan found literal docs on 2,065 of 2,090 declarations
+in the changed files. All 25 exceptions resolved to inner module
+docs. Repository counts were 99,641 of 101,395 declarations and
+1,248 of 1,248 block-local items. The 1,754 exceptions match the
+parent by file and name. Of those, 1,751 resolve to 1,445 files with
+inner docs and three include READMEs. Exact ledger references cover
+5,182 of 5,185 tracked paths, including all 3,466 Rust files. Only
+the three audit ledgers lack references. These inventories do not
+establish complete line-by-line review.
+
+**Limits.** The allocation sweep covers this warmed crossing. Mixed
+weights, nested scalar operations, incomplete candidate copies,
+boxed graph branches, overlap correspondences and path-wide owners
+can allocate outside the checked reservations. No general heap bound
+or operation closure follows from these fixtures.
+
+Local evidence branch `rustdoc-intersection-report-storage-20261223` at
+`5dc5799f0ab3e8f636863ba7c448b4aa94cfc4fa` retains `docs/evidence/2026-12-23-intersection-report-storage` (89 files, 973,687 bytes, digest `abab8874787d8eb8759eccbed8b19940a5536664f99002c90dab9e180f8e04bf`).
+See its README for reproduction, `counts.sh` for suite checks and
+`measure.sh` for the two release clients.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57038,9 +57136,9 @@ rational parametric tangent construction. Follow
 [rational shared storage](#rational-shared-storage-23-december-2026)
 and [circular chart storage](#circular-chart-storage-23-december-2026)
 through infallible conversion, reversal, transforms, circle tangent
-slices and retained arc facts. Follow [rational contact storage](#rational-contact-storage-23-december-2026)
-into the outer intersection result, incomplete candidate clones and the
-parallel cache in `crates/hypercurve/src/curve_intersection.rs`.
+slices and retained arc facts. Follow [intersection report storage](#intersection-report-storage-23-december-2026)
+into incomplete candidate clones, mixed-weight subdivision, overlap
+correspondences and path-wide shared results.
 Investigate the slower cold
 64-control evaluation and the 7,000 requests matching the point
 layout per containment query on the 64-disk chain.

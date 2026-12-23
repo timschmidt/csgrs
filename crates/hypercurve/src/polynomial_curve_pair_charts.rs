@@ -250,24 +250,28 @@ pub(super) fn intersect(
             let same = increasing.is_lt()
                 ^ first.source_traversal_is_reversed()
                 ^ second.source_traversal_is_reversed();
-            overlaps.push(CurveIntersectionOverlap2 {
-                first_span_index: 0,
-                second_span_index: 0,
-                first_range: first_range.clone(),
-                second_range: second_range.clone(),
-                orientation: if same {
-                    CurveOverlapOrientation2::Same
-                } else {
-                    CurveOverlapOrientation2::Reversed
-                },
-                endpoint_inclusion: [true, true],
-                parameter_correspondence: CurveOverlapCorrespondence2::PolynomialPair(Arc::new(
-                    PolynomialPairCorrespondence2 {
-                        curves: [first.clone(), second.clone()],
-                        ranges: [first_range, second_range],
+            append_intersection_entries(
+                [first.family(), second.family()],
+                &mut overlaps,
+                [CurveIntersectionOverlap2 {
+                    first_span_index: 0,
+                    second_span_index: 0,
+                    first_range: first_range.clone(),
+                    second_range: second_range.clone(),
+                    orientation: if same {
+                        CurveOverlapOrientation2::Same
+                    } else {
+                        CurveOverlapOrientation2::Reversed
                     },
-                )),
-            });
+                    endpoint_inclusion: [true, true],
+                    parameter_correspondence: CurveOverlapCorrespondence2::PolynomialPair(
+                        Arc::new(PolynomialPairCorrespondence2 {
+                            curves: [first.clone(), second.clone()],
+                            ranges: [first_range, second_range],
+                        }),
+                    ),
+                }],
+            )?;
             covered.push([ends[0].clone(), ends[1].clone()]);
         }
     }
@@ -329,13 +333,22 @@ pub(super) fn intersect(
                 sign
             }
         });
-        contacts.push(CurveIntersectionContact2 {
-            first: location(first_parameter),
-            second: location(second_parameter),
-            point,
-            certified_transverse: tangent_cross_sign.is_some_and(|s| s != RealSign::Zero),
-            tangent_cross_sign,
-        });
+        append_intersection_entries(
+            [first.family(), second.family()],
+            &mut contacts,
+            [CurveIntersectionContact2 {
+                first: location(first_parameter),
+                second: location(second_parameter),
+                point,
+                certified_transverse: tangent_cross_sign.is_some_and(|s| s != RealSign::Zero),
+                tangent_cross_sign,
+            }],
+        )?;
     }
-    Ok(Some(publish(contacts, overlaps)))
+    Ok(Some(publish_complete_intersection(
+        [first.family(), second.family()],
+        1,
+        contacts,
+        overlaps,
+    )?))
 }

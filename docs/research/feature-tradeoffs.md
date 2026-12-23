@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Intersection report storage (23 December 2026)
+
+Keep fallible report and topology construction. In the
+[allocation sweep](rustdoc-audit.md#intersection-report-storage-23-december-2026)
+a warmed rational crossing recovered from every single refusal under
+both policies. On `ab638a8ff` 15 of 17 refusals aborted per policy.
+Moving the evidence vectors into one shared owner avoids copying
+each into a separate shared slice.
+
+| Completed release query | Requests | Requested bytes | Extra peak bytes | Net live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Crossing, either policy | 17 → 12 | 6,112 → 2,624 | 4,160 → 2,096 | 584 → 560 |
+| Radius-two disk +1, either | 834 | 84,540 | 19,098 | 16,440 |
+| Disk −1, strict | 20,217 → 20,037 | 1,917,280 → 1,904,832 | 225,408 → 224,640 | 83,704 |
+| Disk −1, approximate policy | 20,604 → 20,424 | 1,948,912 → 1,936,464 | 212,904 → 212,136 | 84,208 |
+
+Single values were unchanged. The development crossing client grew
+from 15,704,476 to 15,741,340 bytes and the disk client from
+19,075,784 to 19,116,736 (GNU size, text + data + bss). No elapsed
+time or shipped image claim. Recheck retained vector capacity on
+larger overlap and path workloads at the next review.
+
 ### Rational contact storage (23 December 2026)
 
 [Contact publication and retry](rustdoc-audit.md#rational-contact-storage-23-december-2026)

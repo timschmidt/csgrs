@@ -143,7 +143,7 @@ impl RationalBezier2 {
             let contacts = decided!(self.replay_chart_overlap(other, overlap, policy)?, Ok);
             return prepared(contacts);
         }
-        if self.certified_bounds_are_disjoint(other, policy) {
+        if decided!(self.certified_bounds_are_disjoint(other, policy), Ok) {
             return prepared(RationalBezierIntersectionContacts2::NoIntersection);
         }
         if let Some(contacts) = self.retained_lineage_intersection_contacts(other, policy)? {
@@ -439,7 +439,7 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
-        if self.certified_bounds_are_disjoint(other, policy) {
+        if decided!(self.certified_bounds_are_disjoint(other, policy), Ok) {
             return Ok(Classification::Decided(
                 RationalBezierIntersectionContacts2::NoIntersection,
             ));
@@ -1794,7 +1794,7 @@ impl RationalBezier2 {
         // unavailable sign or ordering certificate must fall through to the
         // homogeneous resultant, whose affine replay independently rejects
         // projective poles and out-of-domain roots.
-        if self.certified_bounds_are_disjoint(other, policy) {
+        if decided!(self.certified_bounds_are_disjoint(other, policy), Ok) {
             return Ok(decided_after_work(
                 CurveIntersectionCandidates2::NoIntersection,
             ));
@@ -1803,23 +1803,21 @@ impl RationalBezier2 {
         self.intersection_candidates_after_bounds_check(other, policy)
     }
 
-    /// Prove separation using both certified boxes. False includes missing
-    /// bounds and undecidable comparisons as well as actual box overlap.
-    pub(super) fn certified_bounds_are_disjoint(
+    /// Reject only certified separation. Missing geometric bounds or
+    /// undecided overlap permit exact replay. Denied work or storage
+    /// stops the query before a fallback can hide the refusal.
+    fn certified_bounds_are_disjoint(
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> bool {
-        let (Classification::Decided(first_bounds), Classification::Decided(second_bounds)) = (
-            self.certified_bounds_classified(),
-            other.certified_bounds_classified(),
-        ) else {
-            return false;
+    ) -> Classification<bool> {
+        let first = decided!(optional_predicate(self.certified_bounds_classified()));
+        let second = decided!(optional_predicate(other.certified_bounds_classified()));
+        let (Some(first), Some(second)) = (first, second) else {
+            return Classification::Decided(false);
         };
-        matches!(
-            first_bounds.overlaps_with_policy(&second_bounds, policy),
-            Classification::Decided(false)
-        )
+        optional_predicate(first.overlaps_with_policy(&second, policy))
+            .map(|overlap| overlap == Some(false))
     }
 
     /// Recognize a shared interval or projectively equal controls first.

@@ -46,6 +46,31 @@ fn assert_same(actual: &CurvePoint2, expected: &CurvePoint2, policy: &CurveConte
     assert_eq!(equality.value, Classification::Decided(true));
 }
 
+/// One midpoint supplied twice makes two pieces. Refuse its first
+/// insertion and the completed piece table separately, then check the
+/// shared endpoint and traversal on the same input after each retry.
+#[test]
+fn subdivision_retries_cut_and_piece_storage() {
+    let line = Curve2::from(crate::LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let split = || line.split_at_parameters([q(1, 2).into(), q(1, 2).into()], &policy);
+        for slots in [1, 2] {
+            let refused = crate::storage::with_refused_workspace(slots, 0, split);
+            assert!(matches!(refused, Err(ExactCurveError::Blocked(b))
+                if b.operation() == CurveOperation2::Subdivision && b.family() == Some(line.family())
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+            let pieces = split().unwrap();
+            let [(_, first), (_, second)] = pieces.as_slice() else {
+                panic!("one distinct interior cut")
+            };
+            assert_eq!(first.start(), line.start());
+            assert_eq!(first.end(), CurvePoint2::from(p(1, 0)));
+            assert_eq!(second.start(), first.end());
+            assert_eq!(second.end(), line.end());
+        }
+    }
+}
+
 /// Publish native spans from the middle three quarters of eight authored curves in both
 /// traversals. Check point evaluation, local-to-root parameters and continued subdivision
 /// after publication, and release the former curve owner.

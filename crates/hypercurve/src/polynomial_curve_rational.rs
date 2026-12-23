@@ -227,6 +227,7 @@ fn branch_parameter(
 /// Append a contact unless both source locations already occur as a pair.
 /// Distinct parameter visits to the same geometric point can therefore survive.
 fn append_contact(
+    families: [CurveFamily2; 2],
     contacts: &mut Vec<CurveIntersectionContact2>,
     contact: CurveIntersectionContact2,
     policy: &CurveContext,
@@ -241,7 +242,7 @@ fn append_contact(
             return Ok(());
         }
     }
-    contacts.push(contact);
+    append_intersection_entries(families, contacts, [contact])?;
     Ok(())
 }
 
@@ -255,6 +256,7 @@ pub(super) fn intersect(
     second: &Curve2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Option<CurveIntersectionResult2>> {
+    let families = [first.family(), second.family()];
     let (branch_curve, curve, branch_first) =
         match (first.polynomial_branch(), second.polynomial_branch()) {
             (Some(_), None) => (first, second, true),
@@ -292,6 +294,7 @@ pub(super) fn intersect(
         let envelope = decided(rational.finite_discovery_envelope(&range, policy))?;
         if polynomial_is_zero(&section.equation, policy)? {
             let Some((new_contacts, new_overlaps)) = overlap::intersect(
+                families,
                 branch_curve,
                 overlap::Span {
                     span,
@@ -311,9 +314,9 @@ pub(super) fn intersect(
                 return Ok(None);
             };
             for contact in new_contacts {
-                append_contact(&mut contacts, contact, policy)?;
+                append_contact(families, &mut contacts, contact, policy)?;
             }
-            overlaps.extend(new_overlaps);
+            append_intersection_entries(families, &mut overlaps, new_overlaps)?;
             continue;
         }
         if polynomial_is_zero(section.equation.get(1..).unwrap_or(&[]), policy)? {
@@ -370,6 +373,7 @@ pub(super) fn intersect(
                 (location, branch_location)
             };
             append_contact(
+                families,
                 &mut contacts,
                 CurveIntersectionContact2 {
                     first,
@@ -386,7 +390,7 @@ pub(super) fn intersect(
     // overlap is already represented by that closed overlap. Both locations
     // must belong to the same monotone correspondence; point proximity alone
     // never removes a contact, and a separate source visit remains distinct.
-    let mut isolated = Vec::with_capacity(contacts.len());
+    let mut isolated = Vec::new();
     'contact: for contact in contacts {
         for overlap in &overlaps {
             if contact.first.span_index == overlap.first_span_index
@@ -403,17 +407,17 @@ pub(super) fn intersect(
                 continue 'contact;
             }
         }
-        isolated.push(contact);
+        append_intersection_entries(families, &mut isolated, [contact])?;
     }
-    Ok(Some(CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count: spans.len(),
-            contacts: isolated.into(),
-            overlaps: overlaps.into(),
-            blockers: Arc::from([]),
-            parameter_components: (!components.is_empty()).then(|| components.into()),
-        }),
-    }))
+    publish_intersection(
+        families,
+        spans.len(),
+        isolated,
+        overlaps,
+        Vec::new(),
+        components,
+    )
+    .map(Some)
 }
 
 /// Check tangent evidence at a regular point when the surrounding work scope stops.

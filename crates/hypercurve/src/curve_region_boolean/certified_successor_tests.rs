@@ -5293,7 +5293,8 @@ fn finite_parallel_self_contacts_retain_active_domain() {
                             false,
                         ),
                     ));
-                let native = CurveIntersectionContext::new_self(&native, &policy, &mut cache);
+                let native =
+                    CurveIntersectionContext::new_self(&native, &policy, &mut cache).unwrap();
                 assert!(
                     native.result().unwrap().is_disjoint(),
                     "unit evidence cannot exclude the exterior self-contact"
@@ -5309,7 +5310,7 @@ fn finite_parallel_self_contacts_retain_active_domain() {
             );
             let curve =
                 Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment));
-            let context = CurveIntersectionContext::new_self(&curve, &policy, &mut cache);
+            let context = CurveIntersectionContext::new_self(&curve, &policy, &mut cache).unwrap();
             let result = context.result().unwrap();
             assert!(result.is_complete(), "finite={finite}: {result:?}");
             assert_eq!(result.contacts().len(), 1, "finite={finite}: {result:?}");
@@ -10166,10 +10167,10 @@ fn retained_parallel_tangent_refusal_and_retry() {
                     Classification::Uncertain(UncertaintyReason::StorageUnavailable)
                 ));
             }
-            // The cold rational span needs one slot before pair dispatch.
-            // Retry that projection, then target both witness rows in each order.
+            // The parallel support table precedes the cold rational span.
+            // Its projection failure still names only the rational operand.
             assert_eq!(
-                crate::storage::with_refused_workspace(1, 0, || a
+                crate::storage::with_refused_workspace(1, 1, || a
                     .intersect_curve_with_policy(&b, &policy))
                 .unwrap_err(),
                 ExactCurveError::blocked(CurveOperation2::Intersection, b.family(), refused)
@@ -10183,7 +10184,8 @@ fn retained_parallel_tangent_refusal_and_retry() {
             );
             for (first, second) in [(&a, &b), (&b, &a)] {
                 let query = || first.intersect_curve_with_policy(second, &policy);
-                for skip in [0, 1] {
+                // Two support tables followed by both original witness rows.
+                for skip in 0..4 {
                     let error = crate::storage::with_refused_workspace(1, skip, query).unwrap_err();
                     assert_eq!(
                         error,

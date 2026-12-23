@@ -799,18 +799,21 @@ pub struct CurveIntersectionPairBlocker2 {
     kind: CurveIntersectionPairBlockerKind2,
 }
 
-/// Retained top-level curve intersection result.
+/// Evidence for the ordered pair, shared by all clones of the report.
+/// Check [`Self::is_complete`] before using a missing visit to exclude
+/// an intersection. A geometric blocker may coexist with proved visits.
+/// Work or storage refusal during publication withholds the whole report.
 #[derive(Clone, Debug)]
 pub struct CurveIntersectionResult2 {
     /// Shared report including any unresolved span pairs.
-    data: Arc<CurveIntersectionResultData>,
+    data: triomphe::Arc<CurveIntersectionResultData>,
 }
 
 /// Clone-shared exact curve pieces for one complete curve pair.
 #[derive(Clone, Debug)]
 pub struct CurveIntersectionTopology2 {
     /// Shared report and both sequences of resulting curve pieces.
-    data: Arc<CurveIntersectionTopologyData>,
+    data: triomphe::Arc<CurveIntersectionTopologyData>,
 }
 
 /// Store both splits with the complete evidence that determined their cuts.
@@ -819,26 +822,28 @@ struct CurveIntersectionTopologyData {
     /// Report admitted only after checking for unresolved span pairs.
     result: CurveIntersectionResult2,
     /// Pieces of the first operand in traversal order.
-    first: Arc<[Curve2]>,
+    first: Vec<Curve2>,
     /// Pieces of the second operand in traversal order.
-    second: Arc<[Curve2]>,
+    second: Vec<Curve2>,
 }
 
 /// Intersection evidence in the original operand order. An empty set of hits
-/// proves disjointness only for a complete report.
+/// proves disjointness only for a complete report. A single strong owner
+/// retains the vectors and their spare capacity until its last reader drops.
+/// Empty vectors need no separate reference count or backing allocation.
 #[derive(Debug)]
 struct CurveIntersectionResultData {
     /// Number of promoted span pairs covered by this dispatch.
     span_pair_count: usize,
     /// Isolated visits and any retained overlap endpoint contacts.
-    contacts: Arc<[CurveIntersectionContact2]>,
+    contacts: Vec<CurveIntersectionContact2>,
     /// Positive-length shared images with their parameter maps.
-    overlaps: Arc<[CurveIntersectionOverlap2]>,
+    overlaps: Vec<CurveIntersectionOverlap2>,
     /// Span pairs still missing a complete replay.
-    blockers: Arc<[CurveIntersectionPairBlocker2]>,
+    blockers: Vec<CurveIntersectionPairBlocker2>,
     /// Cartesian parameter sets with one point image. Absence is exposed as an
     /// empty slice.
-    parameter_components: Option<Arc<[CurveIntersectionParameterComponent2]>>,
+    parameter_components: Option<Vec<CurveIntersectionParameterComponent2>>,
 }
 
 /// Intersection dispatch and lazy evidence for two retained curves under one policy.
@@ -863,7 +868,7 @@ pub(crate) struct CurveIntersectionBatchCache {
     /// Finite preimages keyed by retained curve data and point storage.
     circular_point_parameters: Vec<CircularPointParameterCacheEntry>,
     /// Lazy whole-unit self-contacts keyed by source parallel and requested policy.
-    unit_parallel_self_intersections: Vec<Arc<UnitParallelSelfIntersections>>,
+    unit_parallel_self_intersections: Vec<triomphe::Arc<UnitParallelSelfIntersections>>,
 }
 
 /// Whole-unit discovery is reusable across finite restrictions, but never
@@ -1017,27 +1022,35 @@ impl CircularParameterRow {
 }
 
 impl CurveIntersectionBatchCache {
-    /// Reuse a policy-local discovery slot across finite restrictions of one parallel.
+    /// Reuse whole-unit discovery for equal sources and policies.
+    /// The entry can outlive its batch through a prepared context. A
+    /// refused owner, missing slot or cancellation leaves the key absent.
     fn unit_parallel_self_intersections(
         &mut self,
         source: crate::BezierParallel2,
         policy: &CurveContext,
-    ) -> Arc<UnitParallelSelfIntersections> {
+    ) -> Classification<triomphe::Arc<UnitParallelSelfIntersections>> {
         if let Some(cached) = self
             .unit_parallel_self_intersections
             .iter()
             .find(|cached| cached.source == source && cached.policy == *policy)
         {
-            return Arc::clone(cached);
+            return crate::policy::decided_after_work(cached.clone());
         }
-        let cached = Arc::new(UnitParallelSelfIntersections {
+        let Ok(cached) = crate::storage::share(UnitParallelSelfIntersections {
             source,
             policy: *policy,
             result: OnceCell::new(),
-        });
-        self.unit_parallel_self_intersections
-            .push(Arc::clone(&cached));
-        cached
+        }) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        decided!(crate::storage::reserve_for_append(
+            &mut self.unit_parallel_self_intersections,
+            1
+        ));
+        decided!(crate::policy::decided_after_work(()));
+        self.unit_parallel_self_intersections.push(cached.clone());
+        Classification::Decided(cached)
     }
 
     /// Classify the ordered supporting circles before sweep clipping. Missing support evidence
@@ -1252,7 +1265,7 @@ enum CurveIntersectionDispatch {
     /// Compute off-diagonal visits on a single support.
     SupportSelf(
         /// Optional shared unit-domain discovery for a parallel.
-        Option<Arc<UnitParallelSelfIntersections>>,
+        Option<triomphe::Arc<UnitParallelSelfIntersections>>,
     ),
     /// Reuse an already assembled support report.
     SupportEvidence(
@@ -1341,13 +1354,115 @@ enum PreparedRationalPair {
     ),
 }
 
-/// Attributes an unrepresentable pair count or failed pair-table reservation to both operands.
+/// Attach the missing counterpart to a resource refusal. Preserve the
+/// precise supports if a nested pair has already identified both.
+fn attribute_pair_refusal(error: ExactCurveError, families: [CurveFamily2; 2]) -> ExactCurveError {
+    match error {
+        ExactCurveError::Blocked(blocker)
+            if blocker.reason().is_resource_failure() && blocker.counterpart_family().is_none() =>
+        {
+            ExactCurveError::blocked_pair(
+                blocker.operation(),
+                families[0],
+                families[1],
+                blocker.reason(),
+            )
+        }
+        error => error,
+    }
+}
+
+/// Attribute a failed count, report owner or evidence reservation to the ordered operands.
 fn span_pair_storage_error(families: [CurveFamily2; 2]) -> ExactCurveError {
     ExactCurveError::blocked_pair(
         CurveOperation2::Intersection,
         families[0],
         families[1],
         UncertaintyReason::StorageUnavailable,
+    )
+}
+
+/// Allocate one known contact or overlap without reserving extra entries.
+fn singleton_intersection_entry<T>(
+    families: [CurveFamily2; 2],
+    entry: T,
+) -> ExactCurveResult<Vec<T>> {
+    let mut values = Vec::new();
+    append_intersection_entries(families, &mut values, [entry])?;
+    Ok(values)
+}
+
+/// Grow a report before transferring a run of completed entries. Start
+/// with exactly the required slots because an isolated hit can be large.
+/// Double a full buffer on subsequent growth. The caller supplies an
+/// exact count from an owned vector or a fixed array.
+fn append_intersection_entries<T>(
+    families: [CurveFamily2; 2],
+    values: &mut Vec<T>,
+    entries: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+) -> ExactCurveResult<()> {
+    let entries = entries.into_iter();
+    if entries.len() > values.capacity() - values.len() {
+        let additional = entries.len().max(values.len());
+        if let Classification::Uncertain(reason) =
+            crate::storage::reserve(additional, |count| values.try_reserve_exact(count))
+        {
+            return Err(ExactCurveError::blocked_pair(
+                CurveOperation2::Intersection,
+                families[0],
+                families[1],
+                reason,
+            ));
+        }
+    }
+    values.extend(entries);
+    Ok(())
+}
+
+/// Transfer all four evidence lists to one shared report. Recheck work
+/// after creating the owner and before publishing any visits or blockers.
+fn publish_intersection(
+    families: [CurveFamily2; 2],
+    span_pair_count: usize,
+    contacts: Vec<CurveIntersectionContact2>,
+    overlaps: Vec<CurveIntersectionOverlap2>,
+    blockers: Vec<CurveIntersectionPairBlocker2>,
+    parameter_components: Vec<CurveIntersectionParameterComponent2>,
+) -> ExactCurveResult<CurveIntersectionResult2> {
+    let data = crate::storage::share(CurveIntersectionResultData {
+        span_pair_count,
+        contacts,
+        overlaps,
+        blockers,
+        parameter_components: (!parameter_components.is_empty()).then_some(parameter_components),
+    })
+    .map_err(|_| span_pair_storage_error(families))?;
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Err(ExactCurveError::blocked_pair(
+            CurveOperation2::Intersection,
+            families[0],
+            families[1],
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    Ok(CurveIntersectionResult2 { data })
+}
+
+/// Publish a fully decided section containing only isolated visits and
+/// positive-length overlaps. Empty lists certify disjointness.
+fn publish_complete_intersection(
+    families: [CurveFamily2; 2],
+    span_pair_count: usize,
+    contacts: Vec<CurveIntersectionContact2>,
+    overlaps: Vec<CurveIntersectionOverlap2>,
+) -> ExactCurveResult<CurveIntersectionResult2> {
+    publish_intersection(
+        families,
+        span_pair_count,
+        contacts,
+        overlaps,
+        Vec::new(),
+        Vec::new(),
     )
 }
 
@@ -1414,18 +1529,10 @@ fn prepare_rational_pairs(
                 cache
                     .circular_parameter_table(curves, relation, policy)
                     .map_err(|cause| {
-                        match ExactCurveError::invalid(CurveOperation2::Intersection, family, cause)
-                        {
-                            ExactCurveError::Blocked(b) if b.reason().is_resource_failure() => {
-                                ExactCurveError::blocked_pair(
-                                    CurveOperation2::Intersection,
-                                    first_curve.family(),
-                                    second_curve.family(),
-                                    b.reason(),
-                                )
-                            }
-                            error => error,
-                        }
+                        attribute_pair_refusal(
+                            ExactCurveError::invalid(CurveOperation2::Intersection, family, cause),
+                            [first_curve.family(), second_curve.family()],
+                        )
                     })
             };
             (
@@ -1613,7 +1720,11 @@ fn certified_singleton_aabb_intersection(
                 tangent_cross_sign: None,
             };
             match matching_contact_index(&contacts, &contact, policy) {
-                Classification::Decided(None) => contacts.push(contact),
+                Classification::Decided(None) => append_intersection_entries(
+                    [first.family(), second.family()],
+                    &mut contacts,
+                    [contact],
+                )?,
                 Classification::Decided(Some(_)) => {}
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return pair_decision(first, second, Classification::Uncertain(reason));
@@ -1622,15 +1733,13 @@ fn certified_singleton_aabb_intersection(
             }
         }
     }
-    Ok(Some(CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count: native_span_pair_count(first, second, policy)?,
-            contacts: contacts.into(),
-            overlaps: Arc::from([]),
-            blockers: Arc::from([]),
-            parameter_components: None,
-        }),
-    }))
+    publish_complete_intersection(
+        [first.family(), second.family()],
+        native_span_pair_count(first, second, policy)?,
+        contacts,
+        Vec::new(),
+    )
+    .map(Some)
 }
 
 /// Use segment intersection only when both operands retain affine line charts.
@@ -1810,7 +1919,11 @@ fn build_native_line_evidence(
             b_param,
             ..
         } => (
-            vec![contact(a_param.clone(), b_param.clone(), point.clone())],
+            pair_decision(
+                first,
+                second,
+                crate::storage::singleton(contact(a_param.clone(), b_param.clone(), point.clone())),
+            )?,
             Vec::new(),
         ),
         LineLineIntersection::Overlap {
@@ -1841,7 +1954,8 @@ fn build_native_line_evidence(
             {
                 Vec::new()
             } else {
-                vec![
+                let mut endpoints = pair_decision(first, second, crate::storage::workspace(2))?;
+                endpoints.extend([
                     contact(
                         a_range.start().clone(),
                         b_range.start().clone(),
@@ -1852,25 +1966,32 @@ fn build_native_line_evidence(
                         b_range.end().clone(),
                         segment.end().clone(),
                     ),
-                ]
+                ]);
+                endpoints
             };
             (
                 contacts,
-                vec![CurveIntersectionOverlap2 {
-                    first_span_index: 0,
-                    second_span_index: 0,
-                    first_range: CurveParameterRange2::new_validated(
-                        a_range.start().clone().into(),
-                        a_range.end().clone().into(),
-                    ),
-                    second_range: CurveParameterRange2::new_validated(
-                        b_range.start().clone().into(),
-                        b_range.end().clone().into(),
-                    ),
-                    orientation,
-                    endpoint_inclusion: [true, true],
-                    parameter_correspondence: CurveOverlapCorrespondence2::affine(a_range, b_range),
-                }],
+                pair_decision(
+                    first,
+                    second,
+                    crate::storage::singleton(CurveIntersectionOverlap2 {
+                        first_span_index: 0,
+                        second_span_index: 0,
+                        first_range: CurveParameterRange2::new_validated(
+                            a_range.start().clone().into(),
+                            a_range.end().clone().into(),
+                        ),
+                        second_range: CurveParameterRange2::new_validated(
+                            b_range.start().clone().into(),
+                            b_range.end().clone().into(),
+                        ),
+                        orientation,
+                        endpoint_inclusion: [true, true],
+                        parameter_correspondence: CurveOverlapCorrespondence2::affine(
+                            a_range, b_range,
+                        ),
+                    }),
+                )?,
             )
         }
         LineLineIntersection::Uncertain { reason } => {
@@ -1881,15 +2002,12 @@ fn build_native_line_evidence(
             ));
         }
     };
-    Ok(CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count,
-            contacts: contacts.into(),
-            overlaps: overlaps.into(),
-            blockers: Arc::from([]),
-            parameter_components: None,
-        }),
-    })
+    publish_complete_intersection(
+        [first.family(), second.family()],
+        span_pair_count,
+        contacts,
+        overlaps,
+    )
 }
 
 /// Lift zero, one or two native hits into paired span locations. An uncertain
@@ -1940,15 +2058,12 @@ fn build_native_line_arc_evidence(
             ));
         }
     }
-    Ok(CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count,
-            contacts: contacts.into(),
-            overlaps: Arc::from([]),
-            blockers: Arc::from([]),
-            parameter_components: None,
-        }),
-    })
+    publish_complete_intersection(
+        [first.family(), second.family()],
+        span_pair_count,
+        contacts,
+        Vec::new(),
+    )
 }
 
 /// Recover each arc visit and orient the tangent cross sign for the caller's line
@@ -2037,7 +2152,11 @@ fn append_native_line_arc_contact(
         };
         match matching_contact_index(contacts, &candidate, policy) {
             Classification::Decided(Some(_)) => {}
-            Classification::Decided(None) => contacts.push(candidate),
+            Classification::Decided(None) => append_intersection_entries(
+                [first.family(), second.family()],
+                contacts,
+                [candidate],
+            )?,
             Classification::Uncertain(reason) => {
                 return Err(ExactCurveError::blocked(
                     CurveOperation2::Intersection,
@@ -2123,11 +2242,11 @@ fn native_arc_intersection(
                 points: Vec::new(),
             }));
         }
-        CircleCircleRelation::Tangent { point } => vec![point],
+        CircleCircleRelation::Tangent { point } => [Some(point), None],
         CircleCircleRelation::Secant {
             first_point,
             second_point,
-        } => vec![first_point, second_point],
+        } => [Some(first_point), Some(second_point)],
         CircleCircleRelation::Uncertain { reason } if reason.is_resource_failure() => {
             return Err(ExactCurveError::blocked_pair(
                 CurveOperation2::Intersection,
@@ -2139,8 +2258,8 @@ fn native_arc_intersection(
         CircleCircleRelation::Uncertain { .. } => return Ok(None),
     };
 
-    let mut points = Vec::with_capacity(candidates.len());
-    for point in candidates {
+    let mut points = Vec::new();
+    for point in candidates.into_iter().flatten() {
         let a = first_arc.contains_sweep_point_with_policy(&point, policy);
         let b = second_arc.contains_sweep_point_with_policy(&point, policy);
         let (a, b) = pair_decision(
@@ -2149,7 +2268,11 @@ fn native_arc_intersection(
             crate::policy::optional_predicate(a).zip(crate::policy::optional_predicate(b)),
         )?;
         match (a, b) {
-            (Some(true), Some(true)) => points.push(point),
+            (Some(true), Some(true)) => append_intersection_entries(
+                [first.family(), second.family()],
+                &mut points,
+                [point],
+            )?,
             (Some(false), _) | (_, Some(false)) => {}
             _ => return Ok(None),
         }
@@ -2246,7 +2369,11 @@ fn build_native_arc_evidence(
                 };
                 match matching_contact_index(&contacts, &candidate, policy) {
                     Classification::Decided(Some(_)) => {}
-                    Classification::Decided(None) => contacts.push(candidate),
+                    Classification::Decided(None) => append_intersection_entries(
+                        [first.family(), second.family()],
+                        &mut contacts,
+                        [candidate],
+                    )?,
                     Classification::Uncertain(reason) => {
                         return Err(ExactCurveError::blocked(
                             CurveOperation2::Intersection,
@@ -2265,15 +2392,12 @@ fn build_native_arc_evidence(
             ));
         }
     }
-    Ok(CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count,
-            contacts: contacts.into(),
-            overlaps: Arc::from([]),
-            blockers: Arc::from([]),
-            parameter_components: None,
-        }),
-    })
+    publish_complete_intersection(
+        [first.family(), second.family()],
+        span_pair_count,
+        contacts,
+        Vec::new(),
+    )
 }
 
 /// Intersects coincident circular supports in native span pairs, then certifies the
@@ -2400,15 +2524,19 @@ fn build_native_coincident_arc_evidence(
                     policy,
                 );
                 let correspondence = pair_decision(first, second, correspondence)?;
-                overlaps.push(CurveIntersectionOverlap2 {
-                    first_span_index,
-                    second_span_index,
-                    first_range: CurveParameterRange2::from_bezier_range(first_range),
-                    second_range: CurveParameterRange2::from_bezier_range(second_range),
-                    orientation,
-                    endpoint_inclusion: [true, true],
-                    parameter_correspondence: correspondence,
-                });
+                append_intersection_entries(
+                    [first.family(), second.family()],
+                    &mut overlaps,
+                    [CurveIntersectionOverlap2 {
+                        first_span_index,
+                        second_span_index,
+                        first_range: CurveParameterRange2::from_bezier_range(first_range),
+                        second_range: CurveParameterRange2::from_bezier_range(second_range),
+                        orientation,
+                        endpoint_inclusion: [true, true],
+                        parameter_correspondence: correspondence,
+                    }],
+                )?;
                 Ok(())
             };
             match relation {
@@ -2474,15 +2602,12 @@ fn build_native_coincident_arc_evidence(
         }
     }
 
-    Ok(CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count,
-            contacts: contacts.into(),
-            overlaps: overlaps.into(),
-            blockers: Arc::from([]),
-            parameter_components: None,
-        }),
-    })
+    publish_complete_intersection(
+        [first.family(), second.family()],
+        span_pair_count,
+        contacts,
+        overlaps,
+    )
 }
 
 /// Convert a certified point on a coincident span pair to local cuts and append
@@ -2534,7 +2659,9 @@ fn append_native_arc_span_contact(
     };
     match matching_contact_index(contacts, &candidate, policy) {
         Classification::Decided(Some(_)) => {}
-        Classification::Decided(None) => contacts.push(candidate),
+        Classification::Decided(None) => {
+            append_intersection_entries([first.family(), second.family()], contacts, [candidate])?
+        }
         Classification::Uncertain(reason) => {
             return Err(ExactCurveError::blocked(
                 CurveOperation2::Intersection,
@@ -2738,7 +2865,10 @@ impl Curve2 {
     /// a `StorageUnavailable` blocker identifying both families. A work or
     /// storage refusal while solving a support pair identifies the two
     /// participating supports in operand order and stops publication.
-    /// This includes a refused shared slice of isolated rational contacts.
+    /// This includes a refused bounding-box corner on a rational pair,
+    /// a nonparallel line crossing or a shared slice of rational contacts.
+    /// The report takes ownership of the evidence vectors. Failure to grow
+    /// the report lists or allocate their shared owner withholds all visits.
     /// Scalar arithmetic and other result storage can allocate separately.
     pub fn intersect_curve(
         &self,
@@ -2763,7 +2893,8 @@ impl Curve2 {
     /// Both sides of the result address this curve. Each unordered contact
     /// and retracing component is reported once; shared span joints are the
     /// identity, not contacts, while a closed seam joins distinct parameters
-    /// and is reported.
+    /// and is reported. A refused parallel cache entry or report allocation
+    /// returns a storage blocker before any partial set can escape.
     pub fn self_intersections(&self) -> crate::ExactCurveResult<CurveIntersectionResult2> {
         self.self_intersections_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -2779,7 +2910,7 @@ impl Curve2 {
                 self,
                 attempt,
                 &mut CurveIntersectionBatchCache::default(),
-            )
+            )?
             .result()
         })
     }
@@ -2795,7 +2926,10 @@ impl Curve2 {
     }
 
     /// Computes exact split topology against another curve immediately and
-    /// reports any consumed terminal decision once.
+    /// reports any consumed terminal decision once. Both ordered piece
+    /// lists share one owner with the complete intersection report.
+    /// Refused cut or result storage blocks arrangement. No partial
+    /// split is returned. Curve construction can allocate separately.
     pub fn intersection_topology(
         &self,
         other: &Self,
@@ -2875,13 +3009,13 @@ fn identical_native_bezier_intersection(
         )
     });
     let (contacts, mut overlaps, blockers, parameter_components) = if injective_conic {
-        (Arc::from([]), Vec::new(), Arc::from([]), None)
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     } else {
         let own = CurveIntersectionContext::new_self(
             first,
             policy,
             &mut CurveIntersectionBatchCache::default(),
-        )
+        )?
         .result()?;
         // Retracing self overlaps would need their correspondence transported
         // to both orders; leave those curves to the general dispatch.
@@ -2889,59 +3023,67 @@ fn identical_native_bezier_intersection(
             return Ok(None);
         }
         // A self contact is unordered; a pair reports both ordered visits.
-        let contacts = own
-            .data
-            .contacts
-            .iter()
-            .flat_map(|contact| {
-                let swapped = CurveIntersectionContact2 {
-                    first: contact.second.clone(),
-                    second: contact.first.clone(),
-                    point: contact.point.clone(),
-                    certified_transverse: contact.certified_transverse,
-                    tangent_cross_sign: contact.tangent_cross_sign.map(|sign| match sign {
-                        hyperreal::RealSign::Positive => hyperreal::RealSign::Negative,
-                        hyperreal::RealSign::Negative => hyperreal::RealSign::Positive,
-                        hyperreal::RealSign::Zero => hyperreal::RealSign::Zero,
-                    }),
-                };
-                [contact.clone(), swapped]
-            })
-            .collect::<Vec<_>>();
+        let count =
+            checked_span_pair_count([own.contacts().len(), 2], [first.family(), second.family()])?;
+        let mut contacts = pair_decision(first, second, crate::storage::workspace(count))?;
+        for contact in own.contacts() {
+            let swapped = CurveIntersectionContact2 {
+                first: contact.second.clone(),
+                second: contact.first.clone(),
+                point: contact.point.clone(),
+                certified_transverse: contact.certified_transverse,
+                tangent_cross_sign: contact.tangent_cross_sign.map(|sign| match sign {
+                    hyperreal::RealSign::Positive => hyperreal::RealSign::Negative,
+                    hyperreal::RealSign::Negative => hyperreal::RealSign::Positive,
+                    hyperreal::RealSign::Zero => hyperreal::RealSign::Zero,
+                }),
+            };
+            contacts.extend([contact.clone(), swapped]);
+        }
         (
-            Arc::from(contacts),
+            contacts,
             Vec::new(),
-            own.data.blockers.clone(),
-            own.data.parameter_components.clone(),
+            pair_decision(first, second, crate::storage::copy(own.blockers()))?,
+            pair_decision(
+                first,
+                second,
+                crate::storage::copy(own.parameter_components()),
+            )?,
         )
     };
     let domain = ParamRange::new(Real::zero(), Real::one());
-    overlaps.push(CurveIntersectionOverlap2 {
-        first_span_index: 0,
-        second_span_index: 0,
-        first_range: CurveParameterRange2::from_bezier_range(BezierParameterRange2::new_validated(
-            BezierParameter2::Exact(Real::zero()),
-            BezierParameter2::Exact(Real::one()),
-        )),
-        second_range: CurveParameterRange2::from_bezier_range(
-            BezierParameterRange2::new_validated(
-                BezierParameter2::Exact(Real::zero()),
-                BezierParameter2::Exact(Real::one()),
+    append_intersection_entries(
+        [first.family(), second.family()],
+        &mut overlaps,
+        [CurveIntersectionOverlap2 {
+            first_span_index: 0,
+            second_span_index: 0,
+            first_range: CurveParameterRange2::from_bezier_range(
+                BezierParameterRange2::new_validated(
+                    BezierParameter2::Exact(Real::zero()),
+                    BezierParameter2::Exact(Real::one()),
+                ),
             ),
-        ),
-        orientation: crate::CurveOverlapOrientation2::Same,
-        endpoint_inclusion: [true, true],
-        parameter_correspondence: CurveOverlapCorrespondence2::affine(&domain, &domain),
-    });
-    Ok(Some(CurveIntersectionResult2 {
-        data: Arc::new(CurveIntersectionResultData {
-            span_pair_count: 1,
-            contacts,
-            overlaps: overlaps.into(),
-            blockers,
-            parameter_components,
-        }),
-    }))
+            second_range: CurveParameterRange2::from_bezier_range(
+                BezierParameterRange2::new_validated(
+                    BezierParameter2::Exact(Real::zero()),
+                    BezierParameter2::Exact(Real::one()),
+                ),
+            ),
+            orientation: crate::CurveOverlapOrientation2::Same,
+            endpoint_inclusion: [true, true],
+            parameter_correspondence: CurveOverlapCorrespondence2::affine(&domain, &domain),
+        }],
+    )?;
+    publish_intersection(
+        [first.family(), second.family()],
+        1,
+        contacts,
+        overlaps,
+        blockers,
+        parameter_components,
+    )
+    .map(Some)
 }
 
 impl CurveIntersectionContext {
@@ -2954,12 +3096,14 @@ impl CurveIntersectionContext {
         Self::try_new_with_optional_batch_cache(first, second, policy, None)
     }
 
-    /// Retains one prepared support query; algebra is evaluated only on demand.
+    /// Prepare a self query without running whole-unit discovery. A refused
+    /// batch entry reports both sides of the self pair and permits retry.
     pub(crate) fn new_self(
         curve: &Curve2,
         policy: &CurveContext,
         batch_cache: &mut CurveIntersectionBatchCache,
-    ) -> Self {
+    ) -> ExactCurveResult<Self> {
+        pair_decision(curve, curve, Classification::Decided(()))?;
         let unit_parallel = curve.retained_fragment().and_then(|fragment| {
             match crate::curve_support::CurveSupport2::from_fragment(fragment) {
                 crate::curve_support::CurveSupport2::Parallel(source) => {
@@ -2968,7 +3112,10 @@ impl CurveIntersectionContext {
                 _ => None,
             }
         });
-        Self {
+        let unit_parallel = unit_parallel
+            .map(|entry| pair_decision(curve, curve, entry))
+            .transpose()?;
+        Ok(Self {
             preparation_certainty: CurveCertainty::Certified,
             data: CurveIntersectionContextData {
                 first: curve.clone(),
@@ -2978,7 +3125,7 @@ impl CurveIntersectionContext {
                 dispatch: CurveIntersectionDispatch::SupportSelf(unit_parallel),
                 result: OnceCell::new(),
             },
-        }
+        })
     }
 
     /// Prepare a pair while sharing support classifications and known point preimages with the batch.
@@ -3350,13 +3497,21 @@ impl CurveIntersectionContext {
                     .map(|parameter| (component.second_span_index(), parameter.clone()))
             }));
         let second = split_curve(&self.data.second, second_parameters, &self.data.policy)?;
-        Ok(CurveIntersectionTopology2 {
-            data: Arc::new(CurveIntersectionTopologyData {
-                result,
-                first: first.into(),
-                second: second.into(),
-            }),
+        let data = crate::storage::share(CurveIntersectionTopologyData {
+            result,
+            first,
+            second,
         })
+        .map_err(|_| {
+            span_pair_storage_error([self.data.first.family(), self.data.second.family()])
+                .with_operation(CurveOperation2::Arrangement)
+        })?;
+        pair_decision(
+            &self.data.first,
+            &self.data.second,
+            Classification::Decided(CurveIntersectionTopology2 { data }),
+        )
+        .map_err(|error| error.with_operation(CurveOperation2::Arrangement))
     }
 }
 
@@ -4219,74 +4374,77 @@ impl CurveIntersectionTopology2 {
 
 /// Lift local intersection cuts into the authored chart and split in traversal
 /// order. A polynomial graph already uses its abscissa. Unknown spans are invalid
-/// and undecided lifts block arrangement.
+/// and undecided lifts block arrangement. Stream visits into a fallible
+/// cut list and reserve the ordered output before transferring any piece.
 pub(crate) fn split_curve(
     curve: &Curve2,
     parameters: impl Iterator<Item = (usize, CurveParameter2)>,
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<Curve2>> {
-    let parameters = parameters.collect::<Vec<_>>();
-    if parameters.is_empty() {
-        return Ok(vec![curve.clone()]);
-    }
-    if curve.polynomial_branch().is_some() {
-        // A graph branch is one span in its source-abscissa chart, which is
-        // also its public chart. Cut it there; it has no Bezier support span.
-        let mut cuts = Vec::with_capacity(parameters.len());
-        for (span_index, parameter) in parameters {
-            if span_index != 0 {
-                return Err(ExactCurveError::invalid(
-                    CurveOperation2::Arrangement,
-                    curve.family(),
-                    CurveError::Topology(
-                        "an intersection cut references an unknown source span".into(),
-                    ),
-                ));
-            }
-            cuts.push(parameter);
-        }
-        return curve
-            .split_at_parameters(cuts, policy)
-            .map(|pieces| pieces.into_iter().map(|(_, curve)| curve).collect())
-            .map_err(|error| error.with_operation(CurveOperation2::Arrangement));
-    }
-    let spans = curve_support_intersection::spans(curve, policy)
-        .map_err(|error| error.with_operation(CurveOperation2::Arrangement))?;
-    let mut cuts = Vec::with_capacity(parameters.len());
-    for (span_index, local_parameter) in parameters {
-        let span = spans.get(span_index).ok_or_else(|| {
-            ExactCurveError::invalid(
-                CurveOperation2::Arrangement,
-                curve.family(),
-                CurveError::Topology(
-                    "an intersection cut references an unknown source span".into(),
-                ),
-            )
-        })?;
-        let location = CurveLocation2 {
-            span_index,
-            span_range: span.chart.clone(),
-            local_parameter,
-        };
-        cuts.push(
-            match location.parameter_with_policy(policy).map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Arrangement, curve.family(), cause)
-            })? {
-                Classification::Decided(parameter) => parameter,
-                Classification::Uncertain(reason) => {
-                    return Err(ExactCurveError::blocked(
-                        CurveOperation2::Arrangement,
-                        curve.family(),
-                        reason,
-                    ));
-                }
-            },
+    let mut parameters = parameters.peekable();
+    let family = curve.family();
+    let operation = CurveOperation2::Arrangement;
+    if parameters.peek().is_none() {
+        return ExactCurveError::decided_for(
+            operation,
+            family,
+            crate::storage::singleton(curve.clone()),
         );
     }
-    curve
+    // Selected polynomial branches already use the public abscissa.
+    let spans = if curve.polynomial_branch().is_some() {
+        None
+    } else {
+        Some(
+            curve_support_intersection::spans(curve, policy)
+                .map_err(|error| error.with_operation(operation))?,
+        )
+    };
+    let invalid_span = || {
+        ExactCurveError::invalid(
+            operation,
+            family,
+            CurveError::Topology("an intersection cut references an unknown source span".into()),
+        )
+    };
+    let mut cuts = ExactCurveError::decided_for(
+        operation,
+        family,
+        crate::storage::workspace(parameters.size_hint().0),
+    )?;
+    for (span_index, local_parameter) in parameters {
+        let parameter = if let Some(spans) = &spans {
+            let span = spans.get(span_index).ok_or_else(invalid_span)?;
+            let location = CurveLocation2 {
+                span_index,
+                span_range: span.chart.clone(),
+                local_parameter,
+            };
+            ExactCurveError::decided_for(
+                operation,
+                family,
+                location
+                    .parameter_with_policy(policy)
+                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?,
+            )?
+        } else if span_index == 0 {
+            local_parameter
+        } else {
+            return Err(invalid_span());
+        };
+        ExactCurveError::decided_for(
+            operation,
+            family,
+            crate::storage::push(&mut cuts, parameter),
+        )?;
+    }
+    let pieces = curve
         .split_at_parameters(cuts, policy)
-        .map(|pieces| pieces.into_iter().map(|(_, curve)| curve).collect())
-        .map_err(|error| error.with_operation(CurveOperation2::Arrangement))
+        .map_err(|error| error.with_operation(operation))?;
+    let mut result =
+        ExactCurveError::decided_for(operation, family, crate::storage::workspace(pieces.len()))?;
+    result.extend(pieces.into_iter().map(|(_, curve)| curve));
+    Ok(result)
 }
 
 /// Find the first contact with the same pair of authored parameters. Stop on an
@@ -4511,8 +4669,77 @@ mod native_dispatch_tests {
         }
     }
 
-    /// Whole-unit discovery and restricted pair evidence remain retryable on the same
-    /// batch and context after the first promotion is denied.
+    /// Refuse either uncut side after disjoint evidence is cached. The
+    /// same context must return both original pieces on a fresh attempt.
+    #[test]
+    fn intersection_report_retries_disjoint_topology() {
+        let first = Curve2::from(LineSeg2::try_new(point(0, 0), point(2, 0)).unwrap());
+        let second = Curve2::from(LineSeg2::try_new(point(0, 1), point(2, 1)).unwrap());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let context = CurveIntersectionContext::try_new(&first, &second, &policy).unwrap();
+            assert!(context.result().unwrap().is_disjoint());
+            for skip in [0, 1] {
+                let refused =
+                    crate::storage::with_refused_workspace(1, skip, || context.topology());
+                assert!(matches!(refused, Err(ExactCurveError::Blocked(b))
+                    if b.operation() == CurveOperation2::Arrangement && b.family() == Some(CurveFamily2::Line)
+                    && b.reason() == UncertaintyReason::StorageUnavailable));
+                let topology = context.topology().unwrap();
+                assert!(topology.result().is_disjoint());
+                assert_eq!(topology.first(), std::slice::from_ref(&first));
+                assert_eq!(topology.second(), std::slice::from_ref(&second));
+                let copy = topology.clone();
+                assert_eq!(copy.first().as_ptr(), topology.first().as_ptr());
+                assert_eq!(copy.second().as_ptr(), topology.second().as_ptr());
+            }
+        }
+    }
+
+    /// Two unit-weight diagonals cross once. Deny materialization after
+    /// preparation, then check the same context cold, warm and cloned.
+    #[test]
+    fn intersection_report_retries_a_refused_crossing() {
+        let diagonal = |y: i8| {
+            Curve2::from(
+                RationalBezier2::try_new(vec![point(0, y), point(2, 2 - y)], vec![Real::one(); 2])
+                    .unwrap(),
+            )
+        };
+        let (first, second) = (diagonal(0), diagonal(2));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let context = CurveIntersectionContext::try_new(&first, &second, &policy).unwrap();
+            // One support table per side, then candidate and admitted visit.
+            for skip in 0..4 {
+                let refused = crate::storage::with_refused_workspace(1, skip, || context.result());
+                assert!(matches!(refused, Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::StorageUnavailable
+                    && b.operation() == CurveOperation2::Intersection
+                    && b.family() == Some(first.family())
+                    && b.counterpart_family() == Some(second.family())));
+                assert!(context.data.result.get().is_none());
+            }
+            let result = context.result().unwrap();
+            assert!(result.is_complete());
+            assert_eq!(result.span_pair_count(), 1);
+            assert_eq!(result.contacts().len(), 1);
+            assert_eq!(
+                result.contacts()[0].point(),
+                &CurvePoint2::from(point(1, 1))
+            );
+            assert_eq!(
+                result.contacts().as_ptr(),
+                result.clone().contacts().as_ptr()
+            );
+            assert_eq!(
+                result.contacts().as_ptr(),
+                context.result().unwrap().contacts().as_ptr()
+            );
+        }
+    }
+
+    /// Retry refused storage and cancellation on the same batch. Once
+    /// admitted, the same discovery slot and context must also recover
+    /// from denial of the first algebraic promotion.
     #[test]
     fn self_intersection_batch_retries_the_same_context_after_budget_denial() {
         let source = crate::CubicBezier2::new(point(0, 0), point(1, 4), point(3, -4), point(4, 0))
@@ -4526,7 +4753,34 @@ mod native_dispatch_tests {
         let curve = Curve2::try_analytic_parallel(source, range).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let mut batch = CurveIntersectionBatchCache::default();
-            let context = CurveIntersectionContext::new_self(&curve, &policy, &mut batch);
+            let prepare = |batch: &mut CurveIntersectionBatchCache| {
+                CurveIntersectionContext::new_self(&curve, &policy, batch)
+            };
+            let refused = crate::storage::with_refused_workspace(1, 0, || prepare(&mut batch));
+            assert!(matches!(refused, Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::StorageUnavailable
+                && b.operation() == CurveOperation2::Intersection
+                && b.family() == Some(curve.family()) && b.counterpart_family() == Some(curve.family())));
+            assert!(batch.unit_parallel_self_intersections.is_empty());
+            let token = crate::CancellationToken::new();
+            let cancelled = hypersolve::work_budget::with_cancellable_budget(
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result =
+                        crate::storage::interrupt_workspace(1, 0, Some(token.clone()), || {
+                            prepare(&mut batch)
+                        });
+                    assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+                        if b.reason() == UncertaintyReason::BudgetExhausted));
+                },
+            );
+            assert_eq!(
+                cancelled.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert!(batch.unit_parallel_self_intersections.is_empty());
+            let context = prepare(&mut batch).unwrap();
             let budget = crate::WorkBudget {
                 refinements: 4096,
                 promotions: 0,
