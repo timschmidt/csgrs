@@ -54660,6 +54660,88 @@ Local evidence branch `rustdoc-constraint-corridor-storage-20261222` at
 `b07ee582a452e37ff95b6094a1e391a0bd8b8e7e` retains `docs/evidence/2026-12-22-constraint-corridor-storage`
 (153 files, 3,642,327 bytes, digest `bababab2377994ba14eacb48305c6b93d3085bc42e65a5671be91ea5d09736f9`).
 
+## Flagged rational projections (22 December 2026)
+
+Reviewed borrowed primitive conversion, line eligibility and their
+orientation and hull consumers under P1, P4–P6, P8–P11 and P35–P37.
+On `7f2917aa8`, attaching even an unset stop flag to 1/3 caused a
+debug assertion in `Real::exact_rational_real_f64_with_error`.
+`Real::abort` can materialize a unit basis and clear the local
+primitive cache while preserving the exact rational coefficient.
+The same failure reached a wide orientation and a three-site hull.
+With the flag set, binary32 rounded the exact binary64 input 0.1 and
+1/3 one step low. Both widths returned signed finite maxima at the
+overflow midpoints. A separate negative ratio with denominator
+2^(2^31 + 1) lost its sign on binary64 underflow.
+
+**Contract and regressions.** In `crates/hyperreal/src/real/convert.rs`
+the borrowed projections use the stored ratio even if refinement
+has been stopped. Only a magnitude below one can turn a declined
+binary64 conversion into signed zero. In that range a declined
+exponent lies below i32::MIN. Binary32 accepts signed zero or an
+unambiguous narrowing, resolving possible ties with exact division.
+Direct ratio work can allocate and has no cancellation budget.
+Symbolic projections still permit interrupted approximations.
+
+In `real/arithmetic/linear_algebra.rs` use exact rational
+recognition, including a materialized unit basis. The shared
+eligibility proof survives local cache invalidation. Conversion
+still requires the original error bound and a sign requires
+separation from zero. Corrected the Hyperreal README's underflow
+examples and the visibility of rendered filters and dyadic lines.
+
+Permanent cases in the conversion module, arithmetic tests and
+`tests/real_representations.rs` cover both signs, stop transitions,
+simultaneous readers, clone reuse, ties, signed zero, exponent
+limits and dispatch. Hyperlimit checks an orientation beyond i128 and
+Hypertri checks a hull of width 1/3 and height u128::MAX.
+Both replay STRICT, APPROXIMATE_512 and STRICT. Hypertri
+`tests/planar_storage.rs` checks caller indices and every table
+refusal and retry after explicit closure.
+
+**Independent checks.** Integer quotient and remainder on 49,501
+ratios covered every normal binade, ties, subnormals and overflow.
+Each of five builds passed 495,010 combined primitive and exact
+view checks. For 32,768 triples with a common positive denominator,
+integer determinants checked retained and direct line queries and
+reversal. Per build the four flag settings gave 85,196 correct forward
+signs, 13,108 inconclusive nonzero queries and 32,768 declines at
+zero. The parent release build and four final cache layouts agreed.
+For a hull with 30 collinear interior sites and one symbolic site,
+arithmetic in Q(√2) checked all 63 positive faces and 189 directed
+incidences under both policies. See the
+[tradeoff record](feature-tradeoffs.md#flagged-rational-projections-22-december-2026)
+for costs and residual allocation failures.
+
+**Coverage and checks.** Passed 1,178 all-feature Hyperreal unit
+tests, all 69 integration targets and 46 doctests. All four ignored
+cases passed separately in release under a 4 GiB address-space
+limit. Also passed 454 Hyperlimit and 297 Hypertri cases, 201
+WASI cases, cache and representation suites, focused release and
+minimal builds, 11 conversion benchmark smoke cases, formatting
+and scoped Clippy. The default Hyperinterval run selected no cases.
+Enabling Hyperreal passed three cases and four with trace and both
+caches. Passed 86 Hypermesh arrangement and 29 modeling storage
+cases. Full workflows were waived.
+
+Checked 12 public and private library configurations, including
+field and derive inventories. All-feature private link checks passed
+on 770 Hyperreal, 1,034 Hyperlimit and 370 Hypertri pages. Cargo
+warned about the same-name Hyperreal binary and library. Checked
+the CLI separately in an isolated directory. Expanded test checks
+covered 1,182 and 287 library tests and 11, 9 and 14 integration
+tests. Verified separate supplements for 51 and 79 hidden Eq methods.
+The seven touched Rust files have 580 literal declarations and
+three documented external modules. Across the repository 99,409
+of 101,162 declarations have literal prose. The other entries
+comprise 1,750 module links to 1,444 files with inner documentation
+and three README inclusions. All 1,247 block locals have prose.
+Semantic and configuration review continues.
+
+Local evidence branch `rustdoc-flagged-rational-projections-20261222` at
+`afd5bccae4193225f8d1c74c5ad825f7e4463fe0` retains `docs/evidence/2026-12-22-flagged-rational-projections`
+(131 files, 2,360,855 bytes, digest `bea8b59747359a796f38a3145e61dbb4bc0d6a613efae5a52873d6423dccbba7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54700,10 +54782,13 @@ Check the two measured summary slowdowns when revisiting symbolic
 orientation and structural edge counts. Revisit direct parity replay
 costs and check certainty in the remaining triangle, plane and
 coplanar source comparisons in `crates/hyperlimit/src`.
-Trace nested scalar allocations for lifted and compacted sites
-and the primitive view cache on larger mixed symbolic inputs in
-`crates/hypertri/src`. Recheck short flip and direct corridor
-costs when revisiting patch storage and the queue.
+Follow the six scalar allocation refusals in
+`Rational::from_reduced_dyadic_word` during Hypertri binary64
+import and recheck lifted triangle costs. Check wide subnormal
+rounding scratch and per-site exclusion proofs when a symbolic
+site prevents the full rational projection in
+`crates/hypertri/src/cdt.rs`. Recheck short flip and direct
+corridor costs when revisiting patch storage and the queue.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

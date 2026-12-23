@@ -313,10 +313,12 @@ be used as numeric input to exact geometry or machine output.
 Geometry and linear-algebra crates can use the signed-product sums,
 dot/linear/affine combinations, and certified determinant-sign helpers on
 `Real`, and the determinant filters and exact dyadic-line carriers
-re-exported from the crate root. These are advanced stack-building APIs
-rather than ordinary scalar entry points. The `Real` helpers' complete
-signatures and invariants are maintained in rustdoc; the crate-root filters
-and carriers are hidden from rendered rustdoc and documented in source.
+re-exported from the crate root. See the Rustdoc entries for
+`RationalLine2Filter`, `AffineDet2Filter` and `ExactDyadicLine2` for
+their input requirements and the meaning of a declined filter.
+The rational line filter can use a stored ratio even when its
+computable basis carries a stop flag. An inconclusive filter
+requires another decision method.
 
 ## Features
 
@@ -372,10 +374,10 @@ obligations](verification/README.md).
   `Rational` returns `Problem::Exhausted` before a short exponent-only input can
   force excessive eager storage; `Real` retains such extreme powers lazily.
 - `Real::to_f32_lossy` and `to_f64_lossy` return `None` when no finite
-  approximation can be produced. In the binary64 rational path, the exact
-  values `−2⁻¹⁰⁷⁵` and `−2⁻¹⁰⁷⁶` currently project to `−0.0` and `+0.0`
-  respectively. Read the sign from the exact value when it matters after
-  underflow.
+  approximation can be produced. Stored rationals round to nearest with
+  ties to even, including when a stop flag is set. Both `−2⁻¹⁰⁷⁵` and
+  `−2⁻¹⁰⁷⁶` round to `−0.0` in binary64. For symbolic inputs, an unresolved
+  sign can give positive zero. Use the exact source for sign decisions.
 - Structural equality is not algebraic equality. Use exact extraction or a
   certification API when a branch depends on the answer.
 - Some real-number questions cannot be decided within a bounded refinement

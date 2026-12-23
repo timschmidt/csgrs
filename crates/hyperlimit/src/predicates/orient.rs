@@ -1947,6 +1947,49 @@ mod tests {
         }
     }
 
+    /// A wide positive base times height one exceeds the word filter's
+    /// input range. Reuse its rational projection through stop and retry.
+    #[test]
+    fn wide_orientation_with_attached_signal() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut wide = Real::from(rational_beyond_i128());
+        wide.abort(stop.clone());
+        let a = rp2(0, 0);
+        let b = Point2::new(wide, Real::zero());
+        let c = rp2(0, 1);
+        #[cfg(feature = "dispatch-trace")]
+        let _guard = dispatch_trace_test_lock().lock().unwrap();
+        for (cancelled, policy) in [
+            (false, PredicatePolicy::STRICT),
+            (true, APPROX),
+            (false, PredicatePolicy::STRICT),
+        ] {
+            stop.store(cancelled, Ordering::Relaxed);
+            let orient = || orient2d_with_policy(&a, &b, &c, policy);
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let outcome = trace::with_recording(orient);
+                let counts = trace::take_trace();
+                assert_eq!(
+                    counts.path_count("hyperlimit", "orient2d", "certified-rational-det2-filter"),
+                    1
+                );
+                assert_eq!(counts.layer_count("hyperlimit"), 1);
+                outcome
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = orient();
+            assert_eq!(
+                result,
+                PredicateOutcome::decided(Sign::Positive, Certainty::Exact, Escalation::Exact)
+            );
+        }
+    }
+
     #[test]
     /// Checks both fast filters decline on a wide collinear case, retaining exact zero.
     fn orient2d_certified_rational_filter_falls_through_on_exact_boundary() {

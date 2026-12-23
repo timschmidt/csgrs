@@ -1,7 +1,8 @@
 //! Public planar construction under one-shot allocation refusal.
 //!
-//! Use small integer sites so the allocator observes the triangulator's
-//! tables without depending on arbitrary-precision scalar scratch space.
+//! Most fixtures use small integers to isolate the triangulator's
+//! tables. The closed rational triangle also checks that a stop flag
+//! cannot force scalar refinement during a retained line query.
 #![cfg(any(feature = "cdt", all(feature = "f64-interop", feature = "earcut")))]
 
 #[path = "../../hypermesh/src/test_allocation.rs"]
@@ -199,6 +200,8 @@ fn lifted_delaunay_storage() {
 
 /// Explicit closure compacts once. An open walk can borrow sites until
 /// the hull needs its own table. Both paths publish caller indices.
+/// The closed triangle with a flagged rational must use the same table
+/// reservations as the closed square.
 #[cfg(all(feature = "cdt", feature = "runtime-select"))]
 #[test]
 fn runtime_cdt_storage() {
@@ -246,6 +249,25 @@ fn runtime_cdt_storage() {
                 hypertri::triangulate_polygon(&context, &input, options)
             });
             assert_eq!(owned, indices);
+            if closed {
+                // A stopped 1/3 previously rebuilt its graph twice after
+                // compaction, adding ten infallible allocations. The height
+                // forces the rational filter beyond the i128 shortcut.
+                let mut third = hyperreal::Real::from(hyperreal::Rational::fraction(1, 3).unwrap());
+                third.abort(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                    true,
+                )));
+                let triangle = [
+                    Point2::new(0.into(), 0.into()),
+                    Point2::new(third, 0.into()),
+                    Point2::new(0.into(), u128::MAX.into()),
+                    Point2::new(0.into(), 0.into()),
+                ];
+                let faces = sweep(&ops, || {
+                    hypertri::runtime::triangulate_polygon_points(&context, &triangle, &[], options)
+                });
+                assert_eq!(faces, [0, 1, 2]);
+            }
             ops.push("retain polygon ring facts");
             let (reported, report) = sweep(&ops, || {
                 hypertri::triangulate_polygon_with_report(&context, &input, options)

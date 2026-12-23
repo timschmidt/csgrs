@@ -809,7 +809,8 @@ impl RationalLine2Filter {
     /// For each axis, converts `from` then `to`, potentially establishing/reusing
     /// scalar conversion caches. Exact zero gets zero error; nonzero conversion needs
     /// a normal 32-epsilon radius. Returns `None` on ineligible representation/range.
-    /// Does not compute or certify the line direction until a query is made.
+    /// A stop flag on a rational coordinate does not prevent direct
+    /// conversion. No line direction is certified until a query is made.
     #[inline]
     pub fn from_reals(from: [&Real; 2], to: [&Real; 2]) -> Option<Self> {
         let mut from_values = [0.0; 2];
@@ -856,7 +857,8 @@ impl RationalLine2Filter {
     /// Coordinates must use the same 2D frame as the retained endpoints. Conversion
     /// may establish cached views. Propagates endpoint/query error through direction,
     /// products and subtraction; returns a certified nonzero sign or `None` for any
-    /// conversion, range or separation failure.
+    /// conversion, range or separation failure. Like endpoint preparation,
+    /// rational queries need no refinement even with a set stop flag.
     #[inline]
     pub fn sign_reals(&self, point: [&Real; 2]) -> Option<RealSign> {
         let mut values = [0.0; 2];
@@ -1464,19 +1466,17 @@ impl Real {
     ///
     /// Requires exact-rational structure. A shared rational flag permits reuse of the
     /// Real's primitive view; otherwise establish the direct rational-conversion bound
-    /// before seeding that cache. The invariant excludes unrelated computable payloads
-    /// and is debug-asserted. Nonfinite, nonzero-to-zero or too-small-radius conversions
-    /// decline. The flag certifies conversion eligibility, not a cached sign or policy.
+    /// before seeding that cache. A unit basis can carry a stop flag.
+    /// Neither the initial proof nor reuse requires graph refinement.
+    /// Nonfinite, nonzero-to-zero or too-small-radius conversions decline.
+    /// The shared flag certifies conversion eligibility only.
     #[inline]
     fn exact_rational_real_f64_with_error(value: &Real) -> Option<(f64, f64)> {
         let rational = value.exact_rational_ref()?;
-        debug_assert!(value.computable.is_none());
         if rational.has_relative_f64_filter_view() {
-            // Direct Rational conversion canonicalizes lazy ratios and learns
-            // dyadic shape on every attempt. Its success therefore cannot
-            // appear after an earlier generic-cache fallback for this
-            // immutable rational: any existing exact-rational `Real` cache
-            // was seeded by the same bounded direct route.
+            // For a rational Real, a missing view is rounded directly
+            // from the same immutable ratio even after Real::abort
+            // materializes the unit basis and clears the local cache.
             crate::trace_dispatch!(
                 "real",
                 "rational-relative-filter-view",

@@ -187,6 +187,30 @@ fn nd_oracle_reports_terminal_policy_consumption() {
     );
 }
 
+/// A non-dyadic base and a height beyond i128 require the certified
+/// rational orientation filter. The exact triangle survives stop and retry.
+#[cfg(feature = "cdt")]
+#[test]
+fn hull_with_attached_signal() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut third = Real::from(hyperreal::Rational::fraction(1, 3).unwrap());
+    third.abort(stop.clone());
+    let triangle = [
+        Point2::new(Real::zero(), Real::zero()),
+        Point2::new(third, Real::zero()),
+        Point2::new(Real::zero(), Real::from(u128::MAX)),
+    ];
+    for (cancelled, context) in [(false, STRICT), (true, APPROX), (false, STRICT)] {
+        stop.store(cancelled, Ordering::Relaxed);
+        let hull =
+            hypertri::cdt::constrained_triangulation_convex_hull(&context, &triangle, &[]).unwrap();
+        assert_eq!(hull.value, [[0, 1, 2]]);
+        assert_eq!(hull.certainty, TriangulationCertainty::Certified);
+    }
+}
+
 #[test]
 /// Integer triangle fixtures remain certified under either policy in the compiled algorithms.
 fn exact_rational_work_stays_certified_under_both_policies() {

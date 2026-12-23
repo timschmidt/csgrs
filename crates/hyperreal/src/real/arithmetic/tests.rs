@@ -1462,6 +1462,34 @@ mod tests {
         );
     }
 
+    /// A stop flag materializes the unit basis without changing the rational
+    /// coefficient. Check fresh and shared eligibility, reversal, and the line
+    /// boundary as the same flag changes on an endpoint and a query.
+    #[test]
+    fn rational_line_with_attached_signal() {
+        use std::sync::atomic::Ordering;
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut third = Real::from(Rational::fraction(1, 3).unwrap());
+        third.abort(stop.clone());
+        let query = third.clone();
+        let zero = Real::zero();
+        let one = Real::one();
+        let from = [&zero, &zero];
+        let to = [&third, &zero];
+        let line = RationalLine2Filter::from_reals(from, to).unwrap();
+        for cancelled in [false, true, false] {
+            stop.store(cancelled, Ordering::Relaxed);
+            assert_eq!(line.sign_reals([&zero, &one]), Some(RealSign::Positive));
+            assert_eq!(line.sign_reals([&one, &query]), Some(RealSign::Positive));
+            assert_eq!(line.sign_reals([&query, &zero]), None);
+            assert_eq!(
+                Real::certified_rational_line2_sign(to, from, [&one, &query]),
+                Some(RealSign::Negative)
+            );
+            assert!(Arc::ptr_eq(query.abort_signal().unwrap(), &stop));
+        }
+    }
+
     /// Check projected line signs and paired endpoint queries for a rational slope,
     /// including degenerate projections. Exercise the size bound and keep untrusted
     /// primitive cache entries from supplying sign evidence.

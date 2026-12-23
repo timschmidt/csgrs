@@ -14,6 +14,58 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Flagged rational projections (22 December 2026)
+
+Retain direct rounding of borrowed rational coordinates with an
+attached stop flag. The [audit](rustdoc-audit.md#flagged-rational-projections-22-december-2026)
+records wrong answers and a debug panic on `7f2917aa8`.
+Scalar trace changes are intentional. Zero and tiny ratios bypass
+graph work. An attached 1/3 can reuse the rational binary64 path.
+The bare ratio, binary32 midpoint and all 14 line and triangulation
+rows matched first and warm heap counts, output and dispatch across
+revisions. Both policies retained certified geometry.
+
+Warm medians in ns per completed call include result comparison
+and drop. Twelve alternating process pairs ran on CPU 18 with
+Rust 1.95 on shared x86-64 Linux. The release client meters heap
+requests with all Hypertri features. Peak bytes are extra live heap
+above the warm baseline. Rows use STRICT unless marked.
+
+| Case | Requests before → after | Peak bytes before → after | Median ns before → after |
+| --- | ---: | ---: | ---: |
+| Binary32 zero | 1 → 0 | 72 → 0 | 117.8 → 7.4 |
+| Binary32 −2⁻¹²⁰⁰ | 4 → 0 | 144 → 0 | 570.6 → 72.3 |
+| Binary32 1/3, unset flag | 5 → 0 | 56 → 0 | 335.4 → 49.3 |
+| Binary32 1/3, bare | 0 → 0 | 0 → 0 | 50.7 → 49.5 |
+| Binary32 midpoint above one | 5 → 5 | 56 → 56 | 344.6 → 349.1 |
+| Line | 0 → 0 | 0 → 0 | 88.5 → 88.3 |
+| Wide triangle | 13 → 13 | 203 → 203 | 2,583.3 → 2,570.2 |
+| Closed triangle, unset flag | 12 → 12 | 688 → 688 | 2,137.0 → 2,084.6 |
+| Binary64 triangle | 9 → 9 | 640 → 640 | 1,093.0 → 1,102.9 |
+| Binary64 triangle, APPROXIMATE_512 | 9 → 9 | 640 → 640 | 1,090.2 → 1,099.0 |
+| Mixed hull | 137,004 → 137,004 | 15,959 → 15,959 | 32,198,988.5 → 31,799,566.0 |
+| Mixed hull, APPROXIMATE_512 | 137,004 → 137,004 | 15,959 → 15,959 | 32,092,570.0 → 31,892,618.5 |
+
+The lifted triangle slowed in nine and eight pairs respectively.
+Recheck this cost when changing import. The stopped third had
+an incorrect parent result and is excluded from timing. The
+development client's text shrank by 312 bytes and BSS grew by
+320. No shipped size or general speed claim follows.
+
+With the stop flag set, the compacted triangle lost ten scalar
+requests that aborted on refusal. Each policy now has 12 typed
+failures with successful retries. The wide triangle has 13.
+Importing two binary64 values of 0.1 still has three typed table
+failures and six aborts per policy in scalar construction. These
+persist on both revisions. Total work and memory remain unbounded.
+
+The 34-site mixed hull needed 137,858 first-call requests and
+82,591 extra peak bytes. Of 137,004 warm requests, the innermost
+Hypertri frame was `edge_proper_crossing_sides` for 96,184 and
+`predicates::orient2` for 29,594. A symbolic site prevents
+`rounded_sites` from returning the complete rational table.
+Check certified per-site exclusions before changing this path.
+
 ### Constraint corridor storage (22 December 2026)
 
 Keep [protected walk recovery and fallible storage](rustdoc-audit.md#constraint-corridor-storage-22-december-2026).

@@ -1156,6 +1156,7 @@ fn definition_debug_tracks_recipes_without_runtime_state() {
 
 /// The highest normal exponent also contains values that round to infinity.
 /// At the other end, the tie at half a least subnormal rounds to even zero.
+/// Direct rational rounding remains available with either stop flag state.
 #[test]
 fn primitive_exponent_bands_do_not_decide_rounding() {
     let power = |exponent| Real::from(2).powi_i64(exponent).unwrap();
@@ -1166,11 +1167,18 @@ fn primitive_exponent_bands_do_not_decide_rounding() {
         let halfway = &limit - power(top - precision - 1);
         let subnormal = power(least);
         let half_subnormal = power(least - 1);
-        for (sign, attached) in [(-1, false), (1, false), (-1, true), (1, true)] {
+        for (sign, signal) in [
+            (-1, None),
+            (1, None),
+            (-1, Some(false)),
+            (1, Some(false)),
+            (-1, Some(true)),
+            (1, Some(true)),
+        ] {
             let signed = |x: &Real| {
                 let mut value = x * Real::from(sign);
-                if attached {
-                    value.abort(Arc::new(AtomicBool::new(false)));
+                if let Some(stopped) = signal {
+                    value.abort(Arc::new(AtomicBool::new(stopped)));
                 }
                 value
             };

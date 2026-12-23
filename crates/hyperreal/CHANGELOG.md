@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+### Rational coordinates with stop flags
+
+- Attaching a stop flag to a rational coordinate no longer trips a debug
+  assertion in `RationalLine2Filter`. Borrowed binary32 and binary64
+  projections round the stored ratio directly even with the flag set.
+  This preserves tie and overflow decisions without refining a graph.
+
 ### Structural facts
 
 - `Real::structural_scale_sign` can certify that two arrays differ by

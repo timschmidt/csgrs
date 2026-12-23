@@ -10,9 +10,10 @@
 //! Primitive caches are views of the retained Real, not replacements for it.
 //! Binary64 cache use is unconditional; feature gates primarily affect binary32
 //! caching/reuse here. Precision floors and guard-bit schedules do not bound
-//! total evaluation work or memory. Attached abort signals are transported to
-//! computable evaluations, but cancellation has no typed result in these APIs:
-//! the Real::abort contract permits incorrect interrupted approximations.
+//! total evaluation work or memory. Borrowed rational projections round
+//! directly even with an asserted stop flag. Computable evaluations carry
+//! the signal and can return incorrect interrupted approximations under
+//! the Real::abort contract. These APIs have no typed cancellation result.
 
 use crate::RealSign;
 use crate::real::{Class, PrimitiveApproxCache};
@@ -109,8 +110,6 @@ impl Real {
     /// its exact scale. Source meaning is unchanged; caches/graph allocation can occur.
     #[inline]
     pub(crate) fn fold_ref(&self) -> Computable {
-        use crate::real::Class;
-
         // Keep the rational scale separate until a generic computable kernel is
         // unavoidable. Folding `a * class` eagerly would erase exact classes
         // that sign, sqrt, log, and trig shortcuts can still exploit.
@@ -149,7 +148,7 @@ impl Real {
             .cloned();
         let mut c = if rational.is_one() {
             computable.unwrap_or_else(|| class.computable_certificate())
-        } else if class == crate::real::Class::One {
+        } else if class == Class::One {
             Computable::rational(rational)
         } else {
             computable
@@ -341,12 +340,12 @@ impl Real {
     /// a decision needs proof, separating certified decisions from approximate
     /// numerical views.
     ///
-    /// Some(0.0) can mean unresolved sign rather than a proved zero. The generic
-    /// route searches sign/magnitude to -150 and uses unguarded significand bits;
-    /// a plain rational can reuse a binary64 result away from binary32 ties.
-    /// Near ties the rational owner rounds directly. A rational with an
-    /// attached, unset cancellation flag also uses direct rounding. There is no
-    /// universal directed-error or correctly-rounded guarantee for symbolic inputs.
+    /// A stored rational rounds to nearest with ties to even, including
+    /// when a stop flag is set. Reuse binary64 away from binary32 ties
+    /// and round the exact ratio directly near a tie. This can allocate.
+    /// For symbolic inputs the generic route searches sign and magnitude
+    /// to -150. An unresolved sign can return positive zero. There is no
+    /// general rounding or directed-error guarantee for that route.
     ///
     /// With either cache feature, read reusable F64 views; cached-f32-approx also
     /// reads/writes F32 entries. F64(None) implies binary32 overflow. Finite F64
@@ -381,43 +380,31 @@ impl Real {
         value
     }
 
-    /// Compute a binary32 projection without consulting the primitive cache first.
-    /// An exact rational with a materialized unit basis rounds directly unless
-    /// already aborted. Plain nonzero rationals try binary64 narrowing and tie
-    /// resolution. In the f64-only feature configuration this can still store a
-    /// proposal: "uncached" does not mean cache-pure. The generic path folds before
-    /// sign refinement, preserves known underflow sign, maps unknown sign to +0,
-    /// and rejects nonfinite assembled output. Abort is not a typed outcome.
+    /// On a cache miss, narrow an unambiguous rational view or resolve
+    /// the tie at the rational owner. Only the f64-only configuration
+    /// stores a proposal here, for plain rationals with nonzero proposals.
+    /// Other classes fold and refine with the attached signal. The generic
+    /// path has no typed cancellation outcome.
     fn to_f32_lossy_uncached(&self) -> Option<f32> {
         /// Primitive IEEE sign-bit mask, separate from exponent and fraction fields.
         const NEG_BITS: u32 = 0x8000_0000;
         /// Primitive IEEE exponent-field mask; trailing zeros locate its packing shift.
         const EXP_BITS: u32 = 0x7f80_0000;
 
-        // Attaching a cancellation flag materializes the unit basis.
-        // It does not change the exact rational or its rounding at a tie.
-        if matches!(self.class, Class::One) && self.computable.is_some() && !self.is_aborted() {
-            return self.rational.to_f32_correctly_rounded();
-        }
-
-        if matches!(self.class, Class::One)
-            && self.computable.is_none()
-            && self.abort_signal().is_none()
-            && let Some(value) = self.rational.to_f64_lossy()
-            && value != 0.0
-        {
-            // Reuse direct rational binary64 conversion before narrowing at
-            // this explicitly lossy IO boundary. Wide quotient rounding or
-            // lazy canonicalization can allocate. Zero falls through so the general
-            // path can retain the sign of an underflowed negative value.
-            // Narrowing the correctly rounded binary64 value is exact unless
-            // it sits at or next to a binary32 tie, where rounding twice could
-            // pick the wrong neighbour; round the exact rational there.
+        if let Some(rational) = self.exact_rational_ref() {
+            let value = rounded_rational_f64(rational)?;
+            // A direct rational zero or underflow is already far below
+            // the binary32 midpoint. Narrowing preserves its sign.
+            if value == 0.0 {
+                return Some(value as f32);
+            }
             let narrowed = unambiguous_f32_from_f64(value)
-                .unwrap_or_else(|| self.rational.to_f32_correctly_rounded());
+                .unwrap_or_else(|| rational.to_f32_correctly_rounded());
             #[cfg(all(feature = "cached-f64-approx", not(feature = "cached-f32-approx")))]
-            self.primitive_approx_cache
-                .set(PrimitiveApproxCache::F64(Some(value)));
+            if self.computable.is_none() {
+                self.primitive_approx_cache
+                    .set(PrimitiveApproxCache::F64(Some(value)));
+            }
             return narrowed;
         }
 
@@ -449,6 +436,20 @@ impl Real {
         let value = f32::from_bits(bits);
         value.is_finite().then_some(value)
     }
+}
+
+/// Round a stored rational without evaluating a materialized unit basis.
+/// The rational owner declines overflow and exponents outside i32. Below
+/// one, only an exponent below i32::MIN can cause that decline, well below
+/// half the least subnormal. Preserve the sign even in that case.
+#[inline]
+fn rounded_rational_f64(rational: &Rational) -> Option<f64> {
+    rational.to_f64_lossy().or_else(|| {
+        rational
+            .abs_cmp_one_structural()
+            .is_lt()
+            .then(|| if rational.is_negative() { -0.0 } else { 0.0 })
+    })
 }
 
 /// Reuses a binary64 approximation only when its complete one-ULP neighborhood
@@ -589,8 +590,8 @@ impl Real {
     /// Requires recognized rational storage and finite exact representability,
     /// not just dyadic mathematical value or a cached approximate float. None is
     /// a declined exact view, not proof of irrationality. This may populate the
-    /// rational's retained fact and Real's primitive cache. Attached cancellation
-    /// remains subject to Real::abort, rather than a distinct result variant.
+    /// rational's retained fact and Real's primitive cache. The rational
+    /// proof needs no refinement and remains available with a set stop flag.
     pub fn to_f64_exact_dyadic(&self) -> Option<f64> {
         self.exact_dyadic_f64_cached()
     }
@@ -635,10 +636,9 @@ impl Real {
     /// exact-computation rule that approximate values are views with proof
     /// obligations, not replacements for exact decisions.
     ///
-    /// An exact rational uses nearest-even rounding unless already aborted.
-    /// At the midpoint above the largest finite value, rounding overflows
-    /// even though the input exponent still lies in the normal range.
-    /// The same rule applies with an attached, unset cancellation flag.
+    /// A stored rational uses nearest-even rounding even when a stop flag
+    /// is set. The midpoint above the greatest finite value overflows.
+    /// Direct ratio conversion can allocate and has no cancellation budget.
     ///
     /// F64 cache lookup and storage occur even without cached-f64-approx. A miss
     /// can upgrade an F32 entry; store finite/overflow results only when not aborted.
@@ -672,17 +672,8 @@ impl Real {
         /// Primitive IEEE exponent-field mask; trailing zeros locate its packing shift.
         const EXP_BITS: u64 = 0x7ff0_0000_0000_0000;
 
-        use crate::real::Class;
-
-        if matches!(self.class, Class::One) && !self.is_aborted() {
-            // Retain the rational owner's nearest-even overflow decision.
-            // A generic significand estimate can truncate the midpoint to MAX.
-            // Only an out-of-range negative exponent can make a tiny rational
-            // decline this conversion. Preserve its existing underflow fallback.
-            let rounded = self.rational.to_f64_lossy();
-            if rounded.is_some() || !self.rational.abs_cmp_one_structural().is_lt() {
-                return rounded;
-            }
+        if let Some(rational) = self.exact_rational_ref() {
+            return rounded_rational_f64(rational);
         }
 
         if self.rational.is_one() {
@@ -1353,6 +1344,132 @@ mod tests {
             huge.primitive_approx_cache.get(),
             PrimitiveApproxCache::F32(None)
         ));
+    }
+
+    /// Rounding the exact binary64 fraction for 0.1 to binary32 selects
+    /// 0x3dcc_cccd. An asserted signal used to truncate it one ULP lower.
+    /// An asserted flag suppresses lossy cache writes until retry.
+    #[test]
+    fn rational_views_with_attached_signal() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let stop = Arc::new(AtomicBool::new(true));
+        let mut value = Real::try_from(0.1_f64).unwrap();
+        value.abort(stop.clone());
+        assert_eq!(value.to_f32_lossy().unwrap().to_bits(), 0x3dcc_cccd);
+        assert_eq!(value.to_f64_exact_dyadic(), Some(0.1));
+        assert!(matches!(
+            value.primitive_approx_cache.get(),
+            PrimitiveApproxCache::Empty
+        ));
+        stop.store(false, Ordering::Relaxed);
+        assert_eq!(value.to_f64_lossy(), Some(0.1));
+        assert_eq!(value.to_f32_lossy().unwrap().to_bits(), 0x3dcc_cccd);
+    }
+
+    /// An asserted signal previously truncated one third to 0x3eaa_aaaa.
+    /// Exercise the retained rational without folding zero or an underflow
+    /// into a computable node, even when no cached view is available.
+    #[test]
+    fn rational_narrowing_avoids_graph_refinement() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+
+        let mut third = Real::from(Rational::fraction(1, 3).unwrap());
+        third.abort(Arc::new(AtomicBool::new(true)));
+        let tiny = -Real::from(2).powi_i64(-1200).unwrap();
+        let zero = Real::zero();
+        let narrow = || {
+            assert_eq!(third.to_f32_lossy().unwrap().to_bits(), 0x3eaa_aaab);
+            assert_eq!(tiny.to_f32_lossy().unwrap().to_bits(), (-0.0_f32).to_bits());
+            assert_eq!(zero.to_f32_lossy().unwrap().to_bits(), 0);
+        };
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use crate::dispatch_trace as trace;
+            trace::reset();
+            trace::with_recording(narrow);
+            let counts = trace::take_trace();
+            assert_eq!(counts.layer_count("computable"), 0);
+            assert_eq!(counts.layer_count("real"), 0);
+        }
+        #[cfg(not(feature = "dispatch-trace"))]
+        narrow();
+    }
+
+    /// The first exponent below i32::MIN falls outside the rational
+    /// converter's scale range. The Real still rounds to negative zero
+    /// in both widths. An exponent above i32::MAX instead overflows.
+    #[test]
+    #[ignore = "allocates magnitudes with more than two billion bits"]
+    fn rational_views_outside_the_exponent_query_range() {
+        let denominator = num::BigUint::one() << ((1_u32 << 31) + 1);
+        let ratio = Rational::from_bigint_fraction(BigInt::from(-1), denominator).unwrap();
+        assert_eq!(ratio.to_f64_lossy(), None);
+        let tiny = Real::from(ratio);
+        assert_eq!(tiny.to_f32_lossy().unwrap().to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(tiny.to_f64_lossy().unwrap().to_bits(), (-0.0_f64).to_bits());
+        drop(tiny);
+        let huge = Real::from(Rational::from_bigint(BigInt::one() << (1_u32 << 31)));
+        assert_eq!(huge.to_f32_lossy(), None);
+        assert_eq!(huge.to_f64_lossy(), None);
+    }
+
+    /// Race stop requests with narrow and wide reads of the same ratio.
+    /// The nearest binary representations of 1/10 round upward. A cloned
+    /// handle shares the stop flag while keeping its own primitive cache.
+    #[test]
+    fn concurrent_rational_views_with_attached_signal() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let stop = Arc::new(AtomicBool::new(true));
+        let mut value = Real::from(Rational::fraction(1, 10).unwrap());
+        value.abort(stop.clone());
+        let sibling = value.clone();
+        std::thread::scope(|scope| {
+            for number in 0..4 {
+                let stop = &stop;
+                let input = if number < 2 { &value } else { &sibling };
+                scope.spawn(move || {
+                    for round in 0..64 {
+                        stop.store((round + number) % 2 == 0, Ordering::Relaxed);
+                        assert_eq!(input.to_f32_lossy().unwrap().to_bits(), 0x3dcc_cccd);
+                        assert_eq!(
+                            input.to_f64_lossy().unwrap().to_bits(),
+                            0x3fb9_9999_9999_999a
+                        );
+                        assert_eq!(input.to_f64_exact_dyadic(), None);
+                    }
+                });
+            }
+        });
+        stop.store(false, Ordering::Relaxed);
+        assert_eq!(value.to_f64_lossy(), Some(0.1));
+        assert_eq!(sibling.to_f32_lossy(), Some(0.1));
+    }
+
+    /// The negative half-subnormal tie and its half both round to
+    /// negative zero. Narrowing either projection must preserve that sign.
+    #[test]
+    fn rational_underflow_preserves_signed_zero_in_both_widths() {
+        for exponent in [-1075, -1076] {
+            let value = -Real::from(2).powi_i64(exponent).unwrap();
+            assert_eq!(
+                value.to_f32_lossy().unwrap().to_bits(),
+                (-0.0_f32).to_bits()
+            );
+            assert_eq!(
+                value.to_f64_lossy().unwrap().to_bits(),
+                (-0.0_f64).to_bits()
+            );
+            assert_eq!(
+                value.to_f32_lossy().unwrap().to_bits(),
+                (-0.0_f32).to_bits()
+            );
+            assert_eq!(value.to_f64_exact_dyadic(), None);
+        }
     }
 
     #[test]
