@@ -2637,3 +2637,58 @@ fn graph_rim_admission_dispatch() {
         }
     }
 }
+
+/// Keep warm measurement dispatch stable for polynomial and circular
+/// trims. The clipped ramp integrates to 112/15. The quadratic bowl
+/// under z = 1/2 removes π/8 from a block of volume six.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn tensor_integral_dispatch() {
+    use hyperreal::dispatch_trace;
+    for (top, low, high, expected, counts) in [
+        (
+            ramp(),
+            pi(-2, -2, -2),
+            pi(2, 2, 1),
+            q(112, 15),
+            [46, 820, 6733, 5722, 251],
+        ),
+        (
+            bump(),
+            pi(-1, -1, -1),
+            Point3::new(1.into(), 1.into(), q(1, 2)),
+            Real::from(6) - q(1, 8) * Real::pi(),
+            [372, 2210, 18111, 7450, 10014],
+        ),
+    ] {
+        let body = BodySet::from_solid(top.solids().next().unwrap());
+        let slab = builder::cuboid(low, high).unwrap();
+        let cut = boolean::intersection(&body, &slab).unwrap();
+        assert_eq!(cut.len(), 1);
+        let solid = cut.bodies().next().unwrap();
+        let volume = solid.volume().unwrap();
+        assert_within(&volume, &expected);
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            dispatch_trace::reset();
+            let receipt = hypercurve::evaluate_under(policy, || {
+                dispatch_trace::with_recording(|| solid.volume().unwrap())
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(receipt.certified().unwrap(), volume);
+            assert_eq!(
+                [
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    trace.path_count("real", "add", "exact-rational-assign"),
+                    trace.path_count("real", "mul", "exact-rational"),
+                    trace.path_count("real", "constructor", "zero"),
+                    trace.path_count("real", "constructor", "one"),
+                ],
+                counts,
+                "{policy:?}"
+            );
+        }
+    }
+}

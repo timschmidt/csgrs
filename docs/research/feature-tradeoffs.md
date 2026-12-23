@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor graph integrals (22 December 2026)
+
+**Keep and revisit latency.** [HyperBREP tensor integration](rustdoc-audit.md#tensor-graph-integrals-22-december-2026)
+preserves denied work and undecided directions. Every one of 52
+allocator denials that aborted the parent now permits a typed
+failure and successful retry. The completed queries match all
+dispatch counts, receipts, results and native bytes.
+
+Changes from `eabb3a13a` for one warm query include reallocations.
+Retained payload stayed fixed. Time columns report the percentage
+change in median elapsed time across eight alternating pairs per
+policy. Both policies wrap strict measurement.
+
+| Model | Requests | Requested bytes | Peak live bytes | STRICT | APPROXIMATE_512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sheet | −18 | −1,344 | −64 | +1.45% | +0.57% |
+| Bump | −31 | −3,600 | −600 | +2.50% | +2.24% |
+| Clipped ramp | −13 | −2,088 | −336 | +0.32% | +1.23% |
+| Holed cap | −21 | −17,808 | 0 | +1.01% | +0.75% |
+| Circular caps | −59 | −36,048 | 0 | +0.99% | +0.72% |
+| Stretched caps | −59 | −36,048 | 0 | +1.14% | +1.18% |
+
+The table uses the repeat without metering on CPU 18 after the builds.
+The first two runs overlapped compilation and tests. In the repeat
+the final client took longer in six to eight pairs per row and policy.
+Check the default build without tracing and profile the short queries,
+especially the quadratic bump. Keep fallible reservations and the
+original scalar dispatch in any optimization.
+
+The unmetered development client gained 4,908 text bytes and 4,092
+total bytes. The metered client lost 8,056 text bytes and 8,168 total
+bytes. Both link tracing support. These are shared-host measurements
+of development clients. Shipped impact remains unmeasured.
+
 ### Tensor cap measurement (22 December 2026)
 
 **Keep.** [HyperBREP tensor caps](rustdoc-audit.md#tensor-cap-measurement-22-december-2026)

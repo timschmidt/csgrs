@@ -596,6 +596,14 @@ A Bézier or NURBS control hull can extend beyond the face. Unused surface
 definitions do not enlarge the result. Empty contributing geometry returns
 `Ok(None)`. Strict coordinate comparison failures propagate and may be retried.
 
+[Tensor graph integrals](../../../docs/research/rustdoc-audit.md#tensor-graph-integrals-22-december-2026)
+check the frame coefficient copies, powers, polynomial compositions and
+angular moments used by the oriented boundary integrals. An undecided
+basis length or arc sweep propagates. A missing sweep representation
+can leave measurement unavailable. Height classification keeps the first
+preimage and completes the remaining intersection checks. These guarantees
+exclude allocations internal to scalar, solver and curve operations.
+
 [Tensor cap measurement](../../../docs/research/rustdoc-audit.md#tensor-cap-measurement-22-december-2026)
 uses closed outer and hole paths. A missing area formula or unsupported
 loop conversion can leave another exact integral available. Invalid seams,

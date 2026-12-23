@@ -54974,6 +54974,96 @@ Local evidence branch `rustdoc-tensor-cap-measurement-20261222` at
 `73e8e5d4745ff44b203f292dd83ecd911d9f7c5c` retains `docs/evidence/2026-12-22-tensor-cap-measurement`
 (94 files, 4,842,844 bytes, digest `4620ea43cd0aef990716c3fcd26989bad172f6a21bef48c736abfbddf6202456`).
 
+## Tensor graph integrals (22 December 2026)
+
+**Domain and failures.** Reviewed the complete
+`crates/hyperbrep/src/geometry/tensor_graph.rs` and its measurement,
+classification and validation callers under P1, P4, P6, P8–P11,
+P15–P20, P30 and P35–P37. On `eabb3a13a` the private planar area
+query returned `Ok(None)` on a collinear control net whose first
+displacement was the sine addition residual at e and one. The
+squared length was undecided. The direction search had accepted
+that failure as a nonzero displacement. The same shortcut selected
+a plane normal. Both scans now require decided lengths. The
+fixture exercises a private control net outside the regular face
+contract.
+
+The circular integral also converted any failed sweep into a
+missing formula. Replaying a real storage blocker at this call
+lost its cause. Only an unsupported sweep representation now
+declines the integral. Preserve the original planar error on
+denied work or an unresolved sweep and the numeric cause on a
+failed radius or division.
+
+**Mathematics and storage.** Equal-weight planar area and graph
+volume use the same determinant of the two scaled coordinate
+numerators. This formula requires a constant denominator. Height
+classification keeps the first common zero by certified injectivity
+and continues the full point and crossing search. A later failure
+still reaches the caller. Unequal or undecided control comparisons
+can still decline the optional same-tensor certificate.
+
+Check the frame copies, graph coefficients, convolution products,
+derivatives, power lists, primitive rows and angular moments. The
+graph differential now names the coordinate. In
+`crates/hyperbrep/src/topology/measure.rs` a planar cap integrates
+x dy. The oriented top integrates −H du for ∂H/∂v equal to the
+requested integrand. Abort the complete sum on refusal.
+
+For a circle, a source monomial (i,j) contributes to every power
+pair (p,q) with 0 ≤ p ≤ i and 1 ≤ q ≤ j + 1 after including du.
+Hence row p needs the maximum coefficient count from row p onward.
+The row at p − 2 is always wide enough. Once consumed in the
+original lexicographic order each coefficient slot holds its
+moment. A lower sine power is already in the row or is the
+zero-power base case. This replaces both ordered maps without
+requiring a rectangular grid. Scalar and solver internals, shared
+objects and curve intersections still allocate independently.
+
+**Permanent controls.** Six original failures cover the direction,
+sweep, height, line powers, polynomial boundary and ragged moment
+table. Retry the diagonal at 2/3, the region between v = u² and
+v = u at 1/6, and the quarter-circle moments in both directions
+with magnitude 19/20 + π/16. Two further tests cover affine
+coordinate recovery and both differentials of (t², t³) from 0 to 2.
+The ninth test in `crates/hyperbrep/tests/tensor_graph_solids.rs`
+pins five warm dispatch counts for each of the clipped ramp and
+holed cap under both policies. Initial changes to accumulation and
+the two angular base cases changed the trace. The final comparison
+passed the original assertions for all six models and both policies.
+
+**Public evidence.** Denied 26 allocations per policy across a
+nonuniform sheet, polynomial ramp and holed cap. The parent aborted
+in all 52 processes. Every final query reported numeric exhaustion
+through the geometry error and retried successfully. Results,
+certified receipts, full traces, incidence counts and native bytes
+matched the parent on ordinary runs. Each archive validated and
+measured again. The three nonrational analytic checks also retained
+their strict 10⁻³⁰ absolute bound. See the
+[tradeoffs](feature-tradeoffs.md#tensor-graph-integrals-22-december-2026).
+
+**Checks.** Passed 689 all-feature HyperBREP unit tests, 107 selected
+integration cases including all 29 optimized graph solids and their
+fresh readers, nine doctests, 16 focused cases on WASI and without
+defaults, all-feature library and test Clippy and workspace formatting.
+Full workflows were waived.
+
+Public and private Rustdoc passed with all features and without
+defaults. Checked rendered text, links, 1,644 fields, 1,209 private
+and 404 public derived methods. Verified the separate supplement for
+61 generated Eq methods. Compared expanded definitions with all
+689 unit and 29 graph integration tests. Ordinary Rustdoc omitted
+the test functions. An inspection copy removing only test attributes
+rendered all 29 with prose. The three touched Rust files have 129
+documented declarations. The repository scan found literal prose
+for 99,452 of 101,205 declarations and all 1,248 block locals.
+The rest resolve to 1,750 module references with 1,444 documented
+targets and three README inclusions. Semantic review remains open.
+
+Local evidence branch `rustdoc-tensor-graph-integrals-20261222` at
+`a3bdef59619c5f17889c79a3cea91ea9e89dd7c4` retains `docs/evidence/2026-12-22-tensor-graph-integrals`
+(107 files, 4,991,575 bytes, digest `9f0199af1a208d0faf529a42f2b0f0263befb3e5f79190f6ea7b2a139c75414d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55022,11 +55112,11 @@ integer limbs and shared rational data while preserving weak
 cache identities and stable borrowed access. Keep the six
 refusal cases from the subnormal audit. Recheck diagonal line
 costs, short flips and direct corridor recovery.
-Follow storage in tensor graph
-orders, sweep sections and prism profile reconstruction. Review
-coefficient, derivative and angular tables in
-`crates/hyperbrep/src/geometry/tensor_graph.rs` and verify how
-resource blockers reach nonnative line cuts.
+Follow storage in sweep sections and prism profile reconstruction.
+Check the bivariate arithmetic and isolated crossing buffers used by
+tensor graph height queries. Profile the measured integral slowdown
+without tracing, especially for short queries. Verify how resource
+blockers reach nonnative line cuts.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)

@@ -1203,7 +1203,8 @@ fn tensor_cap_area(path: &CurvePath2) -> crate::GeometryResult<Real> {
             }
             _ => match crate::geometry::polynomial_graph_piece(curve)? {
                 Some(piece) => {
-                    *sum = sum.clone() + piece.integral(&x_form, false) * Real::from(2);
+                    *sum = sum.clone()
+                        + piece.integral(&x_form, hypercurve::Axis2::Y)? * Real::from(2);
                 }
                 None => doubled = None,
             },

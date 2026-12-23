@@ -6652,6 +6652,26 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#tensor-cap-measurement-22-december-2026",
       "limits": "The open path was supplied directly to the private area helper. Scalar, shared, polynomial and downstream curve allocations remain separate."
+    },
+    {
+      "id": "tensor-graph-integrals",
+      "source_base_revision": "eabb3a13a",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check tensor coefficient and moment tables. Preserve unresolved plane directions and angular failures. Share the projection Jacobian and retain the first certified preimage while completing the crossing scan.",
+      "source": "../src/geometry/tensor_graph.rs",
+      "regressions": [
+        "angular_sweep_refusals",
+        "ragged_angular_moments_retry",
+        "line_powers_retry",
+        "polynomial_green_retry",
+        "graph_differential_retry",
+        "graph_coordinate_retry",
+        "planar_basis_requires_decided_norm",
+        "height_order_retry",
+        "tensor_integral_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#tensor-graph-integrals-22-december-2026",
+      "limits": "The unresolved direction witness exercises the private plane frame. Checked geometry buffers do not bound allocations in scalar arithmetic, bivariate operations or curve intersections."
     }
   ],
   "work_packages": [
