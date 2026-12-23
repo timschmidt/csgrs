@@ -2,7 +2,74 @@
 //! A positive signed area alone establishes neither simplicity nor
 //! clearance from the rotation axis.
 
+use crate::reservation::{geometry_table, reserved_geometry_buffer};
 use crate::topology::*;
+
+/// One entry per nonplanar face of a candidate revolution. Both proofs
+/// use the same surface order and visit each surface's trims in shell order.
+pub(super) struct RevolutionFaces<'a> {
+    /// Complete shell traversal, including any planar caps.
+    faces: &'a [FaceId],
+    /// Revolution surfaces paired with the original face positions.
+    /// Sorting the pairs keeps duplicate face uses visible to the cover test.
+    order: Vec<(SurfaceId, usize)>,
+}
+
+impl RevolutionFaces<'_> {
+    /// Return consecutive runs without another map or per-surface buffers.
+    pub(super) fn groups(
+        &self,
+    ) -> impl Iterator<Item = (SurfaceId, impl ExactSizeIterator<Item = FaceId>)> {
+        self.order.chunk_by(|a, b| a.0 == b.0).map(|group| {
+            (
+                group[0].0,
+                group.iter().map(|&(_, index)| self.faces[index]),
+            )
+        })
+    }
+}
+
+/// Prove a single cover of four angular quarters across the represented
+/// meridian interval. Both cut arrays are strictly increasing and contain
+/// every corresponding rectangle endpoint. A face may span several
+/// meridian intervals but exactly one quarter. Reject gaps and overlaps.
+/// Comparisons and the one-byte-per-interval allocation can fail.
+fn covers_native_turn(
+    u_values: &[Real],
+    v_values: &[Real],
+    quarter: &Real,
+    face_coordinates: Vec<(Real, Real, Real, Real)>,
+) -> Result<bool, BuildError> {
+    if u_values.len() != 5 || v_values.len() < 2 {
+        return Ok(false);
+    }
+    for pair in u_values.windows(2) {
+        if !real_values_equal(&(&pair[1] - &pair[0]), quarter)? {
+            return Ok(false);
+        }
+    }
+    // Five angular cuts give four quarters. One bit per quarter
+    // in each meridian interval proves both disjointness and cover.
+    let mut covered = reserved_geometry_buffer(v_values.len() - 1)?;
+    covered.resize(v_values.len() - 1, 0_u8);
+    for (u_min, u_max, v_min, v_max) in face_coordinates {
+        let u_start = exact_real_index(u_values, &u_min)?;
+        let u_end = exact_real_index(u_values, &u_max)?;
+        let v_start = exact_real_index(v_values, &v_min)?;
+        let v_end = exact_real_index(v_values, &v_max)?;
+        if u_end != u_start + 1 || v_start >= v_end {
+            return Ok(false);
+        }
+        let bit = 1 << u_start;
+        for mask in &mut covered[v_start..v_end] {
+            if *mask & bit != 0 {
+                return Ok(false);
+            }
+            *mask |= bit;
+        }
+    }
+    Ok(covered.iter().all(|&mask| mask == 0b1111))
+}
 
 impl ArenaModelBuilder {
     /// Coordinate-chart revolution faces require complete axis clearance on
@@ -79,6 +146,8 @@ impl ArenaModelBuilder {
     /// Order by surface index before joining the exact projected endpoints.
     /// An unrecognized layout declines the certificate. Singular native
     /// trims, witnessed spline contacts and predicate errors fail admission.
+    /// A refused face, trim, coverage or profile table fails the proof with
+    /// numeric exhaustion. Nested curve exports have separate storage costs.
     pub(in crate::topology) fn certified_oriented_revolution_shell(
         &self,
         shell: ShellId,
@@ -94,22 +163,34 @@ impl ArenaModelBuilder {
         // The first source seeds the retained meridian cycle and its frame.
         // Preserve arena order across independent admissions so downstream
         // Booleans receive the same source charts, not a random cycle rotation.
-        let mut groups = std::collections::BTreeMap::<SurfaceId, Vec<FaceId>>::new();
-        let mut planar_faces = 0;
-        for face_id in faces {
+        let mut order = Vec::new();
+        for (index, face_id) in faces.iter().enumerate() {
             let face = self.face_ref(*face_id)?;
             match self.surface_ref(face.surface)?.kind() {
                 SurfaceKind::Revolution
                     if face.orientation == orientation && face.inner().is_empty() =>
                 {
-                    groups.entry(face.surface).or_default().push(*face_id);
+                    if order.is_empty() {
+                        order = reserved_geometry_buffer(faces.len())?;
+                    }
+                    order.push((face.surface, index));
                 }
-                SurfaceKind::Plane => planar_faces += 1,
+                SurfaceKind::Plane => {}
                 _ => return Ok(None),
             }
         }
-        if groups.is_empty() || groups.values().any(|group| group.len() < 4) {
+        if order.is_empty() {
             return Ok(None);
+        }
+        let planar_faces = faces.len() - order.len();
+        order.sort_unstable();
+        let sides = RevolutionFaces { faces, order };
+        let mut surface_count = 0;
+        for (_, group) in sides.groups() {
+            if group.len() < 4 {
+                return Ok(None);
+            }
+            surface_count += 1;
         }
 
         let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
@@ -117,8 +198,8 @@ impl ArenaModelBuilder {
         let mut axis = None;
         let mut meridian_ray: Option<Vector3> = None;
         let mut angular_origin: Option<Real> = None;
-        let mut profile_curves = Vec::with_capacity(groups.len() + planar_faces);
-        for (surface_id, group) in groups {
+        let mut profile_curves = Vec::new();
+        for (surface_id, group) in sides.groups() {
             let SurfaceExactData::Revolution {
                 profile,
                 axis_origin: this_origin,
@@ -141,7 +222,14 @@ impl ArenaModelBuilder {
             axis.get_or_insert_with(|| this_axis.clone());
             let profile_curve = Curve3::from_exact_data(*profile)?;
             if profile_curve.kind() == Curve3Kind::PlanarImage {
-                return self.certified_retained_revolution_shell(shell, orientation);
+                if planar_faces != 0 {
+                    return Ok(None);
+                }
+                return self.certified_retained_revolution_shell(&sides);
+            }
+            if profile_curves.is_empty() {
+                // One curve per side surface and at most one per planar face.
+                profile_curves = reserved_geometry_buffer(surface_count + planar_faces)?;
             }
             let mut to_profile_point = |point: &Point3,
                                         require_positive: bool|
@@ -193,7 +281,7 @@ impl ArenaModelBuilder {
             };
             let mut u_values = Vec::new();
             let mut v_values = Vec::new();
-            let mut face_coordinates = Vec::with_capacity(group.len());
+            let mut face_coordinates = reserved_geometry_buffer(group.len())?;
             for face_id in group {
                 let outer = self
                     .face_ref(face_id)?
@@ -203,10 +291,15 @@ impl ArenaModelBuilder {
                 if wire.edge_uses.len() < 4 {
                     return Ok(None);
                 }
-                let mut face_u = Vec::with_capacity(wire.edge_uses.len() * 2);
-                let mut face_v = Vec::with_capacity(wire.edge_uses.len() * 2);
-                let mut parameter_segments = Vec::with_capacity(wire.edge_uses.len());
-                for use_id in &self.wire_ref(outer)?.edge_uses {
+                let endpoints = wire
+                    .edge_uses
+                    .len()
+                    .checked_mul(2)
+                    .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+                let mut face_u = reserved_geometry_buffer(endpoints)?;
+                let mut face_v = reserved_geometry_buffer(endpoints)?;
+                let mut parameter_segments = reserved_geometry_buffer(wire.edge_uses.len())?;
+                for use_id in &wire.edge_uses {
                     let pcurve = self.pcurve_ref(self.edge_use_ref(*use_id)?.pcurve)?;
                     let Some(line) = pcurve.line_segment() else {
                         return Ok(None);
@@ -238,30 +331,7 @@ impl ArenaModelBuilder {
                 insert_sorted_real(&mut v_values, &v_max)?;
                 face_coordinates.push((u_min, u_max, v_min, v_max));
             }
-            if u_values.len() != 5 || v_values.len() < 2 {
-                return Ok(None);
-            }
-            for pair in u_values.windows(2) {
-                if !real_values_equal(&(&pair[1] - &pair[0]), &quarter)? {
-                    return Ok(None);
-                }
-            }
-            let mut covered_cells = HashSet::new();
-            for (u_min, u_max, v_min, v_max) in face_coordinates {
-                let u_start = exact_real_index(&u_values, &u_min)?;
-                let u_end = exact_real_index(&u_values, &u_max)?;
-                let v_start = exact_real_index(&v_values, &v_min)?;
-                let v_end = exact_real_index(&v_values, &v_max)?;
-                if u_end != u_start + 1 || v_start >= v_end {
-                    return Ok(None);
-                }
-                for v_cell in v_start..v_end {
-                    if !covered_cells.insert((u_start, v_cell)) {
-                        return Ok(None);
-                    }
-                }
-            }
-            if covered_cells.len() != (u_values.len() - 1) * (v_values.len() - 1) {
+            if !covers_native_turn(&u_values, &v_values, &quarter, face_coordinates)? {
                 return Ok(None);
             }
             if !real_values_equal(
@@ -292,6 +362,16 @@ impl ArenaModelBuilder {
             let Some(end) = to_profile_point(&end_point, true)? else {
                 return Ok(None);
             };
+            let mut project_controls = |points: &[Point3]| -> Result<_, BuildError> {
+                let mut controls = reserved_geometry_buffer(points.len())?;
+                for point in points {
+                    let Some(control) = to_profile_point(point, false)? else {
+                        return Ok(None);
+                    };
+                    controls.push(control);
+                }
+                Ok(Some(controls))
+            };
             let profile_curve = match represented_profile.exact_data() {
                 Curve3ExactData::Line(_) => {
                     Curve2::from(LineSeg2::try_new(start, end).map_err(GeometryError::from)?)
@@ -300,14 +380,10 @@ impl ArenaModelBuilder {
                     control_points,
                     weights,
                 } => {
-                    let controls = control_points
-                        .iter()
-                        .map(|point| to_profile_point(point, false))
-                        .collect::<Result<Option<Vec<_>>, _>>()?;
-                    let Some(controls) = controls else {
+                    let Some(controls) = project_controls(&control_points)? else {
                         return Ok(None);
                     };
-                    planar_rational_bezier_curve(controls, weights.clone())?
+                    planar_rational_bezier_curve(controls, weights)?
                 }
                 Curve3ExactData::Nurbs {
                     degree,
@@ -315,18 +391,14 @@ impl ArenaModelBuilder {
                     weights,
                     knots,
                 } => {
-                    let controls = control_points
-                        .iter()
-                        .map(|point| to_profile_point(point, false))
-                        .collect::<Result<Option<Vec<_>>, _>>()?;
-                    let Some(controls) = controls else {
+                    let Some(controls) = project_controls(&control_points)? else {
                         return Ok(None);
                     };
                     if weights.iter().all(|weight| weight == &weights[0]) {
-                        Curve2::try_polynomial_bspline(degree, controls, knots.clone())
+                        Curve2::try_polynomial_bspline(degree, controls, knots)
                             .map_err(GeometryError::from)?
                     } else {
-                        Curve2::try_nurbs(degree, controls, weights.clone(), knots.clone())
+                        Curve2::try_nurbs(degree, controls, weights, knots)
                             .map_err(GeometryError::from)?
                     }
                 }
@@ -406,6 +478,7 @@ impl ArenaModelBuilder {
             }
             profile_curves.push(profile_curve);
         }
+        drop(sides);
         if planar_faces > 0 {
             if orientation != Orientation::Forward {
                 return Ok(None);
@@ -424,7 +497,7 @@ impl ArenaModelBuilder {
             profile_curves.extend(planar_segments.into_iter().map(curve2_from_segment));
         }
 
-        let mut ordered = Vec::with_capacity(profile_curves.len());
+        let mut ordered = reserved_geometry_buffer(profile_curves.len())?;
         ordered.push(profile_curves.remove(0));
         while !profile_curves.is_empty() {
             let end = ordered.last().expect("seeded profile").end();
@@ -463,14 +536,12 @@ impl ArenaModelBuilder {
                 Some(CurveGeometry2::Line(_)) | Some(CurveGeometry2::CircularArc(_))
             )
         }) {
-            let segments = ordered
-                .into_iter()
-                .map(|curve| match curve.geometry() {
+            let segments =
+                geometry_table(ordered.into_iter().map(|curve| match curve.geometry() {
                     Some(CurveGeometry2::Line(line)) => Segment2::Line(line.clone()),
                     Some(CurveGeometry2::CircularArc(arc)) => Segment2::Arc(arc.clone()),
                     _ => unreachable!("native revolution profile was prefiltered"),
-                })
-                .collect();
+                }))?;
             let contour = Contour2::try_new(segments).map_err(GeometryError::from)?;
             let revolution_profile_area = contour.signed_area().map_err(GeometryError::from)?;
             if !contour
@@ -537,7 +608,7 @@ impl ArenaModelBuilder {
         if groups.is_empty() {
             return Ok(Some(Vec::new()));
         }
-        let mut segments = Vec::with_capacity(groups.len());
+        let mut segments = reserved_geometry_buffer(groups.len())?;
         for group in groups {
             let Some(boundaries) = self.cap_boundary_use_loops(faces, &group)? else {
                 return Ok(None);
@@ -592,7 +663,7 @@ impl ArenaModelBuilder {
                 }
             }
             let center = center.expect("nonempty planar face group");
-            let mut radii = Vec::with_capacity(2);
+            let mut radii = reserved_geometry_buffer(2)?;
             for boundary in boundaries {
                 let mut radius = None;
                 let mut sweep = Real::zero();
@@ -664,168 +735,36 @@ impl ArenaModelBuilder {
     }
 }
 
-#[cfg(test)]
-/// Replay invariants needed by later coaxial Boolean operations.
-mod tests {
-    use super::*;
-
-    #[test]
-    /// Compare the entire ordered polygon or spline profile across fresh
-    /// imports, independently of deterministic archive bytes.
-    fn cold_revolution_admission_preserves_profile_source_order() {
-        let p = |x, y| CurvePoint2::from_values(x, y);
-        let polygon = crate::construction::revolve(
-            &[(4, -3), (6, -3), (6, 3), (4, 3)]
-                .map(|(x, y)| crate::Point2::new(x.into(), y.into())),
-        )
-        .unwrap();
-        let spline = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p(2, 0), p(4, 0)).unwrap()),
-            Curve2::try_nurbs(
-                2,
-                vec![p(4, 0), p(5, 1), p(4, 2)],
-                vec![Real::one(); 3],
-                vec![0.into(), 0.into(), 0.into(), 1.into(), 1.into(), 1.into()],
-            )
-            .unwrap(),
-            Curve2::from(LineSeg2::try_new(p(4, 2), p(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(2, 2), p(2, 0)).unwrap()),
-        ])
-        .unwrap();
-        let spline = crate::construction::revolve_path(&spline).unwrap();
-        // Promotion of the native rectangle requires four curve slots.
-        // Refusing those slots must leave the cached meridian reusable.
-        assert_eq!(
-            crate::reservation::with_refused_layout::<Curve2, _>(Some(4), 0, || {
-                polygon
-                    .0
-                    .certified_revolution_profile(polygon.1)
-                    .unwrap()
-                    .profile
-                    .as_curve_path()
-            })
-            .unwrap_err(),
-            GeometryError::Numeric(hyperreal::Problem::Exhausted)
-        );
-        for (model, solid) in [polygon, spline] {
-            let source = model.to_json().unwrap();
-            let expected = model
-                .certified_revolution_profile(solid)
-                .unwrap()
-                .profile
-                .as_curve_path()
-                .unwrap();
-            // A fresh admission gets independent map seeds. A later Boolean
-            // must see the same retained source sequence on every admission.
-            for _ in 0..32 {
-                let cold = crate::persistence::ImportedModel::from_json(
-                    &source,
-                    &crate::ArchiveLimits::default(),
-                )
-                .unwrap()
-                .validate()
-                .unwrap();
-                let profile = cold
-                    .certified_revolution_profile(solid)
-                    .unwrap()
-                    .profile
-                    .as_curve_path()
-                    .unwrap();
-                assert_eq!(profile.curves(), expected.curves());
-                assert_eq!(cold.to_json().unwrap(), source);
-            }
-        }
-    }
-
-    /// Counterclockwise meridian rectangle in radius and axial height.
-    fn rectangle(lo: i32, hi: i32, bottom: i32, top: i32) -> Vec<Point2> {
-        [(lo, bottom), (hi, bottom), (hi, top), (lo, top)]
-            .map(|(x, y)| Point2::new(x.into(), y.into()))
-            .to_vec()
-    }
-
-    /// Check both the transient nesting proof and the retained query
-    /// profiles. The two removed annuli have total volume 32π.
-    #[test]
-    fn cavity_storage_revolutions() {
-        use crate::ConstructionError;
-        use crate::reservation::{with_refused_layout, with_refused_reservation};
-        let outer = rectangle(1, 7, 0, 6);
-        let holes = [rectangle(2, 3, 2, 4), rectangle(5, 6, 2, 4)];
-        let run = || crate::builder::revolve_region(&outer, &holes);
-        let exhausted = BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted));
-        assert_eq!(
-            with_refused_layout::<(ShellId, CertifiedRevolutionBoundary), _>(Some(2), 0, run)
-                .unwrap_err(),
-            ConstructionError::Build(exhausted.clone())
-        );
-        let ConstructionError::Validation(report) =
-            with_refused_reservation::<CertifiedRevolutionBoundary, _>(0, run).unwrap_err()
-        else {
-            panic!("retained profiles are reconstructed during validation")
-        };
-        assert_eq!(report.errors(), std::slice::from_ref(&exhausted));
-        let body = run().unwrap();
-        let archive = body.model().to_json().unwrap();
-        let reload = || {
-            crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
-                .unwrap()
-                .validate()
-        };
-        assert_eq!(
-            with_refused_layout::<(ShellId, CertifiedRevolutionBoundary), _>(Some(2), 0, reload)
-                .unwrap_err(),
-            crate::PersistenceError::Build(exhausted.clone())
-        );
-        let Err(crate::PersistenceError::Validation(report)) =
-            with_refused_reservation::<CertifiedRevolutionBoundary, _>(0, reload)
-        else {
-            panic!("archive validation must reconstruct retained cavity profiles")
-        };
-        assert_eq!(report.errors(), &[exhausted]);
-        let replay = reload().unwrap();
-        assert_eq!(replay.to_json().unwrap(), archive);
-        for model in [body.model(), &replay] {
-            let solid = model.solids().next().unwrap();
-            assert_eq!(solid.voids().len(), 2);
-            assert_eq!(solid.volume().unwrap(), Real::from(256) * Real::pi());
-            for (twice_x, expected) in [
-                (5, SolidPointLocation::Outside),
-                (8, SolidPointLocation::Inside),
-                (11, SolidPointLocation::Outside),
+/// Verify warm shell comparison counts under both ambient policies.
+/// Admission must remain certified even when callers allow approximation.
+#[cfg(all(test, feature = "dispatch-trace"))]
+pub(super) fn check_revolution_dispatch(
+    prove: impl Fn() -> Result<Option<CertifiedRevolutionShell>, BuildError>,
+    rational: u64,
+    certified: u64,
+) {
+    use hypercurve::PredicatePolicy;
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            assert!(prove().unwrap().is_some());
+            dispatch_trace::reset();
+            assert!(dispatch_trace::with_recording(&prove).unwrap().is_some());
+            let trace = dispatch_trace::take_trace();
+            for (path, expected) in [
+                ("exact-rational", rational),
+                ("certified-real-ordering", certified),
             ] {
-                let point = Point3::new(
-                    (Real::from(twice_x) / Real::from(2)).unwrap(),
-                    Real::zero(),
-                    Real::from(3),
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", path),
+                    expected
                 );
-                assert_eq!(solid.classify_point(&point).unwrap(), expected);
             }
-        }
-    }
-
-    /// Grow past the first four retained profiles. The fifth annulus
-    /// must survive retry with all four predecessors and their order.
-    #[test]
-    fn cavity_storage_revolution_growth() {
-        use crate::reservation::with_refused_reservation;
-        let outer = rectangle(1, 12, 0, 6);
-        let holes = [2, 4, 6, 8, 10].map(|lo| rectangle(lo, lo + 1, 2, 4));
-        let run = || crate::builder::revolve_region(&outer, &holes);
-        let Err(crate::ConstructionError::Validation(report)) =
-            with_refused_reservation::<CertifiedRevolutionBoundary, _>(1, run)
-        else {
-            panic!("growth must report the failed validation")
-        };
-        assert_eq!(
-            report.errors(),
-            &[BuildError::Geometry(GeometryError::Numeric(
-                hyperreal::Problem::Exhausted
-            ))]
-        );
-        let body = run().unwrap();
-        let solid = body.bodies().next().unwrap();
-        assert!(solid.voids().map(|s| s.index()).eq(1..=5));
-        assert_eq!(solid.volume().unwrap(), Real::from(728) * Real::pi());
+        })
+        .certified()
+        .unwrap();
     }
 }
+
+#[cfg(test)]
+mod tests;

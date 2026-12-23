@@ -328,7 +328,10 @@ pub fn extrude_curve_region(
 /// Profile `x` is radius and must remain strictly positive; profile `y` is
 /// axial position. Clockwise input is normalized. Every line segment owns one
 /// revolution carrier split into four exact angular faces. The periodic seam
-/// shares meridian edges by identity rather than tolerance sewing.
+/// shares meridian edges by identity. Each quarter must cover the
+/// represented meridian interval exactly once. If the shell proof cannot
+/// reserve its face order or coverage table, construction reports numeric
+/// exhaustion and leaves the input available for retry.
 pub fn revolve(profile: &[Point2]) -> Result<BodySet, ConstructionError> {
     crate::construction::revolve(profile).and_then(one_body)
 }
@@ -373,6 +376,11 @@ pub fn revolve_contour(profile: &Contour2) -> Result<BodySet, ConstructionError>
 /// Native span pairs must meet only at their designated seams. Retained
 /// procedural profiles can pass the topology checks even when a volume
 /// integral is unavailable.
+///
+/// The shell proof checks the angular and meridian cuts on each
+/// surface. Refusal of a grid or ordered profile buffer propagates as
+/// numeric exhaustion. The borrowed path remains available for retry.
+/// This check does not bound allocations inside the source curves.
 pub fn revolve_path(profile: &CurvePath2) -> Result<BodySet, ConstructionError> {
     crate::construction::revolve_path(profile).and_then(one_body)
 }

@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Revolution proof storage (23 December 2026)
+
+Keep the [checked revolution tables](rustdoc-audit.md#revolution-proof-storage-23-december-2026)
+for typed refusal during construction and replay. Sort surface IDs with
+their original positions once. Reuse that order for retained charts.
+Four native angular quarters need one byte of coverage per meridian
+interval. The more general retained grid keeps its rectangle sweep.
+
+With Rust 1.95.0 on Linux x86-64, compare `ea512c244` and the checked
+implementation in release mode with all HyperBREP features. Each row
+shows the change per operation. The deltas held across three warm
+samples each for build and reload under both ambient policies.
+
+| Profile | Requests | Requested bytes | Peak live bytes | Retained bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Retained normal parallel | −10 | −544 | −160 | 0 |
+| Quadratic spline | −9 | −1,364 | −8 | −8 |
+| Rectangle | −8 | −1,068 | 0 | 0 |
+| Rectangle with one cavity | −48 | −6,408 | −80 | 0 |
+| Rectangle with two cavities | −72 | −9,612 | −80 | 0 |
+| Rectangle with five cavities | −144 | −19,224 | −80 | 0 |
+
+The allocator counts requested layouts including growth. Peak and
+retention use the live baseline before each operation and exclude
+allocator overhead, stack, fixture setup and later serialization.
+The 24 paired outputs agreed byte for byte on native archives,
+certification, dispatch traces and measurement outcomes. Both builds
+reported unsupported volume for the retained parallel.
+
+Twelve alternating pairs on CPU 19 used the system allocator and
+four operations per sample. For each profile, summing median times
+for both stages and both policies gave changes of −0.65% to −0.45%.
+In two runs of the broader kernel benchmark per revision the coaxial
+cavity timings were slightly higher, 9.06–9.12 ms against 8.94–8.97 ms.
+Concurrent tests and builds limit interpretation. No speedup claim.
+All 128 checksum observations agreed. GNU text decreased by 11,408
+bytes in the allocation probe, 10,684 in the timing probe and 3,588
+in the kernel benchmark. These are development executables. Recheck
+at the next release with many planar caps and large retained grids.
+
 ### Bivariate sign replay (23 December 2026)
 
 Keep the [fallible sign and remainder paths](rustdoc-audit.md#bivariate-sign-replay-23-december-2026).

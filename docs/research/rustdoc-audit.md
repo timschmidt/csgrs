@@ -57083,6 +57083,78 @@ Local evidence branch `rustdoc-derived-module-links-20261223` at
 `d5db7f0d27420c573df18410a11864262b26378e` retains `docs/evidence/2026-12-23-derived-module-links`
 (103 files, 423,793 bytes, digest `b504a90bdae97338638df46c675b971896c3da108a9fc720b829056640593758`).
 
+## Revolution proof storage (23 December 2026)
+
+**Review scope.** Read the native and retained full-turn shell proofs
+in `crates/hyperbrep/src/topology/validation/revolution.rs` and
+`crates/hyperbrep/src/topology/validation/retained_revolution.rs`,
+including the native cases now in
+`crates/hyperbrep/src/topology/validation/revolution/tests.rs`.
+Reviewed the affected entry points in `crates/hyperbrep/src/construction.rs`
+and `crates/hyperbrep/src/ownership/builder.rs`. P5, P6, P20, P27
+and P35–P37 apply to the proof buffers, propagation and replay.
+
+**Finding and repair.** On `ea512c244`, all four initial regressions
+missed their requested refusal. The surface maps, native cells,
+retained endpoints and growing parameter arrays had bypassed the
+geometry reservation helpers. The new list sorts by surface ID and
+then by shell position. Equal surfaces retain every occurrence, even
+a duplicated face. Only revolution faces enter the list. The retained
+proof receives the same ordered groups after excluding planar caps.
+
+Native faces must cover exactly one angular quarter each. Every open
+interval between consecutive meridian cuts needs all four bits set
+once. Repeated bits reject overlap immediately. Missing bits reject
+gaps. Adjacent quarters may subdivide their meridians differently.
+Retained charts still require complete coverage of a full turn and
+the source domain. Distinct cuts use checked growth. An equal cut
+needs no storage. A denied insertion leaves earlier cuts in order.
+
+Both proofs check their trim, grid and profile buffers. Native control
+projection moves the exported weights and knots into reconstruction
+when needed. Impossible layouts report numeric range failure. Refused
+storage reports exhaustion. Recovery tests cover insertion at both
+ends, opposite cap traversals, split intervals, gaps, duplicate faces,
+a two-quarter face, projected spline controls and cold replay. The
+rectangle between radii two and four and heights one and two recovers
+volume 12π after denied construction and archive validation.
+
+**Evidence.** Warm shell proofs under both policies retained the
+parent's 487 rational and 476 certified real comparisons for the
+polygon and 509 and 424 for the retained parallel. The [cost record](feature-tradeoffs.md#revolution-proof-storage-23-december-2026)
+covers matching archives, traces and measurement results. Owned
+geometry exports, nested scalar storage and shared curve and path
+allocations remain outside this local guarantee. No overall work,
+memory or cancellation bound follows.
+
+**Validation.** HyperBREP passed 736 debug and release unit tests,
+739 release integration cases in 87 targets, 242 selected tests without
+default features, 239 selected WASI tests, nine doctests and 81 selected
+HyperBREP I/O cases. The serial runner finished 46 integration targets.
+The remaining 41 ran as independent release binaries checked against
+Cargo metadata. After Clippy identified two needless borrows in test
+calls, reran the debug and release unit suites, the WASI selection,
+13 focused no-default cases and the expanded documentation checks.
+Formatting, all-feature library and test Clippy with warnings denied,
+and diff checks passed. Full workflows were waived.
+
+Nightly library documentation built with warnings denied. All-feature
+and no-default runs checked 1,642 and 1,613 fields, 404 and 383 public
+derived method appearances, and 1,207 and 1,163 private appearances.
+Both public and private link checks passed. The test build covered
+all 24 files absent from the ordinary all-feature inventory. All 736
+expanded tests had documentation. Only derived members lacked direct
+prose. Of the 868 hidden-inclusive test-build method appearances,
+61 compiler `Eq` assertions lacked rendered descriptions. Matched
+their companion notes separately. The public export checks use the
+ordinary inlined pages. Rustdoc suppresses some of those copies in
+the hidden view. This is a local evidence record, with no claim of
+complete repository or package coverage.
+
+Local evidence branch `rustdoc-revolution-proof-storage-20261223` at
+`c67de4e255ddeb820f06110e03a8e877d68d745b` retains `docs/evidence/2026-12-23-revolution-proof-storage`
+(130 files, 542,042 bytes, digest `58b621cc9a6647d1d13b4d4db89b04acdcd5b6661b35bb71ca9efc52fedddb26`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57090,10 +57162,11 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Check the remaining shared and tensor allocations in prism chart
-recognition, including owned surface exports. Check surface groups,
-parameter arrays, covered cells and persistent profile copies in
-revolution recognition. Follow supported parallel and restriction
-copies through planar path normalization and extrusion.
+recognition, including owned surface exports. Check the remaining
+owned surface and curve exports, planar image reconstruction and
+persistent path allocations in revolution recognition. Follow
+supported parallel and restriction copies through planar path
+normalization and extrusion.
 Check how a heavily shared edge affects
 many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately

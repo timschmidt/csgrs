@@ -3,24 +3,30 @@
 //! Every source chart is checked from ordinary face/edge records. Neither
 //! constructor identity nor an optional area/volume integral is evidence.
 
+use super::revolution::RevolutionFaces;
+use crate::reservation::{
+    collect_geometry, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
+};
 use crate::topology::*;
 use std::cmp::Ordering;
 
 /// Insert one exact angular or meridian grid coordinate in increasing
 /// order. Equal values share the existing cut even across representations.
-/// An undecided comparison leaves the grid unchanged.
+/// An undecided comparison or refused growth leaves the grid unchanged.
+/// Equal cuts need no reservation, even in a full buffer.
 fn insert_parameter(values: &mut Vec<Parameter>, value: &Parameter) -> Result<(), BuildError> {
     for (index, existing) in values.iter().enumerate() {
         match value.compare(existing)? {
             Ordering::Equal => return Ok(()),
             Ordering::Less => {
+                reserve_geometry_slot(values)?;
                 values.insert(index, value.clone());
                 return Ok(());
             }
             Ordering::Greater => {}
         }
     }
-    values.push(value.clone());
+    push_geometry(values, value.clone())?;
     Ok(())
 }
 
@@ -50,7 +56,7 @@ impl ArenaModelBuilder {
             return Ok(None);
         };
         let wire = self.wire_ref(outer)?;
-        let mut endpoints = Vec::with_capacity(wire.edge_uses.len());
+        let mut endpoints = reserved_geometry_buffer(wire.edge_uses.len())?;
         let mut u_values = Vec::new();
         let mut v_values = Vec::new();
         for usage in &wire.edge_uses {
@@ -114,28 +120,19 @@ impl ArenaModelBuilder {
     /// Require a simple counterclockwise profile at positive radius.
     /// An incompatible layout returns `None`. Comparison, projection, cover
     /// and curve errors propagate. Cavity ownership is checked separately.
-    pub(in crate::topology) fn certified_retained_revolution_shell(
+    /// The caller has checked shell orientation, trim boundaries, surface
+    /// kind and minimum face counts. Reuse its ordered groups. Refused
+    /// coordinate, rectangle and path buffers fail the entire proof.
+    pub(super) fn certified_retained_revolution_shell(
         &self,
-        shell: ShellId,
-        orientation: Orientation,
+        sides: &RevolutionFaces<'_>,
     ) -> Result<Option<CertifiedRevolutionShell>, BuildError> {
-        let mut groups = std::collections::BTreeMap::<SurfaceId, Vec<FaceId>>::new();
-        for id in &self.shell_ref(shell)?.faces {
-            let face = self.face_ref(*id)?;
-            if face.orientation != orientation
-                || !face.inner().is_empty()
-                || self.surface_ref(face.surface)?.kind() != SurfaceKind::Revolution
-            {
-                return Ok(None);
-            }
-            groups.entry(face.surface).or_default().push(*id);
-        }
         let mut common_origin = None;
         let mut common_axis = None;
         let mut common_ray: Option<Vector3> = None;
         let mut angular_origin: Option<Real> = None;
-        let mut profiles = Vec::with_capacity(groups.len());
-        for (surface, faces) in groups {
+        let mut profiles = reserved_geometry_buffer(sides.groups().count())?;
+        for (surface, faces) in sides.groups() {
             let SurfaceExactData::Revolution {
                 profile,
                 axis_origin,
@@ -147,9 +144,6 @@ impl ArenaModelBuilder {
             let Curve3ExactData::PlanarImage(image) = *profile else {
                 return Ok(None);
             };
-            if faces.len() < 4 {
-                return Ok(None);
-            }
             if let Some(expected) = &common_origin
                 && !points_equal(expected, &axis_origin)?
             {
@@ -201,7 +195,7 @@ impl ArenaModelBuilder {
             }
             let mut u_values = Vec::new();
             let mut v_values = Vec::new();
-            let mut rectangles = Vec::with_capacity(faces.len());
+            let mut rectangles = reserved_geometry_buffer(faces.len())?;
             for face in faces {
                 let Some(rectangle) = self.retained_revolution_rectangle(face)? else {
                     return Ok(None);
@@ -234,17 +228,16 @@ impl ArenaModelBuilder {
                 return Ok(None);
             }
             angular_origin.get_or_insert_with(|| u_min.clone());
-            let rectangles = rectangles
-                .iter()
-                .map(|[u0, u1, v0, v1]| {
+            let rectangles = collect_geometry(rectangles.iter().map(
+                |[u0, u1, v0, v1]| -> Result<_, BuildError> {
                     Ok([
                         parameter_index(&u_values, u0)?,
                         parameter_index(&u_values, u1)?,
                         parameter_index(&v_values, v0)?,
                         parameter_index(&v_values, v1)?,
                     ])
-                })
-                .collect::<Result<Vec<_>, BuildError>>()?;
+                },
+            ))?;
             if !super::rectangular_cover::exactly_covers(
                 u_values.len() - 1,
                 v_values.len() - 1,
@@ -277,7 +270,7 @@ impl ArenaModelBuilder {
         if profiles.is_empty() {
             return Ok(None);
         }
-        let mut ordered = Vec::with_capacity(profiles.len());
+        let mut ordered = reserved_geometry_buffer(profiles.len())?;
         ordered.push(profiles.remove(0));
         while !profiles.is_empty() {
             let end = ordered.last().unwrap().end();
@@ -330,10 +323,9 @@ impl ArenaModelBuilder {
 mod tests {
     use super::*;
 
-    #[test]
-    /// Duplicate one quarter in an otherwise valid sixteen-face shell.
-    /// An unchanged face count must not hide the missing quarter.
-    fn retained_shell_cover_rejects_a_gap_hidden_by_a_duplicate_face() {
+    /// Revolve a rectangle whose bottom side is an exact normal parallel.
+    /// Its stored planar image requires the retained grid proof.
+    fn retained_shell() -> (ArenaModelBuilder, ShellId) {
         let p = |x, y| CurvePoint2::from_values(x, y);
         let parallel = QuadraticBezier2::new(p(2, 0), p(3, 0), p(4, 0))
             .parallel_left(Real::one())
@@ -358,9 +350,82 @@ mod tests {
         let mut builder = ArenaModelBuilder::new();
         let solids = model.append_to_builder(&mut builder).unwrap();
         let shell = builder.solids[solids[0].index()].outer;
+        (builder, shell)
+    }
+
+    /// Cover insertion before and after a full parameter array. An equal
+    /// cut needs no space. A refused new cut leaves the old order intact.
+    #[test]
+    fn revolution_storage_parameter_growth() {
+        use crate::reservation::with_refused_reservation;
+        for x in [-1, 1] {
+            let zero = Parameter::from(Real::zero());
+            let cut = Parameter::from(Real::from(x));
+            let mut values = vec![zero.clone()];
+            let result = with_refused_reservation::<Parameter, _>(0, || {
+                insert_parameter(&mut values, &zero)?;
+                insert_parameter(&mut values, &cut)
+            });
+            assert_eq!(
+                result,
+                Err(BuildError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted,
+                )))
+            );
+            assert_eq!(values.len(), 1);
+            assert_eq!(values[0].compare(&zero).unwrap(), Ordering::Equal);
+            insert_parameter(&mut values, &cut).unwrap();
+            assert_eq!(values.len(), 2);
+            assert_eq!(values[0].compare(&values[1]).unwrap(), Ordering::Less);
+            assert_eq!(parameter_index(&values, &cut).unwrap(), usize::from(x > 0));
+        }
+    }
+
+    /// Exhaust the retained face, grid and profile tables independently.
+    /// Retrying the same builder must recover all four spans in order.
+    #[test]
+    fn revolution_storage_retained_tables() {
+        use crate::reservation::with_refused_layout;
+        let (builder, shell) = retained_shell();
+        let prove = || builder.certified_revolution_shell(shell);
+        let expected = prove().unwrap().unwrap().profile.as_curve_path().unwrap();
+        #[cfg(feature = "dispatch-trace")]
+        super::super::revolution::check_revolution_dispatch(prove, 509, 424);
+        let denied = || prove().err();
+        let exhausted = Some(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted,
+        )));
+        assert_eq!(
+            with_refused_layout::<(Parameter, Parameter, bool), _>(Some(4), 0, denied),
+            exhausted
+        );
+        assert_eq!(
+            with_refused_layout::<[Parameter; 4], _>(Some(4), 0, denied),
+            exhausted
+        );
+        assert_eq!(
+            with_refused_layout::<[usize; 4], _>(Some(4), 0, denied),
+            exhausted
+        );
+        for skip in 0..2 {
+            assert_eq!(
+                with_refused_layout::<Curve2, _>(Some(4), skip, denied),
+                exhausted
+            );
+        }
+        let retry = prove().unwrap().unwrap().profile.as_curve_path().unwrap();
+        assert_eq!(retry.curves().len(), 4);
+        assert_eq!(retry.curves(), expected.curves());
+    }
+
+    #[test]
+    /// Duplicate one quarter in an otherwise valid sixteen-face shell.
+    /// An unchanged face count must not hide the missing quarter.
+    fn retained_shell_cover_rejects_a_gap_hidden_by_a_duplicate_face() {
+        let (mut builder, shell) = retained_shell();
         assert!(
             builder
-                .certified_retained_revolution_shell(shell, Orientation::Forward)
+                .certified_oriented_revolution_shell(shell, Orientation::Forward)
                 .unwrap()
                 .is_some()
         );
@@ -371,7 +436,7 @@ mod tests {
         faces[1] = faces[0];
         assert!(
             builder
-                .certified_retained_revolution_shell(shell, Orientation::Forward)
+                .certified_oriented_revolution_shell(shell, Orientation::Forward)
                 .unwrap()
                 .is_none()
         );
