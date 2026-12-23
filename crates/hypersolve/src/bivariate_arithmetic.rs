@@ -469,13 +469,66 @@ pub fn polynomial_multiply(first: &[Real], second: &[Real]) -> Vec<Real> {
         return Vec::new();
     }
     let mut product = vec![Real::zero(); first.len() + second.len() - 1];
+    accumulate_polynomial_product(&mut product, first, second);
+    product
+}
+
+/// Compute `a b − c d` in ascending powers. An empty factor gives an
+/// empty product. The result keeps the longer product's length, including
+/// any high coefficients that cancel. For a rational tangent, pass
+/// `(X′, W, X, W′)` and check the original denominator separately.
+///
+/// Reserve both coefficient rows before arithmetic and reuse the first
+/// for the result. Return `None` if a row cannot be sized or reserved.
+/// This covers the rows only. Scalar arithmetic can allocate separately.
+pub fn polynomial_product_difference(
+    a: &[Real],
+    b: &[Real],
+    c: &[Real],
+    d: &[Real],
+) -> Option<Vec<Real>> {
+    let length = |x: &[Real], y: &[Real]| {
+        if x.is_empty() || y.is_empty() {
+            Some(0)
+        } else {
+            x.len().checked_add(y.len() - 1)
+        }
+    };
+    let left_len = length(a, b)?;
+    let right_len = length(c, d)?;
+    let len = left_len.max(right_len);
+    let mut result = Vec::new();
+    let mut right = Vec::new();
+    result.try_reserve_exact(len).ok()?;
+    right.try_reserve_exact(right_len).ok()?;
+    if left_len != 0 {
+        result.resize(left_len, Real::zero());
+        accumulate_polynomial_product(&mut result, a, b);
+    }
+    if right_len != 0 {
+        right.resize(right_len, Real::zero());
+        accumulate_polynomial_product(&mut right, c, d);
+    }
+    for (index, coefficient) in result.iter_mut().enumerate() {
+        // Ordinary subtraction preserves the scalar dispatch of polynomial_subtract.
+        *coefficient = &*coefficient - right.get(index).cloned().unwrap_or_else(Real::zero);
+    }
+    // Match the missing left coefficients of polynomial_subtract one at a time.
+    for coefficient in right.into_iter().skip(left_len) {
+        result.push(Real::zero() - coefficient);
+    }
+    Some(result)
+}
+
+/// Add each coefficient product in left-major order. The caller supplies
+/// space through the highest possible power, even if its coefficient vanishes.
+fn accumulate_polynomial_product(product: &mut [Real], first: &[Real], second: &[Real]) {
     for (first_degree, first_coefficient) in first.iter().enumerate() {
         for (second_degree, second_coefficient) in second.iter().enumerate() {
             let term = first_coefficient * second_coefficient;
             product[first_degree + second_degree] = &product[first_degree + second_degree] + term;
         }
     }
-    product
 }
 
 /// Allocates a zero coefficient grid, or `None` if its size overflows or the
@@ -865,6 +918,69 @@ mod tests {
     /// Evaluate the two ascending power axes at the supplied exact scalars.
     fn evaluate(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
         Real::eval_poly(&bivariate_specialize_second(polynomial, t), s)
+    }
+
+    /// Preserve the sign of either longer product, even when an empty
+    /// factor removes the other one. Structural padding survives subtraction.
+    #[test]
+    fn product_difference_preserves_orientation_and_width() {
+        let linear = [r(1), r(-2)];
+        let padded = [r(3), r(0)];
+        let unit = [r(1)];
+        for short in [&unit[..], &[]] {
+            let constant = if short.is_empty() { 3 } else { 2 };
+            assert_eq!(
+                polynomial_product_difference(&linear, &padded, &unit, short),
+                Some(vec![r(constant), r(-6), r(0)])
+            );
+            assert_eq!(
+                polynomial_product_difference(short, &unit, &linear, &padded),
+                Some(vec![r(-constant), r(6), r(0)])
+            );
+        }
+        assert_eq!(
+            polynomial_product_difference(&[], &unit, &unit, &[]),
+            Some(vec![])
+        );
+    }
+
+    /// Each nonempty convolution starts with one zero. Each missing
+    /// coefficient of the shorter product needs its own zero at subtraction.
+    /// Equal coefficients also yield a canonical zero.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn product_difference_retains_zero_dispatch_for_unequal_degrees() {
+        use hyperreal::dispatch_trace;
+        let linear = [r(2), r(6)];
+        let quadratic = [r(2), r(3), r(4)];
+        for left in 0..=2 {
+            for right in 0..=2 {
+                dispatch_trace::reset();
+                let difference = dispatch_trace::with_recording(|| {
+                    polynomial_product_difference(
+                        &linear[..left],
+                        &quadratic,
+                        &quadratic,
+                        &linear[..right],
+                    )
+                });
+                let counts = dispatch_trace::snapshot();
+                let zeros = counts.iter().find(|row| {
+                    row.layer == "real" && row.operation == "constructor" && row.path == "zero"
+                });
+                let width = [0_usize, 3, 4];
+                let missing = width[left].abs_diff(width[right]);
+                let cancelled = match (left, right) {
+                    (0, _) | (_, 0) => 0,
+                    (a, b) if a == b => width[a],
+                    _ => 1, // Only the constant terms agree.
+                };
+                let expected =
+                    usize::from(left != 0) + usize::from(right != 0) + missing + cancelled;
+                assert_eq!(zeros.map_or(0, |row| row.count), expected as u64);
+                assert_eq!(difference.unwrap().len(), width[left].max(width[right]));
+            }
+        }
     }
 
     /// Check grid operations against arithmetic on each pair of evaluated inputs.

@@ -280,3 +280,43 @@ fn selected_polynomial_convolution_refusal_is_retryable() {
         assert_eq!(policy.policy.observed.get(), 0);
     }
 }
+
+/// For X = 1 + 2t + 3t² and W = 2 + 3t + 4t² the two cubic
+/// leading terms of X′W − XW′ cancel. Refuse each four-slot buffer
+/// before any arithmetic, then check the exact padded result on retry.
+#[test]
+fn rational_tangent_products_retry_after_each_refusal() {
+    use hypersolve::bivariate_arithmetic::polynomial_product_difference;
+
+    let x = ints(&[1, 2, 3]);
+    let w = ints(&[2, 3, 4]);
+    let dx = ints(&[2, 6]);
+    let dw = ints(&[3, 8]);
+    let tangent = || polynomial_product_difference(&dx, &w, &x, &dw);
+    for skip in 0..2 {
+        REFUSAL.set(Some((4 * size_of::<Real>(), skip)));
+        let result = tangent();
+        let pending = REFUSAL.replace(None);
+        assert_eq!(pending, None);
+        assert_eq!(result, None);
+        assert_eq!(tangent().unwrap(), ints(&[1, 4, 1, 0]));
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        let result = dispatch_trace::with_recording(tangent);
+        let counts = dispatch_trace::snapshot();
+        assert_eq!(result.unwrap(), ints(&[1, 4, 1, 0]));
+        for (operation, path, expected) in [
+            ("mul", "exact-rational", 12),
+            ("add", "same-symbolic-basis", 12),
+            ("sub", "same-symbolic-basis", 4),
+        ] {
+            let row = counts
+                .iter()
+                .find(|row| row.layer == "real" && row.operation == operation && row.path == path);
+            assert_eq!(row.map(|row| row.count), Some(expected));
+        }
+    }
+}

@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Offset polynomial products (23 December 2026)
+
+**Keep.** The [new product difference](rustdoc-audit.md#offset-polynomial-products-23-december-2026)
+reuses one product buffer for the result. On the radius-two disk,
+each policy recovered from all six individual product refusals in
+the first tangent and turn calculation, plus the later Bernstein
+refusal. All seven reported the rational quadratic and allowed a
+retry on the same disk. The parent `4ffecb8af` aborted on all nine
+product and difference rows. The 72-byte shared lineage allocation
+still aborts both builds in either offset direction.
+
+The Linux x86-64 release client preserved dispatch counts, native
+SVG bytes, point classifications and subsequent dilation after
+replay. Requested heap bytes and counts cover the first round offset.
+The peak above entry and the net retained bytes stayed unchanged.
+
+| Policy | Distance | Requests | Requested bytes | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Both | +1 | 846 → 834 | 87,164 → 84,860 | 19,258 | 16,600 |
+| Strict | −1 | 20,253 → 20,221 | 1,953,896 → 1,948,520 | 228,480 | 83,864 |
+| Approximate 512 | −1 | 20,640 → 20,608 | 1,988,664 → 1,983,288 | 215,720 | 84,368 |
+
+The development client's text, data and BSS total increased by 4,096
+bytes to 19,014,344. This comparison establishes neither shipped
+size nor runtime performance.
+
 ### Offset tangent refusals (23 December 2026)
 
 **Keep.** The [offset checks](rustdoc-audit.md#offset-tangent-refusals-23-december-2026)

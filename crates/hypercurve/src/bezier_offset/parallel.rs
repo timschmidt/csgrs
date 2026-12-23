@@ -5,6 +5,7 @@ use crate::bezier_parameter::deflate_at_root;
 use crate::policy::{
     classification_after_work, decided_after_work, optional_predicate, optional_specialization,
 };
+use hypersolve::bivariate_arithmetic::polynomial_product_difference;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 
 mod circular_incidence;
@@ -14,6 +15,21 @@ mod pair_kernel;
 mod point;
 mod pythagorean_hodograph;
 mod rational_kernel;
+
+impl BezierParallelDifferential2 {
+    /// Form H × H′ in source order. For W ≠ 0 this has the sign of the
+    /// source velocity crossed with its derivative. A refused product row
+    /// supplies no evidence of a straight or nonnegative turn.
+    fn turn_numerator(&self) -> CurveResult<Vec<Real>> {
+        polynomial_product_difference(
+            &self.tangent_x,
+            &self.tangent_derivative_y,
+            &self.tangent_y,
+            &self.tangent_derivative_x,
+        )
+        .ok_or(CurveError::StorageUnavailable)
+    }
+}
 
 /// Start- and end-anchored inverses, each a numerator and denominator
 /// in ascending powers of the parallel's source parameter.
@@ -5891,10 +5907,7 @@ impl BezierParallel2 {
                 return Ok(false);
             };
             let differential = self.differential()?;
-            let curvature = polynomial_trim_structural_zeros(polynomial_subtract(
-                &polynomial_multiply(&differential.tangent_x, &differential.tangent_derivative_y),
-                &polynomial_multiply(&differential.tangent_y, &differential.tangent_derivative_x),
-            ));
+            let curvature = polynomial_trim_structural_zeros(differential.turn_numerator()?);
             let curvature = if native {
                 curvature
             } else {
@@ -5963,10 +5976,7 @@ impl BezierParallel2 {
             }
         }
         let differential = self.differential()?;
-        let signed_curvature = polynomial_subtract(
-            &polynomial_multiply(&differential.tangent_x, &differential.tangent_derivative_y),
-            &polynomial_multiply(&differential.tangent_y, &differential.tangent_derivative_x),
-        );
+        let signed_curvature = differential.turn_numerator()?;
         Ok(
             match signed_coefficients_at_parameter(&signed_curvature, parameter, policy)? {
                 Classification::Decided(RealSign::Positive) => {
@@ -6690,7 +6700,8 @@ impl BezierParallel2 {
 
     /// Cache the source tangent polynomials and their derivatives for reuse at every
     /// distance. For a rational coordinate `X/W` store `X′W − XW′`, leaving division by
-    /// `W²` and pole checks to consumers.
+    /// `W²` and pole checks to consumers. A refused numerator product
+    /// returns a storage error before the differential enters the cache.
     pub(super) fn differential(&self) -> CurveResult<&BezierParallelDifferential2> {
         if let Some(differential) = self.data.source.differential.get() {
             return Ok(differential);
@@ -6711,15 +6722,18 @@ impl BezierParallel2 {
                 let x_derivative = polynomial_derivative(&x_numerator);
                 let y_derivative = polynomial_derivative(&y_numerator);
                 let weight_derivative = polynomial_derivative(&weight);
+                let tangent = |derivative: &[Real], numerator: &[Real]| {
+                    polynomial_product_difference(
+                        derivative,
+                        &weight,
+                        numerator,
+                        &weight_derivative,
+                    )
+                    .ok_or(CurveError::StorageUnavailable)
+                };
                 (
-                    polynomial_subtract(
-                        &polynomial_multiply(&x_derivative, &weight),
-                        &polynomial_multiply(&x_numerator, &weight_derivative),
-                    ),
-                    polynomial_subtract(
-                        &polynomial_multiply(&y_derivative, &weight),
-                        &polynomial_multiply(&y_numerator, &weight_derivative),
-                    ),
+                    tangent(&x_derivative, &x_numerator)?,
+                    tangent(&y_derivative, &y_numerator)?,
                 )
             }
         };

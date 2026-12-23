@@ -56237,6 +56237,75 @@ Local evidence branch `rustdoc-offset-tangent-refusals-20261223` at
 `a3ccfec98cd4bf4b319f962eb448e46fd062bf5d` retains `docs/evidence/2026-12-23-offset-tangent-refusals`
 (126 files, 1,379,061 bytes, digest `601e0f6bc846df4a89c0a371cccb9021d4f46031cb3d55600bc2bd02dda3729d`).
 
+## Offset polynomial products (23 December 2026)
+
+**Review.** Reviewed the coefficient operations and their tests in
+`crates/hypersolve/src/bivariate_arithmetic.rs` and the allocator,
+tensor, selected-field and polynomial checks in
+`crates/hypersolve/tests/tensor_sign_storage.rs`. Traced the two
+rational tangent numerators and the source turn in
+`crates/hypercurve/src/bezier_offset/parallel.rs` through disk
+dilation to the new case in `tests/storage_failures.rs`. The latter
+two reviews concern these paths only. Checked P4–P6, P8–P11,
+P14–P20, P30 and P35–P37 for finite ascending coefficient vectors,
+including empty factors, structural padding and cancellation.
+
+**Failure.** On `4ffecb8af` the modeling regression alone aborted
+at the first four-coefficient allocation. For each policy, release
+fault injection reproduced nine independent aborts. Each of the
+horizontal tangent, vertical tangent and turn used two product
+rows and a separate difference. Their respective row lengths in
+the disk fixture were four, three and five.
+
+**Contract.** `polynomial_product_difference` reserves the longer
+width for the output and the second product's width for scratch.
+It retains the original convolution order and subtracts in ascending
+powers. The first buffer becomes the difference, keeping high zeros.
+A failed reservation returns `None`. In the parallel kernel this is
+`CurveError::StorageUnavailable`. A partially computed tangent
+cannot initialize the differential cache. A turn is H × H′ where
+H = (X′W − XW′, Y′W − YW′). Since the velocity is H/W²,
+its cross with its derivative is (H × H′)/W⁴ wherever W is nonzero.
+The sign convention here differs from the one in the signed cusp
+equation. The original denominator and regularity checks still apply.
+
+**Regression checks.** An initial implementation changed zero
+construction counts for empty and unequal products. Checked all nine
+width pairs with equal and distinct inputs against the parent. The
+count test accounts for convolution initialization, missing powers
+and actual coefficient cancellation. Also compared complete dispatch
+counts on 1,296 small integer cases. The resulting coefficients have
+degree at most eight. Independent integer evaluation at nine distinct
+arguments per case fixes the polynomial uniquely. Checked storage
+width separately. The [disk client](feature-tradeoffs.md#offset-polynomial-products-23-december-2026)
+exercises both policies through replay and another offset.
+
+**Validation.** Formatting and Clippy with warnings denied passed for
+the affected libraries and test targets. Passed 17 focused Hypersolve
+checks with all features, 16 without defaults and 14 on WASI.
+Hypercurve passed 339 focused native tests, 86 without default
+features, 86 on WASI and 105 release integration tests. Another 38
+modeling and 36 HyperBREP tests passed. Full CI was waived.
+
+**Documentation.** Public and private builds with all features and
+without defaults passed link checks for both libraries. Verified the
+rendered allocation contract and private differential descriptions.
+Expanded inventories found docs on 714 Hypersolve and 3,066 Hypercurve
+unit tests, six solver storage tests and 32 modeling storage tests.
+An intermediate Hypercurve Rustdoc run picked up mismatched dependency
+artifacts. The final hidden inventory checked 3,462 fields with no
+missing source files. Of 1,783 derived methods, 110 hidden compiler
+equality checks needed the separate verified companion. The repository
+scan found 99,583 literal descriptions among 101,337 declarations,
+including all 1,248 block locals. The same 1,751 module references
+resolved to 1,445 files with inner docs. Three README inclusions
+account for the rest. Each of the 3,466 Rust paths has a ledger
+reference. That count does not establish complete manual review.
+
+Local evidence branch `rustdoc-offset-polynomial-products-20261223` at
+`baf3a82c9c24e91e5a15642dcd7a951784f04c30` retains `docs/evidence/2026-12-23-offset-polynomial-products`
+(161 files, 1,467,037 bytes, digest `d59d6e84ffef31da985c12f9fe934e88a0a3fd46f6fa19423fe8b569af7084c7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -56626,11 +56695,14 @@ pullback used to compose affine maps.
 In `crates/hypercurve/src/curve_fillet.rs`,
 check the bounded source regularity proof before accepting a selected
 center constraint.
-Follow the three 192-byte coefficient allocations in
-`BezierParallel2::differential` into
-`crates/hypersolve/src/bivariate_arithmetic.rs`. The release disk
-client still aborts at each product and their difference during
-dilation and at the 72-byte shared allocation during erosion.
+After the [tangent products](#offset-polynomial-products-23-december-2026),
+trace the cloned homogeneous rows, derivatives, squared speed and
+signed cusp numerator in the parallel kernel. Check the corresponding
+rational parametric tangent construction. Preserve the release disk
+case for the 72-byte shared lineage allocation in both offset directions.
+Check infallible growth and degree arithmetic in
+`crates/hypersolve/src/bivariate_arithmetic.rs`, especially power
+tables, homogeneous composition and the cleared lift.
 Trace optional circle center and normal projections in
 `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
 and the analytic pair in the chord tangent comparison.

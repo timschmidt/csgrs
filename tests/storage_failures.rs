@@ -7,6 +7,68 @@ use hypercurve::{CurveError, UncertaintyReason};
 mod test_allocation;
 use test_allocation::refuse;
 
+/// The first quarter circle of a radius-two disk needs four coefficients
+/// for each horizontal tangent product and five for each turn product.
+/// Deny both rows of each pair on a cold source and check that the same
+/// disk can still produce an exact radius-three boundary.
+#[test]
+fn offset_polynomial_products_preserve_the_storage_cause() {
+    use hypercurve::{
+        CircularArc2, CurveFamily2, CurveOperation2, CurvePath2, CurveRegion2,
+        ExactCurveError, FillRule, OffsetCornerStyle2, Point2, PredicatePolicy, Real,
+        RegionPointLocation, evaluate_under,
+    };
+
+    let point = |x| Point2::from_values(x, 0);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for count in [4, 5] {
+            let layout = std::alloc::Layout::array::<Real>(count).unwrap();
+            for skip in 0..2 {
+                let arcs = [2, -2].map(|x| {
+                    CircularArc2::try_from_center(point(x), point(-x), point(0), false)
+                        .unwrap()
+                        .into()
+                });
+                let path = CurvePath2::try_new(Vec::from(arcs)).unwrap();
+                let disk =
+                    CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap();
+                let dilate = || {
+                    evaluate_under(policy, || {
+                        disk.offset(1.into(), &OffsetCornerStyle2::Round)
+                    })
+                    .certified()
+                    .unwrap()
+                };
+                let denied = refuse(Some(layout), skip, dilate).unwrap_err();
+                assert!(matches!(&denied, ExactCurveError::Blocked(b)
+                    if b.operation() == CurveOperation2::Offset
+                        && b.family() == Some(CurveFamily2::RationalQuadraticBezier)
+                        && b.reason() == UncertaintyReason::StorageUnavailable));
+                let error = ValidationError::from(denied.clone());
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+                assert_eq!(
+                    std::error::Error::source(&error)
+                        .unwrap()
+                        .downcast_ref::<ExactCurveError>(),
+                    Some(&denied)
+                );
+                let result = dilate().unwrap();
+                assert_eq!(result.boundary_loops().len(), 1);
+                assert_eq!(
+                    result
+                        .classify_points(&[point(0).into(), point(3).into(), point(4).into()])
+                        .unwrap(),
+                    [
+                        RegionPointLocation::Inside,
+                        RegionPointLocation::Boundary,
+                        RegionPointLocation::Outside
+                    ]
+                );
+            }
+        }
+    }
+}
+
 /// Refuse the actual native list and each rational lift buffer on the same
 /// quadratic. Classification must keep its operation and source at the
 /// modeling boundary and the completed retry must recover the exact tangent.
