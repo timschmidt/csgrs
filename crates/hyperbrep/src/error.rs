@@ -306,7 +306,8 @@ impl GeometryError {
                 hypersolve::CurveIntersectionResultantStatus::BudgetExhausted,
             )
             | GeometryError::PolynomialTopology(
-                hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted,
+                hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted
+                | hypersolve::bivariate_topology::BivariateTopologyError::StorageUnavailable,
             ) => true,
             GeometryError::PlanarClassificationUnresolved(reason)
             | GeometryError::PlanarCurveConstruction(

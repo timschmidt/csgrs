@@ -9,7 +9,6 @@
 //! consumed.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 
 use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::{Rational, Real};
@@ -18,13 +17,15 @@ use crate::analysis::ProblemAnalysis;
 use crate::interval::rational_interval_product;
 use crate::model::{ConstraintKind, Problem};
 use crate::root_isolation::{
-    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IsolatedRootInterval,
-    IsolatedRootRefinementReport, IsolatedRootRefinementStatus, RootIsolationConfig,
-    RootIsolationStatus, UnivariateRootIsolationReport,
-    isolate_univariate_polynomial_roots_with_config, polynomials_share_one_root_in_interval,
-    refine_isolated_univariate_polynomial_interval,
+    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, ExtractionError,
+    IsolatedRootInterval, IsolatedRootRefinementReport, IsolatedRootRefinementStatus,
+    RootIsolationConfig, RootIsolationStatus, SturmError, UnivariateRootIsolationReport,
+    collect_univariate_polynomial, isolate_univariate_polynomial_roots_with_config,
+    polynomials_share_one_root_in_interval, refine_isolated_univariate_polynomial_interval,
 };
-use crate::symbolic::{Expr, SymbolId};
+#[cfg(test)]
+use crate::symbolic::Expr;
+use crate::symbolic::SymbolId;
 use crate::{
     AlgebraicRootBinaryTransformStatus, AlgebraicRootMobiusTransformStatus,
     AlgebraicRootPolynomialImageStatus, transform_algebraic_root_mobius,
@@ -488,6 +489,9 @@ pub enum AlgebraicRootRepresentationStatus {
     NoRealRoots,
     /// The equation vanishes identically and has no isolated roots.
     IdenticallyZero,
+    /// A required isolation, census or representation row could not be reserved.
+    /// No partial representation is returned. A later attempt can retry.
+    StorageUnavailable,
     /// The upstream isolation row was unsupported or undecided.
     UnsupportedIsolationStatus,
     /// A finite root report omitted its symbol, or a retained symbol is absent from the problem.
@@ -520,7 +524,9 @@ pub struct AlgebraicRootRepresentationReport {
 /// unit-root interval with the exact polynomial coefficients that define the
 /// root. The result is suitable for downstream APIs that need a persistent
 /// algebraic object but are not yet implementing arithmetic on algebraic
-/// numbers.
+/// numbers. A refused isolation, census or retained coefficient row gives
+/// [`AlgebraicRootRepresentationStatus::StorageUnavailable`] with no roots
+/// for the affected equality. Other equalities retain their own reports.
 pub fn represent_univariate_algebraic_roots(
     analysis: &ProblemAnalysis<'_>,
     config: RootIsolationConfig,
@@ -545,6 +551,9 @@ pub fn represent_univariate_algebraic_roots(
 /// to the current active equality and symbol, then check its complete distinct-root
 /// census against that polynomial. A Sturm chain replays the bounds without
 /// rerunning subdivision. An unavailable sign leaves the census undecided.
+/// A refused proof or output row reports [`AlgebraicRootRepresentationStatus::StorageUnavailable`].
+/// The outer report list, constant evaluation and scalar arithmetic can still
+/// allocate without a recoverable failure path.
 pub fn represent_univariate_algebraic_roots_from_reports(
     analysis: &ProblemAnalysis<'_>,
     reports: &[UnivariateRootIsolationReport],
@@ -3259,6 +3268,9 @@ fn represent_one_report(
             message,
         )
     };
+    if report.status == RootIsolationStatus::StorageUnavailable {
+        return row(AlgebraicRootRepresentationStatus::StorageUnavailable, None);
+    }
     if !replay_census && let Some(status) = locus {
         return row(status, None);
     }
@@ -3313,14 +3325,17 @@ fn represent_one_report(
             Some("isolation symbol is absent from the current problem".into()),
         );
     }
-    let Some(extracted) = collect_univariate_polynomial(&constraint.residual) else {
-        return representation_report(
-            report.constraint_index,
-            report.symbol,
-            AlgebraicRootRepresentationStatus::MissingPolynomial,
-            Vec::new(),
-            Some("constraint residual is not a supported univariate polynomial".to_owned()),
-        );
+    let extracted = match collect_univariate_polynomial(&constraint.residual) {
+        Ok(extracted) => extracted,
+        Err(ExtractionError::StorageUnavailable) => {
+            return row(AlgebraicRootRepresentationStatus::StorageUnavailable, None);
+        }
+        Err(ExtractionError::Unsupported) => {
+            return row(
+                AlgebraicRootRepresentationStatus::MissingPolynomial,
+                Some("constraint residual is not a supported univariate polynomial".to_owned()),
+            );
+        }
     };
     if extracted.symbol != report.symbol {
         return representation_report(
@@ -3343,31 +3358,36 @@ fn represent_one_report(
 
     if replay_census {
         let consistent = if polynomial.len() == 1 {
-            algebraic_value_sign(&polynomial[0], policy).map(|sign| {
-                report.intervals.is_empty()
-                    && match report.status {
-                        RootIsolationStatus::IdenticallyZero => sign == Ordering::Equal,
-                        RootIsolationStatus::NoRealRoots => sign != Ordering::Equal,
-                        _ => false,
-                    }
-            })
+            algebraic_value_sign(&polynomial[0], policy)
+                .map(|sign| {
+                    report.intervals.is_empty()
+                        && match report.status {
+                            RootIsolationStatus::IdenticallyZero => sign == Ordering::Equal,
+                            RootIsolationStatus::NoRealRoots => sign != Ordering::Equal,
+                            _ => false,
+                        }
+                })
+                .ok_or(SturmError::Undecided)
         } else if report.status == RootIsolationStatus::IdenticallyZero
             || (report.status == RootIsolationStatus::NoRealRoots) != report.intervals.is_empty()
         {
-            Some(false)
+            Ok(false)
         } else {
-            crate::UnivariateSturmSequence::new(&polynomial, policy)
+            crate::UnivariateSturmSequence::from_coefficients(&polynomial, policy)
                 .and_then(|chain| chain.certifies_complete_selection(&report.intervals, policy))
         };
         match consistent {
-            Some(true) => {}
-            Some(false) => {
+            Ok(true) => {}
+            Ok(false) => {
                 return row(
                     AlgebraicRootRepresentationStatus::InvalidEvidence,
                     Some("retained root census contradicts the current equality".into()),
                 );
             }
-            None => {
+            Err(SturmError::StorageUnavailable) => {
+                return row(AlgebraicRootRepresentationStatus::StorageUnavailable, None);
+            }
+            Err(_) => {
                 return row(
                     AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus,
                     Some("could not certify the retained root census".into()),
@@ -3388,25 +3408,30 @@ fn represent_one_report(
         );
     };
     let mut saw_invalid = false;
-    let roots = report
-        .intervals
-        .iter()
-        .enumerate()
-        .map(|(interval_index, interval)| {
-            let validation = validate_root_payload(&polynomial, interval, policy);
-            if validation.status != AlgebraicRootValidationStatus::Valid {
-                saw_invalid = true;
-            }
-            AlgebraicRootRepresentation {
-                constraint_index: report.constraint_index,
-                symbol,
-                interval_index,
-                polynomial_coefficients: polynomial.clone(),
-                interval: interval.clone(),
-                validation,
-            }
-        })
-        .collect::<Vec<_>>();
+    let unavailable = || row(AlgebraicRootRepresentationStatus::StorageUnavailable, None);
+    let Ok(mut roots) = crate::integer_interpolation::reserved_row(report.intervals.len()) else {
+        return unavailable();
+    };
+    for (interval_index, interval) in report.intervals.iter().enumerate() {
+        let validation = validate_root_payload(&polynomial, interval, policy);
+        if validation.status != AlgebraicRootValidationStatus::Valid {
+            saw_invalid = true;
+        }
+        let Ok(mut polynomial_coefficients) =
+            crate::integer_interpolation::reserved_row(polynomial.len())
+        else {
+            return unavailable();
+        };
+        polynomial_coefficients.extend_from_slice(&polynomial);
+        roots.push(AlgebraicRootRepresentation {
+            constraint_index: report.constraint_index,
+            symbol,
+            interval_index,
+            polynomial_coefficients,
+            interval: interval.clone(),
+            validation,
+        });
+    }
     representation_report(
         report.constraint_index,
         Some(symbol),
@@ -3546,138 +3571,6 @@ fn point_lies_in_interval(
     } else {
         upper_cmp.map(|order| order != Ordering::Greater)
     }
-}
-
-#[derive(Clone, Debug)]
-/// One residual expressed in the power basis, together with its originating variable when present.
-struct ExtractedPolynomial {
-    /// Solver variable carried through extraction, including variable terms that cancel.
-    symbol: Option<SymbolId>,
-    /// Dense coefficients from constant term upward, before certified degree trimming.
-    coefficients: Vec<Real>,
-}
-
-impl ExtractedPolynomial {
-    /// Embed a scalar as the coefficient of degree zero with no variable dependency.
-    fn constant(value: Real) -> Self {
-        Self {
-            symbol: None,
-            coefficients: vec![value],
-        }
-    }
-
-    /// Start the power polynomial x for the specified solver symbol.
-    fn symbol(symbol: SymbolId) -> Self {
-        Self {
-            symbol: Some(symbol),
-            coefficients: vec![Real::zero(), Real::one()],
-        }
-    }
-
-    /// Multiply all coefficients by a scalar while preserving the variable identity.
-    fn scale(mut self, scale: Real) -> Self {
-        for coefficient in &mut self.coefficients {
-            *coefficient = coefficient.clone() * scale.clone();
-        }
-        self
-    }
-
-    /// Align powers and add their coefficients after checking that both expressions use a common variable.
-    fn add(self, other: Self) -> Option<Self> {
-        let symbol = merge_symbol(self.symbol, other.symbol)?;
-        let len = self.coefficients.len().max(other.coefficients.len());
-        let mut coefficients = vec![Real::zero(); len];
-        for (index, coefficient) in self.coefficients.into_iter().enumerate() {
-            coefficients[index] = coefficients[index].clone() + coefficient;
-        }
-        for (index, coefficient) in other.coefficients.into_iter().enumerate() {
-            coefficients[index] = coefficients[index].clone() + coefficient;
-        }
-        Some(Self {
-            symbol,
-            coefficients,
-        })
-    }
-
-    /// Convolve coefficient sequences on a common variable, retaining high zero coefficients until trimming.
-    fn multiply(self, other: Self) -> Option<Self> {
-        let symbol = merge_symbol(self.symbol, other.symbol)?;
-        let mut coefficients =
-            vec![Real::zero(); self.coefficients.len() + other.coefficients.len() - 1];
-        for (left_index, left) in self.coefficients.into_iter().enumerate() {
-            for (right_index, right) in other.coefficients.iter().enumerate() {
-                let index = left_index + right_index;
-                coefficients[index] = coefficients[index].clone() + left.clone() * right.clone();
-            }
-        }
-        Some(Self {
-            symbol,
-            coefficients,
-        })
-    }
-
-    /// Expand nonnegative integer powers by repeated multiplication, with one as the empty product.
-    fn powi(self, exponent: i64) -> Option<Self> {
-        if exponent < 0 {
-            return None;
-        }
-        let mut result = Self::constant(Real::one());
-        for _ in 0..exponent {
-            result = result.multiply(self.clone())?;
-        }
-        Some(result)
-    }
-}
-
-/// Extract power coefficients from scalar and univariate arithmetic. A division requires an evaluable constant denominator.
-fn collect_univariate_polynomial(expression: &Expr) -> Option<ExtractedPolynomial> {
-    match expression {
-        Expr::Constant(value) => Some(ExtractedPolynomial::constant(value.clone())),
-        Expr::Symbol(symbol) => Some(ExtractedPolynomial::symbol(symbol.id)),
-        Expr::Add(left, right) => {
-            collect_univariate_polynomial(left)?.add(collect_univariate_polynomial(right)?)
-        }
-        Expr::Sub(left, right) => collect_univariate_polynomial(left)?
-            .add(collect_univariate_polynomial(right)?.scale(-Real::one())),
-        Expr::Neg(value) => Some(collect_univariate_polynomial(value)?.scale(-Real::one())),
-        Expr::Mul(left, right) => {
-            collect_univariate_polynomial(left)?.multiply(collect_univariate_polynomial(right)?)
-        }
-        Expr::Div(left, right) => {
-            let denominator = constant_value(right)?;
-            let reciprocal = (Real::one() / denominator).ok()?;
-            Some(collect_univariate_polynomial(left)?.scale(reciprocal))
-        }
-        Expr::PowI(value, exponent) => collect_univariate_polynomial(value)?.powi(*exponent),
-        Expr::Sqrt(_)
-        | Expr::Sin(_)
-        | Expr::Cos(_)
-        | Expr::Ln(_)
-        | Expr::Log10(_)
-        | Expr::Asin(_)
-        | Expr::Acos(_)
-        | Expr::Acosh(_)
-        | Expr::Atanh(_) => None,
-    }
-}
-
-/// Combine a constant or common variable dependency. Two distinct variables preclude univariate extraction.
-fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Option<SymbolId>> {
-    match (left, right) {
-        (None, None) => Some(None),
-        (Some(symbol), None) | (None, Some(symbol)) => Some(Some(symbol)),
-        (Some(left), Some(right)) if left == right => Some(Some(left)),
-        (Some(_), Some(_)) => None,
-    }
-}
-
-/// Evaluate a denominator with empty bindings after checking that it has no variable dependencies.
-fn constant_value(expression: &Expr) -> Option<Real> {
-    let facts = expression.structural_facts();
-    if !facts.dependencies.is_empty() {
-        return None;
-    }
-    expression.eval_real(&HashMap::new()).ok()
 }
 
 /// Remove certified high zeros, retaining one scalar zero for the zero polynomial. A required but unresolved degree returns no polynomial.

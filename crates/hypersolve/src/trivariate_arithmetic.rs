@@ -1036,6 +1036,19 @@ pub fn trivariate_restrict_to_box_bounds(
     }
 }
 
+/// Resource failure during exact trivariate factor discovery.
+/// A proposal that fails exact division is still a successful `None`.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum AxisFactorError {
+    /// A shared work scope declined the attempt. Preserve its original receipt.
+    BudgetExceeded(
+        /// First denied work or growth request in the enclosing operation.
+        BudgetExceeded,
+    ),
+    /// A required axis content or GCD buffer could not be reserved.
+    StorageUnavailable,
+}
+
 /// Reduce shared axis factors, then accept common-component quotients while their total storage bidegree decreases.
 /// A shared budget denial stops the search. The caller verifies the proposed factor by tensor division.
 #[cold]
@@ -1043,11 +1056,14 @@ pub fn trivariate_restrict_to_box_bounds(
 fn bivariate_remove_common_factors(
     mut equations: [BivariatePolynomial; 2],
     config: CurveIntersectionResultantConfig,
-) -> Result<[BivariatePolynomial; 2], BudgetExceeded> {
+) -> Result<[BivariatePolynomial; 2], AxisFactorError> {
     let axis_report =
         extract_bivariate_polynomial_system_axis_factors(&equations[0], &equations[1]);
     if let Some(exceeded) = exhaustion() {
-        return Err(exceeded);
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
+    }
+    if axis_report.status == BivariatePolynomialAxisFactorStatus::StorageUnavailable {
+        return Err(AxisFactorError::StorageUnavailable);
     }
     if axis_report.status == BivariatePolynomialAxisFactorStatus::Reduced
         && let Some(reduced) = axis_report.reduced_equations
@@ -1069,7 +1085,10 @@ fn bivariate_remove_common_factors(
                 config,
             );
             if let Some(exceeded) = exhaustion() {
-                return Err(exceeded);
+                return Err(AxisFactorError::BudgetExceeded(exceeded));
+            }
+            if report.status == BivariatePolynomialComponentStatus::StorageUnavailable {
+                return Err(AxisFactorError::StorageUnavailable);
             }
             if !matches!(
                 report.status,
@@ -1098,7 +1117,8 @@ fn bivariate_remove_common_factors(
 /// Removes coefficient content only when the raw rational-function factor is
 /// not already an exact polynomial divisor. Whole-tensor division remains the
 /// authority in either case.
-/// Resource exhaustion is distinct from a proposal that does not divide.
+/// [`AxisFactorError`] distinguishes denied work from a refused content row.
+/// Neither error establishes whether the proposal divides.
 #[cold]
 #[inline(never)]
 pub fn trivariate_normalize_and_divide_linear_axis_factor(
@@ -1106,9 +1126,9 @@ pub fn trivariate_normalize_and_divide_linear_axis_factor(
     axis: usize,
     raw: [BivariatePolynomial; 2],
     config: CurveIntersectionResultantConfig,
-) -> Result<Option<([BivariatePolynomial; 2], TrivariatePolynomial)>, BudgetExceeded> {
+) -> Result<Option<([BivariatePolynomial; 2], TrivariatePolynomial)>, AxisFactorError> {
     if let Some(exceeded) = exhaustion() {
-        return Err(exceeded);
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
     if let Some(quotient) = trivariate_divide_linear_axis_factor(polynomial, axis, &raw) {
         return Ok(Some((raw, quotient)));
@@ -1133,7 +1153,7 @@ fn trivariate_rational_multi_affine_factor_from_scale(
     anchor: &Real,
     lift_coordinate: usize,
     config: CurveIntersectionResultantConfig,
-) -> Result<Option<(TrivariatePolynomial, TrivariatePolynomial)>, BudgetExceeded> {
+) -> Result<Option<(TrivariatePolynomial, TrivariatePolynomial)>, AxisFactorError> {
     let Some(raw) = rational_multi_affine_lift_factor_coefficients(
         anchor_factor,
         top_factor,
@@ -1156,16 +1176,17 @@ fn trivariate_rational_multi_affine_factor_from_scale(
 
 /// Splits a quadratic tensor axis when its bivariate discriminant is an exact
 /// square, then verifies each recovered factor by exact tensor division.
-/// A denied common-factor normalization returns the operation's resource error.
+/// A denied common-factor normalization returns [`AxisFactorError`] with
+/// either the original work receipt or a separate storage failure.
 #[cold]
 #[inline(never)]
 pub fn trivariate_quadratic_axis_factorizations(
     polynomial: &TrivariatePolynomial,
     axis: usize,
     config: CurveIntersectionResultantConfig,
-) -> Result<Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>, BudgetExceeded> {
+) -> Result<Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>, AxisFactorError> {
     if let Some(exceeded) = exhaustion() {
-        return Err(exceeded);
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
     let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(polynomial, axis, 3..=3)
     else {
@@ -1230,15 +1251,16 @@ pub fn trivariate_quadratic_axis_factorizations(
 /// coefficient towers, exhausted proposal budgets, or degenerate slices make
 /// no claim. Exhausting the shared operation budget during normalization is
 /// returned separately from those mathematical and scheduling limitations.
+/// A refused checked content row returns [`AxisFactorError::StorageUnavailable`].
 #[cold]
 #[inline(never)]
 pub fn trivariate_rational_multi_affine_axis_factorizations(
     polynomial: &TrivariatePolynomial,
     axis: usize,
     config: CurveIntersectionResultantConfig,
-) -> Result<Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>, BudgetExceeded> {
+) -> Result<Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>, AxisFactorError> {
     if let Some(exceeded) = exhaustion() {
-        return Err(exceeded);
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
     let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(
         polynomial,

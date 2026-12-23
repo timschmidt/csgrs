@@ -21,7 +21,7 @@ use crate::certification::{
 };
 use crate::eval::EvaluationContext;
 use crate::integer_interpolation::{
-    primitive_integer_polynomial, primitive_integer_polynomial_gcd,
+    primitive_gcd_rows, primitive_integer_polynomial, primitive_integer_polynomial_gcd,
     primitive_integer_sturm_sequence, rational_polynomial_exact_quotient, reserved_row,
     sturm_primitive_row,
 };
@@ -59,6 +59,8 @@ pub enum RootIsolationStatus {
     NoRealRoots,
     /// The row is outside the exact-rational univariate package.
     UnsupportedCoefficient,
+    /// A required GCD, Sturm or output row could not be reserved. No intervals are published.
+    StorageUnavailable,
     /// Exact comparisons or polynomial division did not decide.
     Undecided,
 }
@@ -380,35 +382,53 @@ impl UnivariateSturmSequence {
         &self,
         intervals: &[IsolatedRootInterval],
         policy: PredicatePolicy,
-    ) -> Option<bool> {
+    ) -> Result<bool, SturmError> {
         let policy = policy.certified_only();
-        let mut negative = Vec::with_capacity(self.polynomials.len());
-        let mut positive = Vec::with_capacity(self.polynomials.len());
+        let mut negative = 0_usize;
+        let mut positive = 0_usize;
+        let mut previous = None;
         for member in &self.polynomials {
-            let leading = compare_reals(member.last()?, &Real::zero(), policy).value()?;
+            let leading = compare_reals(
+                member.last().ok_or(SturmError::Undecided)?,
+                &Real::zero(),
+                policy,
+            )
+            .value()
+            .ok_or(SturmError::Undecided)?;
             if leading == Ordering::Equal {
-                return None;
+                return Err(SturmError::Undecided);
             }
-            positive.push(leading);
-            negative.push(if member.len() % 2 == 0 {
+            let at_negative = if member.len() % 2 == 0 {
                 leading.reverse()
             } else {
                 leading
-            });
+            };
+            if let Some((left, right)) = previous {
+                negative += usize::from(left != at_negative);
+                positive += usize::from(right != leading);
+            }
+            previous = Some((at_negative, leading));
         }
-        let total = sign_variations_for_orderings(&negative)
-            .checked_sub(sign_variations_for_orderings(&positive))?;
+        let total = negative
+            .checked_sub(positive)
+            .ok_or(SturmError::Undecided)?;
         if total != intervals.len() {
-            return Some(false);
+            return Ok(false);
         }
-        let mut positions = std::collections::HashSet::new();
+        // At the upper bound, V(upper) − V(+∞) counts roots still to the
+        // right. It is a dense rank even when the terminal GCD is nonconstant.
+        let mut positions = reserved_row(total)?;
+        positions.resize(total, false);
         for interval in intervals {
-            let upper = evaluate_sturm_at(self, &interval.upper, policy).ok()?;
-            let owns_one = match compare_reals(&interval.lower, &interval.upper, policy).value()? {
+            let upper = evaluate_sturm_at(self, &interval.upper, policy)?;
+            let owns_one = match compare_reals(&interval.lower, &interval.upper, policy)
+                .value()
+                .ok_or(SturmError::Undecided)?
+            {
                 Ordering::Greater => false,
                 Ordering::Equal => upper.polynomial_sign == Ordering::Equal,
                 Ordering::Less => {
-                    let lower = evaluate_sturm_at(self, &interval.lower, policy).ok()?;
+                    let lower = evaluate_sturm_at(self, &interval.lower, policy)?;
                     // Explicit point witnesses use closed bounds, just as in refinement.
                     // V(lower) - V(upper) counts only (lower, upper].
                     let lower_root_is_owned =
@@ -417,12 +437,19 @@ impl UnivariateSturmSequence {
                         == Some(usize::from(!lower_root_is_owned))
                 }
             };
-            if interval.distinct_root_count != 1 || !owns_one || !positions.insert(upper.variations)
-            {
-                return Some(false);
+            if interval.distinct_root_count != 1 || !owns_one {
+                return Ok(false);
+            }
+            let rank = upper
+                .variations
+                .checked_sub(positive)
+                .ok_or(SturmError::Undecided)?;
+            let seen = positions.get_mut(rank).ok_or(SturmError::Undecided)?;
+            if std::mem::replace(seen, true) {
+                return Ok(false);
             }
         }
-        Some(true)
+        Ok(true)
     }
 }
 
@@ -557,6 +584,8 @@ pub enum DescartesRootCountStatus {
     UnsupportedCoefficient,
     /// Exact coefficient signs or degree trimming did not decide.
     Undecided,
+    /// An expression coefficient row could not be reserved before counting.
+    StorageUnavailable,
 }
 
 /// Descartes sign-variation bounds for one univariate polynomial row.
@@ -605,6 +634,8 @@ pub enum BernsteinRootCountStatus {
     UnsupportedCoefficient,
     /// Exact signs, endpoint comparisons, or coefficient conversion did not decide.
     Undecided,
+    /// An expression coefficient row could not be reserved before counting.
+    StorageUnavailable,
 }
 
 /// Bernstein sign-variation bounds over one exact interval.
@@ -690,6 +721,8 @@ pub enum BernsteinSubdivisionStatus {
     UnsupportedCoefficient,
     /// Exact signs, endpoint comparisons, or coefficient conversion did not decide.
     Undecided,
+    /// An expression coefficient row could not be reserved before counting.
+    StorageUnavailable,
 }
 
 /// Configuration for recursive Bernstein subdivision.
@@ -746,6 +779,10 @@ pub struct BernsteinSubdivisionReport {
 /// coefficients. Unsupported expressions and coefficient domains receive a
 /// status in their row's report. To refine a known interval for an exact-real
 /// coefficient polynomial, use [interval refinement](refine_isolated_univariate_polynomial_interval).
+/// A refused checked polynomial, Sturm or interval row returns
+/// [`RootIsolationStatus::StorageUnavailable`] without partial intervals for
+/// that equality. Constant evaluation, scalar arithmetic and the outer
+/// report list can still allocate outside these checks.
 pub fn isolate_univariate_polynomial_roots(
     analysis: &ProblemAnalysis<'_>,
     policy: PredicatePolicy,
@@ -759,7 +796,8 @@ pub fn isolate_univariate_polynomial_roots(
     )
 }
 
-/// Isolate distinct real roots with explicit bounded-refinement controls.
+/// Apply [the same per-equality isolation rules](isolate_univariate_polynomial_roots)
+/// with explicit refinement limits. A storage refusal is independent of those limits.
 pub fn isolate_univariate_polynomial_roots_with_config(
     analysis: &ProblemAnalysis<'_>,
     config: RootIsolationConfig,
@@ -813,16 +851,22 @@ pub fn isolate_univariate_polynomial_expr_with_config(
     config.policy = config.policy.certified_only();
     let policy = config.policy;
     let extracted = match collect_univariate_polynomial(expression) {
-        Some(extracted) => extracted,
-        None => {
+        Ok(extracted) => extracted,
+        Err(error) => {
+            let storage = matches!(error, ExtractionError::StorageUnavailable);
             return root_isolation_report(
                 constraint_index,
                 None,
                 None,
-                RootIsolationStatus::UnsupportedCoefficient,
+                if storage {
+                    RootIsolationStatus::StorageUnavailable
+                } else {
+                    RootIsolationStatus::UnsupportedCoefficient
+                },
                 None,
                 Vec::new(),
-                Some("expression is not a supported univariate polynomial".to_owned()),
+                (!storage)
+                    .then(|| "expression is not a supported univariate polynomial".to_owned()),
             );
         }
     };
@@ -887,20 +931,28 @@ pub fn isolate_univariate_polynomial_expr_with_config(
         );
     }
 
-    let derivative = derivative(&poly);
-    let gcd = match polynomial_gcd(poly.clone(), derivative, policy) {
-        Some(gcd) => gcd,
-        None => {
-            return root_isolation_report(
-                constraint_index,
-                symbol,
-                Some(degree),
-                RootIsolationStatus::Undecided,
-                None,
-                Vec::new(),
-                Some("polynomial gcd was undecided".to_owned()),
-            );
-        }
+    let failed = |error, multiplicity, message: &str| {
+        let storage = error == SturmError::StorageUnavailable;
+        root_isolation_report(
+            constraint_index,
+            symbol,
+            Some(degree),
+            if storage {
+                RootIsolationStatus::StorageUnavailable
+            } else {
+                RootIsolationStatus::Undecided
+            },
+            multiplicity,
+            Vec::new(),
+            (!storage).then(|| message.to_owned()),
+        )
+    };
+    let gcd = match derivative_row(&poly)
+        .map_err(SturmError::from)
+        .and_then(|derivative| gcd_for_proof(copy_row(&poly)?, derivative, policy))
+    {
+        Ok(gcd) => gcd,
+        Err(error) => return failed(error, None, "polynomial gcd was undecided"),
     };
     let gcd_degree = gcd.len().saturating_sub(1);
     let multiplicity = if gcd_degree > 0 {
@@ -909,46 +961,44 @@ pub fn isolate_univariate_polynomial_expr_with_config(
         RootMultiplicityStatus::SquareFree
     };
     let square_free = if gcd_degree > 0 {
-        match polynomial_div_rem_trimmed(poly, &gcd, policy).and_then(|(quotient, remainder)| {
-            trimmed_polynomial_is_zero(&remainder, policy)?.then_some(quotient)
+        match divide_trimmed(poly, &gcd, policy).and_then(|(quotient, remainder)| {
+            (trimmed_polynomial_is_zero(&remainder, policy) == Some(true))
+                .then_some(quotient)
+                .ok_or(SturmError::Undecided)
         }) {
-            Some(square_free) => square_free,
-            None => {
-                return root_isolation_report(
-                    constraint_index,
-                    symbol,
-                    Some(degree),
-                    RootIsolationStatus::Undecided,
+            Ok(square_free) => square_free,
+            Err(error) => {
+                return failed(
+                    error,
                     Some(multiplicity),
-                    Vec::new(),
-                    Some("square-free quotient was undecided".to_owned()),
+                    "square-free quotient was undecided",
                 );
             }
         }
     } else {
         // The original polynomial is already square-free.
         trim_polynomial(
-            collect_univariate_polynomial(expression)
-                .expect("already collected")
-                .coefficients,
+            match collect_univariate_polynomial(expression) {
+                Ok(extracted) => extracted.coefficients,
+                Err(ExtractionError::StorageUnavailable) => {
+                    return failed(SturmError::StorageUnavailable, Some(multiplicity), "");
+                }
+                Err(ExtractionError::Unsupported) => {
+                    return failed(
+                        SturmError::Undecided,
+                        Some(multiplicity),
+                        "could not extract the polynomial again",
+                    );
+                }
+            },
             policy,
         )
         .expect("already trimmed")
     };
 
     let intervals = match isolate_square_free_roots(&square_free, &config) {
-        Some(intervals) => intervals,
-        None => {
-            return root_isolation_report(
-                constraint_index,
-                symbol,
-                Some(degree),
-                RootIsolationStatus::Undecided,
-                Some(multiplicity),
-                Vec::new(),
-                Some("Sturm isolation did not decide".to_owned()),
-            );
-        }
+        Ok(intervals) => intervals,
+        Err(error) => return failed(error, Some(multiplicity), "Sturm isolation did not decide"),
     };
     let status = if intervals.is_empty() {
         RootIsolationStatus::NoRealRoots
@@ -1534,17 +1584,23 @@ pub fn count_descartes_univariate_polynomial_expr(
 ) -> DescartesRootCountReport {
     let policy = policy.certified_only();
     let extracted = match collect_univariate_polynomial(expression) {
-        Some(extracted) => extracted,
-        None => {
+        Ok(extracted) => extracted,
+        Err(error) => {
+            let storage = matches!(error, ExtractionError::StorageUnavailable);
             return descartes_report(
                 constraint_index,
                 None,
                 None,
-                DescartesRootCountStatus::UnsupportedCoefficient,
+                if storage {
+                    DescartesRootCountStatus::StorageUnavailable
+                } else {
+                    DescartesRootCountStatus::UnsupportedCoefficient
+                },
                 None,
                 None,
                 None,
-                Some("expression is not a supported univariate polynomial".to_owned()),
+                (!storage)
+                    .then(|| "expression is not a supported univariate polynomial".to_owned()),
             );
         }
     };
@@ -1756,20 +1812,26 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
     }
 
     let extracted = match collect_univariate_polynomial(expression) {
-        Some(extracted) => extracted,
-        None => {
+        Ok(extracted) => extracted,
+        Err(error) => {
+            let storage = matches!(error, ExtractionError::StorageUnavailable);
             return bernstein_report(
                 constraint_index,
                 None,
                 None,
                 lower,
                 upper,
-                BernsteinRootCountStatus::UnsupportedCoefficient,
+                if storage {
+                    BernsteinRootCountStatus::StorageUnavailable
+                } else {
+                    BernsteinRootCountStatus::UnsupportedCoefficient
+                },
                 Vec::new(),
                 None,
                 None,
                 None,
-                Some("expression is not a supported univariate polynomial".to_owned()),
+                (!storage)
+                    .then(|| "expression is not a supported univariate polynomial".to_owned()),
             );
         }
     };
@@ -2002,6 +2064,9 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
                     BernsteinSubdivisionStatus::UnsupportedCoefficient
                 }
                 BernsteinRootCountStatus::Undecided => BernsteinSubdivisionStatus::Undecided,
+                BernsteinRootCountStatus::StorageUnavailable => {
+                    BernsteinSubdivisionStatus::StorageUnavailable
+                }
                 BernsteinRootCountStatus::Counted => unreachable!(),
             },
             Vec::new(),
@@ -2065,30 +2130,48 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
     )
 }
 
-#[derive(Clone, Debug)]
+/// Why an expression could not supply coefficients for isolation or report replay.
+pub(crate) enum ExtractionError {
+    /// Unsupported expression, incompatible variables or a noninvertible denominator.
+    Unsupported,
+    /// A dense coefficient row could not be reserved.
+    StorageUnavailable,
+}
+
+impl From<TryReserveError> for ExtractionError {
+    /// A failed reservation provides no evidence about polynomial structure.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 /// Dense ascending coefficients extracted from a scalar expression involving at most one symbol.
-struct ExtractedPolynomial {
+pub(crate) struct ExtractedPolynomial {
     /// Original variable shared by all nonconstant input terms, even when those terms cancel.
-    symbol: Option<SymbolId>,
+    pub(crate) symbol: Option<SymbolId>,
     /// Power coefficients before degree trimming.
-    coefficients: Vec<Real>,
+    pub(crate) coefficients: Vec<Real>,
 }
 
 impl ExtractedPolynomial {
     /// An expression independent of the model variables has one coefficient and no symbol.
-    fn constant(value: Real) -> Self {
-        Self {
+    fn constant(value: Real) -> Result<Self, ExtractionError> {
+        let mut coefficients = reserved_row(1)?;
+        coefficients.push(value);
+        Ok(Self {
             symbol: None,
-            coefficients: vec![value],
-        }
+            coefficients,
+        })
     }
 
     /// Represent the identity x by coefficients zero and one on the specified axis.
-    fn symbol(symbol: SymbolId) -> Self {
-        Self {
+    fn symbol(symbol: SymbolId) -> Result<Self, ExtractionError> {
+        let mut coefficients = reserved_row(2)?;
+        coefficients.extend([Real::zero(), Real::one()]);
+        Ok(Self {
             symbol: Some(symbol),
-            coefficients: vec![Real::zero(), Real::one()],
-        }
+            coefficients,
+        })
     }
 
     /// Multiply every coefficient by the exact scale while retaining the source symbol.
@@ -2099,72 +2182,88 @@ impl ExtractedPolynomial {
         self
     }
 
+    /// Allocate the complete accumulator before adding any terms.
+    fn accumulator(len: usize) -> Result<Vec<Real>, ExtractionError> {
+        let mut row = reserved_row(len)?;
+        row.resize(len, Real::zero());
+        Ok(row)
+    }
+
     /// Align powers and add coefficients when both expressions use a common variable or a constant.
-    fn add(self, other: Self) -> Option<Self> {
-        let symbol = merge_symbol(self.symbol, other.symbol)?;
+    fn add(self, other: Self) -> Result<Self, ExtractionError> {
+        let symbol = merge_symbol(self.symbol, other.symbol).ok_or(ExtractionError::Unsupported)?;
         let len = self.coefficients.len().max(other.coefficients.len());
-        let mut coefficients = vec![Real::zero(); len];
+        let mut coefficients = Self::accumulator(len)?;
         for (index, coefficient) in self.coefficients.into_iter().enumerate() {
             coefficients[index] = coefficients[index].clone() + coefficient;
         }
         for (index, coefficient) in other.coefficients.into_iter().enumerate() {
             coefficients[index] = coefficients[index].clone() + coefficient;
         }
-        Some(Self {
+        Ok(Self {
             symbol,
             coefficients,
         })
     }
 
     /// Convolve the ascending coefficients and decline operands with different variables.
-    fn multiply(self, other: Self) -> Option<Self> {
-        let symbol = merge_symbol(self.symbol, other.symbol)?;
-        let mut coefficients =
-            vec![Real::zero(); self.coefficients.len() + other.coefficients.len() - 1];
+    fn multiply(self, other: &Self) -> Result<Self, ExtractionError> {
+        let symbol = merge_symbol(self.symbol, other.symbol).ok_or(ExtractionError::Unsupported)?;
+        let len = self
+            .coefficients
+            .len()
+            .checked_add(other.coefficients.len() - 1)
+            .ok_or(ExtractionError::StorageUnavailable)?;
+        let mut coefficients = Self::accumulator(len)?;
         for (left_index, left) in self.coefficients.into_iter().enumerate() {
             for (right_index, right) in other.coefficients.iter().enumerate() {
                 let index = left_index + right_index;
                 coefficients[index] = coefficients[index].clone() + left.clone() * right.clone();
             }
         }
-        Some(Self {
+        Ok(Self {
             symbol,
             coefficients,
         })
     }
 
     /// Form a nonnegative integer power by repeated multiplication. Exponent zero returns one.
-    fn powi(self, exponent: i64) -> Option<Self> {
+    fn powi(self, exponent: i64) -> Result<Self, ExtractionError> {
         if exponent < 0 {
-            return None;
+            return Err(ExtractionError::Unsupported);
         }
-        let mut result = Self::constant(Real::one());
+        let mut result = Self::constant(Real::one())?;
         for _ in 0..exponent {
-            result = result.multiply(self.clone())?;
+            result = result.multiply(&self)?;
         }
-        Some(result)
+        Ok(result)
     }
 }
 
 /// Extract constants, one symbol and polynomial arithmetic. Division requires an invertible
-/// constant denominator. Unsupported functions and distinct symbols return no polynomial.
-fn collect_univariate_polynomial(expression: &Expr) -> Option<ExtractedPolynomial> {
+/// constant denominator. Unsupported functions and distinct symbols are
+/// separate from a refused coefficient row. Constant evaluation and scalar arithmetic
+/// may allocate outside these checks.
+pub(crate) fn collect_univariate_polynomial(
+    expression: &Expr,
+) -> Result<ExtractedPolynomial, ExtractionError> {
     match expression {
-        Expr::Constant(value) => Some(ExtractedPolynomial::constant(value.clone())),
-        Expr::Symbol(symbol) => Some(ExtractedPolynomial::symbol(symbol.id)),
+        Expr::Constant(value) => ExtractedPolynomial::constant(value.clone()),
+        Expr::Symbol(symbol) => ExtractedPolynomial::symbol(symbol.id),
         Expr::Add(left, right) => {
             collect_univariate_polynomial(left)?.add(collect_univariate_polynomial(right)?)
         }
         Expr::Sub(left, right) => collect_univariate_polynomial(left)?
             .add(collect_univariate_polynomial(right)?.scale(-Real::one())),
-        Expr::Neg(value) => Some(collect_univariate_polynomial(value)?.scale(-Real::one())),
+        Expr::Neg(value) => Ok(collect_univariate_polynomial(value)?.scale(-Real::one())),
         Expr::Mul(left, right) => {
-            collect_univariate_polynomial(left)?.multiply(collect_univariate_polynomial(right)?)
+            collect_univariate_polynomial(left)?.multiply(&collect_univariate_polynomial(right)?)
         }
         Expr::Div(left, right) => {
-            let denominator = constant_value(right)?;
-            let reciprocal = (Real::one() / denominator).ok()?;
-            Some(collect_univariate_polynomial(left)?.scale(reciprocal))
+            let denominator = constant_value(right).ok_or(ExtractionError::Unsupported)?;
+            let reciprocal =
+                (Real::one() / denominator).map_err(|_| ExtractionError::Unsupported)?;
+            Ok(collect_univariate_polynomial(left)?.scale(reciprocal))
         }
         Expr::PowI(value, exponent) => collect_univariate_polynomial(value)?.powi(*exponent),
         Expr::Sqrt(_)
@@ -2175,7 +2274,7 @@ fn collect_univariate_polynomial(expression: &Expr) -> Option<ExtractedPolynomia
         | Expr::Asin(_)
         | Expr::Acos(_)
         | Expr::Acosh(_)
-        | Expr::Atanh(_) => None,
+        | Expr::Atanh(_) => Err(ExtractionError::Unsupported),
     }
 }
 
@@ -2202,22 +2301,24 @@ fn constant_value(expression: &Expr) -> Option<Real> {
 fn isolate_square_free_roots(
     polynomial: &[Real],
     config: &RootIsolationConfig,
-) -> Option<Vec<IsolatedRootInterval>> {
+) -> Result<Vec<IsolatedRootInterval>, SturmError> {
     let policy = config.policy;
-    let sturm = UnivariateSturmSequence::new(polynomial, policy)?;
-    let bound = power_of_two_fujiwara_bound(polynomial)?;
+    let sturm = UnivariateSturmSequence::from_coefficients(polynomial, policy)?;
+    let bound = power_of_two_fujiwara_bound(polynomial).ok_or(SturmError::Undecided)?;
     let lower = -bound.clone();
     let upper = bound;
-    if sign_at(&sturm.polynomials[0], &lower, policy)? == Ordering::Equal
-        || sign_at(&sturm.polynomials[0], &upper, policy)? == Ordering::Equal
+    if sign_at(&sturm.polynomials[0], &lower, policy).ok_or(SturmError::Undecided)?
+        == Ordering::Equal
+        || sign_at(&sturm.polynomials[0], &upper, policy).ok_or(SturmError::Undecided)?
+            == Ordering::Equal
     {
         // Fujiwara's inequality is strict at these endpoints.  Refuse to use
         // a broken bound rather than silently changing the open-interval
         // counting invariant below.
-        return None;
+        return Err(SturmError::Undecided);
     }
-    let root_count = sturm.count_distinct_roots(&lower, &upper, policy)?;
-    let mut intervals = Vec::new();
+    let root_count = sturm.root_count(&lower, &upper, policy)?;
+    let mut intervals = reserved_row(root_count)?;
     isolate_interval(
         &sturm,
         SturmIsolationNode {
@@ -2231,7 +2332,7 @@ fn isolate_square_free_roots(
         config,
         &mut intervals,
     )?;
-    Some(intervals)
+    Ok(intervals)
 }
 
 /// One open cell in the square-free bisection tree. Known endpoint roots are owned separately.
@@ -2257,7 +2358,7 @@ fn isolate_interval(
     node: SturmIsolationNode,
     config: &RootIsolationConfig,
     intervals: &mut Vec<IsolatedRootInterval>,
-) -> Option<()> {
+) -> Result<(), SturmError> {
     let SturmIsolationNode {
         lower,
         upper,
@@ -2268,10 +2369,11 @@ fn isolate_interval(
     } = node;
     let policy = config.policy;
     if root_count == 0 {
-        return Some(());
+        return Ok(());
     }
     if root_count == 1 {
-        let refine = should_refine_one_root_interval(&lower, &upper, config, refinement_step)?;
+        let refine = should_refine_one_root_interval(&lower, &upper, config, refinement_step)
+            .ok_or(SturmError::Undecided)?;
         if !lower_is_root && !upper_is_root && !refine {
             intervals.push(IsolatedRootInterval {
                 lower,
@@ -2279,14 +2381,17 @@ fn isolate_interval(
                 exact_root: None,
                 distinct_root_count: 1,
             });
-            return Some(());
+            return Ok(());
         }
     }
 
-    crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).ok()?;
-    let midpoint = ((lower.clone() + upper.clone()) / Real::from(2)).ok()?;
+    crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
+        .map_err(|_| SturmError::Undecided)?;
+    let midpoint =
+        ((lower.clone() + upper.clone()) / Real::from(2)).map_err(|_| SturmError::Undecided)?;
     let first = &sturm.polynomials[0];
-    let midpoint_is_root = sign_at(first, &midpoint, policy)? == Ordering::Equal;
+    let midpoint_is_root =
+        sign_at(first, &midpoint, policy).ok_or(SturmError::Undecided)? == Ordering::Equal;
     // For a square-free Sturm chain, V(a)-V(b) counts roots in (a,b].  Remove
     // a midpoint root from the raw left count; the parent's open-interval
     // count then determines the disjoint right count without a second walk of
@@ -2294,13 +2399,18 @@ fn isolate_interval(
     // already excluded from that invariant.
     let midpoint_count = usize::from(midpoint_is_root);
     let left_count = sturm
-        .count_distinct_roots(&lower, &midpoint, policy)?
-        .checked_sub(midpoint_count)?;
+        .root_count(&lower, &midpoint, policy)?
+        .checked_sub(midpoint_count)
+        .ok_or(SturmError::Undecided)?;
     let right_count = root_count
-        .checked_sub(midpoint_count)?
-        .checked_sub(left_count)?;
+        .checked_sub(midpoint_count)
+        .ok_or(SturmError::Undecided)?
+        .checked_sub(left_count)
+        .ok_or(SturmError::Undecided)?;
     let child_refinement_step = if root_count == 1 {
-        refinement_step.checked_add(1)?
+        refinement_step
+            .checked_add(1)
+            .ok_or(SturmError::Undecided)?
     } else {
         0
     };
@@ -2554,26 +2664,37 @@ fn derivative_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
 
 /// Run the Euclidean algorithm over the admitted exact coefficients and normalize the surviving factor to monic form.
 pub(crate) fn polynomial_gcd(
+    left: Vec<Real>,
+    right: Vec<Real>,
+    policy: PredicatePolicy,
+) -> Option<Vec<Real>> {
+    gcd_for_proof(left, right, policy).ok()
+}
+
+/// Preserve unavailable row storage separately from a nonrational coefficient
+/// or an undecided field reduction. Normalize the surviving factor to monic form.
+pub(crate) fn gcd_for_proof(
     mut left: Vec<Real>,
     mut right: Vec<Real>,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
+) -> Result<Vec<Real>, SturmError> {
     let policy = policy.certified_only();
-    left = trim_polynomial(left, policy)?;
-    right = trim_polynomial(right, policy)?;
-    if let Some(gcd) = primitive_integer_polynomial_gcd(&left, &right) {
-        return monic_normalize(gcd, policy);
+    left = trim_polynomial(left, policy).ok_or(SturmError::Undecided)?;
+    right = trim_polynomial(right, policy).ok_or(SturmError::Undecided)?;
+    if let Some(gcd) = primitive_gcd_rows(&left, &right)? {
+        return monic_normalize(gcd, policy).ok_or(SturmError::Undecided);
     }
     loop {
-        let right_is_zero = trimmed_polynomial_is_zero(&right, policy)?;
+        let right_is_zero =
+            trimmed_polynomial_is_zero(&right, policy).ok_or(SturmError::Undecided)?;
         if right_is_zero {
             break;
         }
-        let (_, remainder) = polynomial_div_rem_trimmed(left, &right, policy)?;
+        let (_, remainder) = divide_trimmed(left, &right, policy)?;
         left = right;
         right = remainder;
     }
-    monic_normalize(left, policy)
+    monic_normalize(left, policy).ok_or(SturmError::Undecided)
 }
 
 /// Count distinct roots of the square-free common divisor in (lower, upper]. Empty or reversed bounds return false.

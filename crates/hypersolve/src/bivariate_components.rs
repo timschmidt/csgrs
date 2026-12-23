@@ -75,6 +75,9 @@ pub fn extract_bivariate_axis_components(
     let report = extract_bivariate_polynomial_system_axis_factors(&equations[0], &equations[1]);
     if report.status != BivariatePolynomialAxisFactorStatus::Reduced {
         return match report.status {
+            BivariatePolynomialAxisFactorStatus::StorageUnavailable => {
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            }
             BivariatePolynomialAxisFactorStatus::BudgetExhausted => {
                 Classification::Uncertain(UncertaintyReason::BudgetExhausted)
             }
@@ -177,6 +180,9 @@ pub fn extract_bivariate_system_components(
                 config,
             );
             let component = match report.status {
+                BivariatePolynomialComponentStatus::StorageUnavailable => {
+                    return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                }
                 BivariatePolynomialComponentStatus::BudgetExhausted => {
                     return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
                 }

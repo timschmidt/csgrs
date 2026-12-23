@@ -333,6 +333,9 @@ impl PolynomialCurveSet2 {
         let exchanged =
             decompose_bivariate_curve(&exchanged, &domain, topology.config()).map_err(|error| {
                 blocked(match error {
+                    BivariateTopologyError::StorageUnavailable => {
+                        UncertaintyReason::StorageUnavailable
+                    }
                     BivariateTopologyError::DegreeLimit
                     | BivariateTopologyError::RefinementLimit
                     | BivariateTopologyError::BudgetExhausted => UncertaintyReason::BudgetExhausted,
@@ -996,6 +999,7 @@ impl PolynomialCurveBranch2 {
         .map_err(|error| {
             use hypersolve::bivariate_topology::BivariateTopologyError;
             blocked(match error {
+                BivariateTopologyError::StorageUnavailable => UncertaintyReason::StorageUnavailable,
                 BivariateTopologyError::BudgetExhausted
                 | BivariateTopologyError::DegreeLimit
                 | BivariateTopologyError::RefinementLimit => UncertaintyReason::BudgetExhausted,

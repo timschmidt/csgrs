@@ -70,9 +70,9 @@ fn expect_source_error(
 }
 
 #[test]
-/// Checks invalid domain/zero polynomial, degree/work limits and a successful empty retry.
-/// The vertical-component category assertion is direct error classification;
-/// it does not assert that all vertical sources are rejected by the importer.
+/// Import invalid domains, a zero polynomial and over-budget sources before
+/// retrying a valid empty model. Check vertical components and storage refusal
+/// directly at the diagnostic boundary without forcing an allocation failure.
 fn svg_adapter_preserves_polynomial_failure_categories() {
     let parabola: &[&[i32]] = &[&[1, 2], &[], &[-2]];
     expect_source_error(
@@ -88,6 +88,10 @@ fn svg_adapter_preserves_polynomial_failure_categories() {
     assert_eq!(
         ValidationError::PolynomialTopology(BivariateTopologyError::VerticalComponent).kind(),
         ValidationErrorKind::Unsupported,
+    );
+    assert_eq!(
+        ValidationError::PolynomialTopology(BivariateTopologyError::StorageUnavailable).kind(),
+        ValidationErrorKind::ResourceUnavailable,
     );
     expect_source_error(
         &unused_source(parabola, [-1, 1, -1, 1], 0),

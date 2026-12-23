@@ -417,10 +417,10 @@ pub(super) fn trivariate_repeated_cubic_axis_factorizations(
     axis: usize,
 ) -> Result<
     Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>,
-    hypersolve::work_budget::BudgetExceeded,
+    hypersolve::trivariate_arithmetic::AxisFactorError,
 > {
     if let Some(exceeded) = hypersolve::work_budget::exhaustion() {
-        return Err(exceeded);
+        return Err(hypersolve::trivariate_arithmetic::AxisFactorError::BudgetExceeded(exceeded));
     }
     let Some((raw, remaining)) = trivariate_repeated_cubic_factor_coefficients(polynomial, axis)
     else {
@@ -989,7 +989,12 @@ pub(super) fn trivariate_bounded_factor_sign_with_budget(
         let factorizations = match factorizations {
             Ok(Some(factorizations)) => factorizations,
             Ok(None) => continue,
-            Err(_) => {
+            Err(hypersolve::trivariate_arithmetic::AxisFactorError::StorageUnavailable) => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
+            Err(hypersolve::trivariate_arithmetic::AxisFactorError::BudgetExceeded(_)) => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
                 ));

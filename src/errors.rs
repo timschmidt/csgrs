@@ -183,6 +183,8 @@ pub enum ValidationError {
         ExactCurveError,
     ),
     /// Polynomial topology reconstruction failed with its original solver cause.
+    /// A refused proof buffer maps to [`ValidationErrorKind::ResourceUnavailable`].
+    /// Degree, refinement and work limits map to [`ValidationErrorKind::ResourceExhausted`].
     #[error("polynomial topology failed: {0:?}")]
     PolynomialTopology(
         /// Original topology solver diagnostic, retained outside the error source chain.
@@ -655,6 +657,9 @@ impl ValidationError {
                 _ => ValidationErrorKind::Geometry,
             },
             Self::PolynomialTopology(error) => match error {
+                hypercurve::BivariateTopologyError::StorageUnavailable => {
+                    ValidationErrorKind::ResourceUnavailable
+                },
                 hypercurve::BivariateTopologyError::InvalidDomain
                 | hypercurve::BivariateTopologyError::ParameterOutsideDomain
                 | hypercurve::BivariateTopologyError::ZeroPolynomial => {

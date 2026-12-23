@@ -976,6 +976,9 @@ mod quartic_tests {
             }),
             GeometryError::Numeric(hyperreal::Problem::Cancelled),
             GeometryError::PolynomialTopology(
+                hypersolve::bivariate_topology::BivariateTopologyError::StorageUnavailable,
+            ),
+            GeometryError::PolynomialTopology(
                 hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted,
             ),
             GeometryError::PlanarClassificationUnresolved(

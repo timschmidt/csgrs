@@ -5,6 +5,38 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve polynomial storage and Hyperpath ray replay (2026-12-23)
+
+Handle `StorageUnavailable` in exhaustive matches on the following types.
+
+- Hypersolve root reports use `RootIsolationStatus`,
+  `AlgebraicRootRepresentationStatus`, `DescartesRootCountStatus`,
+  `BernsteinRootCountStatus` and `BernsteinSubdivisionStatus`.
+- Hypersolve factor and topology queries use
+  `BivariatePolynomialAxisFactorStatus`, `BivariatePolynomialComponentStatus`
+  and `BivariateTopologyError`.
+- Hyperpath reports a blocked cubic-ray root proof through
+  `CurveArrangementLoopRoleBlocker`.
+- CSGRS retains the topology error in `ValidationError::PolynomialTopology`
+  and classifies a storage refusal as `ValidationErrorKind::ResourceUnavailable`.
+
+A refused coefficient or proof buffer gives no root count, factor or
+loop classification. Retry the affected query when storage is available.
+An empty list in a failed report carries no geometric conclusion.
+
+Three functions in `hypersolve::trivariate_arithmetic` now return
+`AxisFactorError` in the error arm of `Result`.
+
+- `trivariate_normalize_and_divide_linear_axis_factor`
+- `trivariate_quadratic_axis_factorizations`
+- `trivariate_rational_multi_affine_axis_factorizations`
+
+Match `AxisFactorError::BudgetExceeded(receipt)` to access the previous
+`BudgetExceeded` value, including `receipt.kind()`. Handle
+`AxisFactorError::StorageUnavailable` separately. Increasing the work budget
+alone cannot guarantee a successful allocation. The existing `Ok(None)`
+cases retain their meanings.
+
 ## Hypercurve control storage (2026-12-22)
 
 Add `CurveError::StorageUnavailable` to exhaustive matches. A refused

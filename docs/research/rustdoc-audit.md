@@ -57774,6 +57774,116 @@ Local evidence branch `rustdoc-sturm-proof-storage-20261223` at
 `8d310b07c74f928217c6a23b3f2ddcc77e81331e` retains `docs/evidence/2026-12-23-sturm-proof-storage`
 (280 files, 1,214,586 bytes, digest `2349b690d08262678234643e37412e1271712c0c2e73991a104646b7ecc9b945`).
 
+## Axis and root census storage (23 December 2026)
+
+**Scope.** P4–P6, P10, P14, P17–P20 and P35–P37, admission §7.
+The solver owns dense expression coefficients, axis content and
+the distinct-root census. The consumers own the translation of a
+failed proof into their public diagnostics. See the [migration
+entry](../MIGRATIONS.md#hypersolve-polynomial-storage-and-hyperpath-ray-replay-2026-12-23)
+and the [cost record](feature-tradeoffs.md#axis-and-root-census-storage-23-december-2026).
+
+**Witnesses.** On `e7784aa97`, the unit-square system
+(x¹⁰ + c)(1 + y), (x¹⁰ + c)(2 + y) has a positive common factor
+for c = 1 or √2. Refusing an 88-byte modular image aborted the
+rational case. A refused row in the field case yielded
+`Decided(None)`. Replaying the two real roots of x¹⁰ − 1 under
+refusal reported `UnsupportedIsolationStatus`. WASI exposed an
+additional 288-byte allocation in expression multiplication while
+testing the output list. The two layouts coincide on that target.
+`crates/hypersolve/tests/tensor_sign_storage.rs` checks both failures
+separately, the two modular buffers, derivative, rank flags,
+intervals, factor and topology diagnostics, and successful retries.
+The valid census accepts reversed order and preserves both selectors.
+
+**Reviewed paths.** In `crates/hypersolve/src/integer_interpolation.rs`
+the modular GCD eliminates without retaining quotient coefficients.
+A degree-preserving image still needs the existing reconstruction
+and exact divisibility checks for a nonconstant candidate.
+`crates/hypersolve/src/root_isolation.rs` now supplies the same
+checked coefficient expansion to isolation, variation bounds and
+`crates/hypersolve/src/algebraic.rs`. Multiplication borrows its
+right operand. Distinct symbols, unsupported expressions and
+noninvertible constant denominators still decline extraction.
+At infinity each member contributes its leading sign with parity
+correction on the left. V(−∞) − V(+∞) gives the total number of
+distinct roots. For each valid selector V(upper) − V(+∞) counts
+the roots strictly to its right. With the total count and one root
+per selector, distinct ranks certify complete coverage. An explicit
+lower-endpoint witness still requires closed ownership.
+
+Reviewed axis extraction and rootless saturation in
+`crates/hypersolve/src/curve_resultant.rs`, component classification
+in `crates/hypersolve/src/bivariate_components.rs`, and GCD and
+vertical-component propagation in
+`crates/hypersolve/src/bivariate_topology.rs`,
+`crates/hypersolve/src/bivariate_topology/multiplicity.rs` and
+`crates/hypersolve/src/bivariate_topology/vertical.rs`.
+`crates/hypersolve/src/trivariate_arithmetic.rs` retains the budget
+receipt separately from storage refusal. The existing denial and
+exact-division retry in
+`crates/hypersolve/src/curve_resultant/tests/component_budget.rs`
+also checks the wrapped denial kind.
+
+Followed polynomial topology and mapped components in
+`crates/hypercurve/src/polynomial_curve.rs` and
+`crates/hypercurve/src/polynomial_curve_mapped_components.rs`.
+Checked offset consumers in
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs`,
+`crates/hypercurve/src/bezier_offset/multivariate_sign.rs`,
+`crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`
+and `crates/hypercurve/src/bezier_offset/parallel_components.rs`.
+The single active cubic ray in `crates/hyperpath/src/curve_cell.rs`
+moves the report's root list directly. A coincident equation cannot
+supply a finite list. Checked the tensor and resource paths in
+`crates/hyperbrep/src/geometry/implicit_tensor.rs`,
+`crates/hyperbrep/src/error.rs` and
+`crates/hyperbrep/src/geometry/root_candidates.rs`.
+`src/errors.rs` classifies the retained topology failure as
+`ResourceUnavailable`. `tests/svg_polynomial_replay.rs` checks
+that mapping directly alongside the importer budget and retry cases.
+
+**Checks.** All 714 solver unit tests and 241 tests in 14 integration
+targets passed in debug and release. All 18 doctests passed.
+Three solver targets passed 47 tests each on native Linux and WASI
+without defaults. The Hyperpath library and two integration targets
+passed 533 release and 530 WASI tests. The focused Hypercurve release
+selection passed 91 tests. HyperBREP passed 757 unit and 739
+integration tests across 87 integration binaries in release. All
+three SVG polynomial replay tests passed. Formatting, diff checks,
+all-feature library and test checks and Clippy for the four kernel
+crates, the CSGRS all-feature library check and SVG library and
+test Clippy passed. The session waiver applies to full CI.
+The two policies gave identical before/after report and trace files
+for the four probes, including the comparison and common-scale counts
+now pinned by tests. These examples do not cover arbitrary algebraic
+degree, resource limits or all allocations in a proof.
+
+**Documentation.** Public and private builds, links and derived
+methods passed with all features and without defaults for the four
+kernel libraries and with SVG alone for CSGRS. All 23 changed Rust
+files appear in compiler inventories. The four test configurations
+included every source under their library roots. Expanded lists
+matched 714 solver, 3,099 curve, 13 path and 757 BREP unit tests
+plus 17 allocation and three SVG integration tests. The ordinary
+inventories' missing entries were derived members. The hidden
+render lacked prose for 201 solver, 110 curve, 143 path, 61 BREP
+and three allocation-test Eq witnesses. Verified their generated
+companion indexes and annotated copies separately. The raw HTML
+still has those omissions.
+
+The repository scan found literal documentation for 99,770 of
+101,530 parsed declarations, including all 1,248 block-local items.
+The same 1,760 exceptions as the parent resolve to 1,757 module
+links with inner documentation and three README inclusions.
+This checks the inventory. The semantic review here covers only
+the paths above. Optional GCD projections, reconstruction, scalar
+operations, shared ownership and outer allocations remain open.
+
+Local evidence branch `rustdoc-axis-census-storage-20261223` at
+`7806130013bc599eccf5f4055b4e8fee5ed764ef` retains `docs/evidence/2026-12-23-axis-census-storage`
+(263 files, 1,225,812 bytes, digest `a2f343f94e6ad82a960b01db867820966a2f74905cc2f8473314eb747a4e6fbe`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57781,10 +57891,11 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Follow the remaining optional Sturm proofs in root refinement,
-closed interval exclusion, curve resultants and selected fibers.
-Check scalar evaluation scratch space, Sturm-Tarski normalization,
-retained chain owners and selection tables. Distinguish a refused
+Follow optional Sturm and GCD results in root refinement,
+closed interval exclusion, remaining resultants and selected fibers.
+Check modular reconstruction, exact division, inverse arithmetic,
+constant evaluation, scalar scratch space, Sturm-Tarski normalization,
+outer report lists, shared chain owners and selection tables. Distinguish a refused
 row from an undecided sign before an alternative proof or a
 negative cache entry. Check the allocating polynomial, rational
 and spline substitution reports,

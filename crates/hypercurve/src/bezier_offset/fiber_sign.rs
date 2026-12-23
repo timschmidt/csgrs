@@ -408,6 +408,11 @@ fn selected_fiber_without_vertical_content(
         BivariatePolynomialAxisFactorStatus::ZeroSystem => {
             return Ok(Classification::Decided(None));
         }
+        BivariatePolynomialAxisFactorStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         BivariatePolynomialAxisFactorStatus::BudgetExhausted => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,

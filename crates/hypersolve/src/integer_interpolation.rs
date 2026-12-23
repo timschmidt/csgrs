@@ -35,31 +35,40 @@ pub(crate) fn primitive_integer_polynomial(polynomial: &[Real]) -> Option<Vec<Re
 /// Return the positive-leading primitive GCD over the rationals, using modular images followed by
 /// a signed pseudo-remainder fallback. Two zero inputs give one zero coefficient.
 pub(crate) fn primitive_integer_polynomial_gcd(left: &[Real], right: &[Real]) -> Option<Vec<Real>> {
-    let mut left = primitive_integer_coefficients(left)?;
-    let mut right = primitive_integer_coefficients(right)?;
+    primitive_gcd_rows(left, right).ok().flatten()
+}
+
+/// Clear two rational rows, keeping storage failure separate from a field
+/// coefficient. Only an inconclusive modular image permits the exact
+/// pseudo-remainder fallback. Empty input represents the zero polynomial.
+pub(crate) fn primitive_gcd_rows(
+    left: &[Real],
+    right: &[Real],
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    let integer = |row: &[Real]| -> Result<Option<Vec<BigInt>>, TryReserveError> {
+        if row.is_empty() {
+            return Ok(Some(trim_integer_polynomial(reserved_row(1)?)));
+        }
+        Ok(rational_integer_row(row)?.map(trim_integer_polynomial))
+    };
+    let Some(mut left) = integer(left)? else {
+        return Ok(None);
+    };
+    let Some(mut right) = integer(right)? else {
+        return Ok(None);
+    };
     if left.len() < right.len() {
         std::mem::swap(&mut left, &mut right);
     }
-    if let Some(gcd) = modular_integer_polynomial_gcd(&left, &right) {
-        return Some(
-            gcd.into_iter()
-                .map(Rational::from_bigint)
-                .map(Real::from)
-                .collect(),
-        );
+    if let Some(gcd) = modular_integer_polynomial_gcd(&left, &right)? {
+        return real_row(gcd).map(Some);
     }
     while !is_zero_integer_polynomial(&right) {
         let remainder = primitive_pseudo_remainder(left, &right);
         left = right;
         right = remainder;
     }
-    Some(
-        primitive_integer_part(left)
-            .into_iter()
-            .map(Rational::from_bigint)
-            .map(Real::from)
-            .collect(),
-    )
+    real_row(primitive_integer_part(left)).map(Some)
 }
 
 /// Divides exact rational polynomials through their primitive integer parts.
@@ -409,20 +418,18 @@ fn primitive_integer_signed_sequence(
 
 /// Run Euclidean division in the prime field and scale the last nonzero row to monic. The integer
 /// GCD caller admits only degree-preserving reductions of nonzero inputs.
-fn modular_polynomial_gcd(mut left: Vec<u64>, mut right: Vec<u64>, prime: u64) -> Option<Vec<u64>> {
-    modular_trim(&mut left);
-    modular_trim(&mut right);
-    while !modular_is_zero(&right) {
-        let remainder = modular_polynomial_remainder(left, &right, prime)?;
-        left = right;
-        right = remainder;
+fn modular_polynomial_gcd(left: &mut Vec<u64>, right: &mut Vec<u64>, prime: u64) -> Option<()> {
+    modular_trim(left);
+    modular_trim(right);
+    while !modular_is_zero(right) {
+        modular_eliminate(left, right, prime, |_, _| {})?;
+        std::mem::swap(left, right);
     }
-    modular_trim(&mut left);
     let leading_inverse = modular_power(*left.last()?, prime.checked_sub(2)?, prime);
-    for coefficient in &mut left {
+    for coefficient in left {
         *coefficient = modular_multiply(*coefficient, leading_inverse, prime);
     }
-    Some(left)
+    Some(())
 }
 
 /// Return the remainder component of prime-field division by a trimmed nonzero divisor.
@@ -447,20 +454,35 @@ fn modular_polynomial_div_rem(
     modular_trim(&mut dividend);
     let divisor_degree = divisor.len().checked_sub(1)?;
     let mut quotient = vec![0; dividend.len().saturating_sub(divisor_degree).max(1)];
+    modular_eliminate(&mut dividend, divisor, prime, |shift, scale| {
+        quotient[shift] = scale
+    })?;
+    modular_trim(&mut quotient);
+    Some((quotient, dividend))
+}
+
+/// Reduce a trimmed dividend in place by a nonzero trimmed divisor.
+/// Only callers that need the quotient retain the canceled leading scales.
+fn modular_eliminate(
+    dividend: &mut Vec<u64>,
+    divisor: &[u64],
+    prime: u64,
+    mut record: impl FnMut(usize, u64),
+) -> Option<()> {
+    let divisor_degree = divisor.len().checked_sub(1)?;
     let inverse = modular_power(*divisor.last()?, prime.checked_sub(2)?, prime);
-    while !modular_is_zero(&dividend) && dividend.len() >= divisor.len() {
+    while !modular_is_zero(dividend) && dividend.len() >= divisor.len() {
         let shift = dividend.len() - divisor.len();
         let scale = modular_multiply(*dividend.last()?, inverse, prime);
-        quotient[shift] = scale;
+        record(shift, scale);
         for (index, coefficient) in divisor.iter().enumerate().take(divisor_degree + 1) {
             let product = modular_multiply(scale, *coefficient, prime);
             let target = shift + index;
             dividend[target] = (dividend[target] + prime - product) % prime;
         }
-        modular_trim(&mut dividend);
+        modular_trim(dividend);
     }
-    modular_trim(&mut quotient);
-    Some((quotient, dividend))
+    Some(())
 }
 
 /// Use the extended Euclidean recurrence modulo a trimmed nonconstant polynomial over the prime
@@ -560,9 +582,12 @@ fn modular_is_zero(polynomial: &[u64]) -> bool {
 /// degree seen and requiring exact divisibility makes every returned result a
 /// complete characteristic-zero certificate. Exhausting the reconstruction
 /// schedule deliberately falls through to the fraction-free PRS.
-fn modular_integer_polynomial_gcd(left: &[BigInt], right: &[BigInt]) -> Option<Vec<BigInt>> {
+fn modular_integer_polynomial_gcd(
+    left: &[BigInt],
+    right: &[BigInt],
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
     if is_zero_integer_polynomial(left) || is_zero_integer_polynomial(right) {
-        return None;
+        return Ok(None);
     }
     let mut next_prime = 2_147_483_647_u64;
     let mut best_degree = None;
@@ -574,22 +599,29 @@ fn modular_integer_polynomial_gcd(left: &[BigInt], right: &[BigInt]) -> Option<V
     // height before the complete PRS fallback; geometric repeated factors are
     // ordinarily much smaller.
     for _ in 0..256 {
-        let prime = previous_prime(next_prime)?;
-        next_prime = prime.checked_sub(2)?;
-        let reduce = |polynomial: &[BigInt]| {
-            polynomial
-                .iter()
-                .map(|coefficient| bigint_modulo_u64(coefficient, prime))
-                .collect::<Vec<_>>()
+        let Some(prime) = previous_prime(next_prime) else {
+            return Ok(None);
         };
-        let (left_modular, right_modular) = (reduce(left), reduce(right));
-        if left_modular.last() == Some(&0) || right_modular.last() == Some(&0) {
+        let Some(next) = prime.checked_sub(2) else {
+            return Ok(None);
+        };
+        next_prime = next;
+        // Keep only the monic image during reconstruction and exact division.
+        // Retaining the spent row here raises the peak for equal-degree factors.
+        let mut modular_gcd = reserved_row(left.len())?;
+        let mut divisor = reserved_row(right.len())?;
+        modular_gcd.extend(left.iter().map(|value| bigint_modulo_u64(value, prime)));
+        divisor.extend(right.iter().map(|value| bigint_modulo_u64(value, prime)));
+        if modular_gcd.last() == Some(&0) || divisor.last() == Some(&0) {
             continue;
         }
-        let modular_gcd = modular_polynomial_gcd(left_modular, right_modular, prime)?;
+        if modular_polynomial_gcd(&mut modular_gcd, &mut divisor, prime).is_none() {
+            return Ok(None);
+        }
+        drop(divisor);
         let degree = modular_gcd.len().saturating_sub(1);
         if degree == 0 {
-            return Some(vec![BigInt::one()]);
+            return Ok(Some(vec![BigInt::one()]));
         }
         match best_degree {
             Some(best) if degree > best => continue,
@@ -600,12 +632,17 @@ fn modular_integer_polynomial_gcd(left: &[BigInt], right: &[BigInt]) -> Option<V
                 reconstruction_images = 0;
             }
         }
-        extend_modular_reconstruction(&mut reconstruction, &modular_gcd, prime)?;
+        if extend_modular_reconstruction(&mut reconstruction, &modular_gcd, prime).is_none() {
+            return Ok(None);
+        }
+        drop(modular_gcd);
         reconstruction_images += 1;
         if !reconstruction_images.is_multiple_of(4) {
             continue;
         }
-        let (reconstruction_modulus, coefficients) = reconstruction.as_ref()?;
+        let Some((reconstruction_modulus, coefficients)) = reconstruction.as_ref() else {
+            return Ok(None);
+        };
         let Some(candidate) =
             reconstruct_primitive_rational_polynomial(reconstruction_modulus, coefficients)
         else {
@@ -615,10 +652,10 @@ fn modular_integer_polynomial_gcd(left: &[BigInt], right: &[BigInt]) -> Option<V
             && integer_polynomial_exact_quotient(left, &candidate).is_some()
             && integer_polynomial_exact_quotient(right, &candidate).is_some()
         {
-            return Some(candidate);
+            return Ok(Some(candidate));
         }
     }
-    None
+    Ok(None)
 }
 
 /// Extend coefficientwise Chinese remaindering by a fresh prime. The first image sets the width. A
@@ -1340,7 +1377,10 @@ mod tests {
         let left = multiply_integer_polynomials(&factor, &[BigInt::from(-2_i8), BigInt::one()]);
         let right = multiply_integer_polynomials(&factor, &[BigInt::from(3_i8), BigInt::one()]);
 
-        assert_eq!(modular_integer_polynomial_gcd(&left, &right), Some(factor));
+        assert_eq!(
+            modular_integer_polynomial_gcd(&left, &right).unwrap(),
+            Some(factor)
+        );
     }
 
     /// Compare a degree-17 modular inverse with its finite geometric sum and decline zero divisors

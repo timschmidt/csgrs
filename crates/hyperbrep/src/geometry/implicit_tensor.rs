@@ -404,6 +404,7 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
         Factor::Reduced => Ok(report
             .reduced_equations
             .expect("a reduced report carries both equations")),
+        Factor::StorageUnavailable => Err(BivariateTopologyError::StorageUnavailable),
         Factor::BudgetExhausted => Err(BivariateTopologyError::BudgetExhausted),
         Factor::ZeroSystem => Err(BivariateTopologyError::ZeroPolynomial),
         Factor::UnsupportedCoefficient => Err(BivariateTopologyError::UnsupportedCoefficient),

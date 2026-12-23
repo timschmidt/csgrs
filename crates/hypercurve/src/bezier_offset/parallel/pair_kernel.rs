@@ -951,6 +951,11 @@ impl BezierParallel2 {
             &system.first_equation,
             &system.second_equation,
         );
+        if axis_report.status == BivariatePolynomialAxisFactorStatus::StorageUnavailable {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         if axis_report.status == BivariatePolynomialAxisFactorStatus::BudgetExhausted {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,

@@ -107,6 +107,8 @@ impl Default for BivariateTopologyConfig {
 /// a rational normal form or an unestablished factorization return `Undecided`.
 /// The projection degree limit and shared work budget apply; they do not bound
 /// total coefficient arithmetic or memory. No partial divisor is returned.
+/// Failure to reserve a checked content row returns
+/// [`BivariateTopologyError::StorageUnavailable`].
 pub fn bivariate_polynomial_gcd(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -118,6 +120,8 @@ pub fn bivariate_polynomial_gcd(
 /// A construction that did not publish a partial topology as a complete result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BivariateTopologyError {
+    /// A required axis-factor or polynomial workspace could not be reserved.
+    StorageUnavailable,
     /// At least one axis has equal or reversed endpoints. Each axis must have positive width.
     InvalidDomain,
     /// A requested slice lies outside the retained closed first-parameter domain.

@@ -15,8 +15,9 @@ use hypersolve::{dense_polynomial_tuple_sign, dense_polynomial_tuple_sign_owned}
 use support::{Context, ints, on_axis, sqrt2};
 
 thread_local! {
-    /// Reject one matching row even if scalar arithmetic requests unrelated layouts first.
-    static ROW: Cell<Option<Layout>> = const { Cell::new(None) };
+    /// Reject a matching row after a fixed number of identical layouts.
+    /// Unrelated scalar allocations do not advance the counter.
+    static ROW: Cell<Option<(Layout,usize)>> = const { Cell::new(None) };
     /// Smallest unavailable single allocation while evaluating a previously built polynomial.
     static SIZE_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     /// Size and ordinal of the checked reservation to refuse on this test thread.
@@ -51,11 +52,14 @@ unsafe impl GlobalAlloc for TensorAllocator {
         if refuse
             || ROW
                 .try_with(|slot| {
-                    if slot.get() != Some(layout) {
+                    let Some((target, remaining)) = slot.get() else {
+                        return false;
+                    };
+                    if target != layout {
                         return false;
                     }
-                    slot.set(None);
-                    true
+                    slot.set(remaining.checked_sub(1).map(|n| (target, n)));
+                    remaining == 0
                 })
                 .unwrap_or(false)
             || SIZE_LIMIT
@@ -393,7 +397,13 @@ fn bernstein_output_retries_without_a_second_buffer() {
 
 /// Withhold the first allocation with this exact layout only during the proof.
 fn refuse_row<T, R>(length: usize, prove: impl FnOnce() -> R) -> R {
-    ROW.set(Some(Layout::array::<T>(length).unwrap()));
+    refuse_matching_row::<T, _>(length, 0, prove)
+}
+
+/// Count only matching buffers so a second proof stage can be refused
+/// independently of the first, including on targets with smaller pointers.
+fn refuse_matching_row<T, R>(length: usize, skip: usize, prove: impl FnOnce() -> R) -> R {
+    ROW.set(Some((Layout::array::<T>(length).unwrap(), skip)));
     let result = prove();
     assert_eq!(ROW.take(), None, "proof did not request the expected row");
     result
@@ -578,4 +588,298 @@ fn sturm_dispatch_counts() {
             );
         }
     }
+}
+
+/// The two equations share (x¹⁰ + c). On the unit square c > 0
+/// allows its removal and leaves the two independent linear rows.
+fn axis_equations(c: &Real) -> [hypersolve::BivariatePolynomial; 2] {
+    [1, 2].map(|a| {
+        let mut rows = vec![ints(&[0, 0]); 11];
+        rows[0] = vec![c * Real::from(a), c.clone()];
+        rows[10] = ints(&[a, 1]);
+        hypersolve::BivariatePolynomial::new(rows)
+    })
+}
+
+/// Reject each prime image row of the rational GCD and then a derivative of
+/// the irrational Sturm chain. Neither failure authorizes projection.
+#[test]
+fn refused_axis_proof() {
+    use hypersolve::{BivariatePolynomial, saturate_rootless_bivariate_axis_factors};
+    let (a, b) = (Real::zero(), Real::one());
+    let expected = [1, 2].map(|n| BivariatePolynomial::new(vec![ints(&[n, 1])]));
+    let rational = axis_equations(&b);
+    let run = || saturate_rootless_bivariate_axis_factors(&rational, [[&a, &b]; 2]);
+    // The first column enters gcd(0, column). The following call uses
+    // two degree-ten inputs. All three reference rows precede the first
+    // modular image and may share its layout on a 64-bit host.
+    let skip = if Layout::new::<&hyperreal::Rational>() == Layout::new::<u64>() {
+        3
+    } else {
+        0
+    };
+    for skip in skip..skip + 2 {
+        assert_eq!(
+            refuse_matching_row::<u64, _>(11, skip, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(run(), Classification::Decided(Some(expected.clone())));
+    }
+
+    let field = axis_equations(&Real::from(2).sqrt().unwrap());
+    let run = || saturate_rootless_bivariate_axis_factors(&field, [[&a, &b]; 2]);
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(11, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(10, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(run(), Classification::Decided(Some(expected)));
+}
+
+/// x¹⁰ − 1 has exactly the two real roots ±1. Refuse the isolation
+/// output, chain, rank flags and owned roots separately. A complete retry
+/// must accept both selectors once, in the order supplied by the caller.
+#[test]
+fn refused_census_proof() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, AlgebraicRootRepresentationStatus as Status,
+        IsolatedRootInterval, RootIsolationStatus, isolate_univariate_polynomial_roots,
+        represent_univariate_algebraic_roots_from_reports,
+    };
+    let p = tenth_power_problem();
+    let analysis = p.analyze();
+    let policy = PredicatePolicy::STRICT;
+    let isolate = || isolate_univariate_polynomial_roots(&analysis, policy);
+    let replay = |reports: &[_]| {
+        represent_univariate_algebraic_roots_from_reports(&analysis, reports, policy)
+    };
+    let failed = refuse_row::<IsolatedRootInterval, _>(2, isolate);
+    assert_eq!(failed[0].status, RootIsolationStatus::StorageUnavailable);
+    assert!(failed[0].intervals.is_empty());
+    assert_eq!(replay(&failed)[0].status, Status::StorageUnavailable);
+    let mut reports = isolate();
+    assert_eq!(reports[0].intervals.len(), 2);
+    reports[0].intervals.reverse();
+    let run = || replay(&reports);
+    for refused in [
+        refuse_row::<&hyperreal::Rational, _>(11, run),
+        refuse_row::<bool, _>(2, run),
+        // On wasm32 a nine-coefficient intermediate occupies the same
+        // layout as the two retained roots. Refuse both independently.
+        refuse_row::<Real, _>(9, run),
+        refuse_matching_row::<AlgebraicRootRepresentation, _>(
+            2,
+            usize::from(
+                Layout::array::<Real>(9).unwrap()
+                    == Layout::array::<AlgebraicRootRepresentation>(2).unwrap(),
+            ),
+            run,
+        ),
+    ] {
+        assert_eq!(refused[0].status, Status::StorageUnavailable);
+        assert!(refused[0].roots.is_empty());
+    }
+    let valid = run();
+    assert_eq!(valid[0].status, Status::Represented);
+    assert_eq!(valid[0].roots.len(), 2);
+    for (index, root) in valid[0].roots.iter().enumerate() {
+        assert_eq!(root.interval_index, index);
+        assert_eq!(root.interval, reports[0].intervals[index]);
+        assert!(root.is_valid());
+    }
+}
+
+/// Failure to extract axis content cannot become a primitive system, a
+/// missing polynomial divisor or a work-budget receipt. A successful retry
+/// of the exact factor t(2+y)+(1+y) must recover a unit cofactor.
+#[test]
+fn refused_axis_content_reaches_topology_and_tensor_callers() {
+    use hypersolve::{
+        BivariatePolynomial, BivariatePolynomialAxisFactorStatus,
+        bivariate_components::extract_bivariate_axis_components,
+        bivariate_topology::{BivariateTopologyError, bivariate_polynomial_gcd},
+        extract_bivariate_polynomial_system_axis_factors,
+        trivariate_arithmetic::{
+            AxisFactorError, trivariate_from_axis_bivariate_coefficients,
+            trivariate_normalize_and_divide_linear_axis_factor,
+        },
+    };
+    let pair = axis_equations(&Real::one());
+    let extract = || extract_bivariate_polynomial_system_axis_factors(&pair[0], &pair[1]);
+    let declined = refuse_row::<&hyperreal::Rational, _>(11, extract);
+    assert_eq!(
+        declined.status,
+        BivariatePolynomialAxisFactorStatus::StorageUnavailable
+    );
+    assert!(declined.first_parameter_factor.is_empty());
+    assert!(declined.second_parameter_factor.is_empty());
+    assert!(declined.reduced_equations.is_none());
+    let components = || extract_bivariate_axis_components(&pair);
+    assert!(matches!(
+        refuse_row::<&hyperreal::Rational, _>(11, components),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    assert!(matches!(components(), Classification::Decided(Some(_))));
+    let gcd = || bivariate_polynomial_gcd(&pair[0], &pair[1], Default::default());
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(11, gcd),
+        Err(BivariateTopologyError::StorageUnavailable)
+    );
+    let mut factor = vec![Vec::new(); 11];
+    factor[0] = ints(&[1]);
+    factor[10] = ints(&[1]);
+    let expected = BivariatePolynomial::new(factor);
+    assert_eq!(gcd().unwrap(), expected);
+    assert_eq!(
+        extract().first_parameter_factor,
+        ints(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    );
+
+    let primitive = [1, 2].map(|n| BivariatePolynomial::new(vec![ints(&[n, 1])]));
+    let source = trivariate_from_axis_bivariate_coefficients(&primitive, 2, [0, 1]).unwrap();
+    let normalize = || {
+        trivariate_normalize_and_divide_linear_axis_factor(
+            &source,
+            2,
+            pair.clone(),
+            Default::default(),
+        )
+    };
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(11, normalize),
+        Err(AxisFactorError::StorageUnavailable)
+    );
+    let (actual, quotient) = normalize().unwrap().unwrap();
+    assert_eq!(actual, primitive);
+    assert_eq!(quotient.coefficients, vec![vec![ints(&[1])]]);
+}
+
+/// Both real roots of x¹⁰ − 1 are simple. The other eight roots must
+/// contribute nothing to the replay census.
+fn tenth_power_problem() -> hypersolve::Problem {
+    use hypersolve::{Constraint, Expr, Problem, SymbolId};
+    let mut p = Problem::default();
+    let x = Expr::anonymous_symbol(SymbolId::from(p.add_variable("x", Real::zero())));
+    p.add_constraint(Constraint::equality(
+        "tenth powers",
+        x.powi(10) - Expr::int(1),
+    ));
+    p
+}
+
+/// Pin the successful rational and field proofs, including complete census
+/// replay, to the dispatch counts measured before introducing checked rows.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn axis_and_census_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{
+        isolate_univariate_polynomial_roots, represent_univariate_algebraic_roots_from_reports,
+        saturate_rootless_bivariate_axis_factors,
+    };
+
+    let check = |rational, field, scales| {
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            rational
+        );
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+            field
+        );
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            scales
+        );
+    };
+    let (a, b) = (Real::zero(), Real::one());
+    for (c, counts) in [
+        (Real::one(), (51, 0, 14)),
+        (Real::from(2).sqrt().unwrap(), (99, 6, 8)),
+    ] {
+        let pair = axis_equations(&c);
+        dispatch_trace::reset();
+        let result = dispatch_trace::with_recording(|| {
+            saturate_rootless_bivariate_axis_factors(&pair, [[&a, &b]; 2])
+        });
+        assert!(matches!(result, Classification::Decided(Some(_))));
+        check(counts.0, counts.1, counts.2);
+    }
+    let p = tenth_power_problem();
+    let analysis = p.analyze();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        dispatch_trace::reset();
+        let reports = dispatch_trace::with_recording(|| {
+            isolate_univariate_polynomial_roots(&analysis, policy)
+        });
+        assert_eq!(reports[0].intervals.len(), 2);
+        check(20, 0, 3);
+        dispatch_trace::reset();
+        let roots = dispatch_trace::with_recording(|| {
+            represent_univariate_algebraic_roots_from_reports(&analysis, &reports, policy)
+        });
+        assert_eq!(roots[0].roots.len(), 2);
+        check(22, 0, 1);
+    }
+}
+
+/// The same ninth coefficient buffer is required before degree trimming
+/// by isolation, both variation bounds, and the first subdivision count.
+/// Refusal cannot establish zero roots or an unsupported expression.
+#[test]
+fn refused_expression_coefficients() {
+    use hypersolve::{
+        BernsteinRootCountStatus, BernsteinSubdivisionStatus, DescartesRootCountStatus,
+        RootIsolationStatus, count_bernstein_univariate_polynomial_interval_roots,
+        count_descartes_univariate_polynomial_roots, isolate_univariate_polynomial_roots,
+        subdivide_bernstein_univariate_polynomial_interval_roots,
+    };
+    let p = tenth_power_problem();
+    let analysis = p.analyze();
+    let policy = PredicatePolicy::STRICT;
+    let isolate = || isolate_univariate_polynomial_roots(&analysis, policy);
+    let descartes = || count_descartes_univariate_polynomial_roots(&analysis, policy);
+    let bernstein = || {
+        count_bernstein_univariate_polynomial_interval_roots(
+            &analysis,
+            Real::zero(),
+            Real::from(2),
+            policy,
+        )
+    };
+    let subdivide = || {
+        subdivide_bernstein_univariate_polynomial_interval_roots(
+            &analysis,
+            Real::zero(),
+            Real::from(2),
+            Default::default(),
+        )
+    };
+    for skip in 0..2 {
+        let failure = refuse_matching_row::<Real, _>(9, skip, isolate);
+        assert_eq!(failure[0].status, RootIsolationStatus::StorageUnavailable);
+        assert!(failure[0].intervals.is_empty());
+    }
+    assert_eq!(
+        refuse_row::<Real, _>(9, descartes)[0].status,
+        DescartesRootCountStatus::StorageUnavailable
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(9, bernstein)[0].status,
+        BernsteinRootCountStatus::StorageUnavailable
+    );
+    let failure = refuse_row::<Real, _>(9, subdivide);
+    assert_eq!(
+        failure[0].status,
+        BernsteinSubdivisionStatus::StorageUnavailable
+    );
+    assert!(failure[0].intervals.is_empty());
+    assert_eq!(isolate()[0].intervals.len(), 2);
+    assert_eq!(descartes()[0].status, DescartesRootCountStatus::Counted);
+    assert_eq!(bernstein()[0].status, BernsteinRootCountStatus::Counted);
+    assert_eq!(subdivide()[0].status, BernsteinSubdivisionStatus::Completed);
 }

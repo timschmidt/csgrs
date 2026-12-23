@@ -85,6 +85,9 @@ pub(super) fn decompose(
     let report = extract_bivariate_polynomial_system_axis_factors(&equation, &equation);
     match report.status {
         BivariatePolynomialAxisFactorStatus::Reduced => {}
+        BivariatePolynomialAxisFactorStatus::StorageUnavailable => {
+            return Err(BivariateTopologyError::StorageUnavailable);
+        }
         BivariatePolynomialAxisFactorStatus::BudgetExhausted => {
             return Err(BivariateTopologyError::BudgetExhausted);
         }

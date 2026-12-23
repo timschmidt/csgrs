@@ -330,12 +330,17 @@ fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_di
             )
         };
         let expected = normalize().unwrap().unwrap();
+        let denied_kind = || {
+            let crate::trivariate_arithmetic::AxisFactorError::BudgetExceeded(receipt) =
+                normalize().unwrap_err()
+            else {
+                panic!("expected the denied work receipt");
+            };
+            receipt.kind()
+        };
         for units in 0..2 {
             let denied = with_budget(allowance(units), || {
-                assert_eq!(
-                    normalize().unwrap_err().kind(),
-                    WorkKind::AlgebraicPromotion
-                )
+                assert_eq!(denied_kind(), WorkKind::AlgebraicPromotion)
             });
             assert_eq!(
                 denied.result.unwrap_err().used(),
@@ -363,7 +368,7 @@ fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_di
         assert_eq!(ready.usage, Default::default());
         let exhausted = with_budget(WorkBudget::ZERO, || {
             assert!(consume(WorkKind::RootRefinement, 1).is_err());
-            assert_eq!(normalize().unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(denied_kind(), WorkKind::RootRefinement);
             assert!(
                 trivariate_quadratic_axis_factorizations(&polynomial, axis, Default::default())
                     .is_err()

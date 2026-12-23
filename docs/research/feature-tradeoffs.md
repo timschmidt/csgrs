@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Axis and root census storage (23 December 2026)
+
+Keep the [axis factor and root census changes](rustdoc-audit.md#axis-and-root-census-storage-23-december-2026).
+They preserve storage refusal through polynomial extraction, proof
+and replay. A modular GCD no longer materializes a discarded quotient.
+The first implementation retained both prime images until reconstruction.
+That raised the rational case's peak by 88 bytes. The accepted version
+releases the divisor before reconstruction and the image before exact
+verification.
+
+Against `e7784aa97`, the warmed x¹⁰ + 1 axis query went from 557
+requests for 32,176 bytes to 529 for 31,008. Additional peak live heap
+fell from 4,024 to 3,936 bytes. For x¹⁰ + √2, checking the rational
+rows before field fallback cost six extra requests and 560 more bytes
+in total. Peak stayed at 3,304 bytes and retained output at 240.
+Revisit that cost on broader field inputs. Whole-line isolation of
+x¹⁰ − 1 fell from 222 requests to 196, with 1,312 bytes retained
+instead of 1,616. Census replay fell from 127 to 115 requests at
+the same peak and retained heap.
+
+The direct release probe's text decreased from 4,025,646 to 4,012,894
+bytes. Sums of the two policy medians moved by −2.57 percent for
+the rational case, −0.09 percent for the field case, −2.71 percent
+for isolation and −2.36 percent for replay across 24 alternating
+pairs during concurrent builds. Treat the timings as local observations.
+These development executables establish neither shipped sizes nor
+a stack, end-to-end memory or runtime guarantee.
+
 ### Sturm proof storage (23 December 2026)
 
 Keep [fallible Sturm proof storage](rustdoc-audit.md#sturm-proof-storage-23-december-2026).

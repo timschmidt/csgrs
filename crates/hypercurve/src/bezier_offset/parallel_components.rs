@@ -1808,6 +1808,11 @@ pub(super) fn parameter_component_system_with_selector(
                 config,
             );
             match report.status {
+                BivariatePolynomialComponentStatus::StorageUnavailable => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable,
+                    ));
+                }
                 BivariatePolynomialComponentStatus::BudgetExhausted => {
                     return Ok(Classification::Uncertain(
                         UncertaintyReason::BudgetExhausted,
@@ -2081,6 +2086,9 @@ pub(super) fn split_parameter_component_at_selector_boundary(
             let report = parameter_component_bivariate_polynomial_system_complete(
                 component, boundary, parameter, config,
             );
+            if report.status == BivariatePolynomialComponentStatus::StorageUnavailable {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            }
             if report.status == BivariatePolynomialComponentStatus::BudgetExhausted {
                 return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
             }
@@ -2273,6 +2281,9 @@ pub(super) fn remove_implicit_parameter_component_zero_branch_factors(
             let report = parameter_component_bivariate_polynomial_system_complete(
                 &reduced, branch, parameter, config,
             );
+            if report.status == BivariatePolynomialComponentStatus::StorageUnavailable {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            }
             if report.status == BivariatePolynomialComponentStatus::BudgetExhausted {
                 return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
             }
@@ -2330,6 +2341,9 @@ pub(super) fn reduce_implicit_parameter_component_multiplicity(
             retained_parameter,
             config,
         );
+        if report.status == BivariatePolynomialComponentStatus::StorageUnavailable {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        }
         if report.status == BivariatePolynomialComponentStatus::BudgetExhausted {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
@@ -5812,6 +5826,9 @@ pub(super) fn parallel_source_parameter_components_from_equations(
                 config,
             );
             match report.status {
+                BivariatePolynomialComponentStatus::StorageUnavailable => {
+                    return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                }
                 BivariatePolynomialComponentStatus::BudgetExhausted => {
                     return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
                 }
@@ -7226,6 +7243,11 @@ pub(super) fn select_parameter_component_in_domain(
             let retained_charts = std::cell::OnceCell::new();
             let axis_report =
                 extract_bivariate_polynomial_system_axis_factors(&chart_support, &chart_support);
+            if axis_report.status == BivariatePolynomialAxisFactorStatus::StorageUnavailable {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             if axis_report.status == BivariatePolynomialAxisFactorStatus::BudgetExhausted {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,

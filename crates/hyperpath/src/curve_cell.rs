@@ -196,6 +196,8 @@ pub enum CurveArrangementLoopRoleBlocker {
     TangentContact,
     /// The tested loop contains an unsupported edge family for exact ray replay.
     UnsupportedEdge,
+    /// A cubic ray proof or its isolated-root output could not reserve required storage.
+    StorageUnavailable,
     /// A genuinely cubic ray equation could not certify represented-root replay.
     UnsupportedCubicRay,
     /// Exact comparison or division failed during ray replay.
@@ -2341,12 +2343,8 @@ fn algebraic_cubic_ray_crossing(
 ) -> RayCrossingResult {
     let triple_root = cubic_triple_root(&polynomial, policy);
     let roots = match isolate_cubic_ray_roots(polynomial, policy) {
-        Some(roots) => roots,
-        None => {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
-            );
-        }
+        Ok(roots) => roots,
+        Err(reason) => return RayCrossingResult::Unknown(reason),
     };
     let x_coefficients = cubic_coordinate_image_coefficients(
         fragment.curve.start().x.clone(),
@@ -2460,11 +2458,13 @@ fn algebraic_cubic_ray_crossing(
 }
 
 /// Collect isolated parameters of the ray equation. Coincidence and unresolved isolation
-/// cannot supply a finite crossing list. A nonzero constant supplies an empty list.
+/// cannot supply a finite crossing list. A nonzero constant supplies an empty
+/// list. Keep allocation refusal distinct from an unsupported equation.
 fn isolate_cubic_ray_roots(
     polynomial: (Real, Real, Real, Real),
     policy: PredicatePolicy,
-) -> Option<Vec<AlgebraicRootRepresentation>> {
+) -> Result<Vec<AlgebraicRootRepresentation>, CurveArrangementLoopRoleBlocker> {
+    use CurveArrangementLoopRoleBlocker::{StorageUnavailable, UnsupportedCubicRay};
     let (d, b, c, a) = polynomial;
     let mut problem = Problem::default();
     let parameter = problem.add_variable("cubic_ray_parameter", Real::zero());
@@ -2479,32 +2479,30 @@ fn isolate_cubic_ray_roots(
         &analysis,
         RootIsolationConfig {
             policy,
-            max_interval_width: Some((Real::one() / Real::from(4096)).ok()?),
+            max_interval_width: Some(
+                (Real::one() / Real::from(4096)).map_err(|_| UnsupportedCubicRay)?,
+            ),
             max_refinement_steps: 96,
         },
     );
-    if reports.is_empty() {
-        return None;
-    }
-    let mut roots = Vec::new();
-    for report in reports {
-        match report.status {
-            AlgebraicRootRepresentationStatus::Represented => {
-                if report.roots.iter().all(|root| root.is_valid()) {
-                    roots.extend(report.roots);
-                } else {
-                    return None;
-                }
-            }
-            AlgebraicRootRepresentationStatus::NoRealRoots => {}
-            AlgebraicRootRepresentationStatus::IdenticallyZero
-            | AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus
-            | AlgebraicRootRepresentationStatus::MissingSymbol
-            | AlgebraicRootRepresentationStatus::MissingPolynomial
-            | AlgebraicRootRepresentationStatus::InvalidEvidence => return None,
+    // The problem above has exactly one active equality. Move its roots
+    // directly so publication cannot require a second vector.
+    let [report] = reports.try_into().map_err(|_| UnsupportedCubicRay)?;
+    match report.status {
+        AlgebraicRootRepresentationStatus::Represented
+            if report.roots.iter().all(|root| root.is_valid()) =>
+        {
+            Ok(report.roots)
         }
+        AlgebraicRootRepresentationStatus::NoRealRoots => Ok(Vec::new()),
+        AlgebraicRootRepresentationStatus::StorageUnavailable => Err(StorageUnavailable),
+        AlgebraicRootRepresentationStatus::Represented
+        | AlgebraicRootRepresentationStatus::IdenticallyZero
+        | AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus
+        | AlgebraicRootRepresentationStatus::MissingSymbol
+        | AlgebraicRootRepresentationStatus::MissingPolynomial
+        | AlgebraicRootRepresentationStatus::InvalidEvidence => Err(UnsupportedCubicRay),
     }
-    Some(roots)
 }
 
 /// Certify that a cubic ray polynomial has exactly one root of multiplicity three.
@@ -3560,7 +3558,10 @@ mod cubic_ray_tests {
     fn finite_ray_roots_distinguish_coincidence_from_empty() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let coefficients = |d| (d, Real::zero(), Real::zero(), Real::zero());
-            assert!(isolate_cubic_ray_roots(coefficients(Real::zero()), policy).is_none());
+            assert_eq!(
+                isolate_cubic_ray_roots(coefficients(Real::zero()), policy),
+                Err(CurveArrangementLoopRoleBlocker::UnsupportedCubicRay)
+            );
             assert!(
                 isolate_cubic_ray_roots(coefficients(Real::one()), policy)
                     .unwrap()

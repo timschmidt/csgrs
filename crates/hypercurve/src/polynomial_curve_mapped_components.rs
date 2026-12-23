@@ -26,6 +26,9 @@ impl PolynomialCurveBranch2 {
         let common = bivariate_polynomial_gcd(equation, &guard, self.topology().config()).map_err(
             |error| {
                 blocked(match error {
+                    BivariateTopologyError::StorageUnavailable => {
+                        UncertaintyReason::StorageUnavailable
+                    }
                     BivariateTopologyError::BudgetExhausted
                     | BivariateTopologyError::DegreeLimit
                     | BivariateTopologyError::RefinementLimit => UncertaintyReason::BudgetExhausted,

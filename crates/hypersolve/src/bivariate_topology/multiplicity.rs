@@ -191,6 +191,9 @@ pub(super) fn gcd(
                 pair = [quotient(&pair[0], &factor)?, quotient(&pair[1], &factor)?];
                 common = product(&common, &factor)?;
             }
+            BivariatePolynomialAxisFactorStatus::StorageUnavailable => {
+                return Err(BivariateTopologyError::StorageUnavailable);
+            }
             BivariatePolynomialAxisFactorStatus::BudgetExhausted => {
                 return Err(BivariateTopologyError::BudgetExhausted);
             }
@@ -229,6 +232,9 @@ pub(super) fn gcd(
                 &report.denominator_coefficients,
             ),
             BivariatePolynomialComponentStatus::Implicit => report.implicit_component,
+            BivariatePolynomialComponentStatus::StorageUnavailable => {
+                return Err(BivariateTopologyError::StorageUnavailable);
+            }
             BivariatePolynomialComponentStatus::BudgetExhausted => {
                 return Err(BivariateTopologyError::BudgetExhausted);
             }
