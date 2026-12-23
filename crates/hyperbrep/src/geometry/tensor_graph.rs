@@ -7,6 +7,7 @@
 //! makes the patch a graph over its projection. Heights are compared exactly at the selected preimage
 //! of `(a, b)`, found as a complete common zero of two pullbacks.
 
+use super::tensor::copy_pullback;
 use super::*;
 use crate::reservation::{collect_geometry, geometry_table, geometry_vec, push_geometry};
 use hypercurve::{Axis2, RationalMap2};
@@ -47,14 +48,6 @@ impl FramePullbacks {
     }
 }
 
-/// Make an owned argument for the consuming polynomial operations.
-/// Preserve the ragged coefficient grid and propagate row or table refusal.
-fn copy_pullback(source: &BivariatePolynomial) -> GeometryResult<BivariatePolynomial> {
-    Ok(BivariatePolynomial::new(tensor::copy_net(
-        &source.coefficients,
-    )?))
-}
-
 /// Express a patch in the supplied frame without dividing its homogeneous coordinates.
 /// A singular frame is unsupported and an undecided determinant propagates.
 fn frame_pullbacks(
@@ -73,18 +66,7 @@ fn frame_pullbacks(
     {
         return Err(GeometryError::UnsupportedIntersection);
     }
-    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
-    let shift = |coordinate: &BivariatePolynomial, offset: &Real| -> GeometryResult<_> {
-        Ok(bivariate_subtract(
-            coordinate,
-            &bivariate_scale(copy_pullback(&weight)?, offset),
-        ))
-    };
-    let displacement = [
-        shift(&x, &origin.x)?,
-        shift(&y, &origin.y)?,
-        shift(&z, &origin.z)?,
-    ];
+    let (displacement, weight) = tensor::displacement(patch, origin)?;
     // a det = (p - o).(v x d), b det = (p - o).(d x u), c det = (p - o).(u x v).
     let forms = [v.cross(d), d.cross(u), u.cross(v)];
     let project = |form: &Vector3| -> GeometryResult<_> {
@@ -254,28 +236,15 @@ impl Surface {
         );
         let first_zeros = implicit_tensor::unit_square_zeros(&first)?;
         let second_zeros = implicit_tensor::unit_square_zeros(&second)?;
-        let unit = Real::one();
-        let one = || -> GeometryResult<_> {
-            Ok(BivariatePolynomial::new(geometry_vec([geometry_vec([
-                unit.clone(),
-            ])?])?))
-        };
+        let vanishes = tensor::pullback_zero_test();
         let mut preimage = None;
         for point in &first_zeros.points {
-            if point
-                .rational_form(copy_pullback(&second)?, one()?)?
-                .compare_to_real(&Real::zero())?
-                == Ordering::Equal
-            {
+            if vanishes(point, &second)? {
                 preimage.get_or_insert_with(|| point.clone());
             }
         }
         for point in &second_zeros.points {
-            if point
-                .rational_form(copy_pullback(&first)?, one()?)?
-                .compare_to_real(&Real::zero())?
-                == Ordering::Equal
-            {
+            if vanishes(point, &first)? {
                 preimage.get_or_insert_with(|| point.clone());
             }
         }
@@ -1258,6 +1227,12 @@ mod tests {
         };
         assert_eq!(
             with_refused_reservation::<Vec<Real>, _>(0, run),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        // The first displacement still has to check its own grid
+        // after the row table and four coefficient tables.
+        assert_eq!(
+            with_refused_reservation::<Vec<Real>, _>(5, run),
             Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
         );
         assert_eq!(run(), Ok(Some(Ordering::Equal)));

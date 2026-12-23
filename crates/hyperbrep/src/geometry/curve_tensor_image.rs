@@ -40,11 +40,13 @@ pub(super) fn intersect_tensor_image(
         },
         geometry => {
             let carrier = ImplicitCarrier::from_surface(geometry)?;
-            let grid = match patch.homogeneous_controls() {
-                Ok(grid) => grid,
+            let [x, y, z, weight] = match patch
+                .homogeneous_controls()
+                .and_then(surface_point::tensor_coefficients)
+            {
+                Ok(maps) => maps,
                 Err(error) => return Some(Err(error)),
             };
-            let [x, y, z, weight] = surface_point::tensor_coefficients(grid);
             implicit_tensor::pullback(carrier, [&x, &y, &z], &weight)
         }
     };

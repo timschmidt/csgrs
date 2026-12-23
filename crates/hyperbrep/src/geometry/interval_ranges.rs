@@ -142,7 +142,9 @@ impl SurfaceRangeBox<'_> {
 /// retain exact coefficients and the original denominator guard. The source's
 /// homogeneous-control cache is never populated by this operation: a cold source
 /// uses a temporary weighted grid. A warm source lends its existing rows.
-/// A refused grid reservation propagates through [`SurfaceRangeError::Geometry`].
+/// Refusal of the temporary grid, coefficient tables or conversion scratch
+/// propagates through [`SurfaceRangeError::Geometry`]. Polynomial expansion
+/// inside Hypersolve can still allocate independently.
 ///
 /// Only [`SurfaceKind::RationalBezier`] is accepted. Even a clamped, single-span
 /// NURBS patch returns [`SurfaceRangeError::UnsupportedSurface`] with its own kind.
@@ -187,7 +189,7 @@ pub fn prepare_rational_bezier_surface_ranges(
             &temporary
         }
     };
-    let [x, y, z, weight] = surface_point::tensor_coefficients(grid);
+    let [x, y, z, weight] = surface_point::tensor_coefficients(grid)?;
     graph.charge(0)?;
     let variables = [SymbolId(0), SymbolId(1)];
     let program =

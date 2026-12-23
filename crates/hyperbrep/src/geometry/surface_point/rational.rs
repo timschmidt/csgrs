@@ -62,7 +62,7 @@ impl RationalSurfacePoint {
     ) -> GeometryResult<Self> {
         let coefficients = match &surface.data.geometry {
             SurfaceGeometry::RationalBezier(surface) => {
-                tensor_coefficients(surface.homogeneous_controls()?)
+                tensor_coefficients(surface.homogeneous_controls()?)?
             }
             SurfaceGeometry::Nurbs(surface) => {
                 let u_span = selected_span(
@@ -160,21 +160,34 @@ pub(in crate::geometry) fn nurbs_span_coefficients(
 
 /// Convert the validated rectangular Bézier net to power-basis X, Y, Z and W
 /// maps. Every coefficient grid uses the u exponent first and the v exponent second.
+/// Reuse one line of scratch and the row table across all four components.
+/// Refused local tables discard the expansion. The solver allocates the
+/// individual univariate expansions independently.
 pub(in crate::geometry) fn tensor_coefficients(
     grid: &[Vec<HomogeneousPoint3>],
-) -> [BivariatePolynomial; 4] {
-    std::array::from_fn(|component| {
-        tensor_bernstein(
-            &grid
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|point| homogeneous_component(point, component))
-                        .collect()
-                })
-                .collect::<Vec<_>>(),
-        )
-    })
+) -> GeometryResult<[BivariatePolynomial; 4]> {
+    let mut line = reserved_geometry_buffer(grid.len().max(grid[0].len()))?;
+    let mut rows = reserved_geometry_buffer(grid.len())?;
+    let mut maps = std::array::from_fn(|_| BivariatePolynomial::new(Vec::new()));
+    for (component, map) in maps.iter_mut().enumerate() {
+        rows.clear();
+        for row in grid {
+            line.clear();
+            line.extend(
+                row.iter()
+                    .map(|point| homogeneous_component(point, component)),
+            );
+            rows.push(bernstein_scalar_power_basis(&line));
+        }
+        // Equal u powers from each row now give the controls in v.
+        let coefficients = crate::reservation::geometry_table((0..rows[0].len()).map(|i| {
+            line.clear();
+            line.extend(rows.iter().map(|row| row[i].clone()));
+            bernstein_scalar_power_basis(&line)
+        }))?;
+        *map = BivariatePolynomial::new(coefficients);
+    }
+    Ok(maps)
 }
 
 /// Clone the requested homogeneous component in X, Y, Z, W order for indices in `0..4`.
@@ -185,24 +198,6 @@ fn homogeneous_component(point: &HomogeneousPoint3, component: usize) -> Real {
         2 => point.z.clone(),
         _ => point.w.clone(),
     }
-}
-
-/// Expand each row in u, then expand equal u powers in v. The control net
-/// supplied by the surface constructor is rectangular and nonempty.
-fn tensor_bernstein(grid: &[Vec<Real>]) -> BivariatePolynomial {
-    let rows = grid
-        .iter()
-        .map(|row| bernstein_scalar_power_basis(row))
-        .collect::<Vec<_>>();
-    BivariatePolynomial::new(
-        (0..rows[0].len())
-            .map(|i| {
-                bernstein_scalar_power_basis(
-                    &rows.iter().map(|row| row[i].clone()).collect::<Vec<_>>(),
-                )
-            })
-            .collect(),
-    )
 }
 
 /// Select the positive-length knot span containing u (axis zero) or v (axis one).

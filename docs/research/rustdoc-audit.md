@@ -55405,6 +55405,83 @@ Local evidence branch `rustdoc-selected-root-proposals-20261222` at
 `a4be72882819ee147e2f919b116239e816b53c6f` retains `docs/evidence/2026-12-22-selected-root-proposals`
 (120 files, 3,896,589 bytes, digest `dbcf6ff112cbfab2b091ff715621f92d5fc3b7c1c086ce144514fb2212ad90f2`).
 
+## Tensor image inverses (22 December 2026)
+
+**Review and reproduction.** Reviewed the tensor-image transform
+in `crates/hyperbrep/src/geometry/tensor_image.rs` and both inverse
+routes, now together in `geometry/tensor_image_location.rs`. Checked
+the control and weight nets, graph frame and height pullbacks, shared
+tensor conversion in `geometry/surface_point/rational.rs`, the range,
+surface, line and section callers, spatial component transport and
+the public inverse dispatch. P1, P4, P6, P8–P11, P15–P20, P30 and
+P35–P37 apply.
+
+On `aa46923e0`, five tests missed expected reservations for
+transformed controls, polynomial staging, represented and mapped
+visits and component transport. A sixth test extracted the original
+coordinate decision and supplied a shared component followed by
+unavailable storage. The old decision discarded the refusal.
+This witness injects the pair outcomes at the decision boundary.
+
+**Behavior.** Scan for resource refusals across all reported span
+pairs before allowing a different coordinate. Preserve explicit
+undefined predicates too. A shared algebraic support alone can
+still justify trying another pullback. No new solver domain is
+claimed. See the [inverse contract](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md#tensor-image-inverses).
+
+A single scratch line serves each homogeneous component and both
+directions of Bernstein conversion. Graph frames and represented
+inverses now share displacement from a spatial point. Release the
+original coordinate tables before computing the zero set. Check
+the projection grids, rational-form copies, ordered visit buffers
+and transported component table. Keep per-point transform order
+and check each control and weight row. The local checks exclude
+solver and planar internals, shared owners and scalar allocations.
+
+**Witnesses.** On the folded edge x=(2u−1)² with u=1−2s, the inverse
+at x=1/4 returns s=1/8 and 3/8 in order on both paths. The weighted
+reflection and z dilation take the midpoint to (11/8, 1/2, 5/8)
+and invert it to 1/2. The map 13−t takes [2,5] and 11 to [8,11]
+and 2. A failed interval conversion leaves the cold native tensor
+cache untouched. Repeated graph and range queries succeed on retry.
+
+The release probes also locate a selected root of 32t⁵−2t−1 on
+the paraboloid section via an independent parabola. A reflected,
+sheared and scaled model retains byte-identical native JSON across
+revisions and after validation, and its selected point locates
+again. At the sampled allocation sites, 250 processes running the
+parent revision aborted. All 176 revised refusals returned numeric exhaustion and
+succeeded on retry. The request sets differ because of buffer reuse.
+See [heap, stack and timing evidence](feature-tradeoffs.md#tensor-image-inverses-22-december-2026).
+
+**Dispatch and checks.** The first version constructed three extra
+unit scalars. Reusing the unit restored the public traces. Replacing
+a product of halves with an exact ratio in the fixture changed one
+retained product in the first policy. With identical fixtures, two
+fresh runs per revision matched both complete traces. Tests pin six
+diagonal point transforms, 241 exact rational comparisons, 81 point
+polynomial dispatches and 14 retained interval signs.
+
+Passed 711 library tests, 25 face and budget tests, nine doctests,
+254 release tests across 22 integration targets and 14 focused tests
+each on the host and WASI. The minimal host build passed 12. Workspace
+formatting and all-feature library and test Clippy passed. The owner
+waived full workflows.
+
+Public and private Rustdoc passed with all features and without
+default features. Checked rendered contracts, links,
+711 expanded test registrations, 1,640 fields, 1,207 private and
+404 public derived methods. Verified the separate supplement for
+61 hidden Eq checks. The affected files have 1,075 literal declarations
+and 46 module references. Across the repository 99,481 of 101,235
+parsed declarations have literal documentation, including all 1,248
+block locals. The other items are 1,751 references to 1,445 documented
+module files and three README inclusions. Semantic review continues.
+
+Local evidence branch `rustdoc-tensor-image-inverses-20261222` at
+`c89559e4c9fa904df4c88691a758fdf89d123a39` retains `docs/evidence/2026-12-22-tensor-image-inverses`
+(140 files, 2,854,005 bytes, digest `e4ce330f2455e010432562fc1c41aedf72b580fcf2871efac93d5f111a0b7fc2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55433,8 +55510,8 @@ torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
 Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
-Check reservation failures in retained planar and tensor inverse
-queries and whether complete injectivity proofs can avoid repeated
+Check reservation failures in retained planar inverse queries
+and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
 Check projected extrema on more faces with overlapping shared edges.
@@ -55457,10 +55534,11 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Check `TensorCurve3::transformed` for nested control and weight
-copies. In `TensorCurve3::parameters_of`, review the three pullback
-tables, inverse parameter staging and handling of shared components
-alongside additional blockers. Check the shared solver allocations
+Check the remaining tensor line and implicit carrier displacement
+and projection copies, including auxiliary directions, equation
+construction and contact storage. Follow shared-branch decisions
+in the curve, plane and revolution intersection consumers through
+mixed span failures. Check the shared solver allocations
 beneath univariate division, rational root search and bivariate
 specialization. Review the meridian and projection copies in
 `geometry.rs`. Check loop roles

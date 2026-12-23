@@ -357,22 +357,21 @@ impl TensorCurve3 {
     }
 
     /// Positive-weight tensor control points are affine-equivariant, so the
-    /// transformed tensor has the same UV chart and the source is unchanged.
+    /// transformed tensor has the same UV chart and the source is unchanged,
+    /// even for a reflection. Check each control and weight row and both
+    /// outer tables before rebuilding and validating the retained image.
     pub(super) fn transformed(&self, transform: &Matrix4) -> GeometryResult<Curve3> {
         let SurfaceGeometry::RationalBezier(surface) = &self.surface.data.geometry else {
             unreachable!("tensor images retain rational Bézier tensors");
         };
-        let controls = surface
-            .control_points
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|point| transform_point(transform, point))
-                    .collect::<GeometryResult<Vec<_>>>()
-            })
-            .collect::<GeometryResult<Vec<_>>>()?;
+        // Keep the per-point transform schedule. A homogeneous batch
+        // would add another workspace and change the dispatch trace.
+        use crate::reservation::collect_geometry;
+        let controls = collect_geometry(surface.control_points.iter().map(|row| {
+            collect_geometry(row.iter().map(|point| transform_point(transform, point)))
+        }))?;
         Curve3::from_tensor_image(Self {
-            surface: Surface::rational_bezier(controls, surface.weights.clone())?,
+            surface: Surface::rational_bezier(controls, tensor::copy_net(&surface.weights)?)?,
             ..self.clone()
         })
     }
@@ -540,138 +539,6 @@ impl TensorCurve3 {
     /// Translates the tensor's control points; the UV chart is unchanged.
     pub(crate) fn translated(&self, offset: &Vector3) -> GeometryResult<Curve3> {
         self.transformed(&Matrix4::affine_translation(offset.0.clone()))
-    }
-}
-
-impl TensorCurve3 {
-    /// Exact parameter location of a represented point on the tensor image.
-    ///
-    /// The coordinate pullbacks `g_k = X_k - p_k W` vanish together exactly at
-    /// the point's UV preimages. The source is intersected with the complete
-    /// zero set of one pullback (Hypercurve native branch intersection), and
-    /// a contact is kept only where the other two pullbacks vanish too, by
-    /// exact rational forms at its selected UV point. A pullback containing
-    /// the source, or with coefficients the topology cannot decompose (a
-    /// radical coordinate value), is replaced by another coordinate.
-    pub(super) fn parameters_of(&self, point: &Point3) -> GeometryResult<CurveParameterLocation> {
-        use hypersolve::BivariatePolynomial;
-        use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
-        let SurfaceGeometry::RationalBezier(patch) = &self.surface.data.geometry else {
-            unreachable!("tensor images retain rational Bézier tensors");
-        };
-        let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
-        let pullbacks =
-            [(&x, &point.x), (&y, &point.y), (&z, &point.z)].map(|(coordinate, value)| {
-                bivariate_subtract(coordinate, &bivariate_scale(weight.clone(), value))
-            });
-        let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-        let vanishes = |uv: &hypercurve::CurvePoint2, polynomial: &BivariatePolynomial| {
-            Ok::<bool, GeometryError>(
-                uv.rational_form(polynomial.clone(), one.clone())?
-                    .compare_to_real(&Real::zero())?
-                    == Ordering::Equal,
-            )
-        };
-        let inverse = (Real::one() / &self.source_scale).map_err(GeometryError::Numeric)?;
-        let offset = -&self.source_offset * &inverse;
-        let spatial_domain = self.spatial_domain()?;
-        'primary: for primary in 0..3 {
-            let zeros = match super::implicit_tensor::unit_square_zeros(&pullbacks[primary]) {
-                Ok(zeros) => zeros,
-                // A zero pullback contains the whole patch, rather than being
-                // an invalid inverse query. Radical coefficients can also need
-                // another coordinate whose topology the owner can decompose.
-                Err(GeometryError::PolynomialTopology(
-                    hypersolve::bivariate_topology::BivariateTopologyError::UnsupportedCoefficient
-                    | hypersolve::bivariate_topology::BivariateTopologyError::ZeroPolynomial,
-                )) => continue 'primary,
-                Err(error) => return Err(error),
-            };
-            let others = (0..3).filter(|k| *k != primary).collect::<Vec<_>>();
-            let mut found: Vec<Parameter> = Vec::new();
-            let mut push = |parameter: Parameter| -> GeometryResult<()> {
-                if !spatial_domain.contains(&parameter)? {
-                    return Ok(());
-                }
-                for existing in &found {
-                    if existing.compare(&parameter)? == Ordering::Equal {
-                        return Ok(());
-                    }
-                }
-                found.push(parameter);
-                Ok(())
-            };
-            for branch in &zeros.curves {
-                let intersection = self.source.intersect_curve(branch)?;
-                if !intersection.overlaps().is_empty()
-                    || !intersection.parameter_components().is_empty()
-                {
-                    // The source lies along this pullback; use another one.
-                    continue 'primary;
-                }
-                if let Some(blocker) = intersection.blockers().first() {
-                    return Err(match blocker.kind() {
-                        hypercurve::CurveIntersectionPairBlockerKind2::SharedComponent => {
-                            continue 'primary;
-                        }
-                        hypercurve::CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
-                            GeometryError::PlanarClassificationUnresolved(*reason)
-                        }
-                        hypercurve::CurveIntersectionPairBlockerKind2::IncompleteReplay => {
-                            GeometryError::UnsupportedParameterLocation
-                        }
-                    });
-                }
-                for contact in intersection.contacts() {
-                    let uv = contact.point();
-                    if vanishes(uv, &pullbacks[others[0]])? && vanishes(uv, &pullbacks[others[1]])?
-                    {
-                        push(
-                            Parameter::from_curve(&contact.first().parameter()?)?
-                                .affine_image(&inverse, &offset)?,
-                        )?;
-                    }
-                }
-            }
-            for isolated in &zeros.points {
-                if vanishes(isolated, &pullbacks[others[0]])?
-                    && vanishes(isolated, &pullbacks[others[1]])?
-                {
-                    match self.source.point_locations(isolated)? {
-                        hypercurve::CurvePointLocations2::Components(_) => {
-                            return Err(GeometryError::UnsupportedParameterLocation);
-                        }
-                        hypercurve::CurvePointLocations2::EntireCurve => {
-                            return Ok(CurveParameterLocation::EntireDomain);
-                        }
-                        hypercurve::CurvePointLocations2::Locations(locations) => {
-                            for location in locations {
-                                push(
-                                    Parameter::from_curve(&location.parameter()?)?
-                                        .affine_image(&inverse, &offset)?,
-                                )?;
-                            }
-                        }
-                    }
-                }
-            }
-            // Order by spatial parameter.
-            for index in 1..found.len() {
-                let mut position = index;
-                while position > 0
-                    && found[position - 1].compare(&found[position])? == Ordering::Greater
-                {
-                    found.swap(position - 1, position);
-                    position -= 1;
-                }
-            }
-            return Ok(if found.is_empty() {
-                CurveParameterLocation::None
-            } else {
-                CurveParameterLocation::Parameters(found)
-            });
-        }
-        Err(GeometryError::UnsupportedParameterLocation)
     }
 }
 

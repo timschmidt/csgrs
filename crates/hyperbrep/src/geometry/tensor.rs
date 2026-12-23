@@ -4,7 +4,8 @@
 //! homogeneous grid. A failed cold build publishes no partial rows.
 
 use super::*;
-use crate::reservation::reserved_geometry_buffer;
+use crate::reservation::{geometry_vec, reserved_geometry_buffer};
+use hypersolve::BivariatePolynomial;
 
 /// Weight an already validated rectangular net in row order. Keep this
 /// independent of publication so interval preparation can use a private grid.
@@ -192,6 +193,57 @@ pub(super) fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>>
         net.push(copy_slice(row)?);
     }
     Ok(net)
+}
+
+/// Make an owned argument for the consuming polynomial operations.
+/// Preserve the ragged coefficient grid and propagate row or table refusal.
+pub(super) fn copy_pullback(source: &BivariatePolynomial) -> GeometryResult<BivariatePolynomial> {
+    Ok(BivariatePolynomial::new(tensor::copy_net(
+        &source.coefficients,
+    )?))
+}
+
+/// Homogeneous displacement X−pW in each spatial coordinate. The same
+/// positive denominator W serves both graph frames and inverse queries.
+/// Return the three numerators and the unmodified weight. Discard the
+/// original coordinate grids before the caller starts the topology query.
+/// Each scale consumes a checked copy. The solver owns the differences.
+pub(super) fn displacement(
+    patch: &RationalBezierSurface,
+    point: &Point3,
+) -> GeometryResult<([BivariatePolynomial; 3], BivariatePolynomial)> {
+    use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
+    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?)?;
+    let shift = |coordinate: &BivariatePolynomial, offset: &Real| -> GeometryResult<_> {
+        Ok(bivariate_subtract(
+            coordinate,
+            &bivariate_scale(copy_pullback(&weight)?, offset),
+        ))
+    };
+    Ok((
+        [
+            shift(&x, &point.x)?,
+            shift(&y, &point.y)?,
+            shift(&z, &point.z)?,
+        ],
+        weight,
+    ))
+}
+
+/// Prepare the constant one once for a sequence of exact zero tests.
+/// Each test supplies the numerator and unit denominator in the joint
+/// UV field. Propagate storage and predicate failures.
+pub(super) fn pullback_zero_test()
+-> impl Fn(&hypercurve::CurvePoint2, &BivariatePolynomial) -> GeometryResult<bool> {
+    let unit = Real::one();
+    move |uv, polynomial| {
+        let numerator = copy_pullback(polynomial)?;
+        let denominator = BivariatePolynomial::new(geometry_vec([geometry_vec([unit.clone()])?])?);
+        Ok(uv
+            .rational_form(numerator, denominator)?
+            .compare_to_real(&Real::zero())?
+            == Ordering::Equal)
+    }
 }
 
 /// Take the first row or column of a validated translation net.

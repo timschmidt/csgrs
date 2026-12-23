@@ -346,6 +346,21 @@ fn iso_storage_range_grid() {
         )))
     ));
     assert!(native(&surface).homogeneous_controls.get().is_none());
+    // The v row table and all four u-power tables come after the
+    // temporary homogeneous net. No failed conversion warms the source.
+    for skip in 0..5 {
+        let result =
+            crate::reservation::with_refused_reservation::<Vec<hyperreal::Real>, _>(skip, || {
+                prepare_rational_bezier_surface_ranges(&surface, &mut graph())
+            });
+        assert!(matches!(
+            result,
+            Err(SurfaceRangeError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+        assert!(native(&surface).homogeneous_controls.get().is_none());
+    }
     prepare_rational_bezier_surface_ranges(&surface, &mut graph()).unwrap();
     assert!(native(&surface).homogeneous_controls.get().is_none());
 }

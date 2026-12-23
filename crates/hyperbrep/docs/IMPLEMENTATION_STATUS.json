@@ -6740,6 +6740,28 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#selected-root-proposals-22-december-2026",
       "limits": "The bounded factor search can miss real roots. Selection requires an independent exact comparison. Storage checks exclude solver internals and scalar allocations."
+    },
+    {
+      "id": "tensor-image-inverses",
+      "source_base_revision": "aa46923e0",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check tensor coefficient staging, inverse visits, transported parameter components and transformed control and weight tables. Preserve resource and boundary failures before choosing another coordinate.",
+      "source": "../src/geometry/tensor_image_location.rs",
+      "regressions": [
+        "tensor_pullback_blocker_priority",
+        "tensor_inverse_dispatch",
+        "tensor_transform_storage_retry",
+        "tensor_polynomial_storage_retry",
+        "tensor_visit_storage_retry",
+        "mapped_tensor_visit_storage_retry",
+        "height_order_retry",
+        "closed_restriction_keeps_intervals_and_isolated_visits",
+        "iso_storage_range_grid",
+        "tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again",
+        "tensor_inverse_resource_refusal_preserves_a_larger_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#tensor-image-inverses-22-december-2026",
+      "limits": "Inverse completeness depends on planar topology and projection support. Scalar operations, shared owners and solver allocation remain outside the local checks."
     }
   ],
   "work_packages": [

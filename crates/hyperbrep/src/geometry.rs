@@ -2094,11 +2094,20 @@ impl Curve3 {
     /// endpoint or constant-coordinate proof decides the query, an unresolved
     /// predicate or unsupported parameter location remains an error.
     ///
-    /// Native line, conic, Bézier and NURBS queries and retained
+    /// A represented tensor query can isolate the zeros of one coordinate
+    /// and verify both remaining coordinates at the same UV point. A shared
+    /// branch can require a different coordinate. Selected points and some
+    /// unsupported represented queries use complete two-coordinate preimages.
+    /// An isolated visit must reproduce the spatial point. Continuous components
+    /// require projections covering all three coordinates.
+    ///
+    /// Native line, conic, Bézier, NURBS and tensor-image queries and retained
     /// translations and rotations report refused visit buffers as
     /// [`GeometryError::Numeric`] with `Problem::Exhausted`. Discard the
     /// failed attempt and retry on the original curve. This does not
-    /// bound storage inside exact scalar or spline operations.
+    /// bound storage inside scalar, polynomial, spline or planar operations.
+    /// Tensor queries also check local coefficient tables, projection copies
+    /// and the output table for continuous components.
     pub fn parameters_of(
         &self,
         point: impl Into<GeometricPoint3>,

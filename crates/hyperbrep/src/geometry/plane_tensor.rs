@@ -88,7 +88,8 @@ pub(super) fn intersect(
     // coordinate-plane projection still certifies the tensor itself.
     let plane_injective = implicit_tensor::certify_projection(&map, &rectangle)?;
     if !plane_injective {
-        let [x, y, z, weight] = surface_point::tensor_coefficients(surface.homogeneous_controls()?);
+        let [x, y, z, weight] =
+            surface_point::tensor_coefficients(surface.homogeneous_controls()?)?;
         super::implicit_tensor::certify_injective_tensor([&x, &y, &z], &weight)?;
     }
     let tensor = Surface::rational_bezier(surface.control_points.clone(), surface.weights.clone())?;
@@ -391,7 +392,7 @@ pub(super) fn pullback(
 ) -> GeometryResult<(BivariatePolynomial, RationalMap2)> {
     plane_pullback(
         plane,
-        surface_point::tensor_coefficients(surface.homogeneous_controls()?),
+        surface_point::tensor_coefficients(surface.homogeneous_controls()?)?,
     )
 }
 

@@ -361,7 +361,7 @@ view. See the [selected-image admission](https://github.com/timschmidt/csgrs-evi
 | --- | --- | --- | --- | --- | --- |
 | Affine image | Source-supported exact point/derivative mapped by a certified invertible matrix | Conservative image of source bounds | Source query in inverse coordinates; original typed limitations | Source domain/restriction semantics | Exact source and matrix, archive 12 |
 | Planar image | Represented or retained selected point, including selected finite-domain endpoints; owner-supported represented-parameter derivatives (first order for analytic parallels) | Conservative lifted finite source or point bound | Plane membership plus exact source inverse query and chart filtering | Exact represented restriction / reversal; selected topology edge split | Exact for admitted pcurve sources, source charts and selected points/trims |
-| Tensor image | Represented or selected UV source point through the retained positive-weight rational Bézier tensor (joint rational surface image); first derivatives at represented UV points and tangents; higher orders and selected derivatives typed | Tensor control hull | Represented-point pullback census plus retained-query preimages for admitted native rational/spline and selected polynomial UV sources; complete planar projections supply all candidates, validated against all three spatial coordinates. Constant projections try another coordinate pair; whole constant images require three complete projection proofs. Shared continuous components or unavailable source inverses stay typed | Exact source restriction / reversal; topology edge split; [scalar endpoint recovery](#selected-root-proposals) when comparison with the selected UV point succeeds; open face splits on the tensor face, including radical endpoints; bridge cycles of restricted sections between the outer boundary and generated holes (`FaceRef::split_by_surface_curves`); open chains of sections between two outer-boundary points (`FaceRef::split_by_surface_curve_chain`) split the face through new junction vertices; closed chains of sections (`FaceRef::split_by_surface_curve_loop`) become an inner wire plus an enclosed face, oriented by exact area or, for implicit branches, by the exact signed ray crossings of a proposed interior grid point; whole-definition edge-image proof against a pcurve on an equal tensor or one with a proved unit-U reflection and exact source-chart reversal transport (selected endpoints need no scalar view) | Inline tensor controls and weights with the admitted pcurve source, archive 16 |
+| Tensor image | Represented or selected UV source point through the retained positive-weight rational Bézier tensor (joint rational surface image); first derivatives at represented UV points and tangents; higher orders and selected derivatives typed | Tensor control hull | [Coordinate pullbacks and joint preimages](#tensor-image-inverses) for admitted rational, spline and selected polynomial UV sources. Continuous components require coverage of all three coordinates. Unsupported source inverses remain typed | Exact source restriction / reversal; topology edge split; [scalar endpoint recovery](#selected-root-proposals) when comparison with the selected UV point succeeds; open face splits on the tensor face, including radical endpoints; bridge cycles of restricted sections between the outer boundary and generated holes (`FaceRef::split_by_surface_curves`); open chains of sections between two outer-boundary points (`FaceRef::split_by_surface_curve_chain`) split the face through new junction vertices; closed chains of sections (`FaceRef::split_by_surface_curve_loop`) become an inner wire plus an enclosed face, oriented by exact area or, for implicit branches, by the exact signed ray crossings of a proposed interior grid point; whole-definition edge-image proof against a pcurve on an equal tensor or one with a proved unit-U reflection and exact source-chart reversal transport (selected endpoints need no scalar view) | Inline tensor controls and weights with the admitted pcurve source, archive 16 |
 | Translation of retained point | Authored parameter retains the original point; constant first derivative | Conservative union of endpoint bounds | Verified source shifts and endpoints for selected points, or a varying scalar coordinate checked in 3D | Exact reversal and authored-parameter split | Exact retained origin and authored displacement |
 | Rotation of retained point | Authored angle retains source. Positive-order derivatives require stored origin coordinates. | Conservative full-orbit enclosure | Certified endpoints including selected points. Interior visits require stored origin and query coordinates. | Exact reversal and authored-angle split | Exact origin, axis and angular chart |
 | Finite line | Exact, arbitrary positive derivative order | Exact | Certified | Exact | Exact |
@@ -513,6 +513,33 @@ derivatives without origin coordinates and general intersections remain open.
 Selected revolution patches prove complete boundary images and axis clearance.
 Global embedding and solid interior need separate proofs. See the
 [finite qualification](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-18-selected-revolution/README.md).
+
+### Tensor image inverses
+
+For a spatial point with stored coordinates, pull back X−xW, Y−yW
+and Z−zW through the positive-weight patch. Isolate the zero set
+of one polynomial and check the other two at the same selected UV.
+If the source shares a branch, discard that coordinate's tentative
+visits and try another. A refused span pair or a proved undefined
+predicate must reach the caller even in a report with an overlap.
+An unresolved shared component alone can permit another coordinate.
+
+For a selected point or an unsupported scalar route, the source
+can supply complete preimages under xy, xz and yz projections.
+An unsupported projection can yield to another. Intersect the
+available preimages, map finite candidates back into the spatial
+chart, and check each against the original point. Continuous
+components need complete projections covering all three axes.
+The whole-domain result on this route requires all three pairs
+to certify the entire source. A missing proof can leave the query
+unsupported. Distinct visits to the same point remain distinct.
+
+[Storage and retry tests](../../../docs/research/rustdoc-audit.md#tensor-image-inverses-22-december-2026)
+cover the local coefficient tables, projection copies, visit and
+component lists and transformed control and weight nets.
+The transform keeps the UV source and signed chart even under a
+reflection. Coefficient arithmetic inside Hypersolve, planar queries,
+scalar storage and shared carrier allocation have separate limits.
 
 ### Selected root proposals
 

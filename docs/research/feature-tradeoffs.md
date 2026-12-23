@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor image inverses (22 December 2026)
+
+**Keep the checked tables and shared tensor displacement.** The
+[regressions](rustdoc-audit.md#tensor-image-inverses-22-december-2026)
+preserve the reason for a failed span comparison and exercise retry
+after refusal of local storage. Reusing the coefficient scratch line
+and releasing the original coordinate grids before intersection
+reduced allocation traffic in both policies.
+
+| Query | Requests | Cumulative requested bytes | Peak live increase | Retained increase |
+| --- | ---: | ---: | ---: | ---: |
+| Folded patch | 5,756 → 5,727 | 354,098 → 351,498 | 54,136 → 52,624 | 9,880 |
+| Selected point | 100,493 → 100,433 | 5,762,860 → 5,755,228 | 71,979 | 5,328 |
+| Model transform | 289 → 229 | 42,824 → 34,736 | 22,664 → 22,208 | 22,664 → 22,208 |
+
+On Linux x86-64 an early version used 96 extra stack bytes for both
+inverse queries. Borrowing the coefficients in place left a 16-byte
+increase on the fold. Moving expansion into the shared displacement
+calculation brought that peak from 27,768 to 27,672 bytes relative to
+the parent. The selected query fell from 51,584 to 51,568 and the model
+transform from 17,888 to 17,088. Three processes per policy each ran
+two queries in separate 2 MiB workers with shared inputs. Changed-byte
+measurements exclude setup, postconditions and final drop.
+
+Twelve alternating release process pairs per policy on CPU 18 timed
+25 folded queries, two selected queries or 150 transforms per process
+after warmup. Each query includes certification, the result count
+check and drop. Both clients linked dispatch support. Values are
+median milliseconds per query, parent then revised.
+
+| Query and policy | Without allocator probe | With allocator probe |
+| --- | ---: | ---: |
+| Fold STRICT | 1.231 → 1.215 | 1.246 → 1.242 |
+| Fold APPROXIMATE_512 | 1.113 → 1.102 | 1.243 → 1.238 |
+| Selected STRICT | 9.682 → 9.570 | 12.139 → 12.147 |
+| Selected APPROXIMATE_512 | 9.702 → 9.605 | 12.150 → 12.150 |
+| Transform STRICT | 0.190 → 0.189 | 0.200 → 0.196 |
+| Transform APPROXIMATE_512 | 0.191 → 0.189 | 0.200 → 0.195 |
+
+Uninstrumented medians fell by 0.7% to 1.3%. The metered selected
+query rose slightly under STRICT. These timings give no general
+speed guarantee. With and without the probe the development client
+lost 5,488 text bytes and 4,096 bytes across text, data and BSS.
+Shipped binaries were outside this measurement.
+
 ### Selected root proposals (22 December 2026)
 
 **Keep the shared search and checked storage.** Invalid comparisons

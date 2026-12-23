@@ -138,6 +138,8 @@ impl CurveParameterLocation {
 
 /// Transport and clip ordered planar components to the spatial domain. Negative
 /// scale reverses their order. Return the empty locus when no component survives.
+/// Reserve for all source components before clipping. Propagate allocation
+/// and mapping failures without publishing any partial intervals.
 pub(super) fn spatial_components(
     components: &[hypercurve::CurveLocationComponent2],
     scale: &Real,
@@ -148,7 +150,7 @@ pub(super) fn spatial_components(
         domain.start().curve_parameter(),
         domain.end().curve_parameter(),
     )?;
-    let mut mapped = Vec::with_capacity(components.len());
+    let mut mapped = reserved_geometry_buffer(components.len())?;
     for component in components {
         if let Some(component) = component.affine_image_restricted(scale, offset, &range)? {
             mapped.push(component);
@@ -189,6 +191,21 @@ mod tests {
         .unwrap();
         let locus = curve.parameters_of(Point3::origin()).unwrap();
         assert!(matches!(locus, CurveParameterLocation::Components(_)));
+        let CurveParameterLocation::Components(parts) = &locus else {
+            unreachable!()
+        };
+        let remap = || spatial_components(parts, &(-Real::one()), &Real::from(13), curve.domain());
+        assert!(matches!(
+            crate::reservation::with_refused_reservation::<hypercurve::CurveLocationComponent2, _>(
+                0, remap
+            ),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        ));
+        let reflected = remap().unwrap();
+        for (a, b, meets) in [(2, 3, true), (3, 7, false), (8, 9, true), (10, 11, true)] {
+            let range = ParameterRange::new(Real::from(a).into(), Real::from(b).into()).unwrap();
+            assert_eq!(reflected.meets_subrange(&range).unwrap(), meets);
+        }
         for (a, b, meets) in [(3, 4, true), (5, 6, true), (6, 10, false), (10, 11, true)] {
             let range = ParameterRange::new(Real::from(a).into(), Real::from(b).into()).unwrap();
             assert_eq!(locus.meets_subrange(&range).unwrap(), meets);

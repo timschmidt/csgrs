@@ -66,7 +66,7 @@ pub(super) fn intersect_with(
             return Err(GeometryError::UnsupportedIntersection);
         }
     }
-    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
+    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?)?;
     let equation = pullback(carrier, [&x, &y, &z], &weight);
     let mut zero = true;
     for coefficient in equation.coefficients.iter().flatten() {
