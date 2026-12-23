@@ -829,6 +829,31 @@ the magnitude of the transported determinant.
 
 ## Intersections
 
+### Tensor section storage
+
+For line and implicit sections of positive-weight rational Bézier
+patches, the homogeneous displacement is X−pW. The two planes
+through a line give separate equations. Their isolated common
+zeros need a finite line parameter and a contact classification.
+A carrier equation can have both isolated zeros and branches.
+For example, the unit sphere centered at (0,0,1) meets z=x²+y²
+at the origin and on the circle z=1. A tensor-image curve on a
+double cone still needs clipping to the native nappe.
+
+A [refused local reservation](../../../docs/research/rustdoc-audit.md#tensor-section-storage-22-december-2026)
+for a projection copy, axis cut, branch list, isolated point or
+contact buffer returns numeric exhaustion before publication.
+Solver, scalar and shared carrier storage have separate limits.
+
+When a planar report supplies candidate contacts, a resource
+failure on any span takes precedence. An explicit undefined
+predicate also prevents switching projection. A shared component
+alone can permit a different projection. A complete path report
+containing a parameter interval paired with one point counts as a
+contact between curved revolution boundaries.
+
+### Pair outcomes
+
 [Spatial contact classification](../../../docs/research/rustdoc-audit.md#spatial-contact-derivatives-15-december-2026)
 uses the original supporting equation. At a smooth turn of an implicit
 UV branch, a regular local tangent can classify a tensor-image cut even

@@ -5245,7 +5245,13 @@ impl Surface {
     /// Finite lines against rational Bézier tensors intersect the pullbacks of
     /// two planes through the line and keep selected rational-form parameters.
     /// A refused phase or contact buffer in a scalar conic section
-    /// returns numeric exhaustion before publishing any contacts.
+    /// returns numeric exhaustion before publishing any contacts. Line
+    /// and tensor-image sections also check local projection copies,
+    /// intersection tables and cone apex cuts. When a planar span report
+    /// is required, resource failures take precedence over explicit
+    /// undefined predicates, then the first remaining blocker determines
+    /// the diagnosis. Solver and scalar storage
+    /// have independent limits.
     /// Unsupported curve/surface pairs fail with
     /// [`GeometryError::UnsupportedIntersection`].
     pub fn intersect_curve(&self, curve: &Curve3) -> GeometryResult<CurveSurfaceIntersection> {
@@ -5450,8 +5456,11 @@ impl Surface {
     /// rational atlas of the cylinder's bounded relevant height range; ring tori
     /// against off-axis spheres and cones use an exact rational torus atlas,
     /// and cones against off-axis spheres an exact atlas of the cone.
-    /// The configured
-    /// solver work context participates where instrumented, but these limits
+    /// Tensor sections check the local coefficient copies, axis-factor
+    /// cuts, selected branches and mixed point and curve tables before
+    /// publishing the result. A refused table returns numeric exhaustion.
+    /// The configured solver work context participates where instrumented,
+    /// but these limits
     /// do not bound all coefficient growth, heap use, elapsed time or cancellation.
     pub fn intersect_surface(&self, other: &Self) -> GeometryResult<SurfaceSurfaceIntersection> {
         self.intersect_surface_recording(other, None)
@@ -11839,6 +11848,23 @@ mod tests {
     use super::*;
     use hyperlimit::point3_equal;
     use hyperreal::Rational;
+
+    /// Unit-weight biquadratic patch covering `z = x² + y²` on `[-1, 1]²`.
+    pub(super) fn paraboloid() -> Surface {
+        let xs = [-1, 0, 1];
+        let a = [1, -1, 1];
+        Surface::rational_bezier(
+            (0..3)
+                .map(|i| {
+                    (0..3)
+                        .map(|j| Point3::new(xs[j].into(), xs[i].into(), (a[i] + a[j]).into()))
+                        .collect()
+                })
+                .collect(),
+            vec![vec![Real::one(); 3]; 3],
+        )
+        .unwrap()
+    }
 
     /// Lift a signed fixture integer into the exact scalar domain.
     fn r(value: i32) -> Real {

@@ -198,9 +198,7 @@ pub(super) fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>>
 /// Make an owned argument for the consuming polynomial operations.
 /// Preserve the ragged coefficient grid and propagate row or table refusal.
 pub(super) fn copy_pullback(source: &BivariatePolynomial) -> GeometryResult<BivariatePolynomial> {
-    Ok(BivariatePolynomial::new(tensor::copy_net(
-        &source.coefficients,
-    )?))
+    Ok(BivariatePolynomial::new(copy_net(&source.coefficients)?))
 }
 
 /// Homogeneous displacement X−pW in each spatial coordinate. The same
@@ -212,22 +210,48 @@ pub(super) fn displacement(
     patch: &RationalBezierSurface,
     point: &Point3,
 ) -> GeometryResult<([BivariatePolynomial; 3], BivariatePolynomial)> {
-    use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
     let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?)?;
+    Ok((displaced_coordinates([&x, &y, &z], &weight, point)?, weight))
+}
+
+/// Subtract the homogeneous origin from each coordinate in X, Y, Z
+/// order. Section queries can retain the original power basis for
+/// projection proofs. Each scale consumes one checked weight copy.
+pub(super) fn displaced_coordinates(
+    [x, y, z]: [&BivariatePolynomial; 3],
+    weight: &BivariatePolynomial,
+    point: &Point3,
+) -> GeometryResult<[BivariatePolynomial; 3]> {
+    use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
     let shift = |coordinate: &BivariatePolynomial, offset: &Real| -> GeometryResult<_> {
         Ok(bivariate_subtract(
             coordinate,
-            &bivariate_scale(copy_pullback(&weight)?, offset),
+            &bivariate_scale(copy_pullback(weight)?, offset),
         ))
     };
-    Ok((
-        [
-            shift(&x, &point.x)?,
-            shift(&y, &point.y)?,
-            shift(&z, &point.z)?,
-        ],
-        weight,
-    ))
+    Ok([
+        shift(x, &point.x)?,
+        shift(y, &point.y)?,
+        shift(z, &point.z)?,
+    ])
+}
+
+/// Contract the three homogeneous numerators with a spatial direction.
+/// Preserve the coefficient order and propagate refusal of a component
+/// copy before the caller uses a partial sum. The solver owns sum storage.
+pub(super) fn projection(
+    coordinates: &[BivariatePolynomial; 3],
+    direction: &Vector3,
+) -> GeometryResult<BivariatePolynomial> {
+    use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale};
+    let mut sum = BivariatePolynomial::new(Vec::new());
+    for (i, component) in coordinates.iter().enumerate() {
+        sum = bivariate_add(
+            &sum,
+            &bivariate_scale(copy_pullback(component)?, &direction[i]),
+        );
+    }
+    Ok(sum)
 }
 
 /// Prepare the constant one once for a sequence of exact zero tests.

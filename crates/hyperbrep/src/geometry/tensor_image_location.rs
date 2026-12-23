@@ -9,24 +9,10 @@ use super::*;
 /// A shared support by itself does not prove an undefined predicate.
 fn try_next_coordinate<'a>(
     component: bool,
-    mut blockers: impl Iterator<Item = &'a hypercurve::CurveIntersectionPairBlockerKind2>,
+    blockers: impl Iterator<Item = &'a hypercurve::CurveIntersectionPairBlockerKind2>,
 ) -> GeometryResult<bool> {
     use hypercurve::CurveIntersectionPairBlockerKind2::*;
-    let first = blockers.next();
-    let mut boundary = false;
-    for blocker in first.into_iter().chain(blockers) {
-        if let Uncertain(reason) = blocker {
-            if reason.is_resource_failure() {
-                return Err(GeometryError::PlanarClassificationUnresolved(*reason));
-            }
-            boundary |= *reason == hypercurve::UncertaintyReason::Boundary;
-        }
-    }
-    if boundary {
-        return Err(GeometryError::PlanarClassificationUnresolved(
-            hypercurve::UncertaintyReason::Boundary,
-        ));
-    }
+    let first = crate::error::first_pair_blocker(blockers)?;
     if component {
         return Ok(true);
     }

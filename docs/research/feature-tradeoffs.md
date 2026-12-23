@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor section storage (22 December 2026)
+
+**Keep the local reservation checks and shared projections.**
+The [regressions](rustdoc-audit.md#tensor-section-storage-22-december-2026)
+require complete section results after retry. Both predicate policies
+gave the same requested heap sizes for these release clients.
+Reallocations count at the requested new size. Peak and retained
+changes are relative to warm entry.
+
+| Query | Requests | Cumulative requested bytes | Peak live increase | Retained increase |
+| --- | ---: | ---: | ---: | ---: |
+| Secant | 69,440 → 69,438 | 3,247,082 → 3,247,010 | 145,400 → 143,816 | 52,600 |
+| Sphere | 14,640 | 806,957 → 806,525 | 51,328 | 39,136 → 38,704 |
+| Plane | 1,151 | 147,538 | 36,712 | 19,432 |
+
+On x86-64 Linux the first version increased measured worker stack
+usage by 368 bytes for the sphere and 336 for the plane. Keeping
+the vertical fallback in its own frame brought both below the
+parent. Secant use fell from 33,672 to 33,352 bytes, sphere from
+25,832 to 25,080 and plane from 28,240 to 27,472. Three processes
+per policy each ran a cold and repeated query on separate 2 MiB
+workers sharing inputs. The deepest changed byte excludes setup,
+verification and disposal. These cases do not bound fallback depth.
+
+Twelve alternating process pairs per policy on CPU 18 timed two
+secants, one sphere or three plane sections per process after
+warmup. Timings include certification, output checks and drop.
+Native verification runs separately. Both clients linked dispatch
+support. Values are median milliseconds per query, parent then revised.
+
+| Query and policy | Without allocator probe | With allocator probe |
+| --- | ---: | ---: |
+| Secant STRICT | 8.287 → 8.277 | 9.282 → 9.133 |
+| Secant APPROXIMATE_512 | 8.251 → 8.248 | 9.257 → 9.165 |
+| Sphere STRICT | 2.590 → 2.576 | 2.701 → 2.679 |
+| Sphere APPROXIMATE_512 | 2.604 → 2.566 | 2.700 → 2.678 |
+| Plane STRICT | 0.594 → 0.595 | 0.622 → 0.623 |
+| Plane APPROXIMATE_512 | 0.590 → 0.588 | 0.626 → 0.618 |
+
+The strict plane median rose 0.1% without the probe and 0.2%
+with it. Other medians fell by up to 1.6%. These short runs give
+no general speed guarantee. Both development clients grew by 4,144 text bytes
+and 4,064 bytes across text, data and BSS. Shipped artifacts were
+outside this measurement.
+
 ### Tensor image inverses (22 December 2026)
 
 **Keep the checked tables and shared tensor displacement.** The

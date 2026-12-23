@@ -896,3 +896,36 @@ fn homogeneous_pcurve_validation_requires_a_nonzero_projective_scale() {
 }
 
 mod planar;
+
+/// A collapsed span at radius two meets the segment at one point.
+/// Its free source parameter is a component, not an isolated visit.
+/// Exercise the boundary predicate directly, before shell admission.
+#[test]
+fn revolution_boundary_point_image_contact() {
+    let path =
+        |curve| CertifiedRevolutionBoundary::Curved(CurvePath2::try_new(vec![curve]).unwrap());
+    let constant = path(QuadraticBezier2::new(uv(2, 1), uv(2, 1), uv(2, 1)).into());
+    let line = |height| {
+        path(
+            LineSeg2::try_new(uv(1, height), uv(3, height))
+                .unwrap()
+                .into(),
+        )
+    };
+    let hit = line(1);
+    let miss = line(2);
+    for (a, b) in [(&hit, &constant), (&constant, &hit)] {
+        let report = a
+            .as_curve_path()
+            .unwrap()
+            .intersect_path(&b.as_curve_path().unwrap())
+            .unwrap();
+        assert!(
+            report.is_complete() && report.contacts().is_empty() && report.overlaps().is_empty()
+        );
+        assert_eq!(report.parameter_components().len(), 1);
+        assert_eq!(a.intersects(b), Ok(true));
+    }
+    assert_eq!(constant.intersects(&miss), Ok(false));
+    assert_eq!(miss.intersects(&constant), Ok(false));
+}

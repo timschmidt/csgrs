@@ -12,7 +12,7 @@ use super::*;
 use crate::reservation::{collect_geometry, geometry_table, geometry_vec, push_geometry};
 use hypercurve::{Axis2, RationalMap2};
 use hypersolve::BivariatePolynomial;
-use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
+use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
 
 /// The frame-coordinate pullbacks `(A, B, C)` of a tensor: numerators over
 /// `W` of `a`, `b` and `c`, scaled by the frame determinant.
@@ -69,13 +69,7 @@ fn frame_pullbacks(
     let (displacement, weight) = tensor::displacement(patch, origin)?;
     // a det = (p - o).(v x d), b det = (p - o).(d x u), c det = (p - o).(u x v).
     let forms = [v.cross(d), d.cross(u), u.cross(v)];
-    let project = |form: &Vector3| -> GeometryResult<_> {
-        let mut sum = BivariatePolynomial::new(Vec::new());
-        for (k, component) in displacement.iter().enumerate() {
-            sum = bivariate_add(&sum, &bivariate_scale(copy_pullback(component)?, &form[k]));
-        }
-        Ok(sum)
-    };
+    let project = |form: &Vector3| tensor::projection(&displacement, form);
     let [a, b, c] = forms;
     let coordinates = [project(&a)?, project(&b)?, project(&c)?];
     Ok(FramePullbacks {
@@ -1006,22 +1000,7 @@ fn green_boundary_integral(
 mod tests {
     use super::*;
 
-    /// Unit-weight biquadratic patch covering `z = x² + y²` on `[-1, 1]²`.
-    fn paraboloid() -> Surface {
-        let xs = [-1, 0, 1];
-        let a = [1, -1, 1];
-        Surface::rational_bezier(
-            (0..3)
-                .map(|i| {
-                    (0..3)
-                        .map(|j| Point3::new(xs[j].into(), xs[i].into(), (a[i] + a[j]).into()))
-                        .collect()
-                })
-                .collect(),
-            vec![vec![Real::one(); 3]; 3],
-        )
-        .unwrap()
-    }
+    use super::super::tests::paraboloid;
 
     /// Refusing topology work while proving the height positive must preserve
     /// the solver's failure inside the operation. The same surface can retry.

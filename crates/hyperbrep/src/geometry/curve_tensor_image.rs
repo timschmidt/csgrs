@@ -12,7 +12,8 @@
 use super::curve_implicit::ImplicitCarrier;
 use super::curve_plane::assemble;
 use super::*;
-use hypercurve::{CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePointLocations2};
+use crate::reservation::{geometry_vec, push_geometry, reserve_geometry_slot};
+use hypercurve::{CurveParameterSet2, CurvePointLocations2};
 use hypersolve::BivariatePolynomial;
 use hypersolve::CurveResultantParameter::{First, Second};
 use hypersolve::bivariate_arithmetic::{
@@ -47,7 +48,10 @@ pub(super) fn intersect_tensor_image(
                 Ok(maps) => maps,
                 Err(error) => return Some(Err(error)),
             };
-            implicit_tensor::pullback(carrier, [&x, &y, &z], &weight)
+            match implicit_tensor::pullback(carrier, [&x, &y, &z], &weight) {
+                Ok(equation) => equation,
+                Err(error) => return Some(Err(error)),
+            }
         }
     };
     Some(intersect(curve, image, &equation, cone))
@@ -56,6 +60,7 @@ pub(super) fn intersect_tensor_image(
 /// Transport contacts from the restricted UV source to the spatial chart.
 /// A zero polynomial covers the patch before any cone height restriction.
 /// Closed spline spans need a unique value at each knot before assembly.
+/// A refused contact, overlap or apex-event table discards the attempt.
 fn intersect(
     curve: &Curve3,
     image: &TensorCurve3,
@@ -79,7 +84,13 @@ fn intersect(
         if cone.is_none() {
             return Ok(CurveSurfaceIntersection::Contained);
         }
-        return finish_contacts(curve, image, cone, Vec::new(), vec![domain.clone()]);
+        return finish_contacts(
+            curve,
+            image,
+            cone,
+            Vec::new(),
+            geometry_vec([domain.clone()])?,
+        );
     }
     let set = implicit_tensor::unit_square_zeros(equation)?;
     let inverse = (Real::one() / &image.source_scale).map_err(GeometryError::Numeric)?;
@@ -110,26 +121,18 @@ fn intersect(
             // A root of the double-cone equation on the opposite nappe.
             return Ok(());
         }
-        points.push(CurveSurfacePoint {
-            point,
-            parameter,
-            kind,
-        });
-        Ok(())
+        push_geometry(
+            points,
+            CurveSurfacePoint {
+                point,
+                parameter,
+                kind,
+            },
+        )
     };
     for branch in &set.curves {
         let intersection = source.intersect_curve(branch)?;
-        if let Some(blocker) = intersection.blockers().first() {
-            return Err(match blocker.kind() {
-                CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
-                    GeometryError::PlanarClassificationUnresolved(*reason)
-                }
-                CurveIntersectionPairBlockerKind2::IncompleteReplay
-                | CurveIntersectionPairBlockerKind2::SharedComponent => {
-                    GeometryError::UnsupportedIntersection
-                }
-            });
-        }
+        crate::error::require_complete_intersection(&intersection)?;
         for contact in intersection.contacts() {
             let visit = contact.first().parameter()?;
             let transverse = contact.tangent_cross_sign().map_or_else(
@@ -166,7 +169,7 @@ fn intersect(
                         curve.point_at(&start)?;
                         curve.point_at(&end)?;
                     }
-                    overlaps.push(ParameterRange::new(start, end)?);
+                    push_geometry(&mut overlaps, ParameterRange::new(start, end)?)?;
                 }
                 Ordering::Equal => push(start, CurveSurfaceContactKind::Boundary, &mut points)?,
                 Ordering::Greater => {}
@@ -196,7 +199,7 @@ fn intersect(
             push(spatial(&visit)?, kind, &mut points)
         };
         match source.point_locations(isolated)? {
-            CurvePointLocations2::EntireCurve => overlaps.push(domain.clone()),
+            CurvePointLocations2::EntireCurve => push_geometry(&mut overlaps, domain.clone())?,
             CurvePointLocations2::Components(parts) => {
                 for part in parts {
                     if part.endpoint_inclusion() != [true, true] {
@@ -215,7 +218,7 @@ fn intersect(
                                     return Err(GeometryError::UnsupportedIntersection);
                                 }
                             }
-                            overlaps.push(ParameterRange::new(a, b)?);
+                            push_geometry(&mut overlaps, ParameterRange::new(a, b)?)?;
                         }
                     }
                 }
@@ -266,10 +269,10 @@ fn finish_contacts(
                     return Err(GeometryError::UnsupportedIntersection);
                 }
                 match part.parameters()? {
-                    CurveParameterSet2::Single(p) => events.push(p.into()),
+                    CurveParameterSet2::Single(p) => push_geometry(&mut events, p.into())?,
                     CurveParameterSet2::Range(r) => {
-                        events.push(r.start().clone().into());
-                        events.push(r.end().clone().into());
+                        push_geometry(&mut events, r.start().clone().into())?;
+                        push_geometry(&mut events, r.end().clone().into())?;
                     }
                 }
             }
@@ -312,19 +315,23 @@ fn finish_contacts(
     let axial_origin = cone.frame.z.dot(&Vector3::from(cone.apex.clone()));
     let mut retained = Vec::new();
     for range in overlaps {
-        let mut cuts = vec![range.start().clone(), range.end().clone()];
+        let mut cuts = geometry_vec([range.start().clone(), range.end().clone()])?;
         for p in &events {
             if !range.contains(p)? {
                 continue;
             }
-            points.push(CurveSurfacePoint {
-                point: apex.clone(),
-                parameter: p.clone(),
-                kind: CurveSurfaceContactKind::Boundary,
-            });
+            push_geometry(
+                &mut points,
+                CurveSurfacePoint {
+                    point: apex.clone(),
+                    parameter: p.clone(),
+                    kind: CurveSurfaceContactKind::Boundary,
+                },
+            )?;
             for i in 0..cuts.len() {
                 match p.compare(&cuts[i])? {
                     Ordering::Less => {
+                        reserve_geometry_slot(&mut cuts)?;
                         cuts.insert(i, p.clone());
                         break;
                     }
@@ -344,7 +351,10 @@ fn finish_contacts(
                 .compare_linear_form(&cone.frame.z, &axial_origin)?
                 != Ordering::Less
             {
-                retained.push(ParameterRange::new(ends[0].clone(), ends[1].clone())?);
+                push_geometry(
+                    &mut retained,
+                    ParameterRange::new(ends[0].clone(), ends[1].clone())?,
+                )?;
             }
         }
     }
@@ -356,11 +366,8 @@ fn vanishes(
     polynomial: &BivariatePolynomial,
     point: &hypercurve::CurvePoint2,
 ) -> GeometryResult<bool> {
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    Ok(point
-        .rational_form(polynomial.clone(), one)?
-        .compare_to_real(&Real::zero())?
-        == Ordering::Equal)
+    let test = tensor::pullback_zero_test();
+    test(point, polynomial)
 }
 
 /// Classify the original residual G along the source. Crossing a component
@@ -412,11 +419,11 @@ fn contact_kind(
         // Differentiate G(c(t)) in the original source chart, including any
         // rational image or transform retained by c. The differential owner
         // checks the fiber and its graph denominator before division.
-        let image = |second| {
-            original.rational_image(&hypercurve::RationalMap2::new(
-                [equation.clone(), second],
-                BivariatePolynomial::new(vec![vec![Real::one()]]),
-            ))
+        let image = |second| -> GeometryResult<Curve2> {
+            Ok(original.rational_image(&hypercurve::RationalMap2::new(
+                [tensor::copy_pullback(equation)?, second],
+                BivariatePolynomial::new(geometry_vec([geometry_vec([Real::one()])?])?),
+            ))?)
         };
         let residual = image(BivariatePolynomial::new(vec![]))?;
         let sign = match residual.derivatives_at(visit, 1) {
@@ -429,9 +436,15 @@ fn contact_kind(
                 // otherwise. The resulting Jacobian is invertible here,
                 // preserving a regular tangent even at a repeated contact.
                 let complement = if gu_zero {
-                    BivariatePolynomial::new(vec![vec![], vec![Real::one()]])
+                    BivariatePolynomial::new(geometry_vec([
+                        Vec::new(),
+                        geometry_vec([Real::one()])?,
+                    ])?)
                 } else {
-                    BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]])
+                    BivariatePolynomial::new(geometry_vec([geometry_vec([
+                        Real::zero(),
+                        Real::one(),
+                    ])?])?)
                 };
                 let chart = image(complement)?;
                 chart
@@ -459,8 +472,8 @@ fn contact_kind(
         } else if let Some((dx, dy)) = tangent[0].represented_coordinates() {
             vanishes(
                 &bivariate_add(
-                    &bivariate_scale(gu.clone(), dx),
-                    &bivariate_scale(gv.clone(), dy),
+                    &bivariate_scale(tensor::copy_pullback(gu)?, dx),
+                    &bivariate_scale(tensor::copy_pullback(gv)?, dy),
                 ),
                 point,
             )?

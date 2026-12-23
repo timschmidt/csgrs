@@ -3,13 +3,14 @@
 use super::*;
 use hypercurve::RationalMap2;
 use hypersolve::BivariatePolynomial;
-use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
 use hypersolve::bivariate_topology::BivariateCurveDomain;
 
 /// Section a positive-weight patch by an unbounded plane. Strict one-sided
 /// control heights prove emptiness. Otherwise isolate the full pullback zero
 /// set and certify a chart before publishing spatial points and curves.
 /// A curve can retain its tensor chart when its plane pcurve is unavailable.
+/// Check the patch copies and reserve one result per UV branch, including
+/// those assembled later without a plane pcurve.
 pub(super) fn intersect(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -92,8 +93,11 @@ pub(super) fn intersect(
             surface_point::tensor_coefficients(surface.homogeneous_controls()?)?;
         super::implicit_tensor::certify_injective_tensor([&x, &y, &z], &weight)?;
     }
-    let tensor = Surface::rational_bezier(surface.control_points.clone(), surface.weights.clone())?;
-    let mut curves = Vec::with_capacity(set.curves.len());
+    let tensor = Surface::rational_bezier(
+        tensor::copy_net(&surface.control_points)?,
+        tensor::copy_net(&surface.weights)?,
+    )?;
+    let mut curves = reserved_geometry_buffer(set.curves.len())?;
     let mut unmapped = Vec::new();
     for uv in &set.curves {
         let chord = matches!(uv.geometry(), Some(hypercurve::CurveGeometry2::Line(_)));
@@ -158,7 +162,7 @@ pub(super) fn intersect(
             continue;
         }
         if !plane_injective && uv.polynomial_branch().is_none() {
-            unmapped.push(uv.clone());
+            crate::reservation::push_geometry(&mut unmapped, uv.clone())?;
             continue;
         }
         let projected = uv.rational_image(&map)?;
@@ -215,10 +219,11 @@ fn assemble_sections(
     curves: Vec<SurfaceIntersectionCurve>,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
     let plane = Surface::plane(plane.origin.clone(), plane.u.clone(), plane.v.clone())?;
-    let points = isolated
-        .iter()
-        .map(|uv| plane.point_at(&uv.rational_image(map)?))
-        .collect::<GeometryResult<Vec<_>>>()?;
+    let points = crate::reservation::collect_geometry(
+        isolated
+            .iter()
+            .map(|uv| plane.point_at(&uv.rational_image(map)?)),
+    )?;
     Ok(SurfaceSurfaceIntersection::from_points_and_traces(
         points, curves,
     ))
@@ -397,28 +402,16 @@ pub(super) fn pullback(
 }
 
 /// Form the signed plane numerator and the mapping into the exact plane frame
-/// from X, Y, Z, W expressed in one common parameter chart.
+/// from X, Y, Z, W expressed in one common parameter chart. Refused
+/// copies stop the construction before either result is published.
 fn plane_pullback(
     plane: &PlaneSurface,
     [x, y, z, weight]: [BivariatePolynomial; 4],
 ) -> GeometryResult<(BivariatePolynomial, RationalMap2)> {
-    let coordinates = [x, y, z];
     let normal = plane.u.cross(&plane.v);
-    let displaced: [BivariatePolynomial; 3] = std::array::from_fn(|i| {
-        bivariate_subtract(
-            &coordinates[i],
-            &bivariate_scale(
-                weight.clone(),
-                [&plane.origin.x, &plane.origin.y, &plane.origin.z][i],
-            ),
-        )
-    });
-    let linear = |direction: &Vector3| {
-        (0..3).fold(BivariatePolynomial::new(Vec::new()), |sum, i| {
-            bivariate_add(&sum, &bivariate_scale(displaced[i].clone(), &direction[i]))
-        })
-    };
-    let equation = linear(&normal);
+    let displaced = tensor::displaced_coordinates([&x, &y, &z], &weight, &plane.origin)?;
+    let linear = |direction: &Vector3| tensor::projection(&displaced, direction);
+    let equation = linear(&normal)?;
     // Reuse the plane-frame owner to obtain the exact dual basis. On the
     // pullback zero set, lifting these projected coordinates equals the
     // original homogeneous surface image, not an approximation of it.
@@ -427,8 +420,8 @@ fn plane_pullback(
         .map(|axis| project_point_to_plane_frame(&origin, &plane.u, &plane.v, &Point3::from(axis)));
     let [a, b, c] = basis;
     let [a, b, c] = [a?, b?, c?];
-    let plane_x = linear(&Vector3::new([a.x, b.x, c.x]));
-    let plane_y = linear(&Vector3::new([a.y, b.y, c.y]));
+    let plane_x = linear(&Vector3::new([a.x, b.x, c.x]))?;
+    let plane_y = linear(&Vector3::new([a.y, b.y, c.y]))?;
     let map = RationalMap2::new([plane_x, plane_y], weight);
     Ok((equation, map))
 }

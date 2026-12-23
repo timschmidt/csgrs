@@ -192,22 +192,93 @@ pub enum GeometryError {
     },
 }
 
+/// Scan the span report before allowing any alternative proof. Resource
+/// failures take precedence over an undefined predicate, then the first
+/// remaining diagnosis controls the caller's fallback. A shared component
+/// is distinct from an explicit undefined predicate even though projecting
+/// it to a scalar uncertainty reason also produces `Boundary`.
+pub(crate) fn first_pair_blocker<'a>(
+    mut pairs: impl Iterator<Item = &'a hypercurve::CurveIntersectionPairBlockerKind2>,
+) -> GeometryResult<Option<&'a hypercurve::CurveIntersectionPairBlockerKind2>> {
+    use hypercurve::{CurveIntersectionPairBlockerKind2::Uncertain, UncertaintyReason};
+    let first = pairs.next();
+    let mut boundary = false;
+    for pair in first.into_iter().chain(pairs) {
+        if let Uncertain(reason) = pair {
+            if reason.is_resource_failure() {
+                return Err(GeometryError::PlanarClassificationUnresolved(*reason));
+            }
+            boundary |= *reason == UncertaintyReason::Boundary;
+        }
+    }
+    if boundary {
+        return Err(GeometryError::PlanarClassificationUnresolved(
+            UncertaintyReason::Boundary,
+        ));
+    }
+    Ok(first)
+}
+
+/// A spatial contact list requires every promoted span pair. Preserve
+/// explicit predicate failures. A missing overlap correspondence or
+/// incomplete replay cannot supply the requested spatial intersection.
+pub(crate) fn require_complete_intersection(
+    report: &hypercurve::CurveIntersectionResult2,
+) -> GeometryResult<()> {
+    use hypercurve::CurveIntersectionPairBlockerKind2::*;
+    match first_pair_blocker(report.blockers().iter().map(|pair| pair.kind()))? {
+        Some(Uncertain(reason)) => Err(GeometryError::PlanarClassificationUnresolved(*reason)),
+        Some(IncompleteReplay | SharedComponent) => Err(GeometryError::UnsupportedIntersection),
+        None => Ok(()),
+    }
+}
+
+/// Drive the projection decision at the report boundary. A shared
+/// support alone can yield to a new view. A proved undefined predicate
+/// on another span cannot be bypassed by choosing that view.
+#[test]
+fn mixed_span_blocker_priority() {
+    use hypercurve::{CurveIntersectionPairBlockerKind2::*, UncertaintyReason};
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        assert_eq!(
+            first_pair_blocker([Uncertain(UncertaintyReason::Boundary), Uncertain(reason)].iter()),
+            Err(GeometryError::PlanarClassificationUnresolved(reason))
+        );
+    }
+    for first in [
+        SharedComponent,
+        IncompleteReplay,
+        Uncertain(UncertaintyReason::Ordering),
+    ] {
+        assert_eq!(
+            first_pair_blocker([first.clone(), Uncertain(UncertaintyReason::Predicate)].iter()),
+            Ok(Some(&first))
+        );
+        assert_eq!(
+            first_pair_blocker([first, Uncertain(UncertaintyReason::Boundary)].iter()),
+            Err(GeometryError::PlanarClassificationUnresolved(
+                UncertaintyReason::Boundary
+            ))
+        );
+    }
+}
+
 impl GeometryError {
     /// Project a partial planar intersection report into the BREP error channel.
-    /// Preserve a resource refusal from any span pair before reporting the first
-    /// other blocker. A complete report has no pair error.
+    /// Preserve resource refusals and undefined predicates before projecting
+    /// the first remaining diagnosis. A complete report has no pair error.
     pub(crate) fn from_intersection_blockers(
         report: &hypercurve::CurveIntersectionResult2,
     ) -> Option<Self> {
-        let mut reasons = report
-            .blockers()
-            .iter()
-            .map(|pair| pair.kind().uncertainty_reason());
-        reasons
-            .clone()
-            .find(|reason| reason.is_resource_failure())
-            .or_else(|| reasons.next())
-            .map(Self::PlanarClassificationUnresolved)
+        match first_pair_blocker(report.blockers().iter().map(|pair| pair.kind())) {
+            Ok(kind) => {
+                kind.map(|kind| Self::PlanarClassificationUnresolved(kind.uncertainty_reason()))
+            }
+            Err(error) => Some(error),
+        }
     }
 
     /// Whether a scalar, solver or planar construction reported cancellation,

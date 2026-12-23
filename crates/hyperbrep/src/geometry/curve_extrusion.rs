@@ -10,10 +10,7 @@
 
 use super::curve_plane::{assemble, classify_derivative};
 use super::*;
-use hypercurve::{
-    CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurveParameterSide2,
-    CurvePointLocations2, CurveVector2,
-};
+use hypercurve::{CurveParameterSet2, CurveParameterSide2, CurvePointLocations2, CurveVector2};
 use hyperreal::RealSign;
 
 /// Exact linear map `p -> (p·e1, p·e2)` whose kernel is the extrusion direction.
@@ -185,17 +182,7 @@ fn intersect_projected(
         ProjectedCurve::Curve(projected) => projected,
     };
     let intersection = projected.intersect_curve(&profile)?;
-    if let Some(blocker) = intersection.blockers().first() {
-        return Err(match blocker.kind() {
-            CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
-                GeometryError::PlanarClassificationUnresolved(*reason)
-            }
-            CurveIntersectionPairBlockerKind2::IncompleteReplay
-            | CurveIntersectionPairBlockerKind2::SharedComponent => {
-                GeometryError::UnsupportedIntersection
-            }
-        });
-    }
+    crate::error::require_complete_intersection(&intersection)?;
     let domain = curve.domain();
     let mut points = Vec::new();
     let mut overlaps = Vec::new();

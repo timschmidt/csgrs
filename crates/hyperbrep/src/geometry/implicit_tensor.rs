@@ -9,6 +9,9 @@
 
 use super::curve_implicit::ImplicitCarrier;
 use super::*;
+use crate::reservation::{
+    collect_geometry, geometry_table, geometry_vec, push_geometry, reserve_geometry_slot,
+};
 use hypercurve::{PolynomialCurveSet2, RationalMap2};
 use hypersolve::bivariate_arithmetic::{
     bivariate_add, bivariate_multiply, bivariate_scale, bivariate_subtract,
@@ -67,7 +70,7 @@ pub(super) fn intersect_with(
         }
     }
     let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?)?;
-    let equation = pullback(carrier, [&x, &y, &z], &weight);
+    let equation = pullback(carrier, [&x, &y, &z], &weight)?;
     let mut zero = true;
     for coefficient in equation.coefficients.iter().flatten() {
         if decided_order(compare_reals(
@@ -126,13 +129,14 @@ pub(super) fn cone_height_signs(
 
 /// Publishes a complete unit-square zero set of an injective tensor as
 /// tensor-image sections. The tensor's pcurves are the retained UV branches;
-/// the other operand's pcurves are published as unavailable, not fitted.
+/// the other operand's pcurves are unavailable. Check both output arrays
+/// before publishing any component, including for mixed sections.
 pub(super) fn tensor_image_sections(
     tensor: &Surface,
     set: &UnitSquareZeros,
     tensor_operand: SurfaceIntersectionOperand,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
-    let mut curves = Vec::with_capacity(set.curves.len());
+    let mut curves = reserved_geometry_buffer(set.curves.len())?;
     for uv in &set.curves {
         // The spatial chart equals the source chart, matching the retained
         // pcurve's identity correspondence.
@@ -162,48 +166,31 @@ pub(super) fn tensor_image_sections(
             .map(|branch| branch.defining_exponent());
         curves.push(section);
     }
-    let mut points = set
-        .points
-        .iter()
-        .map(|uv| tensor.point_at(uv))
-        .collect::<GeometryResult<Vec<_>>>()?;
-    Ok(match (points.len(), curves.len()) {
-        (0, 0) => SurfaceSurfaceIntersection::None,
-        (1, 0) => SurfaceSurfaceIntersection::Point(Box::new(points.pop().expect("one point"))),
-        (_, 0) => SurfaceSurfaceIntersection::Points(points),
-        (0, 1) => SurfaceSurfaceIntersection::Curve(Box::new(curves.pop().expect("one curve"))),
-        (0, _) => SurfaceSurfaceIntersection::Curves(curves),
-        _ => SurfaceSurfaceIntersection::Components(Box::new(SurfaceIntersectionComponents::new(
-            points,
-            Vec::new(),
-            curves,
-        ))),
-    })
+    let points = collect_geometry(set.points.iter().map(|uv| tensor.point_at(uv)))?;
+    Ok(SurfaceSurfaceIntersection::from_points_and_traces(
+        points, curves,
+    ))
 }
 
-/// `W^k F(X/W)` for the homogeneous tensor coordinates.
+/// Form `W^k F(X/W)` from homogeneous tensor coordinates. Spheres,
+/// cylinders and cones use k=2 and a torus uses k=4. The caller must
+/// check the cone nappe separately. Local coefficient copies are checked
+/// before use, while polynomial multiplication belongs to the solver.
 pub(super) fn pullback(
     carrier: ImplicitCarrier<'_>,
     coordinates: [&BivariatePolynomial; 3],
     weight: &BivariatePolynomial,
-) -> BivariatePolynomial {
-    let origin = carrier.origin();
-    let axis = carrier.axis();
-    let origin = [&origin.x, &origin.y, &origin.z];
-    let displacement: [BivariatePolynomial; 3] = std::array::from_fn(|i| {
-        bivariate_subtract(coordinates[i], &bivariate_scale(weight.clone(), origin[i]))
-    });
+) -> GeometryResult<BivariatePolynomial> {
+    let displacement = tensor::displaced_coordinates(coordinates, weight, carrier.origin())?;
     let square = |p: &BivariatePolynomial| bivariate_multiply(p, p);
     let squared_norm = bivariate_add(
         &bivariate_add(&square(&displacement[0]), &square(&displacement[1])),
         &square(&displacement[2]),
     );
-    let axial = (0..3).fold(BivariatePolynomial::new(Vec::new()), |sum, i| {
-        bivariate_add(&sum, &bivariate_scale(displacement[i].clone(), &axis[i]))
-    });
+    let axial = tensor::projection(&displacement, carrier.axis())?;
     let weight_squared = square(weight);
     let radial_squared = || bivariate_subtract(&squared_norm, &square(&axial));
-    match carrier {
+    Ok(match carrier {
         ImplicitCarrier::Sphere(surface) => bivariate_subtract(
             &squared_norm,
             &bivariate_scale(weight_squared, &(&surface.radius * &surface.radius)),
@@ -225,7 +212,10 @@ pub(super) fn pullback(
             let minor_squared = &surface.minor_radius * &surface.minor_radius;
             let shifted = bivariate_add(
                 &squared_norm,
-                &bivariate_scale(weight_squared.clone(), &(&major_squared - minor_squared)),
+                &bivariate_scale(
+                    tensor::copy_pullback(&weight_squared)?,
+                    &(&major_squared - minor_squared),
+                ),
             );
             bivariate_subtract(
                 &square(&shifted),
@@ -235,7 +225,7 @@ pub(super) fn pullback(
                 ),
             )
         }
-    }
+    })
 }
 
 /// Try the xy, xz and yz rational projections, in order. An injectivity
@@ -251,8 +241,11 @@ pub(super) fn certify_injective_tensor(
     ]))?;
     for (first, second) in [(0, 1), (0, 2), (1, 2)] {
         let map = RationalMap2::new(
-            [coordinates[first].clone(), coordinates[second].clone()],
-            weight.clone(),
+            [
+                tensor::copy_pullback(coordinates[first])?,
+                tensor::copy_pullback(coordinates[second])?,
+            ],
+            tensor::copy_pullback(weight)?,
         );
         if certify_projection(&map, &rectangle)? {
             return Ok(());
@@ -353,12 +346,13 @@ pub(super) fn decompose_rectangle(
     )?)
 }
 
-/// Retain the native chart's branches and isolated selectors in separate collections.
+/// Copy the native chart's branches and isolated selectors into checked
+/// collections. Neither table escapes if the second reservation fails.
 fn native_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZeros> {
     let set = decompose_unit_square(equation)?;
     Ok(UnitSquareZeros {
-        curves: set.curves().to_vec(),
-        points: set.isolated_points().to_vec(),
+        curves: copy_slice(set.curves())?,
+        points: copy_slice(set.isolated_points())?,
     })
 }
 
@@ -369,22 +363,25 @@ fn swapped_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZer
     let set = decompose_unit_square(&bivariate_swap_parameters(equation))?;
     let swap = RationalMap2::new(
         [
-            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
-            BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
+            BivariatePolynomial::new(geometry_vec([geometry_vec([Real::zero(), Real::one()])?])?),
+            BivariatePolynomial::new(geometry_vec([
+                geometry_vec([Real::zero()])?,
+                geometry_vec([Real::one()])?,
+            ])?),
         ],
-        BivariatePolynomial::new(vec![vec![Real::one()]]),
+        BivariatePolynomial::new(geometry_vec([geometry_vec([Real::one()])?])?),
     );
     Ok(UnitSquareZeros {
-        curves: set
-            .curves()
-            .iter()
-            .map(|curve| curve.rational_image(&swap))
-            .collect::<Result<_, _>>()?,
-        points: set
-            .isolated_points()
-            .iter()
-            .map(|point| point.rational_image(&swap))
-            .collect::<Result<_, _>>()?,
+        curves: collect_geometry(
+            set.curves()
+                .iter()
+                .map(|curve| curve.rational_image(&swap).map_err(GeometryError::from)),
+        )?,
+        points: collect_geometry(
+            set.isolated_points()
+                .iter()
+                .map(|point| point.rational_image(&swap).map_err(GeometryError::from)),
+        )?,
     })
 }
 
@@ -392,6 +389,9 @@ fn swapped_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZer
 /// sets, with branches split at their mutual crossings. The factors come from
 /// Hypersolve's exact axis-content extraction, so the parts share no curve
 /// component and meet only at finitely many points.
+/// Refused part, cut or result tables interrupt the decomposition.
+/// Keep the vertical fallback workspace out of ordinary topology calls.
+#[inline(never)]
 fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZeros> {
     use super::curve_implicit;
     use hypersolve::bivariate_topology::BivariateTopologyError;
@@ -416,30 +416,32 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
     // with branches of either remaining part in their own chart; a root
     // without a scalar view has no exact chord yet and stays typed.
     let mut chords = Vec::new();
-    let mut parts = Vec::new();
+    let mut parts = reserved_geometry_buffer(3)?;
     if report.first_parameter_factor.len() > 1 {
-        for (root, _) in curve_implicit::roots(power_to_bernstein(&report.first_parameter_factor))?
+        for (root, _) in curve_implicit::roots(power_to_bernstein(&report.first_parameter_factor)?)?
         {
             let Some(value) = root.try_real() else {
                 return Err(GeometryError::UnsupportedIntersection);
             };
-            chords.push(Curve2::from(hypercurve::LineSeg2::try_new(
-                hypercurve::Point2::new(value.clone(), Real::zero()),
-                hypercurve::Point2::new(value.clone(), Real::one()),
-            )?));
+            push_geometry(
+                &mut chords,
+                Curve2::from(hypercurve::LineSeg2::try_new(
+                    hypercurve::Point2::new(value.clone(), Real::zero()),
+                    hypercurve::Point2::new(value.clone(), Real::one()),
+                )?),
+            )?;
         }
-        parts.push(BivariatePolynomial::new(
+        parts.push(BivariatePolynomial::new(collect_geometry(
             report
                 .first_parameter_factor
                 .iter()
-                .map(|coefficient| vec![coefficient.clone()])
-                .collect(),
-        ));
+                .map(|coefficient| geometry_vec([coefficient.clone()])),
+        )?));
     }
     if report.second_parameter_factor.len() > 1 {
-        parts.push(BivariatePolynomial::new(vec![
-            report.second_parameter_factor.clone(),
-        ]));
+        parts.push(BivariatePolynomial::new(geometry_vec([
+            report.second_parameter_factor
+        ])?));
     }
     let remainder_is_constant = remainder.coefficients.iter().enumerate().all(|(i, row)| {
         row.iter()
@@ -449,7 +451,7 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
     if !remainder_is_constant {
         parts.push(remainder);
     }
-    let mut zeros = Vec::with_capacity(parts.len());
+    let mut zeros = reserved_geometry_buffer(parts.len())?;
     for (index, part) in parts.iter().enumerate() {
         zeros.push(if index == 0 && report.first_parameter_factor.len() > 1 {
             UnitSquareZeros {
@@ -461,25 +463,31 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
         });
     }
     // Exact crossing parameters of each branch with every other part.
-    let mut cuts: Vec<Vec<Vec<Parameter>>> = zeros
-        .iter()
-        .map(|part| vec![Vec::new(); part.curves.len()])
-        .collect();
+    let mut cuts: Vec<Vec<Vec<Parameter>>> = collect_geometry(
+        zeros
+            .iter()
+            .map(|part| geometry_table(part.curves.iter().map(|_| Vec::new()))),
+    )?;
     for first in 0..zeros.len() {
         for second in first + 1..zeros.len() {
             for (a, curve_a) in zeros[first].curves.iter().enumerate() {
                 for (b, curve_b) in zeros[second].curves.iter().enumerate() {
                     let crossing = isolated_crossings(curve_a, curve_b)?;
                     for contact in crossing.contacts() {
-                        cuts[first][a].push(Parameter::from_curve(&contact.first().parameter()?)?);
-                        cuts[second][b]
-                            .push(Parameter::from_curve(&contact.second().parameter()?)?);
+                        push_geometry(
+                            &mut cuts[first][a],
+                            Parameter::from_curve(&contact.first().parameter()?)?,
+                        )?;
+                        push_geometry(
+                            &mut cuts[second][b],
+                            Parameter::from_curve(&contact.second().parameter()?)?,
+                        )?;
                     }
                 }
             }
         }
     }
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    let vanishes = tensor::pullback_zero_test();
     let mut result = UnitSquareZeros {
         curves: Vec::new(),
         points: Vec::new(),
@@ -512,42 +520,37 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
                     }
                 }
                 if !duplicate {
+                    reserve_geometry_slot(&mut interior)?;
                     interior.insert(position, parameter);
                 }
             }
             if interior.is_empty() {
-                result.curves.push(curve);
+                push_geometry(&mut result.curves, curve)?;
                 continue;
             }
-            let mut bounds = vec![start];
-            bounds.extend(interior);
-            bounds.push(end);
-            for window in bounds.windows(2) {
-                result.curves.push(
-                    curve.subcurve(window[0].curve_parameter(), window[1].curve_parameter())?,
-                );
+            let mut lower = start;
+            for upper in interior.into_iter().chain([end]) {
+                let piece = curve.subcurve(lower.curve_parameter(), upper.curve_parameter())?;
+                push_geometry(&mut result.curves, piece)?;
+                lower = upper;
             }
         }
         'point: for point in part.points {
             for (other, polynomial) in parts.iter().enumerate() {
-                if other != index
-                    && point
-                        .rational_form(polynomial.clone(), one.clone())?
-                        .compare_to_real(&Real::zero())?
-                        == Ordering::Equal
-                {
+                if other != index && vanishes(&point, polynomial)? {
                     continue 'point;
                 }
             }
-            result.points.push(point);
+            push_geometry(&mut result.points, point)?;
         }
     }
     Ok(result)
 }
 
 /// Bernstein coefficients on `[0, 1]` of a nonempty power-basis polynomial, given by
-/// `b_k = sum_{i <= k} C(k, i) / C(n, i) a_i`.
-fn power_to_bernstein(power: &[Real]) -> Vec<Real> {
+/// `b_k = sum_{i <= k} C(k, i) / C(n, i) a_i`. Reserve the whole output
+/// before evaluating the first coefficient.
+fn power_to_bernstein(power: &[Real]) -> GeometryResult<Vec<Real>> {
     let degree = power.len() - 1;
     let binomial = |n: usize, k: usize| -> Real {
         let mut value = Real::one();
@@ -557,16 +560,14 @@ fn power_to_bernstein(power: &[Real]) -> Vec<Real> {
         }
         value
     };
-    (0..=degree)
-        .map(|k| {
-            (0..=k).fold(Real::zero(), |total, i| {
-                total
-                    + (binomial(k, i) / binomial(degree, i))
-                        .expect("binomial coefficients are positive")
-                        * &power[i]
-            })
+    geometry_table((0..power.len()).map(|k| {
+        (0..=k).fold(Real::zero(), |total, i| {
+            total
+                + (binomial(k, i) / binomial(degree, i))
+                    .expect("binomial coefficients are positive")
+                    * &power[i]
         })
-        .collect()
+    }))
 }
 
 #[cfg(test)]
@@ -664,6 +665,16 @@ mod axis_factor_tests {
                 hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted
             ))
         );
+        // The cut matrix must hold both branch lists and both sides
+        // of the crossing. Refusal cannot leave a seam unsplit.
+        for skip in 0..2 {
+            assert!(matches!(
+                crate::reservation::with_refused_reservation::<Parameter, _>(skip, || {
+                    axis_factor_zeros(&equation)
+                }),
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ));
+        }
         let retry = axis_factor_zeros(&equation).unwrap();
         assert_eq!(retry.curves.len(), 4);
         assert!(retry.points.is_empty());

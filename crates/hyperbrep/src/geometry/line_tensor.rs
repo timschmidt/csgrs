@@ -9,12 +9,11 @@
 //! `d·(X - A W) / (|d|^2 W)` at the selected UV point, so no coordinate root is
 //! materialized independently.
 
-use super::curve_plane::assemble;
+use super::curve_plane::{assemble, is_zero};
 use super::*;
 use hypercurve::CurvePointLocations2;
 use hypersolve::bivariate_arithmetic::{
-    bivariate_add, bivariate_multiply, bivariate_parameter_derivative, bivariate_scale,
-    bivariate_subtract,
+    bivariate_multiply, bivariate_parameter_derivative, bivariate_scale, bivariate_subtract,
 };
 use hypersolve::{BivariatePolynomial, CurveResultantParameter};
 
@@ -22,6 +21,8 @@ use hypersolve::{BivariatePolynomial, CurveResultantParameter};
 /// shared UV component can indicate an entire contact range and declines
 /// this point solver. A nonzero pullback Jacobian gives a simple contact
 /// and a vanishing one is reported as repeated. Work refusals propagate.
+/// Check homogeneous copies and each new contact before assembly. A
+/// refused auxiliary calculation stops the entire query.
 pub(super) fn intersect_line_tensor(
     curve: &Curve3,
     start: &Point3,
@@ -29,17 +30,8 @@ pub(super) fn intersect_line_tensor(
     patch: &RationalBezierSurface,
 ) -> GeometryResult<CurveSurfaceIntersection> {
     let direction = end - start;
-    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?)?;
-    let origin = [&start.x, &start.y, &start.z];
-    let coordinates = [&x, &y, &z];
-    let displacement: [BivariatePolynomial; 3] = std::array::from_fn(|i| {
-        bivariate_subtract(coordinates[i], &bivariate_scale(weight.clone(), origin[i]))
-    });
-    let linear = |vector: &Vector3| {
-        (0..3).fold(BivariatePolynomial::new(Vec::new()), |sum, i| {
-            bivariate_add(&sum, &bivariate_scale(displacement[i].clone(), &vector[i]))
-        })
-    };
+    let (displacement, weight) = tensor::displacement(patch, start)?;
+    let linear = |vector: &Vector3| tensor::projection(&displacement, vector);
     // Any two independent planes through the line define the same contact
     // set. Try oblique directions first. A topology limitation can decline a
     // chart, while an exhausted shared budget applies to every auxiliary.
@@ -58,8 +50,8 @@ pub(super) fn intersect_line_tensor(
             continue;
         }
         let second = direction.cross(&first);
-        let g1 = linear(&first);
-        let g2 = linear(&second);
+        let g1 = linear(&first)?;
+        let g2 = linear(&second)?;
         if is_zero_polynomial(&g1)? || is_zero_polynomial(&g2)? {
             // The tensor lies in a plane through the line; the contact set can
             // contain whole ranges, which this route does not yet assemble.
@@ -85,7 +77,7 @@ pub(super) fn intersect_line_tensor(
     let Some((g1, g2, first_set, second_set)) = decomposed else {
         return Err(last_blocker.unwrap_or(GeometryError::UnsupportedIntersection));
     };
-    let along = linear(&direction);
+    let along = linear(&direction)?;
     let denominator = bivariate_scale(weight, &direction.norm_squared());
     if first_set.curves.is_empty() && first_set.points.is_empty()
         || second_set.curves.is_empty() && second_set.points.is_empty()
@@ -107,26 +99,29 @@ pub(super) fn intersect_line_tensor(
             &derivative(&g2, CurveResultantParameter::First),
         ),
     );
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    let vanishes = tensor::pullback_zero_test();
     let domain = curve.domain();
     let mut points = Vec::new();
     let mut push = |uv: &hypercurve::CurvePoint2| -> GeometryResult<()> {
-        let tangent = uv
-            .rational_form(jacobian.clone(), one.clone())?
-            .compare_to_real(&Real::zero())?
-            == Ordering::Equal;
-        let form = uv.rational_form(along.clone(), denominator.clone())?;
+        let tangent = vanishes(uv, &jacobian)?;
+        let form = uv.rational_form(
+            tensor::copy_pullback(&along)?,
+            tensor::copy_pullback(&denominator)?,
+        )?;
         let parameter = Parameter::from_curve(&form.parameter()?)?;
         if domain.contains(&parameter)? {
-            points.push(CurveSurfacePoint {
-                point: curve.point_at(&parameter)?,
-                parameter,
-                kind: if tangent {
-                    CurveSurfaceContactKind::Repeated
-                } else {
-                    CurveSurfaceContactKind::Simple
+            crate::reservation::push_geometry(
+                &mut points,
+                CurveSurfacePoint {
+                    point: curve.point_at(&parameter)?,
+                    parameter,
+                    kind: if tangent {
+                        CurveSurfaceContactKind::Repeated
+                    } else {
+                        CurveSurfaceContactKind::Simple
+                    },
                 },
-            });
+            )?;
         }
         Ok(())
     };
@@ -149,24 +144,11 @@ pub(super) fn intersect_line_tensor(
         }
     }
     for isolated in &first_set.points {
-        if isolated
-            .rational_form(g2.clone(), one.clone())?
-            .compare_to_real(&Real::zero())?
-            == Ordering::Equal
-        {
+        if vanishes(isolated, &g2)? {
             push(isolated)?;
         }
     }
     assemble(curve, points, Vec::new())
-}
-
-/// Decide exact vanishing before accepting a frame normal or polynomial coefficient.
-fn is_zero(value: &Real) -> GeometryResult<bool> {
-    Ok(decided_order(compare_reals(
-        value,
-        &Real::zero(),
-        crate::STRICT_PREDICATES,
-    ))? == Ordering::Equal)
 }
 
 /// Test every stored coefficient under strict predicates, stopping at the first nonzero.

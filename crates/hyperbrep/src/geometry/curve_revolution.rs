@@ -15,7 +15,7 @@ use super::curve_extrusion::classify_one_sided;
 use super::curve_plane::{assemble, classify_derivative};
 use super::*;
 use crate::reservation::{append_geometry, geometry_table, push_geometry};
-use hypercurve::{CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePointLocations2};
+use hypercurve::{CurveParameterSet2, CurvePointLocations2};
 
 use super::rational_span::{Span, spans};
 
@@ -356,17 +356,7 @@ fn intersect_spans(
         };
         for profile in &profiles {
             let intersection = image.intersect_curve(profile)?;
-            if let Some(blocker) = intersection.blockers().first() {
-                return Err(match blocker.kind() {
-                    CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
-                        GeometryError::PlanarClassificationUnresolved(*reason)
-                    }
-                    CurveIntersectionPairBlockerKind2::IncompleteReplay
-                    | CurveIntersectionPairBlockerKind2::SharedComponent => {
-                        GeometryError::UnsupportedIntersection
-                    }
-                });
-            }
+            crate::error::require_complete_intersection(&intersection)?;
             for contact in intersection.contacts() {
                 let local = contact.first().parameter()?;
                 let parameter = span.global(Parameter::from_curve(&local)?)?;

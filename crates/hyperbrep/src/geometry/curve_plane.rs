@@ -3,9 +3,7 @@
 use super::*;
 use crate::ParameterRange;
 use crate::reservation::{push_geometry, reserve_geometry_slot};
-use hypercurve::{
-    Axis2, CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePointLocations2, Similarity2,
-};
+use hypercurve::{Axis2, CurveParameterSet2, CurvePointLocations2, Similarity2};
 use hyperreal::RealSign;
 
 /// Intersect a positive-weight unit span with a plane using its homogeneous
@@ -217,17 +215,7 @@ pub(super) fn intersect_planar_image_plane(
     let [start, end]: [GeometryResult<CurvePoint2>; 2] = endpoints;
     let line = Curve2::from(LineSeg2::try_new(start?, end?)?);
     let intersection = source.intersect_curve(&line)?;
-    if let Some(blocker) = intersection.blockers().first() {
-        return Err(match blocker.kind() {
-            CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
-                GeometryError::PlanarClassificationUnresolved(*reason)
-            }
-            CurveIntersectionPairBlockerKind2::IncompleteReplay
-            | CurveIntersectionPairBlockerKind2::SharedComponent => {
-                GeometryError::UnsupportedIntersection
-            }
-        });
-    }
+    crate::error::require_complete_intersection(&intersection)?;
     let inverse = (Real::one() / &image.source_scale).map_err(GeometryError::Numeric)?;
     let offset = -&image.source_offset * &inverse;
     let transport = |parameter: &hypercurve::CurveParameter2| {

@@ -6762,6 +6762,29 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#tensor-image-inverses-22-december-2026",
       "limits": "Inverse completeness depends on planar topology and projection support. Scalar operations, shared owners and solver allocation remain outside the local checks."
+    },
+    {
+      "id": "tensor-section-storage",
+      "source_base_revision": "9b119a77c",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check local tensor section storage and preserve explicit span failures before projection fallback. Count point-image parameter components at curved revolution boundaries.",
+      "source": "../src/geometry/implicit_tensor.rs",
+      "regressions": [
+        "mixed_span_blocker_priority",
+        "revolution_boundary_point_image_contact",
+        "tensor_line_storage_retry",
+        "tensor_mixed_section_storage_retry",
+        "tensor_cone_storage_retry",
+        "tensor_section_dispatch",
+        "axis_factor_exhaustion_preserves_the_reason_and_allows_retry",
+        "isolated_tensor_crossings_distinguish_blockers_from_components",
+        "oblique_line_contacts_are_selected_parameters_that_split_and_replay",
+        "selected_third_surface_contact_splits_and_replays",
+        "tensor_image_meets_a_plane_through_crossing_axis_components",
+        "cone_generator_retains_a_whole_apex_span_and_an_upper_interval"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#tensor-section-storage-22-december-2026",
+      "limits": "Line sections require isolated contacts. Carrier sections depend on UV topology and injectivity evidence. Scalar operations, shared owners and solver allocation remain outside the local checks."
     }
   ],
   "work_packages": [

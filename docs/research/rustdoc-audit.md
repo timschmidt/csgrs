@@ -55482,6 +55482,83 @@ Local evidence branch `rustdoc-tensor-image-inverses-20261222` at
 `c89559e4c9fa904df4c88691a758fdf89d123a39` retains `docs/evidence/2026-12-22-tensor-image-inverses`
 (140 files, 2,854,005 bytes, digest `e4ce330f2455e010432562fc1c41aedf72b580fcf2871efac93d5f111a0b7fc2`).
 
+## Tensor section storage (22 December 2026)
+
+**Review and reproduction.** Reviewed the HyperBREP line, plane,
+implicit and tensor-image section paths, tensor graph and inverse
+projections, spatial contact consumers, error projection and
+curved revolution boundary predicate. Traced span publication in
+Hypercurve. P1, P4, P6, P8–P11, P15–P20, P30 and P35–P37 apply.
+
+On `9b119a77c` four refusal tests found missing checks at a
+weight copy, a mixed section array, crossing parameters and an
+apex contact. A constant quadratic at radius 2 and height 1
+against the radius interval [1,3] returned false from the curved
+boundary predicate. Hypercurve reported one parameter component
+and no isolated visits or overlaps. The predicate now uses complete
+path disjointness. The regression checks both operand orders and a
+miss at height 2. It exercises the boundary decision directly.
+Admission of an invalid shell was not demonstrated.
+
+Injecting a shared component followed by an explicit `Boundary`
+into the extracted rational projection decision returned the
+shared component alone. Scan all span blockers for resource
+failures, then explicit undefined predicates, retaining the first
+ordinary diagnosis otherwise. Hypercurve already raises resource
+refusals before publishing the report. The injected case tests
+defensive handling at the consumer. Projections may still change
+when the only obstacle is a shared component.
+
+**Behavior and witnesses.** Share the ordered homogeneous
+displacement X−pW and directional projections. Check local grid
+copies, branch and point tables, axis cuts, section assembly and
+cone interval staging. Split each branch using consecutive cuts
+without a second list of bounds. Preserve the original UV source
+and parameter chart for tensor-image sections. See the
+[support matrix](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md#tensor-section-storage).
+Solver, scalar and shared carrier allocations remain separate.
+
+On z=x²+y² the secant x=−2+4t, y=0, z=1/4 recovers both visits
+at 3/8 and 5/8 after denial. The unit sphere about (0,0,1)
+gives z(z−1)=0. Check the origin and containment of the retained
+branches in both operand orders. Crossing axis factors keep all
+four pieces. On x=z=2u−1 the upper cone retains [1/2,1] with
+the apex included. Denials require numeric exhaustion and a
+successful retry. An early test selected the coordinate-pair
+alias instead of the retained UV point. The corrected test denies
+the actual selected-point table.
+
+**Dispatch and checks.** Fresh processes with the same fixtures
+matched the complete dispatch traces under STRICT and
+APPROXIMATE_512. The checked-in test pins 2,592 exact rational
+comparisons, 331 structural sign resolutions, 21 point polynomial
+dispatches, 15 retained interval signs and two singleton queries.
+Release probes matched certified outputs and traces, including
+native edge JSON for the sphere and plane, validation on decode,
+sphere containment and three plane-section evaluations.
+See [costs and limits](feature-tradeoffs.md#tensor-section-storage-22-december-2026).
+
+Passed 717 library tests, 25 face and budget tests, nine doctests,
+325 release tests across 31 targets and 23 focused tests each on
+the host and WASI. The minimal host build passed 21. Workspace
+formatting and all-feature library and test Clippy passed. The
+owner waived the full workflows.
+
+Public and private Rustdoc passed with all features and with
+default features disabled. Checked rendered contracts, links,
+717 expanded test registrations, 1,640 fields, 1,207 private and
+404 public derived methods. Verified the separate supplement for
+61 hidden Eq checks. The 16 affected files have 1,514 literal
+declarations and 66 module references. Across the repository
+99,490 of 101,244 parsed declarations have literal documentation,
+including all 1,248 block locals. The balance is 1,751 references
+to 1,445 documented module files and three README inclusions.
+Semantic review continues.
+
+Local evidence branch `rustdoc-tensor-section-storage-20261222` at
+`c7ba73c228a1c8a546c213473421b40df959cc4c` retains `docs/evidence/2026-12-22-tensor-section-storage`
+(121 files, 3,815,815 bytes, digest `6fc50b30ffe318fd199fd2792df7d8c64f8a68a383d040186b7806c61717300a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55534,11 +55611,11 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Check the remaining tensor line and implicit carrier displacement
-and projection copies, including auxiliary directions, equation
-construction and contact storage. Follow shared-branch decisions
-in the curve, plane and revolution intersection consumers through
-mixed span failures. Check the shared solver allocations
+Check the copies used to evaluate selected rational surface points
+in `geometry/surface_point/rational.rs`. Trace the axis-factor
+fallback into the swapped chart when an isolated crossing has
+already projected a shared component to a scalar uncertainty.
+Check the shared solver allocations
 beneath univariate division, rational root search and bivariate
 specialization. Review the meridian and projection copies in
 `geometry.rs`. Check loop roles

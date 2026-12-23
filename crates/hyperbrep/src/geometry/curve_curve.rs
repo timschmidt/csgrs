@@ -70,7 +70,7 @@ impl Curve3 {
     /// is located on the image. For a rational curve with isolated plane
     /// crossings, match their parameters against the projected curve's
     /// contacts. A projected overlap, collapsed component or incomplete
-    /// report requires a separate point-location query at each crossing.
+    /// report can require a separate point-location query at each crossing.
     /// That query must return isolated visits. A solver refusal propagates
     /// before a partial intersection can be used.
     /// Lines against circular or elliptic arcs solve one exact quadratic
@@ -89,7 +89,11 @@ impl Curve3 {
     /// spans and reuse that route. Tensor-image curves on one
     /// exact tensor meet where their UV sources meet. Noncoplanar rational
     /// Bézier/NURBS pairs use an exact planar projection whose candidates
-    /// are confirmed by spatial coincidence. A rational curve lying along
+    /// are confirmed by spatial coincidence. A shared planar component can
+    /// prompt another projection. Incomplete replay as the first blocker
+    /// stops this search. In both projection routes a resource refusal
+    /// or explicit undefined predicate on any span precludes fallback.
+    /// A rational curve lying along
     /// a line, unresolved shared components in the noncoplanar projection
     /// route, and curve families outside these dispatch paths can fail with
     /// [`GeometryError::UnsupportedIntersection`].
@@ -650,8 +654,10 @@ fn intersect_rational_pair(
             continue;
         };
         let intersection = first_image.intersect_curve(&second_image)?;
-        if let Some(blocker) = intersection.blockers().first() {
-            match blocker.kind() {
+        if let Some(kind) = crate::error::first_pair_blocker(
+            intersection.blockers().iter().map(|pair| pair.kind()),
+        )? {
+            match kind {
                 hypercurve::CurveIntersectionPairBlockerKind2::SharedComponent => {
                     continue 'direction;
                 }
@@ -728,22 +734,25 @@ fn intersect_planar_image_rational(
     // Otherwise locate the projected point itself, keeping its selected
     // parameter. Hypercurve returns resource refusals as errors before
     // publishing a report, including for pairs with other blockers.
+    // Preserve any explicit undefined predicate before switching routes.
     let planar = materialized.curve.intersect_curve(&projected)?;
-    let planar_contacts = if planar.blockers().is_empty()
-        && planar.overlaps().is_empty()
-        && planar.parameter_components().is_empty()
-    {
-        let mut pairs = reserved_geometry_buffer(planar.contacts().len())?;
-        for contact in planar.contacts() {
-            pairs.push((
-                Parameter::from_curve(&contact.first().parameter()?)?,
-                Parameter::from_curve(&contact.second().parameter()?)?,
-            ));
-        }
-        Some(pairs)
-    } else {
-        None
-    };
+    let planar_contacts =
+        if crate::error::first_pair_blocker(planar.blockers().iter().map(|pair| pair.kind()))?
+            .is_none()
+            && planar.overlaps().is_empty()
+            && planar.parameter_components().is_empty()
+        {
+            let mut pairs = reserved_geometry_buffer(planar.contacts().len())?;
+            for contact in planar.contacts() {
+                pairs.push((
+                    Parameter::from_curve(&contact.first().parameter()?)?,
+                    Parameter::from_curve(&contact.second().parameter()?)?,
+                ));
+            }
+            Some(pairs)
+        } else {
+            None
+        };
     let mut points = Vec::new();
     for contact in contacts {
         let sources: Vec<Parameter> = match &planar_contacts {
@@ -1139,14 +1148,7 @@ fn intersect_planar_views(
     b: &PlanarView,
 ) -> GeometryResult<CurveCurveIntersection> {
     let intersection = a.curve.intersect_curve(&b.curve)?;
-    if let Some(blocker) = intersection.blockers().first() {
-        return Err(match blocker.kind() {
-            hypercurve::CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
-                GeometryError::PlanarClassificationUnresolved(*reason)
-            }
-            _ => GeometryError::UnsupportedIntersection,
-        });
-    }
+    crate::error::require_complete_intersection(&intersection)?;
     let spatial = |view: &PlanarView, parameter: &hypercurve::CurveParameter2| {
         Parameter::from_curve(parameter)?.affine_image(&view.scale, &view.offset)
     };

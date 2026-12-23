@@ -784,7 +784,8 @@ impl CertifiedRevolutionBoundary {
         }
     }
 
-    /// Detect point contacts or common spans between admitted loops.
+    /// Detect every shared image between profile loops, including a
+    /// parameter interval paired with one point on the other operand.
     /// An incomplete path intersection cannot certify disjointness.
     fn intersects(&self, other: &Self) -> Result<bool, GeometryError> {
         if let (Self::Native(first), Self::Native(second)) = (self, other) {
@@ -797,10 +798,14 @@ impl CertifiedRevolutionBoundary {
             .as_curve_path()?
             .intersect_path(&other.as_curve_path()?)
             .map_err(GeometryError::from)?;
-        if !result.blockers().is_empty() {
+        if crate::error::first_pair_blocker(
+            result.blockers().iter().map(|pair| pair.blocker().kind()),
+        )?
+        .is_some()
+        {
             return Err(GeometryError::UnsupportedIntersection);
         }
-        Ok(!result.contacts().is_empty() || !result.overlaps().is_empty())
+        Ok(!result.is_disjoint())
     }
 
     /// Borrow only an already stored line/arc contour.

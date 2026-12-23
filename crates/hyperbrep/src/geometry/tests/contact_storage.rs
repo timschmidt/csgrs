@@ -512,3 +512,207 @@ fn revolution_turn_storage_retry() {
     assert_eq!(cuts.parameters, [q(1, 2)]);
     assert!(!cuts.recovered_turn);
 }
+
+/// The line z=1/4, y=0 crosses z=x²+y² at x=±1/2.
+/// Check both source parameters after refusing a local scratch or contact table.
+#[test]
+fn tensor_line_storage_retry() {
+    use crate::reservation::with_refused_layout;
+    let surface = paraboloid();
+    let line = Curve3::line(
+        Point3::new(r(-2), r(0), q(1, 4)),
+        Point3::new(r(2), r(0), q(1, 4)),
+    )
+    .unwrap();
+    let run = || surface.intersect_curve(&line);
+    // Refuse a weight copy, then a component of the second plane.
+    for skip in [5, 11] {
+        assert_eq!(
+            with_refused_layout::<Vec<Real>, _>(Some(3), skip, run).unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+    }
+    for skip in 0..2 {
+        exhausted::<CurveSurfacePoint, _>(skip, run);
+    }
+    let CurveSurfaceIntersection::Points(points) = run().unwrap() else {
+        panic!("secant")
+    };
+    assert_eq!(points.len(), 2);
+    for (hit, (n, x)) in points.iter().zip([(3, -1), (5, 1)]) {
+        assert_eq!(hit.kind, CurveSurfaceContactKind::Simple);
+        assert_eq!(
+            hit.parameter.compare(&q(n, 8).into()).unwrap(),
+            Ordering::Equal
+        );
+        let expected = Point3::new(q(x, 2), r(0), q(1, 4)).into();
+        assert!(hit.point.coincides_with(&expected).unwrap());
+        assert!(
+            line.point_at(&hit.parameter)
+                .unwrap()
+                .coincides_with(&expected)
+                .unwrap()
+        );
+    }
+}
+
+/// For z=x²+y² and the unit sphere about (0,0,1), z(z−1)=0
+/// gives the origin and a circle. Neither component may escape alone.
+#[test]
+fn tensor_mixed_section_storage_retry() {
+    let patch = paraboloid();
+    let sphere =
+        Surface::sphere(p(0, 0, 1), Vector3::x(), Vector3::y(), Vector3::z(), r(1)).unwrap();
+    for (a, b) in [(&patch, &sphere), (&sphere, &patch)] {
+        let run = || a.intersect_surface(b);
+        exhausted::<Curve2, _>(0, run);
+        exhausted::<hypercurve::CurvePoint2, _>(0, run);
+        exhausted::<SurfaceIntersectionCurve, _>(0, run);
+        exhausted::<GeometricPoint3, _>(0, run);
+        let SurfaceSurfaceIntersection::Components(parts) = run().unwrap() else {
+            panic!("origin and circle")
+        };
+        assert_eq!(parts.points().len(), 1);
+        assert!(
+            parts.points()[0]
+                .coincides_with(&Point3::origin().into())
+                .unwrap()
+        );
+        assert!(!parts.surface_curves().is_empty());
+        for section in parts.surface_curves() {
+            let curve = section.curve();
+            assert!(curve.tensor_geometry().is_some());
+            assert!(matches!(
+                sphere.intersect_curve(curve).unwrap(),
+                CurveSurfaceIntersection::Contained
+            ));
+        }
+    }
+}
+
+/// Capture native tensor pullbacks for a nonempty secant and a
+/// mixed-dimensional sphere section under both predicate policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn tensor_section_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let patch = paraboloid();
+        let line = Curve3::line(
+            Point3::new(r(-2), r(0), q(1, 4)),
+            Point3::new(r(2), r(0), q(1, 4)),
+        )
+        .unwrap();
+        let sphere =
+            Surface::sphere(p(0, 0, 1), Vector3::x(), Vector3::y(), Vector3::z(), r(1)).unwrap();
+        dispatch_trace::reset();
+        let measured = hypercurve::evaluate_under(policy, || {
+            dispatch_trace::with_recording(|| {
+                (
+                    patch.intersect_curve(&line).unwrap(),
+                    patch.intersect_surface(&sphere).unwrap(),
+                )
+            })
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            2592
+        );
+        assert_eq!(
+            trace.path_count(
+                "hyperlimit",
+                "resolve_real_sign_direct",
+                "structural-real-facts"
+            ),
+            331
+        );
+        assert_eq!(
+            trace.path_count("hypercurve", "point-polynomial-sign", "dispatch"),
+            21
+        );
+        assert_eq!(
+            trace.path_count(
+                "hypercurve",
+                "algebraic-parameter-sign",
+                "retained-interval-sign"
+            ),
+            15
+        );
+        assert_eq!(
+            trace.path_count(
+                "hypercurve",
+                "algebraic-parameter-sign",
+                "retained-singleton-query"
+            ),
+            2
+        );
+        let (contacts, section) = measured.certified().unwrap();
+        assert!(matches!(contacts,CurveSurfaceIntersection::Points(points) if points.len()==2));
+        assert!(
+            matches!(section,SurfaceSurfaceIntersection::Components(parts) if parts.points().len()==1 && !parts.surface_curves().is_empty())
+        );
+    }
+}
+
+/// On the double cone the entire collapsed patch has x=z=2u−1.
+/// The upper nappe keeps [1/2,1] including the apex. Refusing range
+/// staging, the apex contact or its cut cannot publish either half.
+#[test]
+fn tensor_cone_storage_retry() {
+    let patch = Surface::rational_bezier(
+        vec![vec![p(-1, 0, -1), p(1, 0, 1)]; 2],
+        vec![vec![r(1); 2]; 2],
+    )
+    .unwrap();
+    let uv = hypercurve::LineSeg2::try_new(
+        CurvePoint2::new(r(0), q(1, 2)),
+        CurvePoint2::new(r(1), q(1, 2)),
+    )
+    .unwrap();
+    let generator = Curve3::tensor_image(patch, uv.into()).unwrap();
+    let cone = Surface::cone(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        (Real::pi() / r(4)).unwrap(),
+    )
+    .unwrap();
+    let run = || cone.intersect_curve(&generator);
+    let check = |result| {
+        let CurveSurfaceIntersection::Overlap(range) = result else {
+            panic!("one interval")
+        };
+        assert_eq!(
+            range.start().compare(&q(1, 2).into()).unwrap(),
+            Ordering::Equal
+        );
+        assert_eq!(range.end().compare(&r(1).into()).unwrap(), Ordering::Equal);
+        assert!(
+            generator
+                .point_at(range.start())
+                .unwrap()
+                .coincides_with(&Point3::origin().into())
+                .unwrap()
+        );
+        assert!(
+            generator
+                .point_at(range.end())
+                .unwrap()
+                .coincides_with(&p(1, 0, 1).into())
+                .unwrap()
+        );
+    };
+    check(run().unwrap());
+    exhausted::<ParameterRange, _>(0, run);
+    exhausted::<CurveSurfacePoint, _>(0, run);
+    assert_eq!(
+        crate::reservation::with_refused_layout::<Parameter, _>(Some(2), 0, run).unwrap_err(),
+        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+    );
+    check(run().unwrap());
+}
