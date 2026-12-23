@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected projections stop on refused independent-axis storage
+  before a norm can introduce extra multiplicity. A refused frame tensor
+  stops the batch before field admission.
 - Dense selected projections and fiber queries preserve reported
   storage failures before attempting alternative proofs.
 - Represented circle intersections report refused shared frame

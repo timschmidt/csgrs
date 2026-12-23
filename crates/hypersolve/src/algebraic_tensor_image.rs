@@ -22,6 +22,7 @@ use crate::algebraic_fiber::{
     AlgebraicFiberProjectionReport, AlgebraicFiberProjectionStatus,
     project_bivariate_fiber_at_algebraic_parameter,
 };
+use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_resultant::{
     BivariatePolynomial, CurveResultantParameter, primitive_common_fiber_component,
 };
@@ -158,8 +159,8 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// resultant that is needed, and another at the final bivariate quotient norm.
 /// These share the caller's allowance; exhaustion returns `BudgetExhausted`
 /// without partial coefficients. A checked refusal while copying or
-/// square-freeing a constraint, lifting the tag or eliminating a tensor
-/// axis returns [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
+/// square-freeing a constraint, lifting the tag, removing an independent
+/// axis or eliminating a tensor axis returns [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
 /// Other optional operations, including primitive component extraction,
 /// can still decline without a specific storage diagnosis.
 pub fn project_selected_tensor_fiber_via_tagged_norm(
@@ -248,11 +249,20 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     tagged_relation = normalize_tensor_relation(tagged_relation);
 
     for (source_index, constraint) in constraints.iter().enumerate() {
-        tagged_relation = if let Some(independent) = tagged_relation
-            .remove_certified_independent_axis(0, PredicatePolicy::MAX_REFINEMENT_PRECISION)
+        let removed = match tagged_relation
+            .remove_independent_axis(0, PredicatePolicy::MAX_REFINEMENT_PRECISION)
         {
-            independent
-        } else {
+            Classification::Decided(removed) => removed,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable) => {
+                return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
+            }
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
+                return projection_report(AlgebraicFiberProjectionStatus::BudgetExhausted);
+            }
+            // Independence is optional. An unresolved sign still allows a norm.
+            Classification::Uncertain(_) => false,
+        };
+        if !removed {
             let elimination = resultant_tensor_polynomial_univariate_constraint(
                 &tagged_relation,
                 constraint,
@@ -270,10 +280,10 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
                     _ => AlgebraicFiberProjectionStatus::Undecided,
                 });
             }
-            elimination
+            tagged_relation = elimination
                 .resultant
-                .expect("a constructed tagged tensor resultant retains its polynomial")
-        };
+                .expect("a constructed tagged tensor resultant retains its polynomial");
+        }
         tagged_relation = normalize_tensor_relation(tagged_relation);
         for (axis, remaining_constraint) in constraints.iter().skip(source_index + 1).enumerate() {
             let Some(reduced) = tagged_relation.reduce_axis_modulo(
@@ -653,6 +663,8 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// budget is reported through [`AlgebraicTensorImageStatus::BudgetExhausted`].
 /// Refused storage during affine identification stops before eliminating
 /// the affected axis and preserves the count of prior substitutions.
+/// Refusal while removing an independent axis stops before attempting
+/// a resultant and leaves the completed count unchanged.
 /// A refused constrained resultant reports storage failure and retains
 /// the failed elimination report without a partial image.
 pub fn represent_algebraic_tensor_image(
@@ -874,15 +886,26 @@ pub(crate) fn select_tensor_image(
     relation = normalize_tensor_relation(relation);
 
     for (source_index, constraint) in constraints.iter().enumerate() {
-        relation = if let Some(independent) =
-            relation.remove_certified_independent_axis(0, PredicatePolicy::MAX_REFINEMENT_PRECISION)
-        {
-            // A validated selected source exists, but this relation no longer
-            // depends on it. Removing the axis preserves the represented zero
-            // set and avoids raising the image polynomial to the source
-            // constraint degree merely to square-free that multiplicity later.
-            independent
-        } else {
+        // An independent axis preserves the selected zero set without
+        // raising the image polynomial to the source constraint degree.
+        let removed =
+            match relation.remove_independent_axis(0, PredicatePolicy::MAX_REFINEMENT_PRECISION) {
+                Classification::Decided(removed) => removed,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable) => {
+                    return unavailable_image_storage(eliminated_source_count);
+                }
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
+                    return report(
+                        AlgebraicTensorImageStatus::BudgetExhausted,
+                        eliminated_source_count,
+                        None,
+                        None,
+                        "tensor-image independence proof exhausted its work budget",
+                    );
+                }
+                Classification::Uncertain(_) => false,
+            };
+        if !removed {
             let elimination = resultant_tensor_polynomial_univariate_constraint(
                 &relation,
                 constraint,
@@ -909,10 +932,10 @@ pub(crate) fn select_tensor_image(
                     message: Some(message),
                 };
             }
-            elimination
+            relation = elimination
                 .resultant
-                .expect("a constructed tensor resultant retains its polynomial")
-        };
+                .expect("a constructed tensor resultant retains its polynomial");
+        }
         eliminated_source_count += 1;
         relation = normalize_tensor_relation(relation);
         for (axis, remaining_constraint) in constraints.iter().skip(source_index + 1).enumerate() {

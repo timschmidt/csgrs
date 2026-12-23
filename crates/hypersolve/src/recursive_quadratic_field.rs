@@ -2211,7 +2211,9 @@ impl RecursiveQuadraticValue {
     /// not distinguish overlapping intervals. The projected norm is used
     /// only as a zero certificate; authored-sheet selection is replayed down
     /// the retained positive-root tower, so a zero on an unrelated conjugate
-    /// cannot authorize equality. A resource refusal from a component ends sheet replay.
+    /// cannot authorize equality. Refused output-axis storage or an unresolved
+    /// coefficient sign stops projection before tuple signing. A resource
+    /// refusal from a component ends sheet replay.
     #[track_caller]
     pub fn sign_with_projected_zero_fallback<C: SelectedAlgebraContext>(
         &self,
@@ -2219,7 +2221,7 @@ impl RecursiveQuadraticValue {
     ) -> Result<Classification<RealSign>, C::Error> {
         let (base, projection) = crate::decided!(
             with_sign_work(|| -> Result<_, C::Error> {
-                let Some((base, projection)) =
+                let Some((base, mut projection)) =
                     recursive_quadratic_polynomial_projection(vec![self.clone()])
                 else {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -2227,12 +2229,15 @@ impl RecursiveQuadraticValue {
                 let Some(output_axis) = projection.dimensions().len().checked_sub(1) else {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 };
-                let Some(projection) = projection.remove_certified_independent_axis(
-                    output_axis,
-                    crate::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-                ) else {
+                if !crate::decided!(
+                    projection.remove_independent_axis(
+                        output_axis,
+                        crate::PredicatePolicy::MAX_REFINEMENT_PRECISION,
+                    ),
+                    Ok
+                ) {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                }
                 Ok(Classification::Decided((base, projection)))
             })?,
             Ok

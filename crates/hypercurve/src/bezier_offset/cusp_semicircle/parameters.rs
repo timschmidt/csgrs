@@ -7614,6 +7614,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
     /// center/discriminant construction is authoritative; independently
     /// represented Cartesian roots remain a complete cold fallback for a
     /// center family that cannot yet expose recursive projective evidence.
+    /// A refused coordinate projection takes priority over a deferred geometric decline.
     pub(in crate::bezier_offset) fn recursive_represented_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -7674,8 +7675,15 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 system.second_center[0].clone(),
                 system.second_center[1].clone(),
             ];
-            let Some((sources, coordinates)) = decided!(
+            let Some((sources, mut coordinates)) = decided!(
                 crate::policy::optional_predicate(represented_tensor_coordinates(&represented)),
+                Ok
+            ) else {
+                return Ok(deferred_reason
+                    .map_or(Classification::Decided(None), Classification::Uncertain));
+            };
+            let Some(()) = decided!(
+                remove_independent_output_axes(&mut coordinates, sources.len()),
                 Ok
             ) else {
                 return Ok(deferred_reason
@@ -7685,24 +7693,9 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 6] = coordinates
                 .try_into()
                 .expect("a represented pair frame retains six coordinates");
-            let remove_output_axis = |polynomial: DenseTensorPolynomial| {
-                polynomial.remove_certified_independent_axis(
-                    sources.len(),
-                    hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-                )
-            };
-            let Some((point_x, point_y, first_x, first_y, second_x, second_y, one)) = (|| {
-                Some((
-                    remove_output_axis(point_x)?,
-                    remove_output_axis(point_y)?,
-                    remove_output_axis(first_x)?,
-                    remove_output_axis(first_y)?,
-                    remove_output_axis(second_x)?,
-                    remove_output_axis(second_y)?,
-                    DenseTensorPolynomial::try_new(vec![1; sources.len()], vec![Real::one()])?,
-                ))
-            })(
-            ) else {
+            let Some(one) =
+                DenseTensorPolynomial::try_new(vec![1; sources.len()], vec![Real::one()])
+            else {
                 return Ok(deferred_reason
                     .map_or(Classification::Decided(None), Classification::Uncertain));
             };

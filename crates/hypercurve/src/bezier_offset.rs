@@ -8972,19 +8972,28 @@ fn dense_expression_last_axis_degree(
 
 /// Converts one coefficient of the final affine-parameter axis into the
 /// existing retained two-radical base field. The unit final axis is removed
-/// structurally; no source root is eliminated or materialized.
+/// without eliminating a source root. Report resource refusals from
+/// that removal separately from unsupported extraction or embedding.
 fn recursive_quadratic_base_expression_coefficient(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     power: usize,
     base: &Arc<RecursiveQuadraticBaseField>,
-) -> Option<RecursiveQuadraticValue> {
+) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+    let unsupported = UncertaintyReason::Unsupported;
     let coefficient = |polynomial: &DenseTensorPolynomial| {
-        let coefficient = dense_last_axis_coefficient(polynomial, power)?;
-        let axis = coefficient.dimensions().len().checked_sub(1)?;
-        coefficient.remove_certified_independent_axis(
-            axis,
-            hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-        )
+        let mut coefficient = dense_last_axis_coefficient(polynomial, power).ok_or(unsupported)?;
+        let axis = coefficient
+            .dimensions()
+            .len()
+            .checked_sub(1)
+            .ok_or(unsupported)?;
+        match coefficient
+            .remove_independent_axis(axis, hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION)
+        {
+            Classification::Decided(true) => Ok(coefficient),
+            Classification::Decided(false) => Err(unsupported),
+            Classification::Uncertain(reason) => Err(reason),
+        }
     };
     RecursiveQuadraticValue::from_base(
         base.clone(),
@@ -8995,11 +9004,14 @@ fn recursive_quadratic_base_expression_coefficient(
             product: coefficient(&expression.product)?,
         },
     )
+    .ok_or(unsupported)
 }
 
 /// Evaluates `E(n/d)` homogeneously as `d^degree E(n/d)` in a retained
 /// recursive field. The caller supplies one common degree when expressions
 /// must later be added, so their positive projective scales remain identical.
+/// Propagate coefficient refusals. Unsupported field arithmetic has no
+/// more specific failure report.
 fn recursive_quadratic_expression_projective_numerator(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     base: &Arc<RecursiveQuadraticBaseField>,
@@ -9007,21 +9019,30 @@ fn recursive_quadratic_expression_projective_numerator(
     numerator: &RecursiveQuadraticValue,
     denominator: &RecursiveQuadraticValue,
     degree: usize,
-) -> Option<RecursiveQuadraticValue> {
+) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+    let unsupported = UncertaintyReason::Unsupported;
     let coefficient = |power| {
-        field.lift(&recursive_quadratic_base_expression_coefficient(
-            expression, power, base,
-        )?)
+        field
+            .lift(&recursive_quadratic_base_expression_coefficient(
+                expression, power, base,
+            )?)
+            .ok_or(unsupported)
     };
     let mut value = coefficient(degree)?;
-    let mut denominator_power = field.constant(Real::one())?;
+    let mut denominator_power = field.constant(Real::one()).ok_or(unsupported)?;
     for power in (0..degree).rev() {
-        denominator_power = denominator_power.multiply(denominator)?;
+        denominator_power = denominator_power.multiply(denominator).ok_or(unsupported)?;
         value = value
-            .multiply(numerator)?
-            .add(&coefficient(power)?.multiply(&denominator_power)?)?;
+            .multiply(numerator)
+            .ok_or(unsupported)?
+            .add(
+                &coefficient(power)?
+                    .multiply(&denominator_power)
+                    .ok_or(unsupported)?,
+            )
+            .ok_or(unsupported)?;
     }
-    Some(value)
+    Ok(value)
 }
 
 /// Check each target coefficient in the selected two-speed field.
@@ -12421,6 +12442,7 @@ struct BezierRepresentedChordNormalLineAngularSystem2 {
 /// anchored by a chord normal. Keep the perpendicular foot and discriminant
 /// separate so both secant roots can reuse the same field. A failed tensor
 /// reduction or field construction leaves the representation unsupported.
+/// Preserve a resource refusal while removing the output axis.
 fn represented_chord_normal_line_angular_system(
     anchor: &BezierAlgebraicChord2,
     line_start: &[AlgebraicRootRepresentation; 2],
@@ -12438,8 +12460,8 @@ fn represented_chord_normal_line_angular_system(
         .collect::<Vec<_>>();
     let BezierRepresentedChordDirectionTensor2 {
         sources,
-        direction: anchor_direction,
-        speed_squared,
+        direction: mut anchor_direction,
+        mut speed_squared,
         speed: _,
         trailing,
     } = decided!(
@@ -12450,7 +12472,13 @@ fn represented_chord_normal_line_angular_system(
         .try_into()
         .expect("a chord-normal angular tensor retains its line and center coordinates");
     let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, &sources);
-    let Some((target_direction, direction_squared, radial_retained, discriminant, one)) = (|| {
+    let Some((
+        mut target_direction,
+        mut direction_squared,
+        mut radial_retained,
+        mut discriminant,
+        mut one,
+    )) = (|| {
         let dx = reduce(end_x.subtract(&start_x)?)?;
         let dy = reduce(end_y.subtract(&start_y)?)?;
         let vx = reduce(start_x.subtract(&center_x)?)?;
@@ -12500,38 +12528,17 @@ fn represented_chord_normal_line_angular_system(
             discriminant,
             one,
         ))
-    })() else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
-    let remove_output_axis = |polynomial: DenseTensorPolynomial| {
-        polynomial.remove_certified_independent_axis(
-            sources.len(),
-            hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-        )
-    };
-    let Some((
-        anchor_direction,
-        target_direction,
-        speed_squared,
-        direction_squared,
-        radial_retained,
-        discriminant,
-        one,
-    )) = (|| {
-        let [anchor_x, anchor_y] = anchor_direction;
-        let [target_x, target_y] = target_direction;
-        let [radial_x, radial_y] = radial_retained;
-        Some((
-            [remove_output_axis(anchor_x)?, remove_output_axis(anchor_y)?],
-            [remove_output_axis(target_x)?, remove_output_axis(target_y)?],
-            remove_output_axis(speed_squared)?,
-            remove_output_axis(direction_squared)?,
-            [remove_output_axis(radial_x)?, remove_output_axis(radial_y)?],
-            remove_output_axis(discriminant)?,
-            remove_output_axis(one)?,
-        ))
     })()
     else {
+        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    };
+    let tensors = anchor_direction
+        .iter_mut()
+        .chain(&mut target_direction)
+        .chain([&mut speed_squared, &mut direction_squared])
+        .chain(&mut radial_retained)
+        .chain([&mut discriminant, &mut one]);
+    let Some(()) = decided!(remove_independent_output_axes(tensors, sources.len()), Ok) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     let Some(field) = RecursiveQuadraticField::base(sources, speed_squared, one.clone()) else {

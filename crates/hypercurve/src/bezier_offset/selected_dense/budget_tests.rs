@@ -228,3 +228,114 @@ fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
             || excluded.candidate.interval.lower > midpoint
     );
 }
+
+/// The selected x drops out of 1 + y⁶. A refused output must not
+/// trigger a norm, which would square the polynomial and charge work.
+#[test]
+fn dense_projection_independent_axis_refusal_stops_before_norm() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+    let sources = [source(2, fraction(2, 3), fraction(3, 4))];
+    let mut coefficients = vec![Real::zero(); 14];
+    coefficients[0] = Real::one();
+    coefficients[6] = Real::one();
+    let relation = DenseTensorPolynomial::try_new(vec![2, 7], coefficients).unwrap();
+    let project = || selected_dense_last_axis_projection(&relation, &sources).unwrap();
+    let budget = WorkBudget {
+        promotions: 1,
+        refinements: 4096,
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let denied = evaluate_with_budget(policy.predicate_policy(), budget, || {
+            refuse_matching_row::<Real, _>(7, 0, project)
+        });
+        assert_eq!(
+            denied.result.unwrap().certified().unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(denied.usage.promotions, 0);
+        let retry = evaluate_with_budget(policy.predicate_policy(), WorkBudget::ZERO, project);
+        let result = crate::test_support::decided(retry.result.unwrap().certified().unwrap());
+        assert_eq!(retry.usage.promotions, 0);
+        assert_eq!(result.dimensions(), &[7]);
+        assert_eq!(result.coefficients(), &relation.coefficients()[..7]);
+    }
+}
+
+/// Stop a temporary batch at the first refused constant row. Earlier
+/// removals belong only to that discarded batch. A fresh batch can
+/// complete, while a genuine linear dependence permits a fallback.
+#[test]
+fn dense_projection_output_batch_stops_on_refusal() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+    let mut terms = vec![Real::zero(); 14];
+    terms[0] = Real::one();
+    terms[12] = -Real::one();
+    let independent = DenseTensorPolynomial::try_new(vec![7, 2], terms.clone()).unwrap();
+    let inputs = [independent.clone(), independent.clone(), independent];
+    let mut batch = inputs.clone();
+    assert_eq!(
+        refuse_matching_row::<Real, _>(7, 1, || remove_independent_output_axes(&mut batch, 1)),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(batch[0].dimensions(), &[7]);
+    assert_eq!(&batch[1..], &inputs[1..]);
+    let mut retry = inputs;
+    assert_eq!(
+        remove_independent_output_axes(&mut retry, 1),
+        Classification::Decided(Some(()))
+    );
+    for p in retry {
+        assert_eq!(p.dimensions(), &[7]);
+        assert_eq!(p.coefficients(), [1, 0, 0, 0, 0, 0, -1].map(Real::from));
+    }
+    terms[1] = Real::one();
+    let mut dependent = [DenseTensorPolynomial::try_new(vec![7, 2], terms).unwrap()];
+    assert_eq!(
+        remove_independent_output_axes(&mut dependent, 1),
+        Classification::Decided(None)
+    );
+    assert_eq!(dependent[0].dimensions(), &[7, 2]);
+}
+
+/// Extraction first copies the seven coefficients of the constant
+/// parameter term. Refusing the next row must reach both the retained
+/// field and homogeneous evaluation callers. Retry at x² = 1/2 gives
+/// the strictly positive constant 1 + x⁶.
+#[test]
+fn dense_projection_retained_coefficient_refusal() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+    let source = source(2, fraction(2, 3), fraction(3, 4));
+    let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()]).unwrap();
+    let field = RecursiveQuadraticField::base(vec![source], one.clone(), one).unwrap();
+    let RecursiveQuadraticField::Base(base) = &field else {
+        unreachable!();
+    };
+    let row =
+        DenseTensorPolynomial::try_new(vec![7, 1], [1, 0, 0, 0, 0, 0, 1].map(Real::from).to_vec())
+            .unwrap();
+    let expression = TwoSquareRootExpression::from_rational(row).unwrap();
+    let one = field.constant(Real::one()).unwrap();
+    let extract = || recursive_quadratic_base_expression_coefficient(&expression, 0, base);
+    let evaluate = || {
+        recursive_quadratic_expression_projective_numerator(
+            &expression,
+            base,
+            &field,
+            &one,
+            &one,
+            0,
+        )
+    };
+    for query in [&extract as &dyn Fn() -> _, &evaluate] {
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(7, 1, query),
+            Err(UncertaintyReason::StorageUnavailable)
+        ));
+        let expected = field.constant(fraction(9, 8)).unwrap();
+        let difference = query().unwrap().subtract(&expected).unwrap();
+        assert_eq!(
+            difference.sign(&CurveContext::STRICT).unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
+    }
+}

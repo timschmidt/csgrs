@@ -6,10 +6,30 @@ use super::*;
 #[cfg(test)]
 mod budget_tests;
 
+/// Remove the reserved output axis from each temporary tensor before
+/// admitting a common field. Dependence or an unresolved sign declines
+/// this construction. Resource failures stop it. Discard the entire batch
+/// on either outcome, since earlier tensors may already have lost the axis.
+pub(super) fn remove_independent_output_axes<'a>(
+    polynomials: impl IntoIterator<Item = &'a mut DenseTensorPolynomial>,
+    axis: usize,
+) -> Classification<Option<()>> {
+    for polynomial in polynomials {
+        let removed = polynomial
+            .remove_independent_axis(axis, hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION);
+        if decided!(crate::policy::optional_predicate(removed)) != Some(true) {
+            return Classification::Decided(None);
+        }
+    }
+    Classification::Decided(Some(()))
+}
+
 /// Reduce each selected source modulo its defining polynomial. Drop an
 /// axis proved independent or take its norm. The final univariate can
 /// include conjugate candidates and still needs incidence checks.
 /// A refused resultant row stops projection before another axis or proof.
+/// Refusal while removing an independent axis stops before the norm
+/// can add conjugate multiplicity or consume another promotion.
 pub(super) fn selected_dense_last_axis_projection(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -32,11 +52,9 @@ pub(super) fn selected_dense_last_axis_projection(
         // and remove such an axis before constructing a resultant; recursive
         // curve fields frequently retain several selected roots that the
         // final sparse incidence no longer uses.
-        if let Some(reduced) = projection.remove_certified_independent_axis(
-            0,
-            hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-        ) {
-            projection = reduced;
+        let removed = projection
+            .remove_independent_axis(0, hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION);
+        if decided!(crate::policy::optional_predicate(removed), Ok) == Some(true) {
             continue;
         }
         if projection.dimensions()[0] == 1 {

@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- `DenseTensorPolynomial::remove_independent_axis` classifies dependence
+  and resource failures before changing the tensor. The borrowed
+  `remove_certified_independent_axis` is deprecated for one release.
 - Quadratic tensor norms distinguish refused rows from dimension
   overflow. Tensor images retain the failing report. Handle the new
   `AlgebraicFiberProjectionStatus::StorageUnavailable` in exhaustive

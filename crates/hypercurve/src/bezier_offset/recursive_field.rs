@@ -2647,28 +2647,39 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
     /// Project the component norm onto the ordered source axes followed by the
     /// target parameter. Return a polynomial only if its base matches the
     /// candidate embedding and its extra output axis is certifiably independent.
+    /// Work or storage refusal during removal blocks ordinary sign fallback.
     pub(super) fn certified_component_projection(
         &self,
         value: &RecursiveQuadraticValue,
         evaluation: &BezierRecursiveQuadraticParallelEvaluation2,
-    ) -> Option<DenseTensorPolynomial> {
-        let (base, projection) = recursive_quadratic_polynomial_projection(vec![value.clone()])?;
+    ) -> Classification<Option<DenseTensorPolynomial>> {
+        let Some((base, mut projection)) =
+            recursive_quadratic_polynomial_projection(vec![value.clone()])
+        else {
+            return Classification::Decided(None);
+        };
         if !recursive_quadratic_bases_equivalent(&base, &evaluation.embedding.target_base) {
-            return None;
+            return Classification::Decided(None);
         }
-        let output_axis = projection.dimensions().len().checked_sub(1)?;
-        let projection = projection.remove_certified_independent_axis(
-            output_axis,
-            hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-        )?;
-        (evaluation.embedding.target_axis + 1 == projection.dimensions().len()
-            && evaluation
-                .embedding
-                .source_axes
-                .iter()
-                .copied()
-                .eq(0..evaluation.embedding.target_axis))
-        .then_some(projection)
+        let Some(output_axis) = projection.dimensions().len().checked_sub(1) else {
+            return Classification::Decided(None);
+        };
+        let Some(()) = decided!(remove_independent_output_axes(
+            std::slice::from_mut(&mut projection),
+            output_axis
+        )) else {
+            return Classification::Decided(None);
+        };
+        Classification::Decided(
+            (evaluation.embedding.target_axis + 1 == projection.dimensions().len()
+                && evaluation
+                    .embedding
+                    .source_axes
+                    .iter()
+                    .copied()
+                    .eq(0..evaluation.embedding.target_axis))
+            .then_some(projection),
+        )
     }
 
     /// Try the candidate box and progressively refined enclosures first. A
@@ -2698,7 +2709,8 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             return Ok(Classification::Decided(sign));
         }
         let projection = self.certified_component_projection(value, evaluation);
-        let Some(projection) = decided!(decided_after_work(projection), Ok) else {
+        let Some(projection) = decided!(crate::policy::optional_specialization(projection), Ok)
+        else {
             return value.sign(policy);
         };
         let candidate = BezierParameter2::from_algebraic_root_representation_unbounded(

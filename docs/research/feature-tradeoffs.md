@@ -14,6 +14,53 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Independent axis projection (23 December 2026)
+
+Keep the [classified projection and refusal propagation](rustdoc-audit.md#independent-axis-projection-23-december-2026).
+Compared with `601465e73` on x86-64 Linux. Eight direct probes
+cover a unit axis, scalar result, first, middle and final axes,
+a wider tensor, and early and late dependence. Two downstream
+probes check a tagged diagonal and √2 → 2^(1/12) → √2. All 20
+certified results and dispatch snapshots matched under STRICT
+and APPROXIMATE_512. The direct workload includes an owned input
+copy on both sides, a checked projection and a materialized result.
+
+The first version reused the old shape. It retained an extra eight
+bytes after success and skipped a recorded zero construction.
+A compact replacement restored both counts but used 80 more
+stack bytes. Keep the scalar proof and output construction in
+separate frames and initialize the compact coefficient row with
+one exact zero. Retained heap matched in all 60 comparisons.
+
+| Case | Fewer allocations | Fewer requested bytes | Fewer peak live bytes |
+| --- | ---: | ---: | ---: |
+| Unit | 129 | 7,224 | 112 |
+| Scalar | 3 | 24 | 16 |
+| First | 29 | 464 | 32 |
+| Middle | 121 | 2,904 | 48 |
+| Last | 105 | 1,680 | 32 |
+| Wide | 561 | 13,464 | 48 |
+| Early dependence | 6 | 144 | 24 |
+| Late dependence | 30 | 720 | 24 |
+| Image chain | 21 | 336 | 0 |
+| Tagged diagonal | 11 | 264 | 0 |
+
+The peak across fresh 2 MiB stacks fell from 6,752 to 6,640 bytes
+under the curve policy wrapper. With only the solver it fell
+from 6,480 to 6,432 bytes. Each workload used six runs for each
+policy label. The solver alone uses strict signs in both runs.
+All watermarks were uncensored. These are direct projection
+measurements, excluding the deeper image and tag chains.
+
+In 50 alternating pinned pairs of 100 calls per case, the mean
+of the two policy medians fell by 11.9 to 56.2 percent. A nine-pair
+run also improved on each case. These local probes ran alongside
+builds. They establish no general speed ratio. GNU size reported
+development text growth of 500 bytes for the trace probe and
+504 bytes for timing. Total text, data and BSS grew by 20 and
+4,088 bytes respectively. No shipped binary size or whole-program
+performance claim. Recheck at phase close or the next release.
+
 ### Quadratic norm storage (23 December 2026)
 
 Keep the [typed refusal and retry paths](rustdoc-audit.md#quadratic-norm-storage-23-december-2026).

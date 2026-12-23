@@ -15,6 +15,7 @@
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
+use crate::classification::{Classification, UncertaintyReason};
 use crate::integer_interpolation::reserved_row;
 use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::resultant::{UnivariateResultantError, resultant_univariate_polynomials};
@@ -553,55 +554,148 @@ impl DenseTensorPolynomial {
         Some(result)
     }
 
-    /// Removes an axis whose every positive-power coefficient is certified
-    /// zero.
+    /// Remove an axis in place only after proving independence. The remaining
+    /// axes keep their order and extents. Removing the sole axis leaves a scalar.
     ///
-    /// The caller's refinement bound is the fast path; unresolved coefficients
-    /// continue through the strict exact predicate cascade. `None` means either
-    /// that the axis is invalid or that exact certification did not prove
-    /// independence. No uncertain coefficient is discarded. This is useful
-    /// when quotient or affine substitution has made a selected source
-    /// irrelevant to the remaining relation.
+    /// `Decided(true)` commits the new tensor. `Decided(false)` means a
+    /// positive power has a certified nonzero coefficient. An out-of-range
+    /// axis gives `Unsupported`. An unresolved coefficient after bounded
+    /// refinement and strict fallback gives `RealSign`. Every failure or
+    /// negative decision leaves the original tensor intact.
+    ///
+    /// The output needs one fewer extent and one coefficient per
+    /// retained monomial, including zeros. Refusal of either row gives
+    /// `StorageUnavailable`. The input remains live during construction.
+    /// Observed work exhaustion or cancellation gives `BudgetExhausted`.
+    /// Scalar proofs and payload copies can allocate separately.
+    ///
+    /// ```
+    /// use hyperreal::Real;
+    /// use hypersolve::{DenseTensorPolynomial, classification::Classification};
+    ///
+    /// // 3 + 5y, stored with room for x and xy.
+    /// let mut p = DenseTensorPolynomial::try_new(
+    ///     vec![2, 2], [3, 5, 0, 0].map(Real::from).to_vec(),
+    /// ).unwrap();
+    /// assert_eq!(p.remove_independent_axis(0, -64), Classification::Decided(true));
+    /// assert_eq!(p.dimensions(), &[2]);
+    /// assert_eq!(p.coefficients(), &[Real::from(3), Real::from(5)]);
+    /// assert_eq!(p.remove_independent_axis(0, -64), Classification::Decided(false));
+    /// ```
+    #[inline]
+    pub fn remove_independent_axis(
+        &mut self,
+        axis: usize,
+        min_precision: i32,
+    ) -> Classification<bool> {
+        let Some(projection) =
+            crate::decided!(self.independent_axis_projection(axis, min_precision))
+        else {
+            return Classification::Decided(false);
+        };
+        *self = projection;
+        Classification::Decided(true)
+    }
+
+    /// Return an independent projection without changing the input.
+    /// `None` covers a dependent or invalid axis, unresolved sign, exhausted
+    /// work or refused shape or coefficient storage. Use
+    /// [`Self::remove_independent_axis`] to preserve the reason for a decline.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use remove_independent_axis on an owned tensor to preserve refusal reasons"
+    )]
     pub fn remove_certified_independent_axis(
         &self,
         axis: usize,
         min_precision: i32,
     ) -> Option<Self> {
-        if axis >= self.dimensions.len() {
-            return None;
+        match self.independent_axis_projection(axis, min_precision) {
+            Classification::Decided(result) => result,
+            Classification::Uncertain(_) => None,
         }
-        for (index, coefficient) in self.coefficients.iter().enumerate() {
-            if exponents(&self.dimensions, index)[axis] == 0 {
-                continue;
-            }
-            match coefficient.certified_sign_until(min_precision) {
-                CertifiedRealSign::Known {
-                    sign: RealSign::Zero,
-                    ..
-                } => {}
-                CertifiedRealSign::Known { .. } => return None,
-                CertifiedRealSign::Unknown { .. } => {
-                    if !matches!(
-                        crate::policy_division::strict_sign_after_refinement_failure(coefficient),
-                        Some(RealSign::Zero)
-                    ) {
-                        return None;
-                    }
+    }
+
+    /// Each row-major block fixes the axes preceding `axis`. Its first
+    /// stride contains all constant terms, followed by the positive powers
+    /// in the original predicate order. Return the stride only after
+    /// proving independence. A nonzero coefficient gives no stride.
+    /// A validated tensor has positive extents and every partial product fits.
+    #[inline(never)]
+    fn independent_axis_stride(
+        &self,
+        axis: usize,
+        min_precision: i32,
+    ) -> Classification<Option<usize>> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        let Some(&extent) = self.dimensions.get(axis) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        let stride = self.dimensions[axis + 1..].iter().product::<usize>();
+        let blocks = self.coefficients.chunks_exact(extent * stride);
+        for block in blocks {
+            for coefficient in &block[stride..] {
+                let sign = crate::policy_division::strict_sign_after_refinement(
+                    coefficient,
+                    min_precision,
+                );
+                if crate::work_budget::exhaustion().is_some() {
+                    return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+                }
+                match sign {
+                    Some(RealSign::Zero) => {}
+                    Some(_) => return Classification::Decided(None),
+                    None => return Classification::Uncertain(UncertaintyReason::RealSign),
                 }
             }
         }
-        let mut dimensions = self.dimensions.clone();
-        dimensions.remove(axis);
-        let mut result = Self::zero(dimensions.clone())?;
-        for (index, coefficient) in self.coefficients.iter().enumerate() {
-            let mut source = exponents(&self.dimensions, index);
-            if source[axis] != 0 {
-                continue;
-            }
-            source.remove(axis);
-            result.coefficients[flat_index(&dimensions, &source)] = coefficient.clone();
+        Classification::Decided(Some(stride))
+    }
+
+    /// Build the compact grid only once independence has been proved.
+    /// Keep output storage out of the scalar proof's stack frame.
+    fn independent_axis_projection(
+        &self,
+        axis: usize,
+        min_precision: i32,
+    ) -> Classification<Option<Self>> {
+        let Some(stride) = crate::decided!(self.independent_axis_stride(axis, min_precision))
+        else {
+            return Classification::Decided(None);
+        };
+        self.project_constant_blocks(axis, stride)
+    }
+
+    /// Copy the first stride of each block for a validated independent
+    /// axis. Reserve both compact rows before initializing the output.
+    /// Preserve the single zero construction of the original dense grid.
+    #[inline(never)]
+    fn project_constant_blocks(&self, axis: usize, stride: usize) -> Classification<Option<Self>> {
+        let blocks = self
+            .coefficients
+            .chunks_exact(self.dimensions[axis] * stride);
+        let Some(mut dimensions) = unit_extents(self.dimensions.len() - 1) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        dimensions[..axis].copy_from_slice(&self.dimensions[..axis]);
+        dimensions[axis..].copy_from_slice(&self.dimensions[axis + 1..]);
+        let count = self.coefficients.len() / self.dimensions[axis];
+        let Ok(mut coefficients) = reserved_row(count) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        coefficients.resize(count, Real::zero());
+        for (target, block) in coefficients.chunks_exact_mut(stride).zip(blocks) {
+            target.clone_from_slice(&block[..stride]);
         }
-        Some(result)
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        Classification::Decided(Some(Self {
+            dimensions,
+            coefficients,
+        }))
     }
 
     /// Replaces every selected-axis fiber by its exact polynomial remainder.
@@ -1908,25 +2002,24 @@ mod tests {
         };
         assert_eq!(canonical.dimensions(), &[2]);
 
-        let independent =
+        let mut independent =
             DenseTensorPolynomial::try_new(vec![2, 1], vec![real(1), normalized_zero]).unwrap();
         assert_eq!(
-            independent
-                .remove_certified_independent_axis(0, -64)
-                .unwrap()
-                .coefficients(),
-            &[real(1)]
+            independent.remove_independent_axis(0, -64),
+            Classification::Decided(true)
         );
+        assert_eq!(independent.coefficients(), &[real(1)]);
 
         let terminal = crate::test_support::terminal_zero();
-        let unsupported =
+        let mut unsupported =
             DenseTensorPolynomial::try_new(vec![2, 1], vec![real(1), terminal.clone()]).unwrap();
         assert_eq!(certified_tensor_degrees(&unsupported, -64), Err(()));
-        assert!(
-            unsupported
-                .remove_certified_independent_axis(0, -64)
-                .is_none()
+        let original = unsupported.clone();
+        assert_eq!(
+            unsupported.remove_independent_axis(0, -64),
+            Classification::Uncertain(UncertaintyReason::RealSign)
         );
+        assert_eq!(unsupported, original);
         assert_eq!(trim_trailing_zeroes(vec![real(1), terminal], -64), Err(()));
     }
 
@@ -2372,7 +2465,7 @@ mod tests {
     /// Remove a constant axis and retain an axis with unresolved or nonzero dependence.
     #[test]
     fn dense_tensor_removes_only_certified_independent_axes() {
-        let independent = DenseTensorPolynomial::try_new(
+        let mut independent = DenseTensorPolynomial::try_new(
             vec![2, 3],
             vec![
                 real(1),
@@ -2384,21 +2477,23 @@ mod tests {
             ],
         )
         .unwrap();
-        let removed = independent
-            .remove_certified_independent_axis(1, PredicatePolicy::MAX_REFINEMENT_PRECISION)
-            .unwrap();
-        assert_eq!(removed.dimensions(), &[2]);
-        assert_eq!(removed.coefficients(), &[real(1), real(2)]);
+        assert_eq!(
+            independent.remove_independent_axis(1, PredicatePolicy::MAX_REFINEMENT_PRECISION),
+            Classification::Decided(true)
+        );
+        assert_eq!(independent.dimensions(), &[2]);
+        assert_eq!(independent.coefficients(), &[real(1), real(2)]);
 
-        let dependent = DenseTensorPolynomial::try_new(
+        let mut dependent = DenseTensorPolynomial::try_new(
             vec![2, 2],
             vec![real(1), real(3), real(2), Real::zero()],
         )
         .unwrap();
-        assert!(
-            dependent
-                .remove_certified_independent_axis(1, PredicatePolicy::MAX_REFINEMENT_PRECISION)
-                .is_none()
+        let original = dependent.clone();
+        assert_eq!(
+            dependent.remove_independent_axis(1, PredicatePolicy::MAX_REFINEMENT_PRECISION),
+            Classification::Decided(false)
         );
+        assert_eq!(dependent, original);
     }
 }

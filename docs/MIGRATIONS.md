@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve independent axes (2026-12-23)
+
+Hypersolve 0.4.0 deprecates
+`DenseTensorPolynomial::remove_certified_independent_axis` for one
+release. Use `remove_independent_axis` on a mutable tensor. Clone the
+input first if the original tensor must remain available after success.
+
+- `Decided(true)` removes the axis. Later axes shift down by one.
+- `Decided(false)` proves dependence and leaves the input unchanged.
+- `Uncertain(reason)` leaves the input unchanged. An unresolved sign
+  can permit a different proof. Propagate storage and work refusals
+  before attempting another elimination.
+
+The borrowed method still returns `None` for every unsuccessful
+attempt, including refused output storage.
+
 ## Hypersolve fiber projection storage (2026-12-23)
 
 Handle `AlgebraicFiberProjectionStatus::StorageUnavailable` in exhaustive

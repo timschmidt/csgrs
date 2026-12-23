@@ -1320,6 +1320,7 @@ pub(super) fn positive_recursive_projective_evidence_points(
 /// instead of constructing a primitive compositum of divergent recursive
 /// towers.  Every coordinate remains an exact selected algebraic number; the
 /// dense base merely evaluates their authored isolated tuple directly.
+/// Drop unit output axes before field admission. A refused row stops the batch.
 pub(super) fn represented_projective_evidence_points(
     points: &[&CurvePoint2],
     policy: &CurveContext,
@@ -1353,23 +1354,16 @@ pub(super) fn represented_projective_evidence_points(
             }
         }
     }
-    let Some((sources, coordinates)) = decided!(
+    let Some((sources, mut coordinates)) = decided!(
         crate::policy::optional_predicate(represented_tensor_coordinates(&represented)),
         Ok
     ) else {
         return Ok(Classification::Decided(None));
     };
-    let remove_output_axis = |polynomial: DenseTensorPolynomial| {
-        polynomial.remove_certified_independent_axis(
-            sources.len(),
-            hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-        )
-    };
-    let Some(coordinates) = coordinates
-        .into_iter()
-        .map(remove_output_axis)
-        .collect::<Option<Vec<_>>>()
-    else {
+    let Some(()) = decided!(
+        remove_independent_output_axes(&mut coordinates, sources.len()),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     let Some(one) = DenseTensorPolynomial::try_new(vec![1; sources.len()], vec![Real::one()])

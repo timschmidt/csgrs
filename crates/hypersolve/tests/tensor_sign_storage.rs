@@ -2269,3 +2269,171 @@ fn bivariate_projection_refused_replay() {
         assert_eq!(actual, &(leading * expected));
     }
 }
+
+/// The compatibility path still accepts a borrowed tensor. A refused
+/// output shape or seven-term constant row must leave it reusable.
+/// Refusing the old rank-seven scratch row must no longer abort.
+#[test]
+#[expect(
+    deprecated,
+    reason = "exercise the borrowed interface during migration"
+)]
+fn independent_axis_refused_rank_row() {
+    let polynomial = on_axis(7, 6, ints(&[1, 0, 0, 0, 0, 0, 1]));
+    let remove = || polynomial.remove_certified_independent_axis(0, -64);
+    let scratch = Some((Layout::array::<usize>(7).unwrap(), 0));
+    ROW.set(scratch);
+    let projected = remove();
+    assert_eq!(ROW.take(), scratch);
+    assert_eq!(
+        projected.unwrap(),
+        on_axis(6, 5, ints(&[1, 0, 0, 0, 0, 0, 1]))
+    );
+    assert!(refuse_row::<usize, _>(6, remove).is_none());
+    assert!(refuse_row::<Real, _>(7, remove).is_none());
+    assert_eq!(
+        remove().unwrap(),
+        on_axis(6, 5, ints(&[1, 0, 0, 0, 0, 0, 1]))
+    );
+}
+
+/// Each unit extent needs a compact shape and a constant row. Check
+/// both refusals down to a scalar, where the empty shape needs no storage.
+#[test]
+fn independent_axis_compacts_unit_extents() {
+    let mut polynomial = on_axis(7, 6, ints(&[17]));
+    for rank in (1..=7).rev() {
+        let original = polynomial.clone();
+        let denied = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        if rank > 1 {
+            assert_eq!(
+                refuse_row::<usize, _>(rank - 1, || polynomial
+                    .remove_independent_axis(rank - 1, -64)),
+                denied
+            );
+            assert_eq!(polynomial, original);
+        }
+        // On some targets the shape and coefficient layouts can coincide.
+        let skip = usize::from(Layout::array::<usize>(rank - 1).unwrap() == Layout::new::<Real>());
+        assert_eq!(
+            refuse_matching_row::<Real, _>(1, skip, || polynomial
+                .remove_independent_axis(rank - 1, -64)),
+            denied
+        );
+        assert_eq!(polynomial, original);
+        assert_eq!(
+            polynomial.remove_independent_axis(rank - 1, -64),
+            Classification::Decided(true)
+        );
+        assert_eq!(polynomial.dimensions(), vec![1; rank - 1]);
+        assert_eq!(polynomial.coefficients(), ints(&[17]));
+    }
+    let original = polynomial.clone();
+    assert_eq!(
+        polynomial.remove_independent_axis(0, -64),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(polynomial, original);
+}
+
+/// Remove the middle variable from 3 − 2z + 5x + 7xz. The two
+/// constant blocks must stay in x,z order. Refusal or cancellation
+/// must preserve the complete original grid for a later exact retry.
+#[test]
+fn independent_axis_preserves_blocks_on_refusal_and_cancellation() {
+    use hypersolve::{
+        DenseTensorPolynomial,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let mut polynomial =
+        DenseTensorPolynomial::try_new(vec![2, 3, 2], ints(&[3, -2, 0, 0, 0, 0, 5, 7, 0, 0, 0, 0]))
+            .unwrap();
+    let original = polynomial.clone();
+    let refused = refuse_row::<Real, _>(4, || polynomial.remove_independent_axis(1, -64));
+    assert_eq!(
+        refused,
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(polynomial, original);
+    let token = CancellationToken::new();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        assert_eq!(
+            polynomial.remove_independent_axis(1, -64),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(polynomial, original);
+    #[cfg(feature = "dispatch-trace")]
+    let removed = {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        let result = dispatch_trace::with_recording(|| polynomial.remove_independent_axis(1, -64));
+        let trace = dispatch_trace::take_trace();
+        // Only the eight positive-power slots require sign decisions.
+        assert_eq!(
+            trace.path_count("real", "certified_sign_until", "structural-facts"),
+            8
+        );
+        assert_eq!(
+            trace.path_count("real", "structural_facts", "exact-rational"),
+            8
+        );
+        assert_eq!(trace.path_count("real", "constructor", "zero"), 1);
+        result
+    };
+    #[cfg(not(feature = "dispatch-trace"))]
+    let removed = polynomial.remove_independent_axis(1, -64);
+    assert_eq!(removed, Classification::Decided(true));
+    assert_eq!(polynomial.dimensions(), &[2, 2]);
+    assert_eq!(polynomial.coefficients(), ints(&[3, -2, 5, 7]));
+}
+
+/// At x = √2 the image relation y⁶ − 2 already ignores x. Refusing
+/// the independent projection leaves the completed count at zero,
+/// with no failed resultant. Retry needs only the image promotion.
+#[test]
+fn independent_axis_image_stops_before_norm() {
+    use hypersolve::{
+        AlgebraicTensorImageStatus, DenseTensorPolynomial, IsolatedRootInterval,
+        represent_algebraic_tensor_image,
+        work_budget::{WorkBudget, with_budget},
+    };
+    let sources = [sqrt2()];
+    let relation = DenseTensorPolynomial::try_new(
+        vec![2, 7],
+        ints(&[-2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
+    )
+    .unwrap();
+    let interval = IsolatedRootInterval {
+        lower: Real::one(),
+        upper: Real::from(2),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    let project = || represent_algebraic_tensor_image(&relation, &sources, &interval);
+    let budget = WorkBudget {
+        promotions: 1,
+        refinements: 4096,
+    };
+    let denied = with_budget(budget, || refuse_row::<Real, _>(7, project));
+    let failed = denied.result.unwrap();
+    assert_eq!(
+        failed.status,
+        AlgebraicTensorImageStatus::StorageUnavailable
+    );
+    assert_eq!(failed.elimination_count, 0);
+    assert!(failed.failed_elimination.is_none());
+    assert!(failed.representation.is_none());
+    assert_eq!(denied.usage.promotions, 1);
+    let retry = with_budget(budget, project);
+    let image = retry.result.unwrap();
+    assert_eq!(image.status, AlgebraicTensorImageStatus::Transformed);
+    assert_eq!(image.elimination_count, 1);
+    assert_eq!(retry.usage.promotions, 1);
+    let root = image.representation.unwrap();
+    assert!(root.has_valid_local_evidence());
+    assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 0, 0, 0, 0, 1]));
+    assert!(root.interval.lower >= interval.lower && root.interval.upper <= interval.upper);
+}

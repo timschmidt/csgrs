@@ -875,7 +875,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Imports an authored circle-pair center directly into the recursive
     /// quadratic authority.  This is the smallest exact representation of a
     /// first-generation selected-radial frame: two selected source roots and
-    /// the single positive circle-pair discriminant.
+    /// the single positive circle-pair discriminant. A refused axis
+    /// removal stops the frame before any alternate construction.
     pub(in crate::bezier_offset) fn recursive_selected_pair_frame_authority(
         &self,
         policy: &CurveContext,
@@ -958,15 +959,23 @@ impl BezierAlgebraicCuspSemicircle2 {
             .map(bezier_parameter_root_representation)
             .collect::<Vec<_>>();
         let dense = |polynomial: &TrivariatePolynomial| {
-            let polynomial = polynomial.to_dense_polynomial()?;
-            let polynomial = polynomial.remove_certified_independent_axis(
-                2,
-                hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-            )?;
+            let mut polynomial = polynomial
+                .to_dense_polynomial()
+                .ok_or(UncertaintyReason::Unsupported)?;
+            match polynomial
+                .remove_independent_axis(2, hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION)
+            {
+                Classification::Decided(true) => {}
+                Classification::Decided(false) => return Err(UncertaintyReason::Unsupported),
+                Classification::Uncertain(reason) => return Err(reason),
+            }
             dense_reduce_selected_tuple_relations(polynomial, &sources)
+                .ok_or(UncertaintyReason::Unsupported)
         };
-        let Some(discriminant) = dense(&system.discriminant) else {
-            return Ok(Classification::Decided(None));
+        let decline = |reason| crate::policy::optional_predicate(Classification::Uncertain(reason));
+        let discriminant = match dense(&system.discriminant) {
+            Ok(value) => value,
+            Err(reason) => return Ok(decline(reason)),
         };
         let field = if system.canonical_pair_field {
             if let Some(field) = system.pair_map.data.recursive_field.get() {
@@ -1002,17 +1011,20 @@ impl BezierAlgebraicCuspSemicircle2 {
                 dense(&expression.radical)?,
                 system.branch,
             )
+            .ok_or(UncertaintyReason::Unsupported)
         };
-        let Some((mut denominator, mut center_x, mut center_y, radial_x, radial_y)) = (|| {
-            Some((
-                recursive_quadratic_rational_value(base, dense(&system.denominator)?)?,
+        let (mut denominator, mut center_x, mut center_y, radial_x, radial_y) = match (|| {
+            Ok((
+                recursive_quadratic_rational_value(base, dense(&system.denominator)?)
+                    .ok_or(UncertaintyReason::Unsupported)?,
                 pair_value(&system.center_x)?,
                 pair_value(&system.center_y)?,
                 pair_value(&system.radial_x)?,
                 pair_value(&system.radial_y)?,
             ))
-        })() else {
-            return Ok(Classification::Decided(None));
+        })() {
+            Ok(frame) => frame,
+            Err(reason) => return Ok(decline(reason)),
         };
         let Some((mut support_x, mut support_y)) = center_x
             .subtract(&radial_x)
@@ -3843,14 +3855,18 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
 
-        let Some(q_selected) = dense_last_axis_coefficient(&q, 0).and_then(|q| {
-            q.remove_certified_independent_axis(
-                sources.len(),
-                hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-            )
-        }) else {
+        let Some(mut q_selected) = dense_last_axis_coefficient(&q, 0) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
+        if !decided!(
+            q_selected.remove_independent_axis(
+                sources.len(),
+                hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
+            ),
+            Ok
+        ) {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        }
         match dense_polynomial_tuple_sign(&q_selected, &sources, &CurveContext::STRICT)? {
             Classification::Decided(RealSign::Positive) => {}
             Classification::Decided(RealSign::Zero) => {
@@ -6340,18 +6356,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Decided(None));
         };
         let output_axis = map.source_representations.len();
-        let remove_output_axis = |polynomial: DenseTensorPolynomial| {
-            polynomial.remove_certified_independent_axis(
-                output_axis,
-                hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-            )
-        };
-        let Some((first_speed_squared, second_speed_squared)) =
-            remove_output_axis(map.first_speed_squared.clone())
-                .zip(remove_output_axis(map.second_speed_squared.clone()))
+        let mut speeds = [
+            map.first_speed_squared.clone(),
+            map.second_speed_squared.clone(),
+        ];
+        let Some(()) = decided!(remove_independent_output_axes(&mut speeds, output_axis), Ok)
         else {
             return Ok(Classification::Decided(None));
         };
+        let [first_speed_squared, second_speed_squared] = speeds;
         let Some(field) = RecursiveQuadraticField::base(
             map.source_representations.clone(),
             first_speed_squared,
@@ -6366,14 +6379,19 @@ impl BezierAlgebraicCuspSemicircle2 {
         if dense_expression_last_axis_degree(incidence) != Some(2) {
             return Ok(Classification::Decided(None));
         }
-        let Some((mut c, mut b, mut a)) = (|| {
-            Some((
+        let (mut c, mut b, mut a) = match (|| {
+            Ok((
                 recursive_quadratic_base_expression_coefficient(incidence, 0, base)?,
                 recursive_quadratic_base_expression_coefficient(incidence, 1, base)?,
                 recursive_quadratic_base_expression_coefficient(incidence, 2, base)?,
             ))
-        })() else {
-            return Ok(Classification::Decided(None));
+        })() {
+            Ok(value) => value,
+            Err(reason) => {
+                return Ok(crate::policy::optional_predicate(
+                    Classification::Uncertain(reason),
+                ));
+            }
         };
         match strict_sign(&a)? {
             Classification::Decided(RealSign::Positive) => {}
@@ -6635,8 +6653,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         if center_degree != 0 {
             return Ok(Classification::Decided(None));
         }
-        let Some(mut center) = (|| {
-            Some(BezierRecursiveQuadraticProjectivePoint2 {
+        let mut center = match (|| {
+            Ok(BezierRecursiveQuadraticProjectivePoint2 {
                 x: recursive_quadratic_base_expression_coefficient(&geometry.center_x, 0, base)?,
                 y: recursive_quadratic_base_expression_coefficient(&geometry.center_y, 0, base)?,
                 denominator: recursive_quadratic_base_expression_coefficient(
@@ -6645,8 +6663,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                     base,
                 )?,
             })
-        })() else {
-            return Ok(Classification::Decided(None));
+        })() {
+            Ok(value) => value,
+            Err(reason) => {
+                return Ok(crate::policy::optional_predicate(
+                    Classification::Uncertain(reason),
+                ));
+            }
         };
         let negate_contact_projective = match strict_sign(&center.denominator)? {
             Classification::Decided(RealSign::Positive) => false,
@@ -6725,24 +6748,22 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             // `a` was normalized and certified positive above, so the common
             // root denominator `2a` remains positive through every lift.
-            let evaluate = |expression, degree| {
-                recursive_quadratic_expression_projective_numerator(
+            let evaluate =
+                |expression, degree| match recursive_quadratic_expression_projective_numerator(
                     expression,
                     base,
                     contact_field,
                     &parameter_numerator,
                     &parameter_denominator,
                     degree,
-                )
-            };
-            let Some(mut point) = (|| {
-                Some(BezierRecursiveQuadraticProjectivePoint2 {
-                    x: evaluate(&geometry.point_x, point_degree)?,
-                    y: evaluate(&geometry.point_y, point_degree)?,
-                    denominator: evaluate(&common_denominator, point_degree)?,
-                })
-            })() else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                ) {
+                    Ok(value) => Classification::Decided(value),
+                    Err(reason) => Classification::Uncertain(reason),
+                };
+            let mut point = BezierRecursiveQuadraticProjectivePoint2 {
+                x: decided!(evaluate(&geometry.point_x, point_degree), Ok),
+                y: decided!(evaluate(&geometry.point_y, point_degree), Ok),
+                denominator: decided!(evaluate(&common_denominator, point_degree), Ok),
             };
             // The common denominator has affine degree zero. Homogeneous
             // evaluation therefore multiplies its already-certified sign by
@@ -6762,16 +6783,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                     )
                 })?;
             }
-            let Some((selected_half_plane, diameter, radius_squared_denominator)) = (|| {
-                Some((
-                    evaluate(selected_half_plane, selected_degree)?,
-                    evaluate(&map.diameter, angular_degree)?,
-                    evaluate(&map.radius_squared_denominator, angular_degree)?,
-                ))
-            })(
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let selected_half_plane = decided!(evaluate(selected_half_plane, selected_degree), Ok);
+            let diameter = decided!(evaluate(&map.diameter, angular_degree), Ok);
+            let radius_squared_denominator = decided!(
+                evaluate(&map.radius_squared_denominator, angular_degree),
+                Ok
+            );
             let selected_sign = decided!(strict_sign(&selected_half_plane)?, Ok);
             let cusp_location = match selected_sign {
                 RealSign::Negative => continue,
@@ -6793,14 +6810,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                     }
                 },
             };
-            let Some((tangent_cross, angular_tangent)) = (|| {
-                Some((
-                    evaluate(tangent_cross, tangent_degree)?,
-                    evaluate(angular_tangent, tangent_degree)?,
-                ))
-            })() else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let tangent_cross = decided!(evaluate(tangent_cross, tangent_degree), Ok);
+            let angular_tangent = decided!(evaluate(angular_tangent, tangent_degree), Ok);
             let tangent_cross_sign = decided!(strict_sign(&tangent_cross)?, Ok);
             let branch = match tangent_cross_sign {
                 RealSign::Zero => 0,

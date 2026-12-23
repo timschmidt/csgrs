@@ -58830,6 +58830,110 @@ Local evidence branch `rustdoc-quadratic-norm-storage-20261223` at
 `d00bf6baecfa600745778db8dff153938deb4909` retains `docs/evidence/2026-12-23-quadratic-norm-storage`
 (298 files, 1,927,764 bytes, digest `d069b316c69e55d2720aed9f57a24709be0ac3a1bf6ea7f5072af0e43ce0fae7`).
 
+## Independent axis projection (23 December 2026)
+
+**Partial review against `601465e73`.** P4, P6, P8–P10, P14, P19–P20
+and P35–P37. Hypersolve owns dense row order, strict zero proofs and
+elimination reports. Hypercurve owns the choice to attempt another
+construction. The domain here is a validated finite dense grid with
+positive extents, including a scalar after removing its sole axis.
+This review covers the changed declarations and their projection
+callers. It grants no new whole-file or general curve closure credit.
+
+**Reproduction.** Withholding one 56-byte scratch row from the
+borrowed rank-seven projection aborted the parent. In Hypercurve
+the selected positive x satisfies 2x² = 1. The relation 1 + y⁶ has
+no x dependence. Refusing its seven-term output row charged a
+promotion and returned a decided (1 + y⁶)². The coefficients at
+powers 0, 6 and 12 were 1, 2 and 1. This changed multiplicity
+and turned a storage failure into a successful norm.
+
+**Contract.** In `crates/hypersolve/src/tensor_resultant.rs`,
+partition by the prefix before the axis. The product of the later
+extents is the stride. Within each block, the first stride holds
+the constant terms and the rest retain the original positive-power
+sign order. Subproducts fit because all extents are positive and
+the full product fits. Check each positive power with the existing
+bounded refinement and strict fallback. Preserve the unresolved
+sign, a recorded work denial and checked storage failure separately.
+Construct the compact output before replacing the operand. Only
+proved nonzero dependence gives a negative decision. Keep the
+borrowed optional adapter for one release per `docs/MIGRATIONS.md`.
+
+Reviewed the direct and tagged loops in
+`crates/hypersolve/src/algebraic_tensor_image.rs` and the zero
+certificate in `crates/hypersolve/src/recursive_quadratic_field.rs`.
+A work or storage refusal ends projection before a resultant,
+another promotion or a tuple sign proof. The ordinary optional
+independence proof can still decline in favor of a norm.
+`crates/hypercurve/src/bezier_offset/selected_dense.rs` propagates
+the refusal and stops temporary batches at the first failed row.
+Discard the batch on failure. Each previous member may have
+committed its own projection.
+
+Traced the angular system and homogeneous coefficient evaluation
+in `crates/hypercurve/src/bezier_offset.rs`, pair frames and
+contact arithmetic in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+and `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
+and the component and coordinate callers in
+`crates/hypercurve/src/bezier_offset/recursive_field.rs` and
+`crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`.
+Earlier coefficient extraction, scalar payload copies, field
+arithmetic and setup can still allocate or lose failure detail.
+
+**Permanent witnesses.** `crates/hypersolve/tests/tensor_sign_storage.rs`
+keeps the original refused layout, checks both output reservations
+and cancellation, and retries through a scalar, a middle axis and
+a selected image. The middle-axis retry counts eight structural sign
+queries and one zero constructor. Existing tensor tests retain
+the strict fallback, unresolved and dependent cases.
+`crates/hypercurve/src/bezier_offset/selected_dense/budget_tests.rs`
+checks the parent failure under both policies, exact zero-promotion
+retry, a second-row batch refusal and exact 9/8 after retry of
+1 + x⁶ through both retained coefficient and homogeneous evaluation.
+A separate rank-one through rank-five coordinate enumeration checked
+1,641 successful removals, 1,641 dependent axes and 3,282 invalid
+attempts. See the [cost comparison](feature-tradeoffs.md#independent-axis-projection-23-december-2026).
+
+**Documentation.** Reviewed the deprecation, example, classification
+and resource boundaries and the private stride and block contracts.
+The eleven Rust files have 2,596 literal descriptions among 2,624
+parsed declarations. The other 28 module declarations resolve to
+files with inner documentation. The repository syntax count moved
+from 99,890 of 101,650 to 99,902 of 101,662. The unchanged 1,760
+exceptions comprise 1,757 module declarations pointing to 1,451
+documented files and three README inclusions. All 1,249 block-local
+declarations have literal docs.
+
+Checked public, private, hidden and test documentation across the
+affected configurations. Verified 72 rendered passages and 15
+expanded descriptions. The library-only Hypersolve inventories
+omit 22 files with all features and 42 without defaults. The
+Hypercurve minimal test build omits 24. None of these omissions
+exclude a changed implementation file from its applicable checks.
+The expanded Hypersolve, root and storage
+suites have 715, 83 and 59 documented tests. Hypercurve has 3,113
+with all features, 3,023 without defaults and 3,109 on WASI. A test
+added after initial enumeration invalidated one snapshot. Fresh
+enumeration and expansion agreed. Derived member checks still flag
+compiler-generated Eq witnesses. The companion annotations and
+indexes are checked separately.
+
+**Validation.** Formatting, all-target Hypersolve Clippy,
+Hypercurve library and test Clippy, downstream library checks
+and repository audit checks passed. Hypersolve passed 2,101
+debug tests, 1,069 release tests, 19 doctests and 168 cases each
+without defaults on the host and WASI. Hypercurve passed 57
+focused tests in each debug configuration and 62 release library
+tests including recursive tangency. Two ignored K06 diagnostics
+were excluded. Hypercurve passed 144 release integration tests
+and Hyperpath passed 673 release tests. The owner waived full CI.
+
+Local evidence branch `rustdoc-independent-axis-projection-20261223` at
+`a621fdf7b0a433f346c99746b1c312b3e9bb1499` retains `docs/evidence/2026-12-23-independent-axis-projection`
+(490 files, 2,583,236 bytes, digest `ea756c297a031a01f79f1530512577d0b8c4d92d8e20656395a75af74c39d109`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58851,9 +58955,9 @@ contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and
 interruptions before and after multiplication. Carry those reasons
 through the circle-pair radial and contact parameter systems.
-Check the infallible shape and exponent copies in shifts, independent
-axis removal, substitution and modular reduction. Check
-how independent-axis removal reports a refused output after proof.
+Check infallible shape and exponent copies in shifts, axis insertion,
+substitution and modular reduction. Follow earlier allocations in
+last-axis extraction, recursive field arithmetic and field setup.
 Hypercurve now consumes the classified tensor basis.
 Review the separate affine axis substitution, multiplication and
 tensor image failures, including the mixed point vector shortcuts.
