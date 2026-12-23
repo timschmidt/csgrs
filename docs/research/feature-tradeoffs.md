@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational tangent certificates (23 December 2026)
+
+Keep the [strict determinant check](rustdoc-audit.md#rational-tangent-certificates-23-december-2026).
+The parent `56b0cb8a9` falsely certified a crossing for a tangent
+quartic. Under both policies the corrected report retains zero.
+For the independent crossing (t², t³) against (u², 1 − u³),
+2t³ = 1 gives determinant −12t³ = −6. Only the negative sign
+changed in that report. The extra proof changed 12 of 53 dispatch
+paths, including exact rational multiplication from 200 to 476
+calls. The archived trace assertions cover both policies.
+
+| Warm release query | Requests | Requested bytes | Extra peak bytes | Net live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Cubic crossing | 2,273 → 2,295 | 145,910 → 151,062 | 30,298 → 32,538 | 27,320 → 27,144 |
+| Cubic loop | 644 | 37,892 | 5,880 | 2,176 |
+| Rational line crossing | 12 | 2,624 | 2,096 | 560 |
+
+The cubic probe gained 23 requests and lost one 176-byte request.
+Denying each new request in isolation returned `StorageUnavailable`
+for the rational pair. All 46 retries recovered the certified
+report. The loop, line and two disk controls preserved their
+recorded outputs, traces and heap counts. All 12 line requests
+recovered on retry in each build and policy.
+
+GNU size totals for the linked development probes grew from
+15,786,392 to 15,794,604 bytes for cubics, 15,733,148 to 15,741,344
+for lines and 19,112,644 to 19,120,852 for disks. Revisit numerator
+reuse for repeated projections. Shipped sizes, elapsed time and
+costs on higher-degree inputs remain unmeasured.
+
 ### Rational projection replay (23 December 2026)
 
 Keep fallible fixed projections, borrowed reports, symmetric root

@@ -56832,6 +56832,84 @@ Local evidence branch `rustdoc-rational-projection-replay-20261223` at
 The README gives the replay order. See `counts.sh`, `retained.sh`
 and `measure.sh` for verification of the recorded comparisons.
 
+## Rational tangent certificates (23 December 2026)
+
+**Reproduction.** On `56b0cb8a9`, `Curve2::intersect_curve` certified
+a transverse contact for two tangent curves. Both operand orders
+failed under STRICT and APPROXIMATE_512. Square-free reduction can
+turn a repeated root into a simple root. Even when both projections
+select simple roots, that proves nothing about independence of the
+original tangents.
+
+The regression in `crates/hypercurve/tests/hypercurve_curve_intersection.rs`
+uses (12t², 12t³) and two partners with x = 12u². On [0, 1] the
+first coordinate forces t = u. The vertical differences 12(2u² − 1)²
+and 12(2u² − 1) both vanish only at α = √(1/2). At (6, 6α)
+the first difference has derivative zero. The second has derivative
+48α, giving determinant 24α · 48α = 576. Swapping the curves negates
+the determinant. The test checks the selected parameters, point,
+sign and transverse flag. It also checks both topology splits and
+the retained contact after splitting.
+
+**Partial review.** P6, P8–P11 and P14–P20 apply to candidate
+replay and its consumers in `crates/hypercurve/src/`.
+
+- In `rational_bezier_general.rs`, followed projection reduction,
+  root isolation and all three contact publication paths in filtered
+  pair replay. Simple algebraic roots now schedule a strict sign
+  check after point admission. Construct the bivariate determinant
+  of homogeneous tangent numerators once on demand. Each denominator
+  is squared and nonzero on a finite chart, so a proved nonzero sign
+  certifies transversality. A zero retains the determinant result.
+  It cannot by itself distinguish a tangency from a stationary visit.
+- Checked the later orientation passes for self contacts and residual
+  intersections in `rational_bezier_general/intersections.rs`.
+  Reuse known signs, including zero. Geometric uncertainty can leave
+  a sign absent. A resource refusal returned by the predicate must
+  interrupt replay. In `curve_intersection.rs` a false transverse
+  flag includes contacts with insufficient evidence.
+
+**Checks.** The parent test failed at the false crossing. The
+corrected test passed on native all-feature and minimal builds,
+WASI and native release. Passed 604 native and 426 minimal library
+tests, 41 selected WASI library tests, 39 rational and parallel
+integration tests, 519 release tests across 39 suites, 36 HyperBREP
+tests and 87 adapter and storage tests including the traced run.
+Selections overlap. Workspace formatting, warning-denied all-feature
+Hypercurve library and test Clippy and the
+[release probes](feature-tradeoffs.md#rational-tangent-certificates-23-december-2026)
+passed. Full CI remains waived.
+
+Public and private warning-denied Rustdoc and link checks covered
+497 and 3,711 pages without defaults and 606 and 4,064 with all
+features. Verified the changed prose, 3,464 fields, 3,090 expanded
+library tests and all 66 expanded tests in the edited suite.
+The private and hidden inventory covered every Hypercurve source.
+Raw descriptions covered 14,508 of 16,292 items. All 1,784 exceptions
+were derived members. The 110 missing rendered descriptions were
+generated `Eq::assert_fields_are_eq` methods. The annotated pages and
+generated companion passed separate verification.
+
+Literal documentation covered 925 of 939 declarations in the four
+edited files. The other 14 modules have inner docs. Across the
+repository, 99,651 of 101,405 declarations and all 1,248 block-local
+items had literal docs. The same 1,754 exceptions remain. Of these,
+1,751 resolve to 1,445 files with inner docs and three include
+READMEs. Exact ledger references cover all 3,466 Rust paths and
+5,182 of 5,185 tracked paths. Only the audit ledgers lack such
+references. These inventories do not establish line-by-line review.
+
+**Limits.** This fixes the positive claim for filtered algebraic
+pairs. Exact scalar and specialized paths can still return an
+unknown tangent relation. Audit resource propagation inside
+`bezier_offset/bivariate_replay.rs`, including rank-one reduction
+and equality fallbacks, and nested scalar and solver allocations.
+
+Local evidence branch `rustdoc-rational-tangent-certificates-20261223` at
+`735b71b16d24da8687a0a9a41111948d445fa824` retains `docs/evidence/2026-12-23-rational-tangent-certificates` (121 files, 1,155,363 bytes, digest `b8411fa6dafdd446aa539b61d5e4ba7ff4730c16415e19097ef7389a06f95879`).
+The README gives the replay order. See `changes.sh`, `refusal.sh`
+and `counts.sh` for trace, retry and report assertions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57230,8 +57308,9 @@ and [circular chart storage](#circular-chart-storage-23-december-2026)
 through infallible conversion, reversal, transforms, circle tangent
 slices and retained arc facts. Follow [intersection report storage](#intersection-report-storage-23-december-2026)
 into mixed-weight subdivision, overlap correspondences and path-wide
-shared results. Follow [rational projection replay](#rational-projection-replay-23-december-2026)
-through tangent certification, root owners and parallel conversions.
+shared results. Follow [rational tangent certificates](#rational-tangent-certificates-23-december-2026)
+through scalar and specialized contacts, rank-one factors, bivariate
+sign fallbacks, root owners and parallel conversions.
 Investigate the slower cold
 64-control evaluation and the 7,000 requests matching the point
 layout per containment query on the 64-disk chain.

@@ -770,7 +770,7 @@ impl RationalBezier2 {
             Self::remove_corresponding_contacts(replayed, &correspondence, affine, policy)?,
             Ok
         );
-        let replayed = if replayed.isolated_contacts().is_empty() {
+        let replayed = if !replayed.needs_tangent_signs() {
             replayed
         } else {
             let tangent_cross = decided!(

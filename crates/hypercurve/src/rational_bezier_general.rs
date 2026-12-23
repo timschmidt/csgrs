@@ -985,6 +985,14 @@ impl RationalBezierIntersectionContacts2 {
         }
     }
 
+    /// Only visits without a certified determinant sign need a later
+    /// orientation pass. An empty list needs no tangent polynomial.
+    fn needs_tangent_signs(&self) -> bool {
+        self.isolated_contacts()
+            .iter()
+            .any(|contact| contact.tangent_cross_sign.is_none())
+    }
+
     /// Returns the certified positive-length overlap, when present.
     pub const fn overlap(&self) -> Option<&RationalBezierIntersectionOverlap2> {
         match self {
@@ -1521,12 +1529,15 @@ fn retain_unordered_rational_self_contacts(
     basis: &RationalParametricCurve2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
+    if !replayed.needs_tangent_signs() {
+        return Ok(decided_after_work(replayed));
+    }
     let tangent_cross = decided!(rational_tangent_cross_polynomial(basis), Ok);
     retain_rational_contact_tangent_cross_signs(replayed, &tangent_cross, policy)
 }
 
-/// Attach available tangent-cross signs to replayed isolated contacts while retaining
-/// prior transverse evidence. An inconclusive box leaves the sign optional. A denied
+/// Attach missing tangent-cross signs to replayed isolated contacts. Preserve
+/// any previously proved signs, including zero. An inconclusive box leaves the sign optional. A denied
 /// refinement stops the classification before any partial list is returned.
 fn retain_rational_contact_tangent_cross_signs(
     replayed: RationalBezierIntersectionContacts2,
@@ -1537,6 +1548,10 @@ fn retain_rational_contact_tangent_cross_signs(
      -> CurveResult<Classification<Shared<[RationalBezierIntersectionContact2]>>> {
         let mut retained = decided!(crate::storage::workspace(contacts.len()), Ok);
         for contact in contacts.iter() {
+            if contact.tangent_cross_sign.is_some() {
+                retained.push(contact.clone());
+                continue;
+            }
             let tangent_cross_sign = decided!(
                 crate::bezier_offset::bivariate_parameter_pair_strict_sign_by_refinement(
                     tangent_cross,
@@ -3838,7 +3853,8 @@ impl RationalBezier2 {
 
     /// Use a graph inverse when applicable or replay candidate pairs in the requested
     /// order. Preserve unresolved candidates alongside proved contacts and propagate
-    /// resource refusals.
+    /// resource refusals. Simple algebraic roots schedule a strict tangent check.
+    /// Only a nonzero determinant certifies a transverse visit here.
     fn replay_intersection_candidates_with_pair_filter(
         &self,
         other: &Self,
@@ -3885,6 +3901,49 @@ impl RationalBezier2 {
             crate::bezier_offset::BivariateParameterPairReplayCache::default();
         let mut incomplete = false;
         let mut contacts = Vec::new();
+        // A square-free carrier selects the right parameter, but even
+        // a multiple contact can have a simple root on that carrier.
+        // Build the tangent determinant once, only for matched candidates
+        // that would otherwise be reported as transverse.
+        let mut tangent_cross = None;
+        let mut record =
+            |i: usize, j: usize, point: CurvePoint2| -> CurveResult<Classification<()>> {
+                let first = &first_parameters[i];
+                let second = &second_parameters[j];
+                let tangent_cross_sign = if first_simple_roots[i] && second_simple_roots[j] {
+                    let cross = match &tangent_cross {
+                        Some(cross) => cross,
+                        None => tangent_cross.insert(decided!(
+                            rational_pair_tangent_cross_polynomial(
+                                self.homogeneous_power_basis()?,
+                                other.homogeneous_power_basis()?,
+                            ),
+                            Ok
+                        )),
+                    };
+                    let sign = policy.strict_predicate_pass(|| {
+                        crate::bezier_offset::signed_bivariate_at_parameter_pair(
+                            cross, first, second, policy,
+                        )
+                    })?;
+                    decided!(crate::policy::optional_predicate(sign), Ok)
+                } else {
+                    None
+                };
+                Ok(crate::storage::push(
+                    &mut contacts,
+                    RationalBezierIntersectionContact2 {
+                        first_parameter: first.clone(),
+                        second_parameter: second.clone(),
+                        point,
+                        certified_transverse: matches!(
+                            tangent_cross_sign,
+                            Some(RealSign::Positive | RealSign::Negative)
+                        ),
+                        tangent_cross_sign,
+                    },
+                ))
+            };
         for first_index in 0..first_parameters.len() {
             'second_parameter: for second_index in 0..second_parameters.len() {
                 decided!(decided_after_work(()), Ok);
@@ -3947,20 +4006,7 @@ impl RationalBezier2 {
                         incomplete = true;
                         continue;
                     };
-                    decided!(
-                        crate::storage::push(
-                            &mut contacts,
-                            RationalBezierIntersectionContact2 {
-                                first_parameter: first_parameters[first_index].clone(),
-                                second_parameter: second_parameters[second_index].clone(),
-                                point,
-                                certified_transverse: first_simple_roots[first_index]
-                                    && second_simple_roots[second_index],
-                                tangent_cross_sign: None,
-                            }
-                        ),
-                        Ok
-                    );
+                    decided!(record(first_index, second_index, point)?, Ok);
                     continue;
                 }
                 if first_replays[first_index].is_none() {
@@ -3983,20 +4029,7 @@ impl RationalBezier2 {
                 };
                 match candidate_points_equal(first_replay, second_replay, policy) {
                     Some(true) => decided!(
-                        crate::storage::push(
-                            &mut contacts,
-                            RationalBezierIntersectionContact2 {
-                                first_parameter: first_parameters[first_index].clone(),
-                                second_parameter: second_parameters[second_index].clone(),
-                                point: first_replay.evidence.clone(),
-                                // A first-order root in both parameter projections
-                                // excludes tangency and singular projection at this
-                                // matched isolated contact.
-                                certified_transverse: first_simple_roots[first_index]
-                                    && second_simple_roots[second_index],
-                                tangent_cross_sign: None,
-                            }
-                        ),
+                        record(first_index, second_index, first_replay.evidence.clone())?,
                         Ok
                     ),
                     Some(false) => {}
@@ -4022,18 +4055,11 @@ impl RationalBezier2 {
                         )? {
                             Classification::Decided(true) => {
                                 decided!(
-                                    crate::storage::push(
-                                        &mut contacts,
-                                        RationalBezierIntersectionContact2 {
-                                            first_parameter: first_parameters[first_index].clone(),
-                                            second_parameter: second_parameters[second_index]
-                                                .clone(),
-                                            point: first_replay.evidence.clone(),
-                                            certified_transverse: first_simple_roots[first_index]
-                                                && second_simple_roots[second_index],
-                                            tangent_cross_sign: None,
-                                        }
-                                    ),
+                                    record(
+                                        first_index,
+                                        second_index,
+                                        first_replay.evidence.clone()
+                                    )?,
                                     Ok
                                 );
                             }
@@ -6436,6 +6462,8 @@ fn represented_root_intervals_disjoint(
 
 /// Query root simplicity for an algebraic parameter. Exact scalar parameters and
 /// unresolved multiplicities supply no simple-root evidence to this caller.
+/// Simplicity describes only the parameter's defining polynomial. It
+/// cannot establish that the original curve tangents are independent.
 /// A resource refusal must stop replay before a contact can be published.
 fn candidate_parameter_is_simple_root(
     parameter: &BezierParameter2,
@@ -6544,8 +6572,8 @@ pub(crate) fn resultant_parameter_projection(
     })
 }
 
-/// Isolate a nonzero resultant in its admitted chart. Restore the
-/// original polynomial on irrational roots after square-free isolation
+/// Isolate a nonzero projection in its admitted chart. Restore its
+/// supplied polynomial on irrational roots after square-free isolation
 /// and keep finite ownership when the chart includes an incident ray.
 fn project_resultant_roots(
     polynomial: &BezierParameterPolynomial,
@@ -6587,10 +6615,9 @@ fn project_resultant_roots(
                         }
                     }
                 }
-                // The square-free part only isolates. The resultant keeps
-                // root ownership, since its multiplicities are contact
-                // evidence, and rational roots stay exact parameters as the
-                // complete isolator reports them.
+                // Preserve the projection polynomial supplied to this
+                // isolator. It may already be square-free. Its root selects
+                // a parameter, not the order of contact of the curves.
                 parameters.push(match root {
                     BezierParameter2::Algebraic(root) => {
                         match square_free

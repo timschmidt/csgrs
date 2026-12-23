@@ -4036,6 +4036,8 @@ impl CurveIntersectionContact2 {
     }
 
     /// Returns whether retained exact evidence certifies a transverse contact.
+    /// A simple root of a square-free projection alone cannot prove this.
+    /// False also covers a visit whose tangent relation remains unknown.
     pub const fn is_certified_transverse(&self) -> bool {
         self.certified_transverse
     }

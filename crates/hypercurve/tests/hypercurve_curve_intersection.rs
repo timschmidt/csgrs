@@ -219,6 +219,62 @@ fn top_level_retained_noninjective_overlap_keeps_isolated_branch_contacts() {
     }
 }
 
+/// The common x coordinate 12t² forces equal unit parameters. The
+/// vertical difference is 12(2t²−1)² for the quartic and 12(2t²−1)
+/// for the second cubic. Both select the same root and point. Only
+/// the cubic pair crosses, with determinant 576 in forward order.
+#[test]
+fn square_free_projections_do_not_turn_a_tangency_into_a_crossing() {
+    use hypercurve::{CurveParameter2, RealSign, evaluate_under};
+    let curve = |controls: Vec<Point2>| {
+        let weights = vec![Real::one(); controls.len()];
+        Curve2::from(RationalBezier2::try_new(controls, weights).unwrap())
+    };
+    let source = curve(vec![p(0, 0), p(0, 0), p(4, 0), p(12, 12)]);
+    let tangent = curve(vec![p(0, 12), p(0, 12), p(2, 4), p(6, -9), p(12, 24)]);
+    let crossing = curve(vec![p(0, -12), p(0, -12), p(4, -4), p(12, 24)]);
+    let root = q(1, 2).sqrt().unwrap();
+    let parameter = CurveParameter2::from(root.clone());
+    let expected = Point2::new(r(6), &r(6) * &root).into();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (first, second, sign) in [
+            (&source, &tangent, RealSign::Zero),
+            (&tangent, &source, RealSign::Zero),
+            (&source, &crossing, RealSign::Positive),
+            (&crossing, &source, RealSign::Negative),
+        ] {
+            evaluate_under(policy, || {
+                let result = first.intersect_curve(second).unwrap();
+                assert!(result.is_complete());
+                assert!(result.overlaps().is_empty());
+                assert!(result.parameter_components().is_empty());
+                let [contact] = result.contacts() else {
+                    panic!("one interior contact")
+                };
+                for location in [contact.first(), contact.second()] {
+                    assert_eq!(
+                        location.parameter().unwrap().compare(&parameter).unwrap(),
+                        std::cmp::Ordering::Equal
+                    );
+                }
+                assert!(contact.point().coincides_with(&expected).unwrap());
+                assert_eq!(contact.is_certified_transverse(), sign != RealSign::Zero);
+                assert_eq!(contact.tangent_cross_sign(), Some(sign));
+                let topology = first.intersection_topology(second).unwrap();
+                assert_eq!(topology.first().len(), 2);
+                assert_eq!(topology.second().len(), 2);
+                let [split] = topology.result().contacts() else {
+                    panic!("split lost the contact")
+                };
+                assert_eq!(split.tangent_cross_sign(), Some(sign));
+                assert_eq!(split.is_certified_transverse(), sign != RealSign::Zero);
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+}
+
 /// Require a certified transverse crossing of a rational quarter circle
 /// and a vertical cubic line at x = 3/5.
 #[test]
