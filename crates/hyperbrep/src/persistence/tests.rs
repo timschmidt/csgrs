@@ -35,10 +35,8 @@ fn cuboid_json_is_deterministic_and_revalidates_exactly() {
     assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
-/// Keep a semicircle’s zero-weight middle control in homogeneous form and require identical
-/// archive bytes after reconstruction.
-#[test]
-fn rational_pcurve_persistence_retains_infinite_homogeneous_controls() {
+/// Upper unit semicircle with a projective middle control of weight zero.
+fn semicircle() -> RationalBezier2 {
     let controls = vec![
         hypercurve::HomogeneousControl2::new(Real::one(), Real::zero(), Real::one()),
         hypercurve::HomogeneousControl2::new(Real::zero(), Real::one(), Real::zero()),
@@ -49,11 +47,22 @@ fn rational_pcurve_persistence_retains_infinite_homogeneous_controls() {
     else {
         panic!("the semicircle endpoints must be finite");
     };
+    curve
+}
+
+/// Keep a semicircle’s zero-weight middle control in homogeneous form and require identical
+/// archive bytes after reconstruction.
+#[test]
+fn rational_pcurve_persistence_retains_infinite_homogeneous_controls() {
+    let curve = semicircle();
     let mut builder = ArenaModelBuilder::new();
     let id = builder
         .pcurve(Pcurve::new(Curve2::from(curve.clone())))
         .unwrap();
     let model = builder.finish().unwrap();
+    refuse_archive_array::<[Real; 3]>(&model, 3, 0);
+    #[cfg(feature = "dispatch-trace")]
+    check_archive_dispatch(&model, 0, 0, 0);
     let json = model.to_json().unwrap();
     let rebuilt = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
         .unwrap()
@@ -115,6 +124,10 @@ fn homogeneous_nurbs_pcurve_persistence_retains_controls_and_periodicity() {
             .pcurve(Pcurve::new(Curve2::from(source.clone())))
             .unwrap();
         let model = builder.finish().unwrap();
+        refuse_archive_array::<[Real; 3]>(&model, source.homogeneous_controls().len(), 0);
+        refuse_archive_array::<Real>(&model, source.knots().len(), 0);
+        #[cfg(feature = "dispatch-trace")]
+        check_archive_dispatch(&model, 0, 0, 0);
         let json = model.to_json().unwrap();
         let rebuilt = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
             .unwrap()
@@ -138,6 +151,108 @@ fn homogeneous_nurbs_pcurve_persistence_retains_controls_and_periodicity() {
             );
         }
         assert_eq!(rebuilt.to_json().unwrap(), json);
+    }
+}
+
+/// Offset the unit semicircle inward by one quarter, then traverse
+/// the same support in decreasing source parameter order.
+fn reversed_parallel() -> Curve2 {
+    use hypercurve::{
+        BezierParallel2, BezierParallelSource2, BezierParameter2, BezierParameterRange2,
+    };
+    Curve2::try_analytic_parallel(
+        BezierParallel2::from_source(
+            BezierParallelSource2::Rational(semicircle()),
+            (Real::one() / Real::from(4)).unwrap(),
+        ),
+        BezierParameterRange2::try_new(
+            BezierParameter2::Exact(Real::one()),
+            BezierParameter2::Exact(Real::zero()),
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+/// The parallel and the restricted first half of its source both need
+/// homogeneous storage. Recover their distinct radii and reversed endpoints.
+#[test]
+fn reversed_planar_sources_retry() {
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let radius = (Real::from(3) / Real::from(4)).unwrap();
+    let range =
+        hypercurve::CurveParameterRange2::try_new(Real::zero().into(), half.into()).unwrap();
+    let restricted = Curve2::from(semicircle())
+        .restrict_source(range)
+        .unwrap()
+        .reversed()
+        .unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    let offset = builder.pcurve(Pcurve::new(reversed_parallel())).unwrap();
+    let trim = builder.pcurve(Pcurve::new(restricted)).unwrap();
+    let model = builder.finish().unwrap();
+    for skip in 0..2 {
+        refuse_archive_array::<[Real; 3]>(&model, 3, skip);
+    }
+    #[cfg(feature = "dispatch-trace")]
+    check_archive_dispatch(&model, 0, 0, 0);
+    let json = model.to_json().unwrap();
+    let rebuilt = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    let offset = rebuilt.pcurve(offset).unwrap().curve();
+    let trim = rebuilt.pcurve(trim).unwrap().curve();
+    assert!(offset.analytic_parallel().is_some());
+    assert!(trim.source_restriction().is_some());
+    for (point, x, y) in [
+        (offset.start(), -radius.clone(), Real::zero()),
+        (offset.end(), radius, Real::zero()),
+        (trim.start(), Real::zero(), Real::one()),
+        (trim.end(), Real::one(), Real::zero()),
+    ] {
+        assert!(
+            point
+                .coincides_with(&CurvePoint2::new(x, y).into())
+                .unwrap()
+        );
+    }
+    assert_eq!(rebuilt.to_json().unwrap(), json);
+}
+
+/// Retain a quintic-selected chord endpoint on both the rational arc
+/// and its parallel. Refusing the source controls must leave the
+/// original selection available to replay and evaluate again.
+#[test]
+fn selected_planar_controls_retry() {
+    for source in [Curve2::from(semicircle()), reversed_parallel()] {
+        let point = source.point_at(&selection::quintic_root().into()).unwrap();
+        assert!(point.coordinates().is_none());
+        let chord = Curve2::try_line(point.clone(), CurvePoint2::from_values(3, 0).into()).unwrap();
+        let mut builder = ArenaModelBuilder::new();
+        let id = builder.pcurve(Pcurve::new(chord)).unwrap();
+        let model = builder.finish().unwrap();
+        refuse_archive_array::<[Real; 3]>(&model, 3, 0);
+        #[cfg(feature = "dispatch-trace")]
+        check_archive_dispatch(
+            &model,
+            0,
+            0,
+            if source.analytic_parallel().is_some() {
+                3
+            } else {
+                0
+            },
+        );
+        let json = model.to_json().unwrap();
+        let loaded = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        let start = loaded.pcurve(id).unwrap().curve().start();
+        assert!(start.coordinates().is_none());
+        assert!(start.coincides_with(&point).unwrap());
+        assert_eq!(loaded.to_json().unwrap(), json);
     }
 }
 
@@ -199,7 +314,7 @@ fn void_shells_round_trip_through_untrusted_exact_persistence() {
     let (model, solid) =
         builder::extrude_with_voids(&outer, Real::zero(), Real::from(5), &[cavity]).unwrap();
     #[cfg(feature = "dispatch-trace")]
-    check_archive_dispatch(&model, 48, 96);
+    check_archive_dispatch(&model, 48, 96, 0);
     refuse_archive_array::<usize>(&model, 1, 0);
     let json = model.to_json().unwrap();
     let rebuilt = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
@@ -446,8 +561,9 @@ fn refuse_archive_array<T>(model: &ArenaModel, count: usize, skip: usize) {
 /// number of constructors for each of zero and one. Bare nets need
 /// neither. The diagonal contributes two of each constant, and each
 /// full line edge compares both bounds and builds four of each.
+/// Selected parallel images can also inspect zero scales during export.
 #[cfg(feature = "dispatch-trace")]
-fn check_archive_dispatch(model: &ArenaModel, comparisons: u64, constants: u64) {
+fn check_archive_dispatch(model: &ArenaModel, comparisons: u64, constants: u64, zero_scales: u64) {
     use hyperreal::dispatch_trace as trace;
     for policy in [
         hypercurve::PredicatePolicy::STRICT,
@@ -467,8 +583,14 @@ fn check_archive_dispatch(model: &ArenaModel, comparisons: u64, constants: u64) 
             );
             assert_eq!(snapshot.path_count("real", "constructor", "one"), constants);
             assert_eq!(
+                snapshot.path_count("real", "zero_status", "zero-scale"),
+                zero_scales
+            );
+            assert_eq!(
                 snapshot.dispatch.len(),
-                usize::from(comparisons != 0) + 2 * usize::from(constants != 0)
+                usize::from(comparisons != 0)
+                    + 2 * usize::from(constants != 0)
+                    + usize::from(zero_scales != 0)
             );
         })
         .certified()
@@ -505,7 +627,7 @@ fn spline_archive_storage_retry() {
         .unwrap();
     let model = builder.finish().unwrap();
     #[cfg(feature = "dispatch-trace")]
-    check_archive_dispatch(&model, 0, 0);
+    check_archive_dispatch(&model, 0, 0, 0);
     refuse_archive_array::<RawCurve3>(&model, 2, 0);
     refuse_archive_array::<RawSurface>(&model, 2, 0);
     for skip in 0..4 {
@@ -583,7 +705,7 @@ fn tensor_archive_storage_retry() {
         .unwrap();
     let model = builder.finish().unwrap();
     #[cfg(feature = "dispatch-trace")]
-    check_archive_dispatch(&model, 0, 2);
+    check_archive_dispatch(&model, 0, 2, 0);
     for skip in 0..3 {
         refuse_archive_array::<Vec<[Real; 3]>>(&model, 2, skip);
         refuse_archive_array::<Vec<Real>>(&model, 2, skip);
@@ -626,7 +748,7 @@ fn save_table_retry() {
     let (model, solid) = builder::cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
     let json = model.to_json().unwrap();
     #[cfg(feature = "dispatch-trace")]
-    check_archive_dispatch(&model, 24, 48);
+    check_archive_dispatch(&model, 24, 48, 0);
     refuse_archive_array::<RawVertex>(&model, 8, 0);
     refuse_archive_array::<RawCurve3>(&model, 12, 0);
     refuse_archive_array::<bool>(&model, 8, 0);
@@ -668,7 +790,7 @@ fn save_inner_wires_retry() {
     )
     .unwrap();
     #[cfg(feature = "dispatch-trace")]
-    check_archive_dispatch(&model, 72, 144);
+    check_archive_dispatch(&model, 72, 144, 0);
     for cap in 0..2 {
         refuse_archive_array::<usize>(&model, 2, cap);
     }

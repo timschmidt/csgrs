@@ -323,7 +323,9 @@ impl ArenaModel {
     /// model. A refused arena table, incidence list, vertex flag array
     /// or pcurve use counter array returns numeric exhaustion through the
     /// build error. Spatial control rows, weights and knots also use
-    /// checked reservations. These checks exclude nested planar controls,
+    /// checked reservations, as do planar homogeneous controls and NURBS
+    /// knots in native spans, restrictions, analytic parallels and selected
+    /// points. Separate costs include fidelity definitions, rational maps,
     /// boxes, scalar internals and JSON allocations.
     pub fn to_raw(&self) -> Result<ImportedModel, PersistenceError> {
         crate::context::strict(|| {
@@ -1230,6 +1232,19 @@ impl From<Orientation> for RawOrientation {
     }
 }
 
+/// Reserve the entire planar row before copying its projective triples.
+/// Keep the original scale and zero interior weights. A failed reservation
+/// returns numeric exhaustion before any scalar is cloned.
+fn raw_planar_controls(
+    controls: &[hypercurve::HomogeneousControl2],
+) -> crate::GeometryResult<Vec<[Real; 3]>> {
+    geometry_table(
+        controls
+            .iter()
+            .map(|c| [c.x().clone(), c.y().clone(), c.weight().clone()]),
+    )
+}
+
 /// Copy one affine control row in basis order. Reject a failed
 /// reservation before cloning any of its coordinates.
 fn raw_controls(points: &[Point3]) -> crate::GeometryResult<Vec<[Real; 3]>> {
@@ -1851,8 +1866,8 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
 }
 
 /// Prefer the native parallel fidelity definition where present. Otherwise copy the supported
-/// span, retaining homogeneous weights and spline periodicity. Report the family of an
-/// unsupported representation.
+/// span, retaining homogeneous weights and spline periodicity. Propagate a refused
+/// control or knot array reservation and identify unsupported representations.
 fn raw_native_pcurve(curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
     if curve.parallel_fidelity().is_some() {
         return Ok(RawPcurve::ParallelFidelity {
@@ -1885,17 +1900,7 @@ fn raw_native_pcurve(curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
             clockwise: arc.is_clockwise(),
         }),
         Some(CurveGeometry2::RationalBezier(curve)) => Ok(RawPcurve::RationalBezier {
-            homogeneous_controls: curve
-                .homogeneous_controls()
-                .iter()
-                .map(|control| {
-                    [
-                        control.x().clone(),
-                        control.y().clone(),
-                        control.weight().clone(),
-                    ]
-                })
-                .collect(),
+            homogeneous_controls: raw_planar_controls(curve.homogeneous_controls())?,
         }),
         Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
             Ok(RawPcurve::RationalQuadraticBezier {
@@ -1905,18 +1910,8 @@ fn raw_native_pcurve(curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
         }
         Some(CurveGeometry2::Nurbs(curve)) => Ok(RawPcurve::Nurbs {
             degree: curve.degree(),
-            homogeneous_controls: curve
-                .homogeneous_controls()
-                .iter()
-                .map(|control| {
-                    [
-                        control.x().clone(),
-                        control.y().clone(),
-                        control.weight().clone(),
-                    ]
-                })
-                .collect(),
-            knots: curve.knots().to_vec(),
+            homogeneous_controls: raw_planar_controls(curve.homogeneous_controls())?,
+            knots: copy_slice(curve.knots())?,
             period: curve.periodicity().period().cloned(),
         }),
         _ => Err(PersistenceError::UnsupportedPcurve(curve.family())),

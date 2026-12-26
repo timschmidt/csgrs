@@ -40,8 +40,12 @@ pub(super) struct RawParallelPcurve {
 }
 
 /// Copy the native control representation without dividing by projective weights.
-pub(super) fn raw_parallel_source(source: &BezierParallelSource2) -> RawParallelSource {
-    match source {
+/// Report exhaustion for a refused rational control row. Fixed polynomial
+/// controls retain their separate box allocation.
+pub(super) fn raw_parallel_source(
+    source: &BezierParallelSource2,
+) -> crate::GeometryResult<RawParallelSource> {
+    Ok(match source {
         BezierParallelSource2::Quadratic(source) => {
             RawParallelSource::Quadratic(Box::new(source.control_points().map(curve_point_array)))
         }
@@ -49,19 +53,9 @@ pub(super) fn raw_parallel_source(source: &BezierParallelSource2) -> RawParallel
             RawParallelSource::Cubic(Box::new(source.control_points().map(curve_point_array)))
         }
         BezierParallelSource2::Rational(source) => RawParallelSource::Rational {
-            homogeneous_controls: source
-                .homogeneous_controls()
-                .iter()
-                .map(|control| {
-                    [
-                        control.x().clone(),
-                        control.y().clone(),
-                        control.weight().clone(),
-                    ]
-                })
-                .collect(),
+            homogeneous_controls: raw_planar_controls(source.homogeneous_controls())?,
         },
-    }
+    })
 }
 
 impl RawParallelPcurve {

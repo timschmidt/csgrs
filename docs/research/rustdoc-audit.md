@@ -65837,8 +65837,9 @@ allocator rounding difference.
 cases and 149 WASI tests passed. Verified names against the release
 binary lists, including the spatial parameter subprocess. Passed bare
 Wasm library checks, formatting, both packages' all-target Clippy,
-HyperBREP fuzz binary checks and lint. All 66 `successive_operations`
-steps were certified with paired edges. This configuration excludes
+HyperBREP fuzz binary checks and lint. The 66 recorded `successive_operations`
+steps were certified with paired edges. The [planar review](#planar-archive-controls-and-knots-26-december-2026)
+found that this log was incomplete. This configuration excludes
 HyperBREP. Full CI was waived.
 
 Nightly matched 785/785 expanded library test descriptions, 1,655
@@ -65865,6 +65866,93 @@ Local evidence branch `rustdoc-tables-20261226` at
 `docs/evidence/2026-12-26-tables`
 (408 files, 1,118,777 bytes, digest `ba1c99c28c4e538e0d5e36bd6643b77735c47eedca0e9d6925375ff00fb8e80f`).
 
+## Planar archive controls and knots (26 December 2026)
+
+**Failure and ownership.** At `e03bacead769554c438d21eb02f78141ca1da45a`,
+29 existing persistence and curve storage tests passed. Four targeted
+tests then accepted an archive with an armed reservation refusal. A
+public allocator probe in 11 fresh processes reproduced 11 aborts
+during `Model::to_json`. The failures belong to HyperBREP's export of
+trusted planar curves to untrusted native records (P5, P6, P20, P30).
+
+Reviewed `raw_native_pcurve`, endpoint canonicalization and the
+control conversions in `crates/hyperbrep/src/persistence.rs`. Followed
+`GraphEncoder::pcurve` in `persistence/selection.rs`, rational parallel
+sources in `persistence/parallel.rs` and point recipes in
+`persistence/planar_points.rs`. Checked the allocation helpers in
+`reservation.rs` and `reservation/buffer.rs`, the public contract in
+`ownership/mod.rs`, the changed cases in `persistence/tests.rs` and
+the public harness in `crates/hyperbrep/tests/archive_limits.rs`.
+In Hypercurve, traced selected definitions through
+`curve_point/definition.rs` and the shared net and projective
+constructor in `rational_bezier_general.rs`.
+
+**Change.** One helper reserves a complete row before cloning any
+projective triple. This includes direct and restricted rational
+Béziers, NURBS, analytic parallels with rational sources and rational
+or parallel evaluations used by selected chords. NURBS knot copies
+use the existing checked slice helper. A refused row or knot buffer
+now returns `PersistenceError::Build` with numeric exhaustion. Both
+parallel callers propagate the error. No public signature, archive
+version or predicate sequence changed.
+
+**Exact retry.** All 11 public refusals returned the expected error.
+Retries on the same models validated and reproduced the original
+bytes. The tests check the semicircle's zero middle weight, wrapped
+periodic evaluation, a reversed parallel of radius 3/4, a reversed
+restriction from (0, 1) to (1, 0) and chord endpoints selected by
+the unique positive root of 32t⁵ − 2t − 1. The selected points
+remain nonmaterialized and coincide with their sources after reload.
+
+For eight fixtures, including a 256-control spline, the independent
+rational record check matched controls, knot sequences, periodicity,
+traversal, root intervals and graph references on both revisions
+under `STRICT` and `APPROXIMATE_512`. Each policy produced 106,510
+identical bytes across the fixtures. Save and replay dispatch snapshots
+matched the parent. Only the chord from a parallel used scalar dispatch
+during raw export, with three zero-scale inspections. See the
+[cost record](feature-tradeoffs.md#checked-planar-archive-rows-26-december-2026)
+for timing, footprint and size measurements.
+
+**Decoding.** The consuming conversions into `HomogeneousControl2`
+and Hyperlattice's `Point3` move three represented scalars unchanged.
+A separate probe exercised the same row and tensor conversions with
+3, 6 and 256 entries, both tight and with 11 spare slots. At optimization
+levels 0 and 3 on x86-64 Linux with Rust 1.95.0, addresses, capacities,
+lengths and values survived with zero allocations or reallocations.
+This observation covers only those iterator expressions. It gives no
+portable layout guarantee or bound for constructor validation. No
+decode change was needed. Boxes, scalar internals, fidelity definitions,
+rational map and expression copies and JSON remain separate costs.
+
+**Validation.** Passed 787 HyperBREP and 7 I/O library tests, 13
+doctests, all 849 listed release integration cases in 114 binaries,
+13 feature-specific cases and 151 WASI tests. Formatting, all-target
+Clippy for both crates, the HyperBREP fuzz harness checks and lint,
+bare Wasm library checks and stable private documentation links passed.
+Full CI was waived.
+
+Nightly matched 787/787 expanded library test descriptions, 1,655
+library fields and 1,657 test-view fields. The test inventory covered
+all 171 tracked source files. Direct descriptions were missing on 799
+library and 803 test-view derived members. Rendered checks passed for
+404 public, 1,203 private and 1,207 test-private derived methods.
+The public archive harness had 7/7 test descriptions and 25/26 direct
+descriptions. Its shared allocator request's derived `clone` passed
+the rendered check. All 16 harness pages passed link checks.
+
+**Benchmark evidence correction.** The previous native table archive
+stops at step four of the 16-gon drills. Its 66 certified rows cover
+only the first five chains. The regression in `check-chains.py` rejects
+that exact prefix as incomplete. The new `successive_operations` run
+passed all 200 ordered steps across 21 chains with certification and
+paired edges. Its feature set excludes HyperBREP.
+
+Local evidence branch `rustdoc-planar-20261226` at
+`23205b844c6edceab9d1e43fb4de8b70f7fb4968` retains
+`docs/evidence/2026-12-26-planar`
+(424 files, 877,503 bytes, digest `d7675056c91b387c177da9c01ffa6156fe2c5c075005bc8fec02bdb36d2788ce`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65875,12 +65963,14 @@ host builds above. For [field type comparisons](#field-types-in-generated-equali
 investigate how to verify build provenance when external types
 render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.
-Follow the [native archive tables](#native-archive-tables-and-retry-26-december-2026)
-into the homogeneous control and knot copies in `raw_native_pcurve`,
-`raw_parallel_source` and `GraphEncoder::encode_rational`. Include
-selected points, reversed parallels, periodic NURBS and zero interior
-weights. Review coordinate conversion from raw control arrays and
-shared geometry exports separately from direct sweep profiles.
+Follow the [planar archive review](#planar-archive-controls-and-knots-26-december-2026)
+into coefficient copies in `RawRationalMap::from_map`,
+`encode_rational_query_pair`, `encode_polynomial_fiber` and
+`encode_rational_expression`. Separate the cost of obtaining the
+owned point definition from the cost of encoding it. Check whether
+moving its rows can avoid a second copy while retaining the original
+denominator and selector. Review shared geometry exports separately
+from direct sweep profiles.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check

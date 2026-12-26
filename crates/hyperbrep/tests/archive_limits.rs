@@ -25,22 +25,63 @@ fn source() -> String {
 #[path = "../../hypermesh/src/test_allocation.rs"]
 mod test_allocation;
 
-/// Refuse storage for the cuboid's eight vertex flags during public
-/// export. The original model must still yield the exact solid on retry.
-#[test]
-fn refused_export_preserves_the_model() {
+/// Exercise the public JSON path so an unchecked reservation fails the
+/// test even if a lower layer also offers a fallible entry point.
+fn refuse_export(model: &hyperbrep::Model, layout: std::alloc::Layout) {
     use hyperbrep::{BuildError, GeometryError};
-    use std::alloc::Layout;
 
-    let model = cuboid();
-    let flags = Layout::array::<bool>(model.vertices().len()).unwrap();
-    let failure = test_allocation::refuse(Some(flags), 0, || model.to_json()).unwrap_err();
+    let failure = test_allocation::refuse(Some(layout), 0, || model.to_json()).unwrap_err();
     assert_eq!(
         failure,
         PersistenceError::Build(BuildError::Geometry(GeometryError::Numeric(
             hyperreal::Problem::Exhausted
         )))
     );
+}
+
+/// Refuse each variable-length array of a clamped semicircle. A retry
+/// must replay the same projective control at infinity and knot sequence.
+#[test]
+fn refused_planar_export_preserves_the_spline() {
+    use hyperbrep::{ModelBuilder, Pcurve};
+    use hypercurve::{Curve2, HomogeneousControl2 as H, NurbsCurve2, SplinePeriodicity2};
+    use std::alloc::Layout;
+
+    let curve = NurbsCurve2::from_homogeneous_controls(
+        2,
+        vec![
+            H::new(1.into(), 0.into(), 1.into()),
+            H::new(0.into(), 1.into(), 0.into()),
+            H::new((-1).into(), 0.into(), 1.into()),
+        ],
+        [0, 0, 0, 1, 1, 1].map(Real::from).to_vec(),
+        SplinePeriodicity2::NonPeriodic,
+    )
+    .unwrap();
+    let mut builder = ModelBuilder::new();
+    builder.pcurve(Pcurve::new(Curve2::from(curve))).unwrap();
+    let model = builder.finish().unwrap();
+    let expected = model.to_json().unwrap();
+    for layout in [
+        Layout::array::<[Real; 3]>(3).unwrap(),
+        Layout::array::<Real>(6).unwrap(),
+    ] {
+        refuse_export(&model, layout);
+        assert_eq!(model.to_json().unwrap(), expected);
+        let rebuilt = model.to_raw().unwrap().validate().unwrap();
+        assert_eq!(rebuilt.to_json().unwrap(), expected);
+    }
+}
+
+/// Refuse storage for the cuboid's eight vertex flags during public
+/// export. The original model must still yield the exact solid on retry.
+#[test]
+fn refused_export_preserves_the_model() {
+    use std::alloc::Layout;
+
+    let model = cuboid();
+    let flags = Layout::array::<bool>(model.vertices().len()).unwrap();
+    refuse_export(&model, flags);
     let raw = model.to_raw().unwrap();
     let json = raw.to_json().unwrap();
     assert_eq!(json, model.to_json().unwrap());

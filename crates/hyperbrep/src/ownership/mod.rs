@@ -134,9 +134,12 @@ impl Model {
     /// boundaries and voids. The same check applies to curve identities,
     /// spatial control nets, weights and knots, shared definition tables
     /// and their indices, selected root coefficients and polynomial branch
-    /// equations. The model remains usable for retry.
+    /// equations. Planar span and restriction records check homogeneous
+    /// controls and NURBS knots. Analytic parallels and selected points
+    /// also check their rational Bézier controls. The model remains usable
+    /// for retry.
     ///
-    /// Nested planar controls and knots, scalar internals, boxes, JSON
+    /// Fidelity definitions, rational maps, scalar internals, boxes, JSON
     /// keys and serialization have separate allocation costs. This operation
     /// does not enforce a total memory limit.
     pub fn to_raw(&self) -> Result<RawModel, PersistenceError> {

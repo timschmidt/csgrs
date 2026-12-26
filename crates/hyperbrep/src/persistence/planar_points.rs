@@ -307,7 +307,8 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
-    /// Store homogeneous Bézier controls and the selected evaluation parameter.
+    /// Reserve the homogeneous Bézier row before encoding its selected parameter.
+    /// A refused row leaves the parameter graph untouched.
     #[inline(never)]
     fn encode_rational(
         &mut self,
@@ -315,11 +316,7 @@ impl GraphEncoder {
         parameter: &hypercurve::CurveParameter2,
     ) -> Result<usize, PersistenceError> {
         let raw = RawPlanarPoint::Rational {
-            homogeneous_controls: source
-                .homogeneous_controls()
-                .iter()
-                .map(|c| [c.x().clone(), c.y().clone(), c.weight().clone()])
-                .collect(),
+            homogeneous_controls: raw_planar_controls(source.homogeneous_controls())?,
             parameter: self.curve_parameter(parameter)?,
         };
         self.planar_selection(raw)
@@ -344,6 +341,7 @@ impl GraphEncoder {
     }
 
     /// Record the source, signed normal distance and evaluation parameter.
+    /// Propagate rational control exhaustion before registering the parameter.
     #[inline(never)]
     fn encode_parallel(
         &mut self,
@@ -351,7 +349,7 @@ impl GraphEncoder {
         parameter: &hypercurve::CurveParameter2,
     ) -> Result<usize, PersistenceError> {
         let raw = RawPlanarPoint::Parallel {
-            source: raw_parallel_source(source.source()),
+            source: raw_parallel_source(source.source())?,
             distance: source.distance().clone(),
             parameter: self.curve_parameter(parameter)?,
         };

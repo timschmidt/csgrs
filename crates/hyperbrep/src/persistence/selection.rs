@@ -335,7 +335,7 @@ impl GraphEncoder {
 
     /// Retain polynomial branches, selected chords and analytic parallels explicitly. Share
     /// native supports between restrictions, preserving range and reversal. Propagate
-    /// unsupported native encodings and refused source table growth.
+    /// unsupported native encodings and refused source, control or knot reservations.
     pub(super) fn pcurve(&mut self, curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
         if let Some(branch) = curve.polynomial_branch() {
             return self.polynomial_branch(curve, branch);
@@ -354,7 +354,7 @@ impl GraphEncoder {
         }
         if let Some(view) = curve.analytic_parallel() {
             return Ok(RawPcurve::AnalyticParallel(Box::new(RawParallelPcurve {
-                source: raw_parallel_source(view.parallel().source()),
+                source: raw_parallel_source(view.parallel().source())?,
                 distance: view.parallel().distance().clone(),
                 range: [
                     self.curve_parameter(view.range().start())?,
@@ -641,24 +641,25 @@ impl SelectionGraph {
     }
 }
 
+/// Select the unique root of 32t⁵ − 2t − 1 between zero and one.
+#[cfg(test)]
+pub(super) fn quintic_root() -> BezierParameter2 {
+    BezierParameter2::Algebraic(
+        BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(
+                [-1, -2, 0, 0, 0, 32].map(Real::from).to_vec(),
+            )
+            .unwrap(),
+            BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+        )
+        .unwrap(),
+    )
+}
+
 /// Exercise root sharing and projective chart reconstruction in isolation.
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Select the unique root of 32t⁵ − 2t − 1 between zero and one.
-    fn quintic_root() -> BezierParameter2 {
-        BezierParameter2::Algebraic(
-            BezierAlgebraicParameter2::try_isolate(
-                BezierParameterPolynomial::try_new_power_basis(
-                    [-1, -2, 0, 0, 0, 32].map(Real::from).to_vec(),
-                )
-                .unwrap(),
-                BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
-            )
-            .unwrap(),
-        )
-    }
 
     /// A detached spline image must publish both the source and its
     /// lookup entry or neither. Retry the same encoder after each denial.

@@ -14,6 +14,53 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked planar archive rows (26 December 2026)
+
+**Keep for failure handling.** The [planar archive audit](rustdoc-audit.md#planar-archive-controls-and-knots-26-december-2026)
+reproduced 11 allocator aborts on `e03bacead`. The same refusals
+now yield numeric exhaustion and allow exact retry. Revisit the
+extra cost on short rational spans and parallels before extending
+the encoder to further coefficient tables.
+
+Eight process pairs on x86-64 Linux matched allocation, reallocation,
+requested and allocator-usable maxima across eight models. A raw save
+of the 256-control spline still requested 49,688 bytes in four
+allocations, retaining 49,680 until drop. All saves released their
+increments on drop. Four fresh worker pairs per fixture matched peak
+and retained heap, post-drop increments and stack high water through
+construction, save, JSON, validation and re-encoding. The largest stack
+measurement was 51,568 bytes on a 2 MiB thread. Cold runs retained
+up to 42,904 requested bytes after drop. Repeat increments were zero.
+
+The initial six alternating pairs overlapped compilation. Raw export
+medians rose by 0.61–50.08%. A repeat with 24 pairs ranged from
+−0.08% to +13.55%. A further 24 pairs measured 5,000 warm raw saves
+per fixture on CPU 12, excluding output drop. The reversed parallel
+was slower in every longer pair. This is a correctness change with a
+measured time cost.
+
+| Raw save | Parent median ns | Checked median ns |
+| --- | ---: | ---: |
+| Rational semicircle | 548.5 | 576.3 |
+| Clamped semicircle | 682.2 | 687.6 |
+| Periodic NURBS | 888.6 | 947.2 |
+| Reversed parallel | 677.0 | 774.3 |
+| Chord from arc | 8,368.9 | 8,287.6 |
+| Chord from parallel | 8,911.4 | 8,857.4 |
+| 256-control spline | 18,504.0 | 18,517.3 |
+| Reversed restriction | 3,475.5 | 3,411.5 |
+
+Across two series of six pairs, all 23 archive benchmark checksums
+matched. Median changes ranged from −5.54% to +9.13% and from −1.46%
+to +6.64%. The largest relative increases in both series were degree
+rejections. The second series measured 1.98–2.60% slower encoding in
+`selected_archive`. The nightly monomorphization estimate fell from
+981,861 to 981,644 and instantiations from 29,521 to 29,474. Library
+object text grew by 6,176 bytes and data by 824. Stable development
+binary section totals fell by 16,388, 8,204 and 16,404 bytes for
+spline replay, archive limits and selected archive. No shipped image
+was measured.
+
 ### Checked native archive tables (26 December 2026)
 
 **Keep.** On `7a4c29dce`, the public cuboid export aborted on an
