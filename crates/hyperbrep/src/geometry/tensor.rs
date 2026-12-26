@@ -221,7 +221,7 @@ impl Surface {
 
 /// Preserve row order and lengths in an owned net. Check both the outer
 /// list and every row, discarding the entire copy if a reservation fails.
-pub(super) fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>> {
+pub(crate) fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>> {
     let mut net = reserved_geometry_buffer(rows.len())?;
     for row in rows {
         net.push(copy_slice(row)?);

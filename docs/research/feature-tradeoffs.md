@@ -14,6 +14,58 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked spatial archive storage (26 December 2026)
+
+**Keep.** HyperBREP now reports refused spatial storage and supports
+retry while writing control nets directly from borrowed definitions.
+The [audit](rustdoc-audit.md#spatial-archive-storage-and-replay-26-december-2026)
+records the scope, regressions and matched bytes and dispatch against
+`352f02138`. Revisit the small selected replay slowdowns when reviewing
+profile reconstruction.
+
+On x86-64 Linux with Rust 1.95, six alternating pairs pinned to CPU 12
+timed 500 warmed `to_raw` calls per sample including drop. Median time
+fell 37.00–43.71% on seven spline fixtures and 13.17% on a cuboid.
+Each fixture improved in all six pairs. The fixtures covered 256
+controls, nested sweep profiles, 16 × 16 nets and a tensor image.
+The 256-control NURBS fell from 58.83 to 37.06 µs.
+
+The same serial runs put full spline replay with re-encoding at
+−1.16% to +0.62%. Selected trims cost 0.34–0.62% more, consistent with
++0.23–0.58% across ten earlier paired samples. In `selected_archive`,
+native and selected encoding took 1.79% and 2.04% less time and
+16-cut encoding took 0.32% more. The four replay rows took 1.46–2.62%
+more time. They decode and check models without calling the changed
+encoder. Raw JSON decode and encode cost 1.03% more and degree rejection
+rose from 1,171.5 to 1,241 ns. These too bypass the spatial encoder.
+The initial run overlapped compilation. Neither it nor the repeats
+establish a general end-to-end speedup. Checksums matched, as did
+metadata across all 66 harness pairs. The 200 certified rows of
+`successive_operations` matched on geometry and allocation columns.
+That target does not depend on HyperBREP.
+
+Across eight fresh process pairs the cold NURBS save went from six
+allocation calls to five, 98,836 to 61,732 requested bytes and 98,516
+to 61,732 peak live requested bytes. During rational Bézier replay
+after two saves, peak allocator-usable bytes rose 457,136 to 465,056
+while peak requested fell 448,864 to 448,624. The returned JSON used
+131,072 requested bytes in both builds and 131,080 versus 135,152
+usable bytes. Both deltas cleared on drop.
+
+Four further process pairs per fixture measured construction, save,
+checked reload, re-encoding, concurrent retention and cleanup twice on
+a 2 MiB worker. Peak and retained requested and usable bytes fell on
+each fixture. Maximum requested peak fell 732,136 to 728,104 and usable
+peak fell 763,704 to 759,672. Maximum observed worker stack remained
+37,104 bytes by fill scan. These samples exclude other stacks and
+process RSS and establish no universal resource bound.
+
+Nightly estimated monomorphized size rose 980,715 to 981,057 while
+instantiations fell 29,724 to 29,655. Release library object text fell
+15,541 bytes. Stable development binary section totals rose 16,392,
+12,264 and 20,496 bytes for `spline_replay_cost`, `archive_limits` and
+`selected_archive` respectively. No shipped image was measured.
+
 ### Spatial parameters and cached projections (26 December 2026)
 
 **Keep.** The [parameter audit](rustdoc-audit.md#spatial-parameter-ownership-and-directed-endpoints-26-december-2026)

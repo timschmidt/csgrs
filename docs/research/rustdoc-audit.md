@@ -65535,6 +65535,88 @@ Local evidence branch `rustdoc-chart-20261226` at
 `docs/evidence/2026-12-26-chart` (141 files, 1,678,959 bytes,
 digest `fab58be75c9482370dbff39c0df551594389e06706eaca86cb07b9514995eeef`).
 
+## Spatial archive storage and replay (26 December 2026)
+
+Against `352f02138`, reviewed the spatial definitions and borrowed
+accessors in HyperBREP `geometry.rs` and `geometry/tensor.rs`, the two
+`to_raw` entry points in `ownership/mod.rs` and `persistence.rs`, curve
+and surface encoding and their matching reload arms, spatial point
+sources in `persistence/{selection,spatial_points}.rs` and the related
+persistence tests. Traced represented endpoints, affine sources, sweep
+profiles, tensor controls, domains and selection identities through
+construction, saving and validation. This review covers those paths.
+The wider construction and validation audit remains open.
+
+### What failed and what changed
+
+The parent passed 18 existing storage and persistence cases. Under
+injected refusal it still published complete archives for the new
+spline and tensor cases. The encoder first cloned owned definitions,
+then allocated raw coordinates. A separate test caught an unchecked
+detached source map insertion after the array fixes.
+
+For P5, P6, P20 and P30, the encoder now reads the stored definitions
+through crate-visible immutable borrows. Only the defining data needed
+across the module boundary is exposed internally. The public model
+and archive schema stay unchanged. Each control goes directly into its
+final coordinate row. Checked reservations cover the spatial tables,
+control rows, weights, knots and curve identity map. A detached source
+reserves its map entry before appending the definition and installs
+the index only after the append succeeds. An arena alias still uses
+its last model index. Scalar storage, boxes, other graph tables and
+JSON remain outside this guarantee. The public `Model::to_raw` docs
+describe the failure and retry boundary.
+
+* `spline_archive_storage_retry` checks table and array refusal through
+  an affine extrusion and a revolution as well as standalone curves.
+  The weighted quadratic at 1/2 and its NURBS form at 4 on [2, 6] both
+  replay to (5, 2, 0). The extrusion at (4, 7) gives (9, 2, 7).
+* `tensor_archive_storage_retry` checks outer arrays, later rows and
+  an inline tensor image. Distinct knot domains distinguish the axes.
+  The patch at (4, 7) gives (2, 2, 1). Both model tests check raw
+  dispatch and stable bytes after validation.
+* `detached_archive_storage_retry` denies each side of the index and
+  definition pair, checks both remain empty, then retries on the same
+  encoder. Two uses of the quintic-selected image recover coincident
+  points from one detached definition. Arena map refusal also retries.
+  The expected cause throughout is numeric `Problem::Exhausted` inside
+  the geometry and build errors of `PersistenceError`.
+
+### Verification and limits
+
+Under both `STRICT` and `APPROXIMATE_512`, nine comparison models
+matched the parent on archive bytes (778,119 per policy) and dispatch
+snapshots. The comparisons include raw saves, checked reload and
+re-encoding, analytic and spline families, selected origins, reversed
+traversal and shared detached sources. See the
+[cost record](feature-tradeoffs.md#checked-spatial-archive-storage-26-december-2026)
+for the measured tradeoffs.
+
+Host library tests passed (776 HyperBREP and 7 HyperBREP I/O), as did
+13 doctests. The 114 default release integration harnesses passed 705
+core and 142 I/O cases. Verified the names against each binary's list,
+accounting for the ownership subprocess and expected panic. Checked
+34 additional feature cases, including all 12 and 1 cases in the two
+interval targets with empty default lists. The evidence retains the
+earlier failed comparison scripts and their corrections. Also passed
+140 WASI tests, bare Wasm library checks, formatting, scoped strict
+Clippy, fuzz binary checks and lint, private docs and link checks.
+
+The HyperBREP test JSON includes all 171 tracked Rust source files under
+`src`, including 28 absent from the library build. All 776 registered
+tests matched. Nightly link checks passed on 1,753 private and 427
+public pages. Direct text checks still fail at 5,447/6,246 library and
+5,740/6,543 test items. The 799 and 803 omissions are derived members.
+Separate rendered checks passed for 1,203 private, 404 public and 1,207
+test-private derived methods. These inventories cannot establish
+repository-wide semantic coverage.
+
+Local evidence on `rustdoc-archive-20261226` at
+`d54c513760a4cf1417655bede8e451b8dd1b7ea2` under
+`docs/evidence/2026-12-26-archive` contains 506 files, 1,229,131 bytes,
+manifest digest
+`4094c7cc3c8816ad5e49a8bd990f0e469d963844dc8b443d8f6ab2d3da1091e8`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65543,10 +65625,11 @@ inventory. Extend the [library checks](#generated-equality-checks-across-all-lib
 to non-library targets beyond the Hypercurve host builds above. Compare
 rendered payload types when field names alone cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
-Measure spatial archive copies. For rational Bézier and
-NURBS curves, `Curve3::exact_data` clones the control vector before
-`raw_curve3` copies each control through `point_array`. Check the
-storage and replay cost across nested definitions.
+Follow extrusion and revolution reload in `surface3`. After decoding
+the profile, `curve3(...).exact_data()` copies its definition before
+`Surface::from_exact_data` validates it again. Measure this separately
+from [saving the model](#spatial-archive-storage-and-replay-26-december-2026).
+Preserve validation order, predicate dispatch and typed causes.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check
@@ -66050,7 +66133,7 @@ Review the polynomial point map and derivative buffers in
 owner in `crates/hyperreal/src/rational/arithmetic.rs`.
 Exercise refusal in the direct rational-image, paired-query and
 fiber grid copies in `crates/hyperbrep/src/persistence/planar_points.rs`.
-Check boxed records, JSON interning, detached point sources, root copies
+Check boxed records, JSON interning, detached source decoding, root copies
 and pcurve tables in `crates/hyperbrep/src/persistence/selection.rs`.
 Follow [polynomial sections and vertical events](#polynomial-sections-and-vertical-events-26-december-2026)
 into the exchanged chart transpose, shared point owners, reversed

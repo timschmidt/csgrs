@@ -127,6 +127,13 @@ impl Model {
     /// The archive preserves selected geometric definitions, such as roots and
     /// source parameters. It does not record which solids or faces a [`BodySet`]
     /// or [`SheetSet`] selected for an operation.
+    ///
+    /// A refused spatial curve or surface table, curve identity map,
+    /// control net, weight array or knot vector returns
+    /// [`PersistenceError::Build`] with numeric exhaustion. The model
+    /// remains usable for retry. This covers the spatial encoder's
+    /// reservations only. Scalar data, boxes, other tables and JSON
+    /// serialization have separate allocation costs.
     pub fn to_raw(&self) -> Result<RawModel, PersistenceError> {
         self.inner.to_raw().map(|inner| RawModel { inner })
     }

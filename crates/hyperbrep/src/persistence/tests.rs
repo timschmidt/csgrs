@@ -424,3 +424,186 @@ fn format_envelope_rejects_old_versions_before_decoding_their_schema() {
         Err(PersistenceError::UnsupportedVersion(8))
     ));
 }
+
+/// Require the archive encoder to discard its partial record on a denied
+/// allocation and retain the exact numeric cause through the build error.
+fn refuse_archive_array<T>(model: &ArenaModel, count: usize, skip: usize) {
+    let error = crate::reservation::with_refused_layout::<T, _>(Some(count), skip, || {
+        model.to_raw().unwrap_err()
+    });
+    assert_eq!(
+        error,
+        PersistenceError::Build(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+}
+
+/// Bare nets require no scalar dispatch. The diagonal tensor pcurve
+/// additionally records the two zero and two unit coordinates of the line.
+#[cfg(feature = "dispatch-trace")]
+fn check_archive_dispatch(model: &ArenaModel, diagonal: bool) {
+    use hyperreal::dispatch_trace as trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        hypercurve::evaluate_under(policy, || {
+            trace::reset();
+            trace::with_recording(|| model.to_raw()).unwrap();
+            let snapshot = trace::take_trace();
+            if diagonal {
+                assert_eq!(snapshot.path_count("real", "constructor", "zero"), 2);
+                assert_eq!(snapshot.path_count("real", "constructor", "one"), 2);
+                assert_eq!(snapshot.dispatch.len(), 2);
+            } else {
+                assert!(snapshot.dispatch.is_empty());
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// Write a weighted quadratic and its reparameterization both directly and
+/// as sweep profiles. The control at (5, 3, 0) has twice the endpoint
+/// weight, so the midpoint of the represented arc is (5, 2, 0).
+#[test]
+fn spline_archive_storage_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let controls = || vec![p(2, 0, 0), p(5, 3, 0), p(8, 0, 0)];
+    let weights = || [1, 2, 1].map(Real::from).to_vec();
+    let bezier = Curve3::rational_bezier(controls(), weights()).unwrap();
+    let nurbs = Curve3::nurbs(
+        2,
+        controls(),
+        weights(),
+        [2, 2, 2, 6, 6, 6].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let a = builder.curve(bezier.clone()).unwrap();
+    let b = builder.curve(nurbs.clone()).unwrap();
+    let mut transform = crate::Matrix4::identity();
+    transform.0[0][3] = Real::from(4);
+    let affine = Curve3::affine_image(nurbs, transform).unwrap();
+    let sweep = builder
+        .surface(Surface::extrusion(affine, Vector3::z()).unwrap())
+        .unwrap();
+    let turn = builder
+        .surface(Surface::revolution(bezier, Point3::origin(), Vector3::z()).unwrap())
+        .unwrap();
+    let model = builder.finish().unwrap();
+    #[cfg(feature = "dispatch-trace")]
+    check_archive_dispatch(&model, false);
+    refuse_archive_array::<RawCurve3>(&model, 2, 0);
+    refuse_archive_array::<RawSurface>(&model, 2, 0);
+    for skip in 0..4 {
+        refuse_archive_array::<[Real; 3]>(&model, 3, skip);
+        refuse_archive_array::<Real>(&model, 3, skip);
+    }
+    for skip in 0..2 {
+        refuse_archive_array::<Real>(&model, 6, skip);
+    }
+    let archive = model.to_raw().unwrap();
+    let json = archive.to_json().unwrap();
+    let loaded = archive.validate().unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    assert_eq!(
+        loaded.curve(a).unwrap().evaluate_real(&half).unwrap(),
+        p(5, 2, 0)
+    );
+    assert_eq!(
+        loaded.curve(b).unwrap().evaluate_real(&4.into()).unwrap(),
+        p(5, 2, 0)
+    );
+    assert_eq!(
+        loaded
+            .surface(sweep)
+            .unwrap()
+            .evaluate_real(&Point2::new(4.into(), 7.into()))
+            .unwrap(),
+        p(9, 2, 7)
+    );
+    assert_eq!(
+        loaded
+            .surface(turn)
+            .unwrap()
+            .evaluate_real(&Point2::new(Real::zero(), half))
+            .unwrap(),
+        p(5, 2, 0)
+    );
+    assert_eq!(loaded.to_json().unwrap(), json);
+}
+
+/// Refuse the second row and each outer array, including an inline patch
+/// under a tensor image. Distinct u and v knots detect swapped axes.
+#[test]
+fn tensor_archive_storage_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let controls = || {
+        vec![
+            vec![p(0, 0, 0), p(2, 0, 0), p(4, 0, 0)],
+            vec![p(0, 4, 0), p(2, 4, 4), p(4, 4, 0)],
+        ]
+    };
+    let weights = || vec![vec![Real::one(); 3]; 2];
+    let patch = Surface::rational_bezier(controls(), weights()).unwrap();
+    let a = builder.surface(patch.clone()).unwrap();
+    let b = builder
+        .surface(
+            Surface::nurbs(
+                2,
+                1,
+                controls(),
+                weights(),
+                [2, 2, 2, 6, 6, 6].map(Real::from).to_vec(),
+                [5, 5, 9, 9].map(Real::from).to_vec(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let diagonal = LineSeg2::try_new(
+        CurvePoint2::from_values(0, 0),
+        CurvePoint2::from_values(1, 1),
+    )
+    .unwrap();
+    let image = builder
+        .curve(Curve3::tensor_image(patch, diagonal.into()).unwrap())
+        .unwrap();
+    let model = builder.finish().unwrap();
+    #[cfg(feature = "dispatch-trace")]
+    check_archive_dispatch(&model, true);
+    for skip in 0..3 {
+        refuse_archive_array::<Vec<[Real; 3]>>(&model, 2, skip);
+        refuse_archive_array::<Vec<Real>>(&model, 2, skip);
+        refuse_archive_array::<[Real; 3]>(&model, 3, 2 * skip + 1);
+        refuse_archive_array::<Real>(&model, 3, 2 * skip + 1);
+    }
+    refuse_archive_array::<Real>(&model, 6, 0);
+    refuse_archive_array::<Real>(&model, 4, 0);
+    let json = model.to_json().unwrap();
+    let loaded = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let center = Point2::new(half.clone(), half.clone());
+    let expected = p(2, 2, 1);
+    assert_eq!(
+        loaded.surface(a).unwrap().evaluate_real(&center).unwrap(),
+        expected
+    );
+    assert_eq!(
+        loaded
+            .surface(b)
+            .unwrap()
+            .evaluate_real(&Point2::new(4.into(), 7.into()))
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        loaded.curve(image).unwrap().evaluate_real(&half).unwrap(),
+        expected
+    );
+    assert_eq!(loaded.to_json().unwrap(), json);
+}

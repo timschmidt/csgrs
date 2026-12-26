@@ -67,6 +67,8 @@ mod selected_pcurves;
 mod spline;
 mod surface_point;
 mod tensor;
+/// Copy a tensor net row by row, reporting refused array reservations.
+pub(crate) use tensor::copy_net;
 /// Preserve the common rational weights of two-column swept and translated surfaces.
 pub(crate) use tensor::duplicated_tensor_weights;
 mod tensor_graph;
@@ -566,7 +568,7 @@ struct Curve3Data {
 
 /// Spatial evaluator and the source data needed to lift exact queries into its chart.
 #[derive(Debug)]
-enum CurveGeometry3 {
+pub(crate) enum CurveGeometry3 {
     /// Invertible affine image on the unchanged source interval.
     AffineImage(
         /// Spatial source and the composed affine matrix.
@@ -715,20 +717,20 @@ pub(crate) struct EllipseArcExactData {
 
 /// Two distinct represented points with affine interpolation on the unit interval.
 #[derive(Debug)]
-struct Line3 {
+pub(crate) struct Line3 {
     /// Position at parameter zero.
-    start: Point3,
+    pub(crate) start: Point3,
     /// Position at parameter one.
-    end: Point3,
+    pub(crate) end: Point3,
 }
 
 /// Finite rational span with positive denominator on its complete unit interval.
 #[derive(Debug)]
-struct RationalBezier3 {
+pub(crate) struct RationalBezier3 {
     /// Affine Bernstein controls in increasing index order.
-    control_points: Vec<Point3>,
+    pub(crate) control_points: Vec<Point3>,
     /// Positive weights sharing the control indices.
-    weights: Vec<Real>,
+    pub(crate) weights: Vec<Real>,
     /// Common control value on each axis where strict equality was proved.
     constant_coordinates: [Option<Real>; 3],
     /// Weighted spatial controls and denominators shared across evaluations and splits.
@@ -737,15 +739,15 @@ struct RationalBezier3 {
 
 /// Clamped spline whose interior knot multiplicities do not exceed its degree.
 #[derive(Debug)]
-struct NurbsCurve3 {
+pub(crate) struct NurbsCurve3 {
     /// Degree of the local polynomial basis before projection.
-    degree: usize,
+    pub(crate) degree: usize,
     /// Affine control polygon in spline basis order.
-    control_points: Vec<Point3>,
+    pub(crate) control_points: Vec<Point3>,
     /// Positive weight of each control.
-    weights: Vec<Real>,
+    pub(crate) weights: Vec<Real>,
     /// Nondecreasing knot sequence including endpoint multiplicities.
-    knots: Vec<Real>,
+    pub(crate) knots: Vec<Real>,
     /// Weighted spatial controls and denominators shared across evaluations and splits.
     homogeneous_controls: OnceLock<Vec<HomogeneousPoint3>>,
 }
@@ -753,21 +755,21 @@ struct NurbsCurve3 {
 /// Orthonormal conic frame evaluated with signed unit angular speed.
 /// The enclosing curve supplies the finite parameter domain.
 #[derive(Clone, Debug)]
-struct EllipseArc3 {
+pub(crate) struct EllipseArc3 {
     /// Center of the supporting conic.
-    center: Point3,
+    pub(crate) center: Point3,
     /// Unit direction of the cosine term.
-    x: Vector3,
+    pub(crate) x: Vector3,
     /// Perpendicular unit direction of the sine term.
-    y: Vector3,
+    pub(crate) y: Vector3,
     /// Positive semiaxis length in the cosine direction.
-    x_radius: Real,
+    pub(crate) x_radius: Real,
     /// Positive semiaxis length in the sine direction.
-    y_radius: Real,
+    pub(crate) y_radius: Real,
     /// Phase in radians at the lower parameter bound.
-    angle_at_start: Real,
+    pub(crate) angle_at_start: Real,
     /// Angular change per parameter unit, either +1 or −1.
-    direction: i8,
+    pub(crate) direction: i8,
 }
 
 /// Weighted spatial coordinates or their derivatives before quotient projection.
@@ -1704,6 +1706,12 @@ impl Curve3 {
             | CurveGeometry3::TensorImage(_)
             | CurveGeometry3::PlanarImage(_) => Ok(None),
         }
+    }
+
+    /// Borrow the validated evaluator for read-only traversal. Conic
+    /// bounds belong to the curve domain and must accompany the arc.
+    pub(crate) fn geometry(&self) -> &CurveGeometry3 {
+        &self.data.geometry
     }
 
     /// Copy the curve definition, retaining source handles and omitting derived caches.
@@ -3780,7 +3788,7 @@ struct SurfaceData {
 
 /// Native surface definitions used for family-specific evaluation and intersection.
 #[derive(Debug)]
-enum SurfaceGeometry {
+pub(crate) enum SurfaceGeometry {
     /// An unbounded affine chart whose two tangent vectors need only be independent.
     Plane(
         /// Authored origin and oblique coordinate basis.
@@ -3830,118 +3838,118 @@ enum SurfaceGeometry {
 
 /// Affine chart `origin + u*s + v*t` with independent, possibly skew or scaled directions.
 #[derive(Debug)]
-struct PlaneSurface {
+pub(crate) struct PlaneSurface {
     /// Image of the chart origin.
-    origin: Point3,
+    pub(crate) origin: Point3,
     /// Spatial displacement for a unit increase of the first coordinate.
-    u: Vector3,
+    pub(crate) u: Vector3,
     /// Spatial displacement for a unit increase of the second coordinate.
-    v: Vector3,
+    pub(crate) v: Vector3,
 }
 
 /// Right-handed unit basis certified by lengths, pairwise orthogonality and a positive triple product.
 #[derive(Debug)]
-struct OrthonormalFrame3 {
+pub(crate) struct OrthonormalFrame3 {
     /// Unit radial direction at zero longitude.
-    x: Vector3,
+    pub(crate) x: Vector3,
     /// Unit radial direction at a positive quarter turn.
-    y: Vector3,
+    pub(crate) y: Vector3,
     /// Unit symmetry axis equal to x crossed with y.
-    z: Vector3,
+    pub(crate) z: Vector3,
 }
 
 /// Angular sections translated along the axis by the signed v coordinate.
 #[derive(Debug)]
-struct CylinderSurface {
+pub(crate) struct CylinderSurface {
     /// Axis point at zero axial coordinate.
-    origin: Point3,
+    pub(crate) origin: Point3,
     /// The x and y axes span a circular section. The z axis gives increasing height.
-    frame: OrthonormalFrame3,
+    pub(crate) frame: OrthonormalFrame3,
     /// Positive perpendicular distance to the cylinder axis.
-    radius: Real,
+    pub(crate) radius: Real,
 }
 
 /// Longitude about the frame axis and latitude measured from its equatorial plane.
 #[derive(Debug)]
-struct SphereSurface {
+pub(crate) struct SphereSurface {
     /// Center shared by all great circles.
-    center: Point3,
+    pub(crate) center: Point3,
     /// The z axis points north. The x axis fixes zero longitude on the equator.
-    frame: OrthonormalFrame3,
+    pub(crate) frame: OrthonormalFrame3,
     /// Positive distance from the center to every point.
-    radius: Real,
+    pub(crate) radius: Real,
 }
 
 /// Apex and unit generators of a right circular cone, parameterized by slant distance.
 #[derive(Debug)]
-struct ConeSurface {
+pub(crate) struct ConeSurface {
     /// Common image of all angles at zero slant distance.
-    apex: Point3,
+    pub(crate) apex: Point3,
     /// The z axis selects the nappe. The x axis fixes the first ruling plane.
-    frame: OrthonormalFrame3,
+    pub(crate) frame: OrthonormalFrame3,
     /// Angle in radians from the positive axis to a ruling, strictly between 0 and π/2.
-    semi_angle: Real,
+    pub(crate) semi_angle: Real,
 }
 
 /// Ring swept by a circle centered at the major radius in each meridian plane.
 #[derive(Debug)]
-struct TorusSurface {
+pub(crate) struct TorusSurface {
     /// Center of the circle traced by the tube centers.
-    center: Point3,
+    pub(crate) center: Point3,
     /// The z axis orients the ring. Positive tube angle moves the outer equator toward z.
-    frame: OrthonormalFrame3,
+    pub(crate) frame: OrthonormalFrame3,
     /// Distance from the axis to the tube center, strictly greater than the tube radius.
-    major_radius: Real,
+    pub(crate) major_radius: Real,
     /// Positive radius of each circular tube section.
-    minor_radius: Real,
+    pub(crate) minor_radius: Real,
 }
 
 /// Ruled surface whose v displacement is independent of the profile parameter.
 #[derive(Debug)]
-struct ExtrusionSurface {
+pub(crate) struct ExtrusionSurface {
     /// Spatial directrix at v = 0, with its u domain.
-    profile: Curve3,
+    pub(crate) profile: Curve3,
     /// Translation per unit v, retaining the authored length.
-    direction: Vector3,
+    pub(crate) direction: Vector3,
 }
 
 /// Rotational sweep retaining the original profile chart, including any axis contacts.
 #[derive(Debug)]
-struct RevolutionSurface {
+pub(crate) struct RevolutionSurface {
     /// Spatial meridian at u = 0, with its v domain.
-    profile: Curve3,
+    pub(crate) profile: Curve3,
     /// Fixed point on the axis used as the rotation center.
-    axis_origin: Point3,
+    pub(crate) axis_origin: Point3,
     /// Unit vector defining positive rotation by the right-hand rule.
-    axis: Vector3,
+    pub(crate) axis: Vector3,
 }
 
 /// Positive-weight tensor patch in Bernstein form on the closed unit square.
 #[derive(Debug)]
-struct RationalBezierSurface {
+pub(crate) struct RationalBezierSurface {
     /// Affine controls indexed by v row and then u column.
-    control_points: Vec<Vec<Point3>>,
+    pub(crate) control_points: Vec<Vec<Point3>>,
     /// Strictly positive weights with one entry per affine control.
-    weights: Vec<Vec<Real>>,
+    pub(crate) weights: Vec<Vec<Real>>,
     /// Lazily shared rows of weighted coordinates and their original weights.
     homogeneous_controls: OnceLock<Vec<Vec<HomogeneousPoint3>>>,
 }
 
 /// Positive-weight tensor spline on two finite, clamped knot axes.
 #[derive(Debug)]
-struct NurbsSurface {
+pub(crate) struct NurbsSurface {
     /// B-spline degree along each row, strictly below the column count.
-    u_degree: usize,
+    pub(crate) u_degree: usize,
     /// B-spline degree down each column, strictly below the row count.
-    v_degree: usize,
+    pub(crate) v_degree: usize,
     /// Affine controls indexed by v row and then u column.
-    control_points: Vec<Vec<Point3>>,
+    pub(crate) control_points: Vec<Vec<Point3>>,
     /// Strictly positive weights with one entry per affine control.
-    weights: Vec<Vec<Real>>,
+    pub(crate) weights: Vec<Vec<Real>>,
     /// Nondecreasing u knots defining the basis and the closed horizontal chart.
-    u_knots: Vec<Real>,
+    pub(crate) u_knots: Vec<Real>,
     /// Nondecreasing v knots defining the basis and the closed vertical chart.
-    v_knots: Vec<Real>,
+    pub(crate) v_knots: Vec<Real>,
     /// Lazily shared rows of weighted coordinates and their original weights.
     homogeneous_controls: OnceLock<Vec<Vec<HomogeneousPoint3>>>,
 }
@@ -4881,6 +4889,12 @@ impl Surface {
             | SurfaceGeometry::RationalBezier(_)
             | SurfaceGeometry::Nurbs(_) => None,
         }
+    }
+
+    /// Borrow the validated surface and its profiles without copying
+    /// control nets or initializing derived homogeneous coordinates.
+    pub(crate) fn geometry(&self) -> &SurfaceGeometry {
+        &self.data.geometry
     }
 
     /// Copy defining coefficients and nested profiles for inspection or replay.

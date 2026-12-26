@@ -9,7 +9,11 @@ use hypercurve::{
 use hyperlattice::{Point3, Real, Vector3};
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::{Curve3ExactData, EllipseArcExactData, Line3ExactData, SurfaceExactData};
+use crate::geometry::{
+    Curve3ExactData, CurveGeometry3, EllipseArcExactData, Line3ExactData, SurfaceExactData,
+    SurfaceGeometry,
+};
+use crate::reservation::{collect_geometry, copy_slice, geometry_table};
 use crate::{
     ArenaModel, ArenaModelBuilder, BuildError, Curve3, Curve3Id, Curve3Kind, Direction, EdgeId,
     EdgeUseId, FaceId, GeometryError, Orientation, ParameterCorrespondence, ParameterRange, Pcurve,
@@ -322,18 +326,20 @@ impl ArenaModel {
     /// incidence. Full-domain rational Bézier edges and matching extrusion profiles use the
     /// corresponding vertex coordinates. Missing scalar representations, blocked comparisons
     /// and unsupported carriers propagate as errors. Replay must still validate the encoded
-    /// model.
+    /// model. A refused curve or surface table, control row, weight or
+    /// knot array returns numeric exhaustion through the build error.
+    /// This check excludes scalar internals, boxes and unrelated tables.
     pub fn to_raw(&self) -> Result<ImportedModel, PersistenceError> {
         crate::context::strict(|| {
-            let mut graph = GraphEncoder::new(self);
+            let mut graph = GraphEncoder::new(self)?;
             let mut vertices = self
                 .vertices()
                 .map(|(_, vertex)| graph.point(vertex.point()))
                 .collect::<Result<Vec<_>, PersistenceError>>()?;
-            let mut curves = self
-                .curves()
-                .map(|(_, curve)| raw_curve3(curve.exact_data(), &mut graph))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut curves = collect_geometry(
+                self.curves()
+                    .map(|(_, curve)| raw_curve3(curve, &mut graph)),
+            )?;
             let mut canonicalized_vertices = vec![false; vertices.len()];
             // Split analytic arcs may retain an exact endpoint-incidence proof
             // whose two independently serialized expressions do not replay as a
@@ -424,10 +430,10 @@ impl ArenaModel {
                     set_raw_pcurve_end(&mut pcurves[pcurve_index], end);
                 }
             }
-            let mut surfaces = self
-                .surfaces()
-                .map(|(_, surface)| raw_surface(surface.exact_data(), &mut graph))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut surfaces = collect_geometry(
+                self.surfaces()
+                    .map(|(_, surface)| raw_surface(surface, &mut graph)),
+            )?;
             let edges = self
                 .edges()
                 .map(|(_, edge)| {
@@ -1235,18 +1241,28 @@ impl From<Orientation> for RawOrientation {
     }
 }
 
-/// Copy a spatial definition into its native record. Recurse through affine sources and route
-/// selected sweep origins and planar or tensor charts through the common graph encoder.
-fn raw_curve3(
-    curve: Curve3ExactData,
-    graph: &mut GraphEncoder,
-) -> Result<RawCurve3, PersistenceError> {
-    Ok(match curve {
-        Curve3ExactData::AffineImage(image) => RawCurve3::AffineImage(Box::new(RawAffineCurve3 {
-            source: raw_curve3(image.source.exact_data(), graph)?,
-            transform: image.transform.0,
+/// Copy one affine control row in basis order. Reject a failed
+/// reservation before cloning any of its coordinates.
+fn raw_controls(points: &[Point3]) -> crate::GeometryResult<Vec<[Real; 3]>> {
+    geometry_table(points.iter().map(point_array))
+}
+
+/// Copy the v rows and u columns without evaluating a tensor patch.
+/// A failed outer or inner reservation drops the completed prefix.
+fn raw_control_rows(rows: &[Vec<Point3>]) -> crate::GeometryResult<Vec<Vec<[Real; 3]>>> {
+    collect_geometry(rows.iter().map(|row| raw_controls(row)))
+}
+
+/// Write the defining data directly from a borrowed spatial curve.
+/// Recurse through affine sources and route selected origins and charts
+/// through the same graph. Conics retain phase and domain separately.
+fn raw_curve3(curve: &Curve3, graph: &mut GraphEncoder) -> Result<RawCurve3, PersistenceError> {
+    Ok(match curve.geometry() {
+        CurveGeometry3::AffineImage(image) => RawCurve3::AffineImage(Box::new(RawAffineCurve3 {
+            source: raw_curve3(&image.source, graph)?,
+            transform: image.transform.0.clone(),
         })),
-        Curve3ExactData::Rotation(rotation) => RawCurve3::Rotation(Box::new(RawRotationCurve3 {
+        CurveGeometry3::Rotation(rotation) => RawCurve3::Rotation(Box::new(RawRotationCurve3 {
             origin: graph.spatial_point(&rotation.origin)?,
             axis_origin: point_array(&rotation.axis_origin),
             axis: vector_array(&rotation.axis),
@@ -1255,84 +1271,61 @@ fn raw_curve3(
                 rotation.domain.end().clone(),
             ],
             angle_direction: rotation.angle_direction,
-            angle_offset: rotation.angle_offset,
+            angle_offset: rotation.angle_offset.clone(),
         })),
-        Curve3ExactData::Translation(line) => {
+        CurveGeometry3::Translation(line) => {
             RawCurve3::Translation(Box::new(RawTranslationCurve3 {
                 origin: graph.spatial_point(&line.origin)?,
                 displacement: vector_array(&line.displacement),
             }))
         }
-        Curve3ExactData::PlanarImage(image) => RawCurve3::PlanarImage(Box::new(RawPlanarCurve3 {
+        CurveGeometry3::PlanarImage(image) => RawCurve3::PlanarImage(Box::new(RawPlanarCurve3 {
             source: Box::new(graph.pcurve(&image.source)?),
             origin: point_array(&image.origin),
             u: vector_array(&image.u),
             v: vector_array(&image.v),
-            source_chart: [image.source_scale, image.source_offset],
+            source_chart: [image.source_scale.clone(), image.source_offset.clone()],
         })),
-        Curve3ExactData::TensorImage(image) => {
-            let SurfaceExactData::RationalBezier {
-                control_points,
-                weights,
-            } = image.surface.exact_data()
-            else {
-                unreachable!("tensor images retain rational Bézier tensors");
-            };
+        CurveGeometry3::TensorImage(image) => {
+            let patch = image
+                .surface
+                .bezier_surface_net()
+                .ok_or(GeometryError::UnsupportedImageSurface)?;
             RawCurve3::TensorImage(Box::new(RawTensorCurve3 {
                 source: Box::new(graph.pcurve(&image.source)?),
-                control_points: control_points
-                    .iter()
-                    .map(|row| row.iter().map(point_array).collect())
-                    .collect(),
-                weights,
-                source_chart: [image.source_scale, image.source_offset],
+                control_points: raw_control_rows(patch.controls)?,
+                weights: crate::geometry::copy_net(patch.weights)?,
+                source_chart: [image.source_scale.clone(), image.source_offset.clone()],
             }))
         }
-        Curve3ExactData::Line(data) => RawCurve3::Line(Box::new(RawLine3 {
+        CurveGeometry3::Line(data) => RawCurve3::Line(Box::new(RawLine3 {
             start: point_array(&data.start),
             end: point_array(&data.end),
         })),
-        Curve3ExactData::RationalBezier {
-            control_points,
-            weights,
-        } => RawCurve3::RationalBezier {
-            control_points: control_points.iter().map(point_array).collect(),
-            weights,
+        CurveGeometry3::RationalBezier(net) => RawCurve3::RationalBezier {
+            control_points: raw_controls(&net.control_points)?,
+            weights: copy_slice(&net.weights)?,
         },
-        Curve3ExactData::Nurbs {
-            degree,
-            control_points,
-            weights,
-            knots,
-        } => RawCurve3::Nurbs {
-            degree,
-            control_points: control_points.iter().map(point_array).collect(),
-            weights,
-            knots,
+        CurveGeometry3::Nurbs(net) => RawCurve3::Nurbs {
+            degree: net.degree,
+            control_points: raw_controls(&net.control_points)?,
+            weights: copy_slice(&net.weights)?,
+            knots: copy_slice(&net.knots)?,
         },
-        Curve3ExactData::EllipseArc(data) => {
-            let EllipseArcExactData {
-                circle,
-                center,
-                x,
-                y,
-                x_radius,
-                y_radius,
-                domain_start,
-                domain_end,
-                angle_at_start,
-                direction,
-            } = *data;
+        CurveGeometry3::CircleArc(arc) | CurveGeometry3::EllipseArc(arc) => {
             RawCurve3::EllipseArc(Box::new(RawEllipseArc3 {
-                circle,
-                center: point_array(&center),
-                x: vector_array(&x),
-                y: vector_array(&y),
-                x_radius,
-                y_radius,
-                domain: [domain_start, domain_end],
-                angle_at_start,
-                direction,
+                circle: matches!(curve.geometry(), CurveGeometry3::CircleArc(_)),
+                center: point_array(&arc.center),
+                x: vector_array(&arc.x),
+                y: vector_array(&arc.y),
+                x_radius: arc.x_radius.clone(),
+                y_radius: arc.y_radius.clone(),
+                domain: [
+                    curve.domain().represented_start()?.clone(),
+                    curve.domain().represented_end()?.clone(),
+                ],
+                angle_at_start: arc.angle_at_start.clone(),
+                direction: arc.direction,
             }))
         }
     })
@@ -1461,112 +1454,68 @@ fn curve3(curve: RawCurve3, graph: &SelectionGraph) -> Result<Curve3, Persistenc
     Ok(Curve3::from_exact_data(data)?)
 }
 
-/// Encode the exact frame or control net. For a swept surface, embed its profile with the
-/// enclosing graph’s selection indices.
+/// Traverse the stored chart, borrowing sweep profiles and copying
+/// each tensor row directly into its final archive array. Preserve
+/// basis order, axis orientation, knot multiplicity and parameter scale.
 fn raw_surface(
-    surface: SurfaceExactData,
+    surface: &Surface,
     graph: &mut GraphEncoder,
 ) -> Result<RawSurface, PersistenceError> {
-    Ok(match surface {
-        SurfaceExactData::Plane { origin, u, v } => RawSurface::Plane {
-            origin: point_array(&origin),
-            u: vector_array(&u),
-            v: vector_array(&v),
+    Ok(match surface.geometry() {
+        SurfaceGeometry::Plane(plane) => RawSurface::Plane {
+            origin: point_array(&plane.origin),
+            u: vector_array(&plane.u),
+            v: vector_array(&plane.v),
         },
-        SurfaceExactData::Cylinder {
-            origin,
-            x,
-            y,
-            axis,
-            radius,
-        } => RawSurface::Cylinder {
-            origin: point_array(&origin),
-            x: vector_array(&x),
-            y: vector_array(&y),
-            axis: vector_array(&axis),
-            radius,
+        SurfaceGeometry::Cylinder(cylinder) => RawSurface::Cylinder {
+            origin: point_array(&cylinder.origin),
+            x: vector_array(&cylinder.frame.x),
+            y: vector_array(&cylinder.frame.y),
+            axis: vector_array(&cylinder.frame.z),
+            radius: cylinder.radius.clone(),
         },
-        SurfaceExactData::Sphere {
-            center,
-            x,
-            y,
-            axis,
-            radius,
-        } => RawSurface::Sphere {
-            center: point_array(&center),
-            x: vector_array(&x),
-            y: vector_array(&y),
-            axis: vector_array(&axis),
-            radius,
+        SurfaceGeometry::Sphere(sphere) => RawSurface::Sphere {
+            center: point_array(&sphere.center),
+            x: vector_array(&sphere.frame.x),
+            y: vector_array(&sphere.frame.y),
+            axis: vector_array(&sphere.frame.z),
+            radius: sphere.radius.clone(),
         },
-        SurfaceExactData::Cone {
-            apex,
-            x,
-            y,
-            axis,
-            semi_angle,
-        } => RawSurface::Cone {
-            apex: point_array(&apex),
-            x: vector_array(&x),
-            y: vector_array(&y),
-            axis: vector_array(&axis),
-            semi_angle,
+        SurfaceGeometry::Cone(cone) => RawSurface::Cone {
+            apex: point_array(&cone.apex),
+            x: vector_array(&cone.frame.x),
+            y: vector_array(&cone.frame.y),
+            axis: vector_array(&cone.frame.z),
+            semi_angle: cone.semi_angle.clone(),
         },
-        SurfaceExactData::Torus {
-            center,
-            x,
-            y,
-            axis,
-            major_radius,
-            minor_radius,
-        } => RawSurface::Torus {
-            center: point_array(&center),
-            x: vector_array(&x),
-            y: vector_array(&y),
-            axis: vector_array(&axis),
-            major_radius,
-            minor_radius,
+        SurfaceGeometry::Torus(torus) => RawSurface::Torus {
+            center: point_array(&torus.center),
+            x: vector_array(&torus.frame.x),
+            y: vector_array(&torus.frame.y),
+            axis: vector_array(&torus.frame.z),
+            major_radius: torus.major_radius.clone(),
+            minor_radius: torus.minor_radius.clone(),
         },
-        SurfaceExactData::Extrusion { profile, direction } => RawSurface::Extrusion {
-            profile: Box::new(raw_curve3(*profile, graph)?),
-            direction: vector_array(&direction),
+        SurfaceGeometry::Extrusion(sweep) => RawSurface::Extrusion {
+            profile: Box::new(raw_curve3(&sweep.profile, graph)?),
+            direction: vector_array(&sweep.direction),
         },
-        SurfaceExactData::Revolution {
-            profile,
-            axis_origin,
-            axis,
-        } => RawSurface::Revolution {
-            profile: Box::new(raw_curve3(*profile, graph)?),
-            axis_origin: point_array(&axis_origin),
-            axis: vector_array(&axis),
+        SurfaceGeometry::Revolution(sweep) => RawSurface::Revolution {
+            profile: Box::new(raw_curve3(&sweep.profile, graph)?),
+            axis_origin: point_array(&sweep.axis_origin),
+            axis: vector_array(&sweep.axis),
         },
-        SurfaceExactData::RationalBezier {
-            control_points,
-            weights,
-        } => RawSurface::RationalBezier {
-            control_points: control_points
-                .iter()
-                .map(|row| row.iter().map(point_array).collect())
-                .collect(),
-            weights,
+        SurfaceGeometry::RationalBezier(patch) => RawSurface::RationalBezier {
+            control_points: raw_control_rows(&patch.control_points)?,
+            weights: crate::geometry::copy_net(&patch.weights)?,
         },
-        SurfaceExactData::Nurbs {
-            u_degree,
-            v_degree,
-            control_points,
-            weights,
-            u_knots,
-            v_knots,
-        } => RawSurface::Nurbs {
-            u_degree,
-            v_degree,
-            control_points: control_points
-                .iter()
-                .map(|row| row.iter().map(point_array).collect())
-                .collect(),
-            weights,
-            u_knots,
-            v_knots,
+        SurfaceGeometry::Nurbs(patch) => RawSurface::Nurbs {
+            u_degree: patch.u_degree,
+            v_degree: patch.v_degree,
+            control_points: raw_control_rows(&patch.control_points)?,
+            weights: crate::geometry::copy_net(&patch.weights)?,
+            u_knots: copy_slice(&patch.u_knots)?,
+            v_knots: copy_slice(&patch.v_knots)?,
         },
     })
 }

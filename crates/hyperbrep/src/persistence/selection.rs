@@ -150,15 +150,17 @@ pub(super) struct GraphEncoder {
 }
 
 impl GraphEncoder {
-    /// Seed curve identities from the model arena before visiting image vertices.
-    pub(super) fn new(model: &ArenaModel) -> Self {
-        Self {
-            point_sources: model
-                .curves()
-                .map(|(id, curve)| (curve.identity_address(), RawPointSource::Model(id.index())))
-                .collect(),
-            ..Self::default()
+    /// Seed curve identities before visiting image vertices. Reserve for
+    /// the entire arena up front, preserving the last index of each alias.
+    pub(super) fn new(model: &ArenaModel) -> crate::GeometryResult<Self> {
+        let mut point_sources = crate::reservation::reserved_geometry_map(model.curves().len())?;
+        for (id, curve) in model.curves() {
+            point_sources.insert(curve.identity_address(), RawPointSource::Model(id.index()));
         }
+        Ok(Self {
+            point_sources,
+            ..Self::default()
+        })
     }
 
     /// Consume the encoder and return the ordered definitions without the live lookup tables.
@@ -284,7 +286,8 @@ impl GraphEncoder {
 
     /// Prefer represented coordinates, then a surface evaluation. For a curve image reuse a
     /// known carrier or register a detached source. Reject a point lacking all three
-    /// representations.
+    /// representations. Reserve a detached curve's lookup entry before
+    /// appending its definition. A refused append leaves no index to it.
     pub(super) fn point(&mut self, point: &GeometricPoint3) -> Result<RawVertex, PersistenceError> {
         if let Some(point) = point.try_coordinates() {
             return Ok(RawVertex::Coordinates(point_array(point)));
@@ -300,12 +303,16 @@ impl GraphEncoder {
         let source = if let Some(source) = self.point_sources.get(&curve.identity_address()) {
             source.clone()
         } else {
-            let raw = raw_curve3(curve.exact_data(), self)?;
-            let source = RawPointSource::Detached(self.raw.point_sources.len());
-            self.raw.point_sources.push(raw);
-            self.point_sources
-                .insert(curve.identity_address(), source.clone());
-            source
+            let raw = raw_curve3(curve, self)?;
+            match geometry_entry(&mut self.point_sources, curve.identity_address())? {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let source = RawPointSource::Detached(self.raw.point_sources.len());
+                    push_geometry(&mut self.raw.point_sources, raw)?;
+                    entry.insert(source.clone());
+                    source
+                }
+            }
         };
         Ok(RawVertex::CurveImage {
             source,
@@ -633,12 +640,9 @@ impl SelectionGraph {
 mod tests {
     use super::*;
 
-    /// Encode a quintic root and two uses of `(1+t)/(2+t)`. Require only two definitions,
-    /// rejection of the first absent index, exact comparison after replay,
-    /// a retained selector and stable graph bytes.
-    #[test]
-    fn graph_replays_projective_images_and_interns_one_source_root() {
-        let root = BezierParameter2::Algebraic(
+    /// Select the unique root of 32t⁵ − 2t − 1 between zero and one.
+    fn quintic_root() -> BezierParameter2 {
+        BezierParameter2::Algebraic(
             BezierAlgebraicParameter2::try_isolate(
                 BezierParameterPolynomial::try_new_power_basis(
                     [-1, -2, 0, 0, 0, 32].map(Real::from).to_vec(),
@@ -647,7 +651,56 @@ mod tests {
                 BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
             )
             .unwrap(),
+        )
+    }
+
+    /// A detached spline image must publish both the source and its
+    /// lookup entry or neither. Retry the same encoder after each denial.
+    #[test]
+    fn detached_archive_storage_retry() {
+        use crate::reservation::with_refused_reservation as deny;
+        let curve = Curve3::rational_bezier(
+            vec![Point3::origin(), Point3::new(1.into(), 2.into(), 3.into())],
+            vec![Real::one(); 2],
+        )
+        .unwrap();
+        let point = curve.point_at(&Parameter::from(quintic_root())).unwrap();
+        assert!(point.try_coordinates().is_none());
+        let exhausted =
+            PersistenceError::from(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        let mut encoder = GraphEncoder::default();
+        for result in [
+            deny::<(usize, RawPointSource), _>(0, || encoder.point(&point)),
+            deny::<RawCurve3, _>(0, || encoder.point(&point)),
+        ] {
+            assert_eq!(result.unwrap_err(), exhausted);
+            assert!(encoder.raw.point_sources.is_empty());
+            assert!(encoder.point_sources.is_empty());
+        }
+        let first = encoder.point(&point).unwrap();
+        let second = encoder.point(&point).unwrap();
+        assert_eq!(encoder.raw.point_sources.len(), 1);
+        let graph = SelectionGraph::validate(encoder.finish()).unwrap();
+        for vertex in [first, second] {
+            let decoded = graph.point(vertex, &[]).unwrap();
+            assert!(decoded.coincides_with(&point).unwrap());
+        }
+        let mut model = ArenaModelBuilder::new();
+        model.curve(curve).unwrap();
+        let arena = model.finish().unwrap();
+        assert_eq!(
+            deny::<(usize, RawPointSource), _>(0, || arena.to_raw()).unwrap_err(),
+            exhausted
         );
+        arena.to_raw().unwrap().validate().unwrap();
+    }
+
+    /// Encode a quintic root and two uses of `(1+t)/(2+t)`. Require only two definitions,
+    /// rejection of the first absent index, exact comparison after replay,
+    /// a retained selector and stable graph bytes.
+    #[test]
+    fn graph_replays_projective_images_and_interns_one_source_root() {
+        let root = quintic_root();
         let mapped = root
             .projective_image(&[Real::one(), Real::one()], &[Real::from(2), Real::one()])
             .unwrap();

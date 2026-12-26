@@ -42,7 +42,7 @@ impl GraphEncoder {
         parameter: &hypercurve::CurvePoint2,
     ) -> Result<RawSurfacePoint, PersistenceError> {
         Ok(RawSurfacePoint {
-            source: Box::new(raw_surface(source.exact_data(), self)?),
+            source: Box::new(raw_surface(source, self)?),
             parameter: Box::new(self.planar_point(parameter)?),
         })
     }
@@ -64,7 +64,7 @@ impl GraphEncoder {
             .curve_source()
             .ok_or(GeometryError::UnrepresentablePoint)?;
         Ok(RawSpatialPoint::CurveImage {
-            source: Box::new(raw_curve3(source.exact_data(), self)?),
+            source: Box::new(raw_curve3(source, self)?),
             parameter: self.parameter(parameter)?,
         })
     }
