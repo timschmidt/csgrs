@@ -607,3 +607,222 @@ fn tensor_archive_storage_retry() {
     );
     assert_eq!(loaded.to_json().unwrap(), json);
 }
+
+/// A refusal while staging model curves or decoding a topology list must
+/// keep the numeric cause. Reload the same bytes and recover unit volume.
+#[test]
+fn reload_table_retry() {
+    let (model, solid) = builder::cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
+    let json = model.to_json().unwrap();
+    let read = || ImportedModel::from_json(&json, &crate::ArchiveLimits::default()).unwrap();
+    let denied = || read().validate().err();
+    for error in [
+        crate::reservation::with_refused_layout::<Curve3, _>(Some(12), 0, denied),
+        crate::reservation::with_refused_layout::<EdgeUseId, _>(Some(4), 0, denied),
+        crate::reservation::with_refused_layout::<FaceId, _>(Some(6), 0, denied),
+    ] {
+        assert_eq!(
+            error,
+            Some(PersistenceError::from(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+    }
+    let loaded = read().validate().unwrap();
+    assert_eq!(loaded.solid_volume(solid).unwrap(), Real::one());
+    assert_eq!(loaded.to_json().unwrap(), json);
+}
+
+/// Both profile validations must run before the sweep frame check.
+/// The native weights and knots can move through both without copying.
+#[test]
+fn reload_sweep_storage() {
+    let mut builder = ArenaModelBuilder::new();
+    let controls = || vec![p(2, 0, 0), p(6, 0, 4)];
+    let weights = || vec![Real::one(), Real::from(3)];
+    let bezier = Curve3::rational_bezier(controls(), weights()).unwrap();
+    let spline = Curve3::nurbs(
+        1,
+        controls(),
+        weights(),
+        [2, 2, 6, 6].map(Real::from).into(),
+    )
+    .unwrap();
+    let wall = builder
+        .surface(Surface::extrusion(bezier, Vector3::y()).unwrap())
+        .unwrap();
+    let turn = builder
+        .surface(Surface::revolution(spline, Point3::origin(), Vector3::z()).unwrap())
+        .unwrap();
+    let model = builder.finish().unwrap();
+    let raw = model.to_raw().unwrap();
+    let json = raw.to_json().unwrap();
+    let [
+        RawSurface::Extrusion { profile: a, .. },
+        RawSurface::Revolution { profile: b, .. },
+    ] = raw.data.surfaces.as_slice()
+    else {
+        panic!("missing sweeps")
+    };
+    let RawCurve3::RationalBezier { weights: first, .. } = a.as_ref() else {
+        unreachable!()
+    };
+    let RawCurve3::Nurbs {
+        weights: second,
+        knots,
+        ..
+    } = b.as_ref()
+    else {
+        unreachable!()
+    };
+    let storage = [first.as_ptr(), second.as_ptr(), knots.as_ptr()];
+    let mut invalid = raw.clone();
+    let RawSurface::Revolution { profile, axis, .. } = &mut invalid.data.surfaces[1] else {
+        unreachable!()
+    };
+    *axis = [0, 0, 0].map(Real::from);
+    let RawCurve3::Nurbs { weights, .. } = profile.as_mut() else {
+        unreachable!()
+    };
+    weights[0] = Real::zero();
+    assert_eq!(
+        invalid.validate().unwrap_err(),
+        PersistenceError::from(GeometryError::InvalidWeight)
+    );
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace as trace;
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            hypercurve::evaluate_under(policy, || {
+                let input = raw.clone();
+                trace::reset();
+                trace::with_recording(|| input.validate()).unwrap();
+                let snapshot = trace::take_trace();
+                assert_eq!(
+                    snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    28
+                );
+                assert_eq!(snapshot.operation_count("hyperlimit", "compare_reals"), 28);
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+    let loaded = raw.validate().unwrap();
+    let wall = loaded.surface(wall).unwrap();
+    let turn = loaded.surface(turn).unwrap();
+    assert_eq!(
+        wall.evaluate_real(&Point2::new(
+            (Real::one() / Real::from(2)).unwrap(),
+            7.into()
+        ))
+        .unwrap(),
+        p(5, 7, 3)
+    );
+    assert_eq!(
+        turn.evaluate_real(&Point2::new(0.into(), 4.into()))
+            .unwrap(),
+        p(5, 0, 3)
+    );
+    assert_eq!(loaded.to_json().unwrap(), json);
+    let SurfaceGeometry::Extrusion(wall) = wall.geometry() else {
+        unreachable!()
+    };
+    let SurfaceGeometry::Revolution(turn) = turn.geometry() else {
+        unreachable!()
+    };
+    // Exporting a shared profile must leave the retained surface usable.
+    let shared = Curve3::from_exact_data(turn.profile.clone().into_exact_data().unwrap()).unwrap();
+    assert_eq!(shared.evaluate_real(&4.into()).unwrap(), p(5, 0, 3));
+    assert_eq!(loaded.to_json().unwrap(), json);
+    let CurveGeometry3::RationalBezier(first) = wall.profile.geometry() else {
+        unreachable!()
+    };
+    let CurveGeometry3::Nurbs(second) = turn.profile.geometry() else {
+        unreachable!()
+    };
+    assert_eq!(
+        [
+            first.weights.as_ptr(),
+            second.weights.as_ptr(),
+            second.knots.as_ptr()
+        ],
+        storage
+    );
+}
+
+/// Spare capacity from a growing JSON array must not survive both
+/// validations. Refuse each replacement independently, then reload a
+/// clamped NURBS with five controls and seven knots.
+#[test]
+fn reload_spare_capacity_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let curve = Curve3::nurbs(
+        1,
+        (0..5).map(|i| p(1 + i, 0, i)).collect(),
+        vec![Real::one(); 5],
+        [0, 0, 1, 2, 3, 4, 4].map(Real::from).into(),
+    )
+    .unwrap();
+    let id = builder
+        .surface(Surface::extrusion(curve, Vector3::y()).unwrap())
+        .unwrap();
+    let json = builder.finish().unwrap().to_json().unwrap();
+    let read = || {
+        let mut raw = ImportedModel::from_json(&json, &crate::ArchiveLimits::default()).unwrap();
+        let RawSurface::Extrusion { profile, .. } = &mut raw.data.surfaces[0] else {
+            unreachable!()
+        };
+        let RawCurve3::Nurbs {
+            control_points,
+            weights,
+            knots,
+            ..
+        } = profile.as_mut()
+        else {
+            unreachable!()
+        };
+        control_points.reserve(8);
+        weights.reserve(8);
+        knots.reserve(8);
+        raw
+    };
+    let denied = || read().validate().err();
+    for error in [
+        crate::reservation::with_refused_layout::<Point3, _>(Some(5), 0, denied),
+        crate::reservation::with_refused_layout::<Real, _>(Some(5), 0, denied),
+        crate::reservation::with_refused_layout::<Real, _>(Some(7), 0, denied),
+    ] {
+        assert_eq!(
+            error,
+            Some(PersistenceError::from(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+    }
+    let loaded = read().validate().unwrap();
+    let wall = loaded.surface(id).unwrap();
+    assert_eq!(
+        wall.evaluate_real(&Point2::new(2.into(), 7.into()))
+            .unwrap(),
+        p(3, 7, 2)
+    );
+    let SurfaceGeometry::Extrusion(wall) = wall.geometry() else {
+        unreachable!()
+    };
+    let CurveGeometry3::Nurbs(profile) = wall.profile.geometry() else {
+        unreachable!()
+    };
+    assert_eq!(
+        [
+            profile.control_points.capacity(),
+            profile.weights.capacity(),
+            profile.knots.capacity()
+        ],
+        [5, 5, 7]
+    );
+    assert_eq!(loaded.to_json().unwrap(), json);
+}

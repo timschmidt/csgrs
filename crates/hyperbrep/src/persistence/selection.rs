@@ -149,6 +149,28 @@ pub(super) struct GraphEncoder {
     pub(super) planar_points: Vec<(hypercurve::CurvePoint2, usize)>,
 }
 
+/// Intern one selection or source by its complete JSON definition.
+/// A hit reuses the first index. On a miss, secure the map slot before
+/// growing the ordered table and publish the index only after the append.
+/// The serializer allocates its key independently of the checked tables.
+pub(super) fn intern_definition<T: Serialize>(
+    indices: &mut HashMap<String, usize>,
+    records: &mut Vec<T>,
+    raw: T,
+) -> Result<usize, PersistenceError> {
+    let key =
+        serde_json::to_string(&raw).map_err(|error| PersistenceError::Json(error.to_string()))?;
+    match geometry_entry(indices, key)? {
+        std::collections::hash_map::Entry::Occupied(entry) => Ok(*entry.get()),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let index = records.len();
+            push_geometry(records, raw)?;
+            entry.insert(index);
+            Ok(index)
+        }
+    }
+}
+
 impl GraphEncoder {
     /// Seed curve identities before visiting image vertices. Reserve for
     /// the entire arena up front, preserving the last index of each alias.
@@ -256,10 +278,11 @@ impl GraphEncoder {
         }
     }
 
-    /// Intern the ascending power coefficients and the two bounds selecting this root.
+    /// Check storage for the ascending coefficients before interning them
+    /// with the two bounds selecting this root.
     fn root(&mut self, root: &BezierAlgebraicParameter2) -> Result<usize, PersistenceError> {
         self.selection(RawSelection::Root {
-            polynomial: root.polynomial().coefficients().to_vec(),
+            polynomial: copy_slice(root.polynomial().coefficients())?,
             interval: [
                 root.interval().start().clone(),
                 root.interval().end().clone(),
@@ -271,17 +294,7 @@ impl GraphEncoder {
     /// encoding errors or refused table growth before assigning a new index.
     /// The JSON key and boxed dependencies have separate allocation costs.
     pub(super) fn selection(&mut self, raw: RawSelection) -> Result<usize, PersistenceError> {
-        let key = serde_json::to_string(&raw)
-            .map_err(|error| PersistenceError::Json(error.to_string()))?;
-        match geometry_entry(&mut self.selections, key)? {
-            std::collections::hash_map::Entry::Occupied(entry) => Ok(*entry.get()),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let index = self.raw.parameters.len();
-                push_geometry(&mut self.raw.parameters, raw)?;
-                entry.insert(index);
-                Ok(index)
-            }
-        }
+        intern_definition(&mut self.selections, &mut self.raw.parameters, raw)
     }
 
     /// Prefer represented coordinates, then a surface evaluation. For a curve image reuse a
@@ -322,7 +335,7 @@ impl GraphEncoder {
 
     /// Retain polynomial branches, selected chords and analytic parallels explicitly. Share
     /// native supports between restrictions, preserving range and reversal. Propagate
-    /// unsupported native encodings.
+    /// unsupported native encodings and refused source table growth.
     pub(super) fn pcurve(&mut self, curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
         if let Some(branch) = curve.polynomial_branch() {
             return self.polynomial_branch(curve, branch);
@@ -352,13 +365,8 @@ impl GraphEncoder {
         }
         if let Some((source, range, reversed)) = curve.source_restriction() {
             let raw = raw_native_pcurve(source)?;
-            let key = serde_json::to_string(&raw)
-                .map_err(|error| PersistenceError::Json(error.to_string()))?;
-            let source = *self.pcurve_sources.entry(key).or_insert_with(|| {
-                let index = self.raw.pcurve_sources.len();
-                self.raw.pcurve_sources.push(raw);
-                index
-            });
+            let source =
+                intern_definition(&mut self.pcurve_sources, &mut self.raw.pcurve_sources, raw)?;
             Ok(RawPcurve::SourceRange {
                 source,
                 range: [
@@ -409,17 +417,17 @@ impl SelectionGraph {
     /// Rebuild polynomial sources, then ordered definitions, planar sources and detached
     /// curves. Check every entry, including unused definitions. Reject forward or mistyped
     /// references, chart chains, ambiguous chord locations and nested source ranges.
-    /// Propagate geometric refusals.
+    /// Refused table storage drops the partial graph and propagates numeric exhaustion.
     pub(super) fn validate(raw: RawSelectionGraph) -> Result<Self, PersistenceError> {
         let mut graph = Self {
             definitions: reserved_geometry_buffer(raw.parameters.len())?,
             point_sources: Vec::new(),
             pcurve_sources: Vec::new(),
-            polynomial_sources: raw
-                .polynomial_sources
-                .into_iter()
-                .map(RawPolynomialSource::into_curves)
-                .collect::<Result<_, _>>()?,
+            polynomial_sources: collect_geometry(
+                raw.polynomial_sources
+                    .into_iter()
+                    .map(RawPolynomialSource::into_curves),
+            )?,
         };
         let mut roots = reserved_geometry_buffer(raw.parameters.len())?;
         for selection in raw.parameters {
@@ -511,6 +519,7 @@ impl SelectionGraph {
             graph.definitions.push(SelectedGeometry::Parameter(value));
             roots.push(is_root);
         }
+        graph.pcurve_sources = reserved_geometry_buffer(raw.pcurve_sources.len())?;
         for raw in raw.pcurve_sources {
             // Source records cannot be nested restrictions.
             if let RawPcurve::SourceRange { source, .. } = raw {
@@ -524,11 +533,8 @@ impl SelectionGraph {
         // Planar definitions depend only on the already validated parameter
         // graph. Spatial point sources can then depend on those definitions;
         // neither layer may refer back to the point-source graph.
-        graph.point_sources = raw
-            .point_sources
-            .into_iter()
-            .map(|raw| curve3(raw, &graph))
-            .collect::<Result<_, _>>()?;
+        graph.point_sources =
+            collect_geometry(raw.point_sources.into_iter().map(|raw| curve3(raw, &graph)))?;
         Ok(graph)
     }
 
@@ -680,7 +686,12 @@ mod tests {
         let first = encoder.point(&point).unwrap();
         let second = encoder.point(&point).unwrap();
         assert_eq!(encoder.raw.point_sources.len(), 1);
-        let graph = SelectionGraph::validate(encoder.finish()).unwrap();
+        let raw = encoder.finish();
+        assert_eq!(
+            deny::<Curve3, _>(0, || SelectionGraph::validate(raw.clone()).err()),
+            Some(exhausted.clone())
+        );
+        let graph = SelectionGraph::validate(raw).unwrap();
         for vertex in [first, second] {
             let decoded = graph.point(vertex, &[]).unwrap();
             assert!(decoded.coincides_with(&point).unwrap());
@@ -693,6 +704,125 @@ mod tests {
             exhausted
         );
         arena.to_raw().unwrap().validate().unwrap();
+    }
+
+    /// Refuse the JSON index and the source row independently. Neither
+    /// attempt can consume an index. Check successful sharing and enforce
+    /// the same storage contract while rebuilding the source table.
+    fn source_retry<R, T>(curve: &Curve2) {
+        use crate::reservation::with_refused_reservation as deny;
+        let mut encoder = GraphEncoder::default();
+        let exhausted =
+            PersistenceError::from(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        for error in [
+            deny::<(String, usize), _>(0, || encoder.pcurve(curve).unwrap_err()),
+            deny::<R, _>(0, || encoder.pcurve(curve).unwrap_err()),
+        ] {
+            assert_eq!(error, exhausted);
+        }
+        assert!(encoder.raw.pcurve_sources.is_empty());
+        assert!(encoder.pcurve_sources.is_empty());
+        assert!(encoder.raw.polynomial_sources.is_empty());
+        assert!(encoder.polynomial_sources.is_empty());
+        let first = encoder.pcurve(curve).unwrap();
+        let second = encoder.pcurve(curve).unwrap();
+        let raw = encoder.finish();
+        assert_eq!(raw.pcurve_sources.len() + raw.polynomial_sources.len(), 1);
+        assert_eq!(
+            deny::<T, _>(0, || SelectionGraph::validate(raw.clone()).err()),
+            Some(exhausted)
+        );
+        let graph = SelectionGraph::validate(raw).unwrap();
+        for record in [first, second] {
+            let restored = pcurve(record, &graph).unwrap();
+            assert_eq!(restored.parameter_domain(), curve.parameter_domain());
+            assert!(restored.start().coincides_with(&curve.start()).unwrap());
+            assert!(restored.end().coincides_with(&curve.end()).unwrap());
+        }
+    }
+
+    /// Keep the original line chart and the reversed half-interval on retry.
+    #[test]
+    fn restricted_source_storage_retry() {
+        let line = Curve2::from(
+            LineSeg2::try_new(
+                CurvePoint2::from_values(0, 0),
+                CurvePoint2::from_values(4, 2),
+            )
+            .unwrap(),
+        );
+        let range = hypercurve::CurveParameterRange2::try_new(
+            (Real::one() / Real::from(2)).unwrap().into(),
+            Real::one().into(),
+        )
+        .unwrap();
+        let curve = line.restrict_source(range).unwrap().reversed().unwrap();
+        assert!(curve.source_restriction().is_some());
+        source_retry::<RawPcurve, Curve2>(&curve);
+    }
+
+    /// Refuse the coefficient table and its row before interning the
+    /// graph of 2y − 1 on the unit square. Retry through branch replay.
+    #[test]
+    fn polynomial_source_storage_retry() {
+        use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
+        let topology = decompose_bivariate_curve(
+            &hypersolve::BivariatePolynomial::new(vec![vec![(-1).into(), 2.into()]]),
+            &BivariateCurveDomain {
+                first: [0.into(), 1.into()],
+                second: [0.into(), 1.into()],
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let set =
+            hypercurve::PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap();
+        assert_eq!(set.curves().len(), 1);
+        let curve = &set.curves()[0];
+        let mut encoder = GraphEncoder::default();
+        for error in [
+            crate::reservation::with_refused_layout::<Vec<Real>, _>(Some(1), 0, || {
+                encoder.pcurve(curve).err()
+            }),
+            crate::reservation::with_refused_layout::<Real, _>(Some(2), 0, || {
+                encoder.pcurve(curve).err()
+            }),
+        ] {
+            assert_eq!(
+                error,
+                Some(PersistenceError::from(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                )))
+            );
+        }
+        assert!(encoder.raw.polynomial_sources.is_empty());
+        assert!(encoder.polynomial_sources.is_empty());
+        encoder.pcurve(curve).unwrap();
+        assert_eq!(encoder.raw.polynomial_sources.len(), 1);
+        source_retry::<RawPolynomialSource, hypercurve::PolynomialCurveSet2>(curve);
+    }
+
+    /// Refuse the coefficient row before a root can be interned.
+    /// A subsequent attempt must take the first slot.
+    #[test]
+    fn root_coefficients_retry() {
+        let parameter = Parameter::from(quintic_root());
+        let mut encoder = GraphEncoder::default();
+        let error = crate::reservation::with_refused_layout::<Real, _>(Some(6), 0, || {
+            encoder.parameter(&parameter).err()
+        });
+        assert_eq!(
+            error,
+            Some(PersistenceError::from(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+        assert!(encoder.raw.parameters.is_empty());
+        assert!(encoder.selections.is_empty());
+        assert!(matches!(
+            encoder.parameter(&parameter).unwrap(),
+            RawParameter::Selected(0)
+        ));
     }
 
     /// Encode a quintic root and two uses of `(1+t)/(2+t)`. Require only two definitions,

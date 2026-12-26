@@ -1774,6 +1774,40 @@ impl Curve3 {
         }
     }
 
+    /// Transfer an unaliased spline to its next validation without
+    /// retaining spare capacity from decoding. A refused replacement
+    /// buffer drops the unpublished definition and reports exhaustion.
+    /// Shared handles and other families use the ordinary definition
+    /// copy, preserving the evaluator and caches of any surviving alias.
+    pub(crate) fn into_exact_data(mut self) -> GeometryResult<Curve3ExactData> {
+        /// Move a full buffer as is. Otherwise, reserve exactly the
+        /// live length before moving the elements out of the old owner.
+        fn compact<T>(source: &mut Vec<T>) -> GeometryResult<Vec<T>> {
+            let values = std::mem::take(source);
+            if values.capacity() == values.len() {
+                Ok(values)
+            } else {
+                crate::reservation::geometry_table(values.into_iter())
+            }
+        }
+
+        Ok(
+            match triomphe::Arc::get_mut(&mut self.data).map(|data| &mut data.geometry) {
+                Some(CurveGeometry3::RationalBezier(curve)) => Curve3ExactData::RationalBezier {
+                    control_points: compact(&mut curve.control_points)?,
+                    weights: compact(&mut curve.weights)?,
+                },
+                Some(CurveGeometry3::Nurbs(curve)) => Curve3ExactData::Nurbs {
+                    degree: curve.degree,
+                    control_points: compact(&mut curve.control_points)?,
+                    weights: compact(&mut curve.weights)?,
+                    knots: compact(&mut curve.knots)?,
+                },
+                _ => self.exact_data(),
+            },
+        )
+    }
+
     /// Rebuild through the family constructors. Conic replay also requires signed
     /// unit angular speed and equal radii when the circular tag is set.
     pub(crate) fn from_exact_data(data: Curve3ExactData) -> GeometryResult<Self> {

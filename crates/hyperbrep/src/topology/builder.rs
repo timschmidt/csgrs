@@ -59,6 +59,22 @@ impl ArenaModelBuilder {
         })
     }
 
+    /// Stage a decoded batch in archive order, adopting its allocation
+    /// when the curve table is empty. Check the last slot before moving
+    /// any handles. If growth fails on a nonempty table the builder may
+    /// contain a prefix and must be discarded.
+    pub(crate) fn append_curves(&mut self, curves: Vec<Curve3>) -> Result<(), BuildError> {
+        if let Some(last) = curves.len().checked_sub(1) {
+            self.curves
+                .len()
+                .checked_add(last)
+                .and_then(Curve3Id::from_index)
+                .ok_or(BuildError::CapacityExceeded(EntityKind::Curve3))?;
+            crate::reservation::append_geometry(&mut self.curves, curves)?;
+        }
+        Ok(())
+    }
+
     /// Retain the chart curve for later image validation. A refused
     /// slot consumes no ID and leaves existing bindings intact.
     pub fn pcurve(&mut self, pcurve: Pcurve) -> Result<PcurveId, BuildError> {

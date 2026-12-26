@@ -91,18 +91,19 @@ pub(super) struct RawPolynomialSource {
 }
 
 impl RawPolynomialSource {
-    /// Extract the defining polynomial, rectangle and both control sets from a retained branch.
-    fn from_branch(branch: &PolynomialCurveBranch2) -> Self {
+    /// Copy the defining polynomial with checked row reservations and
+    /// retain the rectangle and both sets of solver limits.
+    fn from_branch(branch: &PolynomialCurveBranch2) -> crate::GeometryResult<Self> {
         let topology = branch.topology();
-        Self {
-            equation: topology.equation().coefficients.clone(),
+        Ok(Self {
+            equation: crate::geometry::copy_net(&topology.equation().coefficients)?,
             domain: [
                 topology.domain().first.clone(),
                 topology.domain().second.clone(),
             ],
             construction: topology.config().into(),
             evaluation: branch.evaluation_config().into(),
-        }
+        })
     }
 
     /// Recompute complete topology and construct its curve set, propagating topology and branch errors.
@@ -148,14 +149,11 @@ impl GraphEncoder {
         curve: &Curve2,
         branch: &PolynomialCurveBranch2,
     ) -> Result<RawPcurve, PersistenceError> {
-        let raw = RawPolynomialSource::from_branch(branch);
-        let key = serde_json::to_string(&raw)
-            .map_err(|error| PersistenceError::Json(error.to_string()))?;
-        let source = *self.polynomial_sources.entry(key).or_insert_with(|| {
-            let index = self.raw.polynomial_sources.len();
-            self.raw.polynomial_sources.push(raw);
-            index
-        });
+        let source = selection::intern_definition(
+            &mut self.polynomial_sources,
+            &mut self.raw.polynomial_sources,
+            RawPolynomialSource::from_branch(branch)?,
+        )?;
         let range = curve.parameter_domain();
         Ok(RawPcurve::PolynomialBranch(Box::new(RawPolynomialBranch {
             source,

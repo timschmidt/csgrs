@@ -1068,3 +1068,27 @@ fn transfer_proof_sector_normals() {
         refuse_proof::<Vector3>(&model, id, 0, volume);
     }
 }
+
+/// Move a decoded table into an empty arena without allocating another
+/// one. Later batches must keep the existing prefix and its curve IDs.
+#[test]
+fn decoded_curve_table_transfer() {
+    let line = |i| Curve3::line(point(i, 0, 0), point(i + 1, 0, 0)).unwrap();
+    let batch = vec![line(0), line(1)];
+    let storage = batch.as_ptr();
+    let mut builder = ArenaModelBuilder::new();
+    builder.append_curves(batch).unwrap();
+    assert_eq!(builder.curves.as_ptr(), storage);
+    builder.append_curves(vec![]).unwrap();
+    builder.append_curves(vec![line(2)]).unwrap();
+    assert_eq!(builder.curve(line(3)).unwrap().index(), 3);
+    let model = builder.finish().unwrap();
+    for i in 0..4 {
+        let id = Curve3Id::from_index(i).unwrap();
+        let curve = model.curve(id).unwrap();
+        assert_eq!(
+            curve.evaluate_real(&Real::zero()).unwrap(),
+            point(i as i32, 0, 0)
+        );
+    }
+}

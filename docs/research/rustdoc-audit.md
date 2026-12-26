@@ -65617,19 +65617,135 @@ Local evidence on `rustdoc-archive-20261226` at
 manifest digest
 `4094c7cc3c8816ad5e49a8bd990f0e469d963844dc8b443d8f6ab2d3da1091e8`.
 
+## Native sweep replay and source tables (26 December 2026)
+
+**Scope.** Against `a5da5618f`, followed the two validations of an
+inline sweep profile from `crates/hyperbrep/src/persistence.rs` through
+`geometry.rs`, including the Bézier and NURBS constructors and their
+domains. Reviewed the selection and polynomial source tables in
+`persistence/selection.rs` and `persistence/polynomial.rs`, the
+affected public contracts in `ownership/mod.rs`, curve staging in
+`topology/builder.rs`, and the related tests in those modules,
+`persistence/tests.rs` and `topology/builder_tests.rs`. This addresses
+P5, P6, P20 and P30 for these buffers. The format and public signatures
+are unchanged.
+
+**Reproduction and repair.** The parent passed 21 existing persistence
+and curve storage cases. With the new tests it failed seven checks.
+The first line fixture used the point-ordered chord constructor with
+a native scalar interval. Reproduced the storage failure with a native
+`LineSeg2` on its own chart. The original diagnostic remains in the
+evidence. Consolidated the polynomial equation and index cases around
+one fixture.
+
+- Reload cloned each direct spline's arrays between profile construction
+  and surface validation. Both passes still run, in order. For a fresh
+  spline, `Curve3::into_exact_data` moves full buffers. The first attempt
+  also moved oversized JSON arrays. A worker comparison exposed 12,192
+  excess retained bytes on both 256-control NURBS sweeps. The added
+  capacity case failed before the final fix. Spare capacity now triggers
+  an exact-length checked reservation and an element move. Other families
+  and shared handles retain the ordinary definition copy.
+- Selection, planar restriction and polynomial branch records share a
+  checked JSON index operation. It reserves the map slot, appends the
+  definition and only then assigns its index. Root coefficients and
+  polynomial equation rows have checked copies. Reload checks the
+  polynomial, planar, detached and model curve tables and typed topology
+  lists. After resolving vertices the empty builder adopts the curve
+  table. Its last slot must fit a spatial curve ID. Later appends preserve
+  earlier positions.
+- `reload_sweep_storage` checks the original weight and knot allocations,
+  exact images (5, 7, 3) and (5, 0, 3), stable bytes and a surviving
+  alias. An invalid weight precedes an invalid axis. Both ambient
+  policies retain 28 exact rational comparisons. A separate five-control
+  case denies each oversized replacement and then verifies the exact
+  chart, bytes and capacities 5, 5 and 7.
+- `reload_table_retry` refuses a cuboid's curve, edge-use and face lists,
+  then recovers unit volume and identical bytes. The builder test checks
+  allocation transfer and IDs through empty and later batches. Graph tests
+  exercise a reversed half-line segment, the graph of 2y − 1 on the unit
+  square, a quintic selector and detached images. Refusal preserves
+  numeric exhaustion through the build error. Successful retries share
+  the intended source and recheck the decoded interval and endpoints.
+
+Nine paired models matched the parent on all compared dispatch snapshots
+and 767,968 archive bytes per policy under `STRICT` and
+`APPROXIMATE_512`. The [cost record](feature-tradeoffs.md#native-sweep-replay-and-source-tables-26-december-2026)
+includes the rejected transfer and the measured limits. Boxes, scalar
+internals, JSON strings, map chains, shared exports and other archive
+tables still have separate allocation costs.
+
+### Rustdoc and non-library targets
+
+All-feature host inventories covered both HyperBREP packages. Captured
+the Cargo compiler arguments for each non-library target and used
+separate nightly JSON and private HTML trees, including when names
+collided. Compared macro-expanded harness functions with their own
+unfiltered nightly binary listings. Rustdoc omits these registrations
+from the item inventory. The counts below include repeated occurrences
+of shared sources across targets.
+
+| Package | Tests, benches, examples | Expanded tests with prose | Direct item prose | Derived methods checked in HTML |
+| --- | ---: | ---: | ---: | ---: |
+| HyperBREP | 87, 19, 5 | 739/739 | 2,166/2,173 | 7 |
+| HyperBREP I/O | 27, 13, 10 | 142/142 | 1,782/1,787 | 5 |
+
+All 233 tracked Rust files under these tests, benches and examples
+contributed items or registrations, plus five shared sources elsewhere.
+Checked field inventories, page listings, unlisted equality assertions
+and links on 3,850 pages. There were no local generated equality
+assertions. The 12 omissions above were derived members on six targets.
+Reviewed the two cone `Part` enums whose copied labels select the measure
+oracles, the sweep `Event` and `Node` records whose default node has zero
+multiplicity and offset, and the allocation test's `Request` state.
+Cloning a request copies the layout and skip state without arming a
+different thread. The remaining 155 targets had no derived members to
+check. This does not establish line-by-line review of all 233 files.
+
+The nightly all-target check warned that proving `Send` for the result
+of the scoped worker in `tests/interval_ranges.rs` exceeded the compiler
+recursion limit. Reviewed the two disjoint parameter boxes, deliberate
+worker exhaustion and retry against the serial results. Raised that
+test crate's compiler limit to 256. Runtime budgets are unchanged.
+The nightly check then passed with warnings denied and all 12 tests ran.
+
+HyperBREP library and test JSON still lack direct prose on 799 and
+803 derived members respectively (5,450/6,249 and 5,744/6,547 direct).
+Separate rendered checks passed on 1,203 private, 404 public and
+1,207 test-private methods. All 171 tracked library source files
+appeared in the test build. The library alone omits 28. Corrected the
+scratch inventory to check both test-only files in the test view.
+All 783 expanded library test names and descriptions matched. Nightly
+links passed on 1,754 private and 427 public pages. The stable private
+build and links also passed for both packages.
+
+Passed the 783 and 7 host library tests, 13 doctests, 847 default
+release integration cases plus 34 additional feature cases, 147 WASI
+tests, bare Wasm checks, formatting, package all-target Clippy and
+the HyperBREP fuzz binary checks and lint. The default release lists
+include two empty feature-gated harnesses. The additional cases include
+all 12 and 1 respective tests. The full CI matrix was waived.
+
+Local evidence on `rustdoc-reload-20261226` at
+`819b58f57c0de8ac37c8459c1255bd58d9c6639a` under
+`docs/evidence/2026-12-26-reload` contains 623 files, 1,672,453 bytes,
+manifest digest
+`4ab6310830f2964867086751fb8f6a522cb5ad3dd3b47ffd002a2185fd369eaf`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory. Extend the [library checks](#generated-equality-checks-across-all-library-targets-26-december-2026)
-to non-library targets beyond the Hypercurve host builds above. Compare
-rendered payload types when field names alone cannot distinguish builds.
+to non-library targets beyond the Hypercurve, HyperBREP and HyperBREP I/O
+host builds above. Compare rendered payload types when field names alone
+cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
-Follow extrusion and revolution reload in `surface3`. After decoding
-the profile, `curve3(...).exact_data()` copies its definition before
-`Surface::from_exact_data` validates it again. Measure this separately
-from [saving the model](#spatial-archive-storage-and-replay-26-december-2026).
-Preserve validation order, predicate dispatch and typed causes.
+Measure [native replay](#native-sweep-replay-and-source-tables-26-december-2026)
+on cuboids as the remaining vertex, pcurve, use-count and topology
+tables in `ArenaModel::to_raw` gain checked reservations. Review
+coordinate conversion from raw control arrays and shared geometry
+exports separately from direct sweep profiles.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check
@@ -66133,8 +66249,10 @@ Review the polynomial point map and derivative buffers in
 owner in `crates/hyperreal/src/rational/arithmetic.rs`.
 Exercise refusal in the direct rational-image, paired-query and
 fiber grid copies in `crates/hyperbrep/src/persistence/planar_points.rs`.
-Check boxed records, JSON interning, detached source decoding, root copies
-and pcurve tables in `crates/hyperbrep/src/persistence/selection.rs`.
+Check boxed records, JSON key construction and the planar point
+lookup list in `crates/hyperbrep/src/persistence/selection.rs`.
+Follow the coefficient copies inside rational maps and the branch
+map list in `crates/hyperbrep/src/persistence/polynomial.rs`.
 Follow [polynomial sections and vertical events](#polynomial-sections-and-vertical-events-26-december-2026)
 into the exchanged chart transpose, shared point owners, reversed
 image copies and map lists during native reload. Exercise isolated

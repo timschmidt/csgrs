@@ -14,6 +14,58 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native sweep replay and source tables (26 December 2026)
+
+**Keep.** HyperBREP checks growth of shared definition tables, equation
+rows, model curves and topology lists. It reuses the decoded curve table
+and transfers fresh direct spline buffers between validation passes.
+The [replay audit](rustdoc-audit.md#native-sweep-replay-and-source-tables-26-december-2026)
+records the refusal, retry, dispatch and exact comparison evidence against
+`a5da5618f`. Recheck cuboid validation, encoding and library size when
+extending checked storage to the remaining archive tables.
+
+**Rejected retaining every buffer unchanged.** The first implementation
+kept spare JSON capacity. For a NURBS extrusion this increased the cold
+worker's requested peak from 709,728 to 721,920 bytes and retained bytes
+from 516,368 to 528,560. The revolution also retained 12,192 extra bytes.
+The final implementation moves a full array directly and reserves the
+live length before moving elements from an oversized array.
+
+Four process pairs per model measured construction, raw save, JSON,
+validation, re-encoding, simultaneous retention and drop twice on a
+2 MiB worker. All eight fixtures matched or improved on the parent for
+peak, retained and post-drop requested and allocator-usable bytes.
+Maximum worker stack by fill scan fell from 37,104 to 37,080 bytes.
+All four direct 256-control sweeps requested 49,152 fewer bytes over
+each pass. Eight further process pairs measured individual calls.
+Cloning and validating a prepared NURBS extrusion fell from 127,944
+to 66,408 requested bytes. Allocator rounding still varied. During
+Bézier extrusion replay after two validations the returned JSON used
+131,080 versus 135,152 usable bytes for 131,072 requested in both builds.
+Both cleared on drop. Process RSS and other stacks were outside the probe.
+
+Two series of six alternating pairs used Rust 1.95 on x86-64 Linux,
+pinned to CPU 12 on a shared host. Validation alone took 52.10–54.41%
+less time on prepared direct spline sweeps and 49.59–52.09% less after
+fresh parsing. The repeat put the freshly parsed NURBS extrusion at
+38.79 µs against 80.97 µs. Parsing and drop were outside the timer.
+The affine profile showed no comparable improvement. Cuboid validation
+after parsing rose 2.43% and 1.95%, losing all twelve pairs.
+
+The three `selected_archive` encoding rows took 2.54–4.00% more time
+in the first series and 0.67–1.35% more in the repeat. The four replay
+rows improved by 0.93–3.30%. Spline replay with re-encoding ranged from
+−0.93% to +1.06% initially and −0.65% to −0.01% in the repeat. Prepared
+injectivity rose 3.5 ns in both. The 36 benchmark pairs matched on
+metadata and checksums. The 200 certified `successive_operations` rows
+matched on geometry and allocation columns. That chain excludes HyperBREP.
+
+Nightly monomorphization estimates rose 981,057 to 981,692 while
+instantiations fell 29,655 to 29,611. Release library object text grew
+46,685 bytes. Stable section totals for the three development binaries
+fell 28 bytes for spline replay, 4,072 for archive limits and 28 for
+selected archives. No shipped image was measured.
+
 ### Checked spatial archive storage (26 December 2026)
 
 **Keep.** HyperBREP now reports refused spatial storage and supports

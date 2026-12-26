@@ -130,10 +130,11 @@ impl Model {
     ///
     /// A refused spatial curve or surface table, curve identity map,
     /// control net, weight array or knot vector returns
-    /// [`PersistenceError::Build`] with numeric exhaustion. The model
-    /// remains usable for retry. This covers the spatial encoder's
-    /// reservations only. Scalar data, boxes, other tables and JSON
-    /// serialization have separate allocation costs.
+    /// [`PersistenceError::Build`] with numeric exhaustion. This also
+    /// covers the shared definition tables, their indices, selected root
+    /// coefficients and polynomial branch equations. The model remains
+    /// usable for retry. Scalar data, boxes, other tables and JSON key
+    /// construction and serialization have separate allocation costs.
     pub fn to_raw(&self) -> Result<RawModel, PersistenceError> {
         self.inner.to_raw().map(|inner| RawModel { inner })
     }
@@ -336,12 +337,13 @@ impl RawModel {
     /// Replays validation and publishes an independent model revision.
     /// Native parallel-fidelity replay can still fail with
     /// [`PersistenceError::NativeCurve`] after successful structural admission.
-    /// Refused cavity nesting tables, sweep frame or connector buffers,
-    /// and wall coverage tables for sweeps and cylinders during
-    /// solid insertion report numeric exhaustion through
-    /// [`PersistenceError::Build`]. Refusal while retaining revolution
+    /// Storage refusal while staging source tables, model curves or
+    /// topology index lists reports numeric exhaustion through
+    /// [`PersistenceError::Build`]. The same applies to cavity nesting
+    /// tables, sweep frames and connectors, and sweep and cylinder wall
+    /// coverage tables during solid insertion. Refusal while retaining revolution
     /// profiles at finalization reports it in [`PersistenceError::Validation`].
-    /// Neither failure publishes a model. To retry, reload the archive.
+    /// No failure publishes a model. To retry, reload the archive.
     pub fn validate(self) -> Result<Model, PersistenceError> {
         self.inner.validate().map(Model::from_arena)
     }

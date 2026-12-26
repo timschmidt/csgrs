@@ -219,9 +219,9 @@ impl ImportedModel {
     /// Rebuild selected definitions and geometry under strict decisions, insert topology in
     /// dependency order and run final arena validation. Reject references outside their typed
     /// arenas, invalid parameter relations and inner wires on a whole-surface face. No
-    /// partial model is published. If storage for a sweep connector chain or wall
-    /// tiling is refused during solid insertion, the build error retains the numeric
-    /// exhaustion cause. Retry requires another raw model.
+    /// partial model is published. Refused source or curve tables, topology
+    /// index lists, sweep connector chains and wall tilings report numeric
+    /// exhaustion through the build error. Retry requires another raw model.
     pub fn validate(self) -> Result<ArenaModel, PersistenceError> {
         crate::context::strict(|| {
             if self.data.version != FORMAT_VERSION {
@@ -229,18 +229,12 @@ impl ImportedModel {
             }
             let mut builder = ArenaModelBuilder::new();
             let graph = SelectionGraph::validate(self.data.selection)?;
-            let curves = self
-                .data
-                .curves
-                .into_iter()
-                .map(|raw| curve3(raw, &graph))
-                .collect::<Result<Vec<_>, _>>()?;
+            let curves =
+                collect_geometry(self.data.curves.into_iter().map(|raw| curve3(raw, &graph)))?;
             for point in self.data.vertices {
                 builder.vertex(graph.point(point, &curves)?)?;
             }
-            for curve in curves {
-                builder.curve(curve)?;
-            }
+            builder.append_curves(curves)?;
             for raw in self.data.pcurves {
                 builder.pcurve(Pcurve::new(pcurve(raw, &graph)?))?;
             }
@@ -1520,8 +1514,9 @@ fn raw_surface(
     })
 }
 
-/// Reconstruct inline profiles and revalidate the surface definition before admitting its
-/// faces.
+/// Reconstruct each inline profile, then revalidate it as part of the
+/// surface before admitting faces. Reuse full spline buffers and check
+/// any reservations needed to discard spare capacity from decoding.
 fn surface3(surface: RawSurface, graph: &SelectionGraph) -> Result<Surface, PersistenceError> {
     let data = match surface {
         RawSurface::Plane { origin, u, v } => SurfaceExactData::Plane {
@@ -1584,7 +1579,7 @@ fn surface3(surface: RawSurface, graph: &SelectionGraph) -> Result<Surface, Pers
             minor_radius,
         },
         RawSurface::Extrusion { profile, direction } => SurfaceExactData::Extrusion {
-            profile: Box::new(curve3(*profile, graph)?.exact_data()),
+            profile: Box::new(curve3(*profile, graph)?.into_exact_data()?),
             direction: vector3(direction),
         },
         RawSurface::Revolution {
@@ -1592,7 +1587,7 @@ fn surface3(surface: RawSurface, graph: &SelectionGraph) -> Result<Surface, Pers
             axis_origin,
             axis,
         } => SurfaceExactData::Revolution {
-            profile: Box::new(curve3(*profile, graph)?.exact_data()),
+            profile: Box::new(curve3(*profile, graph)?.into_exact_data()?),
             axis_origin: point3(axis_origin),
             axis: vector3(axis),
         },
@@ -1710,13 +1705,13 @@ archive_id!(wire_id, WireId, Wire);
 archive_id!(face_id, FaceId, Face);
 archive_id!(shell_id, ShellId, Shell);
 
-/// Convert a topology list in archive order. Reserve its known length once and
-/// return the first invalid index without publishing a partial list.
+/// Check storage for the full topology list before decoding in archive
+/// order. Propagate exhaustion or the first invalid index without a partial list.
 fn archive_ids<T>(
     indices: Vec<usize>,
     decode: impl Fn(usize) -> Result<T, BuildError>,
 ) -> Result<Vec<T>, BuildError> {
-    let mut ids = Vec::with_capacity(indices.len());
+    let mut ids = crate::reservation::reserved_geometry_buffer(indices.len())?;
     for index in indices {
         ids.push(decode(index)?);
     }

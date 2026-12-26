@@ -1,5 +1,7 @@
 //! Exercise native tensor-surface enclosures, their local derivatives and downstream box exclusion.
 #![cfg(feature = "interval-ranges")]
+// Proving Send for the worker result traverses retained surface and curve owners.
+#![recursion_limit = "256"]
 
 use hyperbrep::{
     Curve3, GeometryError, SurfaceKind, Vector3,
