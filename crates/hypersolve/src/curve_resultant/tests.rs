@@ -506,7 +506,7 @@ fn equal_degree_bezout_resultant_preserves_exact_orientation_on_either_axis() {
         ),
     ] {
         assert_eq!(
-            symbolic_bivariate_bezout_resultant(&first, &second, retained_parameter, 2),
+            symbolic_bivariate_bezout_resultant(&first, &second, retained_parameter, 2).unwrap(),
             Some(expected.clone())
         );
         let report = resultant_bivariate_polynomial_system(
@@ -625,14 +625,16 @@ fn equal_degree_bezout_matches_sylvester_through_degree_five() {
             ),
         ] {
             assert_eq!(
-                symbolic_bivariate_bezout_resultant(&first, &second, retained_parameter, degree,),
+                symbolic_bivariate_bezout_resultant(&first, &second, retained_parameter, degree,)
+                    .unwrap(),
                 symbolic_bivariate_sylvester_resultant(
                     &first,
                     &second,
                     retained_parameter,
                     degree,
                     degree,
-                ),
+                )
+                .unwrap(),
                 "degree {degree}, retained {retained_parameter:?}"
             );
         }
@@ -2663,8 +2665,11 @@ fn quadrivariate_fourth_axis_resultant_retains_all_three_source_axes() {
 /// repeated row.
 #[test]
 fn polynomial_determinant_preserves_singular_and_swapped_pivots() {
-    assert_eq!(determinant_polynomial_matrix(&[], 0), Some(vec![real(1)]));
-    assert_eq!(determinant_polynomial_matrix(&[], 1), None);
+    assert_eq!(
+        determinant_polynomial_matrix(&[], 0).unwrap(),
+        Some(vec![real(1)])
+    );
+    assert_eq!(determinant_polynomial_matrix(&[], 1).unwrap(), None);
     let matrix = vec![
         vec![real(0)],
         vec![real(1), real(1)],
@@ -2677,7 +2682,7 @@ fn polynomial_determinant_preserves_singular_and_swapped_pivots() {
         vec![real(0), real(1)],
     ];
     assert_eq!(
-        determinant_polynomial_matrix(&matrix, 3),
+        determinant_polynomial_matrix(&matrix, 3).unwrap(),
         Some(vec![real(-12), real(0), real(-1), real(-1)])
     );
     let mut singular = matrix;
@@ -2685,7 +2690,7 @@ fn polynomial_determinant_preserves_singular_and_swapped_pivots() {
         singular[6 + column] = singular[column].clone();
     }
     assert_eq!(
-        determinant_polynomial_matrix(&singular, 3),
+        determinant_polynomial_matrix(&singular, 3).unwrap(),
         Some(vec![real(0)])
     );
 }
@@ -2728,8 +2733,15 @@ fn polynomial_determinant_restores_wide_rational_row_scales() {
         .into_iter()
         .map(|value| real(value) * &determinant_scale)
         .collect::<Vec<_>>();
-    assert_eq!(determinant_polynomial_matrix(&scaled, 3), Some(expected));
-    assert!(determinant_polynomial_matrix(&[vec![Real::pi()]], 1).is_none());
+    assert_eq!(
+        determinant_polynomial_matrix(&scaled, 3).unwrap(),
+        Some(expected)
+    );
+    assert!(
+        determinant_polynomial_matrix(&[vec![Real::pi()]], 1)
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Strip only factors certified rootless on the unit square. Check algebraic interior roots and
@@ -2850,7 +2862,7 @@ proptest! {
                 (real(i64::from(*value)) / real(2 + ((index + power) % 5) as i64)).unwrap()
             }).collect())
             .collect::<Vec<Vec<Real>>>();
-        let determinant = determinant_polynomial_matrix(&matrix, 4)
+        let determinant = determinant_polynomial_matrix(&matrix, 4).unwrap()
             .expect("a rational polynomial matrix admits exact fraction-free elimination");
         prop_assert!(determinant.len() <= 9);
         // Both determinants have degree at most eight. Nine independent

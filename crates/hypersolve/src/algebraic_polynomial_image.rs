@@ -441,8 +441,9 @@ fn exact_constant_source_relation(source: &[Real], image: &[Real]) -> Option<Rea
 }
 
 /// Eliminate the source parameter from P(x) and q(x)−y to obtain the
-/// image carrier up to scale. A declined determinant permits interpolation.
-/// Refused normalization, sample or shifted map rows stop elimination.
+/// image carrier up to scale. Only a live work scope permits interpolation
+/// after a declined determinant. A refused determinant, normalization,
+/// sample or shifted map row stops elimination.
 fn resultant_polynomial_for_image(
     source_polynomial: &[Real],
     image_polynomial: &[Real],
@@ -457,6 +458,11 @@ fn resultant_polynomial_for_image(
     )? {
         coefficients
     } else {
+        // The enclosing report preserves the work receipt. Never sample
+        // after a refused coefficient-growth limit or cancellation.
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(SturmError::Undecided);
+        }
         let mut samples = reserved_row(source_degree + 1)?;
         for sample in 0..=source_degree {
             let y = Real::from(sample as i64) * image_scale.clone();

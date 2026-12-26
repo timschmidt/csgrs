@@ -6493,6 +6493,11 @@ pub(crate) fn resultant_parameter_polynomial(
     decided!(decided_after_work(()), Ok);
     match evidence.status {
         CurveIntersectionResultantStatus::Constructed => {}
+        CurveIntersectionResultantStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         CurveIntersectionResultantStatus::BudgetExhausted => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,

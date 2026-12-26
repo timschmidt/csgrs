@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `CurveIntersectionResultantStatus::StorageUnavailable` in
+  exhaustive matches. A refused symbolic determinant row stops the
+  projection before interpolation. A coefficient limit reached in
+  elimination yields `BudgetExhausted` with no coefficients.
 - Selected division now stops on a refused inverse proof row.
   Retry the same operands after storage becomes available. A
   denominator with a zero on a different sheet can still be used.

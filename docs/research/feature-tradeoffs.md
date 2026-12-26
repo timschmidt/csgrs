@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Integer polynomial determinants (26 December 2026)
+
+Reserve the coefficient rows of each integer polynomial product and
+exact division. Move the spent pivot and consume the cross difference
+as the dividend. Preserve the symbolic resultant on success and stop
+on a refused reservation. This adds a public status for callers to
+handle in [exhaustive matches](../MIGRATIONS.md#integer-polynomial-determinants-2026-12-26).
+
+The [audit record](rustdoc-audit.md#integer-polynomial-determinants-26-december-2026)
+compares the same release probe with `32d5acd56`. All six completed
+reports and dispatch traces matched, including the square of the
+selected cube root of two under both policies. The first four probes
+use the policy-independent bivariate entry point. Times are medians
+in microseconds for **three** warm operations including result drop,
+over 30 alternating process pairs pinned to CPU 13. Allocation
+figures are for one call, with the first of three measured calls
+shown for the dense system. They cover only the calling thread.
+
+| Projection | Requests before → after | Requested bytes | Peak additional live bytes | µs per three calls |
+| --- | ---: | ---: | ---: | ---: |
+| Equal quadratics | 90 → 77 | 8,600 → 7,368 | 3,696 → 3,112 | 61.20 → 54.24 |
+| Quadratic and linear | 147 → 120 | 9,072 → 7,712 | 4,640 → 4,336 | 52.44 → 38.73 |
+| Dense quintics | 27,368 → 26,289 | 462,560 → 416,096 | 52,912 → 48,896 | 8,699.31 → 6,168.77 |
+| Identical equations | 24 → 23 | 6,096 → 6,048 | 3,600 → 3,600 | 80.51 → 78.66 |
+| Polynomial image, strict | 134 → 119 | 5,760 → 5,248 | 2,944 → 2,744 | 52.21 → 46.31 |
+| Polynomial image, approximate 512 | 134 → 119 | 5,760 → 5,248 | 2,944 → 2,744 | 46.38 → 41.47 |
+
+The development probe's linked text, data and BSS totaled 3,695,697
+bytes, down from 3,707,977. Concurrent local checks can affect the
+timings. Recheck large sparse degree gaps and individual integer
+magnitudes before extending the cost claim beyond these fixtures.
+The measurements exclude allocator overhead, shipped binaries and
+the rest of a modeling chain.
+
 ### Selected inverse storage (26 December 2026)
 
 Retain the separate storage error during inverse reconstruction,

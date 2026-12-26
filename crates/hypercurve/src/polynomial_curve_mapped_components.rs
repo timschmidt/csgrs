@@ -58,6 +58,9 @@ impl PolynomialCurveBranch2 {
         );
         match report.status {
             CurveIntersectionResultantStatus::Constructed => {}
+            CurveIntersectionResultantStatus::StorageUnavailable => {
+                return Err(blocked(UncertaintyReason::StorageUnavailable));
+            }
             CurveIntersectionResultantStatus::BudgetExhausted
             | CurveIntersectionResultantStatus::DegreeBoundExceeded => {
                 return Err(blocked(UncertaintyReason::BudgetExhausted));

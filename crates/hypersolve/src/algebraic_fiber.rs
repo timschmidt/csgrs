@@ -33,7 +33,9 @@ use crate::algebraic::{
     validate_algebraic_root_representation,
 };
 use crate::classification::UncertaintyReason;
-use crate::curve_resultant::{BivariatePolynomial, CurveResultantParameter};
+use crate::curve_resultant::{
+    BivariatePolynomial, CurveResultantParameter, fiber_coefficient_polynomials,
+};
 use crate::integer_interpolation::{
     rational_polynomial_inverse_modulo, rational_polynomial_product_modulo,
     rational_polynomial_remainder_modulo, reserved_row,
@@ -4463,33 +4465,6 @@ fn deflate_local_polynomial_at_point(
         had_root = true;
     }
     Ok((polynomial, had_root))
-}
-
-/// Regroup a ragged bivariate power basis by fiber power. Missing coefficients on transposition are exact zeros.
-/// Retaining the second axis keeps the original ragged lengths.
-/// Check the outer table and each owned row before specialization.
-fn fiber_coefficient_polynomials(
-    polynomial: &BivariatePolynomial,
-    retained_parameter: CurveResultantParameter,
-) -> Result<Vec<Vec<Real>>, TryReserveError> {
-    let coefficients = &polynomial.coefficients;
-    match retained_parameter {
-        CurveResultantParameter::First => {
-            let fiber_count = coefficients.iter().map(Vec::len).max().unwrap_or(0);
-            let mut rows = reserved_row(fiber_count)?;
-            for power in 0..fiber_count {
-                let mut column = reserved_row(coefficients.len())?;
-                column.extend(
-                    coefficients
-                        .iter()
-                        .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero)),
-                );
-                rows.push(column);
-            }
-            Ok(rows)
-        }
-        CurveResultantParameter::Second => polynomial.copy_coefficients(),
-    }
 }
 
 /// Differentiate in the fiber parameter, keeping the selected base

@@ -2826,6 +2826,11 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
         );
         match projection.status {
             CurveIntersectionResultantStatus::Constructed => projection.resultant_coefficients,
+            CurveIntersectionResultantStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             CurveIntersectionResultantStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,

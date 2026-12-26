@@ -4210,9 +4210,9 @@ fn analysis_storage_retry() {
     }
 }
 
-/// Squaring ∛2 gives the positive root of y³−4. Both multiplication
-/// matrices and the determinant table must reject a refusal before
-/// sampling or publishing a different root.
+/// Squaring ∛2 gives the positive root of y³−4. Refuse both
+/// multiplication matrices, the determinant table and the last
+/// four-slot quotient before sampling or publishing a different root.
 #[test]
 fn quotient_storage_map() {
     use hypersolve::{
@@ -4226,6 +4226,7 @@ fn quotient_storage_map() {
             refuse_row::<num::BigInt, _>(9, run),
             refuse_matching_row::<num::BigInt, _>(9, 1, run),
             refuse_row::<Vec<num::BigInt>, _>(9, run),
+            refuse_final_row::<num::BigInt, _>(4, run),
         ] {
             assert_eq!(failed.status, Status::StorageUnavailable);
             assert!(failed.representation.is_none());
@@ -5160,4 +5161,207 @@ fn inverse_row_unlucky_prime() {
         field.selected_root().polynomial_coefficients,
         root.polynomial_coefficients
     );
+}
+
+/// Eliminate u from u² − t⁵ and u² − 1. Their two common-root
+/// conditions give (t⁵ − 1)² including the interior zero slots.
+#[test]
+fn determinant_row_bezout() {
+    use hypersolve::{
+        BivariatePolynomial, CurveIntersectionResultantConfig as Config,
+        CurveIntersectionResultantStatus as Status,
+        CurveResultantParameter::First,
+        curve_resultant::resultant_bivariate_polynomial_system_complete,
+        resultant_bivariate_polynomial_system,
+        work_budget::{WorkKind, with_coefficient_bit_limit},
+    };
+    let a = BivariatePolynomial::new(vec![
+        ints(&[0, 0, 1]),
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        ints(&[-1]),
+    ]);
+    let b = BivariatePolynomial::new(vec![ints(&[-1, 0, 1])]);
+    let run = || resultant_bivariate_polynomial_system(&a, &b, First, Config::default());
+    let expected = ints(&[1, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1]);
+    for failed in [
+        refuse_row::<Vec<Real>, _>(4, run),
+        refuse_matching_row::<Vec<num::BigInt>, _>(4, 1, run),
+        refuse_row::<num::BigInt, _>(11, run),
+        refuse_matching_row::<num::BigInt, _>(11, 1, run),
+        refuse_row::<Real, _>(11, run),
+        refuse_row::<num::BigInt, _>(11, || {
+            resultant_bivariate_polynomial_system_complete(
+                &a,
+                &b,
+                First,
+                Config {
+                    max_resultant_degree: 1,
+                    ..Config::default()
+                },
+            )
+        }),
+    ] {
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.resultant_coefficients.is_empty());
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(retry.resultant_coefficients, expected);
+    }
+    // The report inside the caller's scope must already be terminal.
+    let denied = with_coefficient_bit_limit(1, || {
+        let failed = run();
+        assert_eq!(failed.status, Status::BudgetExhausted);
+        assert!(failed.resultant_coefficients.is_empty());
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::CoefficientGrowth
+    );
+    let retry = with_coefficient_bit_limit(64, run).result.unwrap();
+    assert_eq!(retry.status, Status::Constructed);
+    assert_eq!(retry.resultant_coefficients, expected);
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(run, 2, 75, 0);
+}
+
+/// The odd Sylvester dimension changes the sign when both equations
+/// are negated. Substituting u = 2t − 1 gives (2t − 1)² − t⁵.
+#[test]
+fn determinant_row_sylvester() {
+    use hypersolve::{
+        BivariatePolynomial as Poly, CurveIntersectionResultantConfig as Config,
+        CurveIntersectionResultantStatus as Status,
+        CurveResultantParameter::{First, Second},
+        resultant_bivariate_polynomial_system,
+    };
+    for (axis, a, b, sign) in [
+        (
+            First,
+            Poly::new(vec![
+                ints(&[0, 0, 1]),
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                ints(&[-1]),
+            ]),
+            Poly::new(vec![ints(&[1, 1]), ints(&[-2])]),
+            1,
+        ),
+        (
+            Second,
+            Poly::new(vec![ints(&[0, 0, 0, 0, 0, -1]), vec![], ints(&[1])]),
+            Poly::new(vec![ints(&[1, -2]), ints(&[1])]),
+            -1,
+        ),
+    ] {
+        let run = || resultant_bivariate_polynomial_system(&a, &b, axis, Config::default());
+        let failed = refuse_row::<Vec<Real>, _>(9, run);
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.resultant_coefficients.is_empty());
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(
+            retry.resultant_coefficients,
+            ints(&[sign, -4 * sign, 4 * sign, 0, 0, -sign])
+        );
+        #[cfg(feature = "dispatch-trace")]
+        if axis == First {
+            check_quotient_dispatch(run, 3, 15, 0);
+        }
+    }
+}
+
+/// The square of 1 + t + … + t³¹ reaches the packed product
+/// threshold. Each output counts pairs of exponents with that sum.
+#[test]
+fn determinant_row_packed() {
+    use hypersolve::{
+        BivariatePolynomial, CurveIntersectionResultantConfig as Config,
+        CurveIntersectionResultantStatus as Status, CurveResultantParameter::First,
+        resultant_bivariate_polynomial_system,
+    };
+    let mut rows = vec![ints(&[1]); 32];
+    rows[0] = ints(&[0, 0, 1]);
+    let a = BivariatePolynomial::new(rows);
+    let b = BivariatePolynomial::new(vec![ints(&[-1, 0, 1])]);
+    let run = || {
+        resultant_bivariate_polynomial_system(
+            &a,
+            &b,
+            First,
+            Config {
+                max_resultant_degree: 62,
+                ..Config::default()
+            },
+        )
+    };
+    let failed = refuse_row::<num::BigInt, _>(63, run);
+    assert_eq!(failed.status, Status::StorageUnavailable);
+    assert!(failed.resultant_coefficients.is_empty());
+    let retry = run();
+    assert_eq!(retry.status, Status::Constructed);
+    let counts: Vec<_> = (1..=32).chain((1..32).rev()).collect();
+    assert_eq!(retry.resultant_coefficients, ints(&counts));
+}
+
+/// Include x² − 2 in the relation to exercise the quotient matrix.
+/// The norm of y⁵ − x over x² = 2 is y¹⁰ − 2. Refuse the product,
+/// growth of the cross difference and its exact quotient separately.
+#[test]
+fn determinant_row_tensor() {
+    use hypersolve::{
+        DenseTensorPolynomial, TensorConstraintResultantStatus as Status,
+        resultant_tensor_polynomial_univariate_constraint,
+    };
+    let relation = DenseTensorPolynomial::try_new(
+        vec![3, 6],
+        ints(&[-2, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]),
+    )
+    .unwrap();
+    let constraint = ints(&[-2, 0, 1]);
+    let run = || resultant_tensor_polynomial_univariate_constraint(&relation, &constraint, 0, -64);
+    for skip in 0..3 {
+        let failed = refuse_matching_row::<num::BigInt, _>(11, skip, run);
+        assert_eq!(failed.status, Status::AllocationFailed);
+        assert!(failed.resultant.is_none());
+        assert!(failed.resultant_error.is_none());
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(
+            retry.resultant.unwrap().coefficients(),
+            ints(&[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+        );
+    }
+}
+
+/// In (u − t)(1 + u⁵) the second equation has seven fiber
+/// coefficients. Failure to regroup them cannot disprove the common
+/// factor u − t, even after its division into the first equation.
+#[test]
+fn determinant_row_component() {
+    use hypersolve::curve_resultant::{
+        BivariatePolynomial as Poly, BivariatePolynomialComponentStatus as Status,
+        CurveIntersectionResultantConfig as Config, CurveResultantParameter::First,
+        parameter_component_bivariate_polynomial_system,
+    };
+    let a = Poly::new(vec![ints(&[0, 1]), ints(&[-1])]);
+    let b = Poly::new(vec![
+        ints(&[0, 1, 0, 0, 0, 0, 1]),
+        ints(&[-1, 0, 0, 0, 0, -1]),
+    ]);
+    let run = || parameter_component_bivariate_polynomial_system(&a, &b, First, Config::default());
+    let failed = refuse_row::<Vec<Real>, _>(7, run);
+    assert_eq!(failed.status, Status::StorageUnavailable);
+    assert!(failed.reduced_equations.is_none());
+    let retry = run();
+    assert_eq!(retry.status, Status::Rational);
+    assert_eq!(retry.numerator_coefficients, ints(&[0, 1]));
+    assert_eq!(retry.denominator_coefficients, ints(&[1, 0]));
+    let [first, second] = retry.reduced_equations.unwrap();
+    assert_eq!(first.coefficients, [ints(&[1])]);
+    assert_eq!(second.coefficients, [ints(&[1, 0, 0, 0, 0, 1])]);
 }

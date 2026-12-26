@@ -353,8 +353,9 @@ pub(crate) fn resultant_exact_rational_polynomials_value(
 /// two multiplication matrices with one shared scale keeps the determinant
 /// polynomial integral and preserves its roots. Only `Ok(None)` permits
 /// an arithmetic fallback. A refused row or matrix stops the image proof.
-/// Individual integer magnitudes and determinant arithmetic still allocate
-/// separately.
+/// The determinant checks product and exact division rows. Integer
+/// magnitudes still allocate separately. Check the work receipt before
+/// interpolation if the determinant returned no polynomial.
 pub(crate) fn quotient_ring_resultant_polynomial(
     source: &[Real],
     numerator: &[Real],
@@ -391,7 +392,9 @@ pub(crate) enum FiberNormScale {
 /// with the coefficient convention selected by `scale`. Matrix dimension is `deg(source)`; the fiber
 /// degree affects only polynomial-entry multiplication, not determinant size.
 /// A declined specialization returns `Ok(None)`. Failure to reserve a
-/// coefficient table or multiplication matrix is terminal for this attempt.
+/// coefficient table, multiplication matrix or integer determinant row
+/// is terminal for this attempt. Consult the enclosing work receipt before
+/// trying a different method on a declined specialization.
 pub(crate) fn quotient_ring_fiber_resultant_polynomial(
     source: &[Real],
     fiber_coefficients: &[Vec<Real>],
@@ -452,7 +455,7 @@ pub(crate) fn quotient_ring_fiber_resultant_polynomial(
             entry.push(coefficient);
         }
     }
-    let Some(mut polynomial) = determinant_integer_polynomial_matrix(polynomial_entries, degree)
+    let Some(mut polynomial) = determinant_integer_polynomial_matrix(polynomial_entries, degree)?
     else {
         return Ok(None);
     };
@@ -626,7 +629,7 @@ fn determinant_linear_polynomial_matrix(
         entry.push(constant.clone());
         entry.push(-linear);
     }
-    Ok(determinant_integer_polynomial_matrix(matrix, dimension))
+    determinant_integer_polynomial_matrix(matrix, dimension)
 }
 
 /// Ring authority for the one shared Bezout coefficient construction.

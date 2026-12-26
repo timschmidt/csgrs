@@ -60658,6 +60658,117 @@ Local evidence branch `rustdoc-fiber-inverse-20261226` at
 `docs/evidence/2026-12-26-fiber-inverse`
 (100 files, 664,309 bytes, digest `cec7dbd6d7d5a3ac4b1c40cdde512aaea69f191394cc3e58d1ffcf4b28c5b6bc`).
 
+## Integer polynomial determinants (26 December 2026)
+
+**Scope.** Started at `32d5acd56fbeee72139a6433ea2b042a398345f3`.
+P6, P10–P11, P14, P19–P20 and P35–P37 apply to exact rational
+projection, its use in selected images and the distinction between an
+inapplicable algorithm and a failed attempt. Read the complete
+`crates/hypercurve/src/polynomial_curve_mapped_components.rs`
+(`ca639b8883d49b20f581cd070d87d5c361c960d298680d51841cbb2ae6c38a88`).
+The caller proves both tangent derivatives vanish. The factor test
+uses the original graph slab. Isolated denominator candidates are
+checked against the active trim, weight and original guard. Exclude
+every pole before using one interior witness to compare the constant
+image. A failed projection cannot certify an empty set of poles.
+
+Revisited the product and division rows in the previously reviewed
+`crates/hypersolve/src/integer_interpolation.rs`
+(`75ec80bd04e7aacba734f252ad38363028c6f1cf4688559d689aa66742bf3a8e`).
+Other reads were partial. Followed the integer determinant in
+`bareiss.rs` through the multiplication matrices in `resultant.rs`,
+polynomial and rational images, algebraic fibers and tensor norms.
+Checked the bivariate projection and component paths in
+`curve_resultant.rs`, the topology and multiplicity callers,
+the Hypercurve parameter and intersection consumers, HyperBREP
+event candidates and the affected tests.
+
+**Reproduction and contract.** Eliminate u from u² − t⁵ and u² − 1.
+The two roots of the latter give (t⁵ − 1)². On the parent the first
+eleven-integer allocation aborted on a refused 352-byte request.
+Refusing the next two requests separately, or the four-entry Bézout
+table, still produced all eleven coefficients. The one-bit growth
+limit also left a constructed report inside the failing work scope.
+The retained probe includes all five failures and their original
+equations.
+
+The [migration](../MIGRATIONS.md#integer-polynomial-determinants-2026-12-26)
+covers the new `CurveIntersectionResultantStatus::StorageUnavailable`
+variant. Reserve the ragged coefficient rows, symbolic matrices,
+normalization, products, exact quotient and restored coefficients.
+Move the previous pivot out of its spent diagonal slot and divide in
+the owned numerator. A declined method can still use interpolation
+while the caller's scope is live. Check the work receipt before
+publishing or falling back. Keep coefficient exhaustion distinct
+from allocation failure. Reuse the same checked transpose in
+component certification and algebraic fibers.
+
+**Regression witnesses.** The storage suite refuses each surviving
+eleven-integer reservation, both tables and the restored real row.
+It exercises degree continuation and a larger bit allowance on retry.
+The unequal-degree pair checks the sign of (2t − 1)² − t⁵ on both
+axis conventions. The square of the sum of powers zero through 31
+checks packed convolution against independent exponent counts.
+The tensor relation y⁵ − x + x² − 2 at x² = 2 gives y¹⁰ − 2.
+Backtraces distinguish product, cross difference growth and division.
+Also reject the last quotient of the selected cube-root image under
+both policies and the second fiber table for (u − t)(1 + u⁵).
+Hypercurve refuses an actual projection table. HyperBREP injects
+the typed error at the candidate boundary and checks early exit.
+The [release measurements](feature-tradeoffs.md#integer-polynomial-determinants-26-december-2026)
+record six equal reports and dispatch traces.
+
+These checks do not bound magnitude storage, interpolation grids,
+whole-operation work or memory. Optional component construction,
+content removal, implicit division, section square-free reduction
+and conversion back from fiber coefficients still need review for
+loss of a storage reason or infallible allocation.
+
+**Inventory.** Literal documentation moved from 100,133/101,894
+to 100,145/101,906 parsed declarations. All 1,250 block-local
+declarations passed. The unchanged remaining names comprise 1,758
+module references with inner docs in 1,451 files and three README
+inclusions. The 19 changed Rust files contain 3,907 literal entries
+and 49 references to documented modules. Repeated interval scans
+agreed on 324 candidates. A duplicate transpose disappeared and the
+scan picked up the existing `path_bounds_storage_retry` test.
+Preserved all 440 reviewed rows. All 13 inventory tests passed.
+
+**Rustdoc checks.** Private link checks covered 2,344 Hypersolve,
+4,077 Hypercurve and 1,745 HyperBREP pages with all features, and
+2,185, 3,913 and 1,694 without defaults. Test builds including
+hidden items passed link checks on 2,442 solver pages and 65 storage
+test pages. Checked 2,279 and 11 local fields. All 722 solver, 124
+storage, 3,127 curve and 758 BREP tests had expanded descriptions.
+Verified 56 rendered passages and nine expanded test descriptions.
+Among 1,710 solver and 15 storage derived methods, the raw pages
+still omit 202 and three instances of the generated
+`core::cmp::Eq::assert_fields_are_eq`. Verified the annotated
+companions separately. Automated inventories remain distinct from
+semantic review.
+
+**Behavior checks.** All-feature Hypersolve passed 722 unit tests,
+1,437 tests across 114 integration binaries, 14 performance atlas
+example tests and 21 doctests. The modular atlas test also passed
+in isolation. Both release and 32-bit WASI passed 124 storage and
+112 targeted library tests. Without defaults 111 storage tests
+passed. Hypercurve passed 132 selected unit tests, a separate
+parallel crossing case and 230 tests across 16 integration targets.
+These include independent quintic endpoints, retained poles and
+cold replay. HyperBREP passed 18 candidate and five line contact
+tests. Hyperpath passed 109 in `bezier_cells` and `contact_storage`.
+Workspace formatting passed. Clippy with warnings denied passed on
+all-feature Hypersolve targets and the Hypercurve and HyperBREP
+libraries and tests. Checked the all-feature Hyperpath, HyperBREP
+and csgrs libraries and all 69 solver and 14 curve fuzz binaries.
+The disposable timing harness had an unused import in both builds.
+The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-integer-determinants-20261226` at
+`15a201339f50d9963440c3c6d688c61f44b60839` retains
+`docs/evidence/2026-12-26-integer-determinants`
+(126 files, 819,636 bytes, digest `f240ab57bca352b2d8485e7b0f009e05097a5b5af8359273adf091b49b7b3bee`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -60672,8 +60783,8 @@ remaining optional order, equality and parameter proofs, including
 multivariate parameter relations and recursive field matching.
 Review general resultant grid sizing, interpolation scratch and
 canonicalization after the quadratic path. Follow [norm storage](#hypersolve-analysis-and-norm-storage-25-december-2026)
-into integer magnitudes, Bareiss pivots, polynomial products, exact
-division, Sturm and GCD internals and interpolation scratch. The checked tables provide no total
+into integer magnitudes, scalar Bareiss pivots, Sturm and GCD
+internals and interpolation scratch. The checked tables provide no total
 allocation or work bound. Review storage for retained
 map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
@@ -61150,9 +61261,11 @@ through the parallel coordinate tensor fallbacks, local root cache
 copies and integer interpolation outside the modular filter.
 Follow [selected inverse storage](#selected-inverse-storage-26-december-2026)
 into sign caches, recursive expression copies, positive scaling and
-higher extension inverses. Trace refused integer Bareiss products and
-exact division from `bareiss.rs` through the fiber norm and matrix
-pencil in `resultant.rs` and normalization in `curve_resultant.rs`.
+higher extension inverses. Follow [integer polynomial determinants](#integer-polynomial-determinants-26-december-2026)
+into component content removal, implicit division and output
+conversion in `curve_resultant.rs`. Check optional square-free
+reduction and the constant-image tangent proof in
+`crates/hypercurve/src/polynomial_curve.rs`.
 Check the integer sequence fallback in `root_sign.rs` and storage
 in the two sample specializations before the coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers

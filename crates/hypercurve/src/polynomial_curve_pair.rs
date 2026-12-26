@@ -69,6 +69,9 @@ fn resultant(equations: &[BivariatePolynomial; 2]) -> ExactCurveResult<Vec<Real>
     );
     match report.status {
         CurveIntersectionResultantStatus::Constructed => Ok(report.resultant_coefficients),
+        CurveIntersectionResultantStatus::StorageUnavailable => {
+            Err(blocked(UncertaintyReason::StorageUnavailable))
+        }
         CurveIntersectionResultantStatus::BudgetExhausted => {
             Err(blocked(UncertaintyReason::BudgetExhausted))
         }
@@ -694,4 +697,20 @@ pub(super) fn intersect(
         contacts,
         Vec::new(),
     )?))
+}
+
+/// Eliminate u from u² − t and u² − 1. A refused Bézout table
+/// blocks the intersection. A retry recovers (t − 1)².
+#[test]
+fn refused_bezout_table_blocks_projection() {
+    let equations = [
+        BivariatePolynomial::new(vec![vec![0.into(), 0.into(), 1.into()], vec![(-1).into()]]),
+        BivariatePolynomial::new(vec![vec![(-1).into(), 0.into(), 1.into()]]),
+    ];
+    let run = || resultant(&equations);
+    assert_eq!(
+        crate::bezier_offset::refuse_matching_row::<Vec<Real>, _>(4, 0, run),
+        Err(blocked(UncertaintyReason::StorageUnavailable))
+    );
+    assert_eq!(run().unwrap(), [Real::one(), Real::from(-2), Real::one()]);
 }

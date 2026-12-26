@@ -467,8 +467,8 @@ fn quartic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
 /// The exact resultant of `F` and `dF/d(other)` eliminating the other
 /// coordinate. Its roots propose critical projection values. Domain ends and
 /// intersections with horizontal box boundaries can contribute other events.
-/// A denied elimination propagates its solver status. An unavailable or
-/// constant resultant supplies no coordinate candidates.
+/// Work and storage failures preserve the solver status. An inconclusive
+/// or constant resultant supplies no coordinate candidates.
 fn event_polynomial(
     defining: &hypersolve::BivariatePolynomial,
     known: usize,
@@ -497,7 +497,8 @@ fn event_polynomial(
         CurveIntersectionResultantConfig::default(),
     );
     match report.status {
-        CurveIntersectionResultantStatus::BudgetExhausted => {
+        CurveIntersectionResultantStatus::BudgetExhausted
+        | CurveIntersectionResultantStatus::StorageUnavailable => {
             Err(GeometryError::PolynomialResultant(report.status))
         }
         CurveIntersectionResultantStatus::Constructed
@@ -720,6 +721,17 @@ mod quartic_tests {
             vec![(-2).into(), (-1).into(), q(-1, 3), 0.into(), 1.into()],
             1,
         );
+    }
+
+    /// A projection that could not reserve its determinant must
+    /// stop the candidate search before any other proposal.
+    #[test]
+    fn refused_event_determinant_stops_candidates() {
+        let error = GeometryError::PolynomialResultant(
+            hypersolve::CurveIntersectionResultantStatus::StorageUnavailable,
+        );
+        assert!(error.is_resource_failure());
+        check_stopped_candidate(error);
     }
 
     /// Eliminating y from y²-x and 2y gives a nonconstant multiple of x.

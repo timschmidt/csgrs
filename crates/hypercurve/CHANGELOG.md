@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Polynomial curve intersections and selected parameter projections
+  preserve `StorageUnavailable` when the solver cannot reserve a
+  symbolic determinant table or coefficient row.
 - Parameter sign replay and sampled parallel component checks
   propagate refused modular proof storage before attempting a
   different proof or moving to a new sample.

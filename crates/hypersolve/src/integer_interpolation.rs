@@ -853,40 +853,50 @@ fn rational_reconstruction(
 /// twice the largest possible convolution coefficient, so signed decoding
 /// recovers every coefficient exactly, including cancellation and carries.
 /// Return all product slots, even high zeros. Empty operands give an empty
-/// row. Unrepresentable lengths or digit widths decline this specialization.
-/// Both the output vector and packed magnitudes can allocate infallibly.
+/// row. A refused output row stops the determinant before any
+/// multiplication. If a packed digit width cannot be represented,
+/// decline this specialization. Packed magnitudes allocate separately.
 pub(crate) fn integer_polynomial_product(
     first: &[BigInt],
     second: &[BigInt],
-) -> Option<Vec<BigInt>> {
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
     if first.is_empty() || second.is_empty() {
-        return Some(Vec::new());
+        return Ok(Some(Vec::new()));
     }
-    let length = first.len().checked_add(second.len())?.checked_sub(1)?;
+    let length = first.len().saturating_add(second.len() - 1);
+    let mut product = reserved_row(length)?;
     let nonzero =
         |polynomial: &[BigInt]| polynomial.iter().filter(|value| !value.is_zero()).count();
     let first_nonzero = nonzero(first);
     let second_nonzero = nonzero(second);
     let terms = first_nonzero.min(second_nonzero);
     if terms < 8 || first_nonzero.saturating_mul(second_nonzero) < 1024 {
-        let mut product = vec![BigInt::zero(); length];
+        product.resize_with(length, BigInt::zero);
         for (i, a) in first.iter().enumerate().filter(|(_, a)| !a.is_zero()) {
             for (j, b) in second.iter().enumerate().filter(|(_, b)| !b.is_zero()) {
                 product[i + j] += a * b;
             }
         }
-        return Some(product);
+        return Ok(Some(product));
     }
-    let first_bits = first.iter().map(BigInt::bits).max()?;
-    let second_bits = second.iter().map(BigInt::bits).max()?;
+    let first_bits = first
+        .iter()
+        .map(BigInt::bits)
+        .max()
+        .expect("nonempty polynomial");
+    let second_bits = second
+        .iter()
+        .map(BigInt::bits)
+        .max()
+        .expect("nonempty polynomial");
     let term_bits = u64::from(usize::BITS - (terms - 1).leading_zeros());
-    let digit_bits = usize::try_from(
-        first_bits
-            .checked_add(second_bits)?
-            .checked_add(term_bits)?
-            .checked_add(1)?,
-    )
-    .ok()?;
+    let Some(digit_bits) = first_bits
+        .checked_add(second_bits)
+        .and_then(|bits| bits.checked_add(term_bits + 1))
+        .and_then(|bits| usize::try_from(bits).ok())
+    else {
+        return Ok(None);
+    };
     let encode = |polynomial: &[BigInt]| {
         polynomial
             .iter()
@@ -899,7 +909,6 @@ pub(crate) fn integer_polynomial_product(
     let half = &radix >> 1_usize;
     let mask = &radix - BigInt::one();
     let mut encoded = encode(first) * encode(second);
-    let mut product = Vec::with_capacity(length);
     for _ in 0..length {
         let mut coefficient = &encoded & &mask;
         encoded >>= digit_bits;
@@ -910,17 +919,7 @@ pub(crate) fn integer_polynomial_product(
         product.push(coefficient);
     }
     debug_assert!(encoded.is_zero());
-    Some(product)
-}
-
-/// Divide in the integer polynomial ring, ignoring high zero powers.
-/// Return `None` for a refused row or a failed divisibility check.
-/// Callers that must distinguish storage use [`integer_quotient_rows`].
-pub(crate) fn integer_polynomial_exact_quotient(
-    dividend: &[BigInt],
-    divisor: &[BigInt],
-) -> Option<Vec<BigInt>> {
-    integer_quotient_rows(dividend, divisor).ok().flatten()
+    Ok(Some(product))
 }
 
 /// Preserve the dividend for a later certificate. Copy only the outer
@@ -937,7 +936,7 @@ fn integer_quotient_rows(
 /// Consume the dividend as scratch. A zero divisor, nonintegral scale
 /// or nonzero remainder declines the quotient. Zero divided by a nonzero
 /// polynomial returns a single zero. Refused quotient storage is separate.
-fn divide_integer_row(
+pub(crate) fn divide_integer_row(
     mut remainder: Vec<BigInt>,
     divisor: &[BigInt],
 ) -> Result<Option<Vec<BigInt>>, TryReserveError> {
@@ -1410,13 +1409,13 @@ mod tests {
         for divisor in [vec![-3, 1], vec![-3, 1, 0], vec![-3, 1, 0, 0]] {
             let divisor: Vec<_> = divisor.into_iter().map(BigInt::from).collect();
             assert_eq!(
-                integer_polynomial_exact_quotient(&dividend, &divisor),
+                integer_quotient_rows(&dividend, &divisor).unwrap(),
                 Some(vec![BigInt::from(2), BigInt::one()])
             );
         }
-        assert_eq!(integer_polynomial_exact_quotient(&dividend, &[]), None);
+        assert_eq!(integer_quotient_rows(&dividend, &[]).unwrap(), None);
         assert_eq!(
-            integer_polynomial_exact_quotient(&dividend, &[BigInt::zero(), BigInt::zero()]),
+            integer_quotient_rows(&dividend, &[BigInt::zero(), BigInt::zero()]).unwrap(),
             None
         );
     }
@@ -1670,7 +1669,7 @@ mod tests {
                             }
                         }
                         assert_eq!(
-                            integer_polynomial_product(&left, &right),
+                            integer_polynomial_product(&left, &right).unwrap(),
                             Some(multiply_integer_polynomials(&left, &right)),
                             "lengths=({left_len},{right_len}), bits={bits}, signs={signs}, sparse={sparse}",
                         );
@@ -1683,7 +1682,7 @@ mod tests {
             .map(|i| BigInt::from(1 - 2 * (i % 2)))
             .collect::<Vec<_>>();
         assert_eq!(
-            integer_polynomial_product(&ones, &alternating),
+            integer_polynomial_product(&ones, &alternating).unwrap(),
             Some(multiply_integer_polynomials(&ones, &alternating)),
         );
     }
@@ -1700,7 +1699,7 @@ mod tests {
             let left = left.into_iter().map(|value| BigInt::from(value) << shift).collect::<Vec<_>>();
             let right = right.into_iter().map(BigInt::from).collect::<Vec<_>>();
             prop_assert_eq!(
-                integer_polynomial_product(&left, &right),
+                integer_polynomial_product(&left, &right).unwrap(),
                 Some(multiply_integer_polynomials(&left, &right)),
             );
         }

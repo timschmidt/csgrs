@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Integer polynomial determinants (2026-12-26)
+
+In Hypersolve 0.4.0 add `CurveIntersectionResultantStatus::StorageUnavailable`
+to exhaustive matches on bivariate and parametric curve resultants.
+A symbolic matrix or coefficient reservation failed. Stop the current
+attempt and retry with the same equations when storage is available.
+If an enclosing work or coefficient limit was reached, the report
+returns `BudgetExhausted`. Check the scope receipt before retrying.
+
+Both statuses leave the coefficient vector empty. Only `Constructed`
+makes it meaningful to inspect the polynomial, including the case
+of a single zero coefficient. Increasing the degree bound does not
+address either resource failure.
+
+Bivariate topology and Hypercurve preserve the storage reason.
+HyperBREP event projection carries the solver status in
+`GeometryError::PolynomialResultant`. The one-axis tensor norm
+uses its existing `AllocationFailed` status for a refused row.
+These checks cover the symbolic determinant tables and coefficient
+rows. Individual scalar magnitudes and interpolation scratch can
+still allocate separately.
+
 ## Selected inverse storage (2026-12-26)
 
 Hypersolve 0.4.0 keeps the existing public signatures and error types.

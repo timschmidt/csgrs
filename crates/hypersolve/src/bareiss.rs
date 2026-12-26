@@ -11,14 +11,14 @@
 //! solutions across representations, compare coordinates with a certified
 //! predicate and check the source-equation replay under its recorded policy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, TryReserveError};
 
 use hyperlimit::{Certainty as PredicateCertainty, PredicateOutcome, PredicatePolicy, Sign};
 use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
 use num::{BigInt, One, Zero};
 
 use crate::integer_interpolation::{
-    integer_polynomial_exact_quotient, integer_polynomial_product, primitive_integer_polynomial,
+    divide_integer_row, integer_polynomial_product, primitive_integer_polynomial, reserved_row,
 };
 use crate::residual_replay::{
     DenseResidualReplayReport, SparseResidualReplayError, SparseResidualReplayReport,
@@ -1644,14 +1644,23 @@ fn map_dense_replay_error(error: crate::residual_replay::DenseResidualReplayErro
 /// Fraction-free determinant over `Z[t]`, consuming the caller's
 /// disposable matrix so elimination needs no duplicate entry table.
 /// Each flat row-major entry stores coefficients in ascending powers. A
-/// shape mismatch, failed exact polynomial operation or observed resource
-/// denial returns None. The empty determinant is one and a missing pivot
-/// gives zero. Polls before shortcuts and between updates, and observes
-/// the largest coefficient bit length of each computed quotient.
+/// shape mismatch or inexact division declines the determinant. Work
+/// exhaustion returns no polynomial and leaves its receipt in the
+/// enclosing scope. Check that receipt before any fallback. A refused
+/// coefficient row returns an error. Individual magnitudes allocate
+/// separately. The empty determinant is one and a missing pivot gives
+/// zero. Poll before shortcuts and between updates and observe the
+/// largest coefficient bit length of each computed quotient.
 pub(crate) fn determinant_integer_polynomial_matrix(
     mut matrix: Vec<Vec<BigInt>>,
     dimension: usize,
-) -> Option<Vec<BigInt>> {
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    /// Reserve the one slot required even by a zero or empty determinant.
+    fn constant(value: BigInt) -> Result<Vec<BigInt>, TryReserveError> {
+        let mut row = reserved_row(1)?;
+        row.push(value);
+        Ok(row)
+    }
     /// Remove high zero coefficients. The internal empty vector denotes the zero polynomial.
     fn trim(polynomial: &mut Vec<BigInt>) {
         while polynomial.last().is_some_and(BigInt::is_zero) {
@@ -1664,34 +1673,41 @@ pub(crate) fn determinant_integer_polynomial_matrix(
         b: &[BigInt],
         c: &[BigInt],
         d: &[BigInt],
-    ) -> Option<Vec<BigInt>> {
-        let mut result = integer_polynomial_product(a, b)?;
-        let subtrahend = integer_polynomial_product(c, d)?;
-        result.resize(result.len().max(subtrahend.len()), BigInt::zero());
+    ) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+        let Some(mut result) = integer_polynomial_product(a, b)? else {
+            return Ok(None);
+        };
+        let Some(subtrahend) = integer_polynomial_product(c, d)? else {
+            return Ok(None);
+        };
+        if subtrahend.len() > result.len() {
+            result.try_reserve_exact(subtrahend.len() - result.len())?;
+            result.resize_with(subtrahend.len(), BigInt::zero);
+        }
         for (value, subtract) in result.iter_mut().zip(subtrahend) {
             *value -= subtract;
         }
         trim(&mut result);
-        Some(result)
+        Ok(Some(result))
     }
 
-    if matrix.len() != dimension.checked_mul(dimension)?
+    if dimension.checked_mul(dimension) != Some(matrix.len())
         || crate::work_budget::exhaustion().is_some()
     {
-        return None;
+        return Ok(None);
     }
     if dimension == 0 {
-        return Some(vec![BigInt::one()]);
+        return constant(BigInt::one()).map(Some);
     }
     matrix.iter_mut().for_each(trim);
-    let mut previous_pivot = vec![BigInt::one()];
+    let mut previous_pivot = constant(BigInt::one())?;
     let mut negate = false;
     for pivot in 0..dimension - 1 {
         let row = (pivot..dimension)
             .filter(|row| !matrix[row * dimension + pivot].is_empty())
             .min_by_key(|row| matrix[row * dimension + pivot].len());
         let Some(row) = row else {
-            return Some(vec![BigInt::zero()]);
+            return constant(BigInt::zero()).map(Some);
         };
         if row != pivot {
             for column in 0..dimension {
@@ -1699,26 +1715,32 @@ pub(crate) fn determinant_integer_polynomial_matrix(
             }
             negate = !negate;
         }
-        let pivot_value = matrix[pivot * dimension + pivot].clone();
+        // The active submatrix never reads this diagonal slot again.
+        let pivot_value = std::mem::take(&mut matrix[pivot * dimension + pivot]);
         for row in pivot + 1..dimension {
             for column in pivot + 1..dimension {
                 // A cancelled or exhausted scope stops between entry updates;
                 // the unavailable determinant is never a zero result.
                 if crate::work_budget::exhaustion().is_some() {
-                    return None;
+                    return Ok(None);
                 }
-                let numerator = cross_difference(
+                let Some(numerator) = cross_difference(
                     &pivot_value,
                     &matrix[row * dimension + column],
                     &matrix[row * dimension + pivot],
                     &matrix[pivot * dimension + column],
-                )?;
-                let mut quotient = integer_polynomial_exact_quotient(&numerator, &previous_pivot)?;
+                )?
+                else {
+                    return Ok(None);
+                };
+                let Some(mut quotient) = divide_integer_row(numerator, &previous_pivot)? else {
+                    return Ok(None);
+                };
                 trim(&mut quotient);
                 if crate::work_budget::is_active() {
                     let bits = quotient.iter().map(BigInt::bits).max().unwrap_or(0);
                     if crate::work_budget::observe_coefficient_bits(bits).is_err() {
-                        return None;
+                        return Ok(None);
                     }
                 }
                 matrix[row * dimension + column] = quotient;
@@ -1727,14 +1749,16 @@ pub(crate) fn determinant_integer_polynomial_matrix(
         }
         previous_pivot = pivot_value;
     }
-    let mut result = matrix.pop()?;
+    let mut result = matrix.pop().expect("nonempty square matrix");
     if negate {
-        result.iter_mut().for_each(|value| *value = -value.clone());
+        result
+            .iter_mut()
+            .for_each(|value| *value = -std::mem::take(value));
     }
     if result.is_empty() {
-        result.push(BigInt::zero());
+        return constant(BigInt::zero()).map(Some);
     }
-    Some(result)
+    Ok(Some(result))
 }
 
 #[cfg(test)]
@@ -2629,7 +2653,7 @@ mod tests {
         let expected = vec![-(&big * &big), BigInt::zero(), BigInt::one()];
         let denied = with_coefficient_bit_limit(64, || {
             assert_eq!(
-                determinant_integer_polynomial_matrix(entries.clone(), 2),
+                determinant_integer_polynomial_matrix(entries.clone(), 2).unwrap(),
                 None
             );
         });
@@ -2638,7 +2662,7 @@ mod tests {
             WorkKind::CoefficientGrowth
         );
         let allowed = with_coefficient_bit_limit(128, || {
-            determinant_integer_polynomial_matrix(entries.clone(), 2)
+            determinant_integer_polynomial_matrix(entries.clone(), 2).unwrap()
         });
         assert_eq!(allowed.result.unwrap(), Some(expected));
     }
@@ -2655,7 +2679,11 @@ mod tests {
         ] {
             let denied = with_budget(WorkBudget::ZERO, || {
                 assert!(consume(WorkKind::RootRefinement, 1).is_err());
-                assert!(determinant_integer_polynomial_matrix(entries.clone(), n).is_none());
+                assert!(
+                    determinant_integer_polynomial_matrix(entries.clone(), n)
+                        .unwrap()
+                        .is_none()
+                );
             });
             assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
             let expected = if n == 2 {
@@ -2664,7 +2692,7 @@ mod tests {
                 BigInt::one()
             };
             assert_eq!(
-                determinant_integer_polynomial_matrix(entries.clone(), n),
+                determinant_integer_polynomial_matrix(entries.clone(), n).unwrap(),
                 Some(vec![expected])
             );
         }
@@ -2691,7 +2719,7 @@ mod tests {
         ];
         let expected = int(&[0, -2, 0, 1]);
         assert_eq!(
-            determinant_integer_polynomial_matrix(entries.clone(), 3),
+            determinant_integer_polynomial_matrix(entries.clone(), 3).unwrap(),
             Some(expected.clone())
         );
         let token = CancellationToken::new();
@@ -2699,7 +2727,7 @@ mod tests {
         // The determinant itself reports unavailability, never a zero value.
         let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
             assert_eq!(
-                determinant_integer_polynomial_matrix(entries.clone(), 3),
+                determinant_integer_polynomial_matrix(entries.clone(), 3).unwrap(),
                 None
             );
         });
@@ -2708,7 +2736,7 @@ mod tests {
         let exhausted = with_budget(WorkBudget::ZERO, || {
             assert!(crate::work_budget::consume(WorkKind::RootRefinement, 1).is_err());
             assert_eq!(
-                determinant_integer_polynomial_matrix(entries.clone(), 3),
+                determinant_integer_polynomial_matrix(entries.clone(), 3).unwrap(),
                 None
             );
         });
@@ -2718,7 +2746,7 @@ mod tests {
         );
         let fresh =
             with_cancellable_budget(WorkBudget::UNLIMITED, &CancellationToken::new(), || {
-                determinant_integer_polynomial_matrix(entries.clone(), 3)
+                determinant_integer_polynomial_matrix(entries.clone(), 3).unwrap()
             });
         assert_eq!(fresh.result.unwrap(), Some(expected));
     }

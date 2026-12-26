@@ -1526,7 +1526,8 @@ fn clear_rational_map_denominators(
 }
 
 /// Construct the eliminant of the source and p−yq. An inconclusive norm
-/// permits interpolation. A refused coefficient row stops either route.
+/// permits interpolation only in a live scope. Refused matrix and
+/// coefficient rows stop elimination before any further samples.
 fn resultant_polynomial_for_rational_image(
     source_polynomial: &[Real],
     numerator: &[Real],
@@ -1539,6 +1540,11 @@ fn resultant_polynomial_for_rational_image(
     {
         row
     } else {
+        // The enclosing report preserves the work receipt. Never sample
+        // after a refused coefficient-growth limit or cancellation.
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(SturmError::Undecided);
+        }
         let mut samples = reserved_row(source_degree + 1)?;
         for sample in 0..=source_degree {
             let y = Real::from(sample as i64);

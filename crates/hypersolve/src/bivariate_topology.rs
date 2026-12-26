@@ -107,7 +107,7 @@ impl Default for BivariateTopologyConfig {
 /// a rational normal form or an unestablished factorization return `Undecided`.
 /// The projection degree limit and shared work budget apply; they do not bound
 /// total coefficient arithmetic or memory. No partial divisor is returned.
-/// Failure to reserve a checked content row returns
+/// Failure to reserve a checked content or determinant row returns
 /// [`BivariateTopologyError::StorageUnavailable`].
 pub fn bivariate_polynomial_gcd(
     first: &BivariatePolynomial,
@@ -510,6 +510,27 @@ fn rational_equation(
     ))
 }
 
+/// Require a completed resultant before testing for a repeated or
+/// common component. Storage refusal and work exhaustion remain
+/// retryable even when the projected coefficients are absent.
+fn require_projection(
+    status: CurveIntersectionResultantStatus,
+) -> Result<(), BivariateTopologyError> {
+    match status {
+        CurveIntersectionResultantStatus::Constructed => Ok(()),
+        CurveIntersectionResultantStatus::StorageUnavailable => {
+            Err(BivariateTopologyError::StorageUnavailable)
+        }
+        CurveIntersectionResultantStatus::BudgetExhausted => {
+            Err(BivariateTopologyError::BudgetExhausted)
+        }
+        CurveIntersectionResultantStatus::DegreeBoundExceeded => {
+            Err(BivariateTopologyError::DegreeLimit)
+        }
+        _ => Err(BivariateTopologyError::Undecided),
+    }
+}
+
 /// Project the residual equation, isolate closed fibers and join their ordered branches.
 /// Extra first-coordinate roots split the slabs at vertical attachments. A zero
 /// resultant with the ordinate derivative triggers checked multiplicity reduction before lifting.
@@ -571,16 +592,7 @@ fn decompose_finite(
                 ..CurveIntersectionResultantConfig::default()
             },
         );
-        match resultant.status {
-            CurveIntersectionResultantStatus::Constructed => {}
-            CurveIntersectionResultantStatus::BudgetExhausted => {
-                return Err(BivariateTopologyError::BudgetExhausted);
-            }
-            CurveIntersectionResultantStatus::DegreeBoundExceeded => {
-                return Err(BivariateTopologyError::DegreeLimit);
-            }
-            _ => return Err(BivariateTopologyError::Undecided),
-        }
+        require_projection(resultant.status)?;
         if is_zero(&resultant.resultant_coefficients) {
             let repeated = multiplicity::factor(&equation, config)?;
             let mut topology =

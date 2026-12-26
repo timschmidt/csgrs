@@ -303,7 +303,8 @@ impl GeometryError {
                 ..
             })
             | GeometryError::PolynomialResultant(
-                hypersolve::CurveIntersectionResultantStatus::BudgetExhausted,
+                hypersolve::CurveIntersectionResultantStatus::BudgetExhausted
+                | hypersolve::CurveIntersectionResultantStatus::StorageUnavailable,
             )
             | GeometryError::PolynomialTopology(
                 hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted

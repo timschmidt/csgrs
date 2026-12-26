@@ -208,16 +208,7 @@ pub(super) fn gcd(
             return monic(&common);
         }
         let resultant = resultant_bivariate_polynomial_system(&pair[0], &pair[1], FIRST, bounded);
-        match resultant.status {
-            CurveIntersectionResultantStatus::Constructed => {}
-            CurveIntersectionResultantStatus::BudgetExhausted => {
-                return Err(BivariateTopologyError::BudgetExhausted);
-            }
-            CurveIntersectionResultantStatus::DegreeBoundExceeded => {
-                return Err(BivariateTopologyError::DegreeLimit);
-            }
-            _ => return Err(BivariateTopologyError::Undecided),
-        }
+        require_projection(resultant.status)?;
         if !is_zero(&resultant.resultant_coefficients) {
             // A nonzero resultant proves generic coprimality. Common axis
             // factors were already retained above, so the full gcd is known.
