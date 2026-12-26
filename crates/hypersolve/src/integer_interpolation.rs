@@ -7,7 +7,7 @@
 //! identities over the integers before returning a reconstructed GCD or inverse.
 
 mod bivariate;
-/// Supply positively scaled subresultant rows until the fiber callback stops.
+/// Supply signed subresultant rows of positively rescaled inputs until the callback stops.
 pub(crate) use bivariate::rational_fiber_subresultants;
 
 use std::collections::TryReserveError;
@@ -41,16 +41,10 @@ pub(crate) fn primitive_gcd_rows(
     left: &[Real],
     right: &[Real],
 ) -> Result<Option<Vec<Real>>, TryReserveError> {
-    let integer = |row: &[Real]| -> Result<Option<Vec<BigInt>>, TryReserveError> {
-        if row.is_empty() {
-            return Ok(Some(trim_integer_polynomial(reserved_row(1)?)));
-        }
-        Ok(rational_integer_row(row)?.map(trim_integer_polynomial))
-    };
-    let Some(mut left) = integer(left)? else {
+    let Some(mut left) = trimmed_integer_row(left)? else {
         return Ok(None);
     };
-    let Some(mut right) = integer(right)? else {
+    let Some(mut right) = trimmed_integer_row(right)? else {
         return Ok(None);
     };
     if left.len() < right.len() {
@@ -67,29 +61,52 @@ pub(crate) fn primitive_gcd_rows(
     real_row(primitive_integer_part(left)).map(Some)
 }
 
-/// Divides exact rational polynomials through their primitive integer parts.
-/// Exact integer division certifies the quotient; one final rational scale
-/// restores the original leading coefficients. A nonzero remainder declines
-/// this path without weakening the caller's general coefficient-field replay.
+/// Normalize one row and keep a single zero even for empty input.
+/// A nonrational coefficient permits the general field algorithm.
+fn trimmed_integer_row(row: &[Real]) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    if row.is_empty() {
+        return Ok(Some(trim_integer_polynomial(reserved_row(1)?)));
+    }
+    Ok(rational_integer_row(row)?.map(trim_integer_polynomial))
+}
+
+/// Divide primitive integer rows, then restore the ratio of the
+/// original leading coefficients. A failed divisibility check or
+/// nonrational entry declines this route. A refused input, quotient
+/// or output row stops the proof before general field division.
 pub(crate) fn rational_polynomial_exact_quotient(
     dividend: &[Real],
     divisor: &[Real],
-) -> Option<Vec<Real>> {
-    let first = primitive_integer_coefficients(dividend)?;
-    let second = primitive_integer_coefficients(divisor)?;
-    let quotient = integer_polynomial_exact_quotient(&first, &second)?;
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    let Some(first) = trimmed_integer_row(dividend)? else {
+        return Ok(None);
+    };
+    let Some(second) = trimmed_integer_row(divisor)? else {
+        return Ok(None);
+    };
+    let degree = first.len() - 1;
+    let Some(quotient) = divide_integer_row(first, &second)? else {
+        return Ok(None);
+    };
+    let mut output = reserved_row(quotient.len())?;
     if is_zero_integer_polynomial(&quotient) {
-        return Some(vec![Real::zero()]);
+        output.push(Real::zero());
+    } else {
+        // Nonzero exact division requires nonempty rational inputs.
+        let scale = dividend[degree]
+            .exact_rational_ref()
+            .expect("cleared dividend")
+            / divisor[second.len() - 1]
+                .exact_rational_ref()
+                .expect("cleared divisor")
+            / Rational::from_bigint(quotient[quotient.len() - 1].clone());
+        output.extend(
+            quotient
+                .into_iter()
+                .map(|coefficient| Real::new(Rational::from_bigint(coefficient) * &scale)),
+        );
     }
-    let scale = dividend[first.len() - 1].exact_rational_ref()?
-        / divisor[second.len() - 1].exact_rational_ref()?
-        / Rational::from_bigint(quotient.last()?.clone());
-    Some(
-        quotient
-            .into_iter()
-            .map(|coefficient| Real::new(Rational::from_bigint(coefficient) * &scale))
-            .collect(),
-    )
+    Ok(Some(output))
 }
 
 /// Multiplies rational polynomials in one quotient ring without reducing a
@@ -237,8 +254,10 @@ fn integer_polynomial_remainder_modulo(
 
 /// Reconstructs an inverse over Q and accepts it only after the exact identity
 /// `polynomial * inverse == 1 (mod modulus)` replays over the integers.
-/// Failure only declines this accelerator; callers retain their exact-field
-/// fallback, including selection of a local factor of a reducible modulus.
+/// This optional accelerator returns `None` on a failed identity or
+/// refused reconstruction row. It cannot distinguish the two. Modular
+/// division, inverse scratch and integer magnitudes can still allocate
+/// infallibly. Callers may select a local factor of a reducible modulus.
 pub(crate) fn rational_polynomial_inverse_modulo(
     polynomial: &[Real],
     modulus: &[Real],
@@ -277,14 +296,14 @@ pub(crate) fn rational_polynomial_inverse_modulo(
             return None;
         };
         inverse.resize(degree, 0);
-        extend_modular_reconstruction(&mut reconstruction, &inverse, prime)?;
+        extend_modular_reconstruction(&mut reconstruction, &inverse, prime).ok()??;
         images += 1;
         if !images.is_multiple_of(4) {
             continue;
         }
         let (reconstruction_modulus, residues) = reconstruction.as_ref()?;
         let Some((numerator, denominator)) =
-            reconstruct_rational_polynomial(reconstruction_modulus, residues)
+            reconstruct_rational_polynomial(reconstruction_modulus, residues).ok()?
         else {
             continue;
         };
@@ -328,7 +347,17 @@ pub(crate) fn reserved_row<T>(length: usize) -> Result<Vec<T>, TryReserveError> 
 pub(crate) fn rational_integer_row(
     coefficients: &[Real],
 ) -> Result<Option<Vec<BigInt>>, TryReserveError> {
-    let mut values = reserved_row(coefficients.len())?;
+    rational_integer_entries(coefficients.len(), coefficients.iter())
+}
+
+/// Read exactly `length` entries in coefficient order and clear a
+/// single positive scale across the whole stream, including ragged
+/// bivariate rows. A nonrational entry declines the integer path.
+fn rational_integer_entries<'a>(
+    length: usize,
+    coefficients: impl Iterator<Item = &'a Real>,
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    let mut values = reserved_row(length)?;
     for coefficient in coefficients {
         let Some(value) = coefficient.exact_rational_ref() else {
             return Ok(None);
@@ -592,6 +621,9 @@ fn modular_is_zero(polynomial: &[u64]) -> bool {
 /// degree seen and requiring exact divisibility makes every returned result a
 /// complete characteristic-zero certificate. Exhausting the reconstruction
 /// schedule deliberately falls through to the fraction-free PRS.
+/// A refused exact division row stops before a new prime or fallback.
+/// The reconstruction tables also propagate refusal. Integer magnitudes
+/// allocate independently.
 fn modular_integer_polynomial_gcd(
     left: &[BigInt],
     right: &[BigInt],
@@ -631,7 +663,9 @@ fn modular_integer_polynomial_gcd(
         drop(divisor);
         let degree = modular_gcd.len().saturating_sub(1);
         if degree == 0 {
-            return Ok(Some(vec![BigInt::one()]));
+            let mut unit = reserved_row(1)?;
+            unit.push(BigInt::one());
+            return Ok(Some(unit));
         }
         match best_degree {
             Some(best) if degree > best => continue,
@@ -642,7 +676,7 @@ fn modular_integer_polynomial_gcd(
                 reconstruction_images = 0;
             }
         }
-        if extend_modular_reconstruction(&mut reconstruction, &modular_gcd, prime).is_none() {
+        if extend_modular_reconstruction(&mut reconstruction, &modular_gcd, prime)?.is_none() {
             return Ok(None);
         }
         drop(modular_gcd);
@@ -653,14 +687,15 @@ fn modular_integer_polynomial_gcd(
         let Some((reconstruction_modulus, coefficients)) = reconstruction.as_ref() else {
             return Ok(None);
         };
-        let Some(candidate) =
-            reconstruct_primitive_rational_polynomial(reconstruction_modulus, coefficients)
+        let Some((candidate, _)) =
+            reconstruct_rational_polynomial(reconstruction_modulus, coefficients)?
         else {
             continue;
         };
+        let candidate = primitive_integer_part(candidate);
         if candidate.len().saturating_sub(1) == degree
-            && integer_polynomial_exact_quotient(left, &candidate).is_some()
-            && integer_polynomial_exact_quotient(right, &candidate).is_some()
+            && integer_quotient_rows(left, &candidate)?.is_some()
+            && integer_quotient_rows(right, &candidate)?.is_some()
         {
             return Ok(Some(candidate));
         }
@@ -668,25 +703,28 @@ fn modular_integer_polynomial_gcd(
     Ok(None)
 }
 
-/// Extend coefficientwise Chinese remaindering by a fresh prime. The first image sets the width. A
-/// later width mismatch declines the lift before changing the accumulated residues.
+/// Extend all residues by a fresh prime. The first image reserves
+/// the full width. A later width mismatch or invalid prime lower bound
+/// declines the lift before changing any coefficient.
 fn extend_modular_reconstruction(
     reconstruction: &mut Option<(BigInt, Vec<BigInt>)>,
     image: &[u64],
     prime: u64,
-) -> Option<()> {
+) -> Result<Option<()>, TryReserveError> {
+    if prime < 2 {
+        return Ok(None);
+    }
     let Some((modulus, coefficients)) = reconstruction else {
-        *reconstruction = Some((
-            BigInt::from(prime),
-            image.iter().copied().map(BigInt::from).collect(),
-        ));
-        return Some(());
+        let mut values = reserved_row(image.len())?;
+        values.extend(image.iter().copied().map(BigInt::from));
+        *reconstruction = Some((BigInt::from(prime), values));
+        return Ok(Some(()));
     };
     if coefficients.len() != image.len() {
-        return None;
+        return Ok(None);
     }
     let modulus_image = bigint_modulo_u64(modulus, prime);
-    let modulus_inverse = modular_power(modulus_image, prime.checked_sub(2)?, prime);
+    let modulus_inverse = modular_power(modulus_image, prime - 2, prime);
     for (coefficient, image) in coefficients.iter_mut().zip(image) {
         let coefficient_image = bigint_modulo_u64(coefficient, prime);
         let delta = (*image + prime - coefficient_image) % prime;
@@ -694,35 +732,27 @@ fn extend_modular_reconstruction(
         *coefficient += &*modulus * BigInt::from(lift);
     }
     *modulus *= prime;
-    Some(())
+    Ok(Some(()))
 }
 
-/// Reconstruct bounded rational coefficients and discard their common scale, choosing a positive
-/// leading coefficient for a GCD candidate.
-fn reconstruct_primitive_rational_polynomial(
-    modulus: &BigInt,
-    residues: &[BigInt],
-) -> Option<Vec<BigInt>> {
-    Some(primitive_integer_part(
-        reconstruct_rational_polynomial(modulus, residues)?.0,
-    ))
-}
-
-/// Reconstruct each residue using the square-root uniqueness bound and clear all denominators
-/// together. Return integer numerators over one positive denominator for subsequent identity
-/// replay.
+/// Reconstruct one row within the square-root uniqueness bound. Clear all
+/// denominators together for subsequent exact replay. An unresolved residue
+/// needs more images. A refused pair table or numerator row stops this lift.
 fn reconstruct_rational_polynomial(
     modulus: &BigInt,
     residues: &[BigInt],
-) -> Option<(Vec<BigInt>, BigInt)> {
+) -> Result<Option<(Vec<BigInt>, BigInt)>, TryReserveError> {
     let bound = BigInt::from((modulus.magnitude() >> 1_usize).sqrt());
     if bound.is_zero() {
-        return None;
+        return Ok(None);
     }
-    let rationals = residues
-        .iter()
-        .map(|residue| rational_reconstruction(residue, modulus, &bound))
-        .collect::<Option<Vec<_>>>()?;
+    let mut rationals = reserved_row(residues.len())?;
+    for residue in residues {
+        let Some(pair) = rational_reconstruction(residue, modulus, &bound) else {
+            return Ok(None);
+        };
+        rationals.push(pair);
+    }
     let common_denominator = rationals
         .iter()
         .fold(BigInt::one(), |common, (_, denominator)| {
@@ -732,13 +762,13 @@ fn reconstruct_rational_polynomial(
             ));
             common / gcd * denominator
         });
-    Some((
+    let mut numerators = reserved_row(rationals.len())?;
+    numerators.extend(
         rationals
             .into_iter()
-            .map(|(numerator, denominator)| numerator * (&common_denominator / denominator))
-            .collect(),
-        common_denominator,
-    ))
+            .map(|(numerator, denominator)| numerator * (&common_denominator / denominator)),
+    );
+    Ok(Some((numerators, common_denominator)))
 }
 
 /// Use extended Euclid to find a reduced signed numerator and positive denominator within the
@@ -848,35 +878,54 @@ pub(crate) fn integer_polynomial_product(
     Some(product)
 }
 
-/// Divide in the integer polynomial ring, ignoring high zero powers on both operands. A zero
-/// divisor, nonintegral quotient coefficient or nonzero remainder returns no quotient. Zero
-/// divided by a nonzero polynomial gives one zero coefficient.
+/// Divide in the integer polynomial ring, ignoring high zero powers.
+/// Return `None` for a refused row or a failed divisibility check.
+/// Callers that must distinguish storage use [`integer_quotient_rows`].
 pub(crate) fn integer_polynomial_exact_quotient(
     dividend: &[BigInt],
     divisor: &[BigInt],
 ) -> Option<Vec<BigInt>> {
-    let degree = divisor
+    integer_quotient_rows(dividend, divisor).ok().flatten()
+}
+
+/// Preserve the dividend for a later certificate. Copy only the outer
+/// integer slots fallibly. Individual magnitude copies can still allocate.
+fn integer_quotient_rows(
+    dividend: &[BigInt],
+    divisor: &[BigInt],
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    let mut remainder = reserved_row(dividend.len())?;
+    remainder.extend_from_slice(dividend);
+    divide_integer_row(remainder, divisor)
+}
+
+/// Consume the dividend as scratch. A zero divisor, nonintegral scale
+/// or nonzero remainder declines the quotient. Zero divided by a nonzero
+/// polynomial returns a single zero. Refused quotient storage is separate.
+fn divide_integer_row(
+    mut remainder: Vec<BigInt>,
+    divisor: &[BigInt],
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    let Some(degree) = divisor
         .iter()
-        .rposition(|coefficient| !coefficient.is_zero())?;
+        .rposition(|coefficient| !coefficient.is_zero())
+    else {
+        return Ok(None);
+    };
     let divisor = &divisor[..=degree];
-    let mut remainder = dividend.to_vec();
     while remainder.len() > 1 && remainder.last().is_some_and(BigInt::is_zero) {
         remainder.pop();
     }
-    let mut quotient = vec![
-        BigInt::zero();
-        remainder
-            .len()
-            .saturating_sub(divisor.len())
-            .saturating_add(1)
-    ];
+    let length = remainder.len().saturating_sub(degree).max(1);
+    let mut quotient = reserved_row(length)?;
+    quotient.resize_with(length, BigInt::zero);
     while !is_zero_integer_polynomial(&remainder) && remainder.len() >= divisor.len() {
-        let (scale, residual) = remainder.last()?.div_rem(divisor.last()?);
+        let (scale, residual) = remainder[remainder.len() - 1].div_rem(&divisor[degree]);
         if !residual.is_zero() {
-            return None;
+            return Ok(None);
         }
         let shift = remainder.len() - divisor.len();
-        for (index, coefficient) in divisor[..divisor.len() - 1].iter().enumerate() {
+        for (index, coefficient) in divisor[..degree].iter().enumerate() {
             remainder[shift + index] -= &scale * coefficient;
         }
         quotient[shift] = scale;
@@ -885,7 +934,7 @@ pub(crate) fn integer_polynomial_exact_quotient(
             remainder.pop();
         }
     }
-    is_zero_integer_polynomial(&remainder).then_some(quotient)
+    Ok(is_zero_integer_polynomial(&remainder).then_some(quotient))
 }
 
 /// Search downward through odd candidates for the next reconstruction prime, including the
@@ -1328,16 +1377,54 @@ mod tests {
     #[test]
     fn exact_quotient_declines_nondivisibility_and_nonrational_coefficients() {
         assert_eq!(
-            rational_polynomial_exact_quotient(&[Real::zero()], &[real(1), real(2)]),
+            rational_polynomial_exact_quotient(&[Real::zero()], &[real(1), real(2)]).unwrap(),
             Some(vec![Real::zero()]),
         );
-        assert!(rational_polynomial_exact_quotient(&[Real::one()], &[Real::zero()]).is_none());
         assert!(
-            rational_polynomial_exact_quotient(&[real(1), real(1)], &[real(1), real(2)]).is_none()
+            rational_polynomial_exact_quotient(&[Real::one()], &[Real::zero()])
+                .unwrap()
+                .is_none()
         );
         assert!(
-            rational_polynomial_exact_quotient(&[real(2).sqrt().unwrap()], &[real(1)]).is_none()
+            rational_polynomial_exact_quotient(&[real(1), real(1)], &[real(1), real(2)])
+                .unwrap()
+                .is_none()
         );
+        assert!(
+            rational_polynomial_exact_quotient(&[real(2).sqrt().unwrap()], &[real(1)])
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// In y, divide y⁴ + x by xy² − 1. Pseudo-division needs the
+    /// full multiplier x³ despite skipping a power. The signed row
+    /// is −x⁴ − x. Empty inner coefficients still occupy their powers.
+    #[test]
+    fn fiber_rows_keep_skipped_powers_and_stop_at_the_requested_prefix() {
+        let a = [
+            vec![real(0), real(1)],
+            vec![],
+            vec![],
+            vec![],
+            vec![real(1)],
+        ];
+        let b = [vec![real(-1)], vec![], vec![real(0), real(1)]];
+        let second = vec![vec![real(-1)], vec![real(0)], vec![real(0), real(1)]];
+        let last = vec![vec![real(0), real(-1), real(0), real(0), real(-1)]];
+        for limit in [1, 2] {
+            let mut rows = Vec::new();
+            let result = rational_fiber_subresultants(
+                a.iter().map(Vec::as_slice),
+                b.iter().map(Vec::as_slice),
+                |row| {
+                    rows.push(row);
+                    Ok::<_, TryReserveError>(rows.len() < limit)
+                },
+            );
+            assert_eq!(result.unwrap(), Some(()));
+            assert_eq!(rows, [second.clone(), last.clone()][..limit]);
+        }
     }
 
     /// Require a unit GCD for exact sparse polynomials of degree 128 and 127.
@@ -1540,7 +1627,7 @@ mod tests {
                 rational_polynomial_exact_quotient(
                     &scaled(&product, &numerator_scale),
                     &scaled(&divisor, &divisor_scale),
-                ),
+                ).unwrap(),
                 Some(expected),
             );
         }

@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Modular coprimality and selected fiber rows (25 December 2026)
+
+Keep fallible coefficient storage and the explicit public failure.
+Borrow the input rows and reuse the same two evaluation buffers at
+every interpolation point. In the integer recurrence, consume each
+pseudo-remainder coefficient as exact division scratch. Avoid
+arbitrary-precision remainders for word-sized magnitudes and skip
+exponentiation when the denominator residue is one.
+
+The [audit](rustdoc-audit.md#modular-coprimality-and-selected-fiber-rows-25-december-2026)
+compares completed release calls at both policies. On the common
+root of x¹⁰ − 1 and x⁷ − 1, allocation requests fell from 860 to
+472 and requested bytes from 35,488 to 18,944. For the two disjoint
+seventh-degree fibers those figures fell from 170 to 54 and from
+12,104 to 4,448 bytes. Peak additional live bytes fell by 1,352
+and 1,824 respectively. These are calling-thread measurements
+without allocator overhead. The development probe decreased from
+3,793,989 to 3,777,597 bytes across text, data and BSS. The longer
+modular and square-free probe grew from 3,154,761 to 3,154,769.
+
+Recheck the modular filter on long sequences of inconclusive
+samples and separately measure large integer magnitudes before
+extending the storage guarantee.
+
 ### Selected fiber images and quotient proofs (25 December 2026)
 
 Keep the strict proof of divisibility for a sign at an admitted

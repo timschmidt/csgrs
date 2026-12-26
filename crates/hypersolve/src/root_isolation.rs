@@ -3588,8 +3588,9 @@ pub fn square_free_part(polynomial: Vec<Real>, policy: PredicatePolicy) -> Optio
 /// Only certified signs may lower the degree. A refused primitive,
 /// derivative or GCD row gives [`SturmError::StorageUnavailable`]
 /// before any alternate division. Unresolved signs or division may
-/// yield [`SturmError::Undecided`]. Exact integer division and scalar
-/// operations still allocate independently of these row checks.
+/// yield [`SturmError::Undecided`]. Checked integer reconstruction
+/// and exact quotient rows also propagate storage refusal. Scalar
+/// operations and integer magnitudes allocate independently.
 pub fn square_free_for_proof(
     mut polynomial: Vec<Real>,
     policy: PredicatePolicy,
@@ -3621,7 +3622,7 @@ pub fn square_free_for_proof(
     if gcd.len() <= 1 {
         return Ok(polynomial);
     }
-    if let Some(quotient) = rational_polynomial_exact_quotient(&polynomial, &gcd) {
+    if let Some(quotient) = rational_polynomial_exact_quotient(&polynomial, &gcd)? {
         return Ok(quotient);
     }
     exact_quotient_for_proof(polynomial, &gcd, policy)

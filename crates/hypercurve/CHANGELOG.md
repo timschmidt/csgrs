@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Parameter sign replay and sampled parallel component checks
+  propagate refused modular proof storage before attempting a
+  different proof or moving to a new sample.
 - Selected fiber images propagate failures in checked ratio, factor
   sign and root storage. Retry with the original selection after
   restoring resources. A declined divisibility proof still permits

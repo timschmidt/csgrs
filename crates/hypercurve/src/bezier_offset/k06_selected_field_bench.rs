@@ -59,7 +59,7 @@ pub(super) fn matching_rows<T>(len: usize, prefix: impl FnOnce()) -> usize {
 
 /// Reject one fallible allocation matching the array layout on this
 /// thread. Count only matching requests and require the target to occur.
-pub(super) fn refuse_matching_row<T, R>(len: usize, skip: usize, query: impl FnOnce() -> R) -> R {
+pub(crate) fn refuse_matching_row<T, R>(len: usize, skip: usize, query: impl FnOnce() -> R) -> R {
     REFUSE_ROW.set(Some((Layout::array::<T>(len).unwrap(), skip)));
     let result = query();
     assert_eq!(REFUSE_ROW.take(), None, "checked row was never requested");

@@ -3407,13 +3407,14 @@ fn coprime_filter_sign_by_bisection(
 /// Sign the query in the retained root’s algebraic field. Rational coprimality can
 /// justify sign separation by bisection. A common root requires an exact zero
 /// proof. The isolating bracket identifies which root participates in either test.
+/// A refused modular row stops before either fallback.
 fn polynomial_sign_by_algebraic_replay(
     coefficients: &[Real],
     parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     let filter = match BezierParameterPolynomial::try_new_power_basis_with_policy(
-        coefficients.to_vec(),
+        decided!(crate::storage::copy(coefficients), Ok),
         policy,
     ) {
         Ok(Classification::Decided(polynomial)) => polynomial,
@@ -3477,6 +3478,11 @@ fn polynomial_sign_by_algebraic_replay(
             filter.coefficients(),
         )
     });
+    if modular == Some(hypersolve::ModularCoprimality::StorageUnavailable) {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
+    }
     if modular == Some(hypersolve::modular_gcd::ModularCoprimality::Coprime)
         && let Some(sign) = decided!(
             coprime_filter_sign_by_bisection(
@@ -8281,6 +8287,30 @@ mod conversion_tests {
             signed_coefficients_at_parameter(filter.coefficients(), &parameter, &policy).unwrap(),
             Classification::Decided(RealSign::Positive)
         );
+    }
+
+    /// At the selected root of 2t¹⁷ − 1 in (1/2,1), 2t − 1
+    /// is positive. Refusing the defining row leaves the sign open.
+    #[test]
+    fn modular_storage_parameter_replay() {
+        let mut coefficients = [0; 18];
+        coefficients[0] = -1;
+        coefficients[17] = 2;
+        let parameter = algebraic_parameter(&polynomial(&coefficients));
+        let filter = [Real::from(-1), Real::from(2)];
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || polynomial_sign_by_algebraic_replay(&filter, &parameter, &policy).unwrap();
+            for failed in [
+                crate::bezier_offset::refuse_matching_row::<Real, _>(2, 0, run),
+                crate::bezier_offset::refuse_matching_row::<&HyperRational, _>(18, 0, run),
+            ] {
+                assert_eq!(
+                    failed,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            }
+            assert_eq!(run(), Classification::Decided(RealSign::Positive));
+        }
     }
 
     /// Use the retained bracket for a decisive polynomial sign and verify that the Sturm

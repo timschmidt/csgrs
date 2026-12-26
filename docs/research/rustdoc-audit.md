@@ -60357,6 +60357,164 @@ Local evidence branch `rustdoc-fiber-images-20261225` at
 `docs/evidence/2026-12-25-fiber-images`
 (156 files, 1,384,398 bytes, digest `50fa44f282f17c33293e7e5feacf49c5407d6fcb649de3430621da504056fabc`).
 
+## Modular coprimality and selected fiber rows (25 December 2026)
+
+**Review.** Starting at `b6acf88f8b58a84f1adff9b88c979029593cc527`,
+read all of the following Hypersolve files, including test helpers,
+the 32-bit case and the signed recurrence. The hashes identify the
+reviewed source after editing.
+
+| File | SHA-256 |
+| --- | --- |
+| `crates/hypersolve/src/modular_gcd.rs` | `a34f75acee8e4160f7dab04eff8b8a12b870fc5f8e524203d044c072d9af04e9` |
+| `crates/hypersolve/src/integer_interpolation/bivariate.rs` | `3d100a2ab8ba8edd01a3dab7a00314bed9e82e45d132f91e9935ecd3f0445db7` |
+
+Partial reads cover the affected conversion, GCD, exact division,
+reconstruction and test paths in `integer_interpolation.rs`,
+`root_isolation.rs`, `algebraic_fiber.rs` and
+`tests/tensor_sign_storage.rs`. Checked the modular outcome in
+the solver performance atlas and the sign and component consumers
+in Hypercurve. The latter include `bezier_parameter.rs`,
+`bezier_offset.rs`, `parallel_components.rs`, the parallel pair
+and rational kernels, conversion tests and the selected-field test
+allocator. These changes concern P4–P6, P8–P11, P14, P19–P20 and
+P35–P37.
+
+**Failures and contracts.** At the parent, denying 352 bytes while
+clearing the coefficients of x¹⁰ − 1 aborted a native common-root
+count. Denying the 15 interpolation points for y⁷ ± α at α² = 2
+aborted in the extension filter. A separate univariate refusal
+aborted during residue reduction. The square-free part of
+(x⁵ − 1)² also aborted in a release build on refusal of the
+192-byte initial reconstruction. The distinct root of the first
+pair x¹⁰ − 1 and x⁷ − 1 in (0,2) is 1. The conjugate fibers are
+disjoint. The last polynomial has square-free part x⁵ − 1.
+The failures establish no fact about those roots.
+
+The public filter now distinguishes
+`ModularCoprimality::StorageUnavailable` from an inconclusive trial.
+Only a good prime preserving the degrees and proving a constant GCD,
+or a constant among nonzero rational operands, certifies coprimality.
+The extension test checks the resultant against the entire defining
+polynomial. A shared factor on another sheet can decline the test.
+Use the selected field on that decline. Refused rows stop the attempt
+before another prime, exact fallback or later component sample.
+See the [migration](../MIGRATIONS.md#modular-coprimality-and-selected-fiber-rows-2026-12-25).
+
+The integer sequence borrows numerators and clears one positive
+scale per input across all powers. A degree gap requires the missing
+leading multipliers even when a cancellation removes several powers.
+The callback distinguishes accepting a prefix, declining the method
+and reporting a resource failure. Refused GCD reconstruction and
+exact quotient rows also stop square-free reduction. Count and
+isolation messages now name the operation instead of attributing all
+storage refusals to refinement of the base root.
+
+This leaves separate allocations for scalar arithmetic, wide integer
+magnitudes, ordinary specialization and some field caches. The
+optional modular inverse and Bareiss determinant APIs can still
+collapse a refused row into an absent candidate. No general storage
+or work bound follows from these changes.
+
+**Permanent tests.** The four `integer_fiber_*` tests deny reference,
+residue, sample, interpolation, primitive, reconstruction and exact
+division rows. They check failure before publication and exact retry,
+including both policies where available. Replays count strict
+comparisons and primitive conversions. The two Hypercurve
+`modular_storage_*` tests cover component samples and the sign of
+2t − 1 at the selected root of 2t¹⁷ = 1.
+
+Reconstruct each monomial on permuted samples through degree 16 over
+the field with 17 elements. Check the resultant of xy − 1 and
+y³ + 2y + 3 against 1 + 2x² + 3x³, its swapped sign, a shared factor
+and a missing sample. Check the signed row −x⁴ − x for y⁴ + x and
+xy² − 1, including early callback termination. Test residues across
+2⁶⁴ and 2¹²⁸, plus inverses of one and two. All twelve prime constants
+also passed the local OpenSSL primality check.
+
+**Completed release comparisons.** Full debug reports and dispatch
+traces matched the parent in ten comparisons and four longer repeats
+or additional cases. Median elapsed µs include destruction. The short
+run uses three calls per sample over 30 alternating pairs. The long
+run uses 300 calls per sample over 60 alternating pairs. All used CPU
+13. Concurrent builds limit timing conclusions.
+
+| Workload | Parent | Revised |
+| --- | ---: | ---: |
+| Coprime | 53.99 | 24.15 |
+| Likely common factor | 168.27 | 49.22 |
+| Common root, strict | 228.47 | 107.95 |
+| Disjoint fibers, strict | 181.99 | 138.00 |
+| Repeated roots, strict | 112.78 | 103.34 |
+| Saturated projection, strict | 754.77 | 730.50 |
+| Common root, approximate policy | 227.44 | 106.54 |
+| Disjoint fibers, approximate policy | 181.85 | 137.88 |
+| Repeated roots, approximate policy | 99.49 | 89.57 |
+| Saturated projection, approximate policy | 741.55 | 713.90 |
+| Coprime, long | 5,413.03 | 2,397.45 |
+| Likely common factor, long | 16,886.33 | 4,937.77 |
+| Square-free, strict, long | 14,537.12 | 14,202.37 |
+| Square-free, approximate policy, long | 14,534.53 | 14,203.20 |
+
+Initially the two long modular checks rose from 5,405.72 to
+5,443.82 µs and from 16,850.69 to 17,081.97 µs. Kept the checked
+rows, reduced word-sized magnitudes directly and returned one for
+the inverse of one. Larger magnitudes still use the complete integer.
+The [tradeoff entry](feature-tradeoffs.md#modular-coprimality-and-selected-fiber-rows-25-december-2026)
+records calling-thread allocation changes and development sizes.
+
+**Inventory.** The literal documentation count went from
+100,114/101,875 to 100,127/101,888 parsed declarations. All 1,249
+block-local declarations had documentation. The same 1,758 module
+references resolved to 1,451 files with inner documentation and
+three items included README text. The 13 changed Rust files had
+4,280 literal entries and 37 module references. This inventory
+does not establish semantic review.
+
+Two interval scans agreed. The candidate count in the changed
+files rose from 498 to 499. Reviewed the newly located existing
+`ph_parallel_retains_crossings_beside_a_shared_interval` and kept
+all 439 prior manual records, bringing the total to 440. The
+−55/4 offset of a cubic Pythagorean-hodograph curve uses the closed
+subarc [1/8, 7/8]. With s = 4t − 2, both s = ±1 map to (0, 57/4).
+The additional parameter pairs (1/4, 5/6) and (3/4, 1/6) have
+opposite tangent cross products. The first is −384/25. Reversing
+the second traversal flips the signs. Checked both overlap
+directions, fresh and cached evaluation, refusal and retry. All
+13 interval inventory tests passed.
+
+**Checks.** Native all-feature Hypersolve passed 721 unit and
+1,440 integration tests, 21 doctests and the modular performance
+atlas test. Hypercurve passed 132 selected unit and 179 integration
+tests. Hyperpath passed 109 tests in `bezier_cells` and
+`contact_storage`. The release selections passed 149 solver tests.
+Without defaults, 101 solver and two curve tests passed. WASI
+passed 129 solver tests including the 32-bit residue case and both
+new curve tests. Workspace formatting, all-feature Clippy with
+warnings denied for all Hypersolve targets and Hypercurve library
+and tests, all-feature library checks for Hyperpath, HyperBREP and
+csgrs and checks of 69 solver and 14 curve fuzz binaries passed.
+The owner waived the full workflow matrix.
+
+Private Rustdoc link checks passed on 2,343 solver and 4,077 curve
+pages with all features and 2,184 and 3,724 without defaults.
+An initial test render lost dependencies during a concurrent build.
+The isolated rerun retained the dependency artifacts through the
+render. Links passed on 2,441 solver, 64 tensor storage and 4,773
+curve pages including hidden items. For these three targets the
+field checks covered 2,279, 11 and 3,464 fields and expanded test
+documentation covered 721, 113 and 3,126 tests. Checked 93 rendered
+expectations and ten expanded regressions. The raw scans of 1,710,
+15 and 1,784 derived methods still reported 202, three and 110
+omissions, all for the compiler-generated
+`core::cmp::Eq::assert_fields_are_eq`. Verified the annotated
+companions separately. These checks leave the wider audit open.
+
+Local evidence branch `rustdoc-fiber-rows-20261225` at
+`b57b57aab85708f01eb6ddecdb0a7972750628ac` retains
+`docs/evidence/2026-12-25-fiber-rows`
+(164 files, 1,210,366 bytes, digest `5b357add01d93ad402b682ff2bd7111243fe41bad927585c3323253475ac2fbd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -60846,7 +61004,12 @@ observation and explicit replay of inherited qualification. Trace fallback from 
 through local root copies, sign and inverse caches and the primitive
 content GCD and division routines. Follow [selected fiber images](#selected-fiber-images-and-quotient-proofs-25-december-2026)
 through the parallel coordinate tensor fallbacks, local root cache
-copies, integer subresultant output and interpolation scratch. Continue with mixed selected-fiber and recursive parameter order. Check refusal
+copies and integer interpolation outside the modular filter.
+Continue [the selected fiber review](#modular-coprimality-and-selected-fiber-rows-25-december-2026)
+through optional modular inverse reconstruction, the recursive
+projective scalar consumer, field inverse caching and integer Bareiss
+division. Check storage in the two sample specializations before the
+coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers
 of PCB geometry as their owning modules are audited. Review the other interactive demo
 entry points and their handling of startup, projection and context loss.

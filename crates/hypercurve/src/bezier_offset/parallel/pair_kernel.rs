@@ -59,16 +59,17 @@ impl BezierParallel2 {
                 CurveIntersectionCandidates2::NoIntersection,
             ));
         };
-        if sampled_fibers_suggest_component([&system.first_equation, &system.second_equation])
-            && matches!(
-                certified_parallel_source_overlap(self, other, policy)?,
-                Classification::Decided(CertifiedParallelSourceOverlap2 {
-                    kind: CertifiedParallelSourceOverlapKind2::Selected(_)
-                        | CertifiedParallelSourceOverlapKind2::Excluded,
-                    ..
-                })
-            )
-        {
+        if decided!(
+            sampled_fibers_suggest_component([&system.first_equation, &system.second_equation]),
+            Ok
+        ) && matches!(
+            certified_parallel_source_overlap(self, other, policy)?,
+            Classification::Decided(CertifiedParallelSourceOverlap2 {
+                kind: CertifiedParallelSourceOverlapKind2::Selected(_)
+                    | CertifiedParallelSourceOverlapKind2::Excluded,
+                ..
+            })
+        ) {
             return Ok(Classification::Decided(
                 CurveIntersectionCandidates2::DegenerateResultant,
             ));

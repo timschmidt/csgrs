@@ -60672,6 +60672,32 @@ fn poincare_miranda_preconditions_rotated_transverse_system_exactly() {
     }
 }
 
+/// Every sample gives coprime u¹⁰ − 1 and u − 2. Refusal in
+/// the modular filter must stop before the exact fallback.
+#[test]
+fn modular_storage_sampled_component() {
+    let first = BivariatePolynomial::new(vec![vec![
+        (-1).into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+    ]]);
+    let second = BivariatePolynomial::new(vec![vec![(-2).into(), 1.into()]]);
+    let run = || sampled_fibers_suggest_component([&first, &second]);
+    assert_eq!(
+        refuse_matching_row::<&hyperreal::Rational, _>(11, 0, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(run(), Classification::Decided(false));
+}
+
 /// At t=2 both equations vanish in u. The remaining samples share u, or give
 /// coprime u and u+1. A zero sample cannot decide between the two systems.
 #[test]
@@ -60685,8 +60711,14 @@ fn component_probe_continues_after_two_zero_fibers() {
         vec![1.into(), 1.into()],
     ]);
     for (other, expected) in [(&shared, true), (&coprime, false)] {
-        assert_eq!(sampled_fibers_suggest_component([&first, other]), expected);
-        assert_eq!(sampled_fibers_suggest_component([other, &first]), expected);
+        assert_eq!(
+            sampled_fibers_suggest_component([&first, other]),
+            Classification::Decided(expected)
+        );
+        assert_eq!(
+            sampled_fibers_suggest_component([other, &first]),
+            Classification::Decided(expected)
+        );
     }
 }
 
@@ -60713,7 +60745,10 @@ fn rational_component_probe_is_not_an_authoritative_negative() {
         bivariate_multiply(&component, &first_residual),
         bivariate_multiply(&component, &second_residual),
     ];
-    assert!(!sampled_fibers_suggest_component(equations.each_ref()));
+    assert_eq!(
+        sampled_fibers_suggest_component(equations.each_ref()),
+        Classification::Decided(false)
+    );
     let branch = BivariatePolynomial::new(vec![vec![Real::one()]]);
     let config = CurveIntersectionResultantConfig {
         min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,

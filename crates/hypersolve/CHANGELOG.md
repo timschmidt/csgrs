@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `ModularCoprimality::StorageUnavailable` in exhaustive
+  matches. A refused residue row stops the prime trials. Fiber
+  counts and square-free proofs also propagate refusals during
+  interpolation, integer reconstruction and exact division.
 - Use `BivariatePolynomial::certify_multiple_of` for a strict proof
   when the quotient is unnecessary. A declined proof leaves
   divisibility open. Tensor ratios and local fiber projections now

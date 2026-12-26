@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Modular coprimality and selected fiber rows (2026-12-25)
+
+Hypersolve 0.4.0 adds `ModularCoprimality::StorageUnavailable`.
+Handle it in exhaustive matches on
+`univariate_polynomials_modular_coprimality`. Stop the current proof
+and retain both inputs for a fresh attempt. A later refusal can
+interrupt a sequence of primes that suggested a common factor.
+
+Only `Coprime` excludes common roots. `CommonFactorLikely` and
+`Inconclusive` still require an independent decision when the
+answer matters. Hypercurve 0.4.0 propagates the new failure as
+`UncertaintyReason::StorageUnavailable` during parameter sign
+replay and parallel component sampling.
+
+For selected fiber counts and isolation use the typed status.
+The diagnostic now names the operation because a refused buffer
+can belong to a stage other than refinement of the retained root.
+
 ## Selected fiber images and quotient proofs (2026-12-25)
 
 In Hypersolve and Hypercurve 0.4.0, callers that previously tried

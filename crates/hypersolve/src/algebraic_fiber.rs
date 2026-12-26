@@ -1810,10 +1810,10 @@ fn predicate_vanishes_at_isolated_root(
         ))?);
     }
     if crate::modular_gcd::algebraic_extension_polynomials_certainly_coprime(
-        &modulus,
-        &by_generator,
+        modulus.iter().map(Vec::as_slice),
+        by_generator.iter().map(Vec::as_slice),
         &variable.polynomial_coefficients,
-    ) {
+    )? {
         return Ok(false);
     }
     let norm = crate::resultant::quotient_ring_fiber_resultant_polynomial(
@@ -1996,7 +1996,11 @@ fn isolate_local_polynomial_roots_bernstein(
 /// are inspected. Their GCD is therefore computed in the selected local
 /// algebraic field without assuming that either generic leading coefficient
 /// survives specialization. This is the authoritative degree-drop-safe path
-/// for an isolated candidate fiber.
+/// for an isolated candidate fiber. A common root at a bound gives
+/// `EndpointRoot`. Both fibers vanishing identically gives
+/// `IdenticallyZeroFiber`. A refused modular image, interpolation table
+/// or integer subresultant row gives `StorageUnavailable` without a
+/// count. Integer magnitudes and scalar operations allocate separately.
 pub fn count_bivariate_common_fiber_roots_at_algebraic_parameter(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -4085,28 +4089,15 @@ fn count_common_fiber_roots_once(
             sequence_length: 1,
         });
     }
-    // Most queried fibers share no root. A modular image at a prime-field
-    // root of the retained minimal polynomial certifies that cheaply, before
-    // the exact local gcd whose subresultant coefficients can grow sharply.
-    let polynomial_coefficients = |polynomial: &[LocalFieldElement]| {
-        polynomial
-            .iter()
-            .map(|coefficient| {
-                coefficient
-                    .denominator
-                    .is_none()
-                    .then(|| coefficient.numerator.clone())
-            })
-            .collect::<Option<Vec<_>>>()
-    };
-    if let (Some(first_coefficients), Some(second_coefficients)) = (
-        polynomial_coefficients(&first),
-        polynomial_coefficients(&second),
-    ) && crate::modular_gcd::algebraic_extension_polynomials_certainly_coprime(
-        &first_coefficients,
-        &second_coefficients,
-        &field.root.polynomial_coefficients,
-    ) {
+    // A constant modular GCD of the resultant and the entire defining
+    // polynomial excludes a common root on every conjugate sheet.
+    if first.iter().chain(&second).all(|c| c.denominator.is_none())
+        && crate::modular_gcd::algebraic_extension_polynomials_certainly_coprime(
+            first.iter().map(|c| c.numerator.as_slice()),
+            second.iter().map(|c| c.numerator.as_slice()),
+            &field.root.polynomial_coefficients,
+        )?
+    {
         return Ok(LocalRootCountOutcome::Counted {
             count: 0,
             sequence_length: 1,
@@ -4240,15 +4231,8 @@ fn rational_local_subresultant_rows(
         {
             return Err(LocalFieldError::Undecided);
         }
-        let coefficients = |polynomial: &[LocalFieldElement]| -> Result<_, TryReserveError> {
-            let mut rows = reserved_row(polynomial.len())?;
-            for coefficient in polynomial {
-                rows.push(crate::root_isolation::copy_row(&coefficient.numerator)?);
-            }
-            Ok(rows)
-        };
         let mut sequence = Vec::new();
-        let mut retain = |coefficients: Vec<Vec<Real>>| {
+        let retain = |coefficients: Vec<Vec<Real>>| {
             let degree = coefficients.len();
             let mut row = reserved_row(degree)?;
             for coefficient in coefficients {
@@ -4267,15 +4251,12 @@ fn rational_local_subresultant_rows(
             sequence.push(row);
             Ok(true)
         };
-        // Integer interpolation distinguishes stopping from declining.
-        // Preserve the field's reason when the callback declines a row.
-        let mut failure = LocalFieldError::Undecided;
         crate::integer_interpolation::rational_fiber_subresultants(
-            &coefficients(first)?,
-            &coefficients(second)?,
-            |row| retain(row).inspect_err(|error| failure = *error).ok(),
-        )
-        .ok_or(failure)?;
+            first.iter().map(|c| c.numerator.as_slice()),
+            second.iter().map(|c| c.numerator.as_slice()),
+            retain,
+        )?
+        .ok_or(LocalFieldError::Undecided)?;
         proof
             .signed_polynomials
             .try_reserve(field.signed_polynomials.len())?;
@@ -5704,7 +5685,7 @@ fn fiber_root_isolation_error_report(
     let (status, message) = match error {
         LocalFieldError::StorageUnavailable => (
             AlgebraicFiberRootIsolationStatus::StorageUnavailable,
-            "could not reserve storage for base root refinement",
+            "could not reserve storage for fiber root isolation",
         ),
         LocalFieldError::BudgetExhausted => (
             AlgebraicFiberRootIsolationStatus::BudgetExhausted,
@@ -5767,7 +5748,7 @@ fn fiber_root_count_error_report(
     let (status, message) = match error {
         LocalFieldError::StorageUnavailable => (
             AlgebraicFiberRootCountStatus::StorageUnavailable,
-            "could not reserve storage for base root refinement",
+            "could not reserve storage for fiber root counting",
         ),
         LocalFieldError::BudgetExhausted => (
             AlgebraicFiberRootCountStatus::BudgetExhausted,

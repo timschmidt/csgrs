@@ -183,7 +183,9 @@ impl BezierParallel2 {
                 ));
             }
         }
-        if other.degree() >= 4 && sampled_fibers_suggest_component(equations.each_ref()) {
+        if other.degree() >= 4
+            && decided!(sampled_fibers_suggest_component(equations.each_ref()), Ok)
+        {
             let reduced = decided!(
                 hypersolve::saturate_rootless_bivariate_axis_factors(
                     &equations,
@@ -192,7 +194,10 @@ impl BezierParallel2 {
                 Ok
             );
             let component_equations = reduced.as_ref().unwrap_or(&equations);
-            if sampled_fibers_suggest_component(component_equations.each_ref()) {
+            if decided!(
+                sampled_fibers_suggest_component(component_equations.each_ref()),
+                Ok
+            ) {
                 if tangent_field.is_none()
                     && let Some(exact_parallel) = decided!(
                         crate::policy::optional_specialization(

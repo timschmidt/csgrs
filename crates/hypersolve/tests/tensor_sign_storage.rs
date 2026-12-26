@@ -4772,3 +4772,174 @@ fn fiber_storage_rational_relation() {
         check_quotient_dispatch(run, 2, 45, 3);
     }
 }
+
+/// The positive common root of x¹⁰ − 1 and x⁷ − 1 is 1. Pseudo-division
+/// first leaves x³ − 1, then x − 1. No partial sequence proves the count.
+#[test]
+fn integer_fiber_storage() {
+    use hypersolve::{
+        AlgebraicFiberRootCountStatus as Status, BivariatePolynomial, CurveResultantParameter,
+        count_bivariate_common_fiber_roots_at_algebraic_parameter,
+    };
+    let first = BivariatePolynomial::new(vec![ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])]);
+    let second = BivariatePolynomial::new(vec![ints(&[-1, 0, 0, 0, 0, 0, 0, 1])]);
+    let root = sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let count = || {
+            count_bivariate_common_fiber_roots_at_algebraic_parameter(
+                &first,
+                &second,
+                CurveResultantParameter::First,
+                &root,
+                &Real::zero(),
+                &Real::from(2),
+                policy,
+            )
+        };
+        for failed in [
+            refuse_row::<num::BigInt, _>(11, count),
+            refuse_row::<num::BigInt, _>(8, count),
+        ] {
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert_eq!(failed.distinct_root_count, None);
+            assert_eq!(failed.sturm_sequence_length, 0);
+            assert_eq!(
+                failed.message,
+                Some("could not reserve storage for fiber root counting")
+            );
+        }
+        let retry = count();
+        assert_eq!(retry.status, Status::Counted);
+        assert_eq!(retry.distinct_root_count, Some(1));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let replay = dispatch_trace::with_recording(count);
+            let paths = dispatch_trace::take_trace();
+            assert_eq!(retry, replay);
+            assert_eq!(
+                paths.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                4
+            );
+            assert_eq!(
+                paths.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                13
+            );
+            assert_eq!(paths.correlation_summary().approximation_events, 0);
+        }
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+    }
+}
+
+/// For degree-ten x¹⁰ − 1, refusing a coefficient view or a residue
+/// vector must stop the proof. Against x − 2 the retry is coprime.
+#[test]
+fn integer_fiber_modular_filter_storage() {
+    use hypersolve::{ModularCoprimality, univariate_polynomials_modular_coprimality};
+    let first = ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let second = ints(&[-2, 1]);
+    let run = || univariate_polynomials_modular_coprimality(&first, &second);
+    for denied in [
+        refuse_row::<&hyperreal::Rational, _>(11, run),
+        refuse_row::<&hyperreal::Rational, _>(2, run),
+        refuse_final_row::<u64, _>(11, run),
+        refuse_final_row::<u64, _>(2, run),
+    ] {
+        assert_eq!(denied, ModularCoprimality::StorageUnavailable);
+    }
+    assert_eq!(run(), ModularCoprimality::Coprime);
+    // A later refusal overrides earlier modular evidence of a shared root.
+    let linear = ints(&[-1, 1]);
+    let shared = || univariate_polynomials_modular_coprimality(&first, &linear);
+    assert_eq!(
+        refuse_final_row::<u64, _>(11, shared),
+        ModularCoprimality::StorageUnavailable
+    );
+    assert_eq!(shared(), ModularCoprimality::CommonFactorLikely);
+}
+
+/// The leading y⁷ terms in y⁷ ± α survive every sample. With
+/// α² = 2 their resultant has degree bound 14 in the generator.
+/// Refusing the fifteen interpolation points must leave the count open.
+#[test]
+fn integer_fiber_modular_extension_storage() {
+    use hypersolve::{
+        AlgebraicFiberRootCountStatus as Status, BivariatePolynomial, CurveResultantParameter,
+        count_bivariate_common_fiber_roots_at_algebraic_parameter,
+    };
+    let power = ints(&[0, 0, 0, 0, 0, 0, 0, 1]);
+    let first = BivariatePolynomial::new(vec![power.clone(), ints(&[-1])]);
+    let second = BivariatePolynomial::new(vec![power, ints(&[1])]);
+    let root = sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let count = || {
+            count_bivariate_common_fiber_roots_at_algebraic_parameter(
+                &first,
+                &second,
+                CurveResultantParameter::First,
+                &root,
+                &Real::zero(),
+                &Real::from(2),
+                policy,
+            )
+        };
+        for failed in [
+            refuse_row::<(u64, u64), _>(15, count),
+            refuse_row::<u64, _>(15, count),
+        ] {
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert_eq!(failed.distinct_root_count, None);
+            assert_eq!(failed.sturm_sequence_length, 0);
+            assert_eq!(
+                failed.message,
+                Some("could not reserve storage for fiber root counting")
+            );
+        }
+        let retry = count();
+        assert_eq!(retry.status, Status::Counted);
+        assert_eq!(retry.distinct_root_count, Some(0));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let replay = dispatch_trace::with_recording(count);
+            let paths = dispatch_trace::take_trace();
+            assert_eq!(retry, replay);
+            assert_eq!(
+                paths.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                0
+            );
+            assert_eq!(
+                paths.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                5
+            );
+            assert_eq!(paths.correlation_summary().approximation_events, 0);
+        }
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+    }
+}
+
+/// (x⁵ − 1)² has primitive square-free representative x⁵ − 1.
+/// Refuse the modular lift, its reconstruction and exact quotient
+/// separately. No failed reservation permits a fresh division path.
+#[test]
+fn integer_fiber_square_free_storage() {
+    use hypersolve::root_isolation::square_free_for_proof;
+    use num::BigInt;
+    let polynomial = ints(&[1, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || square_free_for_proof(polynomial.clone(), policy);
+        for failed in [
+            refuse_row::<BigInt, _>(6, run),
+            refuse_row::<(BigInt, BigInt), _>(6, run),
+            refuse_matching_row::<BigInt, _>(6, 1, run),
+            refuse_final_row::<BigInt, _>(11, run),
+            refuse_final_row::<BigInt, _>(6, run),
+            refuse_final_row::<Real, _>(6, run),
+        ] {
+            assert_eq!(failed, Err(SturmError::StorageUnavailable));
+        }
+        assert_eq!(run(), Ok(ints(&[-1, 0, 0, 0, 0, 1])));
+    }
+}

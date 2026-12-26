@@ -152,9 +152,10 @@ pub(super) fn project_parallel_intersection_system(
 /// Decide whether the three sample fibers justify trying component extraction early.
 /// A shared factor can specialize to a unit, so a negative answer cannot exclude
 /// an overlap. An inconclusive GCD or a pair of zero fibers keeps the search open.
+/// A refused modular proof row stops before exact fallback or the next sample.
 pub(super) fn sampled_fibers_suggest_component(
     [first_equation, second_equation]: [&BivariatePolynomial; 2],
-) -> bool {
+) -> Classification<bool> {
     for retained_value in [Real::from(2_i8), Real::from(3_i8), Real::from(5_i8)] {
         let first = bivariate_specialize_first(first_equation, &retained_value);
         let second = bivariate_specialize_first(second_equation, &retained_value);
@@ -164,9 +165,12 @@ pub(super) fn sampled_fibers_suggest_component(
         // coefficients can grow far past the inputs; callers certify any
         // component independently.
         match hypersolve::univariate_polynomials_modular_coprimality(&first, &second) {
-            hypersolve::ModularCoprimality::Coprime => return false,
+            hypersolve::ModularCoprimality::Coprime => return Classification::Decided(false),
             hypersolve::ModularCoprimality::CommonFactorLikely => continue,
             hypersolve::ModularCoprimality::Inconclusive => {}
+            hypersolve::ModularCoprimality::StorageUnavailable => {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            }
         }
         let Ok(report) = subresultant_chain_univariate_polynomials(
             &first,
@@ -176,10 +180,10 @@ pub(super) fn sampled_fibers_suggest_component(
             continue;
         };
         if !report.has_nonconstant_common_factor {
-            return false;
+            return Classification::Decided(false);
         }
     }
-    true
+    Classification::Decided(true)
 }
 
 /// Collected component evidence and the equations left for isolated-intersection replay.
@@ -7670,8 +7674,10 @@ pub(super) fn project_unit_parallel_pair_intersection_system(
         retained_contacts: Vec::new(),
         components: Vec::new(),
     };
-    let may_component =
-        sampled_fibers_suggest_component([&system.first_equation, &system.second_equation]);
+    let may_component = decided!(
+        sampled_fibers_suggest_component([&system.first_equation, &system.second_equation]),
+        Ok
+    );
     // A source correspondence certifies its component, not the absence of
     // other contacts. Unit and retained domains share axis extraction,
     // component selection and residual projection before claiming completeness.
