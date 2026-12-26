@@ -150,6 +150,13 @@ pub enum Problem {
     /// definite input-shape error, not a parse failure or an unresolved predicate.
     /// The category carries no expected/actual lengths or operand data.
     DimensionMismatch,
+    /// An operand provably violates a required pattern of entries.
+    ///
+    /// For example, an upper-triangular solve found a nonzero entry below
+    /// the diagonal. The matrix can still be invertible. This category
+    /// carries no indices and makes no claim about its dimensions or rank.
+    /// An unresolved required zero is [`Self::UnknownZero`].
+    StructureMismatch,
     /// The operation observed an asserted cancellation signal and declined to publish a result.
     /// A fresh request can retry the same input with a clear signal.
     Cancelled,

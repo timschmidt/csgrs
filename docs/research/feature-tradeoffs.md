@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Triangular shape checks (26 December 2026)
+
+Keep the [triangular shape checks](rustdoc-audit.md#triangular-shape-checks-26-december-2026).
+They prevent a named substitution formula from silently dropping
+entries. Ordinary 3×3 and 4×4 inputs add three and six cheap zero
+checks respectively. Unresolved entries can incur exact rational
+reduction. The general solver retains its existing dispatch.
+
+Eight alternating pairs of local release processes compared
+`1c3e5eeb0` and the new code without optional features. Each batch
+ran 2,000 repetitions of ordinary and checked inversion and both
+right divisions, including cloning and exact output assertions.
+The inputs used a unit diagonal and one corner entry of 3. No
+allocation or reallocation was observed within the warmed batches.
+
+| Matrix and triangle | Parent median | Current median |
+| --- | ---: | ---: |
+| 3×3 upper | 10.415 ms | 10.266 ms |
+| 3×3 lower | 10.392 ms | 10.319 ms |
+| 4×4 upper | 19.618 ms | 19.836 ms |
+| 4×4 lower | 19.808 ms | 20.040 ms |
+
+Timing ranges overlapped in all four comparisons. The Hyperlattice
+object text grew from 967,172 to 970,453 bytes. The linked development
+probe grew from 6,321,752 to 6,418,008 bytes. These measurements
+cover the rational fixture and local binaries. They establish no
+performance bound for symbolic reduction or deployed size budget.
+Recheck linkage on constrained targets and measure repeated unresolved
+symbolic checks at the next review.
+
 ### Dimension projection and blueprint export (26 December 2026)
 
 Keep the [checked drawing path](rustdoc-audit.md#dimension-projection-and-blueprint-export-26-december-2026).

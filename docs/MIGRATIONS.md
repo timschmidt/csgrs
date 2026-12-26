@@ -16,6 +16,23 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Triangular inverses and right division (2026-12-26)
+
+`Matrix3` and `Matrix4` now check the required zero entries before
+any named triangular inverse or right division, including the
+`_checked` methods. Review callers that filled just one triangle
+and left other entries as workspace. Construct the intended matrix
+explicitly. For a general matrix use `inverse`, `inverse_checked`,
+`/` or `div_matrix_checked`. Right division solves `X * divisor = dividend`.
+
+Handle `Problem::StructureMismatch` for a proven violation of the
+requested zero pattern. The matrix may be invertible. The modeling
+error category is `InvalidInput`. A missing zero proof returns
+`Problem::UnknownZero` and an observed stop request around exact
+shape reduction returns `Problem::Cancelled`. A failed shape check
+takes precedence over diagonal errors. The checked methods still
+require known nonzero pivots before taking reciprocals.
+
 ## Dimension projection and blueprint export (2026-12-26)
 
 Use `hyperlattice::Point2` for `BlueprintEdge::start` and `end`.

@@ -8,9 +8,10 @@
 //!
 //! Unknown cheap zero knowledge is distinct from mathematical singularity. The
 //! shared singular-error assertion accepts either DivideByZero or UnknownZero.
-//! Abort-aware fixtures use inactive flags. No dispatch-count, cancellation-latency,
-//! performance, general symbolic equality or complete geometric closure proof is
-//! established by this file; advisory schedule labels are not execution traces.
+//! Triangular shape tests cover cancellation and retry during exact reduction
+//! and trace the order of guards. They establish no cancellation latency,
+//! general symbolic equality or performance bound. Advisory schedule labels
+//! describe structural facts and can differ from execution traces.
 
 /// Shared exact scalar, unknown-status, and cancellation fixtures for these matrix tests.
 mod common;
@@ -1317,6 +1318,204 @@ fn matrix4_known_diagonal_div_vector_point_scaled_w() {
         numerator.div_diagonal_vector(diagonal, &vector).unwrap(),
         (numerator / divisor).unwrap() * vector
     );
+}
+
+/// Exercise both named orientations at every off-diagonal position of one size.
+/// For i ≠ j, Eij² = 0, so the inverse of I + 3 Eij is I − 3 Eij.
+/// An entry in the wrong half violates the named contract even for zero RHS.
+macro_rules! triangular_shape_cases {
+    ($matrix:ident, $n:literal) => {{
+        let reject = |a: &$matrix, upper: bool, problem| {
+            let identity = $matrix::identity();
+            let zero = $matrix::zero();
+            let results = if upper {
+                [
+                    a.clone().upper_triangular_inverse(),
+                    a.clone().upper_triangular_inverse_checked(),
+                    identity.clone().div_upper_triangular(a.clone()),
+                    identity.div_upper_triangular_checked(a.clone()),
+                    zero.clone().div_upper_triangular(a.clone()),
+                    zero.div_upper_triangular_checked(a.clone()),
+                ]
+            } else {
+                [
+                    a.clone().lower_triangular_inverse(),
+                    a.clone().lower_triangular_inverse_checked(),
+                    identity.clone().div_lower_triangular(a.clone()),
+                    identity.div_lower_triangular_checked(a.clone()),
+                    zero.clone().div_lower_triangular(a.clone()),
+                    zero.div_lower_triangular_checked(a.clone()),
+                ]
+            };
+            for result in results {
+                assert_eq!(result, Err(problem));
+            }
+        };
+        for i in 0..$n {
+            for j in 0..$n {
+                if i == j {
+                    continue;
+                }
+                let mut a = $matrix::identity();
+                let mut expected = $matrix::identity();
+                a[i][j] = r(3);
+                expected[i][j] = r(-3);
+                let upper = i < j;
+                reject(&a, !upper, Problem::StructureMismatch);
+                assert_eq!(expected.clone() * a.clone(), $matrix::identity());
+                assert_eq!(a.clone().inverse_checked().unwrap(), expected);
+                assert_eq!(
+                    $matrix::identity().div_matrix_checked(a.clone()).unwrap(),
+                    expected
+                );
+
+                let quotient = if upper {
+                    assert_eq!(
+                        a.clone().upper_triangular_inverse_checked().unwrap(),
+                        expected
+                    );
+                    expected
+                        .clone()
+                        .div_upper_triangular_checked(a.clone())
+                        .unwrap()
+                } else {
+                    assert_eq!(
+                        a.clone().lower_triangular_inverse_checked().unwrap(),
+                        expected
+                    );
+                    expected
+                        .clone()
+                        .div_lower_triangular_checked(a.clone())
+                        .unwrap()
+                };
+                let mut twice = $matrix::identity();
+                twice[i][j] = r(-6);
+                assert_eq!(quotient, twice);
+                assert_eq!(quotient * a.clone(), expected);
+
+                a[i][j] = unknown_zero();
+                assert_eq!(a[i][j].zero_status(), ZeroKnowledge::Unknown);
+                reject(&a, !upper, Problem::UnknownZero);
+                assert_eq!(a[i][j].zero_status(), ZeroKnowledge::Unknown);
+            }
+        }
+
+        // A later witness proves a mismatch despite the first unknown.
+        // A zero pivot cannot establish singularity until shape is known.
+        for (upper, first, last) in [
+            (true, (1, 0), ($n - 1, $n - 2)),
+            (false, (0, 1), ($n - 2, $n - 1)),
+        ] {
+            let mut a = $matrix::identity();
+            a[0][0] = Real::zero();
+            a[first.0][first.1] = unknown_zero();
+            reject(&a, upper, Problem::UnknownZero);
+            a[last.0][last.1] = Real::pi();
+            reject(&a, upper, Problem::StructureMismatch);
+            a[first.0][first.1] = Real::zero();
+            a[last.0][last.1] = Real::zero();
+            reject(&a, upper, Problem::DivideByZero);
+        }
+    }};
+}
+
+/// Check all six possible off-diagonal mutations of the 3×3 identity.
+#[test]
+fn matrix3_triangular_operations_check_the_current_operand() {
+    triangular_shape_cases!(Matrix3, 3);
+}
+
+/// Check all twelve possible off-diagonal mutations of the 4×4 identity.
+#[test]
+fn matrix4_triangular_operations_check_the_current_operand() {
+    triangular_shape_cases!(Matrix4, 4);
+}
+
+/// The trigonometric identity has no cheap zero proof when first built.
+/// Exact reduction must admit it without a separate warm-up call.
+#[test]
+fn triangular_shape_accepts_an_uncached_symbolic_zero() {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let zero = &sine * &sine + &cosine * &cosine - Real::one();
+    assert_eq!(zero.zero_status(), ZeroKnowledge::Unknown);
+    let mut a = Matrix3::identity();
+    a[1][0] = zero;
+    assert_eq!(
+        a.clone().upper_triangular_inverse_checked(),
+        Ok(Matrix3::identity())
+    );
+    assert_eq!(
+        Matrix3::identity().div_upper_triangular(a),
+        Ok(Matrix3::identity())
+    );
+}
+
+/// A later exact reduction can prove the matrix is not lower triangular,
+/// even when an earlier entry has no rational form. The difference from
+/// the unit-circle identity is exactly 2⁻⁶⁰ and cannot be rounded away.
+#[test]
+fn triangular_shape_detects_symbolic_nonzero_after_an_unknown() {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let mut a = Matrix3::identity();
+    a[0][1] = unknown_zero();
+    a[1][2] = &sine * &sine + &cosine * &cosine - (r(1) - frac(1, 1_u64 << 60));
+    assert_eq!(a[1][2].zero_status(), ZeroKnowledge::Unknown);
+    assert_eq!(
+        a.lower_triangular_inverse_checked(),
+        Err(Problem::StructureMismatch)
+    );
+}
+
+/// A stopped symbolic shape check can be retried on the same matrix.
+/// A structural mismatch in another entry settles the question before reduction.
+#[test]
+fn triangular_shape_defers_reduction_and_observes_cancellation() {
+    use std::sync::atomic::Ordering;
+    let signal = abort_signal();
+    let mut a = Matrix4::identity();
+    a[0][1] = unknown_zero();
+    a[0][1].abort(signal.clone());
+    signal.store(true, Ordering::Relaxed);
+    a[2][3] = r(1);
+    assert_eq!(
+        a.clone().lower_triangular_inverse(),
+        Err(Problem::StructureMismatch)
+    );
+    a[2][3] = r(0);
+    assert_eq!(
+        Matrix4::zero().div_lower_triangular_checked(a.clone()),
+        Err(Problem::Cancelled)
+    );
+    signal.store(false, Ordering::Relaxed);
+    assert_eq!(
+        Matrix4::zero().div_lower_triangular_checked(a),
+        Err(Problem::UnknownZero)
+    );
+}
+
+/// On rejection, check the discardable entries exactly once, before any
+/// pivot guard or reciprocal. This fixture needs no numerical sign search.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn triangular_shape_precedes_checked_pivots() {
+    use hyperreal::dispatch_trace as trace;
+    let mut right = Matrix4::identity();
+    right[1][0] = unknown_zero();
+    let left = Matrix4::zero();
+    trace::reset();
+    let result = trace::with_recording(|| left.div_upper_triangular_checked(right));
+    assert_eq!(result, Err(Problem::UnknownZero));
+    let rows = trace::take_trace();
+    assert_eq!(rows.path_count("real", "zero_status", "zero-scale"), 5);
+    assert_eq!(
+        rows.path_count("real", "zero_status", "scaled-computable"),
+        1
+    );
+    assert_eq!(rows.operation_count("hyperlattice", "zero_guard"), 0);
+    assert_eq!(rows.operation_count("real", "certified_sign_until"), 0);
+    assert_eq!(rows.operation_count("real", "inverse"), 0);
 }
 
 /// Checks a triangular inverse by composition with identity and agreement across paths.

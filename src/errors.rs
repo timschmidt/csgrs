@@ -400,7 +400,8 @@ const fn scalar_error_kind(problem: hyperreal::Problem) -> ValidationErrorKind {
         | Problem::SqrtNegative
         | Problem::NotANumber
         | Problem::Infinity
-        | Problem::DimensionMismatch => ValidationErrorKind::InvalidInput,
+        | Problem::DimensionMismatch
+        | Problem::StructureMismatch => ValidationErrorKind::InvalidInput,
         _ => ValidationErrorKind::Geometry,
     }
 }

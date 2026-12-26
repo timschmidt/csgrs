@@ -103,6 +103,7 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
         (Problem::Infinity, ValidationErrorKind::InvalidInput),
         (Problem::NotANumber, ValidationErrorKind::InvalidInput),
         (Problem::DimensionMismatch, ValidationErrorKind::InvalidInput),
+        (Problem::StructureMismatch, ValidationErrorKind::InvalidInput),
         (Problem::OutOfRange, ValidationErrorKind::Geometry),
     ] {
         let curve = CurveError::from(problem);

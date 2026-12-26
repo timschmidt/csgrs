@@ -63602,6 +63602,96 @@ Local evidence branch `rustdoc-dimension-projection-20261226` at
 `docs/evidence/2026-12-26-dimension-projection`
 (93 files, 529,209 bytes, digest `1c2285aae6e4300eaa4fd201f45f271fcdc03ad45d71c2f7eda33e2c641ecff9`).
 
+## Triangular shape checks (26 December 2026)
+
+Reviewed the sixteen named triangular inverse and right-division
+methods, their substitution kernels, diagonal guards and the
+structural dispatch boundary in `crates/hyperlattice/src/matrix/core.rs`.
+Followed the fixtures in `crates/hyperlattice/tests/matrix.rs` and
+`crates/hyperlattice/tests/matrix_api_surface_coverage.rs`, and the
+named benchmark callers in
+`crates/hyperlattice/benches/mathbench/matrix_ops.rs`.
+Reviewed the relevant zero and rational-form evidence in
+`crates/hyperreal/src/real/arithmetic/facts.rs`, the new category in
+`crates/hyperreal/src/problem.rs`, its classification in
+`src/errors.rs` and the wrapper tests in
+`tests/scalar_certificate_failures.rs`. This is the P1, P3, P6 and
+P35–P37 review of these paths.
+
+### Exact right solves
+
+For each off-diagonal position `i,j`, the inverse of `I + 3 Eij` is
+`I − 3 Eij` because the square of that matrix unit vanishes. On
+`1c3e5eeb0`, passing the opposite orientation to either named inverse
+or right division of identity returned an incorrect success. The
+old API left shape to the caller, including on checked paths. All
+72 results failed composition with the original matrix. The general
+checked methods recovered the expected inverse and quotient.
+
+The public boundary now reads the current operand. A certified
+nonzero in the omitted triangle gives `Problem::StructureMismatch`
+before inspecting pivots, including for a zero dividend. The
+modeling error preserves that cause as invalid input. General
+dispatch still supplies its own shape evidence to the private
+kernels. Neither the substitution order nor the diagonal policies
+changed.
+
+The first guard rejected an uncached `sin²(e) + cos²(e) − 1`.
+Running exact reduction outside the method made the same call
+succeed. The final guard records unresolved positions in the
+existing row-major mask and tries exact rational reduction there
+after all cheap checks. It accepts this identity on the first call.
+A later nonzero can settle the mismatch despite an earlier unknown.
+One fixture uses an exact difference of 2⁻⁶⁰. An unresolved required
+zero still gives `UnknownZero`. These methods cannot prove every
+true symbolic identity.
+
+The regression cases check all eighteen positions, both sizes,
+diagonal failures, zero dividends and further right division.
+A traced rejection checks six scalar status calls before any pivot
+guard or reciprocal. An asserted signal around reduction gives
+`Cancelled` and the fixture can retry. Polls cover the current
+entry around reduction only. Neither the finite mask nor these
+observations bound scalar work, memory or cancellation latency.
+See [caller guidance](../MIGRATIONS.md#triangular-inverses-and-right-division-2026-12-26)
+and [measurements](feature-tradeoffs.md#triangular-shape-checks-26-december-2026).
+
+### Verification
+
+The final probe found zero wrong successes. The native Hyperlattice
+selection passed 140 all-feature and 137 no-default tests including
+doctests. WASI passed 75 matrix and 15 surface tests. The two
+configurations passed 27 and 25 selected Hyperreal tests and 35
+and 28 csgrs scalar and transform tests. Affected Clippy runs,
+workspace formatting, 24 triangular benchmark smoke cases and
+13 interval inventory checks passed. No interval records changed.
+
+Public, private and hidden builds passed with links checked in both
+configurations. The counts below are all features followed by no
+default features. Ordinary private pages omit compiler equality
+checks. Each distinct definition has a verified link in the
+separate generated supplement.
+
+| Library | Local fields | Documented non-derived JSON items | Omitted page occurrences | Supplemented definitions |
+| --- | ---: | ---: | ---: | ---: |
+| Hyperreal | 532 / 459 | 3,422 / 3,098 | 84 / 72 | 51 / 39 |
+| Hyperlattice | 166 / 166 | 1,504 / 1,479 | 43 / 43 | 23 / 23 |
+| csgrs | 522 / 299 | 2,249 / 1,110 | 66 / 60 | 42 / 36 |
+
+Expanded all-feature tests matched 75 matrix, 15 surface and ten
+scalar wrapper registrations. All 730 declarations in the five
+changed Rust files had literal documentation. Across the repository
+the scan found 1,250 documented block-local declarations and 100,380
+literal declarations out of 102,145. It resolved 1,762 modules to
+1,455 documented sources and checked three README inclusions.
+These automated counts leave the wider semantic audit open.
+The owner waived full workflow validation.
+
+Local evidence branch `rustdoc-triangular-shape-20261226` at
+`b0dbddc19b932dd1d1645672cfea242af2102036` retains
+`docs/evidence/2026-12-26-triangular-shape`
+(131 files, 681,517 bytes, digest `3cc62d469d49dc495fa8177da1f8cf3ebb0475d66b69aa43db7b665fd8829df5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64048,8 +64138,11 @@ from `crates/hypersolve/src/root_isolation.rs` and
 [symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
 through sign availability at the switching surface and cancellation
 between polls. Check regenerated chart parameter origins on B-rep
-replay, including sphere-pair edges. Review the trusted shape
-assumptions in named triangular quotients in Hyperlattice. Follow
+replay, including sphere-pair edges. Follow [triangular shape checks](#triangular-shape-checks-26-december-2026)
+into the other caller-established matrix forms in
+`crates/hyperlattice/src/matrix/core.rs`. Check repeated signed
+axes, singular permutation division, the orthonormal affine inverse
+and the assumptions carried through attachments and B-rep charts. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.

@@ -482,6 +482,22 @@ fn signed_axis4_from_index(index: usize, negative: bool) -> Option<SignedAxis4> 
 /// Entries are publicly editable. `PartialEq` delegates to scalar structural
 /// equality; it does not decide equality of all represented real values.
 /// Changing entries does not update previously returned structural facts.
+///
+/// # Triangular operations
+///
+/// Named triangular inverses and right divisions check the current matrix
+/// or divisor before using a substitution formula. The shape check visits
+/// the three required zeros in row order. Any known nonzero gives
+/// [`Problem::StructureMismatch`]. If structural and cached evidence
+/// leaves entries unresolved, the check tries [`Real::exact_rational_normal_form`]
+/// on those entries. A nonzero form settles the mismatch even after
+/// an undecided entry. Otherwise any missing proof gives [`Problem::UnknownZero`].
+///
+/// Each reduction polls its entry's stop flag before and after the call.
+/// An observed request gives [`Problem::Cancelled`]. This does not bound
+/// scalar work, memory or cancellation latency. Cheap shape checks and
+/// pivot guards do not poll. The checked methods additionally require
+/// known nonzero diagonal entries before any reciprocal.
 #[derive(Debug, PartialEq)]
 pub struct Matrix3(
     /// Matrix entries in row-major order.
@@ -510,6 +526,22 @@ pub struct Matrix3(
 /// assert_eq!(x * right, left);
 /// # Ok::<(), hyperlattice::Problem>(())
 /// ```
+///
+/// # Triangular operations
+///
+/// Named triangular inverses and right divisions check the current matrix
+/// or divisor before using a substitution formula. The shape check visits
+/// the six required zeros in row order. Any known nonzero gives
+/// [`Problem::StructureMismatch`]. If structural and cached evidence
+/// leaves entries unresolved, the check tries [`Real::exact_rational_normal_form`]
+/// on those entries. A nonzero form settles the mismatch even after
+/// an undecided entry. Otherwise any missing proof gives [`Problem::UnknownZero`].
+///
+/// Each reduction polls its entry's stop flag before and after the call.
+/// An observed request gives [`Problem::Cancelled`]. This does not bound
+/// scalar work, memory or cancellation latency. Cheap shape checks and
+/// pivot guards do not poll. The checked methods additionally require
+/// known nonzero diagonal entries before any reciprocal.
 #[derive(Debug, PartialEq)]
 pub struct Matrix4(
     /// Matrix entries in row-major order.
@@ -3922,6 +3954,86 @@ fn invert_matrix3_by_diagonal_checked(matrix: &[[Real; 3]; 3]) -> BlasResult<[[R
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
     invert_matrix3_by_diagonal(matrix)
+}
+
+/// The part of a triangular operand that can contain nonzero entries.
+enum Triangle {
+    /// The diagonal and entries to its right.
+    Upper,
+    /// The diagonal and entries to its left.
+    Lower,
+}
+
+/// Check the entries a named triangular kernel would discard, in row order.
+///
+/// Cache unresolved positions in the native matrix mask. Any known nonzero
+/// rejects the shape before symbolic work, even after an unknown. General
+/// dispatch already proves its shape and calls the private kernels directly.
+#[inline]
+fn require_triangular<const N: usize>(
+    matrix: &[[Real; N]; N],
+    triangle: Triangle,
+) -> BlasResult<()> {
+    const { assert!(N == 3 || N == 4) };
+    let mut pending = 0_u16;
+    for (i, row) in matrix.iter().enumerate() {
+        let columns = match triangle {
+            Triangle::Upper => 0..i,
+            Triangle::Lower => i + 1..N,
+        };
+        for j in columns {
+            match row[j].zero_status() {
+                ZeroKnowledge::Zero => {}
+                ZeroKnowledge::NonZero => return Err(Problem::StructureMismatch),
+                ZeroKnowledge::Unknown => pending |= matrix_entry_bit::<N>(i, j),
+            }
+        }
+    }
+    if pending == 0 {
+        return Ok(());
+    }
+    resolve_required_zeros(matrix, pending)
+}
+
+/// Try exact rational reduction only for unresolved positions in the
+/// 3×3 or 4×4 row-major mask supplied by [`require_triangular`].
+///
+/// An unavailable form leaves the entry undecided. A later proof of
+/// nonzero still settles the shape. Poll the current entry around its
+/// reduction. Neither the mask size nor these polls bound scalar work.
+#[cold]
+fn resolve_required_zeros<const N: usize>(
+    matrix: &[[Real; N]; N],
+    mut pending: u16,
+) -> BlasResult<()> {
+    let mut unresolved = false;
+    while pending != 0 {
+        let index = pending.trailing_zeros() as usize;
+        pending &= pending - 1;
+        let entry = &matrix[index / N][index % N];
+        let cancelled = || {
+            entry
+                .abort_signal()
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        if cancelled() {
+            return Err(Problem::Cancelled);
+        }
+        let reduced = entry.exact_rational_normal_form();
+        if cancelled() {
+            return Err(Problem::Cancelled);
+        }
+        match reduced {
+            Some(value) if !value.is_zero() => return Err(Problem::StructureMismatch),
+            Some(_) => {}
+            None => unresolved = true,
+        }
+    }
+    if unresolved {
+        Err(Problem::UnknownZero)
+    } else {
+        Ok(())
+    }
 }
 
 /// Inverts a caller-certified upper-triangular 3×3 matrix by explicit substitution.
@@ -11216,102 +11328,131 @@ impl Matrix3 {
         ]))
     }
 
-    /// Inverts a caller-established upper-triangular matrix by substitution.
+    /// Inverts an upper-triangular matrix by substitution.
     ///
-    /// The entries below the diagonal must be zero. This precondition is not
-    /// validated: those entries are ignored and the output lower triangle is zero.
-    /// Constructs three ordinary diagonal reciprocals in index order, then the
-    /// upper inverse entries. Scalar inverse errors propagate; unknown zero status
-    /// is not separately rejected. Use [`Self::inverse`] for unclassified matrices.
+    /// Entries below the diagonal of `self` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::inverse`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 2 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Substitution gives the three off-diagonal entries directly.
     pub fn upper_triangular_inverse(self) -> BlasResult<Self> {
         trace_matrix!("method", "upper-triangular3-inverse");
+        require_triangular(&self.0, Triangle::Upper)?;
         Ok(Self(invert_matrix3_upper_triangular(&self.0)?))
     }
 
-    /// Guards diagonal divisors before the known upper-triangular inverse schedule.
+    /// Requires known nonzero pivots for upper-triangular inversion.
     ///
-    /// Retains the unvalidated shape precondition of [`Self::upper_triangular_inverse`].
-    /// Checks diagonal entries from index zero to two before any reciprocal:
-    /// zero returns `DivideByZero`, unknown returns `UnknownZero`, with no refinement
-    /// by these guards. A successful guard does not validate triangular shape.
+    /// First checks the required zeros below the diagonal as in
+    /// [`Self::upper_triangular_inverse`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 2 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn upper_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "upper-triangular3-inverse-checked");
+        require_triangular(&self.0, Triangle::Upper)?;
         Ok(Self(invert_matrix3_upper_triangular_checked(&self.0)?))
     }
 
-    /// Inverts a caller-established lower-triangular matrix by substitution.
+    /// Inverts a lower-triangular matrix by substitution.
     ///
-    /// The entries above the diagonal must be zero; they are ignored rather than
-    /// validated, and the output upper triangle is zero. Takes ordinary diagonal
-    /// reciprocals from index zero to two before constructing the lower inverse.
-    /// Scalar errors propagate without a separate known-nonzero guard. Use
-    /// [`Self::inverse`] when triangular shape has not been established.
+    /// Entries above the diagonal of `self` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::inverse`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 2 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Substitution gives the three off-diagonal entries directly.
     pub fn lower_triangular_inverse(self) -> BlasResult<Self> {
         trace_matrix!("method", "lower-triangular3-inverse");
+        require_triangular(&self.0, Triangle::Lower)?;
         Ok(Self(invert_matrix3_lower_triangular(&self.0)?))
     }
 
-    /// Guards the three diagonal divisors before known lower-triangular inversion.
+    /// Requires known nonzero pivots for lower-triangular inversion.
     ///
-    /// The shape precondition of [`Self::lower_triangular_inverse`] remains unchecked.
-    /// Guards run in ascending index order before all reciprocals, returning
-    /// `DivideByZero` for zero or `UnknownZero` for unknown status without refinement.
-    /// Successful divisor checks alone do not certify the matrix shape.
+    /// First checks the required zeros above the diagonal as in
+    /// [`Self::lower_triangular_inverse`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 2 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn lower_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "lower-triangular3-inverse-checked");
+        require_triangular(&self.0, Triangle::Lower)?;
         Ok(Self(invert_matrix3_lower_triangular_checked(&self.0)?))
     }
 
-    /// Solves `X * divisor = self` for a caller-established upper-triangular divisor.
+    /// Solves `X * divisor = self` for an upper-triangular divisor.
     ///
-    /// The dividend is unrestricted. The divisor's lower triangle must be zero;
-    /// it is ignored, not validated. Computes three shared ordinary diagonal
-    /// reciprocals, then solves each row's coordinates from zero to two. Does not
-    /// materialize an inverse. Scalar reciprocal failures propagate, including
-    /// for a zero dividend; there is no separate known-nonzero guard.
+    /// Entries below the diagonal of `divisor` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::div_matrix_checked`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 2 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Solves each unrestricted dividend row in increasing column order.
+    /// The rows share the reciprocals without materializing an inverse.
     pub fn div_upper_triangular(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-upper-triangular3");
+        require_triangular(&divisor.0, Triangle::Upper)?;
         Ok(Self(divide_matrix3_by_upper_triangular(
             self.0, &divisor.0,
         )?))
     }
 
-    /// Checks diagonal divisors before the known upper-triangular right solve.
+    /// Requires known nonzero pivots for right division by an upper-triangular matrix.
     ///
-    /// Retains the unchecked shape precondition of [`Self::div_upper_triangular`].
-    /// Guards diagonal entries zero through two before constructing reciprocals or
-    /// solving rows. The first zero/unknown returns `DivideByZero`/`UnknownZero`
-    /// without refinement by the guard; no partial quotient is returned.
+    /// First checks the required zeros below the diagonal as in
+    /// [`Self::div_upper_triangular`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 2 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn div_upper_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-upper-triangular3-checked");
+        require_triangular(&divisor.0, Triangle::Upper)?;
         Ok(Self(divide_matrix3_by_upper_triangular_checked(
             self.0, &divisor.0,
         )?))
     }
 
-    /// Solves `X * divisor = self` for a caller-established lower-triangular divisor.
+    /// Solves `X * divisor = self` for a lower-triangular divisor.
     ///
-    /// The dividend is unrestricted. The divisor's upper triangle must be zero;
-    /// it is ignored, not validated. Takes three shared ordinary reciprocals in
-    /// ascending diagonal order, then solves each row's coordinates two, one, zero.
-    /// No inverse matrix is built. Scalar errors propagate without a separate
-    /// known-nonzero guard, even when the dividend is zero.
+    /// Entries above the diagonal of `divisor` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::div_matrix_checked`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 2 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Solves each unrestricted dividend row in decreasing column order.
+    /// The rows share the reciprocals without materializing an inverse.
     pub fn div_lower_triangular(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-lower-triangular3");
+        require_triangular(&divisor.0, Triangle::Lower)?;
         Ok(Self(divide_matrix3_by_lower_triangular(
             self.0, &divisor.0,
         )?))
     }
 
-    /// Checks diagonal divisors before the known lower-triangular right solve.
+    /// Requires known nonzero pivots for right division by a lower-triangular matrix.
     ///
-    /// Retains the unchecked shape precondition of [`Self::div_lower_triangular`].
-    /// Guards ascend from diagonal index zero to two, although the later row solves
-    /// run in reverse coordinate order. The first zero/unknown returns
-    /// `DivideByZero`/`UnknownZero` before reciprocals; guards do not refine or
-    /// certify triangular shape, and failure returns no partial quotient.
+    /// First checks the required zeros above the diagonal as in
+    /// [`Self::div_lower_triangular`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 2 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn div_lower_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-lower-triangular3-checked");
+        require_triangular(&divisor.0, Triangle::Lower)?;
         Ok(Self(divide_matrix3_by_lower_triangular_checked(
             self.0, &divisor.0,
         )?))
@@ -12204,106 +12345,131 @@ impl Matrix4 {
         ]))
     }
 
-    /// Inverts a caller-established upper-triangular matrix by row substitution.
+    /// Inverts an upper-triangular matrix by substitution.
     ///
-    /// Requires every entry below the diagonal to be zero; this shape is not checked.
-    /// Constructs four diagonal reciprocals in ascending index order, then solves
-    /// rows of `X*self = I`, visiting columns from each diagonal upward. Entries below
-    /// the diagonal remain zero. Scalar inverse errors propagate; invalid shape can
-    /// produce an incorrect inverse without a typed shape error.
+    /// Entries below the diagonal of `self` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::inverse`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 3 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Solves each row of `X * self = I` in increasing column order.
     pub fn upper_triangular_inverse(self) -> BlasResult<Self> {
         trace_matrix!("method", "upper-triangular4-inverse");
+        require_triangular(&self.0, Triangle::Upper)?;
         Ok(Self(invert_matrix4_by_upper_triangular(&self.0)?))
     }
 
-    /// Checks diagonal nonzero facts before known upper-triangular inversion.
+    /// Requires known nonzero pivots for upper-triangular inversion.
     ///
-    /// Guards entries 0 through 3 before any reciprocal, using structural/cached zero
-    /// knowledge without initiating refinement in the guards. The first zero yields
-    /// `DivideByZero`; the first unknown yields `UnknownZero`. Successful guards
-    /// then use the schedule of [`Self::upper_triangular_inverse`], including native inverse
-    /// errors. Checked does not validate the required zero entries below the diagonal.
+    /// First checks the required zeros below the diagonal as in
+    /// [`Self::upper_triangular_inverse`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 3 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn upper_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "upper-triangular4-inverse-checked");
+        require_triangular(&self.0, Triangle::Upper)?;
         Ok(Self(invert_matrix4_by_upper_triangular_checked(&self.0)?))
     }
 
-    /// Inverts a caller-established lower-triangular matrix by row substitution.
+    /// Inverts a lower-triangular matrix by substitution.
     ///
-    /// Requires every entry above the diagonal to be zero, without checking shape.
-    /// Constructs four diagonal reciprocals in ascending index order, then solves
-    /// rows of `X*self = I` with columns decreasing from each diagonal. Entries above
-    /// the diagonal remain zero. Native inverse errors propagate; supplied entries
-    /// above the diagonal are ignored rather than rejected.
+    /// Entries above the diagonal of `self` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::inverse`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 3 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Solves each row of `X * self = I` in decreasing column order.
     pub fn lower_triangular_inverse(self) -> BlasResult<Self> {
         trace_matrix!("method", "lower-triangular4-inverse");
+        require_triangular(&self.0, Triangle::Lower)?;
         Ok(Self(invert_matrix4_by_lower_triangular(&self.0)?))
     }
 
-    /// Checks diagonal nonzero facts before known lower-triangular inversion.
+    /// Requires known nonzero pivots for lower-triangular inversion.
     ///
-    /// Guards entries 0 through 3 in ascending order even though subsequent row
-    /// substitution visits columns in reverse. All guards precede reciprocals;
-    /// structural/cached zero gives `DivideByZero` and unknown gives `UnknownZero`,
-    /// without refinement in the guard. Uses the schedule of [`Self::lower_triangular_inverse`]
-    /// after success. Required zero entries above the diagonal are not validated.
+    /// First checks the required zeros above the diagonal as in
+    /// [`Self::lower_triangular_inverse`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 3 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn lower_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "lower-triangular4-inverse-checked");
+        require_triangular(&self.0, Triangle::Lower)?;
         Ok(Self(invert_matrix4_by_lower_triangular_checked(&self.0)?))
     }
 
-    /// Solves `X*divisor = self` for a caller-established upper-triangular divisor.
+    /// Solves `X * divisor = self` for an upper-triangular divisor.
     ///
-    /// The divisor must be upper triangular with invertible diagonal; no shape check
-    /// is performed. Four reciprocals are constructed in ascending index order before
-    /// any row solve. Each dividend row is unrestricted and is solved from x0 through
-    /// x3, sharing reciprocals across sixteen result scalings. Native inverse errors
-    /// propagate. Entries below the divisor diagonal are ignored, so invalid shape
-    /// need not produce a typed error or the intended right quotient.
+    /// Entries below the diagonal of `divisor` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::div_matrix_checked`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 3 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Solves each unrestricted dividend row in increasing column order.
+    /// The rows share the reciprocals without materializing an inverse.
     pub fn div_upper_triangular(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-upper-triangular4");
+        require_triangular(&divisor.0, Triangle::Upper)?;
         Ok(Self(divide_matrix4_by_upper_triangular(
             self.0, &divisor.0,
         )?))
     }
 
-    /// Guards four divisor pivots before known upper-triangular right division.
+    /// Requires known nonzero pivots for right division by an upper-triangular matrix.
     ///
-    /// Checks structural/cached nonzero status in ascending diagonal order before
-    /// any reciprocal or quotient row. Stops at the first `DivideByZero` or
-    /// `UnknownZero`, without guard refinement, then uses the schedule of
-    /// [`Self::div_upper_triangular`]. The dividend is unrestricted; the divisor's
-    /// upper-triangular shape remains an unchecked caller precondition.
+    /// First checks the required zeros below the diagonal as in
+    /// [`Self::div_upper_triangular`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 3 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn div_upper_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-upper-triangular4-checked");
+        require_triangular(&divisor.0, Triangle::Upper)?;
         Ok(Self(divide_matrix4_by_upper_triangular_checked(
             self.0, &divisor.0,
         )?))
     }
 
-    /// Solves `X*divisor = self` for a caller-established lower-triangular divisor.
+    /// Solves `X * divisor = self` for a lower-triangular divisor.
     ///
-    /// Requires lower-triangular shape without checking entries above the diagonal.
-    /// Constructs four diagonal reciprocals in ascending index order, then solves
-    /// each unrestricted dividend row from x3 down to x0, sharing those reciprocals
-    /// across sixteen result scalings. Scalar inverse errors propagate. Invalid shape
-    /// is not rejected, and ignored upper entries can invalidate the quotient.
+    /// Entries above the diagonal of `divisor` must be known zero.
+    /// The [shape check](Self#triangular-operations) distinguishes a proven
+    /// mismatch, missing zero evidence and cancelled exact reduction.
+    /// Use [`Self::div_matrix_checked`] for an unclassified matrix.
+    ///
+    /// Takes ordinary reciprocals of pivots 0 through 3 in order.
+    /// Each can refine the pivot sign and return a scalar error.
+    /// Solves each unrestricted dividend row in decreasing column order.
+    /// The rows share the reciprocals without materializing an inverse.
     pub fn div_lower_triangular(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-lower-triangular4");
+        require_triangular(&divisor.0, Triangle::Lower)?;
         Ok(Self(divide_matrix4_by_lower_triangular(
             self.0, &divisor.0,
         )?))
     }
 
-    /// Guards four divisor pivots before known lower-triangular right division.
+    /// Requires known nonzero pivots for right division by a lower-triangular matrix.
     ///
-    /// Checks diagonal entries 0 through 3 before reciprocals, despite the subsequent
-    /// reverse coordinate solve. Structural/cached zero and unknown return
-    /// `DivideByZero` and `UnknownZero` respectively, without guard refinement.
-    /// After success, uses the schedule of [`Self::div_lower_triangular`]. Checked does not
-    /// validate the required zero upper entries or constrain the dividend's shape.
+    /// First checks the required zeros above the diagonal as in
+    /// [`Self::div_lower_triangular`]. A proven violation gives
+    /// [`Problem::StructureMismatch`]. Unresolved or cancelled checks propagate.
+    /// Then checks pivots 0 through 3 in order,
+    /// stopping at the first zero (`DivideByZero`) or unknown (`UnknownZero`).
+    /// Pivot guards use existing evidence only and precede all reciprocals.
     pub fn div_lower_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-lower-triangular4-checked");
+        require_triangular(&divisor.0, Triangle::Lower)?;
         Ok(Self(divide_matrix4_by_lower_triangular_checked(
             self.0, &divisor.0,
         )?))
