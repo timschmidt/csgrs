@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Cubic contacts and conic inverse visits use selected-root order when
+an enclosure straddles a boundary. Read domain labels as membership
+of the selected value. Cubic projections can use a coordinate image
+when the rational map solver cannot accept the segment coefficients.
+
 Line contacts with cubics and rational quadratics now report
 `ContactFailure(BezierContactFailure)` when a selected root proof
 runs out of work or checked storage. Handle this case in exhaustive

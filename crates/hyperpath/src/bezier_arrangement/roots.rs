@@ -28,12 +28,13 @@ fn check_work() -> Result<(), BezierContactFailure> {
 }
 
 /// Isolate one line equation. Recover each rational parameter before
-/// mapping that visit, preserving solver order. A refused proof aborts
-/// the list. Empty evidence alone still cannot certify exclusion.
+/// mapping that visit, preserving solver order. A refused selection
+/// or boundary comparison aborts the list. Empty evidence alone still
+/// cannot certify exclusion.
 pub(super) fn contact_roots<T>(
     analysis: &ProblemAnalysis<'_>,
     policy: PredicatePolicy,
-    mut visit: impl FnMut(AlgebraicRootRepresentation) -> T,
+    mut visit: impl FnMut(AlgebraicRootRepresentation) -> Result<T, BezierContactFailure>,
 ) -> Result<Vec<T>, BezierContactFailure> {
     let reports = represent_univariate_algebraic_roots(
         analysis,
@@ -53,7 +54,7 @@ pub(super) fn contact_roots<T>(
             .try_reserve_exact(report.roots.len())
             .map_err(|_| BezierContactFailure::StorageUnavailable)?;
         for root in report.roots {
-            visits.push(visit(with_rational_witness(root, policy)?));
+            visits.push(visit(with_rational_witness(root, policy)?)?);
         }
     }
     Ok(visits)
@@ -190,6 +191,92 @@ fn small_rational_visit(
         }
     }
     None
+}
+
+/// Test a coordinate or normalized projection against a closed extent.
+/// Accept an enclosed isolator or reject a separated one immediately.
+/// If a bound cuts through the bracket, compare the selected value with
+/// that bound. The original isolator remains available for replay.
+pub(crate) fn image_in_closed_interval(
+    root: &AlgebraicRootRepresentation,
+    min: &Real,
+    max: &Real,
+    policy: PredicatePolicy,
+) -> Result<Option<bool>, BezierContactFailure> {
+    let lower = compare_reals(&root.interval.lower, min, policy).value();
+    let upper = compare_reals(&root.interval.upper, max, policy).value();
+    if matches!(lower, Some(Ordering::Equal | Ordering::Greater))
+        && matches!(upper, Some(Ordering::Equal | Ordering::Less))
+    {
+        return Ok(Some(true));
+    }
+    let before = compare_reals(&root.interval.upper, min, policy).value();
+    let after = compare_reals(&root.interval.lower, max, policy).value();
+    if before == Some(Ordering::Less) || after == Some(Ordering::Greater) {
+        return Ok(Some(false));
+    }
+    selected_in_bounds(root, min, max, lower, upper, policy)
+}
+
+/// Test a selected source parameter on the closed unit domain. Prefer a
+/// native witness. Otherwise preserve all four source bound comparisons
+/// before requesting an exact order at a straddled endpoint.
+pub(super) fn source_in_unit_interval(
+    root: &AlgebraicRootRepresentation,
+    policy: PredicatePolicy,
+) -> Result<Option<bool>, BezierContactFailure> {
+    if let Some(exact) = root.exact_point_witness() {
+        return Ok(super::parameter_in_unit_interval(exact, policy));
+    }
+    let min = Real::zero();
+    let lower = compare_reals(&root.interval.lower, &min, policy).value();
+    let max = Real::one();
+    let upper = compare_reals(&root.interval.upper, &max, policy).value();
+    let before = compare_reals(&root.interval.upper, &Real::zero(), policy).value();
+    let after = compare_reals(&root.interval.lower, &Real::one(), policy).value();
+    if before == Some(Ordering::Less) || after == Some(Ordering::Greater) {
+        return Ok(Some(false));
+    }
+    selected_in_bounds(root, &min, &max, lower, upper, policy)
+}
+
+/// Finish membership using the lower and upper enclosure comparisons
+/// already made by the caller. Either strict exclusion suffices even if
+/// the other side is undecided. A refused proof interrupts the schedule.
+fn selected_in_bounds(
+    root: &AlgebraicRootRepresentation,
+    min: &Real,
+    max: &Real,
+    lower: Option<Ordering>,
+    upper: Option<Ordering>,
+    policy: PredicatePolicy,
+) -> Result<Option<bool>, BezierContactFailure> {
+    let lower = match lower {
+        Some(Ordering::Equal | Ordering::Greater) => Some(true),
+        _ => compare_contact_roots(
+            root,
+            &AlgebraicRootRepresentation::from_exact_value(min),
+            policy,
+        )?
+        .map(|order| order != Ordering::Less),
+    };
+    if lower == Some(false) {
+        return Ok(Some(false));
+    }
+    let upper = match upper {
+        Some(Ordering::Equal | Ordering::Less) => Some(true),
+        _ => compare_contact_roots(
+            root,
+            &AlgebraicRootRepresentation::from_exact_value(max),
+            policy,
+        )?
+        .map(|order| order != Ordering::Greater),
+    };
+    Ok(match (lower, upper) {
+        (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    })
 }
 
 /// Keep the direct witness and separated-bound comparisons cheap.

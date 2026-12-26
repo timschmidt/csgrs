@@ -59538,6 +59538,83 @@ Local evidence branch `rustdoc-hyperpath-line-contacts-20261225` at
 `docs/evidence/2026-12-25-hyperpath-line-contacts`
 (82 files, 578,832 bytes, digest `eec6b921d785e1d5b233a28006d767e471e84d7d97c51cba62471a97b6e2353b`).
 
+## Hyperpath selected domains (25 December 2026)
+
+**Reproduction.** On `24f0b53c3`, the cubic (3t², 2t³) meets y=1
+at 4x³=27. Integer cubing places the contact strictly between
+188988/100000 and 188989/100000. Under both policies the initial
+image enclosure crossed both segment bounds. The scheduler kept
+zero algebraic breakpoints in either direction and could not
+distinguish the two neighboring misses. A segment from zero to √5
+at the same height lost the visit even with certified point inclusion.
+At y=20000001/10000000 the source root lies beyond one but its
+domain was unknown. All six new geometric and retry regressions
+failed on that revision.
+
+**Review and decision.** Reviewed all of
+`crates/hyperpath/src/bezier_arrangement/roots.rs`, the affected
+support, coordinate and inverse classifiers in
+`crates/hyperpath/src/bezier_arrangement.rs`, projection and span
+consumers in `crates/hyperpath/src/mixed_cubic_arrangement.rs` and
+the added cases in `crates/hyperpath/tests/bezier_cells.rs`.
+Traced the conic and mixed schedule consumers and Hypersolve's
+selected order and affine transform. This is partial review of
+the larger files. Keep selected-value comparisons and coordinate
+transport (P4, P6, P8–P10, P19–P20, P35–P37).
+
+The original isolator can straddle a closed endpoint while strict
+comparison proves membership or exclusion. Keep the selection for
+replay and the outer bounds for conservative spans. When the
+normalized polynomial map lacks rational payloads, incidence
+B(t)=A+sD allows an affine transform of a certified coordinate
+with nonzero direction component. The projected selection keeps
+its source identifiers. Resource refusals still stop the schedule.
+A represented crossing alone grants no native cut or face walk.
+
+The tests cover both neighbors, reversal, shear, cubic and conic
+exterior parameters, the two coordinate axes, equality at 3√2/2,
+a native split at t=1/2, mixed replay and denial followed by retry.
+They use both public policies. The first implementation constructed
+an extra zero and one per interval selection. Reused the existing
+bounds and pinned the measured parent counts in a seventh regression.
+A debug build checks the constant image again, giving 381 zero
+constructions versus 377 in release. The first debug comparison
+reused an intermediate library. Rebuilt each package separately
+and verified equal report and trace text against the parent in
+both profiles. See the [measurements](feature-tradeoffs.md#hyperpath-selected-domains-25-december-2026).
+
+**Coverage and checks.** Literal documentation rose from 99,991
+of 101,751 parsed declarations to 99,997 of 101,757. The same 1,757
+module declarations resolve to 1,451 documented files and three
+more include READMEs. All 1,249 block-local declarations have
+literal docs. The four changed Rust files have 684 literal docs
+and three module declarations with documented targets. Two
+interval scans agreed on 32 candidates. Replaced the two retired
+helpers with three new entries and preserved all 439 review rows.
+All 13 interval inventory tests passed.
+
+Verified 79 rendered passages and 11 expanded descriptions. The
+test-enabled library inventory covered all sources and checked
+1,243 fields. Of 1,245 derived members, 144 compiler-generated Eq
+witnesses lacked private method prose. Verified the annotated
+companion index. Expanded test checks covered 14 library tests,
+82 Bézier cells, 448 path primitives and one storage test. Private
+Cargo and hidden library builds had zero link errors across 1,354
+and 1,293 pages respectively. Automated inventory remains separate
+from full semantic review.
+
+Hyperpath passed 685 debug and 685 release tests, eight doctests,
+527 native tests without defaults and 547 all-feature WASI tests.
+Formatting, all-feature all-target Hyperpath Clippy, private docs,
+the Bézier fuzz target check and all-feature library checks for
+Hyperpath, Hypercurve, HyperBREP and csgrs passed. The owner waived
+the full workflow matrix.
+
+Local evidence branch `rustdoc-hyperpath-domain-20261225` at
+`6077e67a6972ab51ae150a6c9707fc6fc7c5bbc5` retains
+`docs/evidence/2026-12-25-hyperpath-domain`
+(128 files, 943,740 bytes, digest `4dce52fe5680182f33b39214662523027d4a101889524ab1fd18d65122e4561c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59556,9 +59633,11 @@ matrix construction, integer determinants and interpolation below the
 rational map and polynomial norm output. Review storage for retained
 map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
-Check Hyperpath domain handling for unsupported scalar images and
-inconclusive line projections. Review storage for native splits and
-the remaining schedule and graph buffers.
+Review Hyperpath coordinate maps that lack a supported scalar
+representation even when a native source witness is available.
+Check cubic ray parameters and image comparisons at straddled
+bounds. Review storage for native splits and the remaining
+schedule and graph buffers.
 Check fallible storage in frame projections, retained translation
 contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and

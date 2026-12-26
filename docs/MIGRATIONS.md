@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath selected contact domains (2026-12-25)
+
+In Hyperpath 0.3.0, read `LineCubicAlgebraicRootDomain` and
+`LineRationalQuadraticBezierInverseRootDomain` as classifications of
+the selected parameter. An isolator can cross zero or one even after
+a strict comparison decides which side contains the root. Keep the
+original isolator for replay. Use the domain classification for
+membership. Treat span bounds as conservative enclosures.
+
+A narrow line segment can now retain a crossing whose coordinate
+enclosure extends beyond either endpoint. A projection outside the
+rational map solver's scalar domain can also reuse a selected coordinate
+by exact affine transport. Check the promotion list before using either
+visit as a native split. A represented visit alone cannot authorize a
+face walk.
+
 ## Hyperpath line contact failures (2026-12-25)
 
 In Hyperpath 0.3.0, add a `ContactFailure(reason)` arm to exhaustive

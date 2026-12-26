@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath selected domains (25 December 2026)
+
+Keep selected-root clipping and affine projection of a certified
+coordinate. The [regressions](rustdoc-audit.md#hyperpath-selected-domains-25-december-2026)
+distinguish the crossing from two neighboring misses and retain
+irrational endpoint hits in both directions. Medians below are in
+µs for 20 complete schedules after warmup. The first four rows
+compare 24 alternating release pairs on CPU 13 against `24f0b53c3`.
+The final three show 24 samples of newly retained visits. The older
+schedules omitted those visits and cannot serve as timing controls.
+
+| Input | STRICT | APPROXIMATE_512 |
+| --- | ---: | ---: |
+| Cubic crossing | 3,839 → 3,831 | 3,687 → 3,674 |
+| Nearby crossings | 8,586 → 8,593 | 8,601 → 8,578 |
+| Cubic axial inverses | 13,292 → 13,225 | 13,096 → 13,073 |
+| Conic axial inverses | 6,055 → 6,004 | 6,020 → 5,964 |
+| Narrow horizontal cut | 6,328 | 6,294 |
+| Horizontal segment of length √5 | 4,079 | 4,053 |
+| Endpoint at 3√2/2 | 13,793 | 13,720 |
+
+The controls matched in report and dispatch trace text within each
+profile. Release allocation counts, bytes requested and net and peak
+live bytes matched on the constructing thread through return. The
+three new cases peaked at 34,531, 25,816 and 42,664 bytes respectively
+on that measure. The strict nearby median rose by 7 µs. No speedup
+claim. The development probe gained 12,432 bytes of text and 200 of
+data and shed 344 of BSS. Shipped sizes were unmeasured. Revisit
+repeated comparison work across domains when profiling tight clips.
+
 ### Hyperpath line contacts (25 December 2026)
 
 Keep the typed refusals and size each visit row from the isolated

@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
 use hyperreal::{Real, RealExactSetFacts};
 use hypersolve::{
-    AlgebraicRootPolynomialImageReport, AlgebraicRootPolynomialImageStatus,
-    AlgebraicRootRepresentation, transform_algebraic_root_polynomial_image,
+    AlgebraicRootAffineTransformStatus, AlgebraicRootPolynomialImageReport,
+    AlgebraicRootPolynomialImageStatus, AlgebraicRootRepresentation,
+    transform_algebraic_root_affine, transform_algebraic_root_polynomial_image,
 };
 
 use crate::bezier::CubicBezier;
@@ -23,7 +24,8 @@ use crate::bezier_arrangement::{
     LineCubicBezierAlgebraicSupportRoot, LineCubicBezierIntersection,
     LineCubicBezierIntersectionClass, LineCubicBezierIntersectionReport,
     LineCubicBezierInverseBoundarySource, LineCubicBezierSupportOverlap, compare_contact_roots,
-    derivative_cubic_real, intersect_line_cubic_bezier,
+    derivative_cubic_real, image_in_closed_interval, intersect_line_cubic_bezier,
+    transformed_image_representation,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, build_line_cubic_cell_graph,
@@ -114,8 +116,9 @@ pub enum LineCubicBezierAlgebraicBreakpointDomain {
 
 /// A root of the cubic support equation with its point and normalized projection onto
 /// the directed line. The arrangement keeps a candidate here only after certifying
-/// both source domains. A separate promotion records whether native fragments can use
-/// it.
+/// both source domains. Membership refers to the selected values, so
+/// the isolators can extend beyond the finite domains. A separate
+/// promotion records whether native fragments can use the visit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicBreakpoint {
     /// Line segment index.
@@ -126,7 +129,9 @@ pub struct LineCubicBezierAlgebraicBreakpoint {
     pub cubic_parameter: AlgebraicRootRepresentation,
     /// Exact represented point image on the cubic.
     pub point_image: LineCubicBezierAlgebraicPointImage,
-    /// Exact represented normalized line parameter image.
+    /// Normalized line parameter. The projection polynomial is in the
+    /// cubic parameter. An affine transport of a selected coordinate can
+    /// supply its value when the rational image solver cannot use the map.
     pub line_parameter: AlgebraicRootPolynomialImageReport,
     /// Certified relation of the retained algebraic candidate to both source domains.
     pub domain: LineCubicBezierAlgebraicBreakpointDomain,
@@ -457,7 +462,8 @@ pub enum LineCubicBezierAlgebraicSourceSpanBoundary {
 /// Pair of adjacent boundaries in an ordered sequence padded by the original
 /// endpoints. Bounds run from the lower limit of the first selection to the upper
 /// limit of the second. Neighboring spans may overlap and endpoint visits may produce
-/// singleton spans.
+/// singleton spans. Outer bounds can extend beyond the unit domain
+/// when selected values were compared directly with the endpoints.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicSourceSpan {
     /// Source whose parameter space owns this span.
@@ -616,6 +622,11 @@ pub struct LineCubicBezierArrangementReport {
 /// Ordering and topology require certified comparisons even under a
 /// permissive policy. Inspect pair events and algebraic promotions to
 /// distinguish represented candidates from actual fragment boundaries.
+/// A strict comparison may retain a crossing even when its enclosure
+/// crosses a segment endpoint. A projection with nonrational coefficients
+/// can reuse a certified coordinate image through an exact affine map.
+/// Missing coordinate evidence or an unresolved projection can still
+/// prevent a split. A possible contact without a native promotion blocks walks.
 /// Degenerate lines, unresolved split ordering, point equality, local
 /// directions or required face areas can prevent a report.
 /// Denied solver work or unavailable checked storage for a contact
@@ -903,13 +914,11 @@ fn retained_algebraic_breakpoints(
 ) -> Result<Vec<LineCubicBezierAlgebraicBreakpoint>, BezierContactFailure> {
     let mut retained = Vec::new();
     for root in &intersection.algebraic_support_roots {
-        let Some(line_parameter) =
-            algebraic_line_parameter_image(line, curve, &root.parameter, policy)
-        else {
+        let Some(line_parameter) = algebraic_line_parameter_image(line, curve, root, policy) else {
             continue;
         };
         BezierContactFailure::check_image(&line_parameter)?;
-        let domain = classify_algebraic_breakpoint_domain(root, &line_parameter, policy);
+        let domain = classify_algebraic_breakpoint_domain(root, &line_parameter, policy)?;
         if domain == LineCubicBezierAlgebraicBreakpointDomain::InsideLineAndCurve {
             retained.push(LineCubicBezierAlgebraicBreakpoint {
                 line: line_index,
@@ -1522,31 +1531,56 @@ fn algebraic_cubic_overlap_boundary_point_interval(
     }
 }
 
-/// Map the selected root to the normalized line parameter. Preserve the solver status
-/// even if the image has no representation. Failed coefficient division yields no
-/// report.
+/// Map the selected visit to dot(B(t)−A,D)/dot(D,D). Keep the
+/// projection polynomial even when its coefficients require a different
+/// proof. On an unsupported scalar map, use the support incidence
+/// and one varying coordinate to transport its selected root. Failed
+/// coefficient division yields no report. No resource refusal is retried.
 fn algebraic_line_parameter_image(
     line: &LinePathSegment,
     curve: &CubicBezier,
-    root: &AlgebraicRootRepresentation,
+    root: &LineCubicBezierAlgebraicSupportRoot,
     policy: PredicatePolicy,
 ) -> Option<AlgebraicRootPolynomialImageReport> {
-    // The normalized line parameter is a polynomial image of the same cubic
-    // source parameter:
-    //
-    //     s(t) = dot(B(t)-L0, L1-L0) / |L1-L0|^2.
-    //
-    // Keeping this as a represented algebraic image gives the next scheduler
-    // stage an exact line-order witness without inserting an unorderable
-    // algebraic value into the existing rational breakpoint list. The image
-    // construction is the same Sylvester-resultant/Yap retained-object step
-    // used by the predicate layer.
     let coefficients = cubic_line_parameter_polynomial(line, curve)?;
-    Some(transform_algebraic_root_polynomial_image(
-        root,
-        &coefficients,
-        policy,
-    ))
+    let projection =
+        transform_algebraic_root_polynomial_image(&root.parameter, &coefficients, policy);
+    if projection.status != AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation {
+        return Some(projection);
+    }
+
+    // The support equation proves B(t) = A + sD at this selection.
+    // A single varying coordinate therefore gives the very same s,
+    // including when the segment runs backwards. The coordinate image
+    // carries the original root identifiers through the affine transport.
+    let (image, start, end) = match line.facts().axis_aligned {
+        Some(Axis::Y) => (&root.point_image.y, &line.start().y, &line.end().y),
+        Some(Axis::X) | None => (&root.point_image.x, &line.start().x, &line.end().x),
+    };
+    let Some(coordinate) = transformed_image_representation(image) else {
+        return Some(projection);
+    };
+    let Ok(scale) = Real::one() / (end - start) else {
+        return Some(projection);
+    };
+    let offset = -start * &scale;
+    let affine = transform_algebraic_root_affine(coordinate, scale, offset, policy);
+    use AlgebraicRootAffineTransformStatus as Affine;
+    use AlgebraicRootPolynomialImageStatus as Image;
+    let status = match affine.status {
+        Affine::Transformed => Image::Transformed,
+        Affine::StorageUnavailable => Image::StorageUnavailable,
+        Affine::BudgetExhausted => Image::BudgetExhausted,
+        Affine::InvalidEvidence => Image::InvalidEvidence,
+        Affine::InvalidTransformedEvidence => Image::InvalidTransformedEvidence,
+        Affine::Undecided | Affine::ZeroScale => Image::Undecided,
+    };
+    Some(AlgebraicRootPolynomialImageReport {
+        status,
+        image_coefficients: projection.image_coefficients,
+        representation: affine.representation,
+        message: affine.message,
+    })
 }
 
 /// For direction D and origin A form dot(B(t)−A,D)/dot(D,D) in ascending powers.
@@ -1608,9 +1642,12 @@ fn classify_algebraic_breakpoint_domain(
     root: &LineCubicBezierAlgebraicSupportRoot,
     line_parameter: &AlgebraicRootPolynomialImageReport,
     policy: PredicatePolicy,
-) -> LineCubicBezierAlgebraicBreakpointDomain {
-    let line_domain = classify_line_parameter_image(line_parameter, policy);
-    match (
+) -> Result<LineCubicBezierAlgebraicBreakpointDomain, BezierContactFailure> {
+    let line_domain = match transformed_image_representation(line_parameter) {
+        Some(root) => image_in_closed_interval(root, &Real::zero(), &Real::one(), policy)?,
+        None => None,
+    };
+    let domain = match (
         root.parameter_domain,
         root.point_image.segment_domain,
         line_domain,
@@ -1624,43 +1661,8 @@ fn classify_algebraic_breakpoint_domain(
         | (_, LineCubicAlgebraicPointDomain::OutsideSegmentBounds, _)
         | (_, _, Some(false)) => LineCubicBezierAlgebraicBreakpointDomain::OutsideLineOrCurve,
         _ => LineCubicBezierAlgebraicBreakpointDomain::Unknown,
-    }
-}
-
-/// Require a successful image and compare its entire enclosure with the unit segment.
-/// Return no classification for unavailable or straddling bounds.
-fn classify_line_parameter_image(
-    image: &AlgebraicRootPolynomialImageReport,
-    policy: PredicatePolicy,
-) -> Option<bool> {
-    if image.status != AlgebraicRootPolynomialImageStatus::Transformed {
-        return None;
-    }
-    let representation = image.representation.as_ref()?;
-    interval_inside_unit(
-        &representation.interval.lower,
-        &representation.interval.upper,
-        policy,
-    )
-}
-
-/// Certify closed containment or strict separation from the unit interval. Partial
-/// overlap and undecidable comparisons leave membership open.
-fn interval_inside_unit(lower: &Real, upper: &Real, policy: PredicatePolicy) -> Option<bool> {
-    let lower_zero = compare_reals(lower, &Real::zero(), policy).value()?;
-    let upper_one = compare_reals(upper, &Real::one(), policy).value()?;
-    if matches!(lower_zero, Ordering::Equal | Ordering::Greater)
-        && matches!(upper_one, Ordering::Equal | Ordering::Less)
-    {
-        return Some(true);
-    }
-    let upper_zero = compare_reals(upper, &Real::zero(), policy).value()?;
-    let lower_one = compare_reals(lower, &Real::one(), policy).value()?;
-    if matches!(upper_zero, Ordering::Less) || matches!(lower_one, Ordering::Greater) {
-        Some(false)
-    } else {
-        None
-    }
+    };
+    Ok(domain)
 }
 
 /// Visit each support pair once. Compare shared cubic parameters and shared line
@@ -2260,15 +2262,6 @@ fn compare_algebraic_polynomial_images(
         return Ok(LineCubicBezierAlgebraicBreakpointOrderClass::Unknown);
     };
     compare_algebraic_cubic_parameters(left_representation, right_representation, policy)
-}
-
-/// Borrow only a populated image whose solver status confirms the transformation.
-fn transformed_image_representation(
-    image: &AlgebraicRootPolynomialImageReport,
-) -> Option<&AlgebraicRootRepresentation> {
-    (image.status == AlgebraicRootPolynomialImageStatus::Transformed)
-        .then_some(image.representation.as_ref())
-        .flatten()
 }
 
 /// Append a projection only for a new point on this line. Undecided point equality

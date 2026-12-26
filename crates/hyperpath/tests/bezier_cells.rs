@@ -726,6 +726,359 @@ fn cubic_overlap_checks_the_derivative_and_the_full_range() {
     }
 }
 
+/// On a separated crossing, preserve the original scalar constructor
+/// counts. Passing the existing unit endpoints to the comparison fallback
+/// must not construct another zero and one for every isolated root.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn selected_cubic_clip_reuses_unit_bounds() {
+    use hyperpath::arrange_line_segments_with_cubic_beziers;
+    use hyperreal::dispatch_trace;
+
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
+        let lines = [LinePathSegment::new(p(0, 1), p(3, 1), policy).unwrap()];
+        let schedule =
+            || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+        assert_eq!(schedule().algebraic_breakpoints.len(), 1);
+        dispatch_trace::reset();
+        let report = dispatch_trace::with_recording(schedule);
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(report.algebraic_breakpoints.len(), 1);
+        // Debug builds also replay the exact constant image.
+        let zeros = if cfg!(debug_assertions) { 381 } else { 377 };
+        assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
+        assert_eq!(trace.path_count("real", "constructor", "one"), 35);
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
+    }
+}
+
+/// On (3t²,2t³), y=1 selects x³=27/4. Both segment endpoints
+/// cut through the first x enclosure. Check the two neighboring misses,
+/// reversal and the shear (x,y) ↦ (x,x+y) with the same exact cut.
+#[test]
+fn selected_cubic_clip_uses_the_root_inside_the_enclosure() {
+    use hyperpath::{
+        LineCubicAlgebraicPointDomain::{InsideSegmentBounds, OutsideSegmentBounds},
+        arrange_line_segments_with_cubic_beziers, arrange_line_segments_with_mixed_beziers,
+    };
+    for policy in POLICIES {
+        for shear in [0, 1] {
+            let curves = [CubicBezier::new(
+                p(0, 0),
+                p(0, 0),
+                p(1, shear),
+                p(3, 2 + 3 * shear),
+            )];
+            let point = |n| {
+                let x = rq(n, 100000);
+                Point2::new(x.clone(), r(1) + r(shear) * x)
+            };
+            for (a, b) in [
+                (188988, 188989),
+                (188989, 188988),
+                (188987, 188988),
+                (188989, 188990),
+            ] {
+                // Compare 4x³ with 27 on the common integer grid.
+                let side = |n: i64| 4 * i128::from(n).pow(3) < 27 * 100000_i128.pow(3);
+                let inside = side(a) != side(b);
+                let lines = [LinePathSegment::new(point(a), point(b), policy).unwrap()];
+                let report =
+                    arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+                let [root] = report.events[0]
+                    .intersection
+                    .algebraic_support_roots
+                    .as_slice()
+                else {
+                    panic!("the support equation has one real solution");
+                };
+                assert_eq!(
+                    root.point_image.segment_domain,
+                    if inside {
+                        InsideSegmentBounds
+                    } else {
+                        OutsideSegmentBounds
+                    }
+                );
+                assert_eq!(report.algebraic_breakpoints.len(), usize::from(inside));
+                if inside {
+                    let visit = &report.algebraic_breakpoints[0];
+                    assert_eq!(visit.cubic_parameter, root.parameter);
+                    assert_eq!(visit.point_image, root.point_image);
+                    let projection = visit.line_parameter.representation.as_ref().unwrap();
+                    assert!(projection.is_valid());
+                    assert_eq!(projection.interval_index, root.parameter.interval_index);
+                    assert_eq!(report.algebraic_breakpoint_sequences.len(), 2);
+                    assert_eq!(report.algebraic_source_spans.len(), 4);
+                    assert!(report.exact_algebraic_breakpoint_promotions.is_empty());
+                    assert!(
+                        report
+                            .cell_graph
+                            .half_edges
+                            .iter()
+                            .all(|edge| edge.next.is_none())
+                    );
+                    let mixed =
+                        arrange_line_segments_with_mixed_beziers(&lines, &[], &curves, &[], policy)
+                            .unwrap();
+                    assert_eq!(
+                        mixed.cubic_algebraic_evidence.algebraic_breakpoints,
+                        report.algebraic_breakpoints
+                    );
+                    assert!(
+                        mixed
+                            .cell_graph
+                            .half_edges
+                            .iter()
+                            .all(|edge| edge.next.is_none())
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A true cubic can meet the supporting line just beyond t=1 while
+/// its point image is inside the segment. The inverse equations of
+/// x=16t(1−t) at a small negative level also have only exterior roots.
+#[test]
+fn selected_cubic_and_conic_clip_exterior_parameters() {
+    use hyperpath::{
+        LineCubicAlgebraicPointDomain, LineCubicAlgebraicRootDomain,
+        LineRationalQuadraticBezierInverseRootDomain, intersect_line_cubic_bezier,
+    };
+    for policy in POLICIES {
+        let curve = CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2));
+        for (n, domain) in [
+            (20000001, LineCubicAlgebraicRootDomain::OutsideUnitInterval),
+            (19999999, LineCubicAlgebraicRootDomain::InsideUnitInterval),
+        ] {
+            let y = rq(n, 10000000);
+            let line =
+                LinePathSegment::new(Point2::new(r(0), y.clone()), Point2::new(r(4), y), policy)
+                    .unwrap();
+            let raw = intersect_line_cubic_bezier(&line, &curve, policy);
+            let [visit] = raw.algebraic_support_roots.as_slice() else {
+                panic!("one real root")
+            };
+            assert_eq!(
+                visit.point_image.segment_domain,
+                LineCubicAlgebraicPointDomain::InsideSegmentBounds
+            );
+            assert_eq!(visit.parameter_domain, domain);
+        }
+        let line =
+            LinePathSegment::new(Point2::new(rq(-1, 10000000), r(0)), p(1, 0), policy).unwrap();
+        let conic = RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap();
+        let report =
+            arrange_line_segments_with_rational_quadratic_beziers(&[line], &[conic], policy)
+                .unwrap();
+        let inverse = &report.events[0]
+            .intersection
+            .support_overlap
+            .as_ref()
+            .unwrap()
+            .inverse_boundary_roots;
+        assert_eq!(inverse.len(), 2);
+        for (boundary, domain) in inverse.iter().zip([
+            LineRationalQuadraticBezierInverseRootDomain::OutsideUnitInterval,
+            LineRationalQuadraticBezierInverseRootDomain::InsideUnitInterval,
+        ]) {
+            assert_eq!(boundary.roots.len(), 2);
+            assert!(
+                boundary
+                    .roots
+                    .iter()
+                    .all(|root| root.parameter_domain == domain)
+            );
+        }
+    }
+}
+
+/// The irrational segment length √5 exceeds the unique positive x
+/// with 4x³=27. In either axis chart, the forward parameter lies
+/// between 4/5 and 9/10. Reversal selects its complement.
+#[test]
+fn selected_cubic_clip_reuses_coordinates_for_radical_lines() {
+    use hyperpath::arrange_line_segments_with_cubic_beziers;
+    for policy in POLICIES {
+        for vertical in [false, true] {
+            let point = |x: Real, y: Real| {
+                if vertical {
+                    Point2::new(y, x)
+                } else {
+                    Point2::new(x, y)
+                }
+            };
+            let curves = [CubicBezier::new(
+                p(0, 0),
+                p(0, 0),
+                point(r(1), r(0)),
+                point(r(3), r(2)),
+            )];
+            for reversed in [false, true] {
+                let mut ends = [point(r(0), r(1)), point(r(5).sqrt().unwrap(), r(1))];
+                if reversed {
+                    ends.reverse();
+                }
+                let [start, end] = ends;
+                let lines = [LinePathSegment::new(start, end, policy).unwrap()];
+                let report =
+                    arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+                let [visit] = report.algebraic_breakpoints.as_slice() else {
+                    panic!("expected the irrational projection")
+                };
+                let image = visit.line_parameter.representation.as_ref().unwrap();
+                assert!(image.is_valid());
+                assert_eq!(
+                    image.constraint_index,
+                    visit.cubic_parameter.constraint_index
+                );
+                assert_eq!(image.symbol, visit.cubic_parameter.symbol);
+                assert_eq!(image.interval_index, visit.cubic_parameter.interval_index);
+                let (lo, hi) = if reversed { (1, 2) } else { (8, 9) };
+                assert_eq!(
+                    hyperlimit::compare_reals(&image.interval.lower, &rq(lo, 10), policy).value(),
+                    Some(std::cmp::Ordering::Greater)
+                );
+                assert_eq!(
+                    hyperlimit::compare_reals(&image.interval.upper, &rq(hi, 10), policy).value(),
+                    Some(std::cmp::Ordering::Less)
+                );
+                assert_eq!(report.algebraic_source_spans.len(), 4);
+                assert!(report.exact_algebraic_breakpoint_promotions.is_empty());
+            }
+        }
+    }
+}
+
+/// The cubic line equation 3t(2t²−1)=0 has three selections.
+/// Only t=√2/2 reaches [1,3√2/2]. Its projection equals the included
+/// endpoint even when both the x and line isolators straddle the cut.
+#[test]
+fn selected_cubic_clip_includes_radical_endpoints() {
+    use hyperpath::{LineCubicAlgebraicPointDomain, arrange_line_segments_with_cubic_beziers};
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(p(0, 0), p(1, -1), p(2, -2), p(3, 3))];
+        let hit = Point2::new(rq(3, 2) * r(2).sqrt().unwrap(), r(0));
+        for (a, b, boundary) in [(p(1, 0), hit.clone(), r(1)), (hit, p(1, 0), r(0))] {
+            let line = LinePathSegment::new(a, b, policy).unwrap();
+            let report =
+                arrange_line_segments_with_cubic_beziers(&[line], &curves, policy).unwrap();
+            let roots = &report.events[0].intersection.algebraic_support_roots;
+            assert_eq!(roots.len(), 3);
+            assert!(roots[..2].iter().all(|r| r.point_image.segment_domain
+                == LineCubicAlgebraicPointDomain::OutsideSegmentBounds));
+            let [visit] = report.algebraic_breakpoints.as_slice() else {
+                panic!("one endpoint visit")
+            };
+            assert_eq!(visit.cubic_parameter, roots[2].parameter);
+            let projection = visit.line_parameter.representation.as_ref().unwrap();
+            assert_eq!(projection.interval_index, roots[2].parameter.interval_index);
+            let residual = Real::eval_poly(&projection.polynomial_coefficients, &boundary);
+            assert_eq!(
+                hyperlimit::compare_reals(&residual, &r(0), policy).value(),
+                Some(std::cmp::Ordering::Equal)
+            );
+        }
+    }
+}
+
+/// A rational parameter witness on a radical-length segment still
+/// supplies exact native split points to the mixed scheduler.
+#[test]
+fn selected_cubic_clip_promotes_a_native_visit_on_a_radical_line() {
+    use hyperpath::arrange_line_segments_with_mixed_beziers;
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
+        let y = rq(1, 4);
+        let length = r(5).sqrt().unwrap();
+        let lines = [LinePathSegment::new(
+            Point2::new(r(0), y.clone()),
+            Point2::new(length.clone(), y.clone()),
+            policy,
+        )
+        .unwrap()];
+        let report =
+            arrange_line_segments_with_mixed_beziers(&lines, &[], &curves, &[], policy).unwrap();
+        let [visit] = report
+            .cubic_algebraic_evidence
+            .exact_algebraic_breakpoint_promotions
+            .as_slice()
+        else {
+            panic!("one native split")
+        };
+        assert_eq!(visit.cubic_parameter, rq(1, 2));
+        assert_eq!(visit.point, Point2::new(rq(3, 4), y));
+        assert_eq!(
+            hyperlimit::compare_reals(&(&visit.line_parameter * &length), &rq(3, 4), policy)
+                .value(),
+            Some(std::cmp::Ordering::Equal)
+        );
+        assert_eq!(report.line_fragments.len(), 2);
+        assert_eq!(report.cubic_fragments.len(), 2);
+        assert!(
+            report
+                .cell_graph
+                .half_edges
+                .iter()
+                .all(|edge| edge.next.is_some())
+        );
+    }
+}
+
+/// With the initial selection admitted, a separate budget can still
+/// refuse the comparison against a narrow segment. Retry the same
+/// inputs without replacing the selected crossing by a native witness.
+#[test]
+fn selected_cubic_clip_denial_and_retry() {
+    use hyperpath::{
+        BezierContactFailure, LineCubicBezierArrangementError,
+        arrange_line_segments_with_cubic_beziers,
+    };
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
+        let wide = LinePathSegment::new(p(0, 1), p(3, 1), policy).unwrap();
+        let narrow = LinePathSegment::new(
+            Point2::new(rq(188988, 100000), r(1)),
+            Point2::new(rq(188989, 100000), r(1)),
+            policy,
+        )
+        .unwrap();
+        let schedule = |line| {
+            arrange_line_segments_with_cubic_beziers(std::slice::from_ref(line), &curves, policy)
+        };
+        let budget = WorkBudget {
+            refinements: 256,
+            promotions: 16,
+        };
+        let control = with_budget(budget, || schedule(&wide));
+        assert_eq!(
+            control.result.unwrap().unwrap().algebraic_breakpoints.len(),
+            1
+        );
+        let limit = WorkBudget {
+            refinements: control.usage.refinements,
+            ..budget
+        };
+        let denied = with_budget(limit, || {
+            assert_eq!(
+                schedule(&narrow).unwrap_err(),
+                LineCubicBezierArrangementError::ContactFailure(BezierContactFailure::WorkDenied)
+            )
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let report = with_budget(budget, || schedule(&narrow))
+            .result
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.algebraic_breakpoints.len(), 1);
+        assert!(report.exact_algebraic_breakpoint_promotions.is_empty());
+    }
+}
+
 /// The cube function strictly orders two levels closer than the initial
 /// isolation width. Repeated levels select the same irrational parameter.
 #[test]

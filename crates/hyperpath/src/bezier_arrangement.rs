@@ -12,8 +12,8 @@
 
 mod roots;
 
-pub(crate) use roots::compare_contact_roots;
-use roots::contact_roots;
+pub(crate) use roots::{compare_contact_roots, image_in_closed_interval};
+use roots::{contact_roots, source_in_unit_interval};
 use std::cmp::Ordering;
 
 use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
@@ -165,14 +165,16 @@ pub struct LineCubicBezierIntersection {
     pub point: Point2,
 }
 
-/// Exact interval-domain status for a represented line/cubic support root.
+/// Membership of a selected cubic parameter in the closed unit domain.
+/// A comparison can resolve membership even when the original isolator
+/// extends past an endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicAlgebraicRootDomain {
-    /// The isolating interval is wholly inside the retained Bezier parameter domain `[0, 1]`.
+    /// The selected parameter belongs to `[0, 1]`.
     InsideUnitInterval,
-    /// The isolating interval is wholly outside `[0, 1]`.
+    /// The selected parameter lies strictly outside `[0, 1]`.
     OutsideUnitInterval,
-    /// Exact interval comparison could not decide or the interval straddles a boundary.
+    /// The available evidence does not decide membership.
     Unknown,
 }
 
@@ -183,13 +185,14 @@ pub enum LineCubicAlgebraicPointDomain {
     InsideSegmentBounds,
     /// At least one coordinate image is certified outside the retained segment bounds.
     OutsideSegmentBounds,
-    /// Image construction or exact interval comparison did not decide.
+    /// Image construction or selected-root order did not decide.
     Unknown,
 }
 
 /// Coordinate images of a single selected parameter. Inspect each transformation
 /// status before consuming its bounds. An axial support determines the fixed
-/// coordinate directly. General segments require both coordinate bounds for clipping.
+/// coordinate directly. For general segments, inclusion needs both
+/// coordinates. Either coordinate can prove a strict exclusion.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicPointImage {
     /// Exact represented image for the curve's x-coordinate at the support root.
@@ -208,7 +211,7 @@ pub struct LineCubicBezierAlgebraicPointImage {
 pub struct LineCubicBezierAlgebraicSupportRoot {
     /// Represented algebraic parameter root for the cubic support equation.
     pub parameter: AlgebraicRootRepresentation,
-    /// Whether the root's isolating interval is certified inside `[0, 1]`.
+    /// Whether the selected parameter is certified inside `[0, 1]`.
     pub parameter_domain: LineCubicAlgebraicRootDomain,
     /// Represented algebraic point image for the root.
     pub point_image: LineCubicBezierAlgebraicPointImage,
@@ -349,11 +352,11 @@ pub enum LineRationalQuadraticBezierInverseBoundarySource {
 /// Certified relationship between a represented conic inverse root and `[0, 1]`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineRationalQuadraticBezierInverseRootDomain {
-    /// The isolating interval is certified inside the retained conic domain.
+    /// The selected parameter belongs to the closed conic domain.
     InsideUnitInterval,
-    /// The isolating interval is certified outside the retained conic domain.
+    /// The selected parameter lies strictly outside the conic domain.
     OutsideUnitInterval,
-    /// The isolating interval straddles a domain boundary or comparison failed.
+    /// Neither bounds nor selected-root order decided membership.
     Unknown,
 }
 
@@ -864,8 +867,9 @@ fn intersect_axis_aligned_line_quadratic_bezier_with_axis(
 /// point equations and unsupported inverse witnesses remain
 /// [`LineCubicBezierIntersectionClass::Unknown`] for topology, but point
 /// equations retain Sturm-isolated algebraic parameters and exact coordinate
-/// image evidence for later schedulers. Exact construction is admitted only
-/// when the predicate layer has a replayable object. Failed proof storage
+/// image evidence for later schedulers. Closed bounds apply to the selected
+/// values. When their isolators overlap an endpoint, strict root comparison
+/// can resolve membership without changing those isolators. Failed proof storage
 /// or denied solver work gives [a resource failure](LineCubicBezierIntersectionClass::ContactFailure).
 pub fn intersect_line_cubic_bezier(
     segment: &LinePathSegment,
@@ -1811,7 +1815,7 @@ fn true_cubic_algebraic_support_report_from_polynomial(
         &LinePathSegment,
         &AlgebraicRootRepresentation,
         PredicatePolicy,
-    ) -> LineCubicBezierAlgebraicPointImage,
+    ) -> Result<LineCubicBezierAlgebraicPointImage, BezierContactFailure>,
     policy: PredicatePolicy,
 ) -> LineCubicBezierIntersectionReport {
     let (a, b, c, d) = polynomial;
@@ -1830,18 +1834,18 @@ fn true_cubic_algebraic_support_report_from_polynomial(
     let analysis = problem.analyze();
     let mut class = LineCubicBezierIntersectionClass::Unknown;
     let roots = contact_roots(&analysis, policy, |root| {
-        let point_image = point_image(curve, segment, &root, policy);
+        let point_image = point_image(curve, segment, &root, policy)?;
         if class == LineCubicBezierIntersectionClass::Unknown
             && let Err(reason) = BezierContactFailure::check_image(&point_image.x)
                 .and_then(|()| BezierContactFailure::check_image(&point_image.y))
         {
             class = LineCubicBezierIntersectionClass::ContactFailure(reason);
         }
-        LineCubicBezierAlgebraicSupportRoot {
-            parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
+        Ok(LineCubicBezierAlgebraicSupportRoot {
+            parameter_domain: classify_algebraic_root_unit_domain(&root, policy)?,
             parameter: root,
             point_image,
-        }
+        })
     });
     let roots = match roots {
         Ok(roots) => roots,
@@ -1868,7 +1872,7 @@ fn cubic_axis_algebraic_point_image(
     axis: Axis,
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> LineCubicBezierAlgebraicPointImage {
+) -> Result<LineCubicBezierAlgebraicPointImage, BezierContactFailure> {
     // `hypersolve` constructs `q(alpha)` by eliminating the source parameter
     // with a Sylvester resultant and then validating the mapped isolating
     // interval. We use it independently for x and y so later path scheduling
@@ -1884,12 +1888,12 @@ fn cubic_axis_algebraic_point_image(
         &cubic_point_coordinate_polynomial(curve, PointCoordinate::Y),
         policy,
     );
-    let segment_domain = classify_algebraic_point_segment_domain(&x, &y, segment, axis, policy);
-    LineCubicBezierAlgebraicPointImage {
+    let segment_domain = classify_algebraic_point_segment_domain(&x, &y, segment, axis, policy)?;
+    Ok(LineCubicBezierAlgebraicPointImage {
         x,
         y,
         segment_domain,
-    }
+    })
 }
 
 /// Retain both coordinate transformation reports, including failures, and test their
@@ -1899,7 +1903,7 @@ fn cubic_general_line_algebraic_point_image(
     segment: &LinePathSegment,
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> LineCubicBezierAlgebraicPointImage {
+) -> Result<LineCubicBezierAlgebraicPointImage, BezierContactFailure> {
     // For non-axis lines, the implicit-line support equation certifies
     // incidence on the infinite line but not containment in the finite segment.
     // We keep independent exact x/y images and replay both against the segment
@@ -1916,89 +1920,58 @@ fn cubic_general_line_algebraic_point_image(
         &cubic_point_coordinate_polynomial(curve, PointCoordinate::Y),
         policy,
     );
-    let segment_domain = classify_algebraic_point_segment_box_domain(&x, &y, segment, policy);
-    LineCubicBezierAlgebraicPointImage {
+    let segment_domain = classify_algebraic_point_segment_box_domain(&x, &y, segment, policy)?;
+    Ok(LineCubicBezierAlgebraicPointImage {
         x,
         y,
         segment_domain,
-    }
+    })
 }
 
-/// Test the entire varying image against the closed axial extent. A missing
-/// transformation or partial overlap leaves membership undecided.
+/// Test one selected coordinate against the closed segment extent.
+/// For an axial line the support equation already fixes the other coordinate.
 fn classify_algebraic_point_segment_domain(
     x: &AlgebraicRootPolynomialImageReport,
     y: &AlgebraicRootPolynomialImageReport,
     segment: &LinePathSegment,
     axis: Axis,
     policy: PredicatePolicy,
-) -> LineCubicAlgebraicPointDomain {
-    // The fixed coordinate is certified by the support equation itself. Its
-    // transformed image may still be a narrow isolating interval around the
-    // line constant, so segment-bound clipping uses the varying coordinate
-    // image and the retained axis-aligned segment bounds.
-    let varying_image = match axis {
-        Axis::X => x,
-        Axis::Y => y,
+) -> Result<LineCubicAlgebraicPointDomain, BezierContactFailure> {
+    let (image, min, max) = match axis {
+        Axis::X => (x, &segment.bounds_min().x, &segment.bounds_max().x),
+        Axis::Y => (y, &segment.bounds_min().y, &segment.bounds_max().y),
     };
-    let Some(varying_representation) = transformed_image_representation(varying_image) else {
-        return LineCubicAlgebraicPointDomain::Unknown;
+    let Some(root) = transformed_image_representation(image) else {
+        return Ok(LineCubicAlgebraicPointDomain::Unknown);
     };
-    let (bound_min, bound_max) = match axis {
-        Axis::X => (&segment.bounds_min().x, &segment.bounds_max().x),
-        Axis::Y => (&segment.bounds_min().y, &segment.bounds_max().y),
-    };
-    match algebraic_interval_against_closed_bounds(
-        &varying_representation.interval.lower,
-        &varying_representation.interval.upper,
-        bound_min,
-        bound_max,
-        policy,
-    ) {
+    Ok(match image_in_closed_interval(root, min, max, policy)? {
         Some(true) => LineCubicAlgebraicPointDomain::InsideSegmentBounds,
         Some(false) => LineCubicAlgebraicPointDomain::OutsideSegmentBounds,
         None => LineCubicAlgebraicPointDomain::Unknown,
-    }
+    })
 }
 
-/// Require two available images. Containment needs both axes, while a strict
-/// separation on either axis excludes the point.
+/// Both coordinates must be inside. Either strict exclusion is enough,
+/// even when the other coordinate has no supported image.
 fn classify_algebraic_point_segment_box_domain(
     x: &AlgebraicRootPolynomialImageReport,
     y: &AlgebraicRootPolynomialImageReport,
     segment: &LinePathSegment,
     policy: PredicatePolicy,
-) -> LineCubicAlgebraicPointDomain {
-    let Some(x_representation) = transformed_image_representation(x) else {
-        return LineCubicAlgebraicPointDomain::Unknown;
-    };
-    let Some(y_representation) = transformed_image_representation(y) else {
-        return LineCubicAlgebraicPointDomain::Unknown;
-    };
-    let x_domain = algebraic_interval_against_closed_bounds(
-        &x_representation.interval.lower,
-        &x_representation.interval.upper,
-        &segment.bounds_min().x,
-        &segment.bounds_max().x,
-        policy,
-    );
-    let y_domain = algebraic_interval_against_closed_bounds(
-        &y_representation.interval.lower,
-        &y_representation.interval.upper,
-        &segment.bounds_min().y,
-        &segment.bounds_max().y,
-        policy,
-    );
-    match (x_domain, y_domain) {
-        (Some(true), Some(true)) => LineCubicAlgebraicPointDomain::InsideSegmentBounds,
-        (Some(false), _) | (_, Some(false)) => LineCubicAlgebraicPointDomain::OutsideSegmentBounds,
-        _ => LineCubicAlgebraicPointDomain::Unknown,
-    }
+) -> Result<LineCubicAlgebraicPointDomain, BezierContactFailure> {
+    let x_domain = classify_algebraic_point_segment_domain(x, y, segment, Axis::X, policy)?;
+    let y_domain = classify_algebraic_point_segment_domain(x, y, segment, Axis::Y, policy)?;
+    use LineCubicAlgebraicPointDomain::{InsideSegmentBounds, OutsideSegmentBounds, Unknown};
+    Ok(match (x_domain, y_domain) {
+        (InsideSegmentBounds, InsideSegmentBounds) => InsideSegmentBounds,
+        (OutsideSegmentBounds, _) | (_, OutsideSegmentBounds) => OutsideSegmentBounds,
+        _ => Unknown,
+    })
 }
 
 /// Borrow a selected coordinate only when the image construction reports success and
 /// supplies a representation.
-fn transformed_image_representation(
+pub(crate) fn transformed_image_representation(
     image: &AlgebraicRootPolynomialImageReport,
 ) -> Option<&AlgebraicRootRepresentation> {
     (image.status == AlgebraicRootPolynomialImageStatus::Transformed)
@@ -2006,90 +1979,29 @@ fn transformed_image_representation(
         .flatten()
 }
 
-/// Certify full inclusion or strict separation using closed bounds. Leave a partial
-/// intersection or undecided comparison unclassified.
-fn algebraic_interval_against_closed_bounds(
-    lower: &Real,
-    upper: &Real,
-    bound_min: &Real,
-    bound_max: &Real,
-    policy: PredicatePolicy,
-) -> Option<bool> {
-    let lower_inside = compare_reals(lower, bound_min, policy).value()?;
-    let upper_inside = compare_reals(upper, bound_max, policy).value()?;
-    if matches!(lower_inside, Ordering::Equal | Ordering::Greater)
-        && matches!(upper_inside, Ordering::Equal | Ordering::Less)
-    {
-        return Some(true);
-    }
-    let upper_before_min = compare_reals(upper, bound_min, policy).value()?;
-    let lower_after_max = compare_reals(lower, bound_max, policy).value()?;
-    if matches!(upper_before_min, Ordering::Less) || matches!(lower_after_max, Ordering::Greater) {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// Prefer a point witness for the closed unit test. Otherwise require the entire
-/// isolator inside or strictly outside, preserving uncertainty at a straddled
-/// endpoint.
+/// Label a cubic contact or inverse visit without changing its isolator.
 fn classify_algebraic_root_unit_domain(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> LineCubicAlgebraicRootDomain {
-    if let Some(exact) = &root.interval.exact_root {
-        return match parameter_in_unit_interval(exact, policy) {
-            Some(true) => LineCubicAlgebraicRootDomain::InsideUnitInterval,
-            Some(false) => LineCubicAlgebraicRootDomain::OutsideUnitInterval,
-            None => LineCubicAlgebraicRootDomain::Unknown,
-        };
-    }
-    let lower_zero = compare_reals(&root.interval.lower, &Real::zero(), policy).value();
-    let upper_one = compare_reals(&root.interval.upper, &Real::one(), policy).value();
-    let upper_zero = compare_reals(&root.interval.upper, &Real::zero(), policy).value();
-    let lower_one = compare_reals(&root.interval.lower, &Real::one(), policy).value();
-    if matches!(lower_zero, Some(Ordering::Equal | Ordering::Greater))
-        && matches!(upper_one, Some(Ordering::Equal | Ordering::Less))
-    {
-        LineCubicAlgebraicRootDomain::InsideUnitInterval
-    } else if matches!(upper_zero, Some(Ordering::Less))
-        || matches!(lower_one, Some(Ordering::Greater))
-    {
-        LineCubicAlgebraicRootDomain::OutsideUnitInterval
-    } else {
-        LineCubicAlgebraicRootDomain::Unknown
-    }
+) -> Result<LineCubicAlgebraicRootDomain, BezierContactFailure> {
+    Ok(match source_in_unit_interval(root, policy)? {
+        Some(true) => LineCubicAlgebraicRootDomain::InsideUnitInterval,
+        Some(false) => LineCubicAlgebraicRootDomain::OutsideUnitInterval,
+        None => LineCubicAlgebraicRootDomain::Unknown,
+    })
 }
 
-/// Check a conic inverse witness or its isolator against the closed unit interval.
-/// Preserve an undecided boundary for the scheduler.
+/// Label the parameter of an axial conic inverse. Membership alone
+/// does not select a traversal through a reversal.
 fn classify_rational_quadratic_inverse_root_domain(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> LineRationalQuadraticBezierInverseRootDomain {
-    if let Some(exact) = &root.interval.exact_root {
-        return match parameter_in_unit_interval(exact, policy) {
-            Some(true) => LineRationalQuadraticBezierInverseRootDomain::InsideUnitInterval,
-            Some(false) => LineRationalQuadraticBezierInverseRootDomain::OutsideUnitInterval,
-            None => LineRationalQuadraticBezierInverseRootDomain::Unknown,
-        };
-    }
-    let lower_zero = compare_reals(&root.interval.lower, &Real::zero(), policy).value();
-    let upper_one = compare_reals(&root.interval.upper, &Real::one(), policy).value();
-    let upper_zero = compare_reals(&root.interval.upper, &Real::zero(), policy).value();
-    let lower_one = compare_reals(&root.interval.lower, &Real::one(), policy).value();
-    if matches!(lower_zero, Some(Ordering::Equal | Ordering::Greater))
-        && matches!(upper_one, Some(Ordering::Equal | Ordering::Less))
-    {
-        LineRationalQuadraticBezierInverseRootDomain::InsideUnitInterval
-    } else if matches!(upper_zero, Some(Ordering::Less))
-        || matches!(lower_one, Some(Ordering::Greater))
-    {
-        LineRationalQuadraticBezierInverseRootDomain::OutsideUnitInterval
-    } else {
-        LineRationalQuadraticBezierInverseRootDomain::Unknown
-    }
+) -> Result<LineRationalQuadraticBezierInverseRootDomain, BezierContactFailure> {
+    Ok(match source_in_unit_interval(root, policy)? {
+        Some(true) => LineRationalQuadraticBezierInverseRootDomain::InsideUnitInterval,
+        Some(false) => LineRationalQuadraticBezierInverseRootDomain::OutsideUnitInterval,
+        None => LineRationalQuadraticBezierInverseRootDomain::Unknown,
+    })
 }
 
 /// Multiply the axial support residual by the control weight. A zero-weight control
@@ -3136,10 +3048,10 @@ fn represent_cubic_varying_roots(
     ));
     let analysis = problem.analyze();
     contact_roots(&analysis, policy, |root| {
-        LineCubicBezierAlgebraicInverseRoot {
-            parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
+        Ok(LineCubicBezierAlgebraicInverseRoot {
+            parameter_domain: classify_algebraic_root_unit_domain(&root, policy)?,
             parameter: root,
-        }
+        })
     })
 }
 
@@ -3577,10 +3489,10 @@ fn represent_rational_quadratic_inverse_roots(
     ));
     let analysis = problem.analyze();
     contact_roots(&analysis, policy, |root| {
-        LineRationalQuadraticBezierAlgebraicInverseRoot {
-            parameter_domain: classify_rational_quadratic_inverse_root_domain(&root, policy),
+        Ok(LineRationalQuadraticBezierAlgebraicInverseRoot {
+            parameter_domain: classify_rational_quadratic_inverse_root_domain(&root, policy)?,
             parameter: root,
-        }
+        })
     })
 }
 
