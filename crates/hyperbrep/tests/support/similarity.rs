@@ -249,7 +249,7 @@ pub fn clipped_and_voids() {
     let torus = builder::torus(5.into(), 2.into()).unwrap();
     let cone = builder::cone_frustum(5.into(), 2.into(), 6.into()).unwrap();
     let diagonal = (Real::one() / Real::from(2).sqrt().unwrap()).unwrap();
-    let rotation = Matrix4::affine_orthonormal(
+    let rotation = Matrix4::from_affine(
         [
             [diagonal.clone(), -diagonal.clone(), Real::zero()],
             [diagonal.clone(), diagonal, Real::zero()],

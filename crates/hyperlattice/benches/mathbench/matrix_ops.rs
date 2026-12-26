@@ -498,13 +498,13 @@ fn bench_matrix_operations_for<F>(
             );
         });
         trace_matrix_profile_row("mat4", "known_orthonormal_inverse", input, 1, || {
-            black_box(Matrix4::affine_orthonormal_inverse(
+            black_box(Matrix4::frame_dot_products(
                 black_box(orthonormal_linear4.clone()),
                 black_box(translation_values4.clone()),
             ));
         });
         trace_matrix_profile_row("mat4", "known_orthonormal_div_matrix", input, 1, || {
-            black_box(black_box(lhs4_cases[0].clone()).div_affine_orthonormal(
+            black_box(black_box(lhs4_cases[0].clone()).mul_frame_dot_products(
                 black_box(orthonormal_linear4.clone()),
                 black_box(translation_values4.clone()),
             ));
@@ -1395,13 +1395,13 @@ fn bench_matrix_operations_for<F>(
         );
     });
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_orthonormal_inverse"), || {
-        black_box(Matrix4::affine_orthonormal_inverse(
+        black_box(Matrix4::frame_dot_products(
             black_box(orthonormal_linear4.clone()),
             black_box(translation_values4.clone()),
         ));
     });
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_orthonormal_div_matrix"), || {
-        black_box(black_box(lhs4_cases[0].clone()).div_affine_orthonormal(
+        black_box(black_box(lhs4_cases[0].clone()).mul_frame_dot_products(
             black_box(orthonormal_linear4.clone()),
             black_box(translation_values4.clone()),
         ));
@@ -2386,7 +2386,7 @@ fn bench_matrix_operations_for<F>(
     });
     group.bench_function(format!("{label}/mat4 known_orthonormal_inverse"), |b| {
         b.iter(|| {
-            black_box(Matrix4::affine_orthonormal_inverse(
+            black_box(Matrix4::frame_dot_products(
                 black_box(orthonormal_linear4.clone()),
                 black_box(translation_values4.clone()),
             ))
@@ -2394,7 +2394,7 @@ fn bench_matrix_operations_for<F>(
     });
     group.bench_function(format!("{label}/mat4 known_orthonormal_div_matrix"), |b| {
         b.iter(|| {
-            black_box(black_box(lhs4_cases[0].clone()).div_affine_orthonormal(
+            black_box(black_box(lhs4_cases[0].clone()).mul_frame_dot_products(
                 black_box(orthonormal_linear4.clone()),
                 black_box(translation_values4.clone()),
             ))

@@ -108,7 +108,7 @@ fuzz_target!(|bytes: &[u8]| {
                 return;
             };
             let orient = |offset: i32| {
-                Matrix4::affine_orthonormal(
+                Matrix4::from_affine(
                     [
                         [Real::zero(), Real::zero(), Real::one()],
                         [Real::one(), Real::zero(), Real::zero()],
@@ -499,7 +499,7 @@ fuzz_target!(|bytes: &[u8]| {
         };
         let three_fifths = (Real::from(3) / Real::from(5)).unwrap();
         let four_fifths = (Real::from(4) / Real::from(5)).unwrap();
-        let parameter_rotation = Matrix4::affine_orthonormal(
+        let parameter_rotation = Matrix4::from_affine(
             [
                 [three_fifths.clone(), -four_fifths.clone(), Real::zero()],
                 [four_fifths, three_fifths, Real::zero()],
@@ -627,7 +627,7 @@ fuzz_target!(|bytes: &[u8]| {
     let quarter_width = (&width / Real::from(4)).unwrap();
     let half_depth = (&depth / Real::from(2)).unwrap();
     let quarter_height = (&height / Real::from(4)).unwrap();
-    let skew = Matrix4::affine_orthonormal(
+    let skew = Matrix4::from_affine(
         [
             [Real::one(), Real::zero(), Real::zero()],
             [Real::zero(), three_fifths.clone(), -four_fifths.clone()],
@@ -686,7 +686,7 @@ fuzz_target!(|bytes: &[u8]| {
     let fraction = |numerator: i32| {
         (Real::from(numerator) / Real::from(25)).expect("nonzero rational denominator")
     };
-    let void_transform = Matrix4::affine_orthonormal(
+    let void_transform = Matrix4::from_affine(
         [
             [fraction(9), fraction(-12), fraction(20)],
             [fraction(20), fraction(15), Real::zero()],

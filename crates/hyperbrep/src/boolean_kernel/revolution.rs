@@ -204,7 +204,7 @@ fn orient_revolution_model(
     let (x, y) = axis
         .orthonormal_basis_checked()
         .map_err(GeometryError::Numeric)?;
-    let transform = Matrix4::affine_orthonormal(
+    let transform = Matrix4::from_affine(
         orthonormal_linear(&x, &y, axis),
         [origin.x.clone(), origin.y.clone(), origin.z.clone()],
     );

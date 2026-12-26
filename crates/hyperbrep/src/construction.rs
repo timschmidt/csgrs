@@ -5298,7 +5298,7 @@ mod tests {
             Some(std::cmp::Ordering::Equal)
         );
         let transformed = model
-            .transformed(&crate::Matrix4::affine_orthonormal(
+            .transformed(&crate::Matrix4::from_affine(
                 [
                     [Real::zero(), Real::zero(), Real::one()],
                     [Real::one(), Real::zero(), Real::zero()],
@@ -5450,7 +5450,7 @@ mod tests {
         }
 
         let transformed = model
-            .transformed(&crate::Matrix4::affine_orthonormal(
+            .transformed(&crate::Matrix4::from_affine(
                 [
                     [Real::zero(), Real::zero(), Real::one()],
                     [Real::one(), Real::zero(), Real::zero()],
@@ -9717,7 +9717,7 @@ mod tests {
             Some(std::cmp::Ordering::Equal)
         );
         let transformed = model
-            .transformed(&crate::Matrix4::affine_orthonormal(
+            .transformed(&crate::Matrix4::from_affine(
                 [
                     [Real::zero(), Real::zero(), Real::one()],
                     [Real::one(), Real::zero(), Real::zero()],

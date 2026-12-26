@@ -90,8 +90,10 @@ impl AttachmentFrame {
     pub fn mate(&self, parent: &Self) -> Result<Matrix4, Error> {
         let child_rigid = rigid_parts(self)?;
         let parent_rigid = rigid_parts(parent)?;
+        // rigid_parts normalizes Z and builds orthonormal X and Y. Only
+        // with that invariant do the three dot products invert the frame.
         let child_inverse =
-            Matrix4::affine_orthonormal_inverse(child_rigid.linear, child_rigid.translation);
+            Matrix4::frame_dot_products(child_rigid.linear, child_rigid.translation);
         Ok(&parent_rigid.matrix * &child_inverse)
     }
 }
@@ -123,7 +125,7 @@ fn rigid_parts(frame: &AttachmentFrame) -> Result<RigidParts, Error> {
         frame.origin.y.clone(),
         frame.origin.z.clone(),
     ];
-    let matrix = Matrix4::affine_orthonormal(linear.clone(), translation.clone());
+    let matrix = Matrix4::from_affine(linear.clone(), translation.clone());
     Ok(RigidParts {
         linear,
         translation,
@@ -171,6 +173,46 @@ mod tests {
             ),
             Err(Error::ZeroParameter {
                 name: "attachment axis"
+            })
+        );
+    }
+
+    /// Unequal axis lengths and oblique up vectors must still yield a
+    /// rigid map. Remove the axial components before measuring roll.
+    /// Editing the child to make its up parallel must invalidate the mate.
+    #[test]
+    fn mate_uses_orthonormal_axes_for_local_coordinates() {
+        let mut child = AttachmentFrame::new(
+            "child",
+            point(1, 2, 3),
+            axis(0, 0, 2),
+            Some(axis(0, 3, 4)),
+            AttachmentRole::Mating,
+        )
+        .unwrap();
+        let parent = AttachmentFrame::new(
+            "parent",
+            point(5, 7, 11),
+            axis(0, 5, 0),
+            Some(axis(0, -2, 4)),
+            AttachmentRole::Mating,
+        )
+        .unwrap();
+        let placement = child.mate(&parent).unwrap();
+        assert_eq!(
+            placement,
+            Matrix4::new(
+                [[-1, 0, 0, 6], [0, 0, 1, 4], [0, 1, 0, 9], [0, 0, 0, 1],]
+                    .map(|row| row.map(Real::from))
+            )
+        );
+        assert_eq!(parent.mate(&child).unwrap() * placement, Matrix4::identity());
+
+        child.up = Some(axis(0, 0, -3));
+        assert_eq!(
+            child.mate(&parent),
+            Err(Error::ZeroParameter {
+                name: "projected attachment up vector"
             })
         );
     }

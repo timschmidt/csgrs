@@ -16,6 +16,34 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Affine frames and dot products (2026-12-26)
+
+Build the forward matrix with `Matrix4::from_affine(linear, origin)`
+in place of `Matrix4::affine_orthonormal`. The columns of the
+row-major block are the images of the coordinate directions.
+Construction accepts singular blocks.
+
+Choose the operation by the equation you need to solve.
+
+| Desired operation | Call |
+| --- | --- |
+| Undo a general affine map | `forward.inverse()?` |
+| Solve `X * forward = left` | `(left / forward)?` |
+| Dot the displacement from the origin with each axis | `Matrix4::frame_dot_products(linear, origin)` |
+| Right-multiply by that dot-product map | `left.mul_frame_dot_products(linear, origin)` |
+
+The removed `affine_orthonormal_inverse` and `div_affine_orthonormal`
+always computed the last two formulas. Those formulas implement
+inversion and division when the axes are orthonormal, including a
+reflected basis. Retain that proof if you use them for this purpose.
+For example, an X scale of two gives a dot product of two for a unit X
+displacement, while its inverse gives one half. A singular block still
+defines dot products. General inversion and division report a scalar
+error when they cannot establish an inverse.
+
+The corresponding matrix dispatch paths are now `from-affine4`,
+`frame-dot-products4` and `mul-frame-dot-products4`.
+
 ## Signed row selection and permutation proofs (2026-12-26)
 
 Use `Matrix4::from_signed_rows(rows)` to construct a matrix from four

@@ -836,12 +836,11 @@ fn affine_rotation_signed_permutation_and_transform_apis_cover_object_routes() {
     );
 
     let identity_linear = [[r(1), r(0), r(0)], [r(0), r(1), r(0)], [r(0), r(0), r(1)]];
-    let rigid = Matrix4::affine_orthonormal(identity_linear.clone(), translation.clone());
-    let rigid_inverse =
-        Matrix4::affine_orthonormal_inverse(identity_linear.clone(), translation.clone());
+    let rigid = Matrix4::from_affine(identity_linear.clone(), translation.clone());
+    let rigid_inverse = Matrix4::frame_dot_products(identity_linear.clone(), translation.clone());
     assert_eq!(rigid.clone() * rigid_inverse, Matrix4::identity());
     assert_eq!(
-        rigid.div_affine_orthonormal(identity_linear, translation),
+        rigid.mul_frame_dot_products(identity_linear, translation),
         Matrix4::identity()
     );
 

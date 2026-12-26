@@ -63769,6 +63769,133 @@ Local evidence branch `rustdoc-signed-permutation-20261226` at
 `docs/evidence/2026-12-26-signed-permutation`
 (130 files, 601,785 bytes, digest `0aba7e2f168a83d17243c501f3e865f7ce30a076e54e8052914c1f4b34881ec5`).
 
+## Affine frames and dot products (26 December 2026)
+
+Hyperlattice owns the algebra of a translated frame (P1, P3, P6,
+P35–P37). On `e3f63dff6` the three matrix test targets passed 93
+tests. An external probe then supplied a translated scale, shear,
+repeated column and reflection to the two methods that assumed
+orthonormal inputs. The first three violated the documented precondition.
+Each returned a purported inverse and identity right quotient whose
+product with the original matrix differed from identity. The reflection
+passed. Ordinary inversion on the same revision handled the nonsingular
+cases and reported division by zero for the repeated column.
+
+### Frame operations and callers
+
+- In `crates/hyperlattice/src/matrix/core.rs`, `Matrix4::from_affine`
+  constructs `[A t; 0 1]`. The other map sends `(p, w)` to
+  `(Aᵀ(p − w t), w)`. Composing in this order gives `(AᵀA p, w)`,
+  so the second map inverts the first exactly for orthonormal columns.
+  Two explicit operations expose the dot products and the fused
+  right product for arbitrary axes. Both use the same three negated
+  column products. Inversion and right division for unrestricted
+  inputs go through the fallible matrix solver. See
+  `crates/hyperlattice/README.md` and [the caller changes](../MIGRATIONS.md#affine-frames-and-dot-products-2026-12-26).
+- In `src/parts/attachment.rs` the normalized mate direction and
+  orthonormal tangent pair justify using dot products to undo the
+  child frame. With a supplied up vector, the strictly checked
+  projection supplies Y, and normalized Y cross Z supplies X.
+  Added a literal placement and reverse composition with unequal
+  lengths, oblique up vectors and a subsequent invalid roll edit.
+- Followed the local charts in `crates/hyperbrep/src/boolean_kernel.rs`
+  into `crates/hyperbrep/src/topology/query.rs`. A right prism supplies
+  a normalized extrusion. A certified cylinder inherits its axis
+  from surface validation in `crates/hyperbrep/src/geometry.rs`
+  through `crates/hyperbrep/src/topology/validation/cylinder.rs`.
+  Its transformed certificate uses the similarity metric in
+  `crates/hyperbrep/src/topology/transform/proofs.rs` and
+  `crates/hyperbrep/src/geometry/transform.rs`. Checked the tangent
+  construction in `crates/hyperlattice/src/vector.rs`. Preserving
+  these constructions avoids asking symbolic coordinates to prove
+  the Gram identities a second time.
+- Updated forward placements in
+  `crates/hyperbrep/src/boolean_kernel/revolution.rs`,
+  `crates/hyperbrep/src/construction.rs`,
+  `crates/hyperbrep/tests/support/similarity.rs`,
+  `crates/hyperbrep/benches/kernel.rs` and
+  `crates/hyperbrep/fuzz/fuzz_targets/analytic_solid_roundtrip.rs`.
+  Inspected the changed calls and their evidence. This pass gives
+  no additional line review credit for untouched bodies.
+
+### Acceptance evidence
+
+`crates/hyperlattice/tests/matrix.rs` retains the original three
+positive-Z failures and enumerates 625 XY blocks over the integers
+from −2 to 2 with reflected Z. Exact determinant formulas check
+ordinary and checked inverses. All 129 singular blocks give
+`Problem::DivideByZero` for both inverses and both right divisions.
+The 496 invertible cases reconstruct a dense projective dividend.
+The dot-product matrix equals the inverse in exactly eight cases.
+All 625 fused products have independent integer row expectations.
+`crates/hyperlattice/tests/matrix_api_surface_coverage.rs` retains
+the identity-block case. Four smoke cases in
+`crates/hyperlattice/benches/mathbench/matrix_ops.rs` passed.
+Four dispatch snapshots matched after mapping just the three renamed
+trace paths. See the [measured tradeoffs](feature-tradeoffs.md#affine-frames-and-dot-products-26-december-2026).
+
+Native Hyperlattice integration, library and documentation tests
+passed 153 cases with all features and 147 with defaults disabled.
+The two changed targets passed 96 tests under traced wasm32-wasip1.
+Root attachment, assembly and `tests/transform_failures.rs` suites
+passed 34 and 32 cases respectively across the two feature modes.
+`examples/assembly_manual.rs` checked in each. Hyperbrep passed
+42 focused library cases, 19 integration cases covering similarity,
+oblique geometry and prisms, and 8 focused cases without defaults.
+The clipped and void certificate similarity test passed on WASI.
+Five fixed inputs ran through the native analytic fuzz binary.
+Early returns are possible. No sanitizer or fuzz campaign ran.
+Clippy passed with warnings denied on the affected library, test,
+benchmark and standalone fuzz targets. Full target lists and
+feature selections are in the evidence.
+
+### Documentation checks
+
+Public, private and hidden-item library Rustdoc built with warnings
+denied. Field, link, generated page and index checks passed in both
+configurations. The table counts non-derived JSON items with prose
+and distinct compiler equality definitions verified in the supplement.
+Ordinary private pages omit those compiler checks.
+
+| Library | All features | No defaults | Equality definitions, all / no defaults |
+| --- | ---: | ---: | ---: |
+| Hyperlattice | 1,510/1,510 | 1,485/1,485 | 24 / 24 |
+| Hyperbrep | 5,436/5,436 | 5,309/5,309 | 61 / 58 |
+| csgrs | 2,249/2,249 | 1,110/1,110 | 42 / 36 |
+
+Expanded all-feature tests matched all 760 Hyperbrep and 108 csgrs
+library cases plus the 81 and 15 matrix cases and seven similarity
+cases. These are documentation counts. Reviewed the rendered test
+and benchmark roots, including the 34 generated mathbench members.
+The shared similarity fixture also rendered under its benchmark root.
+
+The fuzz inventory checked three named items. The derived-method
+checker declined the empty derived set. Expansion shows four updated
+calls and three libfuzzer-sys functions inside an anonymous constant.
+The initializer calls the runtime. The input function handles a
+debug dump or maps the target's corpus result to the driver code.
+The non-inlined runner executes the supplied byte-slice closure.
+Only the initializer has individual dependency-generated prose.
+The other two remain outside named Rustdoc totals.
+
+Formatting and interval tests passed. In 11 edited Rust files the
+scanner found 1,383/1,399 literal declarations. All 16 external
+module declarations have inner file docs, including the three under
+`construction/tests`. Across tracked Rust, 1,251/1,251 block-local
+and 100,393/102,158 parsed declarations carry literal documentation.
+The remaining diagnostics matched the parent by path, name and
+multiplicity. Refreshed lexical interval candidates, following moved
+bounds and retained intervals into
+`crates/hyperbrep/src/boolean_kernel/witnesses.rs` and
+`crates/hyperbrep/src/boolean_kernel/intervals.rs`. All 532 review
+records were preserved. Patch replay matched all 16 pre-ledger paths
+by SHA-256. Full CI was waived. A complete stack audit remains open.
+
+Local evidence branch `rustdoc-orthonormal-20261226` at
+`c49dcdc06c9348b46c949b15ef2ea85aa09e0069` retains
+`docs/evidence/2026-12-26-orthonormal`
+(157 files, 806,595 bytes, digest `74bf853b451e3ee30343f51d26825d8608e596df7b41a49fb7f3bd619bc69f94`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64215,11 +64342,12 @@ from `crates/hypersolve/src/root_isolation.rs` and
 [symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
 through sign availability at the switching surface and cancellation
 between polls. Check regenerated chart parameter origins on B-rep
-replay, including sphere-pair edges. Follow [signed row selection and permutation proofs](#signed-row-selection-and-permutation-proofs-26-december-2026)
-into `Matrix4::affine_orthonormal_inverse` and `div_affine_orthonormal`
-in `crates/hyperlattice/src/matrix/core.rs`. Check nonorthonormal
-inputs, the rigid frame evidence in `src/parts/attachment.rs` and
-the assumptions carried through B-rep charts. Follow
+replay, including sphere-pair edges. Follow [affine frames and dot products](#affine-frames-and-dot-products-26-december-2026)
+into `Matrix4::rotation_between_unit_vectors` in
+`crates/hyperlattice/src/matrix/core.rs`. Check nonunit inputs,
+equal-dot shortcuts and antipodal selection. Trace the proof of
+unit length and orientation through the sampled frame transports in
+`src/curve/native.rs`. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.

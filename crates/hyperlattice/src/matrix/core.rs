@@ -3083,6 +3083,18 @@ fn affine_translation_dot3(coefficients: [&Real; 3], values: [&Real; 3]) -> Real
     Real::active_linear_combination3(coefficients, values)
 }
 
+/// Constant term of the three frame dot products. Negate each column's
+/// dot with the origin in X, Y, Z order, retaining symbolic expressions.
+#[inline]
+fn frame_dot_translation(linear: &[[Real; 3]; 3], translation: [Real; 3]) -> [Real; 3] {
+    let [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = linear;
+    let [tx, ty, tz] = translation;
+    let it0 = Real::zero() - affine_translation_dot3([r00, r10, r20], [&tx, &ty, &tz]);
+    let it1 = Real::zero() - affine_translation_dot3([r01, r11, r21], [&tx, &ty, &tz]);
+    let it2 = Real::zero() - affine_translation_dot3([r02, r12, r22], [&tx, &ty, &tz]);
+    [it0, it1, it2]
+}
+
 /// Right-divides an unrestricted dividend by a caller-established affine divisor.
 ///
 /// Builds the general affine inverse, including its translation, then multiplies
@@ -12134,15 +12146,16 @@ impl Matrix4 {
         ])
     }
 
-    /// Embeds a caller-established orthonormal linear block as `[R t; 0 1]`.
+    /// Embed any row-major linear block and translation as `[A t; 0 1]`.
     ///
-    /// Moves entries into the affine layout without validating `RᵀR = I` or storing
-    /// an orthonormality certificate. Callers of the matching inverse/division APIs
-    /// must retain that precondition themselves. Both rotations and reflections
-    /// qualify; determinant +1 is not required. Arbitrary supplied blocks are still
-    /// embedded, but then the orthonormal inverse formulas need not apply.
-    pub fn affine_orthonormal(linear: [[Real; 3]; 3], translation: [Real; 3]) -> Self {
-        trace_matrix!("constructor", "affine-orthonormal");
+    /// Sends a homogeneous column `(p, w)` to `(A p + w t, w)`. The columns of
+    /// `A` are the images of the three coordinate directions. Singular blocks,
+    /// shears, reflections and symbolic entries are all valid. This moves
+    /// the entries without arithmetic, normalization or an invertibility test.
+    /// Use [`Self::inverse`] for the reverse map or matrix division for a
+    /// right quotient. Both can fail even when construction succeeds.
+    pub fn from_affine(linear: [[Real; 3]; 3], translation: [Real; 3]) -> Self {
+        trace_matrix!("constructor", "from-affine4");
         let [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = linear;
         let [tx, ty, tz] = translation;
         Self([
@@ -12153,19 +12166,21 @@ impl Matrix4 {
         ])
     }
 
-    /// Constructs `[Rᵀ -Rᵀt; 0 1]` for a caller-established orthonormal block.
+    /// Construct the map `(p, w) ↦ (Aᵀ(p − w t), w)` for any three axes.
     ///
-    /// Requires `RᵀR = I`, including reflections; no validation or reciprocal occurs.
-    /// Forms three negated column-dot-translation expressions before assembling the
-    /// transposed block. Without the precondition this expression need not be the
-    /// inverse of [`Self::affine_orthonormal`], and no typed shape error is returned.
-    pub fn affine_orthonormal_inverse(linear: [[Real; 3]; 3], translation: [Real; 3]) -> Self {
-        trace_matrix!("constructor", "affine-orthonormal-inverse");
+    /// Supply the axes as columns of the row-major block `A` and the origin
+    /// as `t`. Points use displacement from the origin. Directions (`w = 0`)
+    /// ignore it. Each output component is a dot product with one axis,
+    /// with no length division, normalization or independence requirement.
+    ///
+    /// This inverts [`Self::from_affine`] exactly when `AᵀA = I`, including
+    /// reflections. For example, an axis `(2, 0, 0)` doubles the corresponding
+    /// displacement here, while the inverse of that scale halves it. For a
+    /// general inverse use [`Self::inverse`] on the forward matrix.
+    pub fn frame_dot_products(linear: [[Real; 3]; 3], translation: [Real; 3]) -> Self {
+        trace_matrix!("constructor", "frame-dot-products4");
+        let [it0, it1, it2] = frame_dot_translation(&linear, translation);
         let [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = linear;
-        let [tx, ty, tz] = translation;
-        let it0 = Real::zero() - affine_translation_dot3([&r00, &r10, &r20], [&tx, &ty, &tz]);
-        let it1 = Real::zero() - affine_translation_dot3([&r01, &r11, &r21], [&tx, &ty, &tz]);
-        let it2 = Real::zero() - affine_translation_dot3([&r02, &r12, &r22], [&tx, &ty, &tz]);
         Self([
             [r00, r10, r20, it0],
             [r01, r11, r21, it1],
@@ -12174,27 +12189,24 @@ impl Matrix4 {
         ])
     }
 
-    /// Right-divides by `[R t; 0 1]` using the caller's orthonormality evidence.
+    /// Right-multiply by [`Self::frame_dot_products`] without assembling its matrix.
     ///
-    /// Requires `RᵀR = I` without checking or storing a certificate. Computes
-    /// `u = -Rᵀt`, then transforms each dividend row `[a b]` to `[a Rᵀ, a·u+b]`.
-    /// All four rows participate, so the dividend need not be affine. Active scalar
-    /// combinations preserve the formulas without constructing an inverse matrix;
-    /// invalid orthonormality evidence is not rejected as a typed shape error.
-    pub fn div_affine_orthonormal(self, linear: [[Real; 3]; 3], translation: [Real; 3]) -> Self {
-        trace_matrix!("method", "div-affine-orthonormal4");
+    /// For `u = −Aᵀt`, every row `[a b]` becomes `[a Aᵀ, a·u + b]`. This
+    /// includes the fourth row of a projective left operand. The supplied
+    /// block can be singular. The result is a right quotient by
+    /// [`Self::from_affine`] for orthonormal axes. Use matrix division or
+    /// [`Self::div_matrix_checked`] to solve for a general right quotient.
+    pub fn mul_frame_dot_products(self, linear: [[Real; 3]; 3], translation: [Real; 3]) -> Self {
+        trace_matrix!("method", "mul-frame-dot-products4");
+        let [it0, it1, it2] = frame_dot_translation(&linear, translation);
         let [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = linear;
-        let [tx, ty, tz] = translation;
-        let it0 = Real::zero() - affine_translation_dot3([&r00, &r10, &r20], [&tx, &ty, &tz]);
-        let it1 = Real::zero() - affine_translation_dot3([&r01, &r11, &r21], [&tx, &ty, &tz]);
-        let it2 = Real::zero() - affine_translation_dot3([&r02, &r12, &r22], [&tx, &ty, &tz]);
-        let inv_translation = [&it0, &it1, &it2];
+        let offset = [&it0, &it1, &it2];
         let result = self.0.map(|row| {
             let [a0, a1, a2, a3] = row;
             let c0 = Real::active_linear_combination3([&a0, &a1, &a2], [&r00, &r01, &r02]);
             let c1 = Real::active_linear_combination3([&a0, &a1, &a2], [&r10, &r11, &r12]);
             let c2 = Real::active_linear_combination3([&a0, &a1, &a2], [&r20, &r21, &r22]);
-            let c3 = affine_translation_dot3([&a0, &a1, &a2], inv_translation) + a3;
+            let c3 = affine_translation_dot3([&a0, &a1, &a2], offset) + a3;
             [c0, c1, c2, c3]
         });
         Self(result)

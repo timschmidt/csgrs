@@ -229,12 +229,13 @@ Both matrix types provide `new`, `zero`, `identity`, `transpose`, `determinant`,
 | Task | API |
 | --- | --- |
 | Construct `Matrix3` structure | `diagonal`, `uniform_scale` |
-| Construct `Matrix4` transforms | `from_row_major`, `from_row_slice`, `affine_translation`, `affine_nonuniform_scale`, `affine_orthonormal` |
+| Construct `Matrix4` transforms | `from_row_major`, `from_row_slice`, `affine_translation`, `affine_nonuniform_scale`, `from_affine` |
+| Take dot products against three frame axes | `frame_dot_products`, `mul_frame_dot_products` |
 | Scale all homogeneous coordinates | `Matrix3/4::uniform_scale` (including the weight coordinate) |
 | Construct `Matrix4` rotations | `rotation_x`, `rotation_y`, `rotation_z`, `rotation_axis_angle`, `rotation_between_vectors`, `rotation_between_unit_vectors` |
 | Select signed coordinates, allowing repeats | `Matrix4::from_signed_rows`, `transform_signed_rows`, `transform_signed_rows_batch` |
 | Validate a signed permutation for inversion or division | `SignedPermutation4::new`, `Matrix4::div_signed_permutation` |
-| Use specialized inverses | `diagonal_inverse`, triangular inverse methods, `affine_translation_inverse`, `affine_orthonormal_inverse`, `signed_permutation_inverse`, `uniform_scale_inverse` |
+| Use specialized inverses | `diagonal_inverse`, triangular inverse methods, `affine_translation_inverse`, `signed_permutation_inverse`, `uniform_scale_inverse` |
 | Transform values | `transform_vec3`, `transform_vec4`, `transform_point3`, `transform_direction3` and corresponding batch methods |
 | Inspect scheduling | `exact_facts`, `structural_facts` and its `determinant_schedule_hint` |
 
@@ -244,9 +245,14 @@ diagonal scale, ordinary division can refine a scale's nonzero proof.
 Use `left.div_matrix_checked(right)` to require that proof at each
 guard. A zero dividend still requires an invertible divisor.
 
-Specialized methods retain their stated shape preconditions. For example,
-`affine_orthonormal` embeds the supplied block without proving orthonormality,
-and `rotation_between_unit_vectors` requires caller-certified unit inputs.
+`Matrix4::from_affine(A, t)` builds the forward map for any linear block.
+`Matrix4::frame_dot_products(A, t)` takes dot products of the displacement
+from `t` with the columns of `A`. These give inverse coordinates exactly
+when the columns are orthonormal. A length-two axis doubles that component
+in the dot product and halves it in the inverse of the corresponding scale.
+`mul_frame_dot_products` right-multiplies by the dot-product map.
+`rotation_between_unit_vectors` requires caller-certified unit inputs.
+
 Use `inverse` when scalar inversion may refine a nonzero proof. Use
 `inverse_checked` to require the available evidence at each divisor
 guard. A proved zero divisor gives `Problem::DivideByZero`. An

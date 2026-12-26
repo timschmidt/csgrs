@@ -6340,8 +6340,10 @@ fn oriented_prism_boolean(
         .map_err(GeometryError::Numeric)?;
     let linear = orthonormal_linear(&x, &y, &axis);
     let translation = [origin.x, origin.y, origin.z];
-    let to_local = Matrix4::affine_orthonormal_inverse(linear.clone(), translation.clone());
-    let to_world = Matrix4::affine_orthonormal(linear, translation);
+    // The prism query returns a unit extrusion or certified cylinder axis.
+    // The two unit tangents complete it, so these dots recover local coordinates.
+    let to_local = Matrix4::frame_dot_products(linear.clone(), translation.clone());
+    let to_world = Matrix4::from_affine(linear, translation);
     let first = first_model.transformed(&to_local)?;
     let second = second_model.transformed(&to_local)?;
     match z_prism_boolean(&first, first_solid, &second, second_solid, operation) {
@@ -6411,8 +6413,10 @@ fn oriented_cylinder_boolean(
         first.origin.y.clone(),
         first.origin.z.clone(),
     ];
-    let to_local = Matrix4::affine_orthonormal_inverse(linear.clone(), translation.clone());
-    let to_world = Matrix4::affine_orthonormal(linear, translation);
+    // The intact cylinder certificate supplies a unit axis. Reversing a
+    // parallel axis preserves its norm, and the tangents are orthonormal.
+    let to_local = Matrix4::frame_dot_products(linear.clone(), translation.clone());
+    let to_world = Matrix4::from_affine(linear, translation);
     let local_first = first_model.transformed(&to_local)?;
     let local_second = second_model.transformed(&to_local)?;
     match z_prism_boolean(
@@ -6578,7 +6582,7 @@ fn oriented_cylinder_segment(
         .axis
         .orthonormal_basis_checked()
         .map_err(GeometryError::Numeric)?;
-    let transform = Matrix4::affine_orthonormal(
+    let transform = Matrix4::from_affine(
         orthonormal_linear(&x, &y, &profile.axis),
         [base.x, base.y, base.z],
     );
@@ -6744,7 +6748,7 @@ fn oriented_cone_frustum_segment(
         .orthonormal_basis_checked()
         .map_err(GeometryError::Numeric)?;
     let base = profile.apex.clone() + profile.axis.clone() * (maximum * cosine);
-    let transform = Matrix4::affine_orthonormal(
+    let transform = Matrix4::from_affine(
         orthonormal_linear(&x, &y, &local_z),
         [base.x, base.y, base.z],
     );
@@ -9544,7 +9548,7 @@ mod tests {
         let fraction = |numerator: i32| {
             (Real::from(numerator) / Real::from(25)).expect("nonzero rational denominator")
         };
-        Matrix4::affine_orthonormal(
+        Matrix4::from_affine(
             [
                 [fraction(9), fraction(-12), fraction(20)],
                 [fraction(20), fraction(15), Real::zero()],
@@ -9775,7 +9779,7 @@ mod tests {
 
         let (mirrored, mirrored_solid) = crate::construction::sphere(Real::from(2)).unwrap();
         let mirrored = mirrored
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -10027,7 +10031,7 @@ mod tests {
             );
         }
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -10178,7 +10182,7 @@ mod tests {
             Some(Ordering::Equal)
         );
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -10385,7 +10389,7 @@ mod tests {
             Some(Ordering::Equal)
         );
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -10576,7 +10580,7 @@ mod tests {
             Some(Ordering::Equal)
         );
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -10934,7 +10938,7 @@ mod tests {
             );
         }
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -11121,7 +11125,7 @@ mod tests {
             .value(),
             Some(Ordering::Equal)
         );
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -11313,7 +11317,7 @@ mod tests {
             .value(),
             Some(Ordering::Equal)
         );
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -11475,7 +11479,7 @@ mod tests {
             .value(),
             Some(Ordering::Equal)
         );
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -11797,7 +11801,7 @@ mod tests {
             );
         }
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -11959,7 +11963,7 @@ mod tests {
             );
         }
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -12928,7 +12932,7 @@ mod tests {
             );
         }
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -13075,7 +13079,7 @@ mod tests {
             );
         }
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -13498,7 +13502,7 @@ mod tests {
         let (frustum, frustum_solid) =
             crate::construction::cone_frustum(Real::from(4), Real::one(), Real::from(3)).unwrap();
         let diagonal = (Real::one() / Real::from(2).sqrt().unwrap()).unwrap();
-        let frame_rotation = Matrix4::affine_orthonormal(
+        let frame_rotation = Matrix4::from_affine(
             [
                 [diagonal.clone(), -diagonal.clone(), Real::zero()],
                 [diagonal.clone(), diagonal, Real::zero()],
@@ -13744,7 +13748,7 @@ mod tests {
             reflected_json
         );
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -13792,7 +13796,7 @@ mod tests {
             crate::construction::cone_frustum(Real::from(4), Real::one(), Real::from(3)).unwrap();
         let three_fifths = (Real::from(3) / Real::from(5)).unwrap();
         let four_fifths = (Real::from(4) / Real::from(5)).unwrap();
-        let rotation = Matrix4::affine_orthonormal(
+        let rotation = Matrix4::from_affine(
             [
                 [three_fifths.clone(), -four_fifths.clone(), Real::zero()],
                 [four_fifths, three_fifths, Real::zero()],
@@ -13986,7 +13990,7 @@ mod tests {
         let (mirrored, mirrored_solid) =
             crate::construction::torus(Real::from(3), Real::one()).unwrap();
         let mirrored = mirrored
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -14120,7 +14124,7 @@ mod tests {
         let (mirrored, mirrored_solid) =
             crate::construction::torus(Real::from(3), Real::one()).unwrap();
         let mirrored = mirrored
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -14270,7 +14274,7 @@ mod tests {
         let (mirrored, mirrored_solid) =
             crate::construction::torus(Real::from(3), Real::one()).unwrap();
         let mirrored = mirrored
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -14454,7 +14458,7 @@ mod tests {
             crate::construction::torus(Real::from(3), (Real::one() / Real::from(2)).unwrap())
                 .unwrap();
         let matching = matching
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -14520,7 +14524,7 @@ mod tests {
         let (torus, torus_solid) = crate::construction::torus(Real::from(3), Real::one()).unwrap();
         let (cutter, cutter_solid) = crate::construction::cuboid(p(0, -5, -5), p(5, 5, 5)).unwrap();
         let diagonal = (Real::one() / Real::from(2).sqrt().unwrap()).unwrap();
-        let rotation = Matrix4::affine_orthonormal(
+        let rotation = Matrix4::from_affine(
             [
                 [diagonal.clone(), -diagonal.clone(), Real::zero()],
                 [diagonal.clone(), diagonal.clone(), Real::zero()],
@@ -14772,7 +14776,7 @@ mod tests {
             SolidPointLocation::Inside
         );
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -14902,7 +14906,7 @@ mod tests {
             );
         }
 
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -15467,7 +15471,7 @@ mod tests {
         let (second, second_solid) = crate::construction::cuboid(p(1, 1, 0), p(3, 3, 2)).unwrap();
         let three_fifths = (Real::from(3) / Real::from(5)).unwrap();
         let four_fifths = (Real::from(4) / Real::from(5)).unwrap();
-        let transform = Matrix4::affine_orthonormal(
+        let transform = Matrix4::from_affine(
             [
                 [Real::one(), Real::zero(), Real::zero()],
                 [Real::zero(), three_fifths.clone(), -four_fifths.clone()],
@@ -15509,7 +15513,7 @@ mod tests {
 
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
         let (second, second_solid) = crate::construction::cuboid(p(1, 1, 0), p(3, 3, 2)).unwrap();
-        let cyclic = Matrix4::affine_orthonormal(
+        let cyclic = Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -15554,7 +15558,7 @@ mod tests {
         let three_fifths = (Real::from(3) / Real::from(5)).unwrap();
         let four_fifths = (Real::from(4) / Real::from(5)).unwrap();
         let half = (Real::one() / Real::from(2)).unwrap();
-        let transform = Matrix4::affine_orthonormal(
+        let transform = Matrix4::from_affine(
             [
                 [Real::one(), Real::zero(), Real::zero()],
                 [Real::zero(), three_fifths.clone(), -four_fifths.clone()],
@@ -15623,7 +15627,7 @@ mod tests {
         let (second, second_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
         let three_fifths = (Real::from(3) / Real::from(5)).unwrap();
         let four_fifths = (Real::from(4) / Real::from(5)).unwrap();
-        let transform = Matrix4::affine_orthonormal(
+        let transform = Matrix4::from_affine(
             [
                 [Real::one(), Real::zero(), Real::zero()],
                 [Real::zero(), three_fifths.clone(), -four_fifths.clone()],
@@ -15923,7 +15927,7 @@ mod tests {
             crate::construction::cone_frustum(Real::from(4), Real::from(2), Real::from(2)).unwrap();
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
         let sphere = sphere
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -15964,7 +15968,7 @@ mod tests {
             crate::construction::cone_frustum(Real::from(4), Real::from(2), Real::from(2)).unwrap();
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
         let sphere = sphere
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -16141,7 +16145,7 @@ mod tests {
         let (cylinder, cylinder_solid) =
             crate::construction::cylinder(Real::from(3), Real::from(2)).unwrap();
         let cylinder = cylinder
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -16295,7 +16299,7 @@ mod tests {
         let (narrow, narrow_solid) =
             crate::construction::cone_frustum(Real::from(3), Real::from(2), Real::from(2)).unwrap();
         let narrow = narrow
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), Real::one(), Real::zero()],
@@ -16386,7 +16390,7 @@ mod tests {
         let (second, second_solid) =
             crate::construction::cone_frustum(Real::from(4), Real::from(2), Real::from(2)).unwrap();
         let second = second
-            .transformed(&Matrix4::affine_orthonormal(
+            .transformed(&Matrix4::from_affine(
                 [
                     [Real::one(), Real::zero(), Real::zero()],
                     [Real::zero(), -Real::one(), Real::zero()],
@@ -16928,7 +16932,7 @@ mod tests {
     #[test]
     fn oriented_coaxial_cylinders_regularize_exact_axial_intervals() {
         let orient = |base_x: i32| {
-            crate::Matrix4::affine_orthonormal(
+            crate::Matrix4::from_affine(
                 [
                     [Real::zero(), Real::zero(), Real::one()],
                     [Real::one(), Real::zero(), Real::zero()],
@@ -16982,7 +16986,7 @@ mod tests {
         let (reversed, reversed_solid) =
             crate::construction::cylinder(Real::from(2), Real::from(2)).unwrap();
         let reversed = reversed
-            .transformed(&crate::Matrix4::affine_orthonormal(
+            .transformed(&crate::Matrix4::from_affine(
                 [
                     [Real::zero(), Real::zero(), -Real::one()],
                     [Real::one(), Real::zero(), Real::zero()],
@@ -17094,7 +17098,7 @@ mod tests {
     #[test]
     fn oriented_parallel_cylinder_boolean_uses_exact_local_arc_profiles() {
         let transform = |radial_y: i32| {
-            crate::Matrix4::affine_orthonormal(
+            crate::Matrix4::from_affine(
                 [
                     [Real::zero(), Real::zero(), Real::one()],
                     [Real::one(), Real::zero(), Real::zero()],
@@ -17143,7 +17147,7 @@ mod tests {
     /// frustum formulas.
     #[test]
     fn oriented_coincident_cone_frustums_regularize_slant_intervals() {
-        let orient = crate::Matrix4::affine_orthonormal(
+        let orient = crate::Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -17397,7 +17401,7 @@ mod tests {
             crate::construction::revolve(&profile(&[(1, 0), (3, 0), (3, 2), (1, 2)])).unwrap();
         let (second, second_solid) =
             crate::construction::revolve(&profile(&[(2, -3), (4, -3), (4, -1), (2, -1)])).unwrap();
-        let reverse_axis = crate::Matrix4::affine_orthonormal(
+        let reverse_axis = crate::Matrix4::from_affine(
             [
                 [Real::one(), Real::zero(), Real::zero()],
                 [Real::zero(), -Real::one(), Real::zero()],

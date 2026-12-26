@@ -2516,7 +2516,7 @@ fn main() {
     let three_fifths = (Real::from(3) / Real::from(5)).expect("three fifths");
     let four_fifths = (Real::from(4) / Real::from(5)).expect("four fifths");
     let half = (Real::one() / Real::from(2)).expect("one half");
-    let skew = hyperbrep::Matrix4::affine_orthonormal(
+    let skew = hyperbrep::Matrix4::from_affine(
         [
             [Real::one(), Real::zero(), Real::zero()],
             [Real::zero(), three_fifths.clone(), -four_fifths.clone()],
@@ -2581,7 +2581,7 @@ fn main() {
     let fraction = |numerator: i32| {
         (Real::from(numerator) / Real::from(25)).expect("nonzero benchmark denominator")
     };
-    let void_transform = hyperbrep::Matrix4::affine_orthonormal(
+    let void_transform = hyperbrep::Matrix4::from_affine(
         [
             [fraction(9), fraction(-12), fraction(20)],
             [fraction(20), fraction(15), Real::zero()],
@@ -2704,7 +2704,7 @@ fn main() {
     /// Cut an interior interval from the reoriented cylinder and sum both volumes.
     const CYLINDER_INTERVAL_ITERATIONS: usize = 100;
     let orient = |offset: i32| {
-        hyperbrep::Matrix4::affine_orthonormal(
+        hyperbrep::Matrix4::from_affine(
             [
                 [Real::zero(), Real::zero(), Real::one()],
                 [Real::one(), Real::zero(), Real::zero()],
@@ -2802,7 +2802,7 @@ fn main() {
     const AXIAL_FRUSTUM_ITERATIONS: usize = 10;
     let diagonal =
         (Real::one() / Real::from(2).sqrt().expect("sqrt two")).expect("inverse sqrt two");
-    let axial_frame = hyperbrep::Matrix4::affine_orthonormal(
+    let axial_frame = hyperbrep::Matrix4::from_affine(
         [
             [diagonal.clone(), -diagonal.clone(), Real::zero()],
             [diagonal.clone(), diagonal, Real::zero()],

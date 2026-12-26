@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine frames and dot products (26 December 2026)
+
+Keep the [frame dot-product operations](rustdoc-audit.md#affine-frames-and-dot-products-26-december-2026).
+They apply to arbitrary axes. Callers with orthonormality evidence
+still have a direct inverse and fused product. Other callers use the
+matrix solver for inversion or right division. Both dot-product paths
+share the three negated column products that translate the origin.
+
+The comparison uses two runs of eight alternating process pairs on
+one pinned CPU, with local release builds and no optional features.
+Each median covers 20,000 completed calls per process, including
+clones and exact output assertions. The first three cases use a
+translated quarter turn. The last case exercises ordinary inversion
+on a translated shear in both revisions.
+
+| Operation | Median change, first run | Median change, repeat | Allocations per call in both |
+| --- | ---: | ---: | ---: |
+| Forward matrix | +1.20% | +1.85% | 0 |
+| Frame dot products | −0.13% | +1.16% | 0 |
+| Fused product | +0.28% | −0.14% | 4 totaling 704 bytes |
+| General shear inverse | +1.86% | +1.59% | 1 of 176 bytes |
+
+Relative to `e3f63dff6`, the forward and general inverse medians
+rose in both runs. Their release object instruction bytes matched
+before relocation. These samples do not isolate the cause or show
+a speedup. Hyperlattice object text fell by 1,191 bytes to 969,516
+with data unchanged at 1,120 bytes. The development executable
+shrank by 1,040 bytes. Recheck the timing differences in linked
+modeling workloads and measure symbolic frame costs at the next review.
+
 ### Signed row selection and permutation proofs (26 December 2026)
 
 Keep the [checked permutation](rustdoc-audit.md#signed-row-selection-and-permutation-proofs-26-december-2026).

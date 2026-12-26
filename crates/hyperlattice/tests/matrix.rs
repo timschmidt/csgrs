@@ -1101,15 +1101,146 @@ fn matrix4_known_affine_translation_matches_generic_paths() {
     );
 }
 
-/// Checks a quarter-turn affine inverse against explicit integer entries.
-///
-/// The known-orthonormal division helper is compared with ordinary division;
-/// this fixture does not establish support for unvalidated orthonormal claims.
+/// Enumerate small integer XY blocks with a translated, reflected Z axis.
+/// A determinant formula independently predicts singularity and each
+/// inverse entry. Dot products stay defined even for a missing direction.
+#[test]
+fn frame_dot_products_and_affine_solutions_have_distinct_domains() {
+    let left = Matrix4::from_row_major(std::array::from_fn(|i| r(i as i32 + 1)));
+    let mut singular = 0;
+    let mut orthogonal = 0;
+    for code in 0..625_i32 {
+        let [a, b, c, d] = std::array::from_fn(|i| (code / 5_i32.pow(i as u32)) % 5 - 2);
+        let linear = [[a, b, 0], [c, d, 0], [0, 0, -1]].map(|row| row.map(r));
+        let t = [r(3), r(-5), r(7)];
+        let forward = Matrix4::from_affine(linear.clone(), t.clone());
+        let dots = Matrix4::frame_dot_products(linear.clone(), t.clone());
+        let product = left.clone().mul_frame_dot_products(linear, t);
+        let tx = 5 * c - 3 * a;
+        let ty = 5 * d - 3 * b;
+        assert_eq!(
+            dots,
+            Matrix4::new(
+                [[a, c, 0, tx], [b, d, 0, ty], [0, 0, -1, 7], [0, 0, 0, 1]].map(|row| row.map(r))
+            )
+        );
+        for i in 0..4 {
+            let k = 4 * i as i32 + 1;
+            let expected = [
+                a * k + b * (k + 1),
+                c * k + d * (k + 1),
+                -k - 2,
+                k * tx + (k + 1) * ty + 7 * (k + 2) + k + 3,
+            ];
+            assert_eq!(product[i], expected.map(r));
+        }
+        let det = a * d - b * c;
+        if det == 0 {
+            singular += 1;
+            assert_eq!(forward.clone().inverse(), Err(Problem::DivideByZero));
+            assert_eq!(
+                forward.clone().inverse_checked(),
+                Err(Problem::DivideByZero)
+            );
+            assert_eq!(left.clone() / forward.clone(), Err(Problem::DivideByZero));
+            assert_eq!(
+                left.clone().div_matrix_checked(forward),
+                Err(Problem::DivideByZero)
+            );
+            continue;
+        }
+        let ratio = |n: i32| frac(i64::from(n * det.signum()), u64::from(det.unsigned_abs()));
+        let expected = Matrix4::new([
+            [ratio(d), ratio(-b), r(0), ratio(-3 * d - 5 * b)],
+            [ratio(-c), ratio(a), r(0), ratio(3 * c + 5 * a)],
+            [r(0), r(0), r(-1), r(7)],
+            [r(0), r(0), r(0), r(1)],
+        ]);
+        let unit_axes = a * a + c * c == 1 && b * b + d * d == 1 && a * b + c * d == 0;
+        orthogonal += usize::from(unit_axes);
+        assert_eq!(dots == expected, unit_axes);
+        assert_eq!(forward.clone().inverse().unwrap(), expected);
+        assert_eq!(forward.clone().inverse_checked().unwrap(), expected);
+        let quotient = (left.clone() / forward.clone()).unwrap();
+        assert_eq!(
+            left.clone().div_matrix_checked(forward.clone()).unwrap(),
+            quotient
+        );
+        assert_eq!(quotient.clone() * forward, left);
+        if unit_axes {
+            assert_eq!(product, quotient);
+        }
+    }
+    assert_eq!((singular, orthogonal), (129, 8));
+}
+
+/// Keep the original positive-Z scale, shear and repeated-column failures.
+/// Check the point displacement and direction maps with a nonzero origin.
+#[test]
+fn frame_dots_do_not_undo_a_general_affine_map() {
+    for (a, b, d) in [(2, 0, 1), (1, 1, 1), (1, 1, 0)] {
+        let block = [[a, b, 0], [0, d, 0], [0, 0, 1]].map(|row| row.map(r));
+        let origin = [r(3), r(-5), r(7)];
+        let forward = Matrix4::from_affine(block.clone(), origin.clone());
+        let dots = Matrix4::frame_dot_products(block.clone(), origin.clone());
+        let product = Matrix4::identity().mul_frame_dot_products(block, origin);
+        assert_eq!(dots, product);
+        assert_eq!(
+            dots.transform_point3(&Point3::new(r(4), r(-3), r(10)))
+                .unwrap(),
+            Point3::new(r(a), r(b + 2 * d), r(3))
+        );
+        assert_eq!(
+            dots.transform_direction3(&Vector3::new([r(1), r(2), r(3)])),
+            Vector3::new([r(a), r(b + 2 * d), r(3)])
+        );
+        assert_ne!(dots * forward.clone(), Matrix4::identity());
+        if d == 0 {
+            assert_eq!(forward.clone().inverse(), Err(Problem::DivideByZero));
+            assert_eq!(Matrix4::identity() / forward, Err(Problem::DivideByZero));
+        } else {
+            let inverse = forward.clone().inverse().unwrap();
+            assert_eq!(inverse.clone() * forward.clone(), Matrix4::identity());
+            assert_eq!((Matrix4::identity() / forward).unwrap(), inverse);
+        }
+    }
+}
+
+/// Three column dots per frame translation and four more for the fused
+/// product must suffice without general multiplication or a reciprocal.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn frame_dot_dispatch_counts() {
+    use hyperreal::dispatch_trace as trace;
+    let linear = [[1, 1, 0], [0, 1, 0], [0, 0, 1]].map(|row| row.map(r));
+    let origin = [r(3), r(-5), r(7)];
+    trace::reset();
+    let (forward, dots, product) = trace::with_recording(|| {
+        let forward = Matrix4::from_affine(linear.clone(), origin.clone());
+        let dots = Matrix4::frame_dot_products(linear.clone(), origin.clone());
+        let product = forward.clone().mul_frame_dot_products(linear, origin);
+        (forward, dots, product)
+    });
+    let counts = trace::take_trace();
+    for (op, path, n) in [
+        ("constructor", "from-affine4", 1),
+        ("constructor", "frame-dot-products4", 1),
+        ("method", "mul-frame-dot-products4", 1),
+        ("helper", "affine-translation-dot3-active-exact", 10),
+    ] {
+        assert_eq!(counts.path_count("hyperlattice_matrix", op, path), n);
+    }
+    assert_eq!(counts.layer_count("hyperlattice_matrix"), 13);
+    assert_eq!(product, forward * dots);
+}
+
+/// Check the dot-product inverse of a quarter turn against literal
+/// entries and compare its fused right product to matrix division.
 #[test]
 fn matrix4_known_affine_orthonormal_matches_generic_paths() {
     let linear = [[r(0), r(-1), r(0)], [r(1), r(0), r(0)], [r(0), r(0), r(1)]];
     let translation = [r(3), r(-5), r(7)];
-    let matrix = Matrix4::affine_orthonormal(linear.clone(), translation.clone());
+    let matrix = Matrix4::from_affine(linear.clone(), translation.clone());
     let expected_inverse = Matrix4::new([
         [r(0), r(1), r(0), r(5)],
         [r(-1), r(0), r(0), r(3)],
@@ -1119,7 +1250,7 @@ fn matrix4_known_affine_orthonormal_matches_generic_paths() {
 
     assert_eq!(matrix.clone().inverse().unwrap(), expected_inverse);
     assert_eq!(
-        Matrix4::affine_orthonormal_inverse(linear.clone(), translation.clone()),
+        Matrix4::frame_dot_products(linear.clone(), translation.clone()),
         expected_inverse
     );
 
@@ -1133,7 +1264,7 @@ fn matrix4_known_affine_orthonormal_matches_generic_paths() {
     assert_eq!(
         numerator
             .clone()
-            .div_affine_orthonormal(linear, translation),
+            .mul_frame_dot_products(linear, translation),
         (numerator / matrix).unwrap()
     );
 }
