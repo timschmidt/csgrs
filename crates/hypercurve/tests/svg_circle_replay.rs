@@ -71,8 +71,9 @@ fn closed_fillet() -> CurvePath2 {
     ]);
     CurvePath2::try_new(pieces).unwrap()
 }
-/// Checks the two contacts and an independent interior point, then splits, reverses
-/// and replays both pieces with byte-stable output.
+/// Check the contacts and an independent interior point. Choose a scalar
+/// between the selected visit and the chart origin, then split at the
+/// visit, reverse and replay both pieces with byte-stable output.
 fn verify(text: &str) {
     let replay = import_svg_document(text).unwrap();
     let path = &replay.paths()[0];
@@ -101,7 +102,7 @@ fn verify(text: &str) {
         panic!("one selected point on the retained quarter circle")
     };
     assert_eq!(locations.len(), 1);
-    let parameter = locations[0].parameter().unwrap().clone();
+    let parameter = locations[0].parameter().unwrap();
     assert!(
         circle
             .point_at(&parameter)
@@ -109,13 +110,52 @@ fn verify(text: &str) {
             .coincides_with(&interior)
             .unwrap()
     );
+    // This arc runs toward zero. The sample must remain in the second
+    // piece after subdivision, even though its coordinate is smaller.
+    let origin = CurveParameter2::from(Real::zero());
+    assert!(parameter.is_algebraic_cusp());
+    assert!(
+        circle
+            .parameter_endpoints()
+            .1
+            .compare(&origin)
+            .unwrap()
+            .is_eq()
+    );
+    let range =
+        hypercurve::CurveParameterRange2::try_new(parameter.clone(), origin.clone()).unwrap();
+    let sample = CurveParameter2::from(range.interior_scalar().unwrap());
+    assert!(origin.compare(&sample).unwrap().is_lt());
+    assert!(sample.compare(&parameter).unwrap().is_lt());
+    let image = circle.point_at(&sample).unwrap();
     let (first, second) = circle.split_at(parameter).unwrap();
+    assert!(matches!(
+        first.point_at(&sample),
+        Err(ExactCurveError::Invalid {
+            cause: hypercurve::CurveError::InvalidCurveParameter,
+            ..
+        })
+    ));
+    assert!(
+        second
+            .point_at(&sample)
+            .unwrap()
+            .coincides_with(&image)
+            .unwrap()
+    );
     assert!(first.end().coincides_with(&interior).unwrap());
     assert!(second.start().coincides_with(&interior).unwrap());
     let reversed =
         CurvePath2::try_new(vec![second.reversed().unwrap(), first.reversed().unwrap()]).unwrap();
     let second_text = encode(reversed);
     let twice = import_svg_document(&second_text).unwrap();
+    assert!(
+        twice.paths()[0].curves()[0]
+            .point_at(&sample)
+            .unwrap()
+            .coincides_with(&image)
+            .unwrap()
+    );
     assert!(
         twice.paths()[0]
             .start()

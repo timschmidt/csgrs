@@ -7758,7 +7758,7 @@
         {
           "stage": "incidence_order",
           "outcome": "exact_success",
-          "assertion": "The point (beta+9/10,1/20) lies on the retained quarter circle and reenters exact evaluation and splitting."
+          "assertion": "The point (beta+9/10,1/20) lies on the retained quarter circle and reenters exact evaluation and splitting. A strict interior scalar between that visit and zero evaluates on the second piece only and survives reversal and native replay."
         }
       ],
       "oracle": "Independent radius, endpoints and rational circle point with radial components (3/5,-4/5); no sampled geometry supplies incidence."

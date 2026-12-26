@@ -15173,7 +15173,8 @@ fn collapsed_selected_circle_center_classifies_nonrepresented_chord() {
 }
 
 /// Follow both semicircle charts through one-, two- and three-piece extensions. Check
-/// cyclic chart joins and replay the terminal point from angular cuts.
+/// cyclic chart joins, replay the terminal point from angular cuts and
+/// split the rebuilt opposite half at a strictly interior scalar.
 #[test]
 fn selected_circle_extension_reconstructs_every_half_chart_path() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -15266,6 +15267,17 @@ fn selected_circle_extension_reconstructs_every_half_chart_path() {
 
                 let complement = circle.complementary_half();
                 let cut = parameter(1, 2);
+                // The same local number on opposite halves identifies
+                // different points. Only the solver uses the temporary flag.
+                let temporary = CurveParameter2::from_algebraic_cusp_complement(cut.clone());
+                let local = CurveParameter2::from_algebraic_cusp(cut.clone());
+                assert!(matches!(
+                    temporary.compare(&local),
+                    Err(ExactCurveError::Invalid {
+                        cause: CurveError::Topology(_),
+                        ..
+                    })
+                ));
                 let expected_cut =
                     match cut.coincident_point_evidence(&complement, &policy).unwrap() {
                         Classification::Decided(Some(point)) => point,
@@ -15273,13 +15285,39 @@ fn selected_circle_extension_reconstructs_every_half_chart_path() {
                     };
                 let fragments = retained_cusp_fragment_extension(
                     &source,
-                    CurveParameter2::from_algebraic_cusp_complement(cut),
+                    temporary,
                     keep_before_cut,
                     CurveOperation2::Fillet,
                     &policy,
                 )
                 .unwrap();
                 assert_eq!(fragments.len(), 2);
+                let arc =
+                    Curve2::from_retained_fragment(fragments[usize::from(keep_before_cut)].clone());
+                let (a, b) = arc.parameter_endpoints();
+                let (tip, join) = if keep_before_cut { (b, a) } else { (a, b) };
+                assert_eq!(tip, &local);
+                assert!(!tip.is_algebraic_cusp_complement());
+                let reversed_arc = arc.reversed().unwrap();
+                assert_eq!(reversed_arc.parameter_endpoints(), (b, a));
+                let image = reversed_arc.point_at(tip).unwrap();
+                assert!(image.coincides_with(&expected_cut).unwrap());
+                assert_eq!(
+                    image
+                        .compare_coordinate(&p(0, -1).into(), crate::Axis2::Y)
+                        .unwrap(),
+                    Ordering::Equal
+                );
+                let range = crate::CurveParameterRange2::try_new(
+                    tip.clone(),
+                    join.scalar().unwrap().clone().into(),
+                )
+                .unwrap();
+                let sample = range.interior_scalar().unwrap().into();
+                let expected = arc.point_at(&sample).unwrap();
+                let (left, right) = reversed_arc.split_at(sample).unwrap();
+                assert!(left.end().coincides_with(&expected).unwrap());
+                assert!(right.start().coincides_with(&expected).unwrap());
                 assert_eq!(
                     endpoint(&fragments[0], false)
                         .same_point(&endpoint(&fragments[1], true), &policy),

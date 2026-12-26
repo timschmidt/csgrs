@@ -65443,18 +65443,110 @@ Local evidence branch `rustdoc-parameter-20261226` at
 `docs/evidence/2026-12-26-parameter` (839 files, 4,185,359 bytes,
 digest `e9dd510b57dd6920a6cd7f8129d4161c06a97d0c35f0a4b2d338baccf8d28bd8`).
 
+## Semicircle parameters and bare WebAssembly (26 December 2026)
+
+**Scope and reproduction.** At `dd3b8f373aae3790d403596fd1656211c76335e6`,
+four existing corner and extension cases passed. Two new checks failed
+with a distinct-carrier topology error. Hypercurve could order a direct
+real and a selected semicircle parameter, construct the range and then
+reject the same pair when asked for an interior coordinate. This affected
+a rebuilt extension and an intersection whose angular parameter has no
+stored scalar.
+
+Under P4–P6, P8–P10 and P15–P20 reviewed the parameter representations,
+comparison, domain and oriented range in `bezier_split.rs` through
+`CurveParameterRange2`. Traced selected scalar dispatch, semicircle
+brackets, extension flags, replay and the corner cut, center, chain,
+fillet, retained fragment, evaluation and subdivision paths. Followed
+the spatial wrapper into boundary witnesses and tensor images.
+This review covers those paths within the larger files.
+
+The temporary flag selects the other half during a corner edit. Comparing
+two differently flagged cuts still fails. Reconstruction attaches the
+other semicircle as the support and publishes ordinary local endpoints.
+I found no temporary flag escaping to the spatial scalar shortcut in
+the reviewed paths. Revisit the shortcut if an API starts publishing
+temporary cuts. Local order requires a shared chart. To establish
+incidence across supports, compare evaluated points.
+
+**Correction and witnesses.** In either order, embed just the direct
+real in the semicircle chart and reuse its strict bracket separation.
+Keep both input definitions and all selectors. The stored-envelope
+shortcut still runs first. Construction uses the active predicate policy.
+The public interior query rechecks order under strict predicates.
+Point-ordered chords still lack a scalar midpoint.
+
+The extension test follows each traversal and retained side, checks
+the opposite midpoint ordinate against −1 and splits the reversed arc.
+Two unit circles centered at (0, 0) and (0, 1) give an independent
+crossing at (−√3/2, 1/2). Both mixed orders and both traversals
+succeed after a forced refusal under each policy. On fresh SVG replay
+the retained fillet runs toward zero. A first test draft put the
+smaller sample on the wrong piece. The regression checks rejection
+there, evaluation on the second piece and the image after reversal
+and another round trip. The circle replay catalog records this check.
+
+**Build domain.** Reproduced the all-feature bare library failure on
+the unchanged parent. The comparative benchmark pulled two versions of
+`getrandom` through `curvo`. Cargo now omits the four comparison
+dependencies on `wasm32-unknown-unknown`. That target has no comparison
+benchmark. The workflow checks all library features there. Compared
+normal dependency trees including features for Linux and WASI against
+the parent and the bare tree against the original five library features.
+Only checkout paths and the extra root feature name on bare Wasm were
+normalized. No browser randomness backend was added.
+
+**Checks.** The 21 focused Hypercurve tests, 91 tests across nine
+integration targets, 14 HyperBREP unit tests and 42 spatial integration
+tests passed. The integration selection initially used the original
+SVG test. The updated target passed all 11 tests in the host profile
+and all 11 isolated release witnesses. The matrix runner passed its
+22 tests. Four focused WASI tests passed. Bare library checks and
+private docs passed for both crates. Checked the browser demo and
+its private docs separately. Verified formatting, strict all-target
+Hypercurve Clippy, HyperBREP library and test Clippy, the native
+comparison benchmark build, README tests, 12 doctests, the standalone
+fuzz lint and docs, and the strict workflow scan. The full workflow
+suite was waived for this session.
+
+**Documentation inventory.** Added both parameter exports and required
+the split and support-intersection modules in the private and expanded
+inventories. Six omission probes passed the previous checker and failed
+the new one. All 3,222 expanded library tests matched the harness list.
+Checked links on 4,090 private and 604 public Hypercurve pages. The
+raw direct-text checks still fail on derived members. Rendered checks
+passed separately.
+
+| Hypercurve all features | Direct text | Fields | Rendered derived methods |
+| --- | ---: | ---: | ---: |
+| Library | 13,495 / 15,165 | 3,450 | 2,321 private and 671 public |
+| Library with tests | 14,602 / 16,275 | 3,466 | 2,324 private |
+| Other host compilations | 4,260 / 4,419 | 377 | 159 private |
+
+The last row covers 131 integration roots, 25 benches and four examples
+in 161 compilations. Checked both defining and private export views,
+including the reverse equality check on 84 invocations with no listed
+methods. Expansion found 1,632 documented test registrations. Shared
+fixtures contribute at each use. Automated coverage leaves semantic
+review of other paths and configurations open.
+
+Local evidence branch `rustdoc-chart-20261226` at
+`68111d104aeddd043bfd760bfe18a5c23060fafb` retains
+`docs/evidence/2026-12-26-chart` (141 files, 1,678,959 bytes,
+digest `fab58be75c9482370dbff39c0df551594389e06706eaca86cb07b9514995eeef`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory. Extend the [library checks](#generated-equality-checks-across-all-library-targets-26-december-2026)
-to non-library targets and compare rendered payload types when field
-names alone cannot distinguish builds.
+to non-library targets beyond the Hypercurve host builds above. Compare
+rendered payload types when field names alone cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
-Trace whether complementary algebraic cusp parameters can escape
-Hypercurve corner construction into spatial comparisons. The scalar
-shortcut lacks the two-chart guard. No public witness has been found.
-Check deep copies in `Curve3::exact_data` and archive encoding.
+Measure spatial archive copies. For rational Bézier and
+NURBS curves, `Curve3::exact_data` clones the control vector before
+`raw_curve3` copies each control through `point_array`. Check the
+storage and replay cost across nested definitions.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check

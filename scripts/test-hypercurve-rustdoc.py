@@ -13,6 +13,7 @@ from check_rustdoc_tests import test_coverage
 
 REVIEWED_EXPORTS = {
     "CurveFillet2", "CurveFilletContact2", "CurveParallelFidelity2",
+    "CurveParameter2", "CurveParameterRange2",
     "CurveParallelFidelityMetric2", "CurveParallelFidelityTransform2",
     "CurvePoint2", "CurvePointAffineForm2", "CurvePointDefinition2",
     "CurveRegion2", "CurveRegionBoundaryLoop2", "CurveRegionLoopRole",
@@ -161,6 +162,7 @@ def check_reviewed_sources(report):
         "bezier_fit/tests.rs",
         "bezier_region.rs",
         "bezier_region/tests.rs",
+        "bezier_split.rs",
         "bezier_offset/conversion_tests.rs",
         "bezier_offset/parallel.rs",
         "bezier_offset/parallel_construction.rs",
@@ -176,6 +178,7 @@ def check_reviewed_sources(report):
         "curve_region_boolean/certified_successor_tests.rs",
         "curve_subdivision.rs",
         "curve_subdivision/tests.rs",
+        "curve_support_intersection.rs",
         "curve_vector.rs",
         "native_region_tests.rs",
         "nurbs.rs",
@@ -210,11 +213,13 @@ def check_registered_tests(expanded):
     """
     sources = {
         "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs", "bezier_region/tests.rs",
+        "bezier_split.rs",
         "bezier_offset/conversion_tests.rs",
         "bezier_offset/conversion_tests/chord_contact_replay.rs",
         "bezier_offset/parallel_construction/tests.rs",
         "curve_corner_cuts.rs", "curve_fillet.rs",
         "curve_region_boolean/certified_successor_tests.rs", "curve_subdivision/tests.rs",
+        "curve_support_intersection.rs",
         "native_region_tests.rs", "nurbs/api_tests.rs", "polynomial_curve.rs",
         "polynomial_spline/api_tests.rs", "rational_map/tests.rs", "spline_periodic.rs",
     }

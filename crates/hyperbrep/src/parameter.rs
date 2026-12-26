@@ -43,6 +43,11 @@ impl Parameter {
 
     /// Certifies mathematical order under HyperBREP's strict predicate policy.
     ///
+    /// Compare parameters within a common chart. For example, two generated
+    /// semicircles can both have a cut at one half on opposite sides of
+    /// a circle. To test incidence, evaluate each cut on its own curve
+    /// and compare the resulting points.
+    ///
     /// An unresolved comparison is an error, including inside an ambient
     /// provisional Hypercurve scope. Enclose a batch in
     /// [`crate::OperationContext::evaluate`] to share the existing instrumented

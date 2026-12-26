@@ -2929,6 +2929,66 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Unit circles at (0,0) and (0,1) cross on their left halves at
+    /// (−√3/2, 1/2). Between that cut and either chart midpoint the
+    /// x coordinate strictly decreases toward −1. Retry after a refused
+    /// query, then use the interior scalar to split each original curve.
+    #[test]
+    fn selected_circle_contact_and_scalar_bound_an_interior_cut() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            crate::evaluate_under(policy.predicate_policy(), || {
+                let lower = circle(0, 2, &policy);
+                let upper = circle(1, 3, &policy);
+                let result = query(&lower, &upper, &policy);
+                let [contact] = result.contacts() else {
+                    panic!("expected the left crossing")
+                };
+                let crossing = Point2::new(-q(3, 4).sqrt().unwrap(), q(1, 2)).into();
+                same(contact.point(), &crossing, &policy);
+                for (curve, location, cut_first) in [
+                    (&lower, contact.first(), true),
+                    (&upper, contact.second(), false),
+                ] {
+                    let cut = location.parameter().unwrap();
+                    assert!(cut.is_algebraic_cusp() && cut.scalar().is_none());
+                    let middle = CurveParameter2::from(q(1, 2));
+                    let (lo, hi) = if cut_first {
+                        (&cut, &middle)
+                    } else {
+                        (&middle, &cut)
+                    };
+                    for (start, end) in [(lo, hi), (hi, lo)] {
+                        let range =
+                            crate::CurveParameterRange2::try_new(start.clone(), end.clone())
+                                .unwrap();
+                        crate::test_support::after_denial(|| {
+                            assert!(matches!(
+                                range.interior_scalar(),
+                                Err(crate::ExactCurveError::Blocked(blocker))
+                                    if blocker.reason() == crate::UncertaintyReason::BudgetExhausted
+                            ));
+                        });
+                        let t = CurveParameter2::from(range.interior_scalar().unwrap());
+                        assert!(lo.compare(&t).unwrap().is_lt());
+                        assert!(hi.compare(&t).unwrap().is_gt());
+                        let image = curve.point_at(&t).unwrap();
+                        assert!(
+                            image
+                                .compare_coordinate(&crossing, crate::Axis2::X)
+                                .unwrap()
+                                .is_lt()
+                        );
+                        let (a, b) = curve.split_at(t).unwrap();
+                        same(&image, &a.end(), &policy);
+                        same(&image, &b.start(), &policy);
+                    }
+                }
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+
     /// Require certified complete intersections and replay the resulting points and
     /// overlap boundaries on both operands.
     #[track_caller]

@@ -74,8 +74,10 @@ enum CurveParameterData2 {
 }
 
 impl PartialEq for CurveParameter2 {
-    /// Compare like representations. Cusp cuts must share exact evidence
-    /// and the same half-circle. Use [`Self::compare`] for numeric order.
+    /// Compare like representations. Cusp cuts require shared local
+    /// evidence and matching extension flags. The supporting curves
+    /// determine whether equal coordinates name the same point.
+    /// Use [`Self::compare`] for numeric order.
     fn eq(&self, other: &Self) -> bool {
         match (&self.data, &other.data) {
             (CurveParameterData2::Scalar(first), CurveParameterData2::Scalar(second)) => {
@@ -381,9 +383,10 @@ impl CurveParameter2 {
     }
 
     /// Compare through the scalar or geometric definitions under the given policy.
-    /// An exact real can be read in either semicircle’s local chart. Comparing
-    /// the two semicircles directly, or mixing unrelated chart kinds, is a
-    /// topology error. An unresolved order passes through as uncertainty.
+    /// An exact real can be read in either semicircle’s local chart.
+    /// Mismatched extension flags or incompatible chart kinds give a
+    /// topology error. Matching flags alone do not identify a support.
+    /// An unresolved order passes through as uncertainty.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
@@ -432,8 +435,11 @@ impl CurveParameter2 {
     /// policy the enclosing [`crate::evaluate_under`] or [`crate::provisional`]
     /// call records whether the comparison consumed a terminal decision.
     ///
-    /// A direct real uses the circle cut’s local chart. Incompatible charts
-    /// require the supporting curves and produce an error here.
+    /// A direct real uses the circle cut's local chart. An extension cut
+    /// still marked for the opposite half cannot be compared to a cut on
+    /// the original half. Each reconstructed arc exposes local coordinates
+    /// on its own support. To compare positions across arcs, evaluate each
+    /// parameter on its curve and use [`CurvePoint2::coincides_with`].
     pub fn compare(&self, other: &Self) -> crate::ExactCurveResult<Ordering> {
         self.compare_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -631,6 +637,23 @@ impl CurveParameter2 {
             (CurveParameterData2::Scalar(first), CurveParameterData2::Scalar(second)) => {
                 first.strict_scalar_between_ordered(second, policy)
             }
+            // As in cmp_by_refinement, a direct real denotes a coordinate
+            // in the other cut's half-circle chart. Only embed that real.
+            // The selected cut keeps its bracket and all source evidence.
+            (
+                CurveParameterData2::AlgebraicCusp { parameter, .. },
+                CurveParameterData2::Scalar(SelectedScalar2::Bezier(BezierParameter2::Exact(end))),
+            ) => parameter.strict_scalar_between(
+                &BezierAlgebraicCuspSemicircleParameter2::Exact(end.clone()),
+                policy,
+            ),
+            (
+                CurveParameterData2::Scalar(SelectedScalar2::Bezier(BezierParameter2::Exact(
+                    start,
+                ))),
+                CurveParameterData2::AlgebraicCusp { parameter, .. },
+            ) => BezierAlgebraicCuspSemicircleParameter2::Exact(start.clone())
+                .strict_scalar_between(parameter, policy),
             (
                 CurveParameterData2::AlgebraicCusp {
                     parameter: first,
@@ -662,7 +685,11 @@ impl CurveParameter2 {
     }
 }
 
-/// Oriented exact parameter range on one curve carrier.
+/// Two distinct cuts in one curve chart, in traversal order.
+///
+/// A direct real paired with a selected semicircle cut uses that cut's
+/// local chart. The same number on another semicircle can name a different
+/// point. Keep the supporting curve when evaluating or splitting the range.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveParameterRange2 {
     /// Parameter where traversal of this range begins.
@@ -825,7 +852,11 @@ fn parameter_is_in_ordered_range(
 }
 
 impl CurveParameterRange2 {
-    /// Constructs a nonempty oriented range without replacing either exact endpoint.
+    /// Keep both endpoints when the active policy orders them strictly
+    /// in either direction. Equal cuts, incompatible charts and undecided
+    /// comparisons return errors. Under [`crate::provisional`], retain the
+    /// enclosing receipt for the comparison. The caller must check
+    /// membership on the intended curve.
     pub fn try_new(start: CurveParameter2, end: CurveParameter2) -> crate::ExactCurveResult<Self> {
         Self::try_new_with_policy(start, end, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -889,7 +920,9 @@ impl CurveParameterRange2 {
     /// Choose a represented scalar strictly between the retained endpoints
     /// in either orientation under strict predicates. Disjoint certified
     /// enclosures suffice. Otherwise use the endpoints' shared parameter
-    /// authority or return its typed blocker.
+    /// authority or return its typed blocker. A direct real and a semicircle
+    /// cut can share a chart even when the latter has no stored scalar.
+    /// A point-ordered chord has no scalar interior coordinate.
     pub fn interior_scalar(&self) -> crate::ExactCurveResult<Real> {
         let result = self
             .strict_interior_scalar(&CurveContext::STRICT)
