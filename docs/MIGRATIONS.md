@@ -16,6 +16,24 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Dimension projection and blueprint export (2026-12-26)
+
+Use `hyperlattice::Point2` for `BlueprintEdge::start` and `end`.
+Replace imports and literals of `csgrs::parts::ProjectedPoint2` directly.
+The drawing coordinates remain native reals.
+
+Propagate `csgrs::Error` from `export_blueprint_svg` in place of a
+string. An unavailable binary64 coordinate or overflowing view box
+returns `UnsupportedPrimitive`. An otherwise zero extent at large
+coordinates expands to the available finite neighbors. SVG remains
+a lossy display format.
+
+Handle strict projection errors from `annotate` before using the
+drawing. An unresolved collapse decision for the extensions or
+measurement line leaves the view unchanged. An end-on measurement
+can still draw extensions. It skips label conversion even with
+`hershey-text`.
+
 ## Symbolic frame orientation and cancellation (2026-12-26)
 
 Recheck placements with omitted up vectors, sampled ring positions

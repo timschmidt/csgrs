@@ -63508,6 +63508,100 @@ Local evidence branch `rustdoc-symbolic-roll-20261226` at
 `docs/evidence/2026-12-26-symbolic-roll`
 (138 files, 525,602 bytes, digest `08f525e5537262b07c6b13dc68a37decedb511bf630ed082a9568a7e35daae85`).
 
+## Dimension projection and blueprint export (26 December 2026)
+
+Reviewed `src/parts/dimension.rs` from construction through the tests.
+In `src/parts/blueprint.rs`, `src/parts/occlude.rs` and
+`src/parts/mod.rs`, followed projected point storage, interpolation,
+classification inputs, edge construction, re-exports and SVG output.
+Checked the coordinate witness in Hyperlimit, the decision adapter in
+`src/context.rs`, Hyperlattice point conversion and the lossy scalar
+boundary. Read the affected fixtures in `tests/transform_failures.rs`
+and the manual consumer in `examples/assembly_manual.rs`. This pass
+covers P1, P3, P6, P8, P25, P30 and P35–P37 for these paths.
+
+### Projection and label decisions
+
+On `5dc39b31f`, the strict sine addition fixture gave no equality
+decision for one coordinate of an extension whose other projected
+coordinate was zero. Annotation succeeded. Isolating the same
+problem on the measurement line gave success without text and
+`Scalar(Exhausted)` with text. A depth of 2^2048 also failed label
+conversion when the measurement projected to one point.
+
+Orthographic projection preserves displacement. Both extensions
+therefore share the projected offset, and the common translation
+cancels from the measurement direction. Strict point equality can
+use either coordinate as an inequality witness. If the comparisons leave
+the question open, annotation returns the predicate error before mutating
+the view. The trace fixture observes two equality calls for the
+end-on example. Two visible extension strokes retain their drawing
+order even when they coincide. A collapsed line needs no label.
+
+Hershey layout borrows segment endpoints. The old glyph center
+ignored unknown comparisons and treated failed division as absence.
+Only an empty stream now lacks a center. A private double-angle
+fixture exercises the unknown case directly. It makes no claim that
+the fixed font produces symbolic coordinates. Other tests check the
+asymmetric extrema, the gap after translation, the three projection
+planes and atomic failures. Public dimension fields still permit a
+stored length inconsistent with the endpoints.
+
+### Display boundary
+
+Drawing edges now use `hyperlattice::Point2` directly. The box and
+triangle paths share the same componentwise affine interpolation.
+A projected triangle and query already have the coordinates required
+for the barycentric test. No new occlusion proof follows from this
+storage change.
+
+The parent emitted a zero width at constant X = 2^1023 and an
+infinite span between opposite finite coordinates. The exporter
+converts each drawable endpoint once, checks the padded spans and
+uses the available adjacent finite values for a collapsed axis.
+Tests cover overflow in either axis, the binary64 limits, suppressed
+edges, coordinate failure and the empty unit box. The display can
+still round, underflow or lose distinctions between exact points.
+The scalar conversion supplies no typed cancellation guarantee.
+The SVG contains no replayable proof, and string allocations have
+no overall bound. See the [caller changes](../MIGRATIONS.md#dimension-projection-and-blueprint-export-2026-12-26)
+and [measurements](feature-tradeoffs.md#dimension-projection-and-blueprint-export-26-december-2026).
+
+### Verification
+
+The no-default, Hershey-only and all-feature runs passed 26/29/29
+parts tests and 23/24/25 transform tests. The all-feature library
+also passed all 107 tests. The three manuals matched the corresponding
+parent artifacts byte for byte, using the Hershey parent for the
+all-feature comparison. Affected Clippy runs, workspace formatting,
+the blueprint benchmark build, fuzz target check and 13 interval
+inventory tests passed. Seven box locators moved and the glyph test
+added one candidate. The 532 reviewed interval rows were unchanged.
+
+Private, public and hidden builds passed with all and no default
+features. Links, 522/299 fields and 2,249/1,110 non-derived JSON
+items checked cleanly. Ordinary private pages still omit 66/60
+compiler equality checks across definitions and re-exports. The
+first count compared pages directly with unique definitions. Grouping
+by source location identified 42/36 definitions. Each had one
+matching link in the separately rendered and verified supplements.
+The integration and example roots rendered separately. Expansion
+matched all 107 library and 25 integration test registrations.
+
+Of 207 declarations in five changed Rust files, 206 had literal
+documentation. The remaining module uses the inner documentation
+in `tests/support/uncertainty.rs`. The repository scan found all
+1,250 local declarations documented. The wider inventory counted
+100,367 literal declarations out of 102,132. It resolved 1,762
+module declarations to 1,455 documented sources and checked three
+README inclusions. These inventories do not establish semantic
+review of every configuration. Full workflow validation was waived.
+
+Local evidence branch `rustdoc-dimension-projection-20261226` at
+`65ccae722f4068a492ef92779ca09f5e7889c654` retains
+`docs/evidence/2026-12-26-dimension-projection`
+(93 files, 529,209 bytes, digest `1c2285aae6e4300eaa4fd201f45f271fcdc03ad45d71c2f7eda33e2c641ecff9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63954,9 +64048,11 @@ from `crates/hypersolve/src/root_isolation.rs` and
 [symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
 through sign availability at the switching surface and cancellation
 between polls. Check regenerated chart parameter origins on B-rep
-replay, including sphere-pair edges. Review projection comparisons
-and glyph bounds in `src/parts/dimension.rs` and the trusted shape
-assumptions in named triangular quotients in Hyperlattice.
+replay, including sphere-pair edges. Review the trusted shape
+assumptions in named triangular quotients in Hyperlattice. Follow
+[dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
+into split ordering, unresolved intersections and evidence retention
+in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.
 Check typed storage refusal for the witnessed slab and rollback rows in
 `crates/hyperlimit/src/predicates/dop.rs`.
 

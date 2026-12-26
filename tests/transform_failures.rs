@@ -3,7 +3,8 @@
 mod uncertainty;
 
 use csgrs::parts::{
-    AttachmentFrame, AttachmentRole, InstallationVector, dimension, dimension_x,
+    AttachmentFrame, AttachmentRole, BlueprintEdgeStyle, BlueprintProjection, BlueprintView,
+    InstallationVector, annotate, dimension, dimension_x, dimension_z, export_blueprint_svg,
 };
 use csgrs::{
     Real, TriangleMesh,
@@ -483,4 +484,192 @@ fn symbolic_frame_refinement_keeps_assembly_and_ring_orientation() {
     let rebuilt = cache::with_policy(CachePolicy::DISABLED, ring);
     assert!(cold.positions == rebuilt.positions);
     assert_eq!(cold.triangles, rebuilt.triangles);
+}
+
+/// Start with one visible stroke so a failed append cannot erase prior work.
+fn drawing() -> BlueprintView {
+    let mut view = BlueprintView {
+        projection: BlueprintProjection::Front,
+        exploded: false,
+        edges: Vec::new(),
+    };
+    let measure = dimension_x(Point3::origin(), Real::one(), Vector3::zero()).unwrap();
+    annotate(&mut view, &measure, "prior").unwrap();
+    view.edges.truncate(1);
+    assert_eq!(view.edges.len(), 1);
+    view
+}
+
+/// An unproved zero cannot decide whether to emit either kind of stroke.
+#[test]
+fn blueprint_projection_uncertainty_is_atomic() {
+    let mut view = drawing();
+    let saved = view.edges.clone();
+    let zero = uncertainty::terminal_zero(Real::zero());
+    let mut measure = dimension_z(
+        Point3::origin(),
+        Real::one(),
+        Vector3::new([zero.clone(), Real::zero(), Real::zero()]),
+    )
+    .unwrap();
+    for predicate in [
+        "dimension extension projection",
+        "dimension line projection",
+    ] {
+        assert_eq!(
+            annotate(&mut view, &measure, "uncertain").err(),
+            Some(ValidationError::PredicateUndecided {
+                predicate,
+                policy: hyperlimit::PredicatePolicy::STRICT
+            })
+        );
+        assert_eq!(view.edges, saved);
+        measure.end = Point3::new(zero.clone(), Real::zero(), Real::one());
+        measure.offset = Vector3::y();
+    }
+}
+
+/// A unit vertical displacement proves visibility even with undecided X.
+/// An end-on measurement needs no display conversion of the full depth.
+#[test]
+fn blueprint_end_on_uses_only_visible_displacements() {
+    let mut view = drawing();
+    let offset = Vector3::new([
+        uncertainty::terminal_zero(Real::zero()),
+        Real::one(),
+        Real::zero(),
+    ]);
+    let measure = dimension_z(
+        Point3::origin(),
+        Real::from(2).powi_i64(2048).unwrap(),
+        offset,
+    )
+    .unwrap();
+    annotate(&mut view, &measure, "end-on").unwrap();
+    assert_eq!(view.edges.len(), 3);
+    for edge in &view.edges[1..] {
+        assert_eq!(edge.part_handle, "end-on");
+        assert_eq!(edge.start.y, Real::zero());
+        assert_eq!(edge.end.y, Real::one());
+    }
+}
+
+/// Finite endpoints on opposite sides of the origin can overflow either span.
+#[test]
+fn blueprint_rejects_overflowing_view_box() {
+    let huge = Real::from(2).powi_i64(1023).unwrap();
+    for horizontal in [true, false] {
+        let mut view = drawing();
+        let edge = &mut view.edges[0];
+        if horizontal {
+            edge.start.x = -&huge;
+            edge.end.x = huge.clone();
+        } else {
+            edge.start.y = -&huge;
+            edge.end.y = huge.clone();
+        }
+        assert_eq!(
+            export_blueprint_svg(&view).err(),
+            Some(ValidationError::UnsupportedPrimitive {
+                reason: "blueprint view box requires finite positive spans",
+            })
+        );
+    }
+}
+
+/// A one-unit margin rounds away at large magnitudes. The box still needs width.
+#[test]
+fn blueprint_padding_survives_rounding() {
+    let mut view = drawing();
+    let huge = Real::from(2).powi_i64(1023).unwrap();
+    view.edges[0].start.x = huge.clone();
+    view.edges[0].end.x = huge;
+    let svg = export_blueprint_svg(&view).unwrap();
+    let spans: Vec<f64> = svg
+        .split_once("viewBox=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(spans.len(), 4);
+    assert!(spans.iter().all(|v| v.is_finite()));
+    assert!(spans[2] > 0.0 && spans[3] > 0.0);
+}
+
+/// Suppressed geometry contributes neither conversion failures nor bounds.
+#[test]
+fn blueprint_rejects_unavailable_coordinates_only_for_drawable_edges() {
+    let mut view = drawing();
+    view.edges[0].end.x = Real::from(2).powi_i64(2048).unwrap();
+    assert_eq!(
+        export_blueprint_svg(&view).err(),
+        Some(ValidationError::UnsupportedPrimitive {
+            reason: "blueprint coordinate has no finite binary64 display value",
+        })
+    );
+    view.edges[0].style = BlueprintEdgeStyle::Suppressed;
+    assert_eq!(
+        export_blueprint_svg(&view).unwrap(),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"></svg>\n"
+    );
+}
+
+/// The common displacement must not enter the denominator of the label frame.
+/// Its X coordinate can be undecided even though the drawing line is horizontal.
+#[cfg(feature = "hershey-text")]
+#[test]
+fn blueprint_label_uses_unshifted_direction() {
+    let mut view = drawing();
+    let offset = Vector3::new([
+        uncertainty::terminal_zero(Real::zero()),
+        Real::one(),
+        Real::zero(),
+    ]);
+    let measure = dimension_x(Point3::origin(), Real::one(), offset).unwrap();
+    annotate(&mut view, &measure, "translated").unwrap();
+    let labels = &view.edges[4..];
+    assert!(!labels.is_empty());
+    let mut ys = labels.iter().flat_map(|edge| [&edge.start.y, &edge.end.y]);
+    let first = ys.next().unwrap();
+    let (mut low, mut high) = (first, first);
+    for y in ys {
+        if y.partial_cmp(low).unwrap().is_lt() {
+            low = y;
+        }
+        if y.partial_cmp(high).unwrap().is_gt() {
+            high = y;
+        }
+    }
+    // The horizontal line is at Y = 1 and the gap is 2.
+    assert_eq!(low + high, Real::from(6));
+}
+
+/// Both extensions share a collapse decision. SVG converts each drawable
+/// endpoint once, independent of any suppressed geometry in the same view.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn blueprint_decision_and_conversion_counts() {
+    use hyperreal::dispatch_trace as trace;
+
+    let mut view = drawing();
+    view.edges[0].style = BlueprintEdgeStyle::Suppressed;
+    let measure = dimension_z(Point3::origin(), Real::one(), Vector3::x()).unwrap();
+    trace::reset();
+    trace::with_recording(|| annotate(&mut view, &measure, "end-on")).unwrap();
+    let rows = trace::take_trace();
+    assert_eq!(rows.operation_count("hyperlimit", "point2_equal"), 2);
+    assert_eq!(view.edges.len(), 3);
+
+    trace::reset();
+    let svg = trace::with_recording(|| export_blueprint_svg(&view)).unwrap();
+    let rows = trace::take_trace();
+    assert_eq!(svg.matches("<line ").count(), 2);
+    assert_eq!(
+        rows.path_count("hyperlattice_point", "export", "point2-to-f64-array-lossy"),
+        4
+    );
 }

@@ -10,13 +10,15 @@
 //! [`crate::parts::blueprint_from_posed_mesh`]. Status names and authored
 //! certainty labels do not by themselves certify a complete drawing.
 
-use hyperlattice::{Aabb, Point3, Real};
+use crate::errors::ValidationError;
+use hyperlattice::{Aabb, Point2, Point3, Real};
+use std::fmt::Write;
 
 #[cfg(feature = "attributed")]
 use crate::AttributedMesh;
 
 use super::metadata::{AssemblyFlag, GeometryCertainty, PartMetadata};
-use super::scalar::{lerp_point, real_cmp, real_eq, real_ge, real_gt, real_le, real_lt};
+use super::scalar::{real_cmp, real_eq, real_ge, real_gt, real_le, real_lt};
 
 /// Orthographic projection used for blueprint extraction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,15 +29,6 @@ pub enum BlueprintProjection {
     Top,
     /// Y/Z drawing, depth along X. Larger X is nearer.
     Right,
-}
-
-/// Exact projected point.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProjectedPoint2 {
-    /// Horizontal coordinate.
-    pub x: Real,
-    /// Vertical coordinate.
-    pub y: Real,
 }
 
 /// Projected rectangle plus depth interval.
@@ -110,15 +103,16 @@ pub struct OcclusionEvidence {
     pub notes: Vec<String>,
 }
 
-/// A blueprint edge associated with a source part.
+/// An oriented stroke in the view's native orthographic coordinates.
+/// A part or annotation supplies the handle. Display conversion happens at export.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlueprintEdge {
     /// Source part handle.
     pub part_handle: String,
-    /// Start point.
-    pub start: ProjectedPoint2,
-    /// End point.
-    pub end: ProjectedPoint2,
+    /// Exact drawing coordinates at the start of traversal.
+    pub start: Point2,
+    /// Exact drawing coordinates at the end of traversal.
+    pub end: Point2,
     /// Drawing style.
     pub style: BlueprintEdgeStyle,
     /// Evidence for the style.
@@ -180,21 +174,21 @@ enum DepthRelation {
 impl ProjectedRect {
     /// Returns minimum/minimum, maximum/minimum, maximum/maximum and minimum/maximum.
     /// This is counterclockwise only for ordered, nondegenerate bounds.
-    fn corners(&self) -> [ProjectedPoint2; 4] {
+    fn corners(&self) -> [Point2; 4] {
         [
-            ProjectedPoint2 {
+            Point2 {
                 x: self.min_x.clone(),
                 y: self.min_y.clone(),
             },
-            ProjectedPoint2 {
+            Point2 {
                 x: self.max_x.clone(),
                 y: self.min_y.clone(),
             },
-            ProjectedPoint2 {
+            Point2 {
                 x: self.max_x.clone(),
                 y: self.max_y.clone(),
             },
-            ProjectedPoint2 {
+            Point2 {
                 x: self.min_x.clone(),
                 y: self.max_y.clone(),
             },
@@ -202,7 +196,7 @@ impl ProjectedRect {
     }
 
     /// Joins consecutive corners and closes the rectangle, retaining degenerate edges.
-    fn edges(&self) -> [(ProjectedPoint2, ProjectedPoint2); 4] {
+    fn edges(&self) -> [(Point2, Point2); 4] {
         let corners = self.corners();
         [
             (corners[0].clone(), corners[1].clone()),
@@ -421,24 +415,24 @@ pub(super) fn project_aabb(bounds: &Aabb, projection: BlueprintProjection) -> Pr
 pub(super) fn project_point(
     point: &Point3,
     projection: BlueprintProjection,
-) -> (ProjectedPoint2, Real) {
+) -> (Point2, Real) {
     match projection {
         BlueprintProjection::Front => (
-            ProjectedPoint2 {
+            Point2 {
                 x: point.x.clone(),
                 y: point.y.clone(),
             },
             point.z.clone(),
         ),
         BlueprintProjection::Top => (
-            ProjectedPoint2 {
+            Point2 {
                 x: point.x.clone(),
                 y: point.z.clone(),
             },
             point.y.clone(),
         ),
         BlueprintProjection::Right => (
-            ProjectedPoint2 {
+            Point2 {
                 x: point.y.clone(),
                 y: point.z.clone(),
             },
@@ -453,8 +447,8 @@ pub(super) fn project_point(
 fn split_bounds_edge(
     part: &BoundsPart,
     rect: &ProjectedRect,
-    start: &ProjectedPoint2,
-    end: &ProjectedPoint2,
+    start: &Point2,
+    end: &Point2,
     all_rects: &[(&BoundsPart, ProjectedRect)],
     suppress_hidden: bool,
 ) -> Vec<BlueprintEdge> {
@@ -508,7 +502,7 @@ fn split_bounds_edge(
 /// can precede a later covering box. Depth overlap is remembered if neither occurs.
 /// The emitted "strictly nearer" note includes equality in the actual depth test.
 fn classify_bounds_point(
-    point: &ProjectedPoint2,
+    point: &Point2,
     target: &ProjectedRect,
     all_rects: &[(&BoundsPart, ProjectedRect)],
     handle: &str,
@@ -583,7 +577,7 @@ fn depth_relation(target: &ProjectedRect, candidate: &ProjectedRect) -> DepthRel
 
 /// Tests closed-rectangle membership with short-circuit comparisons in X then Y.
 /// Returns `None` only for an undecided comparison actually reached.
-fn point_in_rect(point: &ProjectedPoint2, rect: &ProjectedRect) -> Option<bool> {
+fn point_in_rect(point: &Point2, rect: &ProjectedRect) -> Option<bool> {
     Some(
         real_le(&rect.min_x, &point.x)?
             && real_le(&point.x, &rect.max_x)?
@@ -597,8 +591,8 @@ fn point_in_rect(point: &ProjectedPoint2, rect: &ProjectedRect) -> Option<bool> 
 /// the caller discards that partial split list.
 fn push_split_parameters(
     parameters: &mut Vec<Real>,
-    start: &ProjectedPoint2,
-    end: &ProjectedPoint2,
+    start: &Point2,
+    end: &Point2,
     rect: &ProjectedRect,
 ) -> bool {
     for value in [&rect.min_x, &rect.max_x] {
@@ -679,18 +673,11 @@ fn midpoint_parameter(start: &Real, end: &Real) -> Real {
     ((start.clone() + end.clone()) / &two).expect("two is nonzero")
 }
 
-/// Interpolates through the shared 3D helper at zero depth; permits extrapolation.
-fn lerp_projected(
-    start: &ProjectedPoint2,
-    end: &ProjectedPoint2,
-    parameter: &Real,
-) -> ProjectedPoint2 {
-    let lifted_start = Point3::new(start.x.clone(), start.y.clone(), Real::zero());
-    let lifted_end = Point3::new(end.x.clone(), end.y.clone(), Real::zero());
-    let point = lerp_point(&lifted_start, &lifted_end, parameter);
-    ProjectedPoint2 {
-        x: point.x,
-        y: point.y,
+/// Applies componentwise affine interpolation without restricting the parameter.
+pub(super) fn lerp_projected(start: &Point2, end: &Point2, parameter: &Real) -> Point2 {
+    Point2 {
+        x: &start.x + (&end.x - &start.x) * parameter,
+        y: &start.y + (&end.y - &start.y) * parameter,
     }
 }
 
@@ -698,8 +685,8 @@ fn lerp_projected(
 /// Does not establish the claimed status or validate geometry.
 pub(super) fn edge(
     handle: &str,
-    start: &ProjectedPoint2,
-    end: &ProjectedPoint2,
+    start: &Point2,
+    end: &Point2,
     style: BlueprintEdgeStyle,
     status: BlueprintOcclusionStatus,
     note: &str,
@@ -733,63 +720,78 @@ fn push_merged(edges: &mut Vec<BlueprintEdge>, next: BlueprintEdge) {
     edges.push(next);
 }
 
-/// Formats one blueprint view as SVG.
+/// Renders unsuppressed strokes in drawing order as SVG, keeping Y unchanged.
 ///
-/// Coordinates are decimal exports of `Real`. The file is a picture; reading
-/// it back does not recover the exact edge geometry.
-/// Omits suppressed edges and projects remaining endpoints to finite lossy binary64.
-/// Emits drawing Y unchanged, fixed line styles and a one-unit padded view box;
-/// padding/span arithmetic is not checked for overflow. Empty output uses a unit
-/// view box. Handles, notes, certainty and exact definitions are not serialized.
-/// A failed coordinate export returns a string error without a partial SVG;
-/// no fidelity/topology/error bound or checked allocation budget is supplied.
-pub fn export_blueprint_svg(view: &BlueprintView) -> Result<String, String> {
-    let drawable: Vec<_> = view
-        .edges
-        .iter()
-        .filter(|edge| edge.style != BlueprintEdgeStyle::Suppressed)
-        .collect();
-    if drawable.is_empty() {
+/// Converts each endpoint once to finite lossy binary64. The view box adds
+/// one drawing unit per side where representable. A collapsed axis expands
+/// to its finite floating-point neighbors. An empty drawing uses a unit box.
+/// An unavailable coordinate or unrepresentable span returns
+/// [`ValidationError::UnsupportedPrimitive`] without publishing partial SVG.
+///
+/// Fixed line styles carry no handles, notes, exact definitions or certainty.
+/// The display conversion has no fidelity or topology guarantee. String
+/// allocations are outside the checked geometry resource budget.
+pub fn export_blueprint_svg(view: &BlueprintView) -> Result<String, ValidationError> {
+    let display = |point: &Point2| {
+        point
+            .to_f64_array_lossy()
+            .ok_or(ValidationError::UnsupportedPrimitive {
+                reason: "blueprint coordinate has no finite binary64 display value",
+            })
+    };
+    let mut svg = String::new();
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for edge in &view.edges {
+        if edge.style == BlueprintEdgeStyle::Suppressed {
+            continue;
+        }
+        let [x1, y1] = display(&edge.start)?;
+        let [x2, y2] = display(&edge.end)?;
+        min_x = min_x.min(x1).min(x2);
+        min_y = min_y.min(y1).min(y2);
+        max_x = max_x.max(x1).max(x2);
+        max_y = max_y.max(y1).max(y2);
+        let (stroke, dash) = svg_style(edge.style);
+        write!(svg, "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{stroke}\" stroke-width=\"0.05\"")
+            .expect("writing scalar values to a String cannot fail");
+        if let Some(pattern) = dash {
+            write!(svg, " stroke-dasharray=\"{pattern}\"")
+                .expect("writing text to a String cannot fail");
+        }
+        svg.push_str("/>\n");
+    }
+    if svg.is_empty() {
         return Ok(empty_svg());
     }
-    let mut min_x = None;
-    let mut min_y = None;
-    let mut max_x = None;
-    let mut max_y = None;
-    for edge in &drawable {
-        for point in [&edge.start, &edge.end] {
-            let x = export_real(&point.x)?;
-            let y = export_real(&point.y)?;
-            min_x = Some(min_x.map(|value: f64| value.min(x)).unwrap_or(x));
-            min_y = Some(min_y.map(|value: f64| value.min(y)).unwrap_or(y));
-            max_x = Some(max_x.map(|value: f64| value.max(x)).unwrap_or(x));
-            max_y = Some(max_y.map(|value: f64| value.max(y)).unwrap_or(y));
-        }
-    }
-    let min_x = min_x.unwrap_or(0.0) - 1.0;
-    let min_y = min_y.unwrap_or(0.0) - 1.0;
-    let max_x = max_x.unwrap_or(1.0) + 1.0;
-    let max_y = max_y.unwrap_or(1.0) + 1.0;
-    let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{min_x} {min_y} {width} {height}\">\n",
-        width = max_x - min_x,
-        height = max_y - min_y,
-    );
-    for edge in drawable {
-        let x1 = export_real(&edge.start.x)?;
-        let y1 = export_real(&edge.start.y)?;
-        let x2 = export_real(&edge.end.x)?;
-        let y2 = export_real(&edge.end.y)?;
-        let (stroke, dash) = svg_style(edge.style);
-        let dash_attr = dash
-            .map(|pattern| format!(" stroke-dasharray=\"{pattern}\""))
-            .unwrap_or_default();
-        svg.push_str(&format!(
-            "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{stroke}\" stroke-width=\"0.05\"{dash_attr}/>\n"
-        ));
-    }
+    let (min_x, width) = svg_axis(min_x, max_x)?;
+    let (min_y, height) = svg_axis(min_y, max_y)?;
+    svg.insert_str(0, &format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{min_x} {min_y} {width} {height}\">\n"
+    ));
     svg.push_str("</svg>\n");
     Ok(svg)
+}
+
+/// Derives an origin and positive extent from ordered finite display extrema.
+/// When both margins round away at one coordinate, expand by one floating-point
+/// step on each available side. Opposite finite limits may still overflow.
+fn svg_axis(min: f64, max: f64) -> Result<(f64, f64), ValidationError> {
+    let mut low = min - 1.0;
+    let mut high = max + 1.0;
+    if low == high {
+        low = min.next_down().max(f64::MIN);
+        high = max.next_up().min(f64::MAX);
+    }
+    let span = high - low;
+    if !span.is_finite() || span <= 0.0 {
+        return Err(ValidationError::UnsupportedPrimitive {
+            reason: "blueprint view box requires finite positive spans",
+        });
+    }
+    Ok((low, span))
 }
 
 /// Returns the canonical no-line SVG with unit view box.
@@ -808,17 +810,8 @@ const fn svg_style(style: BlueprintEdgeStyle) -> (&'static str, Option<&'static 
     }
 }
 
-/// Projects a scalar to finite lossy binary64, flattening unavailable/nonfinite results.
-/// Does not supply a precision bound or validate later display arithmetic.
-pub(super) fn export_real(value: &Real) -> Result<f64, String> {
-    value
-        .to_f64_lossy()
-        .filter(|exported| exported.is_finite())
-        .ok_or_else(|| "blueprint coordinate has no finite decimal export".to_string())
-}
-
 #[cfg(test)]
-/// Finite box-fixture and SVG token witnesses; not a complete drawing correctness corpus.
+/// Box classification, display range and SVG style witnesses.
 mod tests {
     use super::*;
     use crate::parts::{
@@ -826,6 +819,15 @@ mod tests {
         PartMetadata, PartSource,
     };
     use hyperlattice::Vector3;
+
+    /// Padding at a finite limit has just one available neighbor.
+    #[test]
+    fn svg_axis_expands_inward_at_binary64_limits() {
+        assert_eq!(svg_axis(0.0, 1.0), Ok((-1.0, 3.0)));
+        let step = f64::MAX - f64::MAX.next_down();
+        assert_eq!(svg_axis(f64::MAX, f64::MAX), Ok((f64::MAX.next_down(), step)));
+        assert_eq!(svg_axis(f64::MIN, f64::MIN), Ok((f64::MIN, step)));
+    }
 
     /// Constructs an exact integer displacement.
     fn vector(x: i64, y: i64, z: i64) -> Vector3 {

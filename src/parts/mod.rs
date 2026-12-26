@@ -109,16 +109,13 @@ pub use blueprint::BoundsPart;
 /// Explains a style decision without retaining a replayable predicate proof.
 ///
 pub use blueprint::OcclusionEvidence;
-/// Keeps drawing coordinates as native reals before display conversion.
-///
-pub use blueprint::ProjectedPoint2;
 /// Combines an axis-aligned drawing footprint with near and far depths.
 ///
 pub use blueprint::ProjectedRect;
 /// Classifies projected box outlines in the assembled and exploded views.
 ///
 pub use blueprint::blueprint_from_bounds;
-/// Renders drawable edges through lossy binary64 coordinates, omitting evidence.
+/// Renders drawable edges with finite lossy coordinates and a checked SVG view box.
 ///
 pub use blueprint::export_blueprint_svg;
 
@@ -144,7 +141,7 @@ pub use bom::bill_of_materials;
 /// Stores endpoints, a measured length and the displacement of the drawing line.
 ///
 pub use dimension::Dimension;
-/// Adds projected measurement strokes and, when enabled, a display label.
+/// Appends strictly classified measurement strokes and optional labels atomically.
 ///
 pub use dimension::annotate;
 /// Measures Euclidean distance with distinct coincident, predicate and scalar errors.

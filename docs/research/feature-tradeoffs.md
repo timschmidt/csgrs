@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Dimension projection and blueprint export (26 December 2026)
+
+Keep the [checked drawing path](rustdoc-audit.md#dimension-projection-and-blueprint-export-26-december-2026).
+It distinguishes unresolved projections from visible strokes, skips
+inapplicable labels and rejects infinite display spans. Glyph layout
+borrows its samples. SVG converts each drawable endpoint once and
+inserts the header after writing the body, moving the line bytes.
+
+Ten alternating process pairs compared release builds with only
+`hershey-text` against `5dc39b31f`. Each warmed the same 3–4–5
+measurement with an offset of (−4, 3, 0), checked the exact main
+stroke, compared each drawing to its local reference and compared
+the 19-stroke SVG bytes across builds. Calls and requested bytes
+include reallocations and exclude peak and retained memory.
+
+| Timed batch | Parent median | Current median | Allocation calls | Requested bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 100 annotations | 8.382 ms | 7.346 ms | 22,701 → 22,301 | 3,587,676 → 3,011,676 |
+| 1,000 SVG exports | 11.601 ms | 9.711 ms | 28,000 → 10,000 | 6,246,000 → 5,220,000 |
+
+The unoptimized SVG probe was slower with and without text. These
+timings cover one warm fixture. The release development probe grew
+from 9,179,248 to 9,200,952 bytes and the local release shared
+library from 2,956,256 to 2,956,496 bytes. The shared library size
+does not isolate Rust callers of the changed API. Revisit header
+insertion cost on larger drawings and compare deployed targets
+before drawing broader performance conclusions.
+
 ### Symbolic frame orientation (26 December 2026)
 
 Keep the [certified seed preference](rustdoc-audit.md#symbolic-frame-orientation-26-december-2026).

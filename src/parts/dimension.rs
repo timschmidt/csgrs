@@ -10,18 +10,13 @@
 use crate::GeometryContext;
 use crate::context::GeometryDecisions;
 use crate::errors::ValidationError;
-use hyperlattice::{Point3, Real, Vector3};
+use hyperlattice::{Point2, Point3, Real, Vector3};
 use hyperreal::RealSign;
 
-#[cfg(feature = "hershey-text")]
-use super::blueprint::ProjectedPoint2;
 use super::blueprint::{
-    BlueprintEdgeStyle, BlueprintOcclusionStatus, BlueprintProjection, BlueprintView, edge,
+    BlueprintEdge, BlueprintEdgeStyle, BlueprintOcclusionStatus, BlueprintView, edge,
     project_point,
 };
-use super::scalar::real_eq;
-#[cfg(feature = "hershey-text")]
-use super::scalar::{real_gt, real_lt};
 
 /// Measured segment plus the offset of its dimension line.
 /// Constructors derive the Euclidean length; public fields permit inconsistent
@@ -93,39 +88,69 @@ pub fn dimension_z(
     axis_dimension(start, length, offset, 2)
 }
 
-/// Appends projected extension/dimension segments and optional Hershey label strokes.
-/// Proven zero-length projected segments are omitted. With `hershey-text`, the
-/// label uses the stored length's finite lossy display value and is omitted for
-/// a zero projected span or unavailable glyph center. Without that feature, no
-/// label is attempted. Segments/strokes are drawing entities, not occlusion proofs.
+/// Appends the two extension strokes, the displaced measurement line and
+/// optional Hershey label in that order, omitting each collapsed projection.
 ///
-/// Returned label-construction, scalar/predicate and checked buffer errors occur
-/// before any edge is appended. This is not a bound on every allocation or scalar
-/// operation. Does not validate the dimension's stored length against its endpoints.
+/// Orthographic projection is linear. Both extensions have the same projected
+/// offset, and translation preserves the measurement direction. One differing
+/// coordinate proves a stroke is visible in projection. If strict predicates
+/// cannot decide collapse, annotation fails before any stroke is appended.
+///
+/// With `hershey-text`, only a noncollapsed measurement needs a finite lossy
+/// display length. The stored length is trusted. Without the feature, no
+/// label is attempted. Drawing strokes establish no occlusion or fidelity claim.
+/// Scalar, predicate, text and checked capacity errors leave the view intact.
+/// String allocation and scalar work have no global resource bound here.
 pub fn annotate(
     view: &mut BlueprintView,
     dimension: &Dimension,
     handle: &str,
 ) -> Result<(), ValidationError> {
-    let start = dimension.start.clone();
-    let end = dimension.end.clone();
-    let offset_start = start.clone() + &dimension.offset;
-    let offset_end = end.clone() + &dimension.offset;
-    let labels = label_edges(
-        view.projection,
-        &offset_start,
-        &offset_end,
-        &dimension.length,
-        handle,
-    )?;
+    let (start, _) = project_point(&dimension.start, view.projection);
+    let (end, _) = project_point(&dimension.end, view.projection);
+    let (offset, _) = project_point(&Point3::from(dimension.offset.clone()), view.projection);
+    let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+    let collapsed = |a: &Point2, b: &Point2, predicate| {
+        decisions.decide(
+            hyperlimit::point2_equal(a, b, decisions.predicate_policy()),
+            predicate,
+        )
+    };
+    let extensions = !collapsed(&offset, &Point2::origin(), "dimension extension projection")?;
+    let line = !collapsed(&start, &end, "dimension line projection")?;
+    let offset = offset.into_vector();
+    #[cfg(feature = "hershey-text")]
+    let labels = if line {
+        label_edges(&start, &end, &offset, &dimension.length, handle, &decisions)?
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "hershey-text"))]
+    let labels = Vec::<BlueprintEdge>::new();
     let additional = labels
         .len()
-        .checked_add(3)
+        .checked_add(2 * usize::from(extensions) + usize::from(line))
         .ok_or(ValidationError::CapacityOverflow)?;
     crate::solid::reserve_additional(&mut view.edges, additional)?;
-    push_segment(view, handle, &start, &offset_start);
-    push_segment(view, handle, &end, &offset_end);
-    push_segment(view, handle, &offset_start, &offset_end);
+    let mut stroke = |a, b| {
+        view.edges.push(edge(
+            handle,
+            a,
+            b,
+            BlueprintEdgeStyle::Dimension,
+            BlueprintOcclusionStatus::DrawingEntity,
+            "dimension",
+        ));
+    };
+    let offset_start = start.clone() + &offset;
+    let offset_end = end.clone() + &offset;
+    if extensions {
+        stroke(&start, &offset_start);
+        stroke(&end, &offset_end);
+    }
+    if line {
+        stroke(&offset_start, &offset_end);
+    }
     view.edges.extend(labels);
     Ok(())
 }
@@ -181,170 +206,104 @@ fn measured_length(delta: &Vector3) -> Result<Real, ValidationError> {
     }
 }
 
-/// Projects and appends a dimension drawing edge unless both coordinates prove equal.
-/// An undecided equality does not suppress the edge. The caller reserves capacity;
-/// this helper neither classifies occlusion nor checks dimension consistency.
-fn push_segment(view: &mut BlueprintView, handle: &str, start: &Point3, end: &Point3) {
-    let (projected_start, _) = project_point(start, view.projection);
-    let (projected_end, _) = project_point(end, view.projection);
-    if real_eq(&projected_start.x, &projected_end.x) == Some(true)
-        && real_eq(&projected_start.y, &projected_end.y) == Some(true)
-    {
-        return;
-    }
-    view.edges.push(edge(
-        handle,
-        &projected_start,
-        &projected_end,
-        BlueprintEdgeStyle::Dimension,
-        BlueprintOcclusionStatus::DrawingEntity,
-        "dimension",
-    ));
-}
-
 #[cfg(feature = "hershey-text")]
-/// Builds unit-scale FUTURAL display strokes in the projected segment's frame.
-/// Formats the length before checking projected span, centers glyph bounds at the
-/// segment midpoint and offsets them by two units along the left perpendicular.
-/// A zero span or missing glyph center yields no strokes; scalar, strict span-sign,
-/// text-construction and checked vector reservation failures propagate as errors.
+/// Places unit FUTURAL strokes two units left of a noncollapsed measurement.
+/// Normalize the unshifted direction so the common offset never enters a
+/// denominator. Center the glyph bounds on the translated midpoint before
+/// adding the gap. Empty text has no strokes. Display, font, scalar, strict
+/// comparison and checked vector reservation errors propagate to the caller.
 fn label_edges(
-    projection: BlueprintProjection,
-    start: &Point3,
-    end: &Point3,
+    start: &Point2,
+    end: &Point2,
+    offset: &hyperlattice::Vector2,
     length: &Real,
     handle: &str,
-) -> Result<Vec<super::blueprint::BlueprintEdge>, ValidationError> {
+    decisions: &GeometryDecisions,
+) -> Result<Vec<BlueprintEdge>, ValidationError> {
     let text = length_label(length)?;
-    let (start, _) = project_point(start, projection);
-    let (end, _) = project_point(end, projection);
     let dx = &end.x - &start.x;
     let dy = &end.y - &start.y;
     let span = (&dx * &dx + &dy * &dy).sqrt()?;
-    let decisions = GeometryDecisions::new(GeometryContext::STRICT);
-    if decisions.sign(&span, "dimension label projected span")? == RealSign::Zero {
-        // A dimension viewed along its axis has no direction for a label.
-        return Ok(Vec::new());
-    }
     let dir_x = (&dx / &span)?;
     let dir_y = (&dy / &span)?;
     let perp_x = Real::zero() - &dir_y;
-    let perp_y = dir_x.clone();
     let two = Real::from(2);
-    let mid_x = ((&start.x + &end.x) / &two)?;
-    let mid_y = ((&start.y + &end.y) / &two)?;
+    let mid =
+        Point2::new(((&start.x + &end.x) / &two)?, ((&start.y + &end.y) / &two)?) + offset;
     let strings = crate::curve::hershey_strings(
         &text,
         &crate::curve::hershey::fonts::FUTURAL,
         Real::one(),
     )?;
-    let mut samples = Vec::new();
-    for string in &strings {
-        for segment in string.segments() {
-            crate::solid::reserve_additional(&mut samples, 2)?;
-            samples.push((segment.start().x().clone(), segment.start().y().clone()));
-            samples.push((segment.end().x().clone(), segment.end().y().clone()));
-        }
-    }
-    let Some((center_x, center_y)) = glyph_center(&samples) else {
+    let segments = strings.iter().flat_map(|string| string.segments());
+    let samples = segments
+        .clone()
+        .flat_map(|segment| [segment.start(), segment.end()]);
+    let Some(center) = glyph_center(samples, decisions)? else {
         return Ok(Vec::new());
     };
-    let gap = Real::from(2);
+    let place = |point: &hypercurve::Point2| {
+        let x = point.x() - &center.x;
+        let y = point.y() - &center.y + &two;
+        Point2::new(
+            &mid.x + &dir_x * &x + &perp_x * &y,
+            &mid.y + &dir_y * &x + &dir_x * &y,
+        )
+    };
     let mut edges = Vec::new();
-    for string in &strings {
-        for segment in string.segments() {
-            crate::solid::reserve_additional(&mut edges, 1)?;
-            let local_start = place_glyph(
-                &(segment.start().x().clone() - &center_x),
-                &(segment.start().y().clone() - &center_y + &gap),
-                &mid_x,
-                &mid_y,
-                &dir_x,
-                &dir_y,
-                &perp_x,
-                &perp_y,
-            );
-            let local_end = place_glyph(
-                &(segment.end().x().clone() - &center_x),
-                &(segment.end().y().clone() - &center_y + &gap),
-                &mid_x,
-                &mid_y,
-                &dir_x,
-                &dir_y,
-                &perp_x,
-                &perp_y,
-            );
-            edges.push(edge(
-                handle,
-                &local_start,
-                &local_end,
-                BlueprintEdgeStyle::Dimension,
-                BlueprintOcclusionStatus::DrawingEntity,
-                "dimension label",
-            ));
-        }
+    for segment in segments {
+        crate::solid::reserve_additional(&mut edges, 1)?;
+        edges.push(edge(
+            handle,
+            &place(segment.start()),
+            &place(segment.end()),
+            BlueprintEdgeStyle::Dimension,
+            BlueprintOcclusionStatus::DrawingEntity,
+            "dimension label",
+        ));
     }
     Ok(edges)
 }
 
-#[cfg(not(feature = "hershey-text"))]
-/// Supplies no label strokes when text support is disabled, without inspecting inputs.
-const fn label_edges(
-    _projection: BlueprintProjection,
-    _start: &Point3,
-    _end: &Point3,
-    _length: &Real,
-    _handle: &str,
-) -> Result<Vec<super::blueprint::BlueprintEdge>, ValidationError> {
-    Ok(Vec::new())
-}
-
 #[cfg(feature = "hershey-text")]
-/// Returns the midpoint of coordinate extrema selected by strict comparisons.
-/// Empty samples or failed division return `None`. Undecided comparisons leave
-/// the previous extrema unchanged, so this is not a certified bounding-box query
-/// for arbitrary scalar samples. The caller uses it only to place display glyphs.
-fn glyph_center(samples: &[(Real, Real)]) -> Option<(Real, Real)> {
-    let (mut min_x, mut min_y) = samples.first().cloned()?;
-    let (mut max_x, mut max_y) = (min_x.clone(), min_y.clone());
-    for (x, y) in samples.iter().skip(1) {
-        if real_lt(x, &min_x) == Some(true) {
-            min_x = x.clone();
+/// Finds the center of the endpoint bounding box without copying the samples.
+/// Only an empty iterator has no center. Unresolved comparisons, predicate
+/// storage failures and scalar division errors remain distinct from absence.
+fn glyph_center<'a>(
+    mut samples: impl Iterator<Item = &'a hypercurve::Point2>,
+    decisions: &GeometryDecisions,
+) -> Result<Option<Point2>, ValidationError> {
+    let Some(first) = samples.next() else {
+        return Ok(None);
+    };
+    let (mut min_x, mut max_x) = (first.x(), first.x());
+    let (mut min_y, mut max_y) = (first.y(), first.y());
+    let compare = |a, b| {
+        decisions.decide(
+            hyperlimit::compare_reals(a, b, decisions.predicate_policy()),
+            "dimension glyph bounds",
+        )
+    };
+    for sample in samples {
+        let (x, y) = (sample.x(), sample.y());
+        if compare(x, min_x)?.is_lt() {
+            min_x = x;
         }
-        if real_gt(x, &max_x) == Some(true) {
-            max_x = x.clone();
+        if compare(x, max_x)?.is_gt() {
+            max_x = x;
         }
-        if real_lt(y, &min_y) == Some(true) {
-            min_y = y.clone();
+        if compare(y, min_y)?.is_lt() {
+            min_y = y;
         }
-        if real_gt(y, &max_y) == Some(true) {
-            max_y = y.clone();
+        if compare(y, max_y)?.is_gt() {
+            max_y = y;
         }
     }
     let two = Real::from(2);
-    Some((
-        ((&min_x + &max_x) / &two).ok()?,
-        ((&min_y + &max_y) / &two).ok()?,
-    ))
-}
-
-#[cfg(feature = "hershey-text")]
-/// Maps glyph-local coordinates into a projected midpoint/direction/perpendicular frame.
-/// Assumes the supplied axes have the normalization intended by the caller.
-fn place_glyph(
-    local_x: &Real,
-    local_y: &Real,
-    mid_x: &Real,
-    mid_y: &Real,
-    dir_x: &Real,
-    dir_y: &Real,
-    perp_x: &Real,
-    perp_y: &Real,
-) -> ProjectedPoint2 {
-    ProjectedPoint2 {
-        x: mid_x.clone() + dir_x.clone() * local_x.clone() + perp_x.clone() * local_y.clone(),
-        y: mid_y.clone() + dir_y.clone() * local_x.clone() + perp_y.clone() * local_y.clone(),
-    }
+    Ok(Some(Point2::new(
+        ((min_x + max_x) / &two)?,
+        ((min_y + max_y) / &two)?,
+    )))
 }
 
 #[cfg(feature = "hershey-text")]
@@ -360,7 +319,7 @@ fn length_label(length: &Real) -> Result<String, ValidationError> {
         .to_f64_lossy()
         .filter(|value| value.is_finite())
         .ok_or_else(unavailable)?;
-    if value.is_finite() && value.fract() == 0.0 && value.abs() < 1.0e15 {
+    if value.fract() == 0.0 && value.abs() < 1.0e15 {
         Ok(format!("{}", value as i64))
     } else {
         Ok(format!("{value}"))
@@ -472,5 +431,58 @@ mod tests {
         let error = annotate(&mut drawing, &annotation, "failed").unwrap_err();
         assert_eq!(error.kind(), crate::errors::ValidationErrorKind::Unsupported);
         assert_eq!(drawing.edges, before);
+    }
+    /// Depth-only displacements collapse independently in each orthographic view.
+    #[test]
+    fn projected_axes_select_the_drawing_coordinates() {
+        let start = Point3::new(2.into(), 3.into(), 5.into());
+        let end = Point3::new(7.into(), 11.into(), 13.into());
+        for (projection, offset, [x1, y1, x2, y2]) in [
+            (BlueprintProjection::Front, Vector3::z(), [2, 3, 7, 11]),
+            (BlueprintProjection::Top, Vector3::y(), [2, 5, 7, 13]),
+            (BlueprintProjection::Right, Vector3::x(), [3, 5, 11, 13]),
+        ] {
+            let mut drawing = view();
+            drawing.projection = projection;
+            let measure = dimension(start.clone(), end.clone(), offset).unwrap();
+            annotate(&mut drawing, &measure, "axis").unwrap();
+            let line = &drawing.edges[0];
+            assert_eq!(line.start, Point2::new(x1.into(), y1.into()));
+            assert_eq!(line.end, Point2::new(x2.into(), y2.into()));
+            assert_eq!(line.evidence.notes, ["dimension"]);
+            assert!(
+                drawing.edges[1..]
+                    .iter()
+                    .all(|edge| edge.evidence.notes == ["dimension label"])
+            );
+        }
+    }
+
+    /// A missing glyph, asymmetric extrema and an unproved tie are distinct.
+    #[cfg(feature = "hershey-text")]
+    #[test]
+    fn glyph_bounds_require_decided_extrema() {
+        let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+        assert_eq!(glyph_center(std::iter::empty(), &decisions), Ok(None));
+        let points = [
+            hypercurve::Point2::new(Real::zero(), Real::zero()),
+            hypercurve::Point2::new((-4).into(), 6.into()),
+            hypercurve::Point2::new(2.into(), (-2).into()),
+        ];
+        assert_eq!(
+            glyph_center(points.iter(), &decisions),
+            Ok(Some(Point2::new((-1).into(), 2.into())))
+        );
+        // The double-angle identity vanishes outside the admitted normal form.
+        let zero = (Real::from(2) * Real::e()).sin()
+            - Real::from(2) * Real::e().sin() * Real::e().cos();
+        let tie = hypercurve::Point2::new(Real::zero(), zero);
+        assert_eq!(
+            glyph_center([&points[0], &tie].into_iter(), &decisions),
+            Err(ValidationError::PredicateUndecided {
+                predicate: "dimension glyph bounds",
+                policy: hyperlimit::PredicatePolicy::STRICT,
+            })
+        );
     }
 }

@@ -16,7 +16,7 @@ use hypermesh::TriangleMesh;
 use super::assembly::{AssemblyDocument, PosedAssembly};
 use super::blueprint::{
     BlueprintEdge, BlueprintEdgeStyle, BlueprintOcclusionStatus, BlueprintProjection,
-    BlueprintReport, BlueprintView, ProjectedPoint2, edge, project_point,
+    BlueprintReport, BlueprintView, edge, lerp_projected, project_point,
 };
 use super::metadata::GeometryCertainty;
 use super::scalar::{lerp_point, real_eq, real_ge, real_gt, real_le, real_lt};
@@ -393,7 +393,7 @@ fn classify_segment(
 /// paired nearer boundary hits can establish cover; unresolved pairing/cover
 /// leaves the sample unknown. Guides use the same tests with a visible-guide style.
 fn classify_sample(
-    point: &ProjectedPoint2,
+    point: &Point2,
     depth: &Real,
     skip: &[usize],
     triangles: &[WorldTriangle],
@@ -457,16 +457,15 @@ struct BoundaryHit {
 /// Projects a triangle's vertices/depths and delegates local barycentric cover classification.
 fn triangle_covers(
     triangle: &WorldTriangle,
-    point: &ProjectedPoint2,
+    point: &Point2,
     depth: &Real,
     projection: BlueprintProjection,
 ) -> Cover {
-    let projected = triangle.points.each_ref().map(|vertex| {
-        let (projected, depth) = project_point(vertex, projection);
-        (Point2::new(projected.x, projected.y), depth)
-    });
-    let query = Point2::new(point.x.clone(), point.y.clone());
-    cover_projected(&projected, &query, depth)
+    let projected = triangle
+        .points
+        .each_ref()
+        .map(|vertex| project_point(vertex, projection));
+    cover_projected(&projected, point, depth)
 }
 
 /// Classifies one projected triangle against a sample.
@@ -625,10 +624,10 @@ pub(super) const fn visibility_from_decision(
 /// return no hit, including overlap. Failed division or any undecided consumed
 /// admission comparison yields `Undecided`, even if another bound was false.
 fn intersection_parameter(
-    start: &ProjectedPoint2,
-    end: &ProjectedPoint2,
-    other_start: &ProjectedPoint2,
-    other_end: &ProjectedPoint2,
+    start: &Point2,
+    end: &Point2,
+    other_start: &Point2,
+    other_end: &Point2,
 ) -> Hit {
     let dx = &end.x - &start.x;
     let dy = &end.y - &start.y;
@@ -665,18 +664,6 @@ fn intersection_parameter(
 /// Tests `0 < parameter < 1`, short-circuiting after the lower bound when false/undecided.
 fn open_unit(parameter: &Real) -> Option<bool> {
     Some(real_gt(parameter, &Real::zero())? && real_lt(parameter, &Real::one())?)
-}
-
-/// Applies componentwise affine interpolation without restricting the parameter.
-fn lerp_projected(
-    start: &ProjectedPoint2,
-    end: &ProjectedPoint2,
-    parameter: &Real,
-) -> ProjectedPoint2 {
-    ProjectedPoint2 {
-        x: &start.x + (&end.x - &start.x) * parameter,
-        y: &start.y + (&end.y - &start.y) * parameter,
-    }
 }
 
 /// Joins adjacent matching-handle/style pieces when their endpoints prove equal.
@@ -898,10 +885,6 @@ mod tests {
         let svg =
             super::super::blueprint::export_blueprint_svg(&report.assembled).expect("svg");
         assert!(svg.contains("stroke-dasharray=\"0.4 0.25\""));
-        let sample = super::super::blueprint::export_real(&Real::from(1)).expect("one");
-        assert!(
-            svg.contains(&format!("x1=\"{sample}\""))
-                || svg.contains(&format!("x2=\"{sample}\""))
-        );
+        assert!(svg.contains("x1=\"1\"") || svg.contains("x2=\"1\""));
     }
 }
