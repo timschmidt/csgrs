@@ -5,6 +5,8 @@
 //! bound their represented spans relative to the emitted chords. Other families
 //! have their own projection rules, including display representatives for selected
 //! parameters. Exact topology and incidence use the original curves and regions.
+//! Resource refusal while obtaining a control hull or growing a projected
+//! vertex list stops sampling. Only a geometric decline permits refinement.
 
 use crate::bezier_offset::algebraic_chord_endpoint_bounds_refined;
 use crate::bezier_parameter::BezierParameterRefinement2;
@@ -569,7 +571,7 @@ impl CurvePath2 {
             }
             decision => projection_decision(decision)?,
         };
-        let mut points = Vec::with_capacity(self.curves().len() + 1);
+        let mut points = projection_decision(crate::storage::workspace(self.curves().len() + 1))?;
         let mut polynomial_boxes = 0;
         for curve in self.curves() {
             if let Some(branch) = curve.polynomial_branch() {
@@ -583,7 +585,7 @@ impl CurvePath2 {
                 )?;
             } else if let Some(spans) = curve
                 .restricted_source_spans(policy, crate::CurveOperation2::Evaluation)
-                .map_err(|error| CurveError::Topology(error.to_string()))?
+                .map_err(projection_error)?
             {
                 for span in spans {
                     append_curve_fragment_samples(
@@ -605,7 +607,7 @@ impl CurvePath2 {
                         policy,
                         crate::CurveOperation2::Evaluation,
                     )
-                    .map_err(|error| CurveError::Topology(error.to_string()))?;
+                    .map_err(projection_error)?;
                 for fragment in fragments {
                     append_bezier_subcurve_samples(
                         &mut points,
@@ -1164,13 +1166,13 @@ fn project_curve_string(
     close: bool,
 ) -> CurveResult<FinitePolyline2> {
     let first = curve.start().ok_or(CurveError::EmptyCurveString)?;
-    let mut points = Vec::with_capacity(curve.len() + 1);
-    push_if_new(&mut points, finite_point(first)?);
+    let mut points = projection_decision(crate::storage::workspace(curve.len() + 1))?;
+    push_if_new(&mut points, finite_point(first)?)?;
 
     for (index, segment) in curve.segments().iter().enumerate() {
         match segment {
             Segment2::Line(line) => {
-                push_if_new(&mut points, finite_point(line.end())?);
+                push_if_new(&mut points, finite_point(line.end())?)?;
             }
             Segment2::Arc(arc) => {
                 let terminal = (close && index + 1 == curve.len()).then(|| points[0]);
@@ -1214,7 +1216,8 @@ fn project_curve_region_loop(
         }
         return Ok(projected);
     }
-    let mut points = Vec::with_capacity(boundary.fragments().len() + 1);
+    let mut points =
+        projection_decision(crate::storage::workspace(boundary.fragments().len() + 1))?;
     for fragment in boundary.fragments() {
         append_curve_fragment_samples(&mut points, fragment, options, policy, usize::MAX)?;
     }
@@ -1269,16 +1272,15 @@ fn append_curve_fragment_samples(
         }
         BezierSplitFragment2::AlgebraicChord(chord) => {
             if points.is_empty() {
-                points.push(finite_retained_point(
-                    chord.start(),
-                    options.chord_error,
-                    policy,
-                )?);
+                push_if_new(
+                    points,
+                    finite_retained_point(chord.start(), options.chord_error, policy)?,
+                )?;
             }
             push_if_new(
                 points,
                 finite_retained_point(chord.end(), options.chord_error, policy)?,
-            );
+            )?;
         }
         BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => {
             append_algebraic_cusp_semicircle_samples(points, fragment, options, policy)?;
@@ -1591,7 +1593,7 @@ fn append_algebraic_cusp_semicircle_samples(
                 None => continue,
             },
         };
-        let mut projected = vec![start];
+        let mut projected = projection_decision(crate::storage::singleton(start))?;
         match append_cusp_parameter_samples(
             &mut projected,
             fragment,
@@ -1611,7 +1613,7 @@ fn append_algebraic_cusp_semicircle_samples(
                 // vertex already has a projection in `points`.
                 let skip_start = usize::from(!points.is_empty());
                 for point in projected.into_iter().skip(skip_start) {
-                    push_if_new(points, point);
+                    push_if_new(points, point)?;
                 }
                 return Ok(());
             }
@@ -1654,7 +1656,7 @@ fn append_cusp_parameter_samples(
         - half_circle_angle(finite_real(bounds_lower)?);
     let sagitta = radius * (1.0 - (angular_span * 0.5).cos());
     if sagitta <= chord_error * 0.75 {
-        push_if_new(points, end_point);
+        push_if_new(points, end_point)?;
         return Ok(());
     }
     if depth >= MAX_DEPTH {
@@ -1790,7 +1792,7 @@ fn append_retained_parallel_range_samples(
         } else {
             (&range_start.value, &range_end.value)
         };
-        let mut projected = vec![start_point];
+        let mut projected = projection_decision(crate::storage::singleton(start_point))?;
         match append_parallel_parameter_samples(
             &mut projected,
             parallel,
@@ -1817,7 +1819,7 @@ fn append_retained_parallel_range_samples(
                 // vertex already has a projection in `points`.
                 let skip_start = usize::from(!points.is_empty());
                 for point in projected.into_iter().skip(skip_start) {
-                    push_if_new(points, point);
+                    push_if_new(points, point)?;
                 }
                 return Ok(());
             }
@@ -1845,7 +1847,9 @@ fn append_retained_parallel_range_samples(
     }
     if let Some(projected) = oversized {
         let skip_start = usize::from(!points.is_empty());
-        points.extend(projected.into_iter().skip(skip_start));
+        let suffix = projected.into_iter().skip(skip_start);
+        projection_decision(crate::storage::reserve_for_append(points, suffix.len()))?;
+        points.extend(suffix);
         return Ok(());
     }
     Err(last_error.unwrap_or_else(|| {
@@ -1900,7 +1904,7 @@ fn append_parallel_parameter_samples(
             &policy.strict_counterpart(),
         )?
     {
-        push_if_new(points, end_point);
+        push_if_new(points, end_point)?;
         return Ok(());
     }
     if depth >= MAX_DEPTH {
@@ -1982,9 +1986,9 @@ fn finite_parameter_representative(
     Ok(((&interval.start().clone() + interval.end()) / Real::from(2_u8))?)
 }
 
-/// Returns an exact parameter directly or selects the midpoint of a refined isolator.
-/// Test the rounded affine control bounds against the sampling allowance on each axis.
-/// The resulting midpoint represents the selected endpoint only for display.
+/// Return an exact parameter directly or select a display representative
+/// from a refined isolator. Test the rounded affine hull on each axis.
+/// An unavailable hull allows refinement. A resource stop blocks projection.
 fn finite_sample_parameter_representative(
     parameter: &BezierParameter2,
     source: &BezierSubcurve2,
@@ -2007,12 +2011,19 @@ fn finite_sample_parameter_representative(
         else {
             continue;
         };
-        let Some(controls) = subcurve.convex_hull_controls(&policy.strict_counterpart()) else {
+        let Some(controls) =
+            projection_decision(subcurve.convex_hull_controls(&policy.strict_counterpart()))?
+        else {
             continue;
         };
-        let mut minimum = finite_point(controls[0])?;
+        let mut vertices = controls.iter();
+        let mut minimum = finite_point(
+            vertices
+                .next()
+                .expect("a Bézier hull contains both endpoints"),
+        )?;
         let mut maximum = minimum;
-        for point in &controls[1..] {
+        for point in vertices {
             let point = finite_point(point)?;
             for axis in 0..2 {
                 minimum[axis] = minimum[axis].min(point[axis]);
@@ -2029,8 +2040,9 @@ fn finite_sample_parameter_representative(
     ))
 }
 
-/// Bounds a Bézier span by its affine control hull when all rational weights share a strict sign.
-/// Bisects inconclusive spans and reports exhaustion at the subdivision limit.
+/// Test the finite chord against the affine hull when all weights share
+/// a strict sign. Bisect geometric declines only. Propagate denied hull
+/// storage, work exhaustion and the depth limit before publishing a polyline.
 fn append_bezier_subcurve_samples(
     points: &mut Vec<[f64; 2]>,
     curve: &BezierSubcurve2,
@@ -2047,7 +2059,7 @@ fn append_bezier_subcurve_samples(
         return Ok(());
     }
     let strict = policy.strict_counterpart();
-    if let Some(controls) = curve.convex_hull_controls(&strict) {
+    if let Some(controls) = projection_decision(curve.convex_hull_controls(&strict))? {
         let start = match points.last() {
             Some(shared) => *shared,
             None => finite_point(curve.start())?,
@@ -2058,7 +2070,7 @@ fn append_bezier_subcurve_samples(
         };
         let error = capsule::real(options.chord_error)?;
         let fits = capsule::contains_hull(
-            controls.into_iter().map(|p| (p.x(), p.y())),
+            controls.iter().map(|p| (p.x(), p.y())),
             start,
             end,
             &error,
@@ -2066,9 +2078,9 @@ fn append_bezier_subcurve_samples(
         )?;
         if projection_decision(Classification::Decided(fits))? {
             if points.is_empty() {
-                points.push(start);
+                push_if_new(points, start)?;
             }
-            push_if_new(points, end);
+            push_if_new(points, end)?;
             return Ok(());
         }
     }
@@ -2181,11 +2193,13 @@ fn close_ring(points: &mut [[f64; 2]]) {
     }
 }
 
-/// Append a projected vertex unless it exactly equals the previous binary64 pair.
-fn push_if_new(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
-    if points.last().is_none_or(|last| *last != point) {
-        points.push(point);
+/// Append unless both binary64 coordinates match the previous vertex.
+/// Refused growth preserves the existing prefix for the caller to discard.
+fn push_if_new(points: &mut Vec<[f64; 2]>, point: [f64; 2]) -> CurveResult<()> {
+    if points.last() != Some(&point) {
+        projection_decision(crate::storage::push(points, point))?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2822,6 +2836,116 @@ mod projection_boundaries {
             let [px, py] = finite_retained_point(&point, 0.01, &CurveContext::STRICT).unwrap();
             assert_eq!(px, x);
             assert!((py - std::f64::consts::SQRT_2).abs() <= 0.01 / 8.0);
+        }
+    }
+
+    /// Refusing the output, native promotion or affine hull must block
+    /// the path query. At tolerance one the control (1,0) lies strictly
+    /// inside the capsule of the chord from (0,0) to (2,1).
+    #[test]
+    fn finite_chord_storage() {
+        use crate::storage::with_refused_workspace;
+        use crate::test_support::homogeneous_parabola;
+        use crate::{CurveOperation2, ExactCurveError, PredicatePolicy, UncertaintyReason};
+
+        let options = FiniteProjectionOptions::try_new(1.0).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            crate::evaluate_under(policy, || {
+                let path = CurvePath2::try_new(vec![homogeneous_parabola().into()]).unwrap();
+                let project = || path.project_to_finite_polyline(&options);
+                let refused = Err(ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Evaluation,
+                    UncertaintyReason::StorageUnavailable,
+                ));
+                for len in [2, 1, 3] {
+                    assert_eq!(with_refused_workspace(len, 0, project), refused);
+                }
+                let expected = [[0.0, 0.0], [2.0, 1.0]];
+                assert_eq!(project().unwrap().points(), &expected);
+                assert_eq!(project().unwrap().points(), &expected);
+                let mut prefix = Vec::with_capacity(1);
+                prefix.push(expected[0]);
+                assert_eq!(
+                    with_refused_workspace(1, 0, || push_if_new(&mut prefix, expected[1])),
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::StorageUnavailable
+                    })
+                );
+                assert_eq!(prefix, [expected[0]]);
+                push_if_new(&mut prefix, expected[1]).unwrap();
+                assert_eq!(prefix, expected);
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+
+    /// Four independent cold nets require twelve nonzero and twelve zero
+    /// coordinate divisions. Warm queries reuse the projected controls.
+    /// The direct determinant formula, Green integrals and two chord tests
+    /// must still run under either predicate policy.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn projected_measurement_dispatch() {
+        use crate::BezierFlatteningOptions;
+        use crate::test_support::{decided, homogeneous_parabola};
+        use hyperreal::dispatch_trace;
+
+        let chords = BezierFlatteningOptions::try_new(Real::one(), 8).unwrap();
+        let display = FiniteProjectionOptions::try_new(1.0).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let area = homogeneous_parabola();
+            let moments = homogeneous_parabola();
+            let exact = BezierSubcurve2::Rational(homogeneous_parabola());
+            let sampled = BezierSubcurve2::Rational(homogeneous_parabola());
+            for cold in [true, false] {
+                dispatch_trace::reset();
+                let outcome = dispatch_trace::with_recording(|| {
+                    crate::evaluate_under(policy.predicate_policy(), || {
+                        let a = area.signed_area_contribution().unwrap().unwrap();
+                        let m = moments.area_moments_contribution().unwrap().unwrap();
+                        let line = decided(exact.flatten_certified_with_policy(&chords, &policy));
+                        let mut vertices = Vec::new();
+                        append_bezier_subcurve_samples(
+                            &mut vertices,
+                            &sampled,
+                            &display,
+                            &policy,
+                            1,
+                            0,
+                            None,
+                        )
+                        .unwrap();
+                        (a, m, line, vertices)
+                    })
+                });
+                let trace = dispatch_trace::take_trace();
+                let (a, m, line, vertices) = outcome.certified().unwrap();
+                assert_eq!(a, r!(1 / 3));
+                assert_eq!(m.signed_area(), &a);
+                assert_eq!(line.certificate().segment_count(), 1);
+                assert_eq!(vertices, [[0.0, 0.0], [2.0, 1.0]]);
+                assert_eq!(
+                    trace.path_count("real", "product_sum", "diff-of-products-exact-rational"),
+                    3
+                );
+                assert_eq!(
+                    trace.path_count("real", "div", "same-class"),
+                    if cold { 19 } else { 7 }
+                );
+                assert_eq!(
+                    trace.path_count("real", "div", "zero"),
+                    if cold { 25 } else { 13 }
+                );
+                assert_eq!(
+                    trace.path_count(
+                        "hyperlimit",
+                        "resolve_real_sign_direct",
+                        "structural-real-facts"
+                    ),
+                    if cold { 9 } else { 6 }
+                );
+            }
         }
     }
 }

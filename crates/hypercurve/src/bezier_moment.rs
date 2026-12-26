@@ -19,11 +19,13 @@
 //! fractions build a dense system, and some exponents must fit i32. Checking
 //! an enclosing work refusal does not bound the cost of every integral.
 
+use std::borrow::Borrow;
 use std::ops::Range;
 
 use crate::bezier_metric::subdivide_controls_at;
 use crate::policy::{
-    classify_result_with_work, optional_predicate, optional_specialization, require_projection,
+    classify_result_with_work, curve_result_with_work, optional_predicate, optional_specialization,
+    require_projection,
 };
 use crate::rational_bezier_general::exact_binomial;
 use hyperreal::Real;
@@ -184,7 +186,7 @@ impl BezierAreaMoments2 {
     /// This is image geometry, independent of any nonuniform rational
     /// parameterization that may retain the same finite line.
     pub fn line_contribution(start: &Point2, end: &Point2) -> CurveResult<Self> {
-        checked_measurement(|| area_moments_for_controls(&[start, end]))
+        curve_result_with_work(|| area_moments_for_controls(&[start, end]))
     }
 
     /// Returns the exact signed-area boundary contribution.
@@ -364,25 +366,17 @@ impl BezierAreaMomentPrefixSums2 {
     }
 }
 
-/// Check the enclosing work scope before a Green integral and again before
-/// returning its value, including an unavailable symbolic reduction. A refusal
-/// is a projection error for callers without a classification channel.
-fn checked_measurement<T>(measure: impl FnOnce() -> CurveResult<T>) -> CurveResult<T> {
-    require_projection(Classification::Decided(()))?;
-    require_projection(Classification::Decided(measure()?))
-}
-
 impl QuadraticBezier2 {
     /// Returns this quadratic's exact signed area boundary contribution.
     ///
     /// Use a weighted sum of the three control-point determinants.
     pub fn signed_area_contribution(&self) -> CurveResult<Real> {
-        checked_measurement(|| signed_area_for_controls(&self.control_points()))
+        curve_result_with_work(|| signed_area_for_controls(&self.control_points()))
     }
 
     /// Integrate this oriented quadratic’s area and first moments in the power basis.
     pub fn area_moments_contribution(&self) -> CurveResult<BezierAreaMoments2> {
-        checked_measurement(|| area_moments_for_controls(&self.control_points()))
+        curve_result_with_work(|| area_moments_for_controls(&self.control_points()))
     }
 
     /// Integrate over `[0,t]` after checking t under the active predicate policy. An
@@ -459,12 +453,12 @@ impl QuadraticBezier2 {
 impl CubicBezier2 {
     /// Use six control-point determinants for this cubic’s signed area contribution.
     pub fn signed_area_contribution(&self) -> CurveResult<Real> {
-        checked_measurement(|| signed_area_for_controls(&self.control_points()))
+        curve_result_with_work(|| signed_area_for_controls(&self.control_points()))
     }
 
     /// Integrate the cubic’s signed area and first moments in the power basis.
     pub fn area_moments_contribution(&self) -> CurveResult<BezierAreaMoments2> {
-        checked_measurement(|| area_moments_for_controls(&self.control_points()))
+        curve_result_with_work(|| area_moments_for_controls(&self.control_points()))
     }
 
     /// Integrate over `[0,t]` under the active predicate policy. An exterior t is
@@ -543,7 +537,7 @@ impl RationalQuadraticBezier2 {
     /// sign under strict predicates. Mixed signs can prevent this proof even for a finite
     /// image. Return `Ok(None)` if the sign or symbolic primitive is unavailable.
     pub fn signed_area_contribution(&self) -> CurveResult<Option<Real>> {
-        checked_measurement(|| rational_quadratic_signed_area_contribution(self, None))
+        curve_result_with_work(|| rational_quadratic_signed_area_contribution(self, None))
     }
 
     /// Cancel equal weights with a nonzero witness. For other conics require a common
@@ -551,7 +545,7 @@ impl RationalQuadraticBezier2 {
     /// and a reciprocal integral. A missing proof or primitive yields `Ok(None)` for the
     /// whole triple.
     pub fn area_moments_contribution(&self) -> CurveResult<Option<BezierAreaMoments2>> {
-        checked_measurement(|| {
+        curve_result_with_work(|| {
             let weights = self.weights();
             let policy = CurveContext::STRICT;
             if weights.iter().all(|weight| *weight == weights[0]) {
@@ -623,7 +617,7 @@ impl RationalQuadraticBezier2 {
         &self,
         cache: &mut RationalQuadraticAreaIntegralCache,
     ) -> CurveResult<Option<Real>> {
-        checked_measurement(|| rational_quadratic_signed_area_contribution(self, Some(cache)))
+        curve_result_with_work(|| rational_quadratic_signed_area_contribution(self, Some(cache)))
     }
 }
 
@@ -632,54 +626,56 @@ impl RationalBezier2 {
     /// Equal nonzero weights admit polynomial integration. A recovered conic uses the
     /// stricter conic sign check. Other nets require a certified finite unit chart and a
     /// supported reduction of the weight. Missing evidence or unsupported factors yield
-    /// `Ok(None)`, which does not imply zero area. Arithmetic errors and detected work
-    /// refusals propagate.
+    /// `Ok(None)`, which does not imply zero area. Refusal of the affine net or
+    /// a power or derivative row propagates as an error and permits retry.
     pub fn signed_area_contribution(&self) -> CurveResult<Option<Real>> {
-        checked_measurement(|| {
-            let Some(first_weight) = self.weights().first() else {
-                return Err(CurveError::InvalidRationalBezier);
-            };
-            if !self.weights().iter().all(|weight| weight == first_weight) {
-                return match rational_quadratic_specialization(self)? {
-                    Some(curve) => curve.signed_area_contribution(),
-                    None => rational_bezier_weighted_signed_area(self),
-                };
-            }
-            if is_zero(first_weight, &CurveContext::STRICT) != Some(false) {
-                return Ok(None);
-            }
-            let Some(points) = self.affine_control_points() else {
-                return Ok(None);
-            };
-            let controls = points.iter().collect::<Vec<_>>();
-            signed_area_for_controls(&controls).map(Some)
-        })
+        self.measure_span(
+            signed_area_for_controls,
+            || match rational_quadratic_specialization(self)? {
+                Some(curve) => curve.signed_area_contribution(),
+                None => rational_bezier_weighted_signed_area(self),
+            },
+        )
     }
 
-    /// Require all three oriented integrals under the domain checks of [signed
-    /// area](Self::signed_area_contribution). Higher-degree weights need a verified
-    /// decomposition into linear and irreducible quadratic factors. The bounded search may
-    /// miss such a decomposition. An unavailable first moment gives `Ok(None)` even if
-    /// area alone can be computed.
+    /// Require all three oriented integrals under the domain and resource checks of
+    /// [signed area](Self::signed_area_contribution). Higher-degree weights need a
+    /// verified decomposition into linear and irreducible quadratic factors. The
+    /// bounded search may miss such a decomposition. An unavailable first moment
+    /// gives `Ok(None)` even if area alone can be computed.
     pub fn area_moments_contribution(&self) -> CurveResult<Option<BezierAreaMoments2>> {
-        checked_measurement(|| {
-            let Some(first_weight) = self.weights().first() else {
-                return Err(CurveError::InvalidRationalBezier);
-            };
-            if !self.weights().iter().all(|weight| weight == first_weight) {
-                return match rational_quadratic_specialization(self)? {
-                    Some(curve) => curve.area_moments_contribution(),
-                    None => rational_bezier_weighted_area_moments(self),
-                };
+        self.measure_span(
+            area_moments_for_controls,
+            || match rational_quadratic_specialization(self)? {
+                Some(curve) => curve.area_moments_contribution(),
+                None => rational_bezier_weighted_area_moments(self),
+            },
+        )
+    }
+
+    /// Cancel a common weight only after proving it nonzero. Borrow the strict
+    /// affine net for the polynomial integral without copying points or weights.
+    /// A geometric decline leaves the integral unavailable. A resource stop
+    /// withholds the result even if the controls were already cached.
+    fn measure_span<T>(
+        &self,
+        polynomial: impl FnOnce(&[Point2]) -> CurveResult<T>,
+        weighted: impl FnOnce() -> CurveResult<Option<T>>,
+    ) -> CurveResult<Option<T>> {
+        curve_result_with_work(|| {
+            let controls = self.homogeneous_controls();
+            let first = controls
+                .first()
+                .ok_or(CurveError::InvalidRationalBezier)?
+                .weight();
+            if !controls.iter().all(|control| control.weight() == first) {
+                return weighted();
             }
-            if is_zero(first_weight, &CurveContext::STRICT) != Some(false) {
+            if is_zero(first, &CurveContext::STRICT) != Some(false) {
                 return Ok(None);
             }
-            let Some(points) = self.affine_control_points() else {
-                return Ok(None);
-            };
-            let controls = points.iter().collect::<Vec<_>>();
-            area_moments_for_controls(&controls).map(Some)
+            let points = require_projection(optional_predicate(self.project_affine_controls()))?;
+            points.map(polynomial).transpose()
         })
     }
 }
@@ -781,21 +777,11 @@ fn rational_bezier_supported_weight_power_coordinates(
     {
         return Ok(None);
     }
-    let nx = bernstein_to_power(
-        curve
-            .homogeneous_controls()
-            .iter()
-            .map(|control| control.x().clone())
-            .collect(),
-    )?;
-    let ny = bernstein_to_power(
-        curve
-            .homogeneous_controls()
-            .iter()
-            .map(|control| control.y().clone())
-            .collect(),
-    )?;
-    let mut weight_power = bernstein_to_power(curve.weights().to_vec())?;
+    let controls = curve.homogeneous_controls();
+    let nx = bernstein_to_power(controls.iter().map(|control| control.x().clone()))?;
+    let ny = bernstein_to_power(controls.iter().map(|control| control.y().clone()))?;
+    let mut weight_power =
+        bernstein_to_power(controls.iter().map(|control| control.weight().clone()))?;
     while weight_power.len() > 1 {
         let leading = weight_power
             .last()
@@ -825,8 +811,7 @@ fn prefix_signed_area_for_controls(
             None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
         let (prefix, _) = subdivide_controls_at(&controls, t)?;
-        let refs = prefix.iter().collect::<Vec<_>>();
-        signed_area_for_controls(&refs).map(Classification::Decided)
+        signed_area_for_controls(&prefix).map(Classification::Decided)
     })
 }
 
@@ -845,14 +830,13 @@ fn prefix_area_moments_for_controls(
             None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
         let (prefix, _) = subdivide_controls_at(&controls, t)?;
-        let refs = prefix.iter().collect::<Vec<_>>();
-        area_moments_for_controls(&refs).map(Classification::Decided)
+        area_moments_for_controls(&prefix).map(Classification::Decided)
     })
 }
 
 /// Integrate the polynomial Green forms for a nonempty control net. A single point has
 /// zero derivative and contributes zero to all three integrals.
-fn area_moments_for_controls(controls: &[&Point2]) -> CurveResult<BezierAreaMoments2> {
+fn area_moments_for_controls(controls: &[impl Borrow<Point2>]) -> CurveResult<BezierAreaMoments2> {
     let (x, y, dx, dy) = coordinate_power_derivatives(controls)?;
     let signed_area = signed_area_for_power_coordinates(&x, &y, &dx, &dy)?;
     let x_squared = polynomial_multiply(&x, &x);
@@ -869,7 +853,7 @@ fn area_moments_for_controls(controls: &[&Point2]) -> CurveResult<BezierAreaMome
 
 /// Use direct weighted sums of control-point determinants for quadratic and cubic spans.
 /// Other nonempty nets use the coordinate power polynomials.
-fn signed_area_for_controls(controls: &[&Point2]) -> CurveResult<Real> {
+fn signed_area_for_controls(controls: &[impl Borrow<Point2>]) -> CurveResult<Real> {
     match controls {
         [first, middle, last] => {
             let adjacent = point_cross_product(first, middle) + point_cross_product(middle, last);
@@ -895,27 +879,17 @@ fn signed_area_for_controls(controls: &[&Point2]) -> CurveResult<Real> {
 
 /// Oriented determinant of two position vectors. Swapping the controls reverses its area
 /// contribution.
-fn point_cross_product(first: &Point2, second: &Point2) -> Real {
-    first.cross_product(second)
+fn point_cross_product(first: &impl Borrow<Point2>, second: &impl Borrow<Point2>) -> Real {
+    first.borrow().cross_product(second.borrow())
 }
 
 /// Return `x, y, dx/dt, dy/dt` in ascending powers of the same parameter. Reject an empty
 /// control net.
 fn coordinate_power_derivatives(
-    controls: &[&Point2],
+    controls: &[impl Borrow<Point2>],
 ) -> CurveResult<(Vec<Real>, Vec<Real>, Vec<Real>, Vec<Real>)> {
-    let x = bernstein_to_power(
-        controls
-            .iter()
-            .map(|point| point.x().clone())
-            .collect::<Vec<_>>(),
-    )?;
-    let y = bernstein_to_power(
-        controls
-            .iter()
-            .map(|point| point.y().clone())
-            .collect::<Vec<_>>(),
-    )?;
+    let x = bernstein_to_power(controls.iter().map(|point| point.borrow().x().clone()))?;
+    let y = bernstein_to_power(controls.iter().map(|point| point.borrow().y().clone()))?;
     let dx = derivative_coefficients(&x)?;
     let dy = derivative_coefficients(&y)?;
     Ok((x, y, dx, dy))
@@ -2623,10 +2597,13 @@ fn positive_degree_denominator(zero_based_degree: usize) -> CurveResult<Real> {
     Ok(Real::from(denominator))
 }
 
-/// Convert a nonempty control vector to ascending powers without trimming. Preserve the
-/// direct Bernstein expansion on previously supported degrees and use exact forward
-/// differences beyond the signed multiplier range.
-fn bernstein_to_power(values: Vec<Real>) -> CurveResult<Vec<Real>> {
+/// Convert a nonempty control row to ascending powers without trimming.
+/// Accumulate directly into checked output storage through degree 22.
+/// Larger degrees require a separate row for exact forward differences.
+fn bernstein_to_power(
+    values: impl IntoIterator<Item = Real, IntoIter: ExactSizeIterator>,
+) -> CurveResult<Vec<Real>> {
+    let values = values.into_iter();
     let Some(degree) = values.len().checked_sub(1) else {
         return Err(CurveError::InvalidBezierRange);
     };
@@ -2634,10 +2611,13 @@ fn bernstein_to_power(values: Vec<Real>) -> CurveResult<Vec<Real>> {
     // it is 1,097,450,640, and at degree 23 it reaches 3,155,170,590. Keep the
     // existing expression order for every net the signed-i32 path admitted.
     if degree >= 23 {
-        return crate::bezier_parameter::bernstein_to_power_coefficients(values);
+        let mut row = require_projection(crate::storage::workspace(values.len()))?;
+        row.extend(values);
+        return crate::bezier_parameter::bernstein_to_power_coefficients(row);
     }
-    let mut coeffs = vec![Real::zero(); values.len()];
-    for (i, value) in values.into_iter().enumerate() {
+    let mut coeffs = require_projection(crate::storage::workspace(values.len()))?;
+    coeffs.resize(values.len(), Real::zero());
+    for (i, value) in values.enumerate() {
         for (k, coefficient) in coeffs.iter_mut().enumerate().take(degree + 1).skip(i) {
             let magnitude = binomial(degree, i)?
                 .checked_mul(binomial(degree - i, k - i)?)
@@ -2658,17 +2638,17 @@ fn bernstein_to_power(values: Vec<Real>) -> CurveResult<Vec<Real>> {
 }
 
 /// Differentiate ascending powers, dropping the constant term. A constant or empty input
-/// gives an empty derivative. Exponents must fit i32.
+/// gives an empty derivative. Exponents must fit i32. A refused row yields no prefix.
 fn derivative_coefficients(coefficients: &[Real]) -> CurveResult<Vec<Real>> {
-    coefficients
+    let terms = coefficients
         .iter()
         .enumerate()
         .skip(1)
         .map(|(degree, coefficient)| {
             let degree = i32::try_from(degree).map_err(|_| CurveError::InvalidBezierPolynomial)?;
-            Ok(coefficient * &Real::from(degree))
-        })
-        .collect()
+            Ok::<_, CurveError>(coefficient * &Real::from(degree))
+        });
+    require_projection(crate::storage::collect_exact(terms)?)
 }
 
 /// Return the binomial weight in the native index range, with zero outside the row.
@@ -3629,5 +3609,82 @@ mod tests {
             expected[1]
         );
         assert_eq!(cache.inverse_quadratic_integrals.len(), 1);
+    }
+
+    /// On (2t,t²) the three Green integrands are t², 4t³ and −t⁴.
+    /// Refused projection is an error even when the symbolic reduction
+    /// exists. Retry and reversal must give all three signed integrals.
+    #[test]
+    fn uniform_measurement_storage() {
+        use crate::PredicatePolicy;
+        use crate::bezier_offset::refuse_matching_row;
+        use crate::storage::with_refused_workspace;
+        use crate::test_support::homogeneous_parabola;
+
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            crate::evaluate_under(policy, || {
+                let area = homogeneous_parabola();
+                let full = homogeneous_parabola();
+                let measure = || full.area_moments_contribution();
+                let refused = CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::StorageUnavailable,
+                };
+                assert_eq!(
+                    with_refused_workspace(3, 0, || area.signed_area_contribution()),
+                    Err(refused.clone())
+                );
+                assert_eq!(with_refused_workspace(3, 0, measure), Err(refused.clone()));
+                for skip in 0..3 {
+                    assert_eq!(
+                        refuse_matching_row::<(usize, [Real; 2]), _>(1, skip, measure),
+                        Err(refused.clone())
+                    );
+                }
+                assert_eq!(area.signed_area_contribution(), Ok(Some(r!(1 / 3))));
+                let moments = measure().unwrap().unwrap();
+                assert_eq!(moments.signed_area(), &r!(1 / 3));
+                assert_eq!(moments.x_moment(), &r!(1));
+                assert_eq!(moments.y_moment(), &r!(-1 / 5));
+                // The cold projection has succeeded. Reject each of the two
+                // power rows and both derivative rows independently.
+                for len in [3, 2] {
+                    for skip in 0..2 {
+                        assert_eq!(
+                            with_refused_workspace(len, skip, measure),
+                            Err(refused.clone())
+                        );
+                    }
+                }
+                assert_eq!(measure(), Ok(Some(moments)));
+                let reverse = full
+                    .reversed()
+                    .area_moments_contribution()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(reverse.signed_area(), &r!(-1 / 3));
+                assert_eq!(reverse.x_moment(), &r!(-1));
+                assert_eq!(reverse.y_moment(), &r!(1 / 5));
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+
+    /// A degree-23 net needs a differences row and a separate result.
+    /// Only the last Bernstein basis function contributes to t²³.
+    #[test]
+    fn moment_power_storage() {
+        let mut controls = vec![Real::zero(); 24];
+        controls[23] = Real::one();
+        let convert = || bernstein_to_power(controls.iter().cloned());
+        for skip in 0..2 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(24, skip, convert),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::StorageUnavailable
+                })
+            );
+        }
+        assert_eq!(convert().unwrap(), controls);
     }
 }

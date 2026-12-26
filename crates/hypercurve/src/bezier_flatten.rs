@@ -6,12 +6,17 @@
 //! number of edges and deepest subdivision used. Predicate decisions follow
 //! the active policy. The certificate describes curve-to-chord distance and
 //! carries no topology or binary64 rounding guarantee.
+//!
+//! An unavailable hull can justify subdivision. Refused storage for
+//! projected controls or output vertices stops the operation. No prefix
+//! is returned. The depth limit does not bound total work or memory.
 
 use std::cmp::Ordering;
 
 use hyperreal::{Real, RealSign};
 
 use crate::classify::{compare_reals, is_zero, orient2_real_expr, real_sign};
+use crate::policy::{decided_after_work, optional_predicate, projection_failure};
 use crate::{
     BezierSubcurve2, Classification, CubicBezier2, Curve2, CurveContext, CurveError, CurvePath2,
     CurveResult, ExactCurveResult, Point2, QuadraticBezier2, UncertaintyReason,
@@ -256,6 +261,38 @@ impl CurvePath2 {
     }
 }
 
+/// Control vertices in parameter order. Fixed-degree spans lend their
+/// fields directly. General rational spans lend a complete projected net.
+pub(crate) enum HullControls<'a> {
+    /// Endpoints and middle control of a polynomial or rational quadratic.
+    Quadratic(
+        /// The middle entry can lie off the curve. It must still fit inside the chord capsule.
+        [&'a Point2; 3],
+    ),
+    /// Endpoints and two interior controls of a polynomial cubic.
+    Cubic(
+        /// Both interior points constrain the chord even when the endpoints coincide.
+        [&'a Point2; 4],
+    ),
+    /// Finite affine controls in the order of the homogeneous coefficients.
+    Projected(
+        /// The full net shares a nonzero weight sign so the rational span lies in its convex hull.
+        &'a [Point2],
+    ),
+}
+
+impl HullControls<'_> {
+    /// Visit the borrowed vertices from either end without a temporary vector.
+    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &Point2> {
+        let (fixed, projected): (&[&Point2], &[Point2]) = match self {
+            Self::Quadratic(points) => (points, &[]),
+            Self::Cubic(points) => (points, &[]),
+            Self::Projected(points) => (&[], points),
+        };
+        fixed.iter().copied().chain(projected)
+    }
+}
+
 /// Operations needed to prove a finite control hull and bisect its unit chart.
 trait FlattenableBezier: Clone {
     /// Start of the oriented chord in model coordinates.
@@ -263,7 +300,7 @@ trait FlattenableBezier: Clone {
     /// End of the oriented chord in model coordinates.
     fn end(&self) -> &Point2;
     /// Ordered affine control vertices if their convex hull encloses the span.
-    fn controls(&self, policy: &CurveContext) -> Option<Vec<&Point2>>;
+    fn controls(&self, policy: &CurveContext) -> Classification<Option<HullControls<'_>>>;
     /// Restricts the chart to its two halves in traversal order.
     fn split_half(&self, policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason>;
     /// Polynomial spans are finite throughout. Rational spans override the domain check.
@@ -284,8 +321,8 @@ impl FlattenableBezier for QuadraticBezier2 {
     }
 
     /// Returns the three polynomial controls in traversal order.
-    fn controls(&self, _policy: &CurveContext) -> Option<Vec<&Point2>> {
-        Some(self.control_points().into_iter().collect())
+    fn controls(&self, _policy: &CurveContext) -> Classification<Option<HullControls<'_>>> {
+        Classification::Decided(Some(HullControls::Quadratic(self.control_points())))
     }
 
     /// Uses exact de Casteljau interpolation at one half.
@@ -306,8 +343,8 @@ impl FlattenableBezier for CubicBezier2 {
     }
 
     /// Returns the four polynomial controls in traversal order.
-    fn controls(&self, _policy: &CurveContext) -> Option<Vec<&Point2>> {
-        Some(self.control_points().into_iter().collect())
+    fn controls(&self, _policy: &CurveContext) -> Classification<Option<HullControls<'_>>> {
+        Classification::Decided(Some(HullControls::Cubic(self.control_points())))
     }
 
     /// Uses exact de Casteljau interpolation at one half.
@@ -317,32 +354,34 @@ impl FlattenableBezier for CubicBezier2 {
 }
 
 impl BezierSubcurve2 {
-    /// Returns the affine controls when their convex hull contains the finite
-    /// unit span. Rational charts require common nonzero weight sign and
-    /// finite affine controls. Subdivision can make that proof available.
-    pub(crate) fn convex_hull_controls(&self, policy: &CurveContext) -> Option<Vec<&Point2>> {
-        Some(match self {
-            Self::Quadratic(curve) => curve.control_points().into_iter().collect(),
-            Self::Cubic(curve) => curve.control_points().into_iter().collect(),
+    /// Borrow a control hull covering the finite unit span. Rational controls
+    /// require weights of one nonzero sign. A geometric decline allows
+    /// subdivision, while work or storage refusal must reach the caller.
+    pub(crate) fn convex_hull_controls(
+        &self,
+        policy: &CurveContext,
+    ) -> Classification<Option<HullControls<'_>>> {
+        decided!(decided_after_work(()));
+        let hull = match self {
+            Self::Quadratic(curve) => HullControls::Quadratic(curve.control_points()),
+            Self::Cubic(curve) => HullControls::Cubic(curve.control_points()),
             Self::RationalQuadratic(curve) => {
-                let weights = curve.weights();
-                let sign = real_sign(weights[0], policy)?;
-                if sign == RealSign::Zero
-                    || weights[1..]
-                        .iter()
-                        .any(|weight| real_sign(weight, policy) != Some(sign))
+                if crate::bezier_fit::weights_known_same_nonzero_sign(curve.weights(), policy)
+                    != Some(true)
                 {
-                    return None;
+                    return decided_after_work(None);
                 }
-                curve.control_points().into_iter().collect()
+                HullControls::Quadratic(curve.control_points())
             }
             Self::Rational(curve) => {
-                if !matches!(curve.control_weight_sign(), Classification::Decided(_)) {
-                    return None;
+                if decided!(optional_predicate(curve.control_weight_sign())).is_none() {
+                    return Classification::Decided(None);
                 }
-                curve.affine_control_points()?.iter().collect()
+                return optional_predicate(curve.project_affine_controls())
+                    .map(|points| points.map(HullControls::Projected));
             }
-        })
+        };
+        decided_after_work(Some(hull))
     }
 }
 
@@ -358,24 +397,25 @@ impl FlattenableBezier for BezierSubcurve2 {
     }
 
     /// Uses the finite affine hull for the selected materialized family.
-    fn controls(&self, policy: &CurveContext) -> Option<Vec<&Point2>> {
+    fn controls(&self, policy: &CurveContext) -> Classification<Option<HullControls<'_>>> {
         self.convex_hull_controls(policy)
     }
 
-    /// Restricts both half charts and propagates undecided classifications. A failed restriction maps to unsupported.
+    /// Restrict both halves in traversal order. Preserve resource and
+    /// projection failures. Other restriction errors leave the split unsupported.
     fn split_half(&self, policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason> {
         let half = half()?;
-        let left = match self.subcurve_between_exact(&Real::zero(), &half, policy) {
-            Ok(Classification::Decided(curve)) => curve,
-            Ok(Classification::Uncertain(reason)) => return Err(reason),
-            Err(_) => return Err(UncertaintyReason::Unsupported),
+        let restrict = |start, end| match self
+            .subcurve_between_exact(start, end, policy)
+            .unwrap_or_else(projection_failure)
+        {
+            Classification::Decided(curve) => Ok(curve),
+            Classification::Uncertain(reason) => Err(reason),
         };
-        let right = match self.subcurve_between_exact(&half, &Real::one(), policy) {
-            Ok(Classification::Decided(curve)) => curve,
-            Ok(Classification::Uncertain(reason)) => return Err(reason),
-            Err(_) => return Err(UncertaintyReason::Unsupported),
-        };
-        Ok((left, right))
+        Ok((
+            restrict(&Real::zero(), &half)?,
+            restrict(&half, &Real::one())?,
+        ))
     }
 
     /// Requires a positive or negative denominator throughout each rational unit span.
@@ -403,10 +443,11 @@ fn flatten_curve<C>(
 where
     C: FlattenableBezier,
 {
+    decided!(decided_after_work(()));
     if let Err(reason) = curve.certify_finite_domain() {
         return Classification::Uncertain(reason);
     }
-    let mut points = vec![curve.start().clone()];
+    let mut points = decided!(crate::storage::singleton(curve.start().clone()));
     let max_error_squared = options.max_error() * options.max_error();
     let mut max_depth_used = 0_usize;
     if let Err(reason) = flatten_recursive(
@@ -421,7 +462,7 @@ where
         return Classification::Uncertain(reason);
     }
     let segment_count = points.len().saturating_sub(1);
-    Classification::Decided(CertifiedBezierPolyline2 {
+    decided_after_work(CertifiedBezierPolyline2 {
         points,
         certificate: BezierFlatteningCertificate {
             max_error: options.max_error().clone(),
@@ -437,13 +478,15 @@ fn segment_curves(
     options: &BezierFlatteningOptions,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<CertifiedCurvePolyline2>> {
+    decided!(decided_after_work(()), Ok);
     let mut points = Vec::new();
     let mut max_depth = 0_usize;
     let mut source_fragment_count = 0;
     let mut append = |point: &Point2| {
-        if points.last() != Some(point) {
-            points.push(point.clone());
+        if points.last() == Some(point) {
+            return Classification::Decided(());
         }
+        crate::storage::push(&mut points, point.clone())
     };
     for curve in curves {
         // The line image is sufficient for segmentation. Keep the retained
@@ -459,8 +502,8 @@ fn segment_curves(
                 )
             })?;
             if let Some(line) = chord.exact_line() {
-                append(line.start());
-                append(line.end());
+                decided!(append(line.start()), Ok);
+                decided!(append(line.end()), Ok);
                 source_fragment_count += 1;
                 continue;
             }
@@ -476,12 +519,12 @@ fn segment_curves(
             );
             max_depth = max_depth.max(polyline.certificate().max_depth());
             for point in polyline.points() {
-                append(point);
+                decided!(append(point), Ok);
             }
         }
     }
     let segment_count = points.len().saturating_sub(1);
-    Ok(Classification::Decided(CertifiedCurvePolyline2 {
+    Ok(decided_after_work(CertifiedCurvePolyline2 {
         points,
         certificate: BezierFlatteningCertificate {
             max_error: options.max_error().clone(),
@@ -507,8 +550,10 @@ where
 {
     *max_depth_used = (*max_depth_used).max(depth);
     if curve_is_flat(&curve, max_error_squared, policy)? {
-        points.push(curve.end().clone());
-        return Ok(());
+        return match crate::storage::push(points, curve.end().clone()) {
+            Classification::Decided(()) => Ok(()),
+            Classification::Uncertain(reason) => Err(reason),
+        };
     }
     if depth >= max_depth {
         return Err(UncertaintyReason::BudgetExhausted);
@@ -543,11 +588,13 @@ fn curve_is_flat<C>(
 where
     C: FlattenableBezier,
 {
-    let Some(controls) = curve.controls(policy) else {
-        return Ok(false);
+    let controls = match crate::policy::classification_after_work(curve.controls(policy)) {
+        Classification::Decided(Some(controls)) => controls,
+        Classification::Decided(None) => return Ok(false),
+        Classification::Uncertain(reason) => return Err(reason),
     };
     if is_zero(&curve.start().distance_squared(curve.end()), policy) == Some(true) {
-        for point in &controls {
+        for point in controls.iter() {
             if !squared_distance_within(point, curve.start(), max_error_squared, policy)? {
                 return Ok(false);
             }
@@ -559,7 +606,10 @@ where
     let threshold = max_error_squared * &chord_length_squared;
     let dx = curve.end().x() - curve.start().x();
     let dy = curve.end().y() - curve.start().y();
-    for point in controls.into_iter().skip(1).rev().skip(1) {
+    let mut interior = controls.iter();
+    interior.next();
+    interior.next_back();
+    for point in interior.rev() {
         // Distance to the supporting line alone misses collinear overshoot.
         // The convex capsule around the finite chord must contain each control.
         let along = (point.x() - curve.start().x()) * &dx + (point.y() - curve.start().y()) * &dy;
@@ -613,10 +663,7 @@ fn half() -> Result<Real, UncertaintyReason> {
 mod tests {
     use super::*;
 
-    /// Builds an exact integer Cartesian point.
-    fn point(x: i32, y: i32) -> Point2 {
-        Point2::new(Real::from(x), Real::from(y))
-    }
+    use crate::test_support::point;
 
     #[test]
     /// Checks all eight controls of the two halves of an evenly spaced cubic.
@@ -718,6 +765,64 @@ mod tests {
                 compare_reals(point.x(), &Real::from(2), &policy) == Some(Ordering::Greater)
             }));
             assert!(polyline.certificate().segment_count() > 1);
+        }
+    }
+
+    /// One chord covers the parabola at tolerance one. A refused hull
+    /// must not cause extra subdivision. Reject initial storage, leaf
+    /// growth and aggregate growth before retrying the same curve.
+    #[test]
+    fn certified_chord_storage() {
+        use crate::storage::with_refused_workspace;
+        use crate::test_support::{after_denial, homogeneous_parabola};
+        use crate::{
+            CancellationToken, CurveOperation2, ExactCurveError, PredicatePolicy, WorkBudget,
+            WorkKind,
+        };
+
+        let options = BezierFlatteningOptions::try_new(Real::one(), 8).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let curve = Curve2::from(homogeneous_parabola());
+            curve.native_bezier_fragments().unwrap();
+            let query = || curve.segment_certified(&options);
+            let stopped = |reason| {
+                Err(ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Subdivision,
+                    reason,
+                ))
+            };
+            let denied = stopped(UncertaintyReason::BudgetExhausted);
+            let token = CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy,
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    assert_eq!(
+                        crate::storage::interrupt_workspace(3, 0, Some(token.clone()), query),
+                        denied
+                    );
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let output = crate::evaluate_under(policy, || {
+                let refused = stopped(UncertaintyReason::StorageUnavailable);
+                assert_eq!(with_refused_workspace(3, 0, query), refused);
+                for skip in 0..3 {
+                    assert_eq!(with_refused_workspace(1, skip, query), refused);
+                }
+                query()
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            assert_eq!(output.points(), &[point(0, 0), point(2, 1)]);
+            assert_eq!(output.certificate().segment_count(), 1);
+            assert_eq!(output.certificate().max_depth(), 0);
+            assert_eq!(output.certificate().max_error(), &Real::one());
+            assert_eq!(output.source_fragment_count(), 1);
+            after_denial(|| assert_eq!(query(), denied));
+            assert_eq!(query().unwrap(), output);
         }
     }
 }

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Rational Bézier area and first moments now report a refused affine
+  projection instead of returning a missing integral. Certified segmentation
+  and finite polyline projection report storage failures while constructing
+  the control hull or appending vertices. A retry can reuse the source.
 - Selected-fiber sign queries report a refused polynomial row or table.
   `CurveParameter2::affine_point` reports refused controls and weights.
   Homogeneous projection now reports a refused coordinate allocation

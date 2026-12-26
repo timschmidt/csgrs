@@ -61618,6 +61618,167 @@ Local evidence branch `rustdoc-fiber-charts-20261226` at
 `docs/evidence/2026-12-26-fiber-charts`
 (176 files, 1,300,169 bytes, digest `796f0332d77e9a98370131974a330e2428d7a3108e380d6a95a47f2d5bc52440`).
 
+## Affine measurements and chord bounds (26 December 2026)
+
+**Contract and reproduction.** Started from
+`e470cb37dc2a7467ff93dfb20b542d5a26726379`.
+Hypercurve owns the distinction between a missing geometric proof
+and a denied projection (P6, P9–P11, P14–P15, P19–P20 and P35–P37).
+Used the homogeneous Bernstein net (0,0,1), (1,0,1), (2,1,1).
+It traces (2t,t²) for 0 ≤ t ≤ 1. The affine control table starts
+cold. Refusing its three slots on the parent yielded the following
+results. All four now preserve `StorageUnavailable`.
+
+| Query | Refused on parent | Retry on both revisions |
+| --- | --- | --- |
+| Signed area | `Ok(None)` | 1/3 |
+| Area and first moments | `Ok(None)` | (1/3, 1, −1/5) |
+| Exact-scalar chords | Two segments | One segment |
+| Binary64 display | Extra vertex (1, 1/4) | Endpoints (0,0), (2,1) |
+
+The Green integrands are t², 4t³ and −t⁴. Reversal negates all
+three contributions. At tolerance one the distance from (1,0)
+to the finite segment is 1/√5, with the foot at chord parameter
+2/5. Convexity of the closed capsule gives a one-chord witness.
+A valid two-chord approximation would still hide a resource stop.
+These are oriented boundary contributions and distance bounds.
+They establish neither closed-region semantics nor topology of a
+lossy export.
+
+**Full source review.**
+
+- `crates/hypercurve/src/bezier_flatten.rs`
+  (`4f4fb1ba1e440580aa81bfca2a562ebf92a6178c08d049b1227dbd6a4b5c823e`).
+  The root has depth zero. A certified unit denominator precedes
+  subdivision. Mixed signs can require smaller local hulls even
+  on a finite chart. The shared sign check visits a conic's
+  weights in order. Fixed controls and the projected general net
+  can be visited in either direction without allocating references.
+  A coincident chord uses a disk. Other spans test interior controls
+  in reverse order and include overshoot beyond either endpoint.
+  Left-first subdivision records the deepest level. The aggregate
+  path suppresses consecutive duplicates and can use a retained
+  exact chord without inventing a parameter map. Refused storage
+  blocks the initial vertex, leaf growth or aggregate output.
+- `crates/hypercurve/src/finite_projection_capsule.rs`
+  (`a0d49329b044fd219343619585d0c2c4ec29b2b662e97da6b92b3f7b5bf0b44b`).
+  The test reconstructs exact binary coordinates of the emitted
+  chord and tolerance. Endpoint disks include collapsed chords.
+  The interior test needs both strict dot inequalities. An
+  enclosure filter uses an L1 displacement bound and the distance
+  function's Lipschitz property. Failure of this filter still
+  leaves the exact test. An undecided comparison withholds
+  acceptance. The algebraic fixture covers equality and rejection.
+- `crates/hypercurve/src/finite_projection_polynomial.rs`
+  (`04e7038175c9092dcad2fe55f2f6b83f8853d2d39e48e3d7a7b196c759246c48`).
+  The strict pass separately checks the rounded anchors within
+  one quarter of the tolerance. It separates parameter bounds
+  before choosing a midpoint, visits children in branch order
+  and counts boxes across the path. A successful enclosure does
+  not license a failed append. The caller owns any partial buffer.
+- `crates/hypercurve/src/test_support.rs`
+  (`6167c33b237c6f36e96f8862edcebd923697e538eb94bf086aa00460dfdf7c45`).
+  Checked exact literals, interval selections, displacement by a
+  unit normal, cubic and bivariate fixtures, the new cold net and
+  the distinction between certification and a decided predicate.
+  Qualified replay checks denial, a strict decline and retry.
+
+**Targeted review.** In `crates/hypercurve/src/bezier_moment.rs`
+the two rational measurements share the common-weight check.
+A proved nonzero common weight allows the polynomial path.
+Nonuniform weights retain the conic and general reduction order.
+The direct quadratic and cubic determinant formulas retain their
+term order. Other cases form ascending powers. Through degree 22
+the conversion reads the iterator directly into a checked output.
+Higher degrees need both a forward-difference row and an output
+row. The shared work guard covers cached and fresh results.
+The original public return types still allow `Ok(None)` for a
+missing mathematical witness.
+
+In `crates/hypercurve/src/finite_projection.rs` traced path
+promotion, selected endpoint sampling, chord acceptance, projected
+vertex growth and consumers in polynomial, circular and parallel
+sampling. Native promotion and restriction errors now retain
+their causes across the path boundary. A hull decline can lead to
+smaller spans. A denied projection ends that search. The segment
+limit can still discard an oversized prefix. Separate checks are
+needed for earlier parameter isolation and restriction steps,
+intermediate modeling buffers, de Casteljau storage, polynomial
+products, symbolic integration and scalar allocation.
+
+**Permanent witnesses.** `uniform_measurement_storage` rejects a
+cold table, each point owner and both power and derivative rows.
+`moment_power_storage` refuses both degree-23 rows and recovers
+t²³. `certified_chord_storage` checks cancellation, refused
+vertices, the complete certificate and warm denial.
+`finite_chord_storage` checks the public path's evaluation
+blocker, retry and preservation of a private prefix.
+`projected_measurement_dispatch` fixes cold and warm division,
+determinant and sign counts under both policies. The
+[allocation and timing record](feature-tradeoffs.md#affine-measurements-and-chord-bounds-26-december-2026)
+covers the same quadratic. Public signatures are unchanged.
+
+**Documentation checks.** The first syntax pass caught three new
+tuple fields without prose. Added the storage and borrowing contract
+for each. The five changed Rust files now have 381 literal descriptions
+among 383 declarations. The two module declarations use inner docs.
+Across the repository 100,270 of 102,031 parsed declarations and all
+1,250 block-local items have literal docs. The residual names match
+the parent. Resolved 1,758 module references to 1,451 distinct files
+with inner docs and checked the three README inclusions separately.
+
+With warnings denied, checked private links on 4,089 Hypercurve and
+1,747 HyperBREP pages with all features and 3,737 Hypercurve pages
+without defaults. Checked 606 public and 4,792 hidden test pages,
+3,468 local fields, 54 rendered passages and the five new tests in
+expansion. All 3,153 listed tests have expanded documentation. The
+raw JSON omissions are 1,784 derived members. Across 767 private
+pages the 110 raw HTML omissions were all `Eq::assert_fields_are_eq`.
+Verified the annotated companion and generated index separately.
+The metadata scan located 5,196 paths with exact ledger references
+for all 3,477 Rust sources. The three audit volumes lack self-references.
+Path coverage leaves semantic and configuration review open.
+
+**Validation.** Using Rust 1.95.0, passed 256 selected Hypercurve unit
+tests in each of debug and release with all features, 255 without
+defaults and six on wasm32-wasip1 with dispatch tracing. Passed
+all-feature Clippy with warnings denied for Hypercurve and HyperBREP
+libraries and tests, library checks for Hyperpath and csgrs, the
+Hypercurve fuzz bin checks, workspace formatting and whitespace checks.
+Refreshed five interval candidate locations with all 440 review records
+preserved. Passed 13 interval tests and 93 evidence, property and
+documentation tests. Checked repository size and replayed the nine
+implementation, documentation and inventory files from the parent
+against their SHA-256 hashes. The owner waived full CI for this session.
+All 11 Rustdoc scanner tests passed, including the tuple fixture.
+
+**Downstream checks.** Release passed 362 Hypercurve tests across
+15 targets and 13 HyperBREP tests across three. Debug passed the
+13 HyperBREP cases, 533 Hyperpath cases, three csgrs polynomial SVG
+replays and 21 Hypercurve and HyperBREP doctests. The separate
+Hypercurve debug runs passed 304 distinct integration cases.
+Stopped three extra debug binaries by interrupt after comparing
+individual results with their complete release runs. The remaining
+four cases passed only in release in this run.
+
+- Region promotion completed 107 of 109 in debug. The two pending
+  tests were the strict and approximate variants of
+  `trim_or_extend_analytic_parallel_support_corners_retain_algebraic_fillet_extensions`.
+- SVG parallel replay completed 12 of 13 in debug, with
+  `parallel_sources_replay_without_changing_their_family_or_normal_side`
+  still running.
+- SVG region replay completed 22 of 23 in debug, with
+  `replayed_chamfered_ellipse_keeps_its_retained_arc_range` still running.
+
+The 54 fit and offset cases were selected only for release.
+The duplicate debug chord replay is counted once. See `targets.txt`
+for case comparisons and `debug-stop.txt` for the interrupts.
+
+Local evidence branch `rustdoc-affine-measurements-20261226` at
+`2aadc6aaa6ea9dcc83fb373be39a15c9045cd957` retains
+`docs/evidence/2026-12-26-affine-measurements`
+(123 files, 1,032,897 bytes, digest `93acd11208d4db0b8b31b8ed24c05097d40bf7ff107b208a6cb7db3497c1f20e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62043,10 +62204,14 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [selected signs and affine points](#selected-signs-and-affine-points-26-december-2026)
-into the equal-weight paths in `crates/hypercurve/src/bezier_moment.rs`
-and control collection in `crates/hypercurve/src/bezier_flatten.rs`.
-Exercise a cold net, refused storage, cancellation and retry.
+Follow [affine measurements and chord bounds](#affine-measurements-and-chord-bounds-26-december-2026)
+into interval selection and subcurve construction in
+`crates/hypercurve/src/finite_projection.rs`. Check whether an uncertain
+`known_interval_with_policy` or `finite_display_subcurve` loses a
+resource stop during refinement or turns it into a topology error.
+Exercise cancellation and storage refusal before hull construction.
+Check the de Casteljau buffers in `crates/hypercurve/src/bezier_metric.rs`
+and product rows in `crates/hypercurve/src/bezier_moment.rs`.
 Check for lost failure reasons in the line-contact, endpoint
 parameter and axis monotonicity proofs in
 `crates/hypercurve/src/rational_bezier_general.rs`, then follow

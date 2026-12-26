@@ -190,3 +190,11 @@ pub(crate) fn cube_root_half_point() -> crate::CurvePoint2 {
     .into_point()
     .unwrap()
 }
+
+/// A fresh homogeneous quadratic for (2t, t²) with unit weights.
+/// Construction projects only the endpoints, leaving the affine net cold.
+pub(crate) fn homogeneous_parabola() -> crate::RationalBezier2 {
+    let controls = [(0, 0), (1, 0), (2, 1)]
+        .map(|(x, y)| crate::HomogeneousControl2::new(scalar(x), scalar(y), scalar(1)));
+    crate::RationalBezier2::from_homogeneous_controls(controls.into()).unwrap()
+}

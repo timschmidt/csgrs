@@ -14,6 +14,49 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine measurements and chord bounds (26 December 2026)
+
+Keep the failure checks and borrowed controls. On `e470cb37d` a refused
+affine table hid an available integral or changed the subdivision.
+The [audit](rustdoc-audit.md#affine-measurements-and-chord-bounds-26-december-2026)
+gives exact expectations for (2t,t²) on the unit interval. Both policies
+certified all four successful queries, cold and warm. Outputs and
+dispatch counts matched the parent across all 16 comparisons.
+
+The debug probe counted allocation requests and cumulative requested
+bytes for one call. Each pair of counts repeated four times under
+both policies. The warm source already has its projected controls.
+
+| Query | Cold requests / bytes, before → after | Warm requests / bytes, before → after |
+| --- | --- | --- |
+| Area | 6 / 504 → 4 / 336 | 1 / 24 → 0 / 0 |
+| Area and first moments | 18 / 2,904 → 14 / 2,256 | 13 / 2,424 → 10 / 1,920 |
+| Certified segmentation | 7 / 400 → 6 / 376 | 3 / 64 → 2 / 40 |
+| Finite polyline | 12 / 664 → 11 / 640 | 8 / 328 → 7 / 304 |
+
+Warm release medians below are nanoseconds per public call on CPU 13.
+Each of 30 alternating process pairs ran 100 warmups then 2,000
+calls per query and policy, including certification, materialization
+and drop. The chord tolerance was one. This repeat ran alongside
+integration tests. Percentages are medians of paired changes.
+
+| Query | STRICT before → after | APPROXIMATE_512 before → after |
+| --- | --- | --- |
+| Area | 547 → 603 (+10.4%) | 546 → 603 (+10.4%) |
+| Area and first moments | 11,392 → 11,296 (−0.7%) | 11,384 → 11,315 (−0.6%) |
+| Certified segmentation | 1,831 → 2,052 (+12.7%) | 1,833 → 2,009 (+9.4%) |
+| Finite polyline | 2,823 → 3,227 (+14.6%) | 2,859 → 3,220 (+12.8%) |
+
+The first run during builds also showed slower area and chord calls
+(+10.8% to +13.8%). The small change in moments reversed direction.
+Development text grew from 71,463,848 to 71,527,968 bytes in the debug
+test and from 14,970,707 to 14,993,251 in the release probe. An isolated
+inlining trial improved area relative to the parent but kept both chord
+regressions and raised release probe text to 15,242,667 bytes. Left it
+out. Revisit the work checks and vertex growth costs with larger nets
+and multi-chord paths. These probes measure neither peak memory nor
+shipped size.
+
 ### Selected signs and affine points (26 December 2026)
 
 Keep the checked polynomial table, affine controls, weights and point

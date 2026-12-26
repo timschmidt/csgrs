@@ -61,7 +61,9 @@ fn certify_endpoint(
     Err(uncertain(UncertaintyReason::Predicate))
 }
 
-/// Checks both emitted endpoints and appends only chords whose capsules contain a certified branch enclosure.
+/// Check both endpoints and append only chords whose capsules contain
+/// a certified branch enclosure. Refused vertex storage stops the traversal
+/// even when the enclosure passed. The caller discards any earlier vertices.
 pub(super) fn append(
     points: &mut Vec<[f64; 2]>,
     curve: &Curve2,
@@ -82,7 +84,7 @@ pub(super) fn append(
         certify_endpoint(&curve.start(), start, &endpoint_error_squared, policy)?;
         certify_endpoint(&curve.end(), end, &endpoint_error_squared, policy)?;
         if points.is_empty() {
-            points.push(start);
+            push_if_new(points, start)?;
         }
         let margin = (&error / Real::from(4))?;
         let mut sampler = Sampler {
@@ -165,8 +167,7 @@ impl Sampler<'_> {
         if let Some(bounds) = &bounds
             && contains_hull(corners(bounds), start, end, &self.error, self.policy)?
         {
-            push_if_new(points, end);
-            return Ok(());
+            return push_if_new(points, end);
         }
         if depth >= self.options.polynomial_max_depth {
             return Err(uncertain(UncertaintyReason::BudgetExhausted));
