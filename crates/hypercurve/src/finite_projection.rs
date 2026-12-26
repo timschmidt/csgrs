@@ -11,17 +11,23 @@
 use crate::bezier_offset::algebraic_chord_endpoint_bounds_refined;
 use crate::bezier_parameter::BezierParameterRefinement2;
 use crate::bezier_split::BezierSelectedFiberSource2;
+use crate::policy::{
+    check_curve_work, optional_predicate, optional_specialization, require_projection,
+};
 use crate::{
     BezierParallel2, BezierParallelSource2, BezierParameter2, BezierSplitFragment2,
     BezierSubcurve2, CircularArc2, Classification, Contour2, Curve2, CurveContext, CurveError,
     CurveOutcome, CurveParameter2, CurvePath2, CurvePoint2, CurveRegion2, CurveRegionBoundaryLoop2,
-    CurveRegionLoopRole, CurveRegionProfile2, CurveResult, CurveString2, Point2, Segment2,
+    CurveRegionProfile2, CurveResult, CurveString2, Point2, Segment2,
 };
 use hyperreal::Real;
 
 /// Exact enclosure tests shared by the finite path samplers.
 #[path = "finite_projection_capsule.rs"]
 mod capsule;
+#[cfg(test)]
+#[path = "finite_projection_chart_tests.rs"]
+mod chart_tests;
 #[path = "finite_projection_polynomial.rs"]
 mod polynomial;
 
@@ -128,13 +134,15 @@ impl FinitePolyline2 {
         self.chord_error
     }
 
-    /// Returns true when this polyline was explicitly closed for a contour.
+    /// Report whether the source traversal was closed. Two distinct endpoints
+    /// can round to the same pair even when this flag is false.
     pub const fn is_closed(&self) -> bool {
         self.closed
     }
 
-    /// Returns the finite signed shoelace area when this polyline is treated as
-    /// a ring.
+    /// Apply the shoelace formula, including an edge back to the first vertex.
+    /// Binary64 products or sums can overflow. Use [`Self::try_signed_ring_area`]
+    /// when nonfinite arithmetic must be reported.
     ///
     /// This is only a boundary/product measurement of projected vertices. Exact
     /// contour area stays on [`Contour2::signed_area`] and
@@ -143,7 +151,8 @@ impl FinitePolyline2 {
         finite_ring_signed_area(&self.points)
     }
 
-    /// Returns the checked finite signed shoelace area of this projected ring.
+    /// Measure the signed area after collapsing consecutive duplicate vertices.
+    /// Reject nonfinite input, arithmetic overflow and refused normalization storage.
     pub fn try_signed_ring_area(&self) -> CurveResult<f64> {
         try_finite_ring_signed_area(&self.points)
     }
@@ -179,7 +188,8 @@ impl FiniteRegionProfile2 {
         &self.holes
     }
 
-    /// Returns the finite projected material-minus-hole area.
+    /// Subtract projected hole areas using unchecked binary64 arithmetic.
+    /// Use [`Self::try_projected_filled_area`] to detect overflow.
     ///
     /// Subtracts the absolute shoelace areas of the assigned holes from the
     /// absolute shoelace area of the material ring. Assignment follows the
@@ -195,7 +205,8 @@ impl FiniteRegionProfile2 {
         material - holes
     }
 
-    /// Returns the checked finite projected material-minus-hole area.
+    /// Compute the absolute material area less the sum of absolute hole
+    /// areas. Reject a failed ring measurement or a nonfinite sum or difference.
     pub fn try_projected_filled_area(&self) -> CurveResult<f64> {
         let material = self.material.try_signed_ring_area()?.abs();
         let holes = self.holes.iter().try_fold(0.0, |sum, hole| {
@@ -222,7 +233,8 @@ impl CurveRegionProfile2<'_> {
     /// existing finite projection. This is a sampled modeling boundary, not an
     /// exact representation of the source curves or a topology/error certificate.
     /// Consumers must retain the sampling and coordinate-projection qualification.
-    /// A work refusal blocks sampling even when all joins already have native coordinates.
+    /// Denied work or storage for fragments, joins, output segments or holes
+    /// blocks sampling even when all joins already have native coordinates.
     pub fn sample_to_linear_contours(
         &self,
         options: &FiniteProjectionOptions,
@@ -232,11 +244,14 @@ impl CurveRegionProfile2<'_> {
             crate::ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
             self.replay_ownership(operation, policy)?;
             let material = sample_modeling_loop(self.material(), options, policy)?;
-            let holes = self
-                .holes()
-                .iter()
-                .map(|boundary| sample_modeling_loop(boundary, options, policy))
-                .collect::<crate::ExactCurveResult<Vec<_>>>()?;
+            let holes = crate::ExactCurveError::decided(
+                operation,
+                crate::storage::collect_exact(
+                    self.holes()
+                        .iter()
+                        .map(|boundary| sample_modeling_loop(boundary, options, policy)),
+                )?,
+            )?;
             crate::ExactCurveError::decided(
                 operation,
                 crate::policy::decided_after_work((material, holes)),
@@ -261,8 +276,14 @@ fn sample_modeling_loop(
     let invalid = |cause| ExactCurveError::invalid_unattributed(CurveOperation2::Evaluation, cause);
     boundary.replay_connectivity(policy)?;
     let fragments = boundary.fragments();
-    let mut lines = Vec::with_capacity(fragments.len());
-    let mut samples = Vec::with_capacity(fragments.len());
+    let mut lines = ExactCurveError::decided(
+        CurveOperation2::Evaluation,
+        crate::storage::workspace(fragments.len()),
+    )?;
+    let mut samples = ExactCurveError::decided(
+        CurveOperation2::Evaluation,
+        crate::storage::workspace(fragments.len()),
+    )?;
     for fragment in fragments {
         let line = match retained_line_fragment_segment(fragment, policy).map_err(invalid)? {
             Classification::Decided(line) => Some(line),
@@ -302,7 +323,10 @@ fn sample_modeling_loop(
     };
     // A joint is shared by both incident spans. Prefer a native point on either
     // side, including a line whose curved neighbour has a selected endpoint.
-    let mut joints = Vec::with_capacity(fragments.len());
+    let mut joints = ExactCurveError::decided(
+        CurveOperation2::Evaluation,
+        crate::storage::workspace(fragments.len()),
+    )?;
     for index in 0..fragments.len() {
         let previous = (index + fragments.len() - 1) % fragments.len();
         let point = if let Some(line) = &lines[index] {
@@ -339,9 +363,11 @@ fn sample_modeling_loop(
         {
             let next = next?;
             if previous != next {
-                segments.push(Segment2::Line(
-                    crate::LineSeg2::try_new(previous, next.clone()).map_err(invalid)?,
-                ));
+                let line = crate::LineSeg2::try_new(previous, next.clone()).map_err(invalid)?;
+                ExactCurveError::decided(
+                    CurveOperation2::Evaluation,
+                    crate::storage::push(&mut segments, Segment2::Line(line)),
+                )?;
             }
             previous = next;
         }
@@ -354,7 +380,9 @@ fn sample_modeling_loop(
 /// The closing edge is included even when the caller did not repeat the first
 /// vertex. This is the familiar Green's-theorem polygon formula applied only
 /// to finite boundary data; exact CAD area should use native contour/region
-/// area APIs instead. The boundary split follows exact-computation discipline.
+/// area APIs instead. Fewer than three vertices give zero. The calculation
+/// does not validate input or detect overflow. Use [`try_finite_ring_signed_area`]
+/// for checked arithmetic.
 pub fn finite_ring_signed_area(ring: &[[f64; 2]]) -> f64 {
     if ring.len() < 3 {
         return 0.0;
@@ -371,8 +399,9 @@ pub fn finite_ring_signed_area(ring: &[[f64; 2]]) -> f64 {
 
 /// Returns the checked finite signed shoelace area of projected ring vertices.
 ///
-/// Non-finite coordinates or arithmetic overflow are reported explicitly
-/// instead of leaking `NaN`/`inf` through a finite-boundary measurement.
+/// Collapse consecutive duplicates and a repeated closing vertex. Fewer
+/// than three remaining vertices give zero. Report nonfinite coordinates,
+/// refused normalization storage and arithmetic overflow explicitly.
 pub fn try_finite_ring_signed_area(ring: &[[f64; 2]]) -> CurveResult<f64> {
     let ring = normalize_finite_ring_vertices(ring)?;
     if ring.len() < 3 {
@@ -438,10 +467,12 @@ pub fn try_finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> CurveResult<O
 }
 
 /// Validate finite coordinates, collapse consecutive duplicate vertices and remove a
-/// repeated closing vertex.
+/// repeated closing vertex. Reserve the full input bound after validation.
+/// A refused buffer leaves the original slice unchanged.
 pub(crate) fn normalize_finite_ring_vertices(ring: &[[f64; 2]]) -> CurveResult<Vec<[f64; 2]>> {
-    let mut normalized = Vec::with_capacity(ring.len());
-    for &point in checked_polyline_vertices(ring)? {
+    let vertices = checked_polyline_vertices(ring)?;
+    let mut normalized = require_projection(crate::storage::workspace(vertices.len()))?;
+    for &point in vertices {
         if normalized.last() == Some(&point) {
             continue;
         }
@@ -506,7 +537,9 @@ impl CurvePath2 {
     /// within the requested distance of the actual binary64 segment. Reaching
     /// the subdivision cap returns a typed evaluation blocker. Selected Bézier
     /// trims can use a display representative of an isolated endpoint. The
-    /// original path retains its exact sources and parameters.
+    /// original path retains its exact sources and parameters. Refinement
+    /// may retry an inconclusive geometric bound. Denied work or storage
+    /// stops the projection even when another representative might fit.
     ///
     /// Projection first replays connectivity and closure. A denied work
     /// request or unavailable endpoint witness blocks evaluation before
@@ -557,7 +590,7 @@ impl CurvePath2 {
         policy: &CurveContext,
         limit: usize,
     ) -> CurveResult<Option<FinitePolyline2>> {
-        projection_decision(
+        require_projection(
             crate::curve::validate_curve_path_connectivity(self, policy)
                 .map_err(projection_error)?,
         )?;
@@ -569,9 +602,9 @@ impl CurvePath2 {
                     "finite path projection could not decide closure: RealSign".into(),
                 ));
             }
-            decision => projection_decision(decision)?,
+            decision => require_projection(decision)?,
         };
-        let mut points = projection_decision(crate::storage::workspace(self.curves().len() + 1))?;
+        let mut points = require_projection(crate::storage::workspace(self.curves().len() + 1))?;
         let mut polynomial_boxes = 0;
         for curve in self.curves() {
             if let Some(branch) = curve.polynomial_branch() {
@@ -649,7 +682,8 @@ impl CurveRegion2 {
     /// Materialized Béziers retain their family. Selected Bézier trims can use
     /// finite parameter representatives and algebraic chords require a native
     /// line. Other fragment families currently return an unsupported blocker.
-    /// The projected joins describe the export geometry.
+    /// The projected joins describe the export geometry. A refused trim
+    /// or endpoint reconstruction blocks evaluation with its original reason.
     #[inline]
     pub fn project_to_finite_curve_paths(&self) -> crate::ExactCurveResult<Vec<CurvePath2>> {
         crate::ExactCurveError::principal_query(
@@ -675,7 +709,7 @@ impl CurveRegion2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<CurvePath2>>> {
         decided!(self.replay_projection_topology(policy)?, Ok);
-        let mut paths = Vec::with_capacity(self.boundary_loops().len());
+        let mut paths = decided!(crate::storage::workspace(self.boundary_loops().len()), Ok);
         for boundary in self.boundary_loops() {
             let Some(path) = project_curve_region_loop_to_curve_path(boundary, policy)? else {
                 return Ok(Classification::Uncertain(
@@ -684,15 +718,20 @@ impl CurveRegion2 {
             };
             paths.push(path);
         }
-        Ok(Classification::Decided(paths))
+        Ok(crate::policy::decided_after_work(paths))
     }
 
     /// Projects retained higher-order region loops into material profiles.
     ///
     /// Replays the source normalization, including for an empty region. When
     /// native ownership succeeds, its material and hole indices select the
-    /// projected rings. Otherwise, this export adapter uses the retained
-    /// material side with finite orientation and containment to group them.
+    /// projected rings. Only a geometric decline permits grouping by
+    /// projected winding and containment. Denied work or storage blocks
+    /// evaluation. The fallback tests the mean of each hole's projected
+    /// vertices against material rings and selects the smallest enclosing
+    /// absolute area. This sample may lie outside a concave hole. The result
+    /// describes display ownership and cannot certify native nesting.
+    /// Nonfinite arithmetic during grouping fails the projection.
     /// The active policy governs native predicates and their certainty.
     #[inline]
     pub fn project_to_finite_profiles(
@@ -725,85 +764,7 @@ impl CurveRegion2 {
         options: &FiniteProjectionOptions,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<FiniteRegionProfile2>>> {
-        decided!(self.replay_projection_topology(policy)?, Ok);
-        if self.is_empty() {
-            return Ok(Classification::Decided(Vec::new()));
-        }
-        let rings = self
-            .boundary_loops()
-            .iter()
-            .map(|boundary| project_curve_region_loop(boundary, options, policy))
-            .collect::<CurveResult<Vec<_>>>()?;
-        if let Classification::Decided(exact_profiles) = self.boundary_profiles_raw(policy)? {
-            return Ok(Classification::Decided(
-                exact_profiles
-                    .into_iter()
-                    .map(|profile| {
-                        let material = rings[profile.material_loop_index()].clone();
-                        let holes = profile
-                            .hole_loop_indices()
-                            .iter()
-                            .map(|index| rings[*index].clone())
-                            .collect();
-                        FiniteRegionProfile2::new(material, holes)
-                    })
-                    .collect(),
-            ));
-        }
-
-        // Retained algebraic loops may have a certified filled side while
-        // exact role/ownership sampling is not representable as Point2. Keep
-        // that limitation at this finite boundary rather than blocking display
-        // and meshing of otherwise decided Boolean output.
-        let filled_sides = decided!(self.filled_side_is_left_raw(policy)?, Ok);
-        let roles = rings
-            .iter()
-            .zip(filled_sides)
-            .map(|(ring, filled_side_is_left)| {
-                let interior_is_left = finite_ring_signed_area(ring.points()) > 0.0;
-                if interior_is_left == *filled_side_is_left {
-                    CurveRegionLoopRole::Material
-                } else {
-                    CurveRegionLoopRole::Hole
-                }
-            })
-            .collect::<Vec<_>>();
-        let material_indices = roles
-            .iter()
-            .enumerate()
-            .filter_map(|(index, role)| (*role == CurveRegionLoopRole::Material).then_some(index))
-            .collect::<Vec<_>>();
-        let mut profiles = material_indices
-            .iter()
-            .map(|index| FiniteRegionProfile2::new(rings[*index].clone(), Vec::new()))
-            .collect::<Vec<_>>();
-        for (hole_index, role) in roles.iter().enumerate() {
-            if *role != CurveRegionLoopRole::Hole {
-                continue;
-            }
-            let Some(sample) = finite_polyline_vertex_centroid(rings[hole_index].points()) else {
-                return Err(CurveError::NonFiniteProjectionPoint);
-            };
-            let owner = material_indices
-                .iter()
-                .enumerate()
-                .filter(|(_, material_index)| {
-                    finite_ring_contains_point(rings[**material_index].points(), sample)
-                })
-                .min_by(|(_, left), (_, right)| {
-                    finite_ring_signed_area(rings[**left].points())
-                        .abs()
-                        .total_cmp(&finite_ring_signed_area(rings[**right].points()).abs())
-                })
-                .map(|(profile_index, _)| profile_index)
-                .ok_or_else(|| {
-                    CurveError::Topology(
-                        "projected curved-region hole has no material owner".into(),
-                    )
-                })?;
-            profiles[owner].holes.push(rings[hole_index].clone());
-        }
-        Ok(Classification::Decided(profiles))
+        self.project_grouped_profiles(options, policy, false)
     }
 
     /// Sample the boundary into finite rings grouped by native material and hole ownership.
@@ -843,33 +804,117 @@ impl CurveRegion2 {
         options: &FiniteProjectionOptions,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<FiniteRegionProfile2>>> {
+        self.project_grouped_profiles(options, policy, true)
+    }
+
+    /// Replay normalization, sample each loop once, then decide ownership.
+    /// Both exports use native grouping when available. Only the display
+    /// export may request projected grouping after a geometric decline.
+    fn project_grouped_profiles(
+        &self,
+        options: &FiniteProjectionOptions,
+        policy: &CurveContext,
+        require_native: bool,
+    ) -> CurveResult<Classification<Vec<FiniteRegionProfile2>>> {
         decided!(self.replay_projection_topology(policy)?, Ok);
         if self.is_empty() {
-            return Ok(Classification::Decided(Vec::new()));
+            return Ok(crate::policy::decided_after_work(Vec::new()));
         }
-        let rings = self
+        let projected = self
             .boundary_loops()
             .iter()
-            .map(|boundary| project_curve_region_loop(boundary, options, policy))
-            .collect::<CurveResult<Vec<_>>>()?;
-        match self.boundary_profiles_raw(policy)? {
-            Classification::Decided(exact_profiles) => Ok(Classification::Decided(
-                exact_profiles
-                    .into_iter()
-                    .map(|profile| {
-                        let material = rings[profile.material_loop_index()].clone();
-                        let holes = profile
+            .map(|boundary| project_curve_region_loop(boundary, options, policy).map(Some));
+        let mut rings = decided!(crate::storage::collect_exact(projected)?, Ok);
+        let native = self.boundary_profiles_raw(policy)?;
+        let profiles = if require_native {
+            crate::policy::classification_after_work(native).map(Some)
+        } else {
+            optional_predicate(native)
+        };
+        let profiles = decided!(profiles, Ok);
+        if let Some(profiles) = profiles {
+            // Native ownership partitions the boundary indices. Move each
+            // vertex list once, retaining the native profile and hole order.
+            let mut take_ring = |index: usize| {
+                rings.get_mut(index).and_then(Option::take).ok_or_else(|| {
+                    CurveError::Topology("missing or repeated projected boundary index".into())
+                })
+            };
+            let mut grouped = decided!(crate::storage::workspace(profiles.len()), Ok);
+            for profile in profiles {
+                let material = take_ring(profile.material_loop_index())?;
+                let holes = decided!(
+                    crate::storage::collect_exact(
+                        profile
                             .hole_loop_indices()
                             .iter()
-                            .map(|index| rings[*index].clone())
-                            .collect();
-                        FiniteRegionProfile2::new(material, holes)
-                    })
-                    .collect(),
-            )),
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+                            .copied()
+                            .map(&mut take_ring),
+                    )?,
+                    Ok
+                );
+                grouped.push(FiniteRegionProfile2::new(material, holes));
+            }
+            if rings.iter().any(Option::is_some) {
+                return Err(CurveError::Topology("unassigned projected boundary".into()));
+            }
+            return Ok(crate::policy::decided_after_work(grouped));
+        }
+        let filled_sides = decided!(self.filled_side_is_left_raw(policy)?, Ok);
+        group_display_rings(rings, filled_sides)
+    }
+}
+
+/// Classify projected loops by signed area and the retained filled side.
+/// Preserve encounter order for material rings, holes and equal-area ties.
+/// A vertex mean and a binary64 ray crossing are display heuristics only.
+fn group_display_rings(
+    rings: Vec<Option<FinitePolyline2>>,
+    filled_sides: &[bool],
+) -> CurveResult<Classification<Vec<FiniteRegionProfile2>>> {
+    if rings.len() != filled_sides.len() {
+        return Err(CurveError::Topology(
+            "projected boundary count disagrees with filled sides".into(),
+        ));
+    }
+    let mut profiles = Vec::new();
+    let mut holes = Vec::new();
+    for (ring, &left) in rings.into_iter().zip(filled_sides) {
+        let ring = ring.ok_or_else(|| CurveError::Topology("missing projected boundary".into()))?;
+        let area = ring.signed_ring_area();
+        if !area.is_finite() {
+            return Err(CurveError::NonFiniteProjectionPoint);
+        }
+        if (area > 0.0) == left {
+            decided!(
+                crate::storage::push(&mut profiles, FiniteRegionProfile2::new(ring, Vec::new())),
+                Ok
+            );
+        } else {
+            decided!(crate::storage::push(&mut holes, ring), Ok);
         }
     }
+    for hole in holes {
+        let sample = hole
+            .try_vertex_centroid()?
+            .ok_or(CurveError::NonFiniteProjectionPoint)?;
+        let mut owner = None;
+        let mut smallest = f64::INFINITY;
+        for profile in &mut profiles {
+            if finite_ring_contains_point(profile.material.points(), sample)? {
+                let area = profile.material.signed_ring_area().abs();
+                if area < smallest {
+                    smallest = area;
+                    owner = Some(profile);
+                }
+            }
+        }
+        let owner = owner.ok_or_else(|| {
+            CurveError::Topology("projected curved-region hole has no material owner".into())
+        })?;
+        decided!(crate::storage::push(&mut owner.holes, hole), Ok);
+    }
+    Ok(crate::policy::decided_after_work(profiles))
 }
 
 /// Preserve typed uncertainty and domain errors across the projection boundary.
@@ -883,6 +928,9 @@ fn projection_error(error: crate::ExactCurveError) -> CurveError {
 }
 
 /// Project supported fragments and use the preceding end as each exported join.
+/// Reuse a structurally connected materialized cycle directly. Return `None`
+/// for an unavailable geometric conversion. Keep storage and work refusals
+/// distinct so that they reach the caller as evaluation blockers.
 fn project_curve_region_loop_to_curve_path(
     boundary: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
@@ -915,15 +963,14 @@ fn project_curve_region_loop_to_curve_path(
                 _ => unreachable!("the materialized fast path checked every fragment"),
             });
     if structurally_connected {
-        return Ok(Some(CurvePath2::from_structurally_closed_curves(
-            fragments
-                .iter()
-                .map(|fragment| match fragment {
-                    BezierSplitFragment2::Materialized { curve, .. } => Curve2::from(curve.clone()),
-                    _ => unreachable!("the materialized fast path checked every fragment"),
-                })
-                .collect(),
-        )));
+        let mut curves = require_projection(crate::storage::workspace(fragments.len()))?;
+        for fragment in fragments {
+            let BezierSplitFragment2::Materialized { curve, .. } = fragment else {
+                unreachable!("the materialized fast path checked every fragment");
+            };
+            curves.push(Curve2::from(curve.clone()));
+        }
+        return Ok(Some(CurvePath2::from_structurally_closed_curves(curves)));
     }
     if fully_materialized {
         for (left, right) in fragments.iter().zip(fragments.iter().cycle().skip(1)) {
@@ -948,7 +995,10 @@ fn project_curve_region_loop_to_curve_path(
                         "materialized finite curve projection contains a disconnected join".into(),
                     ));
                 }
-                None => return Ok(None),
+                None => {
+                    check_curve_work()?;
+                    return Ok(None);
+                }
             }
         }
     }
@@ -968,7 +1018,7 @@ fn project_curve_region_loop_to_curve_path(
             crate::LineSeg2,
         ),
     }
-    let mut subcurves = Vec::with_capacity(fragments.len());
+    let mut subcurves = require_projection(crate::storage::workspace(fragments.len()))?;
     for fragment in fragments {
         let curve = match fragment {
             BezierSplitFragment2::Polynomial(_) => return Ok(None),
@@ -981,9 +1031,11 @@ fn project_curve_region_loop_to_curve_path(
                 ..
             } => {
                 let (start, end) = finite_parameter_pair(start, end, policy)?;
-                let curve = match finite_display_subcurve(source, &start, &end, policy)? {
-                    Classification::Decided(curve) => curve,
-                    Classification::Uncertain(_) => return Ok(None),
+                let Some(curve) = require_projection(optional_predicate(finite_display_subcurve(
+                    source, &start, &end, policy,
+                )?))?
+                else {
+                    return Ok(None);
                 };
                 Piece::Bezier(if *reversed { curve.reversed() } else { curve })
             }
@@ -997,23 +1049,19 @@ fn project_curve_region_loop_to_curve_path(
         };
         subcurves.push(curve);
     }
-    if subcurves.is_empty() {
+    // Keep only the preceding join. The last endpoint starts the cycle.
+    let endpoint = |piece: &Piece| match piece {
+        Piece::Bezier(curve) => curve.end().clone(),
+        Piece::Line(line) => line.end().clone(),
+    };
+    let Some(last) = subcurves.last() else {
         return Ok(None);
-    }
-    let endpoints = subcurves
-        .iter()
-        .map(|piece| match piece {
-            Piece::Bezier(curve) => curve.end().clone(),
-            Piece::Line(line) => line.end().clone(),
-        })
-        .collect::<Vec<_>>();
-    let curve_count = subcurves.len();
-    let curves = subcurves
-        .into_iter()
-        .enumerate()
-        .map(|(index, piece)| {
-            let start = endpoints[(index + curve_count - 1) % curve_count].clone();
-            let end = endpoints[index].clone();
+    };
+    let mut previous = endpoint(last);
+    let curves = require_projection(crate::storage::collect_exact(subcurves.into_iter().map(
+        |piece| {
+            let end = endpoint(&piece);
+            let start = std::mem::replace(&mut previous, end.clone());
             match piece {
                 Piece::Bezier(curve) => {
                     projected_subcurve_with_endpoints(curve, start, end).map(Curve2::from)
@@ -1026,8 +1074,8 @@ fn project_curve_region_loop_to_curve_path(
                         )
                     }),
             }
-        })
-        .collect::<CurveResult<Vec<_>>>()?;
+        },
+    ))?)?;
     finish(curves)
 }
 
@@ -1075,6 +1123,7 @@ fn finite_parameter_pair(
     end: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<(Real, Real)> {
+    check_curve_work()?;
     let mut start_refinement = BezierParameterRefinement2::new(start, policy);
     let mut end_refinement = BezierParameterRefinement2::new(end, policy);
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64] {
@@ -1082,10 +1131,9 @@ fn finite_parameter_pair(
         let end = end_refinement.refine_to(refinement_steps);
         let start = finite_parameter_representative(start, policy)?;
         let end = finite_parameter_representative(end, policy)?;
-        if matches!(
-            crate::classify::compare_reals(&start, &end, policy),
-            Some(std::cmp::Ordering::Less)
-        ) {
+        let order = crate::classify::compare_reals(&start, &end, policy);
+        check_curve_work()?;
+        if order == Some(std::cmp::Ordering::Less) {
             return Ok((start, end));
         }
     }
@@ -1120,23 +1168,20 @@ fn projected_subcurve_with_endpoints(
             )?)
         }
         BezierSubcurve2::Rational(curve) => {
-            let mut controls = curve.homogeneous_controls().to_vec();
+            let mut controls =
+                require_projection(crate::storage::copy(curve.homogeneous_controls()))?;
             controls[0] =
                 crate::HomogeneousControl2::from_affine(&start, controls[0].weight().clone());
             let last = controls
                 .last_mut()
                 .expect("rational Bezier controls are nonempty");
             *last = crate::HomogeneousControl2::from_affine(&end, last.weight().clone());
-            let Classification::Decided(curve) =
+            let curve = require_projection(
                 crate::RationalBezier2::from_homogeneous_controls_with_policy(
                     controls,
                     &CurveContext::STRICT,
-                )?
-            else {
-                return Err(CurveError::Topology(
-                    "finite projection could not retain rational endpoints".into(),
-                ));
-            };
+                )?,
+            )?;
             BezierSubcurve2::Rational(curve)
         }
     })
@@ -1166,7 +1211,7 @@ fn project_curve_string(
     close: bool,
 ) -> CurveResult<FinitePolyline2> {
     let first = curve.start().ok_or(CurveError::EmptyCurveString)?;
-    let mut points = projection_decision(crate::storage::workspace(curve.len() + 1))?;
+    let mut points = require_projection(crate::storage::workspace(curve.len() + 1))?;
     push_if_new(&mut points, finite_point(first)?)?;
 
     for (index, segment) in curve.segments().iter().enumerate() {
@@ -1206,8 +1251,11 @@ fn project_curve_region_loop(
     {
         // Keep polynomial boundaries in the same selected-curve projection
         // path, including its shared per-path budget and whole-arc certificates.
-        let path = CurvePath2::try_new_raw(boundary.curves().to_vec(), policy)
-            .map_err(projection_error)?;
+        let path = CurvePath2::try_new_raw(
+            require_projection(crate::storage::copy(boundary.curves()))?,
+            policy,
+        )
+        .map_err(projection_error)?;
         let projected = path.project_to_finite_polyline_raw(options, policy)?;
         if !projected.is_closed() {
             return Err(CurveError::Topology(
@@ -1216,8 +1264,7 @@ fn project_curve_region_loop(
         }
         return Ok(projected);
     }
-    let mut points =
-        projection_decision(crate::storage::workspace(boundary.fragments().len() + 1))?;
+    let mut points = require_projection(crate::storage::workspace(boundary.fragments().len() + 1))?;
     for fragment in boundary.fragments() {
         append_curve_fragment_samples(&mut points, fragment, options, policy, usize::MAX)?;
     }
@@ -1252,14 +1299,8 @@ fn append_curve_fragment_samples(
         } => {
             let start = finite_sample_parameter_representative(start, source, options, policy)?;
             let end = finite_sample_parameter_representative(end, source, options, policy)?;
-            let subcurve = match finite_display_subcurve(source, &start, &end, policy)? {
-                Classification::Decided(curve) => curve,
-                Classification::Uncertain(reason) => {
-                    return Err(CurveError::Topology(format!(
-                        "finite projection could not materialize retained algebraic fragment: {reason:?}"
-                    )));
-                }
-            };
+            let subcurve =
+                require_projection(finite_display_subcurve(source, &start, &end, policy)?)?;
             let subcurve = if *reversed {
                 subcurve.reversed()
             } else {
@@ -1303,43 +1344,39 @@ struct FiniteParameterProjection2 {
 }
 
 /// Refine a parameter in its own source chart and retain bounds beside its display anchor.
-/// Selected fibers and recursive projective parameters provide their own interval
-/// projections.
+/// Selected fibers and recursive projective parameters provide their own
+/// representatives. A Bézier bracket left unchanged by work exhaustion cannot
+/// be published as the result of the requested refinement.
 fn finite_region_parameter_projection(
     parameter: &CurveParameter2,
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> CurveResult<FiniteParameterProjection2> {
+    check_curve_work()?;
     if let Some(parameter) = parameter.as_bezier_parameter() {
-        return Ok(
-            match parameter
-                .clone()
-                .refined_isolating_interval(refinement_steps, policy)
-            {
-                BezierParameter2::Exact(value) => FiniteParameterProjection2 {
-                    lower: value.clone(),
-                    value: value.clone(),
-                    upper: value,
-                },
-                BezierParameter2::Algebraic(parameter) => {
-                    let lower = parameter.interval().start().clone();
-                    let upper = parameter.interval().end().clone();
-                    FiniteParameterProjection2 {
-                        value: ((&lower + &upper) / Real::from(2_u8))?,
-                        lower,
-                        upper,
-                    }
-                }
+        let refined = parameter
+            .clone()
+            .refined_isolating_interval(refinement_steps, policy);
+        check_curve_work()?;
+        return Ok(match refined {
+            BezierParameter2::Exact(value) => FiniteParameterProjection2 {
+                lower: value.clone(),
+                value: value.clone(),
+                upper: value,
             },
-        );
+            BezierParameter2::Algebraic(parameter) => {
+                let lower = parameter.interval().start().clone();
+                let upper = parameter.interval().end().clone();
+                FiniteParameterProjection2 {
+                    value: ((&lower + &upper) / Real::from(2_u8))?,
+                    lower,
+                    upper,
+                }
+            }
+        });
     }
     if let Some(parameter) = parameter.as_polynomial_query() {
-        let refined = match parameter.refined(refinement_steps, policy)? {
-            Classification::Decided(refined) => refined,
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::UncertainFiniteCurveProjection { reason });
-            }
-        };
+        let refined = require_projection(parameter.refined(refinement_steps, policy)?)?;
         let (lower, upper) = refined.isolating_bounds();
         // This representative is only consumed by the finite display sampler.
         // The selected query and its original guards remain authoritative.
@@ -1349,33 +1386,21 @@ fn finite_region_parameter_projection(
             upper: upper.clone(),
         });
     }
-    if let Some(parameter) = parameter.as_recursive_projective() {
-        return match parameter.finite_projection_interval(refinement_steps, policy)? {
-            Classification::Decided((lower, value, upper)) => Ok(FiniteParameterProjection2 {
-                lower,
-                value,
-                upper,
-            }),
-            Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-                "finite projection could not refine a recursive projective parameter: {reason:?}"
-            ))),
-        };
-    }
-    let selected = parameter.as_selected_fiber().ok_or_else(|| {
-        CurveError::Topology(
+    let projection = if let Some(parameter) = parameter.as_recursive_projective() {
+        parameter.finite_projection_interval(refinement_steps, policy)?
+    } else if let Some(parameter) = parameter.as_selected_fiber() {
+        parameter.finite_projection_interval(refinement_steps, policy)?
+    } else {
+        return Err(CurveError::Topology(
             "finite projection encountered a non-source selected parameter domain".into(),
-        )
-    })?;
-    match selected.finite_projection_interval(refinement_steps, policy)? {
-        Classification::Decided((lower, value, upper)) => Ok(FiniteParameterProjection2 {
-            lower,
-            value,
-            upper,
-        }),
-        Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-            "finite projection could not refine a selected-fiber parameter: {reason:?}"
-        ))),
-    }
+        ));
+    };
+    let (lower, value, upper) = require_projection(projection)?;
+    Ok(FiniteParameterProjection2 {
+        lower,
+        value,
+        upper,
+    })
 }
 
 /// Select a midpoint for a finite endpoint box once both projected widths fit the
@@ -1406,22 +1431,15 @@ fn finite_retained_point(
     chord_error: f64,
     policy: &CurveContext,
 ) -> CurveResult<[f64; 2]> {
-    if let Classification::Uncertain(reason) = crate::policy::decided_after_work(()) {
-        return Err(CurveError::UncertainFiniteCurveProjection { reason });
-    }
+    check_curve_work()?;
     if let Some(point) = point.coordinates() {
         return finite_point(point);
     }
-    if let crate::CurvePointData2::Endpoint(endpoint) = &point.0 {
-        match crate::policy::optional_specialization(endpoint.resolve(policy)?) {
-            Classification::Decided(Some(resolved)) => {
-                return finite_retained_point(&resolved, chord_error, policy);
-            }
-            Classification::Decided(None) => {}
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::UncertainFiniteCurveProjection { reason });
-            }
-        }
+    if let crate::CurvePointData2::Endpoint(endpoint) = &point.0
+        && let Some(resolved) =
+            require_projection(optional_specialization(endpoint.resolve(policy)?))?
+    {
+        return finite_retained_point(&resolved, chord_error, policy);
     }
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let bounds = match &point.0 {
@@ -1430,12 +1448,8 @@ fn finite_retained_point(
             }
             _ => algebraic_chord_endpoint_bounds_refined(point, refinement_steps, policy),
         };
-        let bounds = match crate::policy::classification_after_work(bounds) {
-            Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                return Err(CurveError::UncertainFiniteCurveProjection { reason });
-            }
-            Classification::Uncertain(_) => continue,
+        let Some(bounds) = require_projection(optional_predicate(bounds))? else {
+            continue;
         };
         let minimum = finite_point(bounds.min())?;
         let maximum = finite_point(bounds.max())?;
@@ -1459,15 +1473,12 @@ fn append_analytic_parallel_samples(
 ) -> CurveResult<()> {
     let endpoint = |parameter: &BezierParameter2| -> CurveResult<_> {
         if let Some(parameter) = parameter.scalar() {
-            return match fragment
-                .parallel()
-                .point_at_with_policy(parameter, policy)?
-            {
-                Classification::Decided(point) => Ok(CurvePoint2::from(point)),
-                Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-                    "finite analytic-parallel endpoint evaluation remained uncertain: {reason:?}"
-                ))),
-            };
+            return require_projection(
+                fragment
+                    .parallel()
+                    .point_at_with_policy(parameter, policy)?,
+            )
+            .map(CurvePoint2::from);
         }
         Ok(CurvePoint2::from(crate::BezierAnalyticParallelPoint2::new(
             fragment.parallel().clone(),
@@ -1500,23 +1511,21 @@ fn append_analytic_parallel_samples(
     )
 }
 
-/// Request the selected semicircle chart’s refined enclosure and representative. An
-/// undecided chart currently returns a topology error.
+/// Keep the selected semicircle's lower bound, representative and upper bound
+/// together. A denied or undecided refinement blocks this projection.
 fn finite_cusp_parameter_projection(
     parameter: &crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> CurveResult<FiniteParameterProjection2> {
-    match parameter.finite_projection_interval(refinement_steps, policy)? {
-        Classification::Decided((lower, value, upper)) => Ok(FiniteParameterProjection2 {
-            lower,
-            value,
-            upper,
-        }),
-        Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-            "finite projection could not refine a selected-circle parameter: {reason:?}"
-        ))),
-    }
+    check_curve_work()?;
+    let (lower, value, upper) =
+        require_projection(parameter.finite_projection_interval(refinement_steps, policy)?)?;
+    Ok(FiniteParameterProjection2 {
+        lower,
+        value,
+        upper,
+    })
 }
 
 /// Prefer retained traversal endpoints, refining separated parameter boxes for missing
@@ -1528,14 +1537,12 @@ fn append_algebraic_cusp_semicircle_samples(
     policy: &CurveContext,
 ) -> CurveResult<()> {
     let finite_endpoint = |start_endpoint| -> CurveResult<Option<[f64; 2]>> {
-        Ok(
-            match fragment.endpoint_point_evidence(start_endpoint, policy)? {
-                Classification::Decided(Some(point)) => {
-                    Some(finite_retained_point(&point, options.chord_error, policy)?)
-                }
-                Classification::Decided(None) | Classification::Uncertain(_) => None,
-            },
-        )
+        require_projection(optional_specialization(
+            fragment.endpoint_point_evidence(start_endpoint, policy)?,
+        ))?
+        .as_ref()
+        .map(|point| finite_retained_point(point, options.chord_error, policy))
+        .transpose()
     };
     let retained_start = finite_endpoint(true)?;
     let retained_end = finite_endpoint(false)?;
@@ -1546,12 +1553,13 @@ fn append_algebraic_cusp_semicircle_samples(
             finite_cusp_parameter_projection(fragment.start_parameter(), refinement_steps, policy)?;
         let range_end =
             finite_cusp_parameter_projection(fragment.end_parameter(), refinement_steps, policy)?;
-        if crate::classify::compare_reals(
+        let order = crate::classify::compare_reals(
             &range_start.upper,
             &range_end.lower,
             &CurveContext::STRICT,
-        ) != Some(std::cmp::Ordering::Less)
-        {
+        );
+        check_curve_work()?;
+        if order != Some(std::cmp::Ordering::Less) {
             continue;
         }
         let (start_range, end_range) = if fragment.is_reversed() {
@@ -1570,12 +1578,13 @@ fn append_algebraic_cusp_semicircle_samples(
             if 2.0 * radius * (angular_width * 0.5).sin().abs() > options.chord_error * 0.125 {
                 return Ok(None);
             }
-            let point = match fragment
-                .semicircle()
-                .point_evidence_at(&range.value, policy)?
-            {
-                Classification::Decided(point) => point,
-                Classification::Uncertain(_) => return Ok(None),
+            let Some(point) = require_projection(optional_predicate(
+                fragment
+                    .semicircle()
+                    .point_evidence_at(&range.value, policy)?,
+            ))?
+            else {
+                return Ok(None);
             };
             finite_retained_point(&point, options.chord_error, policy).map(Some)
         };
@@ -1593,7 +1602,7 @@ fn append_algebraic_cusp_semicircle_samples(
                 None => continue,
             },
         };
-        let mut projected = projection_decision(crate::storage::singleton(start))?;
+        let mut projected = require_projection(crate::storage::singleton(start))?;
         match append_cusp_parameter_samples(
             &mut projected,
             fragment,
@@ -1616,6 +1625,13 @@ fn append_algebraic_cusp_semicircle_samples(
                     push_if_new(points, point)?;
                 }
                 return Ok(());
+            }
+            // Tighter endpoint boxes can change the midpoint. Preserve that
+            // retry for geometric declines, never for a denied proof.
+            Err(error @ CurveError::UncertainFiniteCurveProjection { reason })
+                if !reason.is_resource_failure() =>
+            {
+                last_error = Some(error);
             }
             Err(error @ CurveError::Topology(_)) => last_error = Some(error),
             Err(error) => return Err(error),
@@ -1665,14 +1681,8 @@ fn append_cusp_parameter_samples(
         ));
     }
     let midpoint = ((start_parameter + end_parameter) / Real::from(2_u8))?;
-    let midpoint_evidence = match fragment.semicircle().point_evidence_at(&midpoint, policy)? {
-        Classification::Decided(point) => point,
-        Classification::Uncertain(reason) => {
-            return Err(CurveError::Topology(format!(
-                "finite selected-circle midpoint remained uncertain: {reason:?}"
-            )));
-        }
-    };
+    let midpoint_evidence =
+        require_projection(fragment.semicircle().point_evidence_at(&midpoint, policy)?)?;
     let midpoint_point = finite_retained_point(&midpoint_evidence, chord_error, policy)?;
     let increasing =
         match crate::classify::compare_reals(start_parameter, end_parameter, &CurveContext::STRICT)
@@ -1779,12 +1789,13 @@ fn append_retained_parallel_range_samples(
             finite_region_parameter_projection(range_start_parameter, refinement_steps, policy)?;
         let range_end =
             finite_region_parameter_projection(range_end_parameter, refinement_steps, policy)?;
-        if crate::classify::compare_reals(
+        let order = crate::classify::compare_reals(
             &range_start.upper,
             &range_end.lower,
             &CurveContext::STRICT,
-        ) != Some(std::cmp::Ordering::Less)
-        {
+        );
+        check_curve_work()?;
+        if order != Some(std::cmp::Ordering::Less) {
             continue;
         }
         let (start_parameter, end_parameter) = if reversed {
@@ -1792,7 +1803,7 @@ fn append_retained_parallel_range_samples(
         } else {
             (&range_start.value, &range_end.value)
         };
-        let mut projected = projection_decision(crate::storage::singleton(start_point))?;
+        let mut projected = require_projection(crate::storage::singleton(start_point))?;
         match append_parallel_parameter_samples(
             &mut projected,
             parallel,
@@ -1848,7 +1859,7 @@ fn append_retained_parallel_range_samples(
     if let Some(projected) = oversized {
         let skip_start = usize::from(!points.is_empty());
         let suffix = projected.into_iter().skip(skip_start);
-        projection_decision(crate::storage::reserve_for_append(points, suffix.len()))?;
+        require_projection(crate::storage::reserve_for_append(points, suffix.len()))?;
         points.extend(suffix);
         return Ok(());
     }
@@ -1972,47 +1983,52 @@ fn finite_parameter_representative(
     parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Real> {
+    check_curve_work()?;
     if let Some(exact) = parameter.scalar() {
         return Ok(exact.clone());
     }
-    let interval = match parameter.known_interval_with_policy(policy)? {
-        Classification::Decided(interval) => interval,
-        Classification::Uncertain(reason) => {
-            return Err(CurveError::Topology(format!(
-                "finite projection could not isolate algebraic parameter: {reason:?}"
-            )));
-        }
-    };
-    Ok(((&interval.start().clone() + interval.end()) / Real::from(2_u8))?)
+    let interval = require_projection(parameter.known_interval_with_policy(policy)?)?;
+    Ok(((interval.start() + interval.end()) / Real::from(2_u8))?)
 }
 
 /// Return an exact parameter directly or select a display representative
 /// from a refined isolator. Test the rounded affine hull on each axis.
-/// An unavailable hull allows refinement. A resource stop blocks projection.
+/// An inconclusive interval, restriction or hull allows another attempt,
+/// up to 512 subdivisions of the original isolator per attempt. A resource
+/// stop blocks projection before any different midpoint can be selected.
 fn finite_sample_parameter_representative(
     parameter: &BezierParameter2,
     source: &BezierSubcurve2,
     options: &FiniteProjectionOptions,
     policy: &CurveContext,
 ) -> CurveResult<Real> {
+    check_curve_work()?;
     if let Some(exact) = parameter.scalar() {
         return Ok(exact.clone());
     }
     for steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let refined = parameter.clone().refined_isolating_interval(steps, policy);
+        check_curve_work()?;
         if let Some(exact) = refined.scalar() {
             return Ok(exact.clone());
         }
-        let Classification::Decided(interval) = refined.known_interval_with_policy(policy)? else {
+        let Some(interval) = require_projection(optional_predicate(
+            refined.known_interval_with_policy(policy)?,
+        ))?
+        else {
             continue;
         };
-        let Classification::Decided(subcurve) =
-            finite_display_subcurve(source, interval.start(), interval.end(), policy)?
+        let Some(subcurve) = require_projection(optional_predicate(finite_display_subcurve(
+            source,
+            interval.start(),
+            interval.end(),
+            policy,
+        )?))?
         else {
             continue;
         };
         let Some(controls) =
-            projection_decision(subcurve.convex_hull_controls(&policy.strict_counterpart()))?
+            require_projection(subcurve.convex_hull_controls(&policy.strict_counterpart()))?
         else {
             continue;
         };
@@ -2054,12 +2070,12 @@ fn append_bezier_subcurve_samples(
 ) -> CurveResult<()> {
     /// Maximum number of bisections along one subdivision branch.
     const MAX_DEPTH: usize = 32;
-    projection_decision(Classification::Decided(()))?;
+    check_curve_work()?;
     if points.len().saturating_sub(1) > limit {
         return Ok(());
     }
     let strict = policy.strict_counterpart();
-    if let Some(controls) = projection_decision(curve.convex_hull_controls(&strict))? {
+    if let Some(controls) = require_projection(curve.convex_hull_controls(&strict))? {
         let start = match points.last() {
             Some(shared) => *shared,
             None => finite_point(curve.start())?,
@@ -2076,7 +2092,7 @@ fn append_bezier_subcurve_samples(
             &error,
             &strict,
         )?;
-        if projection_decision(Classification::Decided(fits))? {
+        if require_projection(Classification::Decided(fits))? {
             if points.is_empty() {
                 push_if_new(points, start)?;
             }
@@ -2091,29 +2107,33 @@ fn append_bezier_subcurve_samples(
     }
 
     let half = (Real::one() / Real::from(2_u8))?;
-    let left = projection_decision(curve.subcurve_between_exact(&Real::zero(), &half, policy)?)?;
-    let right = projection_decision(curve.subcurve_between_exact(&half, &Real::one(), policy)?)?;
+    let left = require_projection(curve.subcurve_between_exact(&Real::zero(), &half, policy)?)?;
+    let right = require_projection(curve.subcurve_between_exact(&half, &Real::one(), policy)?)?;
     append_bezier_subcurve_samples(points, &left, options, policy, limit, depth + 1, None)?;
     append_bezier_subcurve_samples(points, &right, options, policy, limit, depth + 1, terminal)
 }
 
 /// Apply odd–even horizontal ray crossing to consecutive projected ring edges. Callers
-/// supply the closing vertex.
-fn finite_ring_contains_point(ring: &[[f64; 2]], point: [f64; 2]) -> bool {
+/// supply the closing vertex. Reject overflow in a straddling edge before toggling parity.
+fn finite_ring_contains_point(ring: &[[f64; 2]], point: [f64; 2]) -> CurveResult<bool> {
     if ring.len() < 3 {
-        return false;
+        return Ok(false);
     }
     let mut inside = false;
     for edge in ring.windows(2) {
         let [first, second] = [edge[0], edge[1]];
-        if (first[1] > point[1]) != (second[1] > point[1])
-            && point[0]
-                < (second[0] - first[0]) * (point[1] - first[1]) / (second[1] - first[1]) + first[0]
-        {
-            inside = !inside;
+        if (first[1] > point[1]) != (second[1] > point[1]) {
+            let dy = second[1] - first[1];
+            let crossing = (second[0] - first[0]) * (point[1] - first[1]) / dy + first[0];
+            if !dy.is_finite() || !crossing.is_finite() {
+                return Err(CurveError::NonFiniteProjectionPoint);
+            }
+            if point[0] < crossing {
+                inside = !inside;
+            }
         }
     }
-    inside
+    Ok(inside)
 }
 
 /// Convert both coordinates for display, propagating failure on either axis.
@@ -2138,9 +2158,9 @@ fn append_arc_samples(
     terminal: Option<[f64; 2]>,
 ) -> CurveResult<()> {
     let policy = CurveContext::STRICT;
-    projection_decision(Classification::Decided(()))?;
+    check_curve_work()?;
     let charts = crate::arc_bezier::display_charts(arc, &policy).map_err(projection_error)?;
-    let charts = projection_decision(charts)?;
+    let charts = require_projection(charts)?;
     // All chart seams must cross the display boundary. Check them before
     // spending subdivision work on a prefix of an unrepresentable arc.
     for span in charts.spans() {
@@ -2174,16 +2194,6 @@ fn append_arc_samples(
     Ok(())
 }
 
-/// Propagate a projection predicate’s refusal, including work denied in a nested query.
-fn projection_decision<T>(result: Classification<T>) -> CurveResult<T> {
-    match crate::policy::classification_after_work(result) {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => {
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
-        }
-    }
-}
-
 /// Close an already sampled, certified cycle by reusing its first projected vertex.
 /// Independent expressions for the shared exact endpoint can round differently.
 fn close_ring(points: &mut [[f64; 2]]) {
@@ -2197,7 +2207,7 @@ fn close_ring(points: &mut [[f64; 2]]) {
 /// Refused growth preserves the existing prefix for the caller to discard.
 fn push_if_new(points: &mut Vec<[f64; 2]>, point: [f64; 2]) -> CurveResult<()> {
     if points.last() != Some(&point) {
-        projection_decision(crate::storage::push(points, point))?;
+        require_projection(crate::storage::push(points, point))?;
     }
     Ok(())
 }

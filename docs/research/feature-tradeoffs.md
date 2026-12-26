@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Display parameters and profile ownership (26 December 2026)
+
+Keep the checked restrictions and shared profile assembly. Release
+measurements compare `c8e7367eb` with the
+[audited revision](rustdoc-audit.md#display-parameters-and-profile-ownership-26-december-2026).
+The even-odd region has vertices (0,0), (10,0), (0,10) and a triangular
+hole with vertices (1,1), (3,1), (1,3). The display tolerance is 0.01.
+Each of 30 alternating process pairs on CPU 13 ran 100 warmups then
+1,000 complete calls including certification and drop. The table gives
+median microseconds per call and median paired changes during other builds.
+
+| Public query | STRICT before → after | APPROXIMATE_512 before → after |
+| --- | --- | --- |
+| Finite profiles | 60.50 → 59.32 (−1.9%) | 65.10 → 64.78 (−1.0%) |
+| Native ownership | 60.34 → 59.39 (−1.7%) | 64.92 → 64.64 (−0.5%) |
+| Finite curve paths | 5.43 → 5.10 (−6.4%) | 5.56 → 5.12 (−8.0%) |
+| Sampled modeling contours | 11.94 → 11.75 (−2.1%) | 11.98 → 11.73 (−2.4%) |
+
+In the debug probe the same straight rings used a tolerance of 32.
+Both profile methods moved each sampled vertex list into its owner.
+Requests and cumulative requested bytes per call fell from 219 / 15,258
+to 217 / 14,858 under STRICT and from 237 / 17,130 to 235 / 16,730
+under APPROXIMATE_512. Modeling held at 108 requests and fell from
+5,736 to 5,568 bytes. Internal cubic queries retained 29 / 6,928 for
+the representative, 84 / 7,288 for the chord and 24 / 6,688 for path
+assembly. Allocation counts exclude destruction. All six queries
+matched the parent on successful outputs, certification and dispatch
+in fresh processes. After injected failures 12 of 24 traces changed
+in rational arithmetic reuse. The parent could continue past the
+failed reservation, so those retries have different cache histories.
+
+Development text rose from 16,880,751 to 16,888,787 bytes for the
+release probe and from 71,593,416 to 71,950,744 bytes for the debug
+probe including regression tests. Shipped size and peak memory remain
+unmeasured. Small timing changes need confirmation on a quiet host.
+Revisit selected endpoints, large hole counts and projected nesting
+separately before generalizing these results.
+
 ### Affine measurements and chord bounds (26 December 2026)
 
 Keep the failure checks and borrowed controls. On `e470cb37d` a refused

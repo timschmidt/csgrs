@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Finite projection preserves work and storage failures while selecting
+  display parameters, restricting retained curves and assigning sampled
+  rings. Only a geometric decline permits fallback to projected hole
+  ownership. That fallback rejects nonfinite area, vertex mean and ray
+  calculations. Checked ring measurements and triangulation now report
+  refused normalization storage.
 - Rational Bézier area and first moments now report a refused affine
   projection instead of returning a missing integral. Certified segmentation
   and finite polyline projection report storage failures while constructing

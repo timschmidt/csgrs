@@ -61779,6 +61779,182 @@ Local evidence branch `rustdoc-affine-measurements-20261226` at
 `docs/evidence/2026-12-26-affine-measurements`
 (123 files, 1,032,897 bytes, digest `93acd11208d4db0b8b31b8ed24c05097d40bf7ff107b208a6cb7db3497c1f20e`).
 
+## Display parameters and profile ownership (26 December 2026)
+
+**Contract and parent.** Hypercurve selects representatives for display
+and groups sampled boundaries. Exact root selection, curve restrictions
+and region ownership remain with their original kernels. Under P6,
+P9–P11, P14, P19–P20 and P35–P37 an unavailable proof can permit
+refinement, but a refused reservation or exhausted shared work scope
+must reach the calling operation. Reproduced on
+`c8e7367eb2d6c6665c7c97222a82a987a10f26c2` under STRICT and
+APPROXIMATE_512. Public signatures and wire formats are unchanged.
+
+The rational cubic has controls (0,0), (1,3), (3,3), (4,0) and
+weights 1, 2, 3, 4. For the positive root of 2t² − 1 the bracket
+[1/2,1] admits a midpoint display anchor of 3/4 at tolerance 32.
+The restricted positive-weight hull stays within the source hull,
+whose widths are four and three. At t = 1/2 the weighted Bernstein
+terms are proportional to 1, 6, 9, 4. The exact image is (49/20,9/4).
+A straight return chord has midpoint (49/40,9/8). Neither display
+midpoint is substituted for the selected algebraic root.
+
+| Refuse four slots during restriction | Parent | Retry with storage |
+| --- | --- | --- |
+| Select an anchor inside the bracket | Succeeds with 11/16 after further refinement | 3/4 |
+| Project the first half to a chord | Invalid topology diagnostic | (0,0) to (2.45,2.25) in binary64 |
+| Rebuild the closed loop from two pieces | `Ok(None)` | Two connected curves |
+
+All three now preserve `StorageUnavailable`. After denied root work the
+parent returned three topology errors and one successful zero-step
+enclosure for the representative, sampled trim, half-curve and region
+parameter queries. All four now report `BudgetExhausted`. The outer
+cancellable budget distinguishes cancellation from other denied work.
+See the [cost record](feature-tradeoffs.md#display-parameters-and-profile-ownership-26-december-2026)
+for the successful and interrupted comparisons.
+
+**Source review.** Read the finite projection owner
+`crates/hypercurve/src/finite_projection.rs`
+(`9e5fd4bed2648e7b45367d2d85d7d8b3aea116ab915ce13e16ab57832e827eee`)
+and its query, projection and regression paths.
+
+- Options require a positive finite distance. Native circular strings
+  limit chords per segment. Polynomial boxes accumulate across a path.
+  Linear endpoints can round. A closed source reuses the first projected
+  vertex at the seam. Coincident binary64 pairs alone cannot establish
+  exact closure. Checked shoelace area normalizes adjacent duplicates,
+  while the vertex mean counts interior repetitions. Both omit a repeated
+  closing point. Checked normalization now reserves after validation.
+- Path admission replays connectivity and closure before asking for
+  native spans, retained spans or a polynomial graph. A consumer's
+  segment limit may discard an oversized prefix. Native conics keep
+  provenance on structurally connected cycles. Other loops rebuild
+  shared joins from the preceding end, starting with the last end.
+  Reconstructing rational endpoints copies homogeneous controls with
+  a checked reservation. Missing native support can decline conversion.
+- The curve-path exporter separates display representatives through
+  at most 64 refinement steps. Sampling instead checks the projected
+  control box on each axis with up to 512 refinement steps per attempt.
+  Unit-domain rational restrictions keep native subdivision. Exterior
+  ranges need the affine chart's denominator proof. Required decisions
+  use the shared projection error conversion. Optional interval, trim
+  and endpoint decisions use the policy helpers before retrying.
+- Parallel and polynomial consumers preserve lower and upper bounds
+  alongside the representative. A selected rational fiber uses a
+  zero-distance parallel. Separated parameter boxes retain their
+  traversal and the outer bounds for subdivision. Reviewed endpoint
+  resolution, selected-circle chart intervals, angular width and
+  sagitta tests, midpoint evidence and left-first chord subdivision.
+  An inconclusive midpoint can still lead to tighter endpoint boxes.
+  The sampler withholds local output on a refused proof.
+- Both region exports replay normalization, sample in source order
+  and request native ownership. Each native profile consumes its
+  indices once, moving the vertex lists. Missing, duplicate and unused
+  assignments fail. Only the display method permits projected grouping
+  after a geometric decline. The retained filled side and projected
+  orientation select roles. A horizontal ray at each hole's vertex
+  mean selects the smallest enclosing absolute area with first-owner
+  tie breaking. Nonfinite arithmetic fails before classification.
+  A vertex mean may be outside a concave ring. This display heuristic
+  supplies no proof of exact nesting.
+- Modeling preserves native straight spans and available exact joins.
+  It samples nonlinear interiors and lifts binary64 points only when
+  necessary. Checked tables cover line candidates, samples, joints,
+  segments and holes. Sampling retains the caller's responsibility
+  for approximation provenance. Reviewed symbolic closure, policy
+  replay, translated endpoints, conic retention, bounded output and
+  both native and selected endpoint fixtures.
+
+**Permanent regressions.** Reviewed
+`crates/hypercurve/src/finite_projection_chart_tests.rs`
+(`3ea5b74049c6ca62753832174f170bd19883c4b9107e356a17dde23516e873bc`).
+
+- `display_interval_work` covers exact and selected anchors, two
+  chart families, a denied scope and zero-step recovery.
+  `selected_trim_refusal` checks the first three matching requests,
+  cancellation during a split and two certified retries.
+- `retained_fragment_refusal` checks failed reconstruction, the
+  private prefix, public path evaluation and exact incidence at both
+  joins. `display_chart_dispatch` fixes cold and warm sign, division,
+  orientation and modeling product counts.
+- `profile_storage` checks both oriented triangle cycles, native and
+  display grouping, path export and contour retry. `display_ownership`
+  covers holes before owners, equal-area ties, growth refusal and
+  overflow. `ring_normalization_storage` checks the shared buffer
+  through area and triangulation with adjacent and closing duplicates.
+
+**Interval inventory.** Reviewed the two changed owners and revisited
+`crates/hypercurve/src/finite_projection_polynomial.rs`. Its strict
+sampler bounds uncertainty by half the positive gap before cutting
+between brackets. It verifies rounded endpoints within a quarter
+tolerance, encloses the entire branch and follows traversal through
+both children. Added four reviewed rows in `interval-inventory.tsv`
+including the selected cube-root sum and its complement. Kept all
+440 previous hand reviews. Passed 13 interval tests and 11 Rustdoc
+scanner tests.
+
+**Limits.** No total heap bound follows from these reservations.
+Native ownership discovery, root refinement internals, retained point
+and source owners, arc and parallel bounds, triangulation scratch and
+scalar arithmetic have their own storage and proof paths. The checked
+callers can preserve only the reasons returned by those paths.
+Review remaining depth and ordering diagnostics separately, including
+the distinction between a retryable local parallel subdivision limit
+and an exhausted nested computation. Geometric approximation and exact
+topology remain separate claims.
+
+**Documentation and validation.** Rust 1.95.0 with frozen dependencies.
+The two changed Rust files have 129 literal descriptions across 131
+declarations. The module references to `chart_tests` and `polynomial`
+resolve to inner docs. The initial comparison with the parent stopped
+on the new module. A second pass required exactly that addition,
+resolved all 1,759 module references to 1,452 files with inner prose,
+and retained the three separate README inclusions. Across all sources,
+100,280 of 102,042 declarations and all 1,250 block-local declarations
+have literal docs.
+
+Private link checks with warnings denied passed on 4,089 Hypercurve
+and 1,747 HyperBREP pages. Without default features Hypercurve had
+3,737 pages. Checked 606 public and 4,795 hidden test pages, 3,468
+fields, 71 rendered passages and seven new tests in expansion.
+All 3,160 listed Hypercurve tests have expanded documentation. The
+raw JSON lacks attached prose for 1,784 derived members. All 110
+raw HTML gaps on the 767 pages checked were compiler-generated
+`Eq::assert_fields_are_eq` methods. Verified the annotated companion
+and generated index separately. The scope inventory and these targeted
+reviews leave repository-wide semantic and configuration review open.
+
+Passed 42 selected Hypercurve unit tests in debug and release with
+all features, 39 without defaults, nine on wasm32-wasip1 with tracing,
+ten triangulation tests and the algebraic modeling test. Release
+integration passed 245 Hypercurve cases on 15 targets, including
+14 selected region-promotion cases. The csgrs adapter passed 38
+sampled-profile and SVG cases with only `svg-io` enabled. Passed
+12 Hypercurve and nine HyperBREP doctests. All-feature Clippy with
+warnings denied passed for both libraries and their tests, as did the
+Hypercurve fuzz bin checks, all-feature Hyperpath and csgrs library
+checks, workspace formatting and whitespace checks. Replayed six files
+from the parent by patch and SHA-256. The owner waived full CI.
+
+Release also passed 43 HyperBREP integration tests across five targets.
+Both builds produced byte-identical HyperBREP test binaries. A second
+30-pair timing run during downstream testing found median paired changes
+of −3.36% and −1.75% for finite profiles, −2.36% and −1.72% for native
+ownership, −6.83% and −8.04% for paths and −2.38% and −2.57% for
+modeling, in STRICT and APPROXIMATE_512 order. Both runs concern
+the same perforated triangle. Neither establishes performance on
+curved or densely nested boundaries.
+
+The metadata scan covered 5,197 paths. All 3,478 Rust sources have
+exact ledger references. The three audit volumes lack self-references.
+Passed 93 evidence, property and Rustdoc checks and the repository
+size budget.
+
+Local evidence branch `rustdoc-display-charts-20261226` at
+`1b9c0a4423987b5af0b9e7f2a7ca02d28eabd105` retains
+`docs/evidence/2026-12-26-display-charts`
+(133 files, 842,587 bytes, digest `07166bf7982246db15a3dcbfeceedf7212ac770f9db79499fe628978573133b5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62204,12 +62380,17 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [affine measurements and chord bounds](#affine-measurements-and-chord-bounds-26-december-2026)
-into interval selection and subcurve construction in
-`crates/hypercurve/src/finite_projection.rs`. Check whether an uncertain
-`known_interval_with_policy` or `finite_display_subcurve` loses a
-resource stop during refinement or turns it into a topology error.
-Exercise cancellation and storage refusal before hull construction.
+Follow [display parameters and profile ownership](#display-parameters-and-profile-ownership-26-december-2026)
+into the native grouping pass in `crates/hypercurve/src/bezier_region.rs`.
+Try a refused hole assignment and a later retry. Check whether
+`retained_loop_sample_point_evidence` in
+`crates/hypercurve/src/bezier_region/point_location.rs` can
+skip a resource refusal on one fragment and return a point from the next.
+Audit the growth of normalized geometry and triangle output in
+`crates/hypercurve/src/triangulation.rs`. Check the remaining
+subdivision-depth and parameter-order diagnostics in
+`crates/hypercurve/src/finite_projection.rs` and the internal
+refinement fallbacks in `crates/hypercurve/src/bezier_parameter.rs`.
 Check the de Casteljau buffers in `crates/hypercurve/src/bezier_metric.rs`
 and product rows in `crates/hypercurve/src/bezier_moment.rs`.
 Check for lost failure reasons in the line-contact, endpoint
