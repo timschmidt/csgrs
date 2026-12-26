@@ -14,7 +14,7 @@ use hyperreal::{AffineDet2Filter, Real};
 use crate::bbox::{Aabb2, aabbs_decided_disjoint, contour_query_bounds, segment_query_bounds};
 use crate::classify::{
     at_unit_interval_endpoint, compare_reals, compare_reals_for_split_ordering,
-    in_closed_unit_interval, is_zero, min_real,
+    in_closed_unit_interval, is_zero, min_real, require_parameter_order,
 };
 use crate::intersect::{
     CertifiedLineSegmentSupportRelation,
@@ -96,12 +96,17 @@ impl PartialEq for ContourIntersectionSet {
 }
 
 impl ContourIntersectionSet {
-    /// Admit caller-supplied events in their given order. Reject duplicate
-    /// records, inconsistent point kinds, and overlap geometry or ranges
-    /// that fail the local strict checks with [`CurveError::Topology`].
-    /// Source segment indices and incidence require the original contours.
-    /// Denied work or cancellation returns
-    /// [`CurveError::UncertainFiniteCurveProjection`] even for an empty vector.
+    /// Keep caller-supplied records in input order. Strict local checks
+    /// reject duplicates, incorrect contact labels, out-of-chart parameters,
+    /// collapsed overlaps and inconsistent primitive kinds with
+    /// [`CurveError::Topology`]. Either overlap range may descend.
+    ///
+    /// An unproved parameter relation or overlap size returns
+    /// [`CurveError::UncertainFiniteCurveProjection`] with
+    /// [`UncertaintyReason::Ordering`] or [`UncertaintyReason::RealSign`].
+    /// Denied work or cancellation gives [`UncertaintyReason::BudgetExhausted`]
+    /// even for empty input. A supplied uncertain event remains a diagnostic.
+    /// Validation of segment indices and incidence needs the original contours.
     pub fn new(events: Vec<ContourIntersection>) -> CurveResult<Self> {
         crate::policy::curve_result_with_work(|| {
             validate_contour_intersection_events(&events, &CurveContext::STRICT)?;
@@ -211,7 +216,7 @@ impl ContourIntersectionSet {
 
             for event in self.events() {
                 decided!(crate::policy::decided_after_work(()));
-                if event.segment_index(operand) != Some(segment_index) {
+                if event.source_segment_index(operand) != segment_index {
                     continue;
                 }
 
@@ -302,16 +307,8 @@ fn validate_point_event_kind(
     point: &ContourPointIntersection,
     policy: &CurveContext,
 ) -> CurveResult<()> {
-    let Some(a_endpoint) = at_unit_interval_endpoint(&point.a_param, policy) else {
-        return Err(CurveError::Topology(
-            "contour point event first endpoint status must be certified".into(),
-        ));
-    };
-    let Some(b_endpoint) = at_unit_interval_endpoint(&point.b_param, policy) else {
-        return Err(CurveError::Topology(
-            "contour point event second endpoint status must be certified".into(),
-        ));
-    };
+    let a_endpoint = require_parameter_order(at_unit_interval_endpoint(&point.a_param, policy))?;
+    let b_endpoint = require_parameter_order(at_unit_interval_endpoint(&point.b_param, policy))?;
     let endpoint_contact = a_endpoint || b_endpoint;
     match (point.kind, endpoint_contact) {
         (IntersectionKind::Endpoint, true)
@@ -331,13 +328,13 @@ fn validate_point_event_kind(
     }
 }
 
-/// Require decided membership in the closed unit chart, naming the operand on failure.
+/// Name the operand on a proved chart violation. An unproved bound blocks admission.
 fn validate_event_unit_parameter(
     parameter: &Real,
     policy: &CurveContext,
     name: &str,
 ) -> CurveResult<()> {
-    if in_closed_unit_interval(parameter, policy) != Some(true) {
+    if !require_parameter_order(in_closed_unit_interval(parameter, policy))? {
         return Err(CurveError::Topology(format!(
             "contour intersection {name} parameter must be certified inside the unit interval"
         )));
@@ -353,13 +350,14 @@ fn validate_event_unit_range(
 ) -> CurveResult<()> {
     validate_event_unit_parameter(range.start(), policy, name)?;
     validate_event_unit_parameter(range.end(), policy, name)?;
-    match compare_reals_for_split_ordering(range.start(), range.end(), policy) {
-        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => Ok(()),
-        Some(std::cmp::Ordering::Equal) => Err(CurveError::Topology(format!(
+    match require_parameter_order(compare_reals_for_split_ordering(
+        range.start(),
+        range.end(),
+        policy,
+    ))? {
+        Ordering::Less | Ordering::Greater => Ok(()),
+        Ordering::Equal => Err(CurveError::Topology(format!(
             "contour intersection {name} range must be positive-dimensional"
-        ))),
-        None => Err(CurveError::Topology(format!(
-            "contour intersection {name} range ordering must be certified"
         ))),
     }
 }
@@ -370,15 +368,16 @@ fn validate_overlap_event_geometry(segment: &Segment2, policy: &CurveContext) ->
         Segment2::Line(line) => line.length_squared(),
         Segment2::Arc(arc) => arc.radius_squared(),
     };
-    match is_zero(&value, policy) {
-        Some(false) => Ok(()),
-        Some(true) => Err(CurveError::Topology(
+    let degenerate = require_projection(is_zero(&value, policy).map_or(
+        Classification::Uncertain(UncertaintyReason::RealSign),
+        Classification::Decided,
+    ))?;
+    if degenerate {
+        return Err(CurveError::Topology(
             "contour overlap event must carry nondegenerate overlap geometry".into(),
-        )),
-        None => Err(CurveError::Topology(
-            "contour overlap event geometry must be certified nondegenerate".into(),
-        )),
+        ));
     }
+    Ok(())
 }
 
 /// One normalized contour-pair topology event.
@@ -403,22 +402,29 @@ pub enum ContourIntersection {
 }
 
 impl ContourIntersection {
-    /// Returns the segment index on one side of the event.
-    pub const fn segment_index(&self, operand: ContourOperand) -> Option<usize> {
-        match self {
-            Self::Point(event) => Some(match operand {
-                ContourOperand::First => event.a_segment_index,
-                ContourOperand::Second => event.b_segment_index,
-            }),
-            Self::Overlap(event) => Some(match operand {
-                ContourOperand::First => event.a_segment_index,
-                ContourOperand::Second => event.b_segment_index,
-            }),
-            Self::Uncertain(event) => Some(match operand {
-                ContourOperand::First => event.a_segment_index,
-                ContourOperand::Second => event.b_segment_index,
-            }),
+    /// Return the zero-based segment index recorded for this operand.
+    /// Point, overlap and uncertain events all identify both segments.
+    /// An index in a caller-supplied record still needs a bounds check
+    /// against the corresponding contour.
+    pub const fn source_segment_index(&self, operand: ContourOperand) -> usize {
+        let (first, second) = match self {
+            Self::Point(event) => (event.a_segment_index, event.b_segment_index),
+            Self::Overlap(event) => (event.a_segment_index, event.b_segment_index),
+            Self::Uncertain(event) => (event.a_segment_index, event.b_segment_index),
+        };
+        match operand {
+            ContourOperand::First => first,
+            ContourOperand::Second => second,
         }
+    }
+
+    /// Return [`Self::source_segment_index`] wrapped in `Some` for every event.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use source_segment_index, which returns usize for every event"
+    )]
+    pub const fn segment_index(&self, operand: ContourOperand) -> Option<usize> {
+        Some(self.source_segment_index(operand))
     }
 
     /// Returns the retained primitive family on one side of the event.
@@ -1103,37 +1109,70 @@ pub(crate) fn sort_segment_indices_by_certified_box_coordinate(
                 .total_cmp(&preview[*right])
                 .then_with(|| left.cmp(right))
         });
-    } else {
-        sort_segment_indices_by_exact_box_coordinate(ordered, boxes, policy, coordinate);
     }
     drop(preview);
-
-    let mut certified =
-        segment_box_coordinate_order_is_certified(ordered, boxes, policy, coordinate);
-    if !certified && used_preview {
-        sort_segment_indices_by_exact_box_coordinate(ordered, boxes, policy, coordinate);
-        certified = segment_box_coordinate_order_is_certified(ordered, boxes, policy, coordinate);
+    if used_preview && segment_box_coordinate_order_is_certified(ordered, boxes, policy, coordinate)
+    {
+        return decided_after_work(true);
     }
-    decided_after_work(certified)
+
+    decided!(decided_after_work(()));
+    let sorted = sort_segment_indices_by_exact_box_coordinate(ordered, boxes, policy, coordinate);
+    decided_after_work(
+        sorted.is_some()
+            && segment_box_coordinate_order_is_certified(ordered, boxes, policy, coordinate),
+    )
 }
 
-/// Propose a permutation using scalar comparisons with original index tie breaks for
-/// equal or unresolved pairs. The caller must verify the resulting order.
+/// Sort rational keys directly. For other keys, propose a permutation
+/// in place by extracting successive maxima with fallible comparisons.
+/// Only proved equality permits an index tie break. Comparing indices
+/// on unresolved pairs could form a cycle with decided pairs, violating
+/// the total order required by a standard slice sort. Stop on the first
+/// missing comparison. The caller discards that permutation.
 fn sort_segment_indices_by_exact_box_coordinate(
     ordered: &mut [usize],
     boxes: &[Option<Aabb2>],
     policy: &CurveContext,
     coordinate: BoxCoordinate,
-) {
-    ordered.sort_unstable_by(|left, right| {
-        compare_box(
-            coordinate(boxes[*left].as_ref().unwrap()),
-            coordinate(boxes[*right].as_ref().unwrap()),
-            policy,
-        )
-        .unwrap_or(Ordering::Equal)
-        .then_with(|| left.cmp(right))
-    });
+) -> Option<()> {
+    let key = |i: usize| coordinate(boxes[i].as_ref().unwrap());
+    let compare = |i: usize, j: usize| {
+        compare_box(key(i), key(j), policy).map(|order| order.then_with(|| i.cmp(&j)))
+    };
+    // The rational reducer compares every pair exactly, including
+    // wide rationals that have no lossless binary64 view.
+    if ordered
+        .iter()
+        .all(|&i| key(i).exact_rational_ref().is_some())
+    {
+        ordered.sort_unstable_by(|&i, &j| compare(i, j).expect("rational order is total"));
+        return Some(());
+    }
+    // The children are already heaps. Move the smaller parent down
+    // through the larger child until the root holds the subtree maximum.
+    let sift = |heap: &mut [usize], mut root: usize| {
+        while root < heap.len() / 2 {
+            let mut child = 2 * root + 1;
+            if child + 1 < heap.len() && compare(heap[child], heap[child + 1])?.is_lt() {
+                child += 1;
+            }
+            if !compare(heap[root], heap[child])?.is_lt() {
+                break;
+            }
+            heap.swap(root, child);
+            root = child;
+        }
+        Some(())
+    };
+    for root in (0..ordered.len() / 2).rev() {
+        sift(ordered, root)?;
+    }
+    for end in (1..ordered.len()).rev() {
+        ordered.swap(0, end);
+        sift(&mut ordered[..end], 0)?;
+    }
+    Some(())
 }
 
 /// Require every adjacent coordinate pair to be decided in nondecreasing order. An empty
@@ -2449,3 +2488,7 @@ pub(crate) mod tests {
 /// Storage and cancellation regressions for native sweep and winding queries.
 #[cfg(test)]
 mod storage_tests;
+
+/// Exact sweep ordering and caller-supplied event admission.
+#[cfg(test)]
+mod order_tests;

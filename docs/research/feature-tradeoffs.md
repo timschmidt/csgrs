@@ -14,6 +14,58 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Contour ordering and split evidence (26 December 2026)
+
+Keep the [checked sort and split paths](rustdoc-audit.md#contour-ordering-and-split-evidence-26-december-2026).
+Parent `b71440bdb` panicked on a partial order and an unaddressable
+split table. The added checks cost most on small splits. Revisit
+endpoint row initialization and the cost of work checks on short bins
+without removing rollback or retry evidence.
+
+The release probe reused the 64-edge stars, 128-edge polygons and
+indexed batch from [the sweep measurements](#sweep-and-winding-storage-26-december-2026).
+For two crossing squares it copied and readmitted two events, built
+markers and a split map on the first square, and constructed all six
+fragments from the retained events. Each process checked the certified
+answers, warmed each query ten times and timed 10, 30, 30, 1,000,
+1,000, 1,000 and 500 calls respectively, including result destruction.
+
+The table shows medians in ns per call and median paired changes for
+60 groups on CPU 13. Each group ran the parent, retained change and
+an alternative in one of the six possible orders. Builds and tests
+ran concurrently. Two earlier 30-pair runs alternated the parent and
+retained change. Marker cost rose by 21–24% in those runs. Split map
+cost rose by 3–5%, smaller than in the three-way run. Absolute times
+varied substantially with system load.
+
+| Case | STRICT before → after | Change | APPROXIMATE_512 before → after | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Stars | 199,408 → 199,369 | −0.01% | 857,111 → 873,051 | +1.90% |
+| Polygons | 18,903 → 17,708 | −6.37% | 535,984 → 532,489 | −0.78% |
+| Indexed batch | 351,207 → 349,809 | −0.37% | 353,836 → 352,879 | −0.23% |
+| Event admission | 822 → 823 | −0.13% | 824 → 824 | −0.10% |
+| Markers | 810 → 969 | +19.42% | 807 → 976 | +21.02% |
+| Map | 635 → 713 | +12.56% | 645 → 725 | +12.68% |
+| Split | 1,993 → 2,204 | +10.75% | 1,990 → 2,192 | +10.43% |
+
+Rejected two individual pushes in place of extending each row with its
+endpoint pair. In the same groups they saved 1.07–2.32% on markers
+and 1.80–1.90% on the split, while maps took 0.29–0.94% longer and
+the indexed batch took 2.25–2.47% longer. The batch does not construct
+markers, so differences of this size may reflect executable layout
+or measurement variation. The alternative offers no clear overall win.
+
+Across 13 debug workloads, three measurements per policy, allocation
+requests and byte totals matched the parent. Marker and map measurement
+included flattening. Each used 11 requests, for 2,976 and 2,496 bytes
+respectively. The complete split used nine for 2,192 bytes. The
+67-key rational ordering fallback used two for 1,072 bytes. These
+measurements exclude peak memory and the cost of incomplete operations.
+Release probe text grew from 4,309,567 to 4,339,587 bytes. The
+alternative measured 4,338,451. Debug test probe text grew from
+72,407,960 to 72,593,540 bytes including regressions. Neither probe
+measures a shipped application.
+
 ### Sweep and winding storage (26 December 2026)
 
 Keep the [checked event and index storage](rustdoc-audit.md#sweep-and-winding-storage-26-december-2026).

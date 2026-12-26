@@ -262,7 +262,7 @@ fn split_merges_publish_only_completed_event_sets() {
     ));
     let mixed = ContourIntersectionSet::new(mixed).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let mut markers = ContourSplitMarkers::with_contour_endpoints(&a);
+        let mut markers = ContourSplitMarkers::endpoints(&a).unwrap();
         let original = markers.clone();
         for operand in [ContourOperand::First, ContourOperand::Second] {
             assert_eq!(
@@ -270,7 +270,7 @@ fn split_merges_publish_only_completed_event_sets() {
                 Classification::Uncertain(UncertaintyReason::Ordering)
             );
             assert_eq!(markers, original);
-            let mut map = ContourSplitMap::with_segment_count(a.len());
+            let mut map = ContourSplitMap::endpoints(a.len()).unwrap();
             let initial = map.clone();
             assert_eq!(
                 support::under_classified(&policy, || map.merge_intersections(&mixed, operand)),
@@ -432,8 +432,8 @@ fn split_merges_preserve_state_on_cancellation() {
     };
     let a = rectangle(0, 0, 4, 4);
     let events = a.intersect_contour(&rectangle(1, -1, 3, 1)).unwrap();
-    let mut markers = ContourSplitMarkers::with_contour_endpoints(&a);
-    let mut map = ContourSplitMap::with_segment_count(a.len());
+    let mut markers = ContourSplitMarkers::endpoints(&a).unwrap();
+    let mut map = ContourSplitMap::endpoints(a.len()).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let cancel = CancellationToken::new();
         let limited = evaluate_with_cancellable_budget(
@@ -505,7 +505,7 @@ fn unsplit_full_circle_survives_marker_replay() {
     for clockwise in [false, true] {
         let arc = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), clockwise).unwrap();
         let circle = Contour2::try_new(vec![Segment2::Arc(arc)]).unwrap();
-        let native = ContourSplitMarkers::with_contour_endpoints(&circle);
+        let native = ContourSplitMarkers::endpoints(&circle).unwrap();
         let raw = ContourSplitMarkers::new(native.segments().to_vec()).unwrap();
         let mut bins = raw.segments().to_vec();
         bins[0].insert(
@@ -625,8 +625,8 @@ fn mixed_arc_overlap_and_endpoint_split_both_sources() {
     let events = a.intersect_contour(&b).unwrap();
     let mut pair = Vec::new();
     for event in events.events() {
-        if event.segment_index(ContourOperand::First) == Some(0)
-            && event.segment_index(ContourOperand::Second) == Some(0)
+        if event.source_segment_index(ContourOperand::First) == 0
+            && event.source_segment_index(ContourOperand::Second) == 0
         {
             pair.push(event.clone());
         }

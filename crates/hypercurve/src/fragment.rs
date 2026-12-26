@@ -12,6 +12,7 @@ use hyperreal::Real;
 
 use crate::classify::{
     compare_reals, compare_reals_for_split_ordering, in_closed_unit_interval, is_zero,
+    require_parameter_order,
 };
 use crate::segment::LineSupport2;
 use crate::{
@@ -42,23 +43,24 @@ pub struct ContourFragmentSet {
 }
 
 impl ContourFragmentSet {
-    /// Constructs a fragment set from already-built fragments.
+    /// Keep the supplied order, including an empty set. Require forward
+    /// ranges inside the unit chart and disjoint interiors on each segment.
+    /// Shared endpoints are allowed. A proved violation gives a topology
+    /// error. Unresolved order and denied work retain their typed reasons.
+    ///
+    /// These pairwise checks can take quadratic work. Use [`Self::from_split_markers`]
+    /// to construct pieces with incidence checked against a source contour.
     pub fn new(fragments: Vec<ContourFragment>) -> CurveResult<Self> {
-        Self::new_with_policy(fragments, &CurveContext::STRICT)
-    }
-
-    /// Check unit ranges, forward ordering, duplicates and within-segment separation.
-    fn new_with_policy(
-        fragments: Vec<ContourFragment>,
-        policy: &CurveContext,
-    ) -> CurveResult<Self> {
-        validate_contour_fragments(&fragments, policy)?;
-        Ok(Self { fragments })
+        crate::policy::curve_result_with_work(|| {
+            validate_contour_fragments(&fragments, &CurveContext::STRICT)?;
+            Ok(Self { fragments })
+        })
     }
 
     /// Build fragments in source traversal order. Replay raw or foreign marker
     /// positions on the supplied charts. A refuted incidence is invalid and
     /// an unresolved comparison or incompatible preview scope blocks the split.
+    /// Refusal of the fragment row prevents publication of any pieces.
     pub fn from_split_markers(
         contour: &Contour2,
         markers: &ContourSplitMarkers,
@@ -81,6 +83,7 @@ impl ContourFragmentSet {
         markers: &ContourSplitMarkers,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         decided!(markers.validate_on(contour, policy)?, Ok);
 
         let fragment_capacity = markers
@@ -88,8 +91,11 @@ impl ContourFragmentSet {
             .iter()
             .map(|markers| markers.len().saturating_sub(1).max(1))
             .sum();
-        let mut fragments = Vec::with_capacity(fragment_capacity);
+        // Each bin contributes at most one piece per adjacent pair.
+        // The live marker rows already hold at least this many elements.
+        let mut fragments = decided!(crate::storage::workspace(fragment_capacity), Ok);
         for (segment_index, source_segment) in contour.segments().iter().enumerate() {
+            decided!(crate::policy::decided_after_work(()), Ok);
             let Some(segment_markers) = markers.markers_for_segment(segment_index) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
@@ -124,7 +130,7 @@ impl ContourFragmentSet {
         Ok(crate::policy::decided_after_work(Self { fragments }))
     }
 
-    /// Returns fragments in contour traversal order.
+    /// Borrow the supplied order or the traversal order produced by subdivision.
     pub fn fragments(&self) -> &[ContourFragment] {
         &self.fragments
     }
@@ -155,6 +161,7 @@ fn validate_contour_fragments(
     }
 
     for (left_index, left) in fragments.iter().enumerate() {
+        crate::policy::check_curve_work()?;
         if fragments[left_index + 1..]
             .iter()
             .any(|right| right == left)
@@ -175,28 +182,29 @@ fn validate_contour_fragment_source_range(
     fragment: &ContourFragment,
     policy: &CurveContext,
 ) -> CurveResult<()> {
-    if in_closed_unit_interval(fragment.source_range.start(), policy) != Some(true)
-        || in_closed_unit_interval(fragment.source_range.end(), policy) != Some(true)
-    {
+    if !require_parameter_order(in_closed_unit_interval(
+        fragment.source_range.start(),
+        policy,
+    ))? || !require_parameter_order(in_closed_unit_interval(
+        fragment.source_range.end(),
+        policy,
+    ))? {
         return Err(CurveError::Topology(
             "contour fragment source range endpoints must be certified inside the unit interval"
                 .into(),
         ));
     }
-    match compare_reals_for_split_ordering(
+    match require_parameter_order(compare_reals_for_split_ordering(
         fragment.source_range.start(),
         fragment.source_range.end(),
         policy,
-    ) {
-        Some(Ordering::Less) => Ok(()),
-        Some(Ordering::Equal) => Err(CurveError::Topology(
+    ))? {
+        Ordering::Less => Ok(()),
+        Ordering::Equal => Err(CurveError::Topology(
             "contour fragment source range must be positive-dimensional".into(),
         )),
-        Some(Ordering::Greater) => Err(CurveError::Topology(
+        Ordering::Greater => Err(CurveError::Topology(
             "contour fragment source range must be forward in source parameter".into(),
-        )),
-        None => Err(CurveError::Topology(
-            "contour fragment source range ordering must be certified".into(),
         )),
     }
 }
@@ -211,32 +219,18 @@ fn validate_contour_fragment_source_ranges_disjoint(
         return Ok(());
     }
 
-    let left_before_right = match compare_reals_for_split_ordering(
+    let left_before_right = require_parameter_order(compare_reals_for_split_ordering(
         left.source_range.end(),
         right.source_range.start(),
         policy,
-    ) {
-        Some(Ordering::Less | Ordering::Equal) => true,
-        Some(Ordering::Greater) => false,
-        None => {
-            return Err(CurveError::Topology(
-                "contour fragment source range separation must be certified".into(),
-            ));
-        }
-    };
-    let right_before_left = match compare_reals_for_split_ordering(
+    ))?
+    .is_le();
+    let right_before_left = require_parameter_order(compare_reals_for_split_ordering(
         right.source_range.end(),
         left.source_range.start(),
         policy,
-    ) {
-        Some(Ordering::Less | Ordering::Equal) => true,
-        Some(Ordering::Greater) => false,
-        None => {
-            return Err(CurveError::Topology(
-                "contour fragment source range separation must be certified".into(),
-            ));
-        }
-    };
+    ))?
+    .is_le();
     if !left_before_right && !right_before_left {
         return Err(CurveError::Topology(
             "contour fragment set must not overlap retained source ranges".into(),
@@ -387,7 +381,7 @@ fn split_marker_matches_source_arc(
             Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
         }
         Some(_) => Err(CurveError::Topology(
-            "contour split marker parameter does not match source arc chord evidence".into(),
+            "contour split marker parameter does not match source arc sweep fraction".into(),
         )),
         None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
     }

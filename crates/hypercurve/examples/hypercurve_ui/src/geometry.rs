@@ -1510,7 +1510,8 @@ fn split_contour_for_slices(
         let self_events = contour
             .intersect_self()
             .map_err(|error| error.to_string())?;
-        let mut markers = ContourSplitMarkers::with_contour_endpoints(contour);
+        let mut markers =
+            ContourSplitMarkers::endpoints(contour).map_err(|error| error.to_string())?;
 
         match crate::geometry::classified(markers.merge_intersections(pair_events, operand))
             .map_err(|error| error.to_string())?

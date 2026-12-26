@@ -47,7 +47,8 @@ fn reversed_line_fragments_follow_the_integer_orientation_oracle() {
                             .collect(),
                     )
                     .unwrap();
-                    let mut markers = ContourSplitMarkers::with_contour_endpoints(&contour)
+                    let mut markers = ContourSplitMarkers::endpoints(&contour)
+                        .unwrap()
                         .segments()
                         .to_vec();
                     markers[0] = (0..=3)

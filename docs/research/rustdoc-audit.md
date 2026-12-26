@@ -62606,6 +62606,161 @@ Local evidence branch `rustdoc-sweep-storage-20261226` at
 `docs/evidence/2026-12-26-sweep-storage`
 (154 files, 1,228,065 bytes, digest `f8d06dc0035c8a9d9ebc23a7f80afdd3f78b15c322ac67a5aec4a0d164b9d2dd`).
 
+## Contour ordering and split evidence (26 December 2026)
+
+**Contract and reproduction.** Hypercurve owns the coordinate
+permutation used for contour sweeps and the local charts consumed
+by subdivision. P6, P9–P11, P14, P19–P20 and P35–P37 apply. A
+missing ordering proof can prevent pruning. It cannot invalidate
+a chart by itself. Storage and work refusals stop the operation.
+
+On `b71440bdb26930eb7ec672bede2fbb48f5bd355a`, ten tests failed.
+A 21-box sequence triggered the standard sort's total-order panic.
+The coordinate keys were 1, 1 + h, 1 + 2h for h = 2⁻⁴⁰⁹⁶,
+and one plus a symbolic angle-addition zero. The rational keys are
+distinct. STRICT left the comparisons with the symbolic key unresolved.
+Ordering by source index on those pairs can form a cycle with the
+proved rational comparisons. Adjacent verification came too late.
+
+A request for `usize::MAX` split bins panicked on capacity overflow.
+Insertion and fragment construction bypassed checked reservation.
+Denied work still admitted supplied evidence. Five further failures
+reported topology errors for unresolved point membership, overlap
+extent, squared length, split bins and fragment ranges.
+
+**Reviewed code.** Read `crates/hypercurve/src/classify.rs`,
+`crates/hypercurve/src/split.rs`, `crates/hypercurve/src/fragment.rs`,
+`crates/hypercurve/src/events/order_tests.rs` and
+`crates/hypercurve/src/split/admission_tests.rs` including the
+private helpers and tests. Read both integration targets
+`crates/hypercurve/tests/hypercurve_split.rs` and
+`crates/hypercurve/tests/line_fragment_orientation.rs`. Revisited
+admission, indices and sweep ordering in
+`crates/hypercurve/src/events.rs` and followed plotting fallback in
+`crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`.
+These last two are scoped reviews.
+
+- The sign path checks known zero first. Orientation uses the
+  determinant directly in preview and the orientation predicate
+  before fallback elsewhere. Scalar order reuses identical references
+  or rational comparisons before the general predicate. Preview
+  split order may use finite binary64 coordinates. The closed chart
+  distinguishes outside, both endpoints and interior. The shared
+  admission check propagates missing order and gives interrupted work
+  precedence. A proved out-of-bounds parameter still fails validation.
+- Finite previews propose an order subject to adjacent verification.
+  A retry on all-rational keys keeps the original total comparison.
+  For other keys an in-place heap can stop on the first unresolved
+  pair. Each extraction moves a maximum to its final slot and repairs
+  only the remaining prefix. Index tie breaks require equality. The
+  worst-case comparison count is O(n log n) with constant extra
+  sorting space. The resulting proposal still requires verification.
+  A declined index visits no pairs before the ordinary scan.
+- An overlap admits either strict parameter direction but rejects
+  equal ends. Unresolved bounds or extent carry `Ordering` and an
+  unresolved squared length or radius carries `RealSign`. A supplied
+  diagnostic remains a diagnostic. The recorded index is always
+  present, including on uncertain events. Binding to a contour still
+  checks bounds and primitive kind for foreign evidence.
+- Raw split bins require at least one segment, matching marker
+  ownership, exact chart ends, unit membership and strict increase.
+  The three passes preserve comparison order while borrowing slice
+  iterators. An endpoint map constructed for zero segments can be
+  empty. Checked constructors reserve the table and each two-entry
+  row. Full circles keep both seam visits. The UI propagates failed
+  preparation and reserves unsplit plotting fallback for ordinary
+  geometric declines.
+- Merge reserves undo and bin space before insertion. A failed
+  pending marker append or final evidence reservation leaves the
+  undo log live. Reverse removal restores all prior entries even
+  when successive hits inserted at the same index. The existing
+  source proof and policy survive failure. A successful first
+  pending batch transfers its row. A later batch reserves the
+  destination before commit. Rollback covers contents and evidence,
+  while a vector may retain spare capacity.
+- Original-source markers require replay only for pending insertions.
+  Foreign or raw markers require full replay. Lines use affine
+  incidence. Arcs require radial and sweep checks and a directed
+  fraction, with a separate final seam visit. Fragment construction
+  reserves the result row, shares directed support between line
+  restrictions and retains the complete segment for an unsplit chart.
+  The raw fragment constructor preserves supplied order and checks
+  forward unit ranges and same-segment interior disjointness in
+  quadratic worst-case work. It does not establish source incidence.
+
+See the [migration guide](../MIGRATIONS.md#contour-events-and-split-evidence-2026-12-26)
+for the three one-release adapters. Their signatures remain available.
+The old endpoint constructors can still panic or abort on allocation failure.
+Owned flattening, internal scalar allocations and support construction
+remain separate resource review targets. No change to a wire format
+or general bound on peak storage is claimed.
+
+**Regression evidence.** All ten original failures now pass among
+sixteen new tests. The 21-box witness requires a scan without any
+prior visit. Reversed radical keys cover incomplete heaps from zero
+to 35 entries. The 67-key rounded rational fixture checks the
+permutation against integer ranks and locks 284 borrowed-digit
+comparisons and 942 retained dyadic filter hits on both calls under
+both policies. The split fixtures separately refuse the table,
+each endpoint pair, undo records, bin growth, pending evidence and
+fragment output. Retry checks the exact cuts. A failure storing a
+second batch leaves the previous evidence available for replay.
+
+Integration checks retain shifted full-turn seams, clockwise
+reconstruction, overlap reversal, invalid ownership, mismatched
+primitive kinds, policy transitions and cancellation. On lines, the
+determinant oracle tests thirds, orientation under two reversals,
+translated origins and scales from 10⁻⁴⁰⁰ to 10⁴⁰⁰. Shared and rebuilt
+supports must both give certified sides. A separate external Rust
+caller replayed supplied crossings, checked six fragments against the
+map and handled an unaddressable table under both policies. It linked
+the local release library and does not establish packaged distribution.
+
+Across thirteen debug workloads, two calls and both policies, all
+52 printed results, receipts and dispatch snapshots matched the
+parent. All 78 allocation samples matched. The [tradeoff ledger](feature-tradeoffs.md#contour-ordering-and-split-evidence-26-december-2026)
+records timing and development sizes including a rejected alternative.
+The largest relative cost was constructing markers for two crossings.
+
+**Coverage and verification.** The nine Rust files have 521 literal
+descriptions in 522 parsed declarations. The UI's retained module
+has inner prose. Across the repository 100,372 of 102,137 parsed
+declarations have literal descriptions, as do all 1,250 block-local
+items. Resolved 1,762 module declarations to 1,455 files with inner
+documentation and checked three README inclusions. The interval
+inventory preserves 498 historical reviews and adds thirteen current
+reviews. These totals do not prove repository-wide semantic coverage.
+
+Rust 1.95.0 with frozen dependencies passed link checks on 4,092
+private Hypercurve pages, 1,747 private HyperBREP pages, 202 UI pages,
+3,740 Hypercurve pages without defaults, 606 public pages and 4,819
+hidden test pages. Checked 3,468 local fields, all 3,218 listed tests,
+59 rendered passages and all sixteen new tests in expansion. Raw
+JSON still lacks descriptions on 1,787 derived members. All 111 raw
+HTML gaps on 768 inspected pages concern generated
+`Eq::assert_fields_are_eq` methods. Verified the annotated companion
+and generated index separately.
+
+Passed 142 focused all-feature tests in debug and release, 138
+without defaults and 140 on wasm32-wasip1 with dispatch tracing.
+Twelve Hypercurve release targets passed 200 cases and four
+HyperBREP targets passed 35. The UI passed 49 geometry tests before
+the all-rational sort specialization and 29 affected tests after it.
+A preliminary UI build overlapped the API edit and saw the old
+library. Both subsequent builds resolved the new constructors.
+Passed 38 SVG-only csgrs tests and 21 Hypercurve and HyperBREP
+doctests. Clippy with warnings denied passed for both libraries
+and tests with all features and for the UI test target. Checked
+the all-feature csgrs and Hyperpath libraries, Hypercurve fuzz
+binaries, formatting, whitespace, eleven scanner tests and thirteen
+interval checks. Replayed fourteen files by patch and SHA-256
+before adding the audit and archive rows. Full CI was waived.
+
+Local evidence branch `rustdoc-event-order-20261226` at
+`199db44a5d2999d264b136ff5ac7bd87b0eca309` retains
+`docs/evidence/2026-12-26-event-order`
+(120 files, 923,072 bytes, digest `0a588ca0ca0ac10c18f19915df4d1c73998263f0a41b3a79be2aea040fa8c730`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63031,15 +63186,17 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [sweep and winding storage](#sweep-and-winding-storage-26-december-2026)
-into the remaining ordering and event admission checks in
-`crates/hypercurve/src/events.rs`. Test unresolved comparisons in the
-exact sort proposal, especially when combining ordinal tie breaks with
-partial coordinate order. Check typed failure in caller-supplied
-parameter, range and overlap validation. Review the always-present
-segment indices and migration requirements for changing their return
-type. Audit the next marker and fragment buffers in
-`crates/hypercurve/src/fragment.rs`. Recheck repeated maximum-x order
+Follow [contour ordering and split evidence](#contour-ordering-and-split-evidence-26-december-2026)
+through the outstanding flattening allocations in
+`crates/hypercurve/src/split.rs`. Review the borrowed split iterators
+needed by callers that can avoid owned rows, and source support
+allocation on line and arc reconstruction in
+`crates/hypercurve/src/segment.rs`. Check preview tolerances and
+unresolved incidence at the full circle seam in
+`crates/hypercurve/src/fragment.rs`. Test work interruption within
+long event, marker and comparison loops. Check the remaining
+sorting callbacks for partial comparisons, including those in
+`crates/hypercurve/src/curve_string.rs`. Recheck repeated maximum-x order
 storage in `crates/hypercurve/src/prepared.rs` and cancellation latency
 in long sweeps. Audit long-loop cancellation
 latency in `crates/hypercurve/src/self_intersect.rs`, the large string

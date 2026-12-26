@@ -210,6 +210,17 @@ pub(crate) fn compare_reals(left: &Real, right: &Real, policy: &CurveContext) ->
     })
 }
 
+/// Require a parameter comparison or a fact derived from it, such as
+/// membership in a closed chart. A missing proof blocks admission with
+/// ordering uncertainty. An interrupted work scope takes precedence
+/// even when the comparison returned a value.
+pub(crate) fn require_parameter_order<T>(value: Option<T>) -> crate::CurveResult<T> {
+    crate::policy::require_projection(value.map_or(
+        Classification::Uncertain(UncertaintyReason::Ordering),
+        Classification::Decided,
+    ))
+}
+
 /// In edge preview, order two finite rendered parameters by their binary64 values.
 /// Otherwise use the context’s scalar comparison for the split markers.
 pub(crate) fn compare_reals_for_split_ordering(

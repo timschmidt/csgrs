@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Contour events and split evidence (2026-12-26)
+
+Hypercurve 0.4.0 keeps these adapters for one release. The replacement
+constructors return `ExactCurveResult` and work in a function that
+propagates `ExactCurveError`.
+
+| Deprecated call | Replacement |
+| --- | --- |
+| `event.segment_index(operand)` | `event.source_segment_index(operand)` |
+| `ContourSplitMarkers::with_contour_endpoints(contour)` | `ContourSplitMarkers::endpoints(contour)?` |
+| `ContourSplitMap::with_segment_count(count)` | `ContourSplitMap::endpoints(count)?` |
+
+Every event carries both zero-based indices, including an uncertain
+event. Compare the new result directly with an index. When accepting
+events from another source, use `contour.segments().get(index)` to
+check the index. The recorded number alone cannot prove incidence.
+
+The endpoint constructors report refused storage and interrupted work
+as arrangement blockers. A zero segment count still gives an empty
+map. A failed merge preserves the previous bins and pending evidence.
+Retry with the same events after resolving the resource limit.
+
+When admitting supplied events, markers, maps or fragment ranges,
+handle `CurveError::UncertainFiniteCurveProjection` separately from
+`CurveError::Topology`. An undecided chart comparison carries
+`Ordering`, and an undecided squared overlap length or radius carries
+`RealSign`. A proved out-of-range parameter or a proved collapsed
+overlap still gives a topology error.
+
 ## Retained rational queries (2026-12-26)
 
 Hypercurve 0.4.0 deprecates `CurveParameter2::rational_form_source()`

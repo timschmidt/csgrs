@@ -2,6 +2,15 @@
 
 ## [0.4.0] - Unreleased
 
+- Contour sweeps fall back to scanning when strict coordinate
+  comparisons cannot establish an order. Unproved chart relations
+  and overlap lengths now retain their typed blockers through event,
+  marker, split map and fragment admission.
+- Use `ContourIntersection::source_segment_index` for the recorded
+  index and `ContourSplitMarkers::endpoints` or `ContourSplitMap::endpoints`
+  for checked endpoint rows. The previous accessors and constructors
+  are deprecated for one release. Failed marker and parameter insertions
+  roll back the complete merge, including pending incidence checks.
 - Contour and Boolean sweeps report refused candidate, rank and
   interval tables before visiting pairs. Overlap records and event
   lists now report storage failure without returning a partial set.

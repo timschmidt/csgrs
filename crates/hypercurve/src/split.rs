@@ -12,9 +12,12 @@ use hyperreal::Real;
 
 use crate::classify::{
     compare_reals, compare_reals_for_split_ordering, in_closed_unit_interval, is_zero,
+    require_parameter_order,
 };
 use crate::contour::ContourSource;
 use crate::events::ContourEventPolicy;
+use crate::policy::{curve_result_with_work, decided_after_work};
+use crate::storage::{reserve_for_append, workspace};
 use crate::{
     Classification, Contour2, ContourIntersection, ContourIntersectionSet, ContourOperand,
     CurveContext, CurveError, CurveResult, Point2, UncertaintyReason,
@@ -64,24 +67,14 @@ impl PartialEq for ContourSplitMarkers {
     }
 }
 
-impl ContourSplitMarkers {
-    /// Check segment indices and strictly ordered unit parameters including both
-    /// endpoints. Fragment construction checks point incidence on its supplied contour.
-    pub fn new(segment_markers: Vec<Vec<SegmentSplitMarker>>) -> CurveResult<Self> {
-        validate_split_markers(&segment_markers)?;
-        Ok(Self {
-            segment_markers,
-            source: None,
-            pending: Vec::new(),
-            policy: ContourEventPolicy::default(),
-        })
-    }
-
-    /// Constructs a marker set containing only each segment's endpoints.
-    pub fn with_contour_endpoints(contour: &Contour2) -> Self {
-        let mut segment_markers = Vec::with_capacity(contour.len());
-        for (segment_index, segment) in contour.segments().iter().enumerate() {
-            segment_markers.push(vec![
+/// Produce the two directed visits even when a full circle has one seam point.
+fn contour_endpoints(contour: &Contour2) -> impl ExactSizeIterator<Item = [SegmentSplitMarker; 2]> {
+    contour
+        .segments()
+        .iter()
+        .enumerate()
+        .map(|(segment_index, segment)| {
+            [
                 SegmentSplitMarker {
                     segment_index,
                     param: Real::zero(),
@@ -92,11 +85,69 @@ impl ContourSplitMarkers {
                     param: Real::one(),
                     point: segment.end().clone(),
                 },
-            ]);
-        }
+            ]
+        })
+}
 
-        Self {
+/// Reserve the outer table before reading the first segment. Each row
+/// starts with the two chart ends. Drop the prefix on any refusal.
+fn endpoint_bins<T>(rows: impl ExactSizeIterator<Item = [T; 2]>) -> Classification<Vec<Vec<T>>> {
+    decided!(decided_after_work(()));
+    let mut bins = decided!(workspace(rows.len()));
+    for endpoints in rows {
+        decided!(decided_after_work(()));
+        let mut bin = decided!(workspace(2));
+        bin.extend(endpoints);
+        bins.push(bin);
+    }
+    decided_after_work(bins)
+}
+
+impl ContourSplitMarkers {
+    /// Check segment indices and strictly ordered unit parameters including both
+    /// endpoints under strict predicates. Require at least one bin.
+    /// Unresolved order and work denial block admission. A proved
+    /// violation gives a topology error. Fragment construction checks
+    /// point incidence on its supplied contour.
+    pub fn new(segment_markers: Vec<Vec<SegmentSplitMarker>>) -> CurveResult<Self> {
+        curve_result_with_work(|| validate_split_markers(&segment_markers))?;
+        Ok(Self {
             segment_markers,
+            source: None,
+            pending: Vec::new(),
+            policy: ContourEventPolicy::default(),
+        })
+    }
+
+    /// Build the two endpoint markers of each directed contour segment.
+    /// A full circle retains both visits to its seam. A refused table
+    /// or row, or interrupted work, blocks the arrangement.
+    pub fn endpoints(contour: &Contour2) -> crate::ExactCurveResult<Self> {
+        crate::ExactCurveError::decided(
+            crate::CurveOperation2::Arrangement,
+            Self::endpoint_markers(contour),
+        )
+    }
+
+    /// Retain the native source only after completing every endpoint row.
+    fn endpoint_markers(contour: &Contour2) -> Classification<Self> {
+        endpoint_bins(contour_endpoints(contour)).map(|segment_markers| Self {
+            segment_markers,
+            source: Some(contour.source_identity()),
+            pending: Vec::new(),
+            policy: ContourEventPolicy::default(),
+        })
+    }
+
+    /// Build endpoint rows without checking the work scope or allocation failures.
+    /// Use [`Self::endpoints`] for a retryable failure.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use endpoints to handle storage and work failures"
+    )]
+    pub fn with_contour_endpoints(contour: &Contour2) -> Self {
+        Self {
+            segment_markers: contour_endpoints(contour).map(Vec::from).collect(),
             source: Some(contour.source_identity()),
             pending: Vec::new(),
             policy: ContourEventPolicy::default(),
@@ -157,13 +208,13 @@ impl ContourSplitMarkers {
         operands: &[ContourOperand],
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        let mut markers = Self::with_contour_endpoints(contour);
+        let mut markers = decided!(Self::endpoint_markers(contour), Ok);
         if !markers.shares_event_source(events, operands) {
             for event in events.events() {
                 for &operand in operands {
-                    let segment = event
-                        .segment_index(operand)
-                        .and_then(|index| contour.segments().get(index))
+                    let segment = contour
+                        .segments()
+                        .get(event.source_segment_index(operand))
                         .ok_or_else(|| {
                             CurveError::Topology(
                                 "contour intersection references a segment outside the contour"
@@ -314,13 +365,15 @@ impl ContourSplitMarkers {
     }
 
     /// Insert in event and operand order. A failed comparison, unresolved
-    /// event or work refusal rolls back all insertions from this request.
+    /// event, refused storage or work denial rolls back all insertions.
+    /// Reserve space for pending evidence before committing the bin edits.
     fn merge_operands(
         &mut self,
         events: &ContourIntersectionSet,
         operands: &[ContourOperand],
         policy: &CurveContext,
     ) -> Classification<()> {
+        decided!(decided_after_work(()));
         if let Err(reason) = self.policy.replay(policy) {
             return Classification::Uncertain(reason);
         }
@@ -346,17 +399,29 @@ impl ContourSplitMarkers {
                         };
                         marker_insertion_index(markers, marker, policy, range)
                     })
-                    .map(|inserted| {
+                    .and_then(|inserted| {
                         if needs_replay && let Some(marker) = inserted {
+                            reserve_edit(&mut pending, 1)?;
                             pending.push(marker.clone());
                         }
+                        Ok(())
                     })
             },
         );
+        let result = result.and_then(|()| {
+            if !self.pending.is_empty() {
+                reserve_edit(&mut self.pending, pending.len())?;
+            }
+            Ok(())
+        });
         if let Err(reason) = edits.finish(result) {
             return Classification::Uncertain(reason);
         }
-        self.pending.extend(pending);
+        if self.pending.is_empty() {
+            self.pending = pending;
+        } else {
+            self.pending.extend(pending);
+        }
         self.policy = ContourEventPolicy::retained(policy);
         Classification::Decided(())
     }
@@ -386,16 +451,43 @@ pub struct ContourSplitMap {
 }
 
 impl ContourSplitMap {
-    /// Constructs a split map from already-normalized per-segment parameters.
+    /// Require one or more bins, each strictly increasing from zero
+    /// to one. Reject proved violations as topology errors. Unresolved
+    /// comparisons and work denial retain their typed reasons.
     pub fn new(segment_splits: Vec<Vec<Real>>) -> CurveResult<Self> {
-        validate_split_params(&segment_splits)?;
+        curve_result_with_work(|| validate_split_params(&segment_splits))?;
         Ok(Self {
             segment_splits,
             policy: ContourEventPolicy::default(),
         })
     }
 
-    /// Constructs a split map containing only segment endpoints.
+    /// Start each segment with the parameters zero and one. Zero
+    /// segments gives an empty map. An unaddressable table, refused
+    /// storage or interrupted work blocks the arrangement.
+    pub fn endpoints(segment_count: usize) -> crate::ExactCurveResult<Self> {
+        crate::ExactCurveError::decided(
+            crate::CurveOperation2::Arrangement,
+            Self::endpoint_map(segment_count),
+        )
+    }
+
+    /// Allocate all endpoint rows before any event contributes parameters.
+    fn endpoint_map(segment_count: usize) -> Classification<Self> {
+        endpoint_bins((0..segment_count).map(|_| [Real::zero(), Real::one()])).map(
+            |segment_splits| Self {
+                segment_splits,
+                policy: ContourEventPolicy::default(),
+            },
+        )
+    }
+
+    /// Build endpoint rows without checking the work scope or allocation failures.
+    /// An oversized count can panic. Use [`Self::endpoints`] for a retryable failure.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use endpoints to handle storage and work failures"
+    )]
     pub fn with_segment_count(segment_count: usize) -> Self {
         let mut segment_splits = Vec::with_capacity(segment_count);
         for _ in 0..segment_count {
@@ -431,7 +523,7 @@ impl ContourSplitMap {
         operand: ContourOperand,
         policy: &CurveContext,
     ) -> Classification<Self> {
-        let mut map = Self::with_segment_count(segment_count);
+        let mut map = decided!(Self::endpoint_map(segment_count));
         match map.merge_intersections_with_policy(intersections, operand, policy) {
             Classification::Decided(()) => Classification::Decided(map),
             Classification::Uncertain(reason) => Classification::Uncertain(reason),
@@ -484,6 +576,7 @@ impl ContourSplitMap {
         operand: ContourOperand,
         policy: &CurveContext,
     ) -> Classification<()> {
+        decided!(decided_after_work(()));
         if let Err(reason) = self.policy.replay(policy) {
             return Classification::Uncertain(reason);
         }
@@ -558,6 +651,14 @@ fn visit_splits(
     Ok(())
 }
 
+/// Propagate storage refusal through the split visitor before mutating a row.
+fn reserve_edit<T>(row: &mut Vec<T>, additional: usize) -> Result<(), UncertaintyReason> {
+    match reserve_for_append(row, additional) {
+        Classification::Decided(()) => Ok(()),
+        Classification::Uncertain(reason) => Err(reason),
+    }
+}
+
 /// Records only new bin entries. Reverse removal restores earlier insertion
 /// indices even when a later entry sorted ahead of them in the same bin.
 struct SplitEdits<'a, T> {
@@ -589,6 +690,8 @@ impl<'a, T> SplitEdits<'a, T> {
             .get_mut(segment)
             .ok_or(UncertaintyReason::Unsupported)?;
         if let Some(index) = locate(bin, &value)? {
+            reserve_edit(&mut self.inserted, 1)?;
+            reserve_edit(bin, 1)?;
             bin.insert(index, value);
             self.inserted.push((segment, index));
             return Ok(Some(&bin[index]));
@@ -668,7 +771,7 @@ fn validate_split_params(segment_splits: &[Vec<Real>]) -> CurveResult<()> {
         ));
     }
     for params in segment_splits {
-        validate_split_param_sequence(params)?;
+        validate_split_param_sequence(params.iter())?;
     }
     Ok(())
 }
@@ -705,9 +808,8 @@ fn validate_split_marker_sequence(
 /// Require the exact endpoints zero and one, decided membership in the closed
 /// unit interval and strict increase across each consecutive pair.
 fn validate_split_param_sequence<'a>(
-    params: impl IntoIterator<Item = &'a Real>,
+    params: impl ExactSizeIterator<Item = &'a Real> + DoubleEndedIterator + Clone,
 ) -> CurveResult<()> {
-    let params = params.into_iter().collect::<Vec<_>>();
     if params.len() < 2 {
         return Err(CurveError::Topology(
             "contour split evidence must include both segment endpoints".to_owned(),
@@ -715,37 +817,41 @@ fn validate_split_param_sequence<'a>(
     }
 
     let policy = CurveContext::STRICT;
-    if compare_reals(params[0], &Real::zero(), &policy) != Some(Ordering::Equal)
-        || compare_reals(params[params.len() - 1], &Real::one(), &policy) != Some(Ordering::Equal)
+    // Keep endpoint, membership and adjacency proofs in that order.
+    // Cloning these slice iterators does not copy the markers or allocate.
+    let mut ends = params.clone();
+    if !require_parameter_order(compare_reals(ends.next().unwrap(), &Real::zero(), &policy))?
+        .is_eq()
+        || !require_parameter_order(compare_reals(
+            ends.next_back().unwrap(),
+            &Real::one(),
+            &policy,
+        ))?
+        .is_eq()
     {
         return Err(CurveError::Topology(
             "contour split evidence must start at 0 and end at 1".to_owned(),
         ));
     }
 
-    for param in &params {
-        if in_closed_unit_interval(param, &policy) != Some(true) {
+    for param in params.clone() {
+        if !require_parameter_order(in_closed_unit_interval(param, &policy))? {
             return Err(CurveError::Topology(
                 "contour split parameter evidence must lie inside the unit interval".to_owned(),
             ));
         }
     }
 
-    for window in params.windows(2) {
-        match compare_reals(window[0], window[1], &policy) {
-            Some(Ordering::Less) => {}
-            Some(Ordering::Equal | Ordering::Greater) => {
-                return Err(CurveError::Topology(
-                    "contour split parameter evidence must be strictly increasing".to_owned(),
-                ));
-            }
-            None => {
-                return Err(CurveError::Topology(
-                    "contour split parameter ordering must be certified".to_owned(),
-                ));
-            }
+    for (left, right) in params.clone().zip(params.skip(1)) {
+        if !require_parameter_order(compare_reals(left, right, &policy))?.is_lt() {
+            return Err(CurveError::Topology(
+                "contour split parameter evidence must be strictly increasing".to_owned(),
+            ));
         }
     }
-
     Ok(())
 }
+
+/// Admission, retry and transactional growth through fragment reconstruction.
+#[cfg(test)]
+mod admission_tests;
