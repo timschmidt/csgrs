@@ -17991,7 +17991,7 @@ mod k06_selected_field_bench;
 
 /// Share the library test allocator with selected parameter proofs.
 #[cfg(test)]
-pub(crate) use k06_selected_field_bench::refuse_matching_row;
+pub(crate) use k06_selected_field_bench::{matching_rows, refuse_matching_row};
 
 /// Signs a two-term sum from the signs of its terms.
 ///

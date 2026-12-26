@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `CurveParameter2::retained_rational_form` to distinguish a missing
+  query from a failed copy. The optional `rational_form_source` adapter is
+  deprecated for one release. `CurvePointRationalForm2::into_recipe` moves
+  the point and guarded grids into a consumer without copying them.
+- Rational comparisons and arithmetic report refused grids. Selected queries
+  share their enclosure across reversals. Refusing a recipe, enclosure
+  or binary operand owner leaves the inputs available for retry.
 - Use `PolynomialCurveBranch2::certify_polynomial_identity` and
   `certify_same_parameterization` to preserve a refused proof. The two
   Boolean queries are deprecated for one release.

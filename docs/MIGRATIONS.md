@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained rational queries (2026-12-26)
+
+Hypercurve 0.4.0 deprecates `CurveParameter2::rational_form_source()`
+for one release. That adapter returns `None` for both a missing recipe
+and a failed copy. Use `parameter.retained_rational_form()?` in a
+function returning `ExactCurveResult`.
+
+- `None` means the scalar stores no point query. Other representations
+  can still denote the same value.
+- `Some(form)` retains the selected point and the quotient in the
+  current orientation. The reverse of N/D is (D−N)/D. Preserve D
+  even when the expression simplifies to a constant.
+- A refused table or row gives a `StorageUnavailable` construction
+  blocker. Interrupted work gives `BudgetExhausted`. Retry the
+  original parameter when the resource is available.
+
+For an owned definition, `form.into_recipe()` moves out the point,
+numerator and denominator in that order. It drops any separate operand
+history. Read `form.operands()` first when that provenance is needed.
+Rebuild with `point.rational_form(numerator, denominator)?.parameter()?`
+to validate the denominator and evaluate in the retained field.
+
+HyperBREP keeps the existing archive representation. A failed query
+copy during save or selected-coefficient replay propagates through
+`PersistenceError::Build(BuildError::Geometry(GeometryError::PlanarCurve(_)))`.
+A missing coefficient definition still fails reference validation.
+
 ## Polynomial identity certificates (2026-12-26)
 
 Hypercurve and Hypersolve 0.4.0 keep the following adapters for one

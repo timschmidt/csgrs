@@ -51,7 +51,7 @@ pub(super) fn refuse_seven_word_row<T>(skip: usize, query: impl FnOnce() -> T) -
 
 /// Count a completed prefix on the calling thread so a refusal can
 /// target the next matching request across different pointer widths.
-pub(super) fn matching_rows<T>(len: usize, prefix: impl FnOnce()) -> usize {
+pub(crate) fn matching_rows<T>(len: usize, prefix: impl FnOnce()) -> usize {
     REFUSE_ROW.set(Some((Layout::array::<T>(len).unwrap(), usize::MAX)));
     prefix();
     usize::MAX - REFUSE_ROW.take().unwrap().1

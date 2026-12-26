@@ -617,7 +617,7 @@ fn selected_supports_preserve_available_affine_and_rational_query_sources() {
                 if recursive {
                     parameter.affine_form_source().is_some()
                 } else {
-                    parameter.rational_form_source().is_some()
+                    parameter.retained_rational_form().unwrap().is_some()
                 },
                 "retain the available supporting-line query identity"
             );

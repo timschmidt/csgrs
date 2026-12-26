@@ -5,29 +5,38 @@ use crate::selected_field::{self as field, Enclosure, Value};
 use crate::selected_scalar::SelectedScalar2;
 use crate::storage::copy_bivariate;
 use crate::{Classification, CurveContext, CurveResult, Real, UncertaintyReason};
-use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 use hypersolve::{BivariatePolynomial, RealInterval};
-use std::{cmp::Ordering, sync::Arc};
+use std::{cmp::Ordering, sync::OnceLock};
+use triomphe::Arc;
 
 /// A rational value in the selected field of one correlated source point.
 /// Replaying the retained recipe requires no prior promotion to a standalone Bézier parameter.
 #[derive(Clone)]
 pub(crate) struct SelectedQueryScalar2 {
-    /// Shared source and guarded quotient before any unit complement.
-    source: Arc<PointFormSource2>,
-    /// Field element and certified enclosure of the original quotient.
-    enclosure: Enclosure,
-    /// Selects one minus the original quotient when the parameter chart is reversed.
+    /// Clones and both orientations share one checked field enclosure.
+    data: Arc<QueryEnclosure>,
+    /// Interpret the original quotient as one minus its value.
     complement: bool,
-    /// Closed bounds in the current chart, with endpoints reversed and subtracted from one for a complement.
-    bounds: RealInterval,
+}
+
+/// A refinement replaces the enclosure and its reflected bounds together.
+/// The point and original quotient retain their identity across refinements.
+struct QueryEnclosure {
+    /// The source point, numerator and uncancelled denominator.
+    source: Arc<PointFormSource2>,
+    /// Field element and closed interval in the original orientation.
+    enclosure: Enclosure,
+    /// Exact reflection of this interval, computed only if requested.
+    /// This cache contains no predicate result or policy-dependent choice.
+    reflected: OnceLock<RealInterval>,
 }
 
 impl std::fmt::Debug for SelectedQueryScalar2 {
     /// Shows the current interval and chart orientation without traversing the source graph.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SelectedQueryScalar2")
-            .field("bounds", &self.bounds)
+            .field("bounds", self.bounds())
             .field("complement", &self.complement)
             .finish_non_exhaustive()
     }
@@ -36,13 +45,19 @@ impl std::fmt::Debug for SelectedQueryScalar2 {
 impl PartialEq for SelectedQueryScalar2 {
     /// Recognizes the same stored recipe in the same orientation. Independent recipes require field comparison.
     fn eq(&self, other: &Self) -> bool {
-        self.complement == other.complement && Arc::ptr_eq(&self.source, &other.source)
+        self.complement == other.complement && Arc::ptr_eq(&self.data.source, &other.data.source)
     }
 }
 
 /// Stop field-image construction if any row of the retained recipe was refused.
 fn refused_grid(_: std::collections::TryReserveError) -> field::FieldError<crate::CurveError> {
     field::FieldError::Uncertain(UncertaintyReason::StorageUnavailable)
+}
+
+/// Keep a refused shared recipe or enclosure on the field uncertainty channel.
+fn share<T>(value: T) -> field::Result<Arc<T>> {
+    crate::storage::share(value)
+        .map_err(|_| field::FieldError::Uncertain(UncertaintyReason::StorageUnavailable))
 }
 
 impl SelectedQueryScalar2 {
@@ -53,11 +68,23 @@ impl SelectedQueryScalar2 {
         policy: &CurveContext,
     ) -> field::Result<Self> {
         let enclosure = field::decided(value.enclosed(policy)?)?;
+        Self::with_enclosure(share(source)?, enclosure, false)
+    }
+
+    /// Publish both orientations as small handles. A refused owner drops
+    /// the unpublished enclosure and leaves any earlier refinement intact.
+    fn with_enclosure(
+        source: Arc<PointFormSource2>,
+        enclosure: Enclosure,
+        complement: bool,
+    ) -> field::Result<Self> {
         Ok(Self {
-            source: Arc::new(source),
-            bounds: enclosure.interval().clone(),
-            enclosure,
-            complement: false,
+            data: share(QueryEnclosure {
+                source,
+                enclosure,
+                reflected: OnceLock::new(),
+            })?,
+            complement,
         })
     }
 
@@ -77,18 +104,18 @@ impl SelectedQueryScalar2 {
     /// Replay can visit this dependency without copying the polynomials
     /// or forming the complementary numerator.
     pub(crate) fn source_point(&self) -> &crate::CurvePoint2 {
-        &self.source.source
+        &self.data.source.source
     }
 
     #[cfg(feature = "svg")]
     /// Identifies shared recipe storage and complement state while writing the native definition graph.
     pub(crate) fn replay_storage_key(&self) -> (bool, *const ()) {
-        (self.complement, Arc::as_ptr(&self.source).cast())
+        (self.complement, Arc::as_ptr(&self.data.source).cast())
     }
 
     /// Returns the selected field element in the current chart, subtracting it from one for a complement.
     pub(crate) fn value(&self) -> field::Result<Value> {
-        let value = self.enclosure.value();
+        let value = self.data.enclosure.value();
         Ok(if self.complement {
             value.field().constant(Real::one())?.subtract(value)?
         } else {
@@ -96,27 +123,18 @@ impl SelectedQueryScalar2 {
         })
     }
 
-    /// Expresses the current value on its original source. A complement replaces N by D−N and preserves D.
-    pub(crate) fn query(&self) -> PointFormSource2 {
-        let mut query = self.source.as_ref().clone();
-        if self.complement {
-            query.numerator = bivariate_subtract(&query.denominator, &query.numerator);
-        }
-        query
-    }
-
     /// Retain this chart for a fallible consumer. A complement needs a
     /// new numerator but never a copy of the numerator it replaces.
     pub(crate) fn checked_query(&self) -> Classification<PointFormSource2> {
         if !self.complement {
-            return self.source.checked_copy();
+            return self.data.source.checked_copy();
         }
-        let denominator = decided!(copy_bivariate(&self.source.denominator));
-        let Ok(numerator) = denominator.difference(&self.source.numerator) else {
+        let denominator = decided!(copy_bivariate(&self.data.source.denominator));
+        let Ok(numerator) = denominator.difference(&self.data.source.numerator) else {
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         Classification::Decided(PointFormSource2::new(
-            self.source.source.clone(),
+            self.data.source.source.clone(),
             numerator,
             denominator,
         ))
@@ -155,20 +173,31 @@ impl SelectedQueryScalar2 {
         })
     }
 
-    /// Borrows the current enclosure endpoints, including the effect of a chart reversal.
-    pub(crate) fn isolating_bounds(&self) -> (&Real, &Real) {
-        (&self.bounds.lower, &self.bounds.upper)
+    /// Reflect `[a,b]` as `[1−b,1−a]` in the reversed chart. Reversing
+    /// twice reuses the original interval without rebuilding expressions.
+    fn bounds(&self) -> &RealInterval {
+        let original = self.data.enclosure.interval();
+        if self.complement {
+            self.data.reflected.get_or_init(|| RealInterval {
+                lower: Real::one() - &original.upper,
+                upper: Real::one() - &original.lower,
+            })
+        } else {
+            original
+        }
     }
 
-    /// Shares the same recipe and enclosure and transports `[a,b]` to `[1−b,1−a]`.
+    /// Borrow the closed endpoints in the current chart orientation.
+    pub(crate) fn isolating_bounds(&self) -> (&Real, &Real) {
+        let bounds = self.bounds();
+        (&bounds.lower, &bounds.upper)
+    }
+
+    /// Toggle the unit orientation without allocating a second owner.
     pub(crate) fn unit_complement(&self) -> Self {
         Self {
             complement: !self.complement,
-            bounds: RealInterval {
-                lower: Real::one() - &self.bounds.upper,
-                upper: Real::one() - &self.bounds.lower,
-            },
-            ..self.clone()
+            data: Arc::clone(&self.data),
         }
     }
 
@@ -179,19 +208,8 @@ impl SelectedQueryScalar2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         field::finish(|| {
-            let enclosure = field::decided(self.enclosure.refined(steps, policy)?)?;
-            let bounds = enclosure.interval().clone();
-            let value = Self {
-                source: Arc::clone(&self.source),
-                enclosure,
-                bounds,
-                complement: false,
-            };
-            Ok(if self.complement {
-                value.unit_complement()
-            } else {
-                value
-            })
+            let enclosure = field::decided(self.data.enclosure.refined(steps, policy)?)?;
+            Self::with_enclosure(Arc::clone(&self.data.source), enclosure, self.complement)
         })
     }
 
@@ -243,7 +261,7 @@ impl SelectedQueryScalar2 {
                 &numerator[1],
             ))
             .map_err(refused_grid)?;
-            let guard = &self.source.denominator;
+            let guard = &self.data.source.denominator;
             let top = top.product(guard).map_err(refused_grid)?;
             let bottom = bivariate_scale(query.denominator, &denominator[0])
                 .sum(&bivariate_scale(query.numerator, &denominator[1]))
@@ -262,8 +280,9 @@ impl SelectedQueryScalar2 {
         &self,
         _policy: &CurveContext,
     ) -> CurveResult<Classification<crate::BezierParameter2>> {
-        Ok(if self.bounds.lower == self.bounds.upper {
-            Classification::Decided(crate::BezierParameter2::Exact(self.bounds.lower.clone()))
+        let bounds = self.bounds();
+        Ok(if bounds.lower == bounds.upper {
+            Classification::Decided(crate::BezierParameter2::Exact(bounds.lower.clone()))
         } else {
             Classification::Uncertain(UncertaintyReason::Unsupported)
         })
@@ -388,4 +407,68 @@ impl SelectedQueryScalar2 {
             policy,
         )
     }
+}
+
+/// Refusing either owner must not publish a selected parameter. Reversal
+/// shares the original interval and refinement keeps the recipe identity.
+#[cfg(test)]
+#[test]
+fn selected_recipe_owners() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row as deny};
+    use crate::test_support::{bivariate, decided_ok, point, ratio};
+    let source = crate::CurvePoint2::from(point(0, 1));
+    let form = source
+        .rational_form(bivariate(&[&[1]]), bivariate(&[&[4]]))
+        .unwrap();
+    let parameter = || form.parameter();
+    // Earlier field arithmetic can request either layout. The final
+    // owners each have a single strong count and different payloads.
+    let point_owner =
+        matching_rows::<(usize, PointFormSource2)>(1, || drop(parameter().unwrap())) - 1;
+    let bounds_owner =
+        matching_rows::<(usize, QueryEnclosure)>(1, || drop(parameter().unwrap())) - 1;
+    for result in [
+        deny::<(usize, PointFormSource2), _>(1, point_owner, parameter),
+        deny::<(usize, QueryEnclosure), _>(1, bounds_owner, parameter),
+    ] {
+        assert!(
+            matches!(result, Err(crate::ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==crate::CurveOperation2::Evaluation)
+        );
+    }
+    let scalar = parameter().unwrap();
+    let query = scalar.as_polynomial_query().unwrap();
+    let reverse = query.unit_complement();
+    assert!(Arc::ptr_eq(&query.data, &reverse.data));
+    // The first enclosure of 1/4 is [0,1]. The reversed lower
+    // bound advances to 1/2 before the next bisection hits 3/4.
+    let unit = (&Real::zero(), &Real::one());
+    assert_eq!(query.isolating_bounds(), unit);
+    assert_eq!(reverse.isolating_bounds(), unit);
+    assert!(std::ptr::eq(
+        reverse.bounds(),
+        query.unit_complement().bounds()
+    ));
+    assert!(std::ptr::eq(
+        query.bounds(),
+        reverse.unit_complement().bounds()
+    ));
+    let refine = || reverse.refined(1, &CurveContext::STRICT);
+    let last = matching_rows::<(usize, QueryEnclosure)>(1, || drop(decided_ok(refine()))) - 1;
+    assert!(matches!(
+        deny::<(usize, QueryEnclosure), _>(1, last, refine).unwrap(),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    let refined = decided_ok(refine());
+    assert_eq!(reverse, refined);
+    assert!(!Arc::ptr_eq(&reverse.data, &refined.data));
+    assert_eq!(refined.isolating_bounds(), (&ratio(1, 2), &Real::one()));
+    assert_eq!(reverse.isolating_bounds(), unit);
+    let exact = decided_ok(refined.refined(1, &CurveContext::STRICT));
+    let expected = ratio(3, 4);
+    assert_eq!(exact.isolating_bounds(), (&expected, &expected));
+    let quarter = ratio(1, 4);
+    assert_eq!(
+        exact.unit_complement().isolating_bounds(),
+        (&quarter, &quarter)
+    );
 }

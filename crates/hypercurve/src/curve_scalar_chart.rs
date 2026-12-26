@@ -8,14 +8,39 @@ use crate::{
 };
 
 impl CurveParameter2 {
-    /// Returns a source-bound rational query recipe when this parameter retains one.
-    ///
-    /// The point, selected roots and original denominator travel together. Replay
-    /// through [`crate::CurvePointRationalForm2::parameter`] validates the recipe;
-    /// this view is not an independently materialized coordinate or proof flag.
+    /// Legacy inspection. Absence also covers a refused copy or interrupted work.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use retained_rational_form to distinguish absence from a refused recipe"
+    )]
     pub fn rational_form_source(&self) -> Option<crate::CurvePointRationalForm2> {
+        self.retained_rational_form().ok().flatten()
+    }
+
+    /// Copy the rational query retained by this parameter, if present.
+    ///
+    /// Only a stored query supplies a recipe. Other scalar representations
+    /// give `Ok(None)` even when their values admit a rational expression.
+    /// Reversal changes N/D to (D−N)/D on the same selected point. All
+    /// original pole exclusions remain in D. Binary operand history belongs
+    /// to the original form and is absent from the scalar.
+    ///
+    /// A refused grid or row gives a construction blocker with
+    /// [`UncertaintyReason::StorageUnavailable`]. The active work scope
+    /// is checked before and after copying a retained query. Replay with
+    /// [`crate::CurvePointRationalForm2::parameter`] checks the quotient again.
+    pub fn retained_rational_form(
+        &self,
+    ) -> ExactCurveResult<Option<crate::CurvePointRationalForm2>> {
         self.as_polynomial_query()
-            .map(|parameter| crate::CurvePointRationalForm2::retained_query(parameter.query()))
+            .map(|query| {
+                ExactCurveError::decided(
+                    CurveOperation2::Construction,
+                    crate::policy::classify_with_work(|| query.checked_query()),
+                )
+                .map(crate::CurvePointRationalForm2::retained_query)
+            })
+            .transpose()
     }
 
     /// Borrows a retained affine point definition when it authored this value.

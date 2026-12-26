@@ -3,6 +3,7 @@
 use super::parallel::RawParallelSource;
 use super::selection::RawSelection;
 use super::*;
+use crate::reservation::{collect_geometry, push_geometry};
 use hypercurve::{CurvePointDefinition2, Similarity2};
 
 /// Bivariate quotient defining two output coordinates over one source point.
@@ -227,7 +228,7 @@ impl GraphEncoder {
                 *left_normal,
             )?,
         };
-        self.planar_points.push((point.clone(), index));
+        push_geometry(&mut self.planar_points, (point.clone(), index))?;
         Ok(RawPlanarPoint::Reference(index))
     }
 
@@ -276,14 +277,11 @@ impl GraphEncoder {
         coefficients: &[hypercurve::CurvePointRationalForm2],
         root: &hypersolve::IsolatedRootInterval,
     ) -> Result<usize, PersistenceError> {
-        let coefficients = coefficients
-            .iter()
-            .map(|coefficient| {
-                // Reuse the selected-parameter graph instead of expanding
-                // repeated coefficient dependencies into an archive tree.
-                self.curve_parameter(&coefficient.parameter().map_err(GeometryError::from)?)
-            })
-            .collect::<Result<_, PersistenceError>>()?;
+        let coefficients = collect_geometry(coefficients.iter().map(|coefficient| {
+            // Reuse the selected-parameter graph instead of expanding
+            // repeated coefficient dependencies into an archive tree.
+            self.curve_parameter(&coefficient.parameter().map_err(GeometryError::from)?)
+        }))?;
         let raw = RawPlanarPoint::SelectedPolynomialRoot {
             coefficients,
             interval: [root.lower.clone(), root.upper.clone()],
@@ -462,20 +460,18 @@ impl SelectionGraph {
                 interval: [lower, upper],
                 exact_root,
             } => {
-                let coefficients = coefficients
-                    .into_iter()
-                    .map(|coefficient| {
-                        let RawParameter::Selected(index) = coefficient else {
-                            return Err(GeometryError::UnrepresentableParameter.into());
-                        };
-                        self.curve_parameter(RawParameter::Selected(index))?
-                            .rational_form_source()
-                            .ok_or(PersistenceError::InvalidReference {
-                                kind: "selected polynomial coefficient",
-                                index,
-                            })
-                    })
-                    .collect::<Result<_, _>>()?;
+                let coefficients = collect_geometry(coefficients.into_iter().map(|coefficient| {
+                    let RawParameter::Selected(index) = coefficient else {
+                        return Err(GeometryError::UnrepresentableParameter.into());
+                    };
+                    self.curve_parameter(RawParameter::Selected(index))?
+                        .retained_rational_form()
+                        .map_err(GeometryError::from)?
+                        .ok_or(PersistenceError::InvalidReference {
+                            kind: "selected polynomial coefficient",
+                            index,
+                        })
+                }))?;
                 CurvePointDefinition2::SelectedPolynomialRoot {
                     coefficients,
                     root: hypersolve::IsolatedRootInterval {

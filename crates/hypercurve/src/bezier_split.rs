@@ -162,7 +162,7 @@ impl CurveParameter2 {
     pub(crate) fn from_polynomial_query(
         parameter: crate::selected_query_scalar::SelectedQueryScalar2,
     ) -> Self {
-        Self::from_selected_scalar(SelectedScalar2::Polynomial(std::sync::Arc::new(parameter)))
+        Self::from_selected_scalar(SelectedScalar2::Polynomial(parameter))
     }
 
     /// Borrow a stored point query without evaluating or projecting it.

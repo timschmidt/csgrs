@@ -1,7 +1,6 @@
 //! Arithmetic aligns retained coordinate fields before combining expressions.
 
 use super::*;
-use hypersolve::bivariate_arithmetic::bivariate_add;
 
 /// Selects the polynomial numerator and guarded denominator to build in the common field.
 #[derive(Clone, Copy)]
@@ -89,35 +88,38 @@ impl CurvePointRationalForm2 {
             let common_denominator =
                 matches!(operation, Operation::Add | Operation::Subtract) && same_denominator;
             let numerator = match operation {
-                Operation::Add if common_denominator => {
-                    bivariate_add(&first.numerator, &second.numerator)
-                }
+                Operation::Add if common_denominator => first.numerator.sum(&second.numerator),
                 Operation::Subtract if common_denominator => {
-                    bivariate_subtract(&first.numerator, &second.numerator)
+                    first.numerator.difference(&second.numerator)
                 }
                 Operation::Add | Operation::Subtract => {
-                    let a = bivariate_multiply(&first.numerator, &second.denominator);
-                    let b = bivariate_multiply(&second.numerator, &first.denominator);
+                    let a = first
+                        .numerator
+                        .product(&second.denominator)
+                        .map_err(grid_error)?;
+                    let b = second
+                        .numerator
+                        .product(&first.denominator)
+                        .map_err(grid_error)?;
                     if matches!(operation, Operation::Add) {
-                        bivariate_add(&a, &b)
+                        a.sum(&b)
                     } else {
-                        bivariate_subtract(&a, &b)
+                        a.difference(&b)
                     }
                 }
-                Operation::Multiply => bivariate_multiply(&first.numerator, &second.numerator),
-                Operation::Divide => bivariate_multiply(&first.numerator, &second.denominator),
-            };
+                Operation::Multiply => first.numerator.product(&second.numerator),
+                Operation::Divide => first.numerator.product(&second.denominator),
+            }
+            .map_err(grid_error)?;
             let denominator = if common_denominator {
                 decided!(copy_bivariate(&first.denominator), Ok)
             } else {
-                bivariate_multiply(
-                    &first.denominator,
-                    if matches!(operation, Operation::Divide) {
-                        &second.numerator
-                    } else {
-                        &second.denominator
-                    },
-                )
+                let factor = if matches!(operation, Operation::Divide) {
+                    &second.numerator
+                } else {
+                    &second.denominator
+                };
+                first.denominator.product(factor).map_err(grid_error)?
             };
             // Division by b/e is defined only where the original e is
             // nonzero. Keep that guard in the replayable denominator even
@@ -126,8 +128,10 @@ impl CurvePointRationalForm2 {
             let (numerator, denominator) =
                 if matches!(operation, Operation::Divide) && !same_denominator {
                     (
-                        bivariate_multiply(&numerator, &second.denominator),
-                        bivariate_multiply(&denominator, &second.denominator),
+                        numerator.product(&second.denominator).map_err(grid_error)?,
+                        denominator
+                            .product(&second.denominator)
+                            .map_err(grid_error)?,
                     )
                 } else {
                     (numerator, denominator)
@@ -139,7 +143,11 @@ impl CurvePointRationalForm2 {
             )))
         })?;
         let mut result = source.rational_form(numerator, denominator)?;
-        result.operands = Some(std::sync::Arc::new([self.try_clone()?, other.try_clone()?]));
+        result.operands = Some(
+            crate::storage::share([self.try_clone()?, other.try_clone()?]).map_err(|cause| {
+                ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
+            })?,
+        );
         Ok(result)
     }
 }

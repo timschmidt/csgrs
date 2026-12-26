@@ -61286,6 +61286,166 @@ Local evidence branch `rustdoc-polynomial-identities-20261226` at
 `docs/evidence/2026-12-26-polynomial-identities`
 (221 files, 1,596,697 bytes, digest `f0558b0066e2a77b1f1fa374da54e3a49b9e0c10cfc070ee76440d31cd21b2b1`).
 
+## Retained rational queries (26 December 2026)
+
+**Scope.** Started at `10a30bad64a0453afd1ea09a1dbeba1ebcd6f52c`.
+P6, P9–P11, P14–P15, P17–P20, P27, P30 and P35–P37 govern
+selected point arithmetic, chart transport, typed interruption and
+native replay. Read the following seven files in full.
+
+- `crates/hypercurve/src/selected_scalar.rs`
+  (`6b64b950714c835926fe2a23b8d5dfe03d6ddc97fd4f7b074bd084784a53843f`).
+  Bézier, point query, selected fiber and recursive projective values
+  dispatch to their own sign and refinement predicates. Representation
+  equality stays within one variant. A point query can compare in the
+  joined field. Reversing a mixed comparison reverses the order.
+  Strict separation refines with n ↦ 2n+1 to find a scalar in the gap.
+  The selected-fiber coefficient row still needs a checked allocation.
+- `crates/hypercurve/src/selected_query_scalar.rs`
+  (`8da7aac891535cc12608dcb432c9ccb6d82c2d465bb824850d08c72a4ff52a8a`).
+  The orientation shares the selected point recipe and its enclosure.
+  Both owners now admit refusal. Reversal toggles traversal and the
+  first request for reversed bounds caches [1−b,1−a] for [a,b].
+  Refinement keeps the source identity and starts a fresh bounds cache.
+  A recipe copy checks both grids. Differential queries retain the
+  original selection when evaluating derivatives.
+- `crates/hypercurve/src/curve_point/rational.rs`
+  (`34c714376138d80ae6d93b196899a72663f5ec2ee275b6a43cb90706bb89a350`).
+  The source must certify a nonzero denominator. Same-source comparisons
+  use the signs of the denominator product and cross-difference.
+  Comparison with a real scales the denominator. Distinct sources
+  retain the parameter comparison path. Each temporary grid now has a
+  failure channel. `into_recipe` transfers the source and both buffers
+  and drops separate operand history. An explicit ordinary clone can
+  still allocate.
+- `crates/hypercurve/src/curve_point/rational/arithmetic.rs`
+  (`fb8f585a8911cadcff52d938d132f265c8df2d8ff54acf8301e110739a8e1872`).
+  After source alignment, sums can share a denominator. Products and
+  differences use checked grids. Division of a/d by b/e rejects a
+  zero divisor and keeps the e=0 exclusion by retaining a factor e/e
+  when d and e differ. A refused shared pair of operands blocks the
+  result before publication.
+- `crates/hypercurve/src/curve_scalar_chart.rs`
+  (`aaa291bb13a5d45665fb2588e050fdda6e1c10a4149797ea0d603d56afb3b657`).
+  A chart transports a scalar through a finite restriction, reflection
+  or incidence on a proved affine support. The new work-checked getter
+  returns `Ok(None)` only for a representation without a point query.
+  The [legacy adapter](../MIGRATIONS.md#retained-rational-queries-2026-12-26)
+  conflates refusal and absence during its deprecation period.
+  Constructing the affine point's controls and weights still allocates.
+- `crates/hyperbrep/src/persistence/planar_points.rs`
+  (`b32bf01f2532f683971011a49fcbfd2b6df4d38c7f53c0e44b45e3bdb48041a0`).
+  Traced the point definitions through encoding and reconstruction.
+  Selected polynomial coefficients require a sequence of retained
+  point queries. Both directions now reserve its slots and propagate
+  geometry failures. The planar point table checks growth. Direct grid
+  and map copies remain open.
+- `crates/hyperbrep/src/persistence/selection.rs`
+  (`28969ccd5056c7a476e966df1fc9d05387eba52b8a4599b0e6704749c391fe4a`).
+  The graph interns definitions and validates references, including
+  unused records and the interior condition on direct roots. The writer
+  moves both grids with the source and reserves the intern table and
+  record slots. The reader reserves definitions and root flags.
+  A failed inspection propagates through the planar geometry error.
+  JSON keys, boxes, detached supports, roots and pcurve storage need
+  further checks.
+
+Reviewed changed passages in `bezier_split.rs`, `bezier_offset.rs`,
+`bezier_offset/k06_selected_field_bench.rs` and the Hypercurve
+integration targets `polynomial_query_fibers`, `rational_query_guards`,
+`selected_point_definitions` and `selected_query_derivatives`.
+Those passages cover ownership, allocation probes and checked inspection.
+
+**Regression witnesses.** At (0,1) the parent's getter could return
+(1+x⁶)/4 after work denial. Refusing storage in separate processes
+aborted direct and reversed copies, complement subtraction, addition,
+multiplication, form and scalar comparisons and the three shared
+owners. The tests now exercise the following contracts.
+
+- `selected_recipe_owners` targets each final allocation after any
+  earlier same-sized field work. Reversed 1/4 starts enclosed in [0,1],
+  refines through [1/2,1] to 3/4 and restores 1/4 on reversal.
+- `retained_recipe_rows` refuses table, row and history requests,
+  retries arithmetic and comparisons, and checks that transferring
+  the definition moves both buffers. `recipe_copy_cancellation`
+  interrupts a denominator copy under both policies. Retry certifies
+  5/2 on the selected cubic fiber and still rejects the pole y=1.
+- `compare_on_the_original_fiber` requires exactly two polynomial sign
+  dispatches and the correct ordering with a negative denominator at
+  y³=2 under both policies. This detects a discarded same-source
+  result followed by a second comparison.
+- `retained_recipe_archive` preserves the pole x=1 in (1+x⁶)/(4−4x)
+  after refusal and retry. `retained_coefficient_archive` exercises
+  both directions of the coefficient list for t−1.
+
+**Comparison.** Ten release observations matched the parent on grids
+and operand presence or ordering, certainty receipts and dispatch
+traces under STRICT and APPROXIMATE_512. The selected-query archive
+and its re-encoding matched across revisions (4,647 bytes, SHA-256
+`57c0363a1c05c3f62ba9770e897a61b9a0f850cc4a9aa584cf785821b966fb87`).
+Host sizes stayed at 56 bytes for the parameter, 16 for the point,
+72 for the form and 48 for Real. The [tradeoffs](feature-tradeoffs.md#retained-rational-queries-26-december-2026)
+include fewer requests for reversal, longer direct reads and a larger
+development test executable. No general resource bound follows.
+
+**Documentation checks.** Of 102,011 parsed declarations, 100,250
+had literal documentation, up from 100,237 of 101,998. The remaining
+1,761 correspond to 1,758 module references into 1,451 files with
+inner prose and three README inclusions. All 1,250 block-local items
+had prose. The fourteen changed Rust files account for 2,342 direct
+entries among 2,374 declarations. Checked the 32 module references.
+The interval scan retained 440 entries and located three additional
+declarations in the changed files. All 13 inventory tests passed.
+
+Private all-feature Rustdoc checked 4,088 Hypercurve and 1,747
+HyperBREP pages. With defaults disabled the counts were 3,924 and
+1,696. The hidden test builds checked 4,791 and 1,796 pages,
+3,465 and 1,654 fields and all 3,143 and 760 registered tests in
+expansion. Raw inventories flagged 1,784 and 868 derived members.
+The 110 and 61 raw HTML omissions were all
+`core::cmp::Eq::assert_fields_are_eq`. Verified both annotated
+companions separately. Checked 606 public Hypercurve pages and
+58 integration pages across the four edited targets, including
+all 44 expanded integration tests. No broken links were found in
+these builds. Checked 53 rendered passages and five expanded unit
+test descriptions. A complete semantic audit remains open.
+
+**Behavior.** Focused native tests passed 11 Hypercurve and 13
+HyperBREP cases with all features, 9 and 13 with defaults disabled
+and 10 and 2 on 32-bit WASI with dispatch tracing. Debug integration
+passed 64 Hypercurve, 11 HyperBREP, 109 Hyperpath and three root SVG
+cases. The two owning crates passed 21 doc tests. Release passed
+140 Hypercurve and 90 HyperBREP tests in 28 integration targets.
+The seven-case release rerun of `rational_query_guards` includes
+the additional sign-count assertion. These totals overlap.
+
+An external caller compiled with all features and with defaults
+disabled. Each build diagnosed the deprecated getter once.
+Direct and reflected queries agreed on success, the legacy getter
+returned None on denied work and the checked getter reported
+exhaustion. A subsequent call replayed both values exactly under
+each policy.
+
+The broader Hypercurve unit selection passed 1,189 cases in
+release in 1,168.48 seconds. Seven pre-existing ignores cover
+five manual drivers, one long end-to-end benchmark and an open
+independent-source field join. Stopped the duplicate debug selection
+after 1,185 passes. Four cases finished only in release, covering
+the degree-fifteen projected point, constrained oblique fillet
+and both policies for recursive diameter re-offsets. Matched the
+completed debug results by name. The downstream commands ran
+separately.
+
+Formatting, warnings-denied all-feature library and test Clippy for
+Hypercurve and HyperBREP, all-feature library checks for Hyperpath
+and csgrs, Hypercurve fuzz binary checks and patch replay passed.
+Used the owner's focused-check waiver. No full workflow or push.
+
+Local evidence branch `rustdoc-selected-recipes-20261226` at
+`22d1e9c4afab5e19fdf42ff004ab718202c15108` retains
+`docs/evidence/2026-12-26-selected-recipes`
+(158 files, 985,261 bytes, digest `2e0edec8b12945703421cedd0b0281cd2f5162c2c7fbf7816222708ff5854207`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61711,9 +61871,13 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Check the remaining infallible recipe inspection, shared owners
-and spatial persistence of selected queries in
-`crates/hypercurve/src/selected_query_scalar.rs` and HyperBREP.
+Follow [retained rational queries](#retained-rational-queries-26-december-2026)
+into the selected-fiber polynomial row in `crates/hypercurve/src/selected_scalar.rs`
+and the two controls and weights in `crates/hypercurve/src/curve_scalar_chart.rs`.
+Exercise refusal in the direct rational-image, paired-query and
+fiber grid copies in `crates/hyperbrep/src/persistence/planar_points.rs`.
+Check boxed records, JSON interning, detached point sources, root copies
+and pcurve tables in `crates/hyperbrep/src/persistence/selection.rs`.
 Follow [polynomial sections and vertical events](#polynomial-sections-and-vertical-events-26-december-2026)
 into the exchanged chart transpose, shared point owners, reversed
 image copies and map lists during native reload. Exercise isolated

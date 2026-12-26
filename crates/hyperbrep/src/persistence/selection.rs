@@ -7,6 +7,7 @@ use hypercurve::{
 };
 
 use super::*;
+use crate::reservation::{geometry_entry, push_geometry, reserved_geometry_buffer};
 use crate::{GeometricPoint3, Parameter};
 
 /// Parameter payload whose graph references acquire meaning only during replay.
@@ -197,13 +198,17 @@ impl GraphEncoder {
                 self.selection(RawSelection::PointOnChord { chord, point })?,
             ));
         }
-        if let Some(form) = parameter.rational_form_source() {
-            let point = Box::new(self.planar_point(form.source())?);
+        if let Some(form) = parameter
+            .retained_rational_form()
+            .map_err(GeometryError::from)?
+        {
+            let (source, numerator, denominator) = form.into_recipe();
+            let point = Box::new(self.planar_point(&source)?);
             return Ok(RawParameter::Selected(self.selection(
                 RawSelection::RationalForm {
                     point,
-                    numerator: form.numerator().coefficients.clone(),
-                    denominator: form.denominator().coefficients.clone(),
+                    numerator: numerator.coefficients,
+                    denominator: denominator.coefficients,
                 },
             )?));
         }
@@ -261,17 +266,20 @@ impl GraphEncoder {
     }
 
     /// Reuse a byte-identical JSON definition or append it at the next slot. Propagate
-    /// encoding errors before assigning a new index.
+    /// encoding errors or refused table growth before assigning a new index.
+    /// The JSON key and boxed dependencies have separate allocation costs.
     pub(super) fn selection(&mut self, raw: RawSelection) -> Result<usize, PersistenceError> {
         let key = serde_json::to_string(&raw)
             .map_err(|error| PersistenceError::Json(error.to_string()))?;
-        if let Some(index) = self.selections.get(&key) {
-            return Ok(*index);
+        match geometry_entry(&mut self.selections, key)? {
+            std::collections::hash_map::Entry::Occupied(entry) => Ok(*entry.get()),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let index = self.raw.parameters.len();
+                push_geometry(&mut self.raw.parameters, raw)?;
+                entry.insert(index);
+                Ok(index)
+            }
         }
-        let index = self.raw.parameters.len();
-        self.raw.parameters.push(raw);
-        self.selections.insert(key, index);
-        Ok(index)
     }
 
     /// Prefer represented coordinates, then a surface evaluation. For a curve image reuse a
@@ -397,7 +405,7 @@ impl SelectionGraph {
     /// Propagate geometric refusals.
     pub(super) fn validate(raw: RawSelectionGraph) -> Result<Self, PersistenceError> {
         let mut graph = Self {
-            definitions: Vec::with_capacity(raw.parameters.len()),
+            definitions: reserved_geometry_buffer(raw.parameters.len())?,
             point_sources: Vec::new(),
             pcurve_sources: Vec::new(),
             polynomial_sources: raw
@@ -406,7 +414,7 @@ impl SelectionGraph {
                 .map(RawPolynomialSource::into_curves)
                 .collect::<Result<_, _>>()?,
         };
-        let mut roots = Vec::with_capacity(raw.parameters.len());
+        let mut roots = reserved_geometry_buffer(raw.parameters.len())?;
         for selection in raw.parameters {
             let is_root = matches!(&selection, RawSelection::Root { .. });
             let value = match selection {
@@ -672,5 +680,129 @@ mod tests {
         replay_encoder.parameter(&original_replay).unwrap();
         replay_encoder.parameter(&mapped_replay).unwrap();
         assert_eq!(serde_json::to_string(&replay_encoder.raw).unwrap(), json);
+    }
+
+    /// A failed save must leave no dangling parameter reference. Retry
+    /// (1+x⁶)/(4−4x) at x=0, preserving the excluded point x=1 and bytes.
+    #[test]
+    fn retained_recipe_archive() {
+        use crate::reservation::with_refused_reservation as deny;
+        use hypercurve::{CurvePoint2 as Point, ExactCurveError, UncertaintyReason};
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let source = Point::from(CurvePoint2::from_values(0, 1));
+        let mut rows = vec![vec![]; 7];
+        rows[0] = vec![Real::one()];
+        rows[6] = vec![Real::one()];
+        let form = source
+            .rational_form(
+                hypersolve::BivariatePolynomial::new(rows),
+                hypersolve::BivariatePolynomial::new(vec![vec![4.into()], vec![(-4).into()]]),
+            )
+            .unwrap();
+        let parameter = form.parameter().unwrap();
+        let mut encoder = GraphEncoder::default();
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(encoder.curve_parameter(&parameter),
+                Err(PersistenceError::Build(BuildError::Geometry(GeometryError::PlanarCurve(ExactCurveError::Blocked(b)))))
+                if b.reason()==UncertaintyReason::BudgetExhausted && b.operation()==hypercurve::CurveOperation2::Construction));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert!(encoder.raw.parameters.is_empty());
+        let exhausted =
+            PersistenceError::from(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        let mut write = || encoder.curve_parameter(&parameter);
+        for result in [
+            deny::<(String, usize), _>(0, &mut write),
+            deny::<RawSelection, _>(0, &mut write),
+            deny::<(Point, usize), _>(0, &mut write),
+        ] {
+            assert_eq!(result.unwrap_err(), exhausted);
+        }
+        let reference = write().unwrap();
+        assert_eq!(encoder.raw.parameters.len(), 2);
+        let json = serde_json::to_string(&encoder.raw).unwrap();
+        let read = || SelectionGraph::validate(serde_json::from_str(&json).unwrap());
+        for result in [
+            deny::<SelectedGeometry, _>(0, read),
+            deny::<bool, _>(0, read),
+        ] {
+            assert_eq!(result.err(), Some(exhausted.clone()));
+        }
+        let replay = read().unwrap().curve_parameter(reference).unwrap();
+        assert_eq!(
+            parameter.compare(&replay).unwrap(),
+            std::cmp::Ordering::Equal
+        );
+        let mut second = GraphEncoder::default();
+        second.curve_parameter(&replay).unwrap();
+        assert_eq!(serde_json::to_string(&second.raw).unwrap(), json);
+        let recovered = replay.retained_rational_form().unwrap().unwrap();
+        assert_eq!(recovered.numerator(), form.numerator());
+        assert_eq!(recovered.denominator(), form.denominator());
+        let (_, n, d) = recovered.into_recipe();
+        assert!(matches!(
+            Point::from(CurvePoint2::from_values(1, 1)).rational_form(n, d),
+            Err(ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::ZeroRationalPointDenominator,
+                ..
+            })
+        ));
+    }
+
+    /// The selected root of t−1 uses two query references in order.
+    /// Refusing either coefficient list leaves the definition available for replay.
+    #[test]
+    fn retained_coefficient_archive() {
+        use crate::reservation::with_refused_layout as deny;
+        use hypercurve::{CurvePoint2 as Point, CurvePointDefinition2, CurvePointRationalForm2};
+        let source = Point::from(CurvePoint2::from_values(0, 1));
+        let constant = |n: i32| hypersolve::BivariatePolynomial::new(vec![vec![n.into()]]);
+        let root = CurvePointDefinition2::SelectedPolynomialRoot {
+            coefficients: [-1, 1]
+                .map(|n| source.rational_form(constant(n), constant(1)).unwrap())
+                .into(),
+            root: hypersolve::IsolatedRootInterval {
+                lower: Real::one(),
+                upper: Real::one(),
+                exact_root: Some(Real::one()),
+                distinct_root_count: 1,
+            },
+        }
+        .into_point()
+        .unwrap();
+        let exhausted =
+            PersistenceError::from(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        let mut encoder = GraphEncoder::default();
+        assert_eq!(
+            deny::<RawParameter, _>(Some(2), 0, || encoder.planar_point(&root)).unwrap_err(),
+            exhausted
+        );
+        let reference = encoder.planar_point(&root).unwrap();
+        let raw = encoder.finish();
+        assert_eq!(
+            deny::<CurvePointRationalForm2, _>(Some(2), 0, || SelectionGraph::validate(
+                raw.clone()
+            ))
+            .err(),
+            Some(exhausted)
+        );
+        let replay = SelectionGraph::validate(raw)
+            .unwrap()
+            .planar_point(reference)
+            .unwrap();
+        let CurvePointDefinition2::SelectedPolynomialRoot { coefficients, root } =
+            replay.definition().unwrap()
+        else {
+            panic!("lost coefficient references")
+        };
+        assert_eq!(root.exact_root, Some(Real::one()));
+        assert_eq!(coefficients.len(), 2);
+        for (c, value) in coefficients.iter().zip([-1, 1]) {
+            assert_eq!(
+                c.compare_to_real(&value.into()).unwrap(),
+                std::cmp::Ordering::Equal
+            );
+        }
     }
 }

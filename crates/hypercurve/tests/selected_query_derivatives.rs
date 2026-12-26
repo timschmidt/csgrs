@@ -475,7 +475,7 @@ fn selected_query_jets_validate_domains_and_retry_budgets() {
 fn selected_query_derivative_replay_budget_does_not_poison_retry() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
     let (curve, parameter) = selected_query_derivative_source();
-    let form = parameter.rational_form_source().unwrap();
+    let form = parameter.retained_rational_form().unwrap().unwrap();
     let definition = form.source().definition().unwrap();
     let attempt = || {
         let point = definition.clone().into_point()?;
@@ -614,7 +614,7 @@ fn selected_query_derivatives_replay_cold_and_feed_another_operation() {
 #[test]
 fn selected_query_derivatives_keep_similarity_and_retained_chart() {
     let (source, parameter) = selected_query_derivative_source();
-    let t = parameter.rational_form_source().unwrap();
+    let t = parameter.retained_rational_form().unwrap().unwrap();
     let point = t.source();
     let transform = Similarity2::try_from_real_affine(
         0.into(),

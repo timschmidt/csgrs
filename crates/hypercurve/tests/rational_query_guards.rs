@@ -70,7 +70,8 @@ fn rational_quotient_preserves_its_exact_value() {
     let parameter = quotient.parameter().unwrap();
     assert_eq!(
         parameter
-            .rational_form_source()
+            .retained_rational_form()
+            .unwrap()
             .unwrap()
             .compare(&quotient)
             .unwrap(),
@@ -85,7 +86,8 @@ fn rational_quotient_recipe_rejects_the_original_divisor_pole() {
     let recipe = quotient
         .parameter()
         .unwrap()
-        .rational_form_source()
+        .retained_rational_form()
+        .unwrap()
         .unwrap();
     // The changed source remains a valid selected algebraic point. Its y^3=3
     // violates the original divisor's pole guard. A serialized recipe must
@@ -159,7 +161,8 @@ fn rational_quotients_keep_both_guards_and_shared_denominators() {
                 let recipe = quotient
                     .parameter()
                     .unwrap()
-                    .rational_form_source()
+                    .retained_rational_form()
+                    .unwrap()
                     .unwrap();
                 assert_pole(&recipe, cube_point(3));
                 if !shared {
@@ -215,7 +218,8 @@ fn rational_quotient_zero_divisor_and_exhaustion_do_not_become_success() {
                 let recipe = quotient
                     .parameter()
                     .unwrap()
-                    .rational_form_source()
+                    .retained_rational_form()
+                    .unwrap()
                     .unwrap();
                 assert_eq!(recipe.compare(&quotient).unwrap(), Ordering::Equal);
                 assert_pole(&recipe, cube_point(3));
@@ -235,7 +239,8 @@ fn rational_quotient_guards_survive_cold_native_replay_and_subdivision() {
         let curve = &geometry.paths()[0].curves()[0];
         let end = curve.parameter_domain().end();
         let recipe = end
-            .rational_form_source()
+            .retained_rational_form()
+            .unwrap()
             .expect("retained original query recipe");
         assert_pole(&recipe, cube_point(3));
         assert_eq!(
@@ -271,7 +276,10 @@ fn rational_quotient_guards_survive_cold_native_replay_and_subdivision() {
             .end()
             .clone();
         assert_eq!(final_end.compare(end).unwrap(), Ordering::Equal);
-        assert_pole(&final_end.rational_form_source().unwrap(), cube_point(3));
+        assert_pole(
+            &final_end.retained_rational_form().unwrap().unwrap(),
+            cube_point(3),
+        );
         assert!(
             replay.paths()[0]
                 .end()
@@ -342,7 +350,7 @@ fn affine_selected_queries_keep_denominator_degree_values_and_poles() {
                 let mut image = original.parameter().unwrap();
                 for iteration in 1..=32 {
                     image = image.affine_image(&2.into(), &offset.into()).unwrap();
-                    let recipe = image.rational_form_source().unwrap();
+                    let recipe = image.retained_rational_form().unwrap().unwrap();
                     // This checks retained representation cost before a later
                     // iteration could expand an already squared denominator.
                     assert_eq!(recipe.denominator(), &polynomial(&[&[1, 1]]));
@@ -366,11 +374,34 @@ fn affine_selected_queries_keep_denominator_degree_values_and_poles() {
                 .unwrap()
                 .affine_image(&Real::zero(), &7.into())
                 .unwrap();
-            let recipe = constant.rational_form_source().unwrap();
+            let recipe = constant.retained_rational_form().unwrap().unwrap();
             assert_eq!(recipe.compare_to_real(&7.into()).unwrap(), Ordering::Equal);
             assert_eq!(recipe.denominator(), &polynomial(&[&[1, 1]]));
             assert_pole(&recipe, Point2::from_values(0, -1).into());
         });
         assert_eq!(outcome.certainty(), CurveCertainty::Certified);
+    }
+}
+
+/// Comparing on the shared cube-root fiber needs exactly the product
+/// denominator and cross-difference signs. The second divisor is −1, so
+/// the sign of the negative cross-difference must reverse.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn compare_on_the_original_fiber() {
+    use hyperreal::dispatch_trace;
+    let quotient = quotient();
+    let (positive, negative) = quotient.operands().unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        dispatch_trace::reset();
+        let result = dispatch_trace::with_recording(|| {
+            evaluate_under(policy, || positive.compare(negative))
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(result.certified().unwrap().unwrap(), Ordering::Greater);
+        assert_eq!(
+            trace.path_count("hypercurve", "point-polynomial-sign", "dispatch"),
+            2
+        );
     }
 }

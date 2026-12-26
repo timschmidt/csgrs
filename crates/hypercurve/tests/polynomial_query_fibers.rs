@@ -104,7 +104,7 @@ fn selected_fiber_abscissa_has_independent_exact_relations() {
     assert_eq!(value.compare_to_real(&q(3, 8)).unwrap(), Ordering::Less);
     let parameter = value.parameter().unwrap();
     assert!(parameter.as_bezier_parameter().is_none());
-    assert!(parameter.rational_form_source().is_some());
+    assert!(parameter.retained_rational_form().unwrap().is_some());
 }
 
 /// Take the positive square root of a selected ordinate, recover its preimage and feed it into a second graph.
@@ -591,7 +591,8 @@ fn integration_dependent_fiber_quotient_replay_retains_the_original_pole() {
     let recipe = quotient
         .parameter()
         .unwrap()
-        .rational_form_source()
+        .retained_rational_form()
+        .unwrap()
         .unwrap();
     // The reduced value y-1 is finite at y=1, but the original divisor is
     // undefined there. Rebinding the exact recipe must retain that exclusion.

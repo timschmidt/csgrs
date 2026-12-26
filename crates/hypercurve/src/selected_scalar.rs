@@ -27,7 +27,7 @@ pub(crate) enum SelectedScalar2 {
     /// A guarded rational function of the coordinates of a selected point.
     Polynomial(
         /// Shared query recipe and enclosure in the correlated point field.
-        std::sync::Arc<crate::selected_query_scalar::SelectedQueryScalar2>,
+        crate::selected_query_scalar::SelectedQueryScalar2,
     ),
     /// A parameter selected over an already selected coefficient root.
     SelectedFiber(
@@ -132,9 +132,7 @@ impl SelectedScalar2 {
     pub(crate) fn unit_complement(&self) -> Self {
         match self {
             Self::Bezier(parameter) => Self::Bezier(parameter.unit_complement()),
-            Self::Polynomial(parameter) => {
-                Self::Polynomial(std::sync::Arc::new(parameter.unit_complement()))
-            }
+            Self::Polynomial(parameter) => Self::Polynomial(parameter.unit_complement()),
             Self::SelectedFiber(parameter) => Self::SelectedFiber(parameter.unit_complement()),
             Self::RecursiveProjective(parameter) => {
                 Self::RecursiveProjective(parameter.unit_complement())
@@ -167,7 +165,7 @@ impl SelectedScalar2 {
         match self {
             Self::Polynomial(parameter) => Ok(parameter
                 .refined(refinement_steps, policy)?
-                .map(|value| Self::Polynomial(std::sync::Arc::new(value)))),
+                .map(Self::Polynomial)),
             Self::Bezier(parameter) => {
                 let refined = parameter
                     .clone()
@@ -196,7 +194,7 @@ impl SelectedScalar2 {
         match self {
             Self::Polynomial(parameter) => Ok(parameter
                 .affine_image_unbounded(scale, offset, policy)?
-                .map(|value| Self::Polynomial(std::sync::Arc::new(value)))),
+                .map(Self::Polynomial)),
             Self::Bezier(parameter) => Ok(parameter
                 .affine_image_unbounded(scale, offset, policy)?
                 .map(Self::Bezier)),
@@ -220,7 +218,7 @@ impl SelectedScalar2 {
         match self {
             Self::Polynomial(parameter) => Ok(parameter
                 .projective_image_unbounded(numerator, denominator, policy)?
-                .map(|value| Self::Polynomial(std::sync::Arc::new(value)))),
+                .map(Self::Polynomial)),
             Self::Bezier(parameter) => Ok(parameter
                 .projective_image_unbounded(numerator, denominator, policy)?
                 .map(Self::Bezier)),

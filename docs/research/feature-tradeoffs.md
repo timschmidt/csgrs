@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained rational queries (26 December 2026)
+
+Keep the [fallible inspection path](../MIGRATIONS.md#retained-rational-queries-2026-12-26).
+The [audit](rustdoc-audit.md#retained-rational-queries-26-december-2026)
+reproduced process aborts on refused storage and a successful copy
+after work was denied. The checked path preserves the original
+denominator and reports failure to archive writers.
+
+The release probe against `10a30bad6` evaluates a = (1+y³)/(2y⁴−y−1)
+at y³ = 1/2. Reversal reads 1−a. The last row builds the quotient,
+converts it to a parameter, recovers its recipe and compares it with 2.
+Times are median microseconds per 20 warm calls including drop in
+30 alternating process pairs on CPU 13 during other builds. Requests
+and cumulative bytes per call agreed across three warm samples and
+both policies.
+
+| Query | STRICT | APPROXIMATE_512 | Requests | Bytes requested |
+| --- | ---: | ---: | ---: | ---: |
+| Read a | 10.34 → 12.35 | 10.26 → 11.94 | 4 → 4 | 480 → 480 |
+| Read 1−a | 23.46 → 22.81 | 23.00 → 22.21 | 6 → 4 | 744 → 528 |
+| a+a | 1,114.05 → 1,094.09 | 1,094.89 → 1,087.02 | 276 → 276 | 11,624 → 11,616 |
+| (a+a)/a | 3,997.89 → 4,005.31 | 4,033.07 → 3,968.90 | 1,052 → 1,052 | 41,648 → 41,632 |
+| Recover and compare | 28,043.64 → 28,472.08 | 27,999.69 → 28,565.62 | 9,403 → 9,403 | 451,432 → 451,400 |
+
+Direct reads and the full comparison took longer in both samples.
+Recheck these paths on an idle machine when extending storage checks
+to other selected scalars. Reversal avoids a numerator copy.
+The development test executable's text grew from 46,490,335 to
+46,598,863 bytes. These probes establish neither a general speedup
+nor a bound on peak memory or shipped binary size.
+
 ### Polynomial identity certificates (26 December 2026)
 
 Keep the [checked queries](../MIGRATIONS.md#polynomial-identity-certificates-2026-12-26).

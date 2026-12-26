@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use hypersolve::BivariatePolynomial;
-use hypersolve::bivariate_arithmetic::{bivariate_multiply, bivariate_scale, bivariate_subtract};
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 
 use crate::bezier_offset::PointFormSource2;
 use crate::classify::sign_order;
@@ -23,16 +23,18 @@ mod arithmetic;
 /// denominator must be nonzero even when the quotient admits cancellation.
 /// This query view does not reconstruct independent coordinate roots.
 ///
-/// Operations that retain a copy of these grids can report
+/// Copying, comparing and combining these grids can report
 /// [`crate::UncertaintyReason::StorageUnavailable`] before returning a form
-/// or scalar. This covers the copied rows and their coefficients. It does
-/// not bound scalar arithmetic, shared ownership or an explicit [`Clone`].
+/// or scalar. This covers grid and row reservations, the two-operand
+/// history owner and the retained scalar recipe and enclosure owners.
+/// Scalar arithmetic, the source point and explicit [`Clone`] operations
+/// have separate allocation requirements.
 #[derive(Clone)]
 pub struct CurvePointRationalForm2 {
     /// Correlated point and both original grids, including every denominator exclusion.
     recipe: PointFormSource2,
     /// Original binary operands, shared across copies so their checked guards remain inspectable.
-    operands: Option<std::sync::Arc<[Self; 2]>>,
+    operands: Option<triomphe::Arc<[Self; 2]>>,
 }
 
 impl std::fmt::Debug for CurvePointRationalForm2 {
@@ -117,13 +119,26 @@ impl CurvePointRationalForm2 {
         &self.recipe.denominator
     }
 
+    /// Move the point, numerator and denominator out in replay order.
+    ///
+    /// This transfers both grids without copying coefficients. It consumes
+    /// the form and drops any separate binary operand history. The returned
+    /// denominator still includes the original guards. Use [`Self::operands`]
+    /// before consuming the form if the computation history is needed.
+    pub fn into_recipe(self) -> (CurvePoint2, BivariatePolynomial, BivariatePolynomial) {
+        let PointFormSource2 {
+            source,
+            numerator,
+            denominator,
+        } = self.recipe;
+        (source, numerator, denominator)
+    }
+
     /// Compares with an authored value without discarding source correlation.
     pub fn compare_to_real(&self, value: &Real) -> ExactCurveResult<Ordering> {
         resolve(CurveOperation2::Classification, |policy| {
-            let residual = bivariate_subtract(
-                self.numerator(),
-                &bivariate_scale(decided!(copy_bivariate(self.denominator()), Ok), value),
-            );
+            let scaled = bivariate_scale(decided!(copy_bivariate(self.denominator()), Ok), value);
+            let residual = self.numerator().difference(&scaled).map_err(grid_error)?;
             crate::bezier_offset::point_rational_form_sign(
                 self.source(),
                 &residual,
@@ -139,14 +154,24 @@ impl CurvePointRationalForm2 {
         resolve(CurveOperation2::Classification, |policy| {
             if self.recipe.same_source(&other.recipe) {
                 // Subtract in the joint field before constructing any image.
-                let residual = bivariate_subtract(
-                    &bivariate_multiply(self.numerator(), other.denominator()),
-                    &bivariate_multiply(other.numerator(), self.denominator()),
-                );
+                let residual = {
+                    let left = self
+                        .numerator()
+                        .product(other.denominator())
+                        .map_err(grid_error)?;
+                    let right = other
+                        .numerator()
+                        .product(self.denominator())
+                        .map_err(grid_error)?;
+                    left.difference(&right).map_err(grid_error)?
+                };
                 return crate::bezier_offset::point_rational_form_sign(
                     self.source(),
                     &residual,
-                    &bivariate_multiply(self.denominator(), other.denominator()),
+                    &self
+                        .denominator()
+                        .product(other.denominator())
+                        .map_err(grid_error)?,
                     policy,
                 )
                 .map(|sign| sign.map(sign_order));
@@ -210,6 +235,12 @@ impl CurvePointRationalForm2 {
     }
 }
 
+/// Keep refused polynomial tables and rows on the curve storage channel.
+/// The operation boundary attaches classification or construction context.
+fn grid_error(_: std::collections::TryReserveError) -> crate::CurveError {
+    crate::CurveError::StorageUnavailable
+}
+
 /// Runs a classified query in the principal context and attaches the operation
 /// to any kernel error or undecided predicate.
 fn resolve<T>(
@@ -259,7 +290,12 @@ mod tests {
                 CurveOperation2::Evaluation,
             );
         }
-        let replay = form.parameter().unwrap().rational_form_source().unwrap();
+        let replay = form
+            .parameter()
+            .unwrap()
+            .retained_rational_form()
+            .unwrap()
+            .unwrap();
         assert_eq!(replay.source(), form.source());
         assert_eq!(replay.numerator(), form.numerator());
         assert_eq!(replay.denominator(), form.denominator());
@@ -363,7 +399,9 @@ mod tests {
             let Classification::Decided(image) = image else {
                 panic!("retry declined")
             };
-            let form = CurvePointRationalForm2::retained_query(image.query());
+            let form = CurvePointRationalForm2::retained_query(crate::test_support::decided(
+                image.checked_query(),
+            ));
             assert_eq!(form.compare_to_real(&expected).unwrap(), Ordering::Equal);
             assert!(matches!(
                 CurvePoint2::from(point(0, 1))
@@ -419,7 +457,8 @@ mod tests {
                     let replay = quotient
                         .parameter()
                         .unwrap()
-                        .rational_form_source()
+                        .retained_rational_form()
+                        .unwrap()
                         .unwrap();
                     assert_eq!(replay.denominator(), quotient.denominator());
                     replay.compare_to_real(&2.into()).unwrap()
@@ -447,6 +486,129 @@ mod tests {
                 4
             );
             assert_eq!(result.certified().unwrap(), Ordering::Equal);
+        }
+    }
+
+    /// On (0,1), (1+x⁶)/4 and its reverse have the same divisor.
+    /// A failed copy, residual or guarded product cannot change the operands.
+    #[test]
+    fn retained_recipe_rows() {
+        use crate::bezier_offset::refuse_matching_row as deny;
+        use CurveOperation2::{Classification as Compare, Construction};
+        let source = CurvePoint2::from(point(0, 1));
+        let a = source
+            .rational_form(p(&[&[1], &[], &[], &[], &[], &[], &[1]]), p(&[&[4]]))
+            .unwrap();
+        let b = source.rational_form(p(&[&[2]]), p(&[&[4]])).unwrap();
+        let value = a.parameter().unwrap();
+        let reversed = value.unit_complement().unwrap();
+        assert!(
+            crate::CurveParameter2::from(Real::one())
+                .retained_rational_form()
+                .unwrap()
+                .is_none()
+        );
+        for parameter in [&value, &reversed] {
+            let get = || parameter.retained_rational_form();
+            refused(deny::<Vec<Real>, _>(7, 0, get), Construction);
+            refused(with_refused_workspace(1, 0, get), Construction);
+            crate::test_support::after_denial(|| {
+                assert!(matches!(get(), Err(ExactCurveError::Blocked(b))
+                    if b.reason()==UncertaintyReason::BudgetExhausted && b.operation()==Construction));
+            });
+            let recipe = get().unwrap().unwrap();
+            assert!(recipe.operands().is_none());
+            let numerator = recipe.numerator().coefficients.as_ptr();
+            let denominator = recipe.denominator().coefficients.as_ptr();
+            let (point, n, d) = recipe.into_recipe();
+            assert_eq!(point, source);
+            assert_eq!(n.coefficients.as_ptr(), numerator);
+            assert_eq!(d.coefficients.as_ptr(), denominator);
+            assert_eq!(&d, a.denominator());
+            if parameter == &value {
+                assert_eq!(&n, a.numerator());
+            } else {
+                assert_eq!(n, p(&[&[3], &[0], &[0], &[0], &[0], &[0], &[-1]]));
+            }
+            let replay = point.rational_form(n, d).unwrap().parameter().unwrap();
+            assert_eq!(replay.compare(parameter).unwrap(), Ordering::Equal);
+        }
+        refused(
+            deny::<Vec<Real>, _>(7, 0, || a.compare_to_real(&0.into())),
+            Compare,
+        );
+        for skip in 0..2 {
+            refused(deny::<Vec<Real>, _>(7, skip, || a.compare(&b)), Compare);
+        }
+        assert_eq!(a.compare(&b).unwrap(), Ordering::Less);
+        assert_eq!(a.compare_to_real(&0.into()).unwrap(), Ordering::Greater);
+        let add = || a.add(&b);
+        let sub = || a.subtract(&b);
+        let mul = || a.multiply(&b);
+        let div = || a.divide(&b);
+        for (op, expected) in [
+            (&add as &dyn Fn() -> _, ratio(3, 4)),
+            (&sub, ratio(-1, 4)),
+            (&mul, ratio(1, 8)),
+            (&div, ratio(1, 2)),
+        ] {
+            refused(deny::<Vec<Real>, _>(7, 0, op), Construction);
+            let result = op().unwrap();
+            assert_eq!(result.compare_to_real(&expected).unwrap(), Ordering::Equal);
+            assert!(result.operands().is_some());
+        }
+        refused(
+            deny::<(usize, [CurvePointRationalForm2; 2]), _>(1, 0, add),
+            Construction,
+        );
+        let retry = add().unwrap();
+        let (left, right) = retry.operands().unwrap();
+        assert_eq!(left.numerator(), a.numerator());
+        assert_eq!(right.numerator(), b.numerator());
+    }
+
+    /// Interrupt a retained denominator copy on each policy. Retrying a
+    /// reversed cubic-fiber value must still exclude y=1 after transfer.
+    #[test]
+    fn recipe_copy_cancellation() {
+        let original = selected().parameter().unwrap();
+        let reversed = original.unit_complement().unwrap();
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let get = || reversed.retained_rational_form();
+            let token = crate::CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy,
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result =
+                        crate::storage::interrupt_workspace(5, 0, Some(token.clone()), get);
+                    assert!(
+                        matches!(result,Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(
+                attempt.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            let form = crate::evaluate_under(policy, get)
+                .certified()
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(form.compare_to_real(&ratio(5, 2)).unwrap(), Ordering::Equal);
+            let (_, n, d) = form.into_recipe();
+            assert!(matches!(
+                CurvePoint2::from(point(0, 1)).rational_form(n, d),
+                Err(ExactCurveError::Invalid {
+                    cause: crate::CurveError::ZeroRationalPointDenominator,
+                    ..
+                })
+            ));
         }
     }
 }
