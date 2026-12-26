@@ -63280,6 +63280,131 @@ Local evidence branch `rustdoc-matrix-division-20261226` at
 `docs/evidence/2026-12-26-matrix-division`
 (135 files, 915,218 bytes, digest `e35dd8b6bda5db3ea8cc0bd1925d96ac3b9fad0a54a3da62c55005e0e22c157c`).
 
+## Axis frames and assembly failures (26 December 2026)
+
+Parent `8977b2d53`. Reviewed the changed paths and their consumers
+for P1, P3, P4, P6, P8, P10, P19, P30 and P35–P37. The domain is
+checked native 3D directions, rigid assembly placements, dimensions
+and the first ring of sampled frusta and arrows. This is a targeted
+revisit of existing files, with separate inventory and rendered checks.
+
+### Direction and seed evidence
+
+In `crates/hyperlattice/src/vector.rs`, checked normalization first
+requires a structural nonzero lane. An all-zero input gives
+`DivideByZero` and an unresolved input without a nonzero witness gives
+`UnknownZero`. The non-dyadic rational specialization can share a
+scale. Otherwise the square root and reciprocal still have to succeed
+after the structural gate. In particular, a nonzero coordinate alone
+does not discharge the square root's precision requirement.
+
+The parent discarded all first-tangent errors. For
+`(1, t, sin(1) - sin(1 + t))` at `t = 2^-1100`, normalizing X crossed
+with the unit direction exhausted precision. Y succeeded. Refining the
+third coordinate to −1400 allowed X instead, changing the sign of the
+first tangent's Z component. A separate input with two unresolved
+small components rejected an already orthogonal second tangent.
+
+After the input gate, a single symbolic lane and a nonzero rational
+projection select the positive axis of that lane. Its cross with the
+original direction eliminates the symbolic coordinate algebraically.
+Normalization keeps the orientation because the direction's length is
+positive. For a perpendicular unit pair the squared cross length is
+one by Lagrange's identity. This avoids another scalar decision for
+symbolic inputs. Fully rational inputs retain the checked second
+normalization. In the fallback, a zero, unresolved or exhausted first
+projection permits another seed. Exhaustion takes priority over
+unknown zero if none succeeds. Other errors propagate immediately.
+No claim is made that all terminal branches are reachable.
+
+`crates/hyperlattice/tests/vector.rs` retains the cold and refined
+case, three cyclic projections, unresolved components and an exhausted
+X projection with π as the leading coordinate. The latter still
+succeeds through Y. Counts for X, Z and the mixed projection are
+3/4, 2/3 and 2/2 crosses/normalizations. Roll can still depend on
+storage or fallback sign evidence for other directions. A general
+cache-independent selection remains open.
+
+### Assembly, measurement and sampling
+
+On the parent, the same absence represented zero and undecided
+directions, rejected up vectors, unusable dimensions and failed
+normalization after public mutation. In `src/parts/scalar.rs`,
+`src/parts/metadata.rs` and `src/parts/attachment.rs`, strict direction
+checks now retain predicate and storage errors. Construction admits
+the axis alone. `child.mate(&parent)` normalizes current fields,
+rejects the axial component of an explicit up vector and forms
+child and parent bases in that order. It preserves the scalar cause.
+`src/parts/assembly.rs` retains the partial drawing's text blocker
+contract. Updated `src/parts/mod.rs`, `src/parts/blueprint.rs` and
+`examples/assembly_manual.rs` directly. The blueprint benchmark and
+fuzz target already unwrap a fixed positive Z fixture.
+
+In `src/parts/dimension.rs`, axial length admission and the component
+checks preserve strict failures. Even after two nonzero coordinates,
+the third sign remains required. A single nonzero lane supplies its
+absolute value. Other nonzero displacements require the Euclidean
+norm. The drawing offset does not participate. In `src/solid.rs`,
+the original displacement selects ring roll before normalization can
+obscure a rational projection. Automatic roll and sampled positions
+can change. [Caller changes](../MIGRATIONS.md#frame-selection-and-assembly-errors-2026-12-26)
+include explicit up vectors for applications that require a given roll.
+
+`tests/transform_failures.rs` checks a strict unresolved sine identity,
+invalid dimensions, exact single and multiple component lengths,
+zero and parallel up vectors, mutated frames and the error source.
+The explicit frame maps X, Y, Z to Y, Z, X without scaling by the
+axis lengths. Mixed-coordinate frustum and arrow samples exercise
+the tangent through the consuming APIs. The two SVGs and Markdown
+manual were byte-identical to the parent's output on the example.
+
+### Verification and limits
+
+All 294 all-feature Hyperlattice tests including doctests passed.
+Focused no-default checks covered vectors, geometry, matrix consumers
+and doctests. WASI ran 34 vector and surface tests with tracing.
+The selected Hyperbrep cylinder, cone, sphere and revolution tests
+passed 126 cases. The root assembly and solid filters passed 27 and
+25 tests with all features and no defaults respectively. The latter
+configuration also passed 21 primitive and cache tests. All 17 transform tests passed in both configurations.
+Three fuzz targets checked and the blueprint benchmark compiled.
+Workspace formatting and affected Clippy checks passed. The benchmark
+requires attributed and was linted with all features. The additional
+package loop ended after the all-feature run. The no-default run was
+limited to the affected suites.
+
+Public, private and hidden library builds and local link checks
+passed in both configurations. JSON counted 1,497/1,472 documented
+non-derived entries in Hyperlattice and 2,256/1,117 in csgrs.
+Checked the seven fallible signatures in each configuration. Raw
+private pages still lack 43/43 and 66/60 generated equality checks
+respectively. Verified separate generated-member notes and their
+rendered indexes. These are supplementary coverage. Expanded tests matched
+the documented functions for 26 vector, eight surface and 17 transform
+tests under all features and 41 root library tests without defaults.
+The assembly example and selected integration roots also passed
+private hidden-item rendering and link checks.
+
+The twelve changed Rust files had 738 literal declarations of 740.
+The cache and uncertainty modules have inner documentation. The
+repository scan found 1,250 of 1,250 documented block-local entries,
+100,357 literal declarations of 102,122 and the same 1,765 nonliteral
+entries as the parent. Neither inventory establishes whole-stack
+semantic coverage. The interval inventory retained its eleven affected
+candidate rows and all 531 review records. Thirteen inventory tests
+passed. Reapplied the two evidence patches to a parent export and
+verified all fifteen files preceding this entry and manifest update.
+
+[Measured tradeoffs](feature-tradeoffs.md#axis-frames-and-assembly-failures-26-december-2026)
+include 1,496 additional release object text bytes and one fewer
+allocation per measured dimension. No general speed claim, shipped
+image measurement, universal frame stability or full CI run.
+
+Local evidence branch `rustdoc-axis-frame-20261226` at
+`ddb8d6bee282ac7311f883e3d663c32321d9ef38` retains
+`docs/evidence/2026-12-26-axis-frame`
+(134 files, 624,493 bytes, digest `8a0612b83ce81791a145c432cbee7820a46bda8580eceed116d7aaaba5266613`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63723,10 +63848,12 @@ Check later lifted-site matching and plane predicates in
 Follow Sturm projections and infallible analysis into their callers
 from `crates/hypersolve/src/root_isolation.rs` and
 `crates/hypersolve/src/analysis.rs`. Follow
-[right division and scalar failures](#right-division-and-scalar-failures-26-december-2026)
-through seed selection in `Vector3::orthonormal_basis_checked` in
-`crates/hyperlattice/src/vector.rs`. Check which scalar errors can reach
-the first normalization and which permit another seed. Review the
+[axis frames and assembly failures](#axis-frames-and-assembly-failures-26-december-2026)
+through fallback roll for multiple symbolic coordinates in
+`crates/hyperlattice/src/vector.rs`. Check whether the B-rep caller
+needs an authored reference direction before normalizing its input.
+Review projection comparisons and glyph bounds in
+`src/parts/dimension.rs`. Review the
 trusted shape assumptions in named triangular quotients separately.
 Check typed storage refusal for the witnessed slab and rollback rows in
 `crates/hyperlimit/src/predicates/dop.rs`.

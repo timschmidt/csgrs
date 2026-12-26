@@ -1,20 +1,34 @@
-//! Shared exact comparisons for assembly frames and drawings.
+//! Strict comparisons for assembly frames and drawings.
 //!
-//! Ordering goes through `hyperlimit` with the crate predicate policy. A
-//! comparison that the policy cannot decide stays `None` so callers can record
-//! an unknown drawing or reject a frame, instead of substituting a float test.
+//! Direction and dimension admission preserve predicate failures in [`crate::Error`].
+//! Optional drawing comparisons still return `None` when the ordering is unknown.
 
 use std::cmp::Ordering;
 
 use hyperlattice::{Matrix4, Point3, Real, Vector3};
 
-/// Classifies squared length under the crate's strict policy and tests its decided sign for zero.
-/// `None` discards the native uncertainty reason; no approximate terminal is consumed.
-pub(super) fn vector_is_zero(vector: &Vector3) -> Option<bool> {
+use crate::context::GeometryDecisions;
+use crate::{Error, GeometryContext};
+
+/// Decide whether the squared length is zero under the strict modeling policy.
+/// The predicate label accompanies any undecided sign or storage refusal.
+pub(super) fn vector_is_zero(
+    vector: &Vector3,
+    predicate: &'static str,
+) -> Result<bool, Error> {
     let length_squared = vector.dot(vector);
-    hyperlimit::classify_real_sign(&length_squared, crate::PREDICATE_POLICY)
-        .value()
-        .map(|sign| sign == hyperlimit::Sign::Zero)
+    let sign =
+        GeometryDecisions::new(GeometryContext::STRICT).sign(&length_squared, predicate)?;
+    Ok(sign == hyperreal::RealSign::Zero)
+}
+
+/// Require a nonzero direction without normalizing it. Only a proved zero
+/// becomes a parameter error. Sign admission alone supplies no unit vector.
+pub(super) fn require_direction(vector: &Vector3, name: &'static str) -> Result<(), Error> {
+    if vector_is_zero(vector, name)? {
+        return Err(Error::ZeroParameter { name });
+    }
+    Ok(())
 }
 
 /// Compares scalar values strictly, returning absence rather than a guessed ordering on uncertainty.

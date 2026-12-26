@@ -7,8 +7,11 @@
 //! without it, annotations contain only projected line segments. Drawing entities
 //! do not establish visibility or certify the measured object's geometry.
 
+use crate::GeometryContext;
+use crate::context::GeometryDecisions;
 use crate::errors::ValidationError;
 use hyperlattice::{Point3, Real, Vector3};
+use hyperreal::RealSign;
 
 #[cfg(feature = "hershey-text")]
 use super::blueprint::ProjectedPoint2;
@@ -38,14 +41,18 @@ pub struct Dimension {
 
 /// Dimension between two points.
 ///
-/// Checks each displacement component with the crate's strict predicate policy.
-/// Returns `None` for a zero displacement, any undecided component sign, or a
-/// native square-root failure; those reasons are not distinguished. A single
-/// nonzero component uses its absolute value, otherwise the length is `sqrt(d·d)`.
-/// Stores the offset unchanged without checking its direction or magnitude.
-pub fn dimension(start: Point3, end: Point3, offset: Vector3) -> Option<Dimension> {
+/// Checks displacement components in XYZ order under the strict policy.
+/// Coincident endpoints give [`ValidationError::ZeroParameter`]. Missing
+/// sign evidence, unavailable predicate storage and scalar failures retain
+/// their own errors. A single nonzero component supplies its absolute value.
+/// Otherwise the length is `sqrt(d·d)`. The drawing offset is stored unchanged.
+pub fn dimension(
+    start: Point3,
+    end: Point3,
+    offset: Vector3,
+) -> Result<Dimension, ValidationError> {
     let length = measured_length(&(&end - &start))?;
-    Some(Dimension {
+    Ok(Dimension {
         start,
         end,
         offset,
@@ -54,20 +61,35 @@ pub fn dimension(start: Point3, end: Point3, offset: Vector3) -> Option<Dimensio
 }
 
 /// Dimension parallel to X, of positive `length`, starting at `start`.
-/// Returns `None` unless strict sign admission and [`dimension`] both succeed.
-pub fn dimension_x(start: Point3, length: Real, offset: Vector3) -> Option<Dimension> {
+/// A proved zero or negative length gives [`ValidationError::NonPositiveParameter`].
+/// Strict sign failures and errors measuring the resulting [`dimension`] propagate.
+pub fn dimension_x(
+    start: Point3,
+    length: Real,
+    offset: Vector3,
+) -> Result<Dimension, ValidationError> {
     axis_dimension(start, length, offset, 0)
 }
 
 /// Dimension parallel to Y, of positive `length`, starting at `start`.
-/// Returns `None` unless strict sign admission and [`dimension`] both succeed.
-pub fn dimension_y(start: Point3, length: Real, offset: Vector3) -> Option<Dimension> {
+/// A proved zero or negative length gives [`ValidationError::NonPositiveParameter`].
+/// Strict sign failures and errors measuring the resulting [`dimension`] propagate.
+pub fn dimension_y(
+    start: Point3,
+    length: Real,
+    offset: Vector3,
+) -> Result<Dimension, ValidationError> {
     axis_dimension(start, length, offset, 1)
 }
 
 /// Dimension parallel to Z, of positive `length`, starting at `start`.
-/// Returns `None` unless strict sign admission and [`dimension`] both succeed.
-pub fn dimension_z(start: Point3, length: Real, offset: Vector3) -> Option<Dimension> {
+/// A proved zero or negative length gives [`ValidationError::NonPositiveParameter`].
+/// Strict sign failures and errors measuring the resulting [`dimension`] propagate.
+pub fn dimension_z(
+    start: Point3,
+    length: Real,
+    offset: Vector3,
+) -> Result<Dimension, ValidationError> {
     axis_dimension(start, length, offset, 2)
 }
 
@@ -116,9 +138,12 @@ fn axis_dimension(
     length: Real,
     offset: Vector3,
     axis: usize,
-) -> Option<Dimension> {
-    if !is_positive(&length) {
-        return None;
+) -> Result<Dimension, ValidationError> {
+    let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+    if decisions.sign(&length, "dimension length")? != RealSign::Positive {
+        return Err(ValidationError::NonPositiveParameter {
+            name: "dimension length",
+        });
     }
     let mut coordinates = [start.x.clone(), start.y.clone(), start.z.clone()];
     coordinates[axis] = coordinates[axis].clone() + length;
@@ -130,29 +155,30 @@ fn axis_dimension(
     dimension(start, end, offset)
 }
 
-/// Measures a nonzero displacement after strict component-sign decisions in XYZ order.
-/// Uses absolute value for one nonzero component, otherwise the native norm;
-/// zero, undecided signs and square-root errors all return `None`.
-fn measured_length(delta: &Vector3) -> Option<Real> {
-    let mut nonzero = Vec::new();
-    for component in [&delta.0[0], &delta.0[1], &delta.0[2]] {
-        match hyperlimit::classify_real_sign(component, crate::PREDICATE_POLICY).value() {
-            Some(hyperlimit::Sign::Zero) => {},
-            Some(_) => nonzero.push(component.clone()),
-            None => return None,
+/// Check all component signs in order, retaining only the first nonzero
+/// lane and whether another exists. A single lane avoids the square root.
+/// A second lane still requires checking any remaining sign before arithmetic.
+fn measured_length(delta: &Vector3) -> Result<Real, ValidationError> {
+    let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+    let mut first = None;
+    let mut multiple = false;
+    for component in &delta.0 {
+        if decisions.sign(component, "dimension displacement")? != RealSign::Zero {
+            if first.is_some() {
+                multiple = true;
+            } else {
+                first = Some(component);
+            }
         }
     }
-    match nonzero.as_slice() {
-        [] => None,
-        [only] => Some(only.abs()),
-        _ => delta.dot(delta).sqrt().ok(),
+    let first = first.ok_or(ValidationError::ZeroParameter {
+        name: "dimension displacement",
+    })?;
+    if multiple {
+        Ok(delta.dot(delta).sqrt()?)
+    } else {
+        Ok(first.abs())
     }
-}
-
-/// Tests for a proved positive strict sign, mapping zero, negative and undecided to false.
-fn is_positive(value: &Real) -> bool {
-    hyperlimit::classify_real_sign(value, crate::PREDICATE_POLICY).value()
-        == Some(hyperlimit::Sign::Positive)
 }
 
 /// Projects and appends a dimension drawing edge unless both coordinates prove equal.
@@ -195,8 +221,8 @@ fn label_edges(
     let dx = &end.x - &start.x;
     let dy = &end.y - &start.y;
     let span = (&dx * &dx + &dy * &dy).sqrt()?;
-    let decisions = crate::context::GeometryDecisions::new(crate::GeometryContext::STRICT);
-    if decisions.sign(&span, "dimension label projected span")? == hyperreal::RealSign::Zero {
+    let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+    if decisions.sign(&span, "dimension label projected span")? == RealSign::Zero {
         // A dimension viewed along its axis has no direction for a label.
         return Ok(Vec::new());
     }
@@ -387,9 +413,23 @@ mod tests {
     #[test]
     /// Rejects zero X length, negative Y length and coincident measured endpoints.
     fn zero_and_negative_lengths_are_rejected() {
-        assert!(dimension_x(Point3::origin(), Real::zero(), offset_y(1)).is_none());
-        assert!(dimension_y(Point3::origin(), Real::from(-2), offset_y(1)).is_none());
-        assert!(dimension(Point3::origin(), Point3::origin(), offset_y(1)).is_none());
+        let nonpositive = Err(ValidationError::NonPositiveParameter {
+            name: "dimension length",
+        });
+        assert_eq!(
+            dimension_x(Point3::origin(), Real::zero(), offset_y(1)),
+            nonpositive
+        );
+        assert_eq!(
+            dimension_y(Point3::origin(), Real::from(-2), offset_y(1)),
+            nonpositive
+        );
+        assert_eq!(
+            dimension(Point3::origin(), Point3::origin(), offset_y(1)),
+            Err(ValidationError::ZeroParameter {
+                name: "dimension displacement"
+            })
+        );
     }
 
     #[cfg(feature = "hershey-text")]

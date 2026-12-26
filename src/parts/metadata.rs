@@ -9,7 +9,7 @@
 
 use hyperlattice::{Point3, Vector3};
 
-use super::scalar::vector_is_zero;
+use super::scalar::require_direction;
 
 /// Index of a node in an [`super::AssemblyDocument`].
 /// Document-local numeric identity; no document/generation tag prevents cross-document reuse.
@@ -230,23 +230,20 @@ pub struct PartMetadata {
 }
 
 impl InstallationVector {
-    /// Creates an installation vector after strictly deciding the direction is nonzero.
+    /// Stores the supplied direction, offset and flags without normalization.
     ///
-    /// The validation uses exact sign refinement over the squared vector length
-    /// rather than an epsilon. This follows Yap's exact-computation boundary:
-    /// a zero installation vector is rejected as source data, not accepted
-    /// because it is "small enough." An undecided sign also returns `None`,
-    /// erasing its reason. The direction is not normalized, and offset/flags are stored unchecked.
+    /// Strictly classifies the direction's squared length. Zero gives
+    /// [`crate::Error::ZeroParameter`]. An unresolved sign or unavailable
+    /// predicate storage retains the corresponding predicate error.
+    /// The explode offset and display flags are independent of this check.
     pub fn new(
         install_direction: Vector3,
         explode_offset: Vector3,
         show_guide: bool,
         propagate_to_children: bool,
-    ) -> Option<Self> {
-        if vector_is_zero(&install_direction) != Some(false) {
-            return None;
-        }
-        Some(Self {
+    ) -> Result<Self, crate::Error> {
+        require_direction(&install_direction, "installation direction")?;
+        Ok(Self {
             install_direction,
             explode_offset,
             show_guide,

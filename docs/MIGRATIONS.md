@@ -16,6 +16,25 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Frame selection and assembly errors (2026-12-26)
+
+Use `AttachmentFrame::new(...)?` and place a child with
+`child.mate(&parent)?`. These replace `AttachmentFrame::try_new` and the
+free `parts::mate` function. `InstallationVector::new`, `dimension` and
+`dimension_x`, `dimension_y`, `dimension_z` also return `Result`. Propagate
+`csgrs::Error` or distinguish invalid lengths and directions from strict
+predicate refusals and underlying scalar failures. Construction checks the
+attachment axis. Mating checks roll and normalizes the current fields.
+
+Recheck implicit roll and sampled ring positions when changing revisions.
+For a direction with two stored rational coordinates, at least one nonzero,
+and one symbolic coordinate, `Vector3::orthonormal_basis_checked` now
+crosses the positive axis of the symbolic coordinate with the original
+direction. Frusta and arrows pass their original displacement to this
+selection. Other directions use the first usable X, Y or Z seed. Automatic
+roll can depend on representation and fallback sign evidence. Supply
+nonparallel up vectors on both attachment frames to specify roll.
+
 ## Hyperlattice right division and arithmetic results (2026-12-26)
 
 Use `BlasResult<T>` wherever you previously named `CheckedBlasResult<T>`,

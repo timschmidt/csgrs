@@ -1,12 +1,13 @@
 //! Local attachment frames and the rigid placement that mates two of them.
 //!
 //! A frame is an origin, a mate axis, and an optional up vector, all
-//! `hyperreal::Real` values. `mate` builds the `Matrix4` that carries the
+//! `hyperreal::Real` values. [`AttachmentFrame::mate`] builds the `Matrix4` that carries the
 //! child frame onto the parent frame.
 
 use hyperlattice::{Matrix4, Point3, Real, Vector3};
 
-use super::scalar::vector_is_zero;
+use super::scalar::require_direction;
+use crate::Error;
 
 /// Mechanical role of an attachment frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,16 +24,16 @@ pub enum AttachmentRole {
 
 /// Attachment point in a part's local coordinates.
 /// Public fields permit unchecked construction/mutation. Role and handle are
-/// labels; [`mate`] does not check mechanical compatibility or handle identity.
+/// labels. [`Self::mate`] does not check mechanical compatibility or handle identity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AttachmentFrame {
     /// Stable handle.
     pub handle: String,
     /// Origin of the frame.
     pub origin: Point3,
-    /// Mate or insertion axis; [`Self::try_new`] rejects a zero or undecided axis.
+    /// Mate or insertion axis; [`Self::new`] rejects a zero or undecided axis.
     pub axis: Vector3,
-    /// Roll vector. When absent, a deterministic basis is chosen from the axis.
+    /// Roll vector. When absent, the axis selects a basis at mating time.
     pub up: Option<Vector3>,
     /// What the frame is for.
     pub role: AttachmentRole,
@@ -49,21 +50,22 @@ struct RigidParts {
 }
 
 impl AttachmentFrame {
-    /// Builds a frame after rejecting a zero or undecided axis.
-    /// Uses strict squared-length classification, but does not normalize the axis
-    /// or validate origin, roll vector, role or handle. A successful record can
-    /// still fail later basis construction; `None` does not retain the failure reason.
-    pub fn try_new(
+    /// Store the frame after strict classification of the squared axis length.
+    ///
+    /// A zero axis returns [`Error::ZeroParameter`]. An undecided sign or
+    /// unavailable predicate storage retains the corresponding predicate
+    /// error. Construction leaves the axis unnormalized and stores the
+    /// origin, up vector and labels as supplied. [`Self::mate`] builds the
+    /// basis from the current fields each time.
+    pub fn new(
         handle: impl Into<String>,
         origin: Point3,
         axis: Vector3,
         up: Option<Vector3>,
         role: AttachmentRole,
-    ) -> Option<Self> {
-        if vector_is_zero(&axis) != Some(false) {
-            return None;
-        }
-        Some(Self {
+    ) -> Result<Self, Error> {
+        require_direction(&axis, "attachment axis")?;
+        Ok(Self {
             handle: handle.into(),
             origin,
             axis,
@@ -71,43 +73,45 @@ impl AttachmentFrame {
             role,
         })
     }
-}
 
-/// Returns the rigid transform that maps `child` onto `parent`.
-///
-/// The child attachment origin lands on the parent origin, and its normalized
-/// axis direction maps to the parent's normalized direction. Axis magnitudes
-/// need not agree and are not rescaled. Roll matches normalized projections of
-/// supplied up vectors perpendicular to each axis. Each missing up vector uses
-/// `Vector3::orthonormal_basis_checked` independently.
-/// Parallel up/axis, failed checked normalization or unresolved basis checks
-/// return `None` without a typed reason. The result is `parent * inverse(child)`;
-/// no role compatibility, source provenance or operation receipt is checked/returned.
-pub fn mate(child: &AttachmentFrame, parent: &AttachmentFrame) -> Option<Matrix4> {
-    let child_rigid = rigid_parts(child)?;
-    let parent_rigid = rigid_parts(parent)?;
-    let child_inverse =
-        Matrix4::affine_orthonormal_inverse(child_rigid.linear, child_rigid.translation);
-    Some(&parent_rigid.matrix * &child_inverse)
+    /// Return the rigid placement of this child frame on `parent`.
+    ///
+    /// The transform maps the child origin onto the parent origin and
+    /// aligns normalized axis directions without scaling. A supplied up
+    /// vector selects the positive Y direction after orthogonal projection.
+    /// Each omitted up vector selects a basis independently through
+    /// [`Vector3::orthonormal_basis_checked`]. Supply both to specify roll.
+    ///
+    /// Builds the child basis first. A proved zero projection, including
+    /// a parallel up vector, returns [`Error::ZeroParameter`]. Strict
+    /// predicate refusals and scalar errors propagate. In particular,
+    /// mutating an axis to zero can produce [`Error::Scalar`] during
+    /// normalization. No mechanical role or handle checks are performed.
+    pub fn mate(&self, parent: &Self) -> Result<Matrix4, Error> {
+        let child_rigid = rigid_parts(self)?;
+        let parent_rigid = rigid_parts(parent)?;
+        let child_inverse =
+            Matrix4::affine_orthonormal_inverse(child_rigid.linear, child_rigid.translation);
+        Ok(&parent_rigid.matrix * &child_inverse)
+    }
 }
 
 /// Normalizes the mate axis and constructs a right-handed basis plus origin translation.
 /// With explicit up, rejects its axis component, uses the unit remainder as Y,
-/// and forms X as `Y × axis`. Otherwise delegates deterministic basis selection
-/// to Hyperlattice. All arithmetic/validation failures collapse to `None`.
-fn rigid_parts(frame: &AttachmentFrame) -> Option<RigidParts> {
-    let axis = frame.axis.normalize_checked().ok()?;
+/// and forms X as `Y × axis`. Otherwise delegates basis selection
+/// to Hyperlattice. Scalar and strict projection errors stop construction
+/// before the caller can compose the frame or its inverse.
+fn rigid_parts(frame: &AttachmentFrame) -> Result<RigidParts, Error> {
+    let axis = frame.axis.normalize_checked()?;
     let (x_axis, y_axis) = match &frame.up {
         Some(up) => {
             let rejected = reject_component(up, &axis);
-            if vector_is_zero(&rejected) != Some(false) {
-                return None;
-            }
-            let y_axis = rejected.normalize_checked().ok()?;
-            let x_axis = y_axis.cross(&axis).normalize_checked().ok()?;
+            require_direction(&rejected, "projected attachment up vector")?;
+            let y_axis = rejected.normalize_checked()?;
+            let x_axis = y_axis.cross(&axis).normalize_checked()?;
             (x_axis, y_axis)
         },
-        None => frame.axis.orthonormal_basis_checked().ok()?,
+        None => frame.axis.orthonormal_basis_checked()?,
     };
     let linear = [
         [x_axis.0[0].clone(), y_axis.0[0].clone(), axis.0[0].clone()],
@@ -120,7 +124,7 @@ fn rigid_parts(frame: &AttachmentFrame) -> Option<RigidParts> {
         frame.origin.z.clone(),
     ];
     let matrix = Matrix4::affine_orthonormal(linear.clone(), translation.clone());
-    Some(RigidParts {
+    Ok(RigidParts {
         linear,
         translation,
         matrix,
@@ -157,15 +161,17 @@ mod tests {
     /// Requires an exactly zero mate axis to fail frame construction.
     #[test]
     fn zero_axis_is_rejected() {
-        assert!(
-            AttachmentFrame::try_new(
+        assert_eq!(
+            AttachmentFrame::new(
                 "hole",
                 Point3::origin(),
                 axis(0, 0, 0),
                 None,
                 AttachmentRole::Mounting,
-            )
-            .is_none()
+            ),
+            Err(Error::ZeroParameter {
+                name: "attachment axis"
+            })
         );
     }
 
@@ -173,7 +179,7 @@ mod tests {
     /// Does not exercise explicit up vectors, unequal axis magnitudes or general source compatibility.
     #[test]
     fn mate_matches_origin_and_axis() {
-        let child = AttachmentFrame::try_new(
+        let child = AttachmentFrame::new(
             "child",
             point(1, 0, 0),
             axis(0, 0, 1),
@@ -181,7 +187,7 @@ mod tests {
             AttachmentRole::Mounting,
         )
         .expect("child axis");
-        let parent = AttachmentFrame::try_new(
+        let parent = AttachmentFrame::new(
             "parent",
             point(5, 2, 0),
             axis(1, 0, 0),
@@ -189,7 +195,7 @@ mod tests {
             AttachmentRole::Mounting,
         )
         .expect("parent axis");
-        let placement = mate(&child, &parent).expect("mate");
+        let placement = child.mate(&parent).expect("mate");
         let origin = placement
             .transform_point3(&child.origin)
             .expect("origin transforms");
@@ -199,7 +205,7 @@ mod tests {
 
         let mapped = placement.transform_direction3(&child.axis);
         let cross = mapped.cross(&parent.axis);
-        assert_eq!(vector_is_zero(&cross), Some(true));
+        assert_eq!(vector_is_zero(&cross, "axis cross product"), Ok(true));
         let same_direction = mapped.dot(&parent.axis);
         assert_eq!(
             crate::parts::scalar::real_gt(&same_direction, &Real::zero()),

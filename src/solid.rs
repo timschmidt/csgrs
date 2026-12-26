@@ -483,7 +483,7 @@ pub fn frustum(
 /// Tessellated conical frustum between two exact points.
 ///
 /// Sample `k` of `segments` lies at angle `2 pi k / segments` in the frame
-/// `(u, v)` that `Vector3::orthonormal_basis_checked` returns for the axis.
+/// `(u, v)` that `Vector3::orthonormal_basis_checked` returns for the original displacement.
 /// For the +Z axis of [`cylinder`] and [`frustum`], `u = -y` and `v = +x`,
 /// so sample 0 is at `(0, -radius)` and the samples run counterclockwise
 /// seen from +Z. `curve::circle` and OpenSCAD start at
@@ -538,8 +538,7 @@ fn frustum_between_uncached(
     if direction_sign == RealSign::Zero || (bottom_degenerate && top_degenerate) {
         return Ok(empty());
     }
-    let axis = direction.normalize_checked()?;
-    let (axis_x, axis_y) = axis.orthonormal_basis_checked()?;
+    let (axis_x, axis_y) = direction.orthonormal_basis_checked()?;
     let mut positions = reserved(position_capacity)?;
     let mut triangles = reserved(triangle_capacity)?;
     let samples = sampled_circle(segments)?;
@@ -712,6 +711,7 @@ fn icosahedron_uncached(radius: Real) -> Result<TriangleMesh, ValidationError> {
 /// the tip is at the end. With `mirrored`, the tip is at `start` and the shaft
 /// extends toward the end; this does not reflect coordinates through a plane.
 ///
+/// The input direction selects ring roll via [`Vector3::orthonormal_basis_checked`].
 /// Builds three sampled rings, cap fans, shoulders and side triangles. Strict face
 /// orientation decisions precede shared-edge orientation propagation and a final
 /// aggregate orientation decision. Zero orientation yields `UnsupportedPrimitive`;
@@ -734,7 +734,7 @@ pub fn arrow(
         return Ok(empty());
     }
     let axis = direction.normalize_checked()?;
-    let (axis_x, axis_y) = axis.orthonormal_basis_checked()?;
+    let (axis_x, axis_y) = direction.orthonormal_basis_checked()?;
     let length = squared_length.sqrt()?;
     let ratio = |numerator: u8, denominator: u8| {
         (Real::from(numerator) / Real::from(denominator))

@@ -856,8 +856,9 @@ mod tests {
             },
         );
         interface.documentation = AssemblyDocumentation {
-            installation: offset.and_then(|offset| {
+            installation: offset.map(|offset| {
                 InstallationVector::new(vector(0, 0, 1), offset, false, false)
+                    .expect("fixture installs along positive Z")
             }),
             pose_hint: None,
             flags,

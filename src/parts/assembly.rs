@@ -518,16 +518,14 @@ fn place_instance(
     (world, child_explode)
 }
 
-/// Strictly tests squared offset length, recording uncertainty and skipping that offset if undecided.
+/// Decide movement strictly. On failure, record the diagnostic in the partial
+/// drawing's text blockers and omit this offset.
 /// A skipped undecided offset does not itself disable descendants' explode processing.
 fn offset_moves(node: &AssemblyNode, posed: &mut PosedAssembly) -> bool {
-    match vector_is_zero(&node.explode.offset) {
-        Some(true) => false,
-        Some(false) => true,
-        None => {
-            posed
-                .blockers
-                .push(format!("{} explode offset sign is undecided", node.name));
+    match vector_is_zero(&node.explode.offset, "explode offset sign") {
+        Ok(is_zero) => !is_zero,
+        Err(error) => {
+            posed.blockers.push(format!("{} {error}", node.name));
             false
         },
     }

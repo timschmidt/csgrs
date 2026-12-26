@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Axis frames and assembly failures (26 December 2026)
+
+Keep the [rational tangent and strict dimension checks](rustdoc-audit.md#axis-frames-and-assembly-failures-26-december-2026).
+The mixed-axis witness retains its roll after refinement. Symbolic
+directions can also avoid a failed second normalization. A release
+Hyperlattice object and a linked development client each gained 1,496
+text bytes against `8977b2d53`. The three rational workloads kept
+their allocation counts. Six alternating samples of 1,000 exact pairs
+gave parent and current medians of 1.607 and 1.605 ms for X, 1.518
+and 1.502 ms for Z, and 2.803 and 2.816 ms for (0, 3, 4). These
+shared-host observations establish no speed ranking.
+
+Keeping the first nonzero displacement component by reference saved
+one allocation and 192 requested bytes per strict dimension on both
+debug fixtures, a negative axial displacement and a 3-4-5 diagonal.
+All endpoint, offset and length assertions passed. Requested bytes
+exclude retained memory and stack use. Revisit code size and seed
+stability across multiple symbolic coordinates at the next phase review.
+
 ### Borrowed contour splits and pre-release APIs (26 December 2026)
 
 Keep [borrowed split traversal](rustdoc-audit.md#borrowed-contour-splits-and-pre-release-apis-26-december-2026).

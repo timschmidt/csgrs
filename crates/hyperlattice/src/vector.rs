@@ -2041,23 +2041,58 @@ impl Vector3 {
         self.cross(rhs).normalize_checked()
     }
 
-    /// Checked-normalize the input, then try positive X, Y, Z seeds in that fixed order.
+    /// Construct a right-handed perpendicular pair for this direction.
     ///
-    /// For each seed, checked-normalize seed cross axis; every error from this first
-    /// candidate is discarded and selection continues. On its first success, normalize
-    /// axis cross first and propagate that second result's error immediately. If no
-    /// first candidate succeeds, return UnknownZero. Success gives a right-handed
-    /// perpendicular pair; this selection is not an optimization over conditioning.
+    /// First [normalize the direction](Self::normalize_checked). When exactly
+    /// two input coordinates have rational storage and at least one of those
+    /// is nonzero, cross the remaining positive coordinate axis with the
+    /// original direction. This gives a nonzero rational tangent independent
+    /// of refinement of the omitted coordinate. Normalize that tangent once.
+    /// Its cross with the unit direction (direction first) is already unit.
+    ///
+    /// Otherwise try positive X, Y, Z crossed with the unit direction, in
+    /// order. Skip zero, unresolved or precision-exhausted first tangents.
+    /// If all fail, report exhaustion if encountered, otherwise unknown zero.
+    /// For a unit direction and a perpendicular unit tangent, their cross
+    /// product has squared length one by Lagrange's identity. Keep this
+    /// construction directly for symbolic inputs. Fully rational inputs
+    /// retain the normalized second tangent. All other errors propagate.
+    /// Roll can depend on representation and, for fallback candidates, on
+    /// available sign evidence. Supply an explicit reference direction when
+    /// a particular roll matters.
     pub fn orthonormal_basis_checked(&self) -> BlasResult<(Self, Self)> {
         crate::trace_dispatch!("hyperlattice_vector", "method", "orthonormal-basis-checked");
         let axis = self.normalize_checked()?;
+        let rational = self.0.each_ref().map(Real::exact_rational_ref);
+        let seed = match rational {
+            [None, Some(y), Some(z)] if !y.is_zero() || !z.is_zero() => Some(Self::x()),
+            [Some(x), None, Some(z)] if !x.is_zero() || !z.is_zero() => Some(Self::y()),
+            [Some(x), Some(y), None] if !x.is_zero() || !y.is_zero() => Some(Self::z()),
+            _ => None,
+        };
+        if let Some(seed) = seed {
+            let first = seed.cross(self).normalize_checked()?;
+            let second = axis.cross(&first);
+            return Ok((first, second));
+        }
+        let mut refusal = Problem::UnknownZero;
         for seed in unit_axes3() {
-            if let Ok(first) = seed.cross(&axis).normalize_checked() {
-                let second = axis.cross(&first).normalize_checked()?;
-                return Ok((first, second));
+            match seed.cross(&axis).normalize_checked() {
+                Ok(first) => {
+                    let second = axis.cross(&first);
+                    let second = if rational.iter().all(Option::is_some) {
+                        second.normalize_checked()?
+                    } else {
+                        second
+                    };
+                    return Ok((first, second));
+                }
+                Err(Problem::DivideByZero | Problem::UnknownZero) => (),
+                Err(Problem::Exhausted) => refusal = Problem::Exhausted,
+                Err(error) => return Err(error),
             }
         }
-        Err(Problem::UnknownZero)
+        Err(refusal)
     }
 
     /// Return the unsigned angle in radians in the closed interval from zero to π.

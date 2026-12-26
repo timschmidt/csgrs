@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use csgrs::parts::{
     AssemblyDocument, AssemblyNode, AssemblyView, AttachmentFrame, AttachmentRole,
     ExplodeSpec, annotate, assembly_manual, bill_of_materials, blueprint_from_posed_mesh,
-    dimension_x, export_blueprint_svg, mate, posed_parts,
+    dimension_x, export_blueprint_svg, posed_parts,
 };
 use csgrs::parts::{BlueprintProjection, NodeId, PosedAssembly};
 use csgrs::solid::{self, SolidExt};
@@ -141,7 +141,7 @@ fn build_document() -> (AssemblyDocument, NodeId, NodeId) {
             .translated(Real::from(-2), Real::from(-2), Real::from(-6))
             .expect("valid transform fixture"),
     );
-    insert.placement = mate(&insert_seat, &hole).expect("insert mates onto the block");
+    insert.placement = insert_seat.mate(&hole).expect("insert mates onto the block");
     insert.attachments.push(insert_seat);
     insert.explode = guide_offset(8, 6, 10, 0, 0, 16);
     let insert_id = document.insert(document.root(), insert).expect("insert");
@@ -155,7 +155,9 @@ fn build_document() -> (AssemblyDocument, NodeId, NodeId) {
             .translated(Real::from(-1), Real::from(-1), Real::zero())
             .expect("valid transform fixture"),
     );
-    screw.placement = mate(&screw_seat, &screw_hole).expect("screw mates onto the block");
+    screw.placement = screw_seat
+        .mate(&screw_hole)
+        .expect("screw mates onto the block");
     screw.attachments.push(screw_seat);
     screw.explode = guide_offset(22, 6, 10, 0, 0, 18);
     let screw_id = document.insert(document.root(), screw).expect("screw");
@@ -164,7 +166,7 @@ fn build_document() -> (AssemblyDocument, NodeId, NodeId) {
 
 /// Constructs a checked +Z mounting frame at exact integer coordinates with deterministic fallback roll.
 fn frame(handle: &str, x: i64, y: i64, z: i64) -> AttachmentFrame {
-    AttachmentFrame::try_new(
+    AttachmentFrame::new(
         handle,
         Point3::new(Real::from(x), Real::from(y), Real::from(z)),
         Vector3::new([Real::zero(), Real::zero(), Real::one()]),

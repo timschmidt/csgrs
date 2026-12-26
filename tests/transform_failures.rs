@@ -2,13 +2,16 @@
 #[path = "support/uncertainty.rs"]
 mod uncertainty;
 
+use csgrs::parts::{
+    AttachmentFrame, AttachmentRole, InstallationVector, dimension, dimension_x,
+};
 use csgrs::{
     Real, TriangleMesh,
     adapter::{AdapterError, RawTriangleMesh},
     errors::ValidationError,
     solid::{self, SolidExt},
 };
-use hyperlattice::{Matrix4, Point3};
+use hyperlattice::{Matrix4, Point3, Problem, Vector3};
 use hypermesh::{HypermeshError, MeshContext, Plane, Triangle};
 use std::error::Error;
 
@@ -305,4 +308,140 @@ fn near_horizon_transform_preserves_failure_category() {
             Point3::new(Real::from(2).powi_i64(1536).unwrap(), 0.into(), 0.into())
         );
     }
+}
+
+/// Build a mounting frame at the origin to isolate strict direction failures.
+fn mounting(axis: Vector3, up: Option<Vector3>) -> Result<AttachmentFrame, ValidationError> {
+    AttachmentFrame::new("mount", Point3::origin(), axis, up, AttachmentRole::Mounting)
+}
+
+/// Distinguish coincident geometry from a missing proof, including a
+/// third displacement whose sign is required after two nonzero terms.
+#[test]
+fn parts_retain_strict_failures_and_measure_exact_distances() {
+    let unknown = uncertainty::terminal_zero(Real::zero());
+    let vector = Vector3::new([unknown.clone(), Real::zero(), Real::zero()]);
+    let undecided = |predicate| ValidationError::PredicateUndecided {
+        predicate,
+        policy: hyperlimit::PredicatePolicy::STRICT,
+    };
+    assert_eq!(
+        mounting(vector.clone(), None).unwrap_err(),
+        undecided("attachment axis")
+    );
+    let install = |axis| InstallationVector::new(axis, Vector3::zero(), false, false);
+    assert_eq!(
+        install(vector).unwrap_err(),
+        undecided("installation direction")
+    );
+    assert_eq!(
+        install(Vector3::zero()).unwrap_err(),
+        ValidationError::ZeroParameter {
+            name: "installation direction"
+        }
+    );
+    let measure = |end| dimension(Point3::origin(), end, Vector3::zero());
+    assert_eq!(
+        measure(Point3::origin()).unwrap_err(),
+        ValidationError::ZeroParameter {
+            name: "dimension displacement"
+        }
+    );
+    assert_eq!(
+        measure(Point3::new(3.into(), 4.into(), unknown.clone())).unwrap_err(),
+        undecided("dimension displacement")
+    );
+    assert_eq!(
+        dimension_x(Point3::origin(), unknown, Vector3::zero()).unwrap_err(),
+        undecided("dimension length")
+    );
+    for (x, y) in [(3, 4), (-5, 0)] {
+        assert_eq!(
+            measure(Point3::new(x.into(), y.into(), Real::zero()))
+                .unwrap()
+                .length,
+            Real::from(5)
+        );
+    }
+}
+
+/// Construction admits the axis alone. Mating checks the projected up
+/// vector and rechecks the child before the parent after public mutations.
+#[test]
+fn mating_preserves_roll_and_normalization_failures() {
+    let mut parent = mounting(Vector3::z(), None).unwrap();
+    let unresolved = Vector3::new([
+        uncertainty::terminal_zero(Real::zero()),
+        Real::zero(),
+        Real::zero(),
+    ]);
+    let mate = |up| mounting(Vector3::z(), Some(up)).unwrap().mate(&parent);
+    for up in [Vector3::zero(), Vector3::z()] {
+        assert_eq!(
+            mate(up).unwrap_err(),
+            ValidationError::ZeroParameter {
+                name: "projected attachment up vector"
+            }
+        );
+    }
+    assert_eq!(
+        mate(unresolved.clone()).unwrap_err(),
+        ValidationError::PredicateUndecided {
+            predicate: "projected attachment up vector",
+            policy: hyperlimit::PredicatePolicy::STRICT,
+        }
+    );
+    let mut child = parent.clone();
+    parent.axis = Vector3::zero();
+    for (axis, problem) in [
+        (unresolved, Problem::UnknownZero),
+        (Vector3::zero(), Problem::DivideByZero),
+    ] {
+        child.axis = axis;
+        let error = child.mate(&parent).unwrap_err();
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<Problem>(),
+            Some(&problem)
+        );
+        assert_eq!(error, ValidationError::Scalar(problem));
+    }
+}
+
+/// Project away axial up components and rotate X,Y,Z to Y,Z,X without
+/// importing the ratio of axis lengths into the placement.
+#[test]
+fn explicit_roll_aligns_frames_rigidly() {
+    let vector = |xyz: [i32; 3]| Vector3::new(xyz.map(Real::from));
+    let mut child = mounting(vector([0, 0, 2]), Some(vector([0, 1, 3]))).unwrap();
+    let mut parent = mounting(vector([5, 0, 0]), Some(vector([2, 0, 1]))).unwrap();
+    child.origin = Point3::origin() + Vector3::x();
+    parent.origin = Point3::origin() + Vector3::z();
+    let placement = child.mate(&parent).unwrap();
+    assert_eq!(
+        placement.transform_point3(&child.origin).unwrap(),
+        parent.origin
+    );
+    for (from, to) in [
+        (Vector3::x(), Vector3::y()),
+        (Vector3::y(), Vector3::z()),
+        (Vector3::z(), Vector3::x()),
+    ] {
+        assert_eq!(placement.transform_direction3(&from), to);
+    }
+}
+
+/// Ring sample zero uses the rational tangent of the original displacement.
+/// Premature normalization would hide the exact 3-4-5 projection.
+#[test]
+fn mixed_axis_solids_keep_the_rational_tangent() {
+    let axis = Vector3::new([Real::from(3), Real::from(4), Real::pi()]);
+    let frustum =
+        solid::frustum_between(Point3::origin(), Point3::origin() + axis.clone(), 5, 5, 4)
+            .unwrap();
+    assert_eq!(
+        frustum.positions[2],
+        Point3::new((-4).into(), 3.into(), Real::zero())
+    );
+    let arrow = solid::arrow(Point3::origin(), axis, 4, false).unwrap();
+    assert_eq!(arrow.positions[2].z, Real::zero());
 }

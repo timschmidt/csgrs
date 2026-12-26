@@ -79,9 +79,6 @@ pub use attachment::AttachmentFrame;
 /// Labels an attachment’s purpose without enforcing compatibility during mating.
 ///
 pub use attachment::AttachmentRole;
-/// Aligns child and parent bases, returning `None` if either basis cannot be built.
-///
-pub use attachment::mate;
 
 #[cfg(feature = "attributed")]
 /// Draws native mesh bounds using each mesh’s first face for part metadata.
@@ -150,7 +147,7 @@ pub use dimension::Dimension;
 /// Adds projected measurement strokes and, when enabled, a display label.
 ///
 pub use dimension::annotate;
-/// Measures Euclidean distance, returning `None` for coincident or unresolved inputs.
+/// Measures Euclidean distance with distinct coincident, predicate and scalar errors.
 ///
 pub use dimension::dimension;
 /// Measures along positive X when the length and displacement checks succeed.

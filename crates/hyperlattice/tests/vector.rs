@@ -748,3 +748,104 @@ fn rational_overflow_rejects_point_and_vector_exports() {
         }
     }
 }
+
+/// A small rational Y and an even less accessible Z can exhaust the X
+/// projection on the first call. Refining Z must preserve the rational tangent.
+#[test]
+fn mixed_basis_keeps_roll_after_refinement() {
+    let direction = |x| {
+        let tiny = r(2).powi_i64(-1100).unwrap();
+        let delta = r(1).sin() - (r(1) + &tiny).sin();
+        Vector3::new([x, tiny, delta])
+    };
+    let normalized = direction(r(1)).normalize_checked().unwrap();
+    assert_eq!(
+        Vector3::x().cross(&normalized).normalize_checked(),
+        Err(Problem::Exhausted)
+    );
+    let axis = direction(r(1));
+    let first = axis.orthonormal_basis_checked().unwrap().0;
+    assert_eq!(first[2], r(0));
+    assert!(axis[2].refine_sign_until(-1400).is_some());
+    assert_eq!(axis.orthonormal_basis_checked().unwrap().0, first);
+
+    // Replacing X with π leaves no two-coordinate rational projection.
+    // Exhausting one seed must still permit another exact construction.
+    let symbolic = direction(Real::pi());
+    let axis = symbolic.normalize_checked().unwrap();
+    assert_eq!(
+        Vector3::x().cross(&axis).normalize_checked(),
+        Err(Problem::Exhausted)
+    );
+    assert_eq!(
+        symbolic.orthonormal_basis_checked().unwrap().0,
+        Vector3::y().cross(&axis).normalize_checked().unwrap()
+    );
+}
+
+/// The positive coordinate seed omitting the symbolic lane gives the
+/// signed 3-4-5 tangent for each cyclic permutation with an unresolved lane.
+#[test]
+fn mixed_basis_orients_the_rational_projection() {
+    for (axis, tangent) in [
+        (
+            [unknown_zero(), r(3), r(4)],
+            [r(0), frac(-4, 5), frac(3, 5)],
+        ),
+        (
+            [r(4), unknown_zero(), r(3)],
+            [frac(3, 5), r(0), frac(-4, 5)],
+        ),
+        (
+            [r(3), r(4), unknown_zero()],
+            [frac(-4, 5), frac(3, 5), r(0)],
+        ),
+    ] {
+        let axis = Vector3::new(axis);
+        let (u, v) = axis.orthonormal_basis_checked().unwrap();
+        assert_eq!(u, Vector3::new(tangent));
+        assert_eq!(v, axis.normalize_checked().unwrap().cross(&u));
+    }
+}
+
+/// A rejected X candidate leaves the Y candidate available, including
+/// when both small components lack a structural nonzero witness.
+#[test]
+fn basis_retries_an_unresolved_projection() {
+    let axis = Vector3::new([r(1), unknown_zero(), unknown_zero()]);
+    let normalized = axis.normalize_checked().unwrap();
+    assert_eq!(
+        Vector3::x().cross(&normalized).normalize_checked(),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        axis.orthonormal_basis_checked().unwrap().0,
+        Vector3::y().cross(&normalized).normalize_checked().unwrap()
+    );
+}
+
+/// Count the failed X projection, ordinary X success and direct rational tangent separately.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn basis_dispatch_counts_guard_seed_selection() {
+    use hyperreal::dispatch_trace;
+    for (axis, crosses, normalizations) in [
+        (Vector3::x(), 3, 4),
+        (Vector3::z(), 2, 3),
+        (Vector3::new([r(3), r(4), unknown_zero()]), 2, 2),
+    ] {
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| axis.orthonormal_basis_checked()).unwrap();
+        let trace = dispatch_trace::take_trace();
+        for (path, expected) in [
+            ("orthonormal-basis-checked", 1),
+            ("cross3", crosses),
+            ("normalize-checked", normalizations),
+        ] {
+            assert_eq!(
+                trace.path_count("hyperlattice_vector", "method", path),
+                expected
+            );
+        }
+    }
+}
