@@ -60877,6 +60877,155 @@ Local evidence branch `rustdoc-component-division-20261226` at
 `docs/evidence/2026-12-26-component-division`
 (179 files, 1,346,503 bytes, digest `d2734454432183c19280f68e5334f0302cb640fa87b5f206b400673ce8115f6e`).
 
+## Polynomial sections and vertical events (26 December 2026)
+
+**Scope.** Started at `7214c309ea29644c47a1065edc3cd063878e224e`.
+P6, P9–P11, P14–P15, P17–P20 and P35–P37 govern the selected graph,
+its incident roots, exact image queries and refusal of proof storage.
+Read the following files in full.
+
+- `crates/hypercurve/src/polynomial_curve.rs`
+  (`9f2a23f4716116dea65d9a43d9fd14f014de2566cb3cc98815b5782d6b181df7`).
+  Keep the defining equation, graph support and residual fiber distinct.
+  The slab owns an ordered root and the arc selects the root indices
+  at its two events. A trim can have other endpoint definitions.
+  Reconstruct the selected source before interpreting mapped sections.
+  Candidate abscissas still require branch and range checks.
+- `crates/hypercurve/src/polynomial_curve_differential.rs`
+  (`426f2ad334defe919bb37ecf1c63e174e165faaaef9ae6c58791c1aa4a5c2ce4`).
+  On a regular x chart, divide the derivative along (Fy, −Fx) by Fy.
+  Each subsequent quotient derivative gains one weight factor and
+  two Fy factors. A smooth vertical event can retain a one-sided
+  tangent when the x derivative is unavailable. A failed row stops
+  the jet before publishing any order.
+- `crates/hypercurve/src/polynomial_curve_tests.rs`
+  (`40566b6b27d064de6a40163bb45df93e0cb4deb6b2161ed3367d810fef7ea0de`).
+  Check both incident endpoints before and after a nonlinear image,
+  detached fiber reconstruction, three distinct roots, two derivatives,
+  two consecutive affine maps and a constant image under both policies.
+  Reject individual reservations and retry with the same inputs.
+- `crates/hypercurve/src/polynomial_curve_mapped_components.rs`
+  (`4508ed6bb0d0a44140fdf7a1c310d615683228f1725c5db471f2fd8880775ceb`).
+  Select the guard's common factor on the original slab. Otherwise
+  divide it out, check each resultant candidate in the original
+  trim and exclude the zeros on both sides of each puncture.
+  A strict interior witness identifies the constant only after
+  the zero-tangent and guard proofs.
+- `crates/hypercurve/src/rational_map.rs`
+  (`4c3daf631f3028d4600486435da75b2a5637c04ffbf07d324c2e21b97872447b`).
+  Retain all three grids and their original poles. Point application
+  checks the weight at the selection. Box application needs a strict
+  sign throughout. The normalized Jacobian certificate requires a
+  positive definite symmetric part on the convex box. A declined
+  certificate leaves injectivity undecided.
+- `crates/hypercurve/src/polynomial_point.rs`
+  (`27bf9485052400d12dac1423e4d2735f2064ad123d6ddcf348f596928a292b7a`).
+  Fiber roots share the selected base. Joint queries retain their
+  defining recipes. Pull back newest map first, apply bounds oldest
+  first and release uniquely owned prefixes iteratively. Check the
+  denominator sign even for a constant quotient.
+- `crates/hypercurve/src/polynomial_curve_mapped_chord.rs`
+  (`0b8f17ed92df1e836c5d9a8de0b53a0f998c8c2778073ac6bd8ac641ee90425b`).
+  The zero projection can be reused only within the same request.
+  Common-component selection also needs an interior gap free of
+  perturbation roots and the slab certificate. Recheck the original
+  guard and line on the actual image. At regular contacts the sign
+  of Fy times the homogeneous weight orients the cross product.
+
+Reread `crates/hypercurve/src/polynomial_curve_abscissa.rs` and
+`crates/hypercurve/src/polynomial_curve_projection.rs`. Traced the
+transfer of a unit-weight affine line map into the point in `curve_evaluation.rs`.
+In Hypersolve reviewed the arithmetic and division paths in
+`bivariate_arithmetic.rs`, `curve_resultant.rs` and the affected cases in
+`tests/tensor_sign_storage.rs`. These are localized follow-ups.
+
+**Reproduction.** On the parent, recovering the source of the first
+diagonal arc of x(y − x) = 0 gave `InvalidBezierAlgebraicParameter`.
+The full equation at x = 0 admits every ordinate. The incident root
+belongs to y − x = 0. Use the same residual selector for source
+recovery and differential queries. Retain the full topology and
+separate vertical chart.
+
+On y = x⁶, refusing 160, 168 and 48 bytes for the event table,
+equation copy and incidence table respectively aborted the parent.
+Refusing the first 288-byte map list also aborted it. For x⁴(x² − 1)
+the parent collapsed five square-free row refusals into `Predicate`.
+The repeated layouts were seven integers on this host. Target those
+integers directly on 32-bit WASI as well. The distinct roots −1, 0, 1
+select the graph points (−1, 1), (0, 0), (1, 1).
+
+For F = y − x⁶, the map (xF, F) vanishes on F = 0. Of ten refused
+seven-row tables, eight aborted the parent and two quotient refusals
+returned false from the constant-image certificate. Require
+`StorageUnavailable` each time, then recover the entire preimage
+of the origin. The checked quotient distinguishes refusal and
+exhaustion from mathematical decline. A declined optional certificate
+still allows the established fallback. These checks cover specific
+tables and rows. Scalar payloads, shared owners, general homogeneous
+composition and native replay still need separate storage evidence.
+
+**Completed costs.** Compared release calls on the same sextic graph
+under STRICT and APPROXIMATE_512. The branch definitions, ordered
+roots, constant certificate, certainty and complete dispatch traces
+matched for all eight cases. Permanent tests pin zero, one and
+rational product counts and require zero approximation events.
+The [tradeoff ledger](feature-tradeoffs.md#polynomial-sections-and-vertical-events-26-december-2026)
+reports both policies after compilation. The strict five-call
+section median fell from 340.94 to 322.80 µs. The strict tangent
+median rose from 130.12 to 153.60 µs. These are small warm cases
+with measured allocation requests, without a total resource bound.
+
+**Inventory.** Literal coverage moved from 100,180/101,941 to
+100,211/101,972 parsed declarations. All 1,250 block-local items
+passed. The same 1,758 references to 1,451 files with inner docs and
+three README inclusions remain. The 11 changed Rust files have 759
+literal entries and 13 references to modules with inner docs. Two
+interval scans agreed on nine candidates, adding source selection,
+map bounds and two bounds tests. Preserved all 440 reviewed records.
+All 13 interval inventory tests passed.
+
+**Rustdoc.** Verified 68 rendered passages and nine expanded test
+descriptions. All-feature private link checks covered 2,364 solver
+and 4,080 curve pages. Without defaults the counts were 2,205 and
+3,727. Checked 606 public Hypercurve pages and both crates' export
+regressions. The hidden test builds passed link checks for 2,462
+solver, 68 storage and 4,780 curve pages. Checked 2,280, 11 and
+3,464 local fields and all 722, 132 and 3,135 expanded test
+descriptions respectively. The raw derived check found 202, three
+and 110 missing `core::cmp::Eq::assert_fields_are_eq` descriptions
+among 1,710, 15 and 1,784 derived methods. Verified annotated
+companions separately. This inventory does not establish semantic
+review of the entire repository.
+
+**Behavior.** All-feature Hypersolve passed 722 unit tests, 1,445
+tests in 114 integration binaries, 14 example tests and 21 doctests.
+All 132 storage tests passed again in release and on 32-bit WASI,
+and 119 passed without defaults. WASI passed 98 solver library
+tests. Hypercurve passed 19 graph tests in debug and WASI, 18
+without defaults, 26 release tests and 32 adjacent debug tests.
+The shared-interval crossing passed. Verified 446 distinct Hypercurve
+integration tests across 38 targets. Debug passed 230 in the first
+16 targets and 36 in five more. Release passed 171 in 16 targets,
+all nine polynomial chamfer cases and 12 doctests. The release
+capability driver ran the repeated chamfer separately in 113.96 s
+under its 180 s limit. All seven selected fixtures passed with stable
+inputs, including the quintic section, whole-trim replay and vertical
+components. Stopped the redundant debug chamfer process at 9 min 34 s
+after release passed. The interrupted debug invocation completed
+eight chamfer cases and provides no result for the repeated edit.
+
+Hyperpath passed 109 tests in `bezier_cells` and `contact_storage`.
+Workspace formatting, patch replay and Clippy with warnings denied
+passed for the checked scope. Clippy covered all-feature Hypersolve
+targets and the Hypercurve library and tests. Checked the all-feature
+Hyperpath, HyperBREP and csgrs libraries and all 69 solver and 14
+curve fuzz binaries. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-polynomial-sections-20261226` at
+`65152ed8c62685b5d8c5107d9d26121ab861d8d2` retains
+`docs/evidence/2026-12-26-polynomial-sections`
+(169 files, 1,027,285 bytes, digest `8e9d03e376df81571d7a97f15c878565de74c31163295841091fb9f2566f9c6c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -60916,7 +61065,7 @@ Check the optional packing and reduction callers in
 `recursive_quadratic_field.rs` and radical expression copies.
 Check optional square-free and singleton proofs in `fiber_sign.rs`,
 `recursive_field.rs`, `parallel.rs`, `recursive_quadratic.rs`,
-`bezier_offset.rs`, `polynomial_curve.rs` and `rational_bezier_general.rs`.
+`bezier_offset.rs` and `rational_bezier_general.rs`.
 Follow the guide through the authored candidate list and sheet sign
 in `cusp_semicircle/chord_kernel.rs`. Check candidate refinement state,
 copies inside individual boxes and shared proof owners. Check tensor
@@ -61304,10 +61453,10 @@ for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
 Follow complemented numerator subtraction into solver arithmetic,
 infallible recipe inspection and the native SVG graph writer.
-In `crates/hypercurve/src/polynomial_curve.rs`, follow storage
-refusal through event fibers, incidence rows, graph arcs, isolated
-points and exchanged components in topology admission. Check map
-list growth and copying on repeated branch images and native reload.
+Follow [polynomial sections and vertical events](#polynomial-sections-and-vertical-events-26-december-2026)
+into the exchanged chart transpose, shared point owners, reversed
+image copies and map lists during native reload. Exercise isolated
+point growth and exchanged arc insertion under direct refusal.
 Follow [constant query checks](#mapped-polynomial-point-bounds-22-december-2026)
 with nonconstant weights and repeated joint point queries. Check
 allocation refusal during homogeneous composition, coefficient
@@ -61372,9 +61521,12 @@ into sign caches, recursive expression copies, positive scaling and
 higher extension inverses. Follow [component division and interpolation](#component-division-and-interpolation-26-december-2026)
 into the raw trivariate and quadrivariate sample tensors, axis
 factor division and the scalar cofactor matrix in `curve_resultant.rs`.
-Check optional square-free
-reduction and the constant-image tangent proof in
-`crates/hypercurve/src/polynomial_curve.rs`.
+Check optional divisibility in parametrization equality, polynomial
+identity and coordinate injectivity in `crates/hypercurve/src/polynomial_curve.rs`.
+Trace polynomial chord products through mapped components and pair charts.
+Check the zero list, puncture intervals and pullback copies in
+`crates/hypercurve/src/polynomial_curve_mapped_components.rs` and
+the optional affine extraction and Jacobian grids in `crates/hypercurve/src/rational_map.rs`.
 Check the integer sequence fallback in `root_sign.rs` and storage
 in the two sample specializations before the coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers

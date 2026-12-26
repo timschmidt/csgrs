@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Polynomial sections and vertical events (2026-12-26)
+
+Hypercurve 0.4.0 now recovers a graph endpoint even when the full
+equation vanishes on its entire vertical column. For example, on
+`x(y − x) = 0` the diagonal selects `y = 0` at `x = 0` using the
+residual equation `y − x = 0`. Keep the original topology and its
+incident root indices when retrying an earlier failed reconstruction.
+The vertical component retains its separate chart.
+
+In Hypersolve 0.4.0 callers that need a failure reason can replace
+`divide_bivariate_polynomial_exact(&p, &q)` with `p.exact_quotient(&q)`.
+Consume the quotient only on `Classification::Decided`. A `Predicate`
+decline leaves divisibility unproved. Stop on `StorageUnavailable`
+or `BudgetExhausted` and retry with sufficient resources. For just
+the proof use `p.certify_multiple_of(&q)`. The optional function
+remains available.
+
+For checked coefficient storage use `p.sum(&q)`, `p.difference(&q)`,
+`p.product(&q)` or `p.partial_derivative(axis)`. These return
+`TryReserveError` on table or row refusal. Scalar operations can
+allocate separately.
+
 ## Component division and interpolation (2026-12-26)
 
 In Hypersolve 0.4.0 add a `StorageUnavailable` arm to exhaustive

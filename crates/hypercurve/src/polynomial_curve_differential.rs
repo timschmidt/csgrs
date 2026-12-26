@@ -2,11 +2,10 @@
 
 use super::*;
 use hypersolve::BivariatePolynomial as Polynomial;
-use hypersolve::bivariate_arithmetic::{
-    bivariate_add as add, bivariate_multiply as multiply,
-    bivariate_parameter_derivative as derivative, bivariate_scale as scale,
-    bivariate_subtract as subtract,
-};
+use hypersolve::bivariate_arithmetic::bivariate_scale as scale;
+
+/// Failure to reserve an intermediate derivative table or coefficient row.
+type GridResult<T> = Result<T, std::collections::TryReserveError>;
 
 /// Constant denominator for evaluating a polynomial at the retained source point.
 fn one() -> Polynomial {
@@ -23,28 +22,30 @@ struct GraphDifferential {
 
 impl GraphDifferential {
     /// Differentiate the graph support before any rational image is applied.
-    fn new(equation: &Polynomial) -> Self {
-        Self {
-            fx: derivative(equation, CurveResultantParameter::First),
-            fy: derivative(equation, CurveResultantParameter::Second),
-        }
+    fn new(equation: &Polynomial) -> GridResult<Self> {
+        Ok(Self {
+            fx: equation.partial_derivative(CurveResultantParameter::First)?,
+            fy: equation.partial_derivative(CurveResultantParameter::Second)?,
+        })
     }
 
     /// Differentiate along (Fy, −Fx). On a regular graph, dividing by Fy gives d/dx.
-    fn delta(&self, p: &Polynomial) -> Polynomial {
-        subtract(
-            &multiply(&self.fy, &derivative(p, CurveResultantParameter::First)),
-            &multiply(&self.fx, &derivative(p, CurveResultantParameter::Second)),
-        )
+    fn delta(&self, p: &Polynomial) -> GridResult<Polynomial> {
+        let x = self
+            .fy
+            .product(&p.partial_derivative(CurveResultantParameter::First)?)?;
+        let y = self
+            .fx
+            .product(&p.partial_derivative(CurveResultantParameter::Second)?)?;
+        x.difference(&y)
     }
 
     /// Return the numerator and squared denominator of the directional derivative of n/w.
     /// This form still applies to a smooth vertical tangent where Fy vanishes.
-    fn direction(&self, n: &Polynomial, w: &Polynomial) -> (Polynomial, Polynomial) {
-        (
-            subtract(&multiply(&self.delta(n), w), &multiply(n, &self.delta(w))),
-            multiply(w, w),
-        )
+    fn direction(&self, n: &Polynomial, w: &Polynomial) -> GridResult<(Polynomial, Polynomial)> {
+        let first = self.delta(n)?.product(w)?;
+        let second = n.product(&self.delta(w)?)?;
+        Ok((first.difference(&second)?, w.product(w)?))
     }
 }
 
@@ -64,14 +65,14 @@ struct CoordinateJet {
 
 impl CoordinateJet {
     /// Form the first chart derivative of n/w by dividing its tangent derivative by Fy.
-    fn first(n: Polynomial, w: Polynomial, d: &GraphDifferential) -> Self {
-        let (numerator, denominator) = d.direction(&n, &w);
-        Self {
+    fn first(n: Polynomial, w: Polynomial, d: &GraphDifferential) -> GridResult<Self> {
+        let (numerator, denominator) = d.direction(&n, &w)?;
+        Ok(Self {
             numerator,
-            denominator: multiply(&denominator, &d.fy),
-            delta_weight: d.delta(&w),
+            denominator: denominator.product(&d.fy)?,
+            delta_weight: d.delta(&w)?,
             weight: w,
-        }
+        })
     }
 
     /// Advance from order k to k+1 with the quotient rule, reusing δW and δFy.
@@ -90,21 +91,33 @@ impl CoordinateJet {
             .checked_mul(2)
             .and_then(|n| n.checked_sub(1))
             .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
-        let correction = add(
-            &scale(
-                multiply(&self.delta_weight, &d.fy),
-                &Real::from(weight_power),
-            ),
-            &scale(multiply(&self.weight, delta_fy), &Real::from(fy_power)),
-        );
-        self.numerator = subtract(
-            &multiply(&multiply(&d.delta(&self.numerator), &self.weight), &d.fy),
-            &multiply(&self.numerator, &correction),
-        );
-        self.denominator = multiply(
-            &multiply(&self.denominator, &self.weight),
-            &multiply(&d.fy, &d.fy),
-        );
+        self.advance_powers(d, delta_fy, weight_power, fy_power)
+            .map_err(row_failure)
+    }
+
+    /// Form both new polynomials before replacing the current jet. The
+    /// denominator gains one W and two Fy factors per derivative.
+    fn advance_powers(
+        &mut self,
+        d: &GraphDifferential,
+        delta_fy: &Polynomial,
+        weight_power: u64,
+        fy_power: u64,
+    ) -> GridResult<()> {
+        let correction = scale(self.delta_weight.product(&d.fy)?, &Real::from(weight_power)).sum(
+            &scale(self.weight.product(delta_fy)?, &Real::from(fy_power)),
+        )?;
+        let leading = d
+            .delta(&self.numerator)?
+            .product(&self.weight)?
+            .product(&d.fy)?;
+        let numerator = leading.difference(&self.numerator.product(&correction)?)?;
+        let denominator = self
+            .denominator
+            .product(&self.weight)?
+            .product(&d.fy.product(&d.fy)?)?;
+        self.numerator = numerator;
+        self.denominator = denominator;
         Ok(())
     }
 }
@@ -117,11 +130,20 @@ fn vector(
     second: (&Polynomial, &Polynomial),
 ) -> ExactCurveResult<CurveVector2> {
     let (numerators, denominator) = if first.1 == second.1 {
-        ([first.0.clone(), second.0.clone()], first.1.clone())
+        (
+            [
+                decided(storage::copy_bivariate(first.0))?,
+                decided(storage::copy_bivariate(second.0))?,
+            ],
+            decided(storage::copy_bivariate(first.1))?,
+        )
     } else {
         (
-            [multiply(first.0, second.1), multiply(second.0, first.1)],
-            multiply(first.1, second.1),
+            [
+                first.0.product(second.1).map_err(row_failure)?,
+                second.0.product(first.1).map_err(row_failure)?,
+            ],
+            first.1.product(second.1).map_err(row_failure)?,
         )
     };
     Ok(CurveVector2::joint(point.rational_image(
@@ -143,24 +165,7 @@ impl PolynomialCurveBranch2 {
         if compare(self.range.start())?.is_lt() || compare(self.range.end())?.is_gt() {
             return Err(invalid(CurveError::InvalidCurveParameter));
         }
-        let arc = &self.topology().slabs()[self.slab].arcs()[self.root];
-        for (event_index, root_index) in [
-            (self.slab, arc.left_root()),
-            (self.slab + 1, arc.right_root()),
-        ] {
-            let event = &self.topology().events()[event_index];
-            let base = parameter(event.parameter())?;
-            if compare(&base.clone().into())?.is_eq() {
-                return PolynomialPoint2::from_fiber(
-                    self.fiber_equation().clone(),
-                    base,
-                    &event.roots()[root_index..=root_index],
-                )?
-                .pop()
-                .ok_or_else(|| invalid(CurveError::InvalidBezierAlgebraicParameter));
-            }
-        }
-        self.interior_point(value, policy)
+        self.source_point_in_range(value, policy)
     }
 
     /// Return chart derivatives in ascending order at one selected point. Order zero
@@ -180,9 +185,9 @@ impl PolynomialCurveBranch2 {
         if max_order == 0 {
             return Ok(result);
         }
-        let d = GraphDifferential::new(self.topology().graph_equation());
+        let d = GraphDifferential::new(self.topology().graph_equation()).map_err(row_failure)?;
         if point
-            .rational_form(d.fy.clone(), one())?
+            .rational_form(decided(storage::copy_bivariate(&d.fy))?, one())?
             .compare_to_real(&Real::zero())?
             .is_eq()
         {
@@ -196,9 +201,9 @@ impl PolynomialCurveBranch2 {
         let (ny, wy) = self
             .coordinate_form(1)
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        let mut x = CoordinateJet::first(nx, wx, &d);
-        let mut y = CoordinateJet::first(ny, wy, &d);
-        let delta_fy = d.delta(&d.fy);
+        let mut x = CoordinateJet::first(nx, wx, &d).map_err(row_failure)?;
+        let mut y = CoordinateJet::first(ny, wy, &d).map_err(row_failure)?;
+        let delta_fy = d.delta(&d.fy).map_err(row_failure)?;
         for order in 1..=max_order {
             result.push(vector(
                 &point,
@@ -221,33 +226,28 @@ impl PolynomialCurveBranch2 {
     /// so it does not negate the returned direction. No unit length is promised.
     /// Gradient-zero events and images with zero first differential need a
     /// separate branch-limit proof and return a typed unsupported blocker.
+    /// Failure to reserve a checked derivative row blocks the entire
+    /// direction. Scalar and selected-point allocations remain separate.
     pub fn tangent_direction_at(&self, value: &CurveParameter2) -> ExactCurveResult<CurveVector2> {
         let policy = crate::policy::principal_context();
         let point = self.differential_source_point(value, &policy)?;
-        let d = GraphDifferential::new(self.topology().graph_equation());
+        let d = GraphDifferential::new(self.topology().graph_equation()).map_err(row_failure)?;
         let zero = Real::zero();
         let fy_order = point
-            .rational_form(d.fy.clone(), one())?
+            .rational_form(decided(storage::copy_bivariate(&d.fy))?, one())?
             .compare_to_real(&zero)?;
         if fy_order.is_eq()
             && point
-                .rational_form(d.fx.clone(), one())?
+                .rational_form(decided(storage::copy_bivariate(&d.fx))?, one())?
                 .compare_to_real(&zero)?
                 .is_eq()
         {
             return Err(blocked(UncertaintyReason::Unsupported));
         }
         let orientation = if fy_order.is_eq() {
-            let slab = &self.topology().slabs()[self.slab];
-            let sample = PolynomialPoint2::from_fiber(
-                self.fiber_equation().clone(),
-                BezierParameter2::Exact(slab.sample().clone()),
-                &slab.roots()[self.root..=self.root],
-            )?
-            .pop()
-            .ok_or_else(|| invalid(CurveError::InvalidBezierAlgebraicParameter))?;
+            let sample = self.checked_slab_sample()?;
             let order = sample
-                .rational_form(d.fy.clone(), one())?
+                .rational_form(decided(storage::copy_bivariate(&d.fy))?, one())?
                 .compare_to_real(&zero)?;
             if order.is_eq() {
                 return Err(blocked(UncertaintyReason::Predicate));
@@ -263,8 +263,8 @@ impl PolynomialCurveBranch2 {
         let (ny, wy) = self
             .coordinate_form(1)
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        let (nx, wx) = d.direction(&nx, &wx);
-        let (ny, wy) = d.direction(&ny, &wy);
+        let (nx, wx) = d.direction(&nx, &wx).map_err(row_failure)?;
+        let (ny, wy) = d.direction(&ny, &wy).map_err(row_failure)?;
         let vector = vector(&point, (&scale(nx, &sign), &wx), (&scale(ny, &sign), &wy))?;
         if vector.coordinate_sign(crate::Axis2::X)? == RealSign::Zero
             && vector.coordinate_sign(crate::Axis2::Y)? == RealSign::Zero

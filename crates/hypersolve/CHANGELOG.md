@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `BivariatePolynomial::exact_quotient` to distinguish a declined
+  divisibility proof from unavailable storage or exhausted work.
+  The new `sum`, `difference`, `product` and `partial_derivative` methods
+  return reservation errors for their coefficient tables and rows.
 - Handle `StorageUnavailable` on parameter lifts and on trivariate
   constraint and system elimination reports. Component discovery
   stops if it cannot reserve a checked content, interpolation or

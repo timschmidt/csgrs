@@ -219,18 +219,21 @@ impl PolynomialPoint2 {
             ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
         })?;
         let parameters = ExactCurveError::decided(CurveOperation2::Construction, parameters)?;
-        Ok(parameters
-            .into_iter()
-            .map(|fiber| {
-                CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(Self {
-                    authority: PolynomialPointAuthority2::Fiber {
-                        base: base.clone(),
-                        fiber,
-                    },
-                    maps: None,
-                })))
-            })
-            .collect())
+        let mut points = ExactCurveError::decided_for(
+            CurveOperation2::Construction,
+            crate::CurveFamily2::ImplicitPolynomial,
+            crate::storage::workspace(parameters.len()),
+        )?;
+        points.extend(parameters.into_iter().map(|fiber| {
+            CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(Self {
+                authority: PolynomialPointAuthority2::Fiber {
+                    base: base.clone(),
+                    fiber,
+                },
+                maps: None,
+            })))
+        }));
+        Ok(points)
     }
 
     /// Expose one replay step: the latest map and a shared prefix point, or the
@@ -257,11 +260,11 @@ impl PolynomialPoint2 {
     }
 
     /// Append a map to the shared ancestry. Evaluation and bounds consume it later.
-    pub(crate) fn mapped(&self, map: &crate::RationalMap2) -> CurvePoint2 {
+    pub(crate) fn mapped(&self, map: crate::RationalMap2) -> CurvePoint2 {
         let mut point = self.clone();
         point.maps = Some(Arc::new(PointMap {
             parent: self.maps.clone(),
-            map: map.clone(),
+            map,
         }));
         CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(point)))
     }

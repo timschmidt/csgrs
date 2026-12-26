@@ -101,6 +101,18 @@ impl BivariatePolynomial {
         Ok(rows)
     }
 
+    /// Recover an exact quotient over the coefficient field under STRICT.
+    ///
+    /// A nonzero divisor of zero gives the canonical zero polynomial.
+    /// A nonzero remainder, zero divisor or uncertified inverse gives
+    /// `Predicate`. A refused coefficient row gives `StorageUnavailable`.
+    /// An exhausted work scope takes precedence. No partial quotient
+    /// escapes. Use [`Self::certify_multiple_of`] to avoid storing a quotient
+    /// when only the identity is needed.
+    pub fn exact_quotient(&self, divisor: &Self) -> Classification<Self> {
+        division_evidence(|| divide_bivariate_for_proof(self, divisor))
+    }
+
     /// Prove that this polynomial is a multiple of a nonzero divisor
     /// under STRICT, without storing the quotient. A proof lets a caller
     /// certify zero on every selected branch of the divisor.
@@ -110,18 +122,9 @@ impl BivariatePolynomial {
     /// coefficient rows give `StorageUnavailable`. An exhausted scope
     /// gives `BudgetExhausted`. Scalar allocations are separate.
     pub fn certify_multiple_of(&self, divisor: &Self) -> Classification<()> {
-        if crate::work_budget::exhaustion().is_some() {
-            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-        }
-        let proof = divide_bivariate_into(self, divisor, None);
-        if crate::work_budget::exhaustion().is_some() {
-            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-        }
-        match proof {
-            Ok(true) => Classification::Decided(()),
-            Ok(false) => Classification::Uncertain(UncertaintyReason::Predicate),
-            Err(_) => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
-        }
+        division_evidence(|| {
+            divide_bivariate_into(self, divisor, None).map(|proved| proved.then_some(()))
+        })
     }
 
     /// Substitutes independent affine maps into both parameter axes.
@@ -3746,7 +3749,7 @@ fn collect_row<T>(values: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, Tr
 /// Fill a rectangular coefficient table by cloning one exact zero.
 /// Keep the same scalar construction as the dense nested vector
 /// initialization and check every row independently.
-fn zero_grid(rows: usize, columns: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
+pub(crate) fn zero_grid(rows: usize, columns: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
     let mut grid = reserved_row(rows)?;
     let zero = Real::zero();
     for _ in 0..rows {
@@ -3844,11 +3847,32 @@ pub fn divide_univariate_polynomial_exact(
 /// dividend has the canonical zero quotient. An unavailable input or
 /// work row also gives `None`. To test a multiple without collecting
 /// a quotient, use [`BivariatePolynomial::certify_multiple_of`].
+/// To retain the reason for an unavailable quotient, use
+/// [`BivariatePolynomial::exact_quotient`].
 pub fn divide_bivariate_polynomial_exact(
     dividend: &BivariatePolynomial,
     divisor: &BivariatePolynomial,
 ) -> Option<BivariatePolynomial> {
     divide_bivariate_for_proof(dividend, divisor).ok().flatten()
+}
+
+/// Keep resource refusal distinct from absence of a divisibility
+/// certificate. Poll work before trying the proof and before publication.
+fn division_evidence<T>(
+    proof: impl FnOnce() -> Result<Option<T>, TryReserveError>,
+) -> Classification<T> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    let result = proof();
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    match result {
+        Ok(Some(value)) => Classification::Decided(value),
+        Ok(None) => Classification::Uncertain(UncertaintyReason::Predicate),
+        Err(_) => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
 }
 
 /// Collect the exact quotient only on a complete division. An absent

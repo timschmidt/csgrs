@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial sections and vertical events (26 December 2026)
+
+Keep the residual event selector and checked graph and polynomial
+rows. The parent rejected a valid diagonal endpoint at a whole
+column. It also aborted or lost the storage diagnosis on refused
+proof rows. The [audit](rustdoc-audit.md#polynomial-sections-and-vertical-events-26-december-2026)
+records the reproductions and the [caller changes](../MIGRATIONS.md#polynomial-sections-and-vertical-events-2026-12-26)
+describe the checked arithmetic.
+
+All eight completed release outputs and dispatch traces matched
+`7214c309e`. Times below are median microseconds for **five** warm
+calls including drop over 30 alternating process pairs on CPU 13
+after the heavy builds. Allocation counts and cumulative requested
+bytes are per call and agreed across policies.
+
+| Input on y = x⁶ | STRICT | APPROXIMATE_512 | Requests | Bytes requested |
+| --- | ---: | ---: | ---: | ---: |
+| Import one slab | 229.07 → 233.28 | 226.08 → 231.58 | 299 → 299 | 20,362 → 20,338 |
+| Roots of x⁴(x² − 1) | 340.94 → 322.80 | 325.70 → 319.12 | 208 → 204 | 13,312 → 12,440 |
+| Apply two affine images | 155.72 → 159.67 | 153.02 → 158.51 | 167 → 166 | 13,088 → 12,656 |
+| Prove the image constant | 130.12 → 153.60 | 127.80 → 139.23 | 207 → 207 | 16,968 → 16,968 |
+
+An earlier run during compilation was slower overall with the same
+direction of change in every pair. Revisit derivative scratch storage
+and quotient construction at the next release. The development
+test executable gained 212,368 text bytes including new regressions.
+These measurements establish no shipped-size or peak-memory bound.
+
 ### Component division and interpolation (26 December 2026)
 
 Keep the checked component, cofactor and interpolation rows. Refusal

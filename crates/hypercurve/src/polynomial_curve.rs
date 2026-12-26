@@ -1,11 +1,11 @@
 //! Native graph branches of a certified bivariate zero set.
 
 use super::*;
-use crate::UncertaintyReason;
 use crate::bezier_algebraic_image::parameter_representation;
 use crate::bezier_offset::BezierSimilarityPoint2;
 use crate::polynomial_point::PolynomialPoint2;
 use crate::{CurveLocation2, CurvePointLocations2, CurveSpanRange2};
+use crate::{UncertaintyReason, storage};
 use hyperlimit::Certainty;
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateCurveTopology, BivariateTopologyError, decompose_bivariate_curve,
@@ -206,6 +206,12 @@ pub(crate) enum PolynomialLineSections2 {
     ),
 }
 
+/// A rational coordinate in the original chart, with its unsimplified denominator.
+type CoordinateForm = (
+    hypersolve::BivariatePolynomial,
+    hypersolve::BivariatePolynomial,
+);
+
 /// Exact sign queries of a branch point against one line.
 struct LineSectionForms {
     /// Constant denominator used to query polynomial signs through the rational form
@@ -241,6 +247,11 @@ fn blocked(reason: UncertaintyReason) -> ExactCurveError {
         CurveFamily2::ImplicitPolynomial,
         reason,
     )
+}
+
+/// A checked polynomial grid could not be reserved during a graph query.
+fn row_failure(_: std::collections::TryReserveError) -> ExactCurveError {
+    blocked(UncertaintyReason::StorageUnavailable)
 }
 
 /// Report invalid branch data or construction under implicit polynomial evaluation with
@@ -303,6 +314,9 @@ impl PolynomialCurveSet2 {
     /// `fiber_config` controls subsequent point evaluation. Its subdivision and
     /// refinement limits do not bound total work, coefficient size, heap bytes,
     /// or cancellation latency. Failure publishes no partial curve collection.
+    /// A refused event, incidence, branch or isolated-point row gives a
+    /// construction blocker with [`UncertaintyReason::StorageUnavailable`].
+    /// Scalar payloads and shared owners allocate separately.
     pub fn from_topology(
         topology: BivariateCurveTopology,
         fiber_config: AlgebraicFiberRootIsolationConfig,
@@ -346,13 +360,13 @@ impl PolynomialCurveSet2 {
                     _ => UncertaintyReason::Predicate,
                 })
             })?;
-        let component = hypersolve::BivariatePolynomial::new(vec![
-            topology
-                .vertical_content()
-                .expect("vertical components retain their content")
-                .factor()
-                .to_vec(),
-        ]);
+        let factor = topology
+            .vertical_content()
+            .expect("vertical components retain their content")
+            .factor();
+        let component = hypersolve::BivariatePolynomial::new(decided(storage::singleton(
+            decided(storage::copy(factor))?,
+        ))?);
         let mut set = Self::import_graphs(topology, fiber_config)?;
         let exchanged = Self::import_graphs(exchanged, fiber_config)?;
         let reflection = Similarity2::try_from_real_affine(
@@ -369,7 +383,10 @@ impl PolynomialCurveSet2 {
                 .polynomial_branch()
                 .expect("graph imports retain native branches");
             if branch.selects_component(&component, &CurveContext::STRICT)? {
-                set.curves.push(curve.transform_similarity(&reflection)?);
+                decided(storage::push(
+                    &mut set.curves,
+                    curve.transform_similarity(&reflection)?,
+                ))?;
             }
         }
         Ok(set)
@@ -386,26 +403,34 @@ impl PolynomialCurveSet2 {
             topology,
             fiber_config,
         });
-        let mut events = Vec::with_capacity(source.topology.events().len());
+        let mut events = decided(storage::workspace(source.topology.events().len()))?;
         for event in source.topology.events() {
             let base = parameter(event.parameter())?;
             let points = PolynomialPoint2::from_fiber(
-                source.fiber_equation().clone(),
+                decided(storage::copy_bivariate(source.fiber_equation()))?,
                 base.clone(),
                 event.roots(),
             )?;
             events.push((CurveParameter2::from(base), points));
         }
-        let mut incident: Vec<Vec<bool>> = events
-            .iter()
-            .map(|(_, points)| vec![false; points.len()])
-            .collect();
+        let mut incident = decided(storage::workspace(events.len()))?;
+        for (_, points) in &events {
+            let mut row = decided(storage::workspace(points.len()))?;
+            row.resize(points.len(), false);
+            incident.push(row);
+        }
         // Residual event points on whole columns are incident to those columns,
         // even when R alone has an isolated point there.
         for component in source.topology.vertical_components() {
             incident[component.event_index()].fill(true);
         }
-        let mut curves = Vec::new();
+        let count = source
+            .topology
+            .slabs()
+            .iter()
+            .try_fold(0usize, |count, slab| count.checked_add(slab.arcs().len()))
+            .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
+        let mut curves = decided(storage::workspace(count))?;
         for (slab, cell) in source.topology.slabs().iter().enumerate() {
             for (root, arc) in cell.arcs().iter().enumerate() {
                 incident[slab][arc.left_root()] = true;
@@ -428,16 +453,14 @@ impl PolynomialCurveSet2 {
                 }));
             }
         }
-        let isolated_points = events
-            .into_iter()
-            .zip(incident)
-            .flat_map(|((_, points), incident)| {
-                points
-                    .into_iter()
-                    .zip(incident)
-                    .filter_map(|(point, incident)| (!incident).then_some(point))
-            })
-            .collect();
+        let mut isolated_points = Vec::new();
+        for ((_, points), row) in events.into_iter().zip(incident) {
+            for (point, used) in points.into_iter().zip(row) {
+                if !used {
+                    decided(storage::push(&mut isolated_points, point))?;
+                }
+            }
+        }
         Ok(Self {
             source,
             curves,
@@ -635,13 +658,7 @@ impl PolynomialCurveBranch2 {
 
     /// Return a numerator and denominator for the horizontal or vertical image
     /// coordinate in source variables, when the retained maps can be pulled back.
-    fn coordinate_form(
-        &self,
-        axis: usize,
-    ) -> Option<(
-        hypersolve::BivariatePolynomial,
-        hypersolve::BivariatePolynomial,
-    )> {
+    fn coordinate_form(&self, axis: usize) -> Option<CoordinateForm> {
         use hypersolve::BivariatePolynomial;
         let numerator = if axis == 0 {
             vec![Vec::new(), vec![Real::one()]]
@@ -660,10 +677,7 @@ impl PolynomialCurveBranch2 {
         &self,
         numerator: hypersolve::BivariatePolynomial,
         denominator: hypersolve::BivariatePolynomial,
-    ) -> Option<(
-        hypersolve::BivariatePolynomial,
-        hypersolve::BivariatePolynomial,
-    )> {
+    ) -> Option<CoordinateForm> {
         let mut pair = (numerator, denominator);
         if let Some(transform) = &self.transform {
             pair = crate::RationalMap2::from_similarity(transform).pullback(&pair.0, &pair.1)?;
@@ -702,9 +716,10 @@ impl PolynomialCurveBranch2 {
             (self.slab + 1, first.right_root(), second.right_root()),
         ] {
             if a == b {
-                contacts.push(CurveParameter2::from(parameter(
-                    self.topology().events()[event].parameter(),
-                )?));
+                decided(storage::push(
+                    &mut contacts,
+                    CurveParameter2::from(parameter(self.topology().events()[event].parameter())?),
+                ))?;
             }
         }
         Ok(Some(contacts))
@@ -893,7 +908,7 @@ impl PolynomialCurveBranch2 {
             vec![dy.clone()],
         ]);
         let one = hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]);
-        let mut pulled = (line_form, one.clone());
+        let mut pulled = (line_form, decided(storage::copy_bivariate(&one))?);
         if let Some(transform) = &self.transform {
             pulled = crate::RationalMap2::from_similarity(transform)
                 .pullback(&pulled.0, &pulled.1)
@@ -908,10 +923,6 @@ impl PolynomialCurveBranch2 {
         let source_branch = self.source_branch(policy)?;
         let source_curve = Curve2::from_polynomial_branch(source_branch.clone());
         let cross_at = |point: &CurvePoint2| -> ExactCurveResult<Option<RealSign>> {
-            use hypersolve::bivariate_arithmetic::{
-                bivariate_multiply, bivariate_parameter_derivative as derivative,
-                bivariate_subtract,
-            };
             let sign = |polynomial: &hypersolve::BivariatePolynomial| {
                 optional_cross_sign(
                     crate::bezier_offset::point_rational_form_sign(point, polynomial, &one, policy)
@@ -919,20 +930,25 @@ impl PolynomialCurveBranch2 {
                 )
             };
             let equation = self.topology().geometric_equation();
-            let fy = derivative(equation, CurveResultantParameter::Second);
+            let fy = equation
+                .partial_derivative(CurveResultantParameter::Second)
+                .map_err(row_failure)?;
             let Some(fy_sign) = sign(&fy)?.filter(|sign| *sign != RealSign::Zero) else {
                 return Ok(None);
             };
             let Some(weight) = sign(&denominator)?.filter(|sign| *sign != RealSign::Zero) else {
                 return Ok(None);
             };
-            let tangent = bivariate_subtract(
-                &bivariate_multiply(&derivative(&pullback, CurveResultantParameter::First), &fy),
-                &bivariate_multiply(
-                    &derivative(&pullback, CurveResultantParameter::Second),
-                    &derivative(equation, CurveResultantParameter::First),
-                ),
-            );
+            let cross = || {
+                let first = pullback
+                    .partial_derivative(CurveResultantParameter::First)?
+                    .product(&fy)?;
+                let second = pullback
+                    .partial_derivative(CurveResultantParameter::Second)?
+                    .product(&equation.partial_derivative(CurveResultantParameter::First)?)?;
+                first.difference(&second)
+            };
+            let tangent = cross().map_err(row_failure)?;
             let flip = |sign: RealSign, by: RealSign| {
                 if by == RealSign::Negative {
                     negate(sign)
@@ -951,11 +967,13 @@ impl PolynomialCurveBranch2 {
             .iter()
             .all(|row| row.iter().skip(1).all(Real::definitely_zero))
         {
-            let univariate = pullback
-                .coefficients
-                .iter()
-                .map(|row| row.first().cloned().unwrap_or_else(Real::zero))
-                .collect();
+            let mut univariate = decided(storage::workspace(pullback.coefficients.len()))?;
+            univariate.extend(
+                pullback
+                    .coefficients
+                    .iter()
+                    .map(|row| row.first().cloned().unwrap_or_else(Real::zero)),
+            );
             let mut sections = Vec::new();
             for parameter in self.section_abscissas(univariate)? {
                 let low = decided(
@@ -982,11 +1000,14 @@ impl PolynomialCurveBranch2 {
                 } else {
                     self.map_point(source, policy)?
                 };
-                sections.push(PolynomialLineSection2 {
-                    parameter,
-                    point,
-                    cross,
-                });
+                decided(storage::push(
+                    &mut sections,
+                    PolynomialLineSection2 {
+                        parameter,
+                        point,
+                        cross,
+                    },
+                ))?;
             }
             return Ok(Some(PolynomialLineSections2::Isolated(sections)));
         }
@@ -1041,11 +1062,14 @@ impl PolynomialCurveBranch2 {
                 if already_seen(&sections, &parameter)? {
                     continue;
                 }
-                sections.push(PolynomialLineSection2 {
-                    parameter,
-                    point,
-                    cross: cross_at(contact.point())?,
-                });
+                decided(storage::push(
+                    &mut sections,
+                    PolynomialLineSection2 {
+                        parameter,
+                        point,
+                        cross: cross_at(contact.point())?,
+                    },
+                ))?;
             }
         }
         // A pullback zero set may contain isolated points without any arc.
@@ -1057,11 +1081,14 @@ impl PolynomialCurveBranch2 {
             if already_seen(&sections, &parameter)? {
                 continue;
             }
-            sections.push(PolynomialLineSection2 {
-                parameter,
-                point: self.map_point(source.clone(), policy)?,
-                cross: cross_at(source)?,
-            });
+            decided(storage::push(
+                &mut sections,
+                PolynomialLineSection2 {
+                    parameter,
+                    point: self.map_point(source.clone(), policy)?,
+                    cross: cross_at(source)?,
+                },
+            ))?;
         }
         Ok(Some(PolynomialLineSections2::Isolated(sections)))
     }
@@ -1071,38 +1098,61 @@ impl PolynomialCurveBranch2 {
     /// definition, so their wrappers are not an inverse chart. Recover source
     /// endpoints from the retained parameter and original branch incidence.
     pub(crate) fn source_branch(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
-        let mut source = self.clone();
-        source.maps.clear();
-        source.transform = None;
-        let arc = &self.topology().slabs()[self.slab].arcs()[self.root];
-        let endpoints = [source.range.start(), source.range.end()].map(|value| {
-            for (event, root) in [
-                (self.slab, arc.left_root()),
-                (self.slab + 1, arc.right_root()),
-            ] {
-                let fiber = &self.topology().events()[event];
-                let base = parameter(fiber.parameter())?;
-                if decided(
-                    value
-                        .cmp_by_refinement(&CurveParameter2::from(base.clone()), policy)
-                        .map_err(invalid)?,
-                )?
-                .is_eq()
-                {
-                    return PolynomialPoint2::from_fiber(
-                        self.topology().equation().clone(),
-                        base,
-                        &fiber.roots()[root..=root],
-                    )?
-                    .pop()
-                    .ok_or_else(|| invalid(CurveError::InvalidBezierAlgebraicParameter));
-                }
-            }
-            source.interior_point(value, policy)
-        });
-        let [start, end] = endpoints;
-        source.endpoints = [start?, end?];
+        let mut source = self.source_view();
+        source.endpoints = [
+            source.source_point_in_range(source.range.start(), policy)?,
+            source.source_point_in_range(source.range.end(), policy)?,
+        ];
         Ok(source)
+    }
+
+    /// Copy only the source selector and traversal. The caller installs
+    /// the endpoint witnesses for its target chart before using the view.
+    fn source_view(&self) -> Self {
+        Self {
+            source: Arc::clone(&self.source),
+            slab: self.slab,
+            root: self.root,
+            range: self.range.clone(),
+            endpoints: self.endpoints.clone(),
+            transform: None,
+            maps: Vec::new(),
+            reversed: self.reversed,
+        }
+    }
+
+    /// Recover a point at an already admitted source abscissa. A slab
+    /// boundary uses its event root in the residual fiber equation.
+    /// The full equation vanishes identically on a whole vertical component.
+    fn source_point_in_range(
+        &self,
+        value: &CurveParameter2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<CurvePoint2> {
+        let arc = &self.topology().slabs()[self.slab].arcs()[self.root];
+        for (index, root) in [
+            (self.slab, arc.left_root()),
+            (self.slab + 1, arc.right_root()),
+        ] {
+            let event = &self.topology().events()[index];
+            let base = parameter(event.parameter())?;
+            if decided(
+                value
+                    .cmp_by_refinement(&base.clone().into(), policy)
+                    .map_err(invalid)?,
+            )?
+            .is_eq()
+            {
+                return PolynomialPoint2::from_fiber(
+                    decided(storage::copy_bivariate(self.fiber_equation()))?,
+                    base,
+                    &event.roots()[root..=root],
+                )?
+                .pop()
+                .ok_or_else(|| invalid(CurveError::InvalidBezierAlgebraicParameter));
+            }
+        }
+        self.interior_point(value, policy)
     }
 
     /// Whether the retained maps and final similarity reverse orientation,
@@ -1230,9 +1280,7 @@ impl PolynomialCurveBranch2 {
         reverses: bool,
         policy: &CurveContext,
     ) -> ExactCurveResult<PolynomialLineSections2> {
-        let mut source = self.clone();
-        source.transform = None;
-        source.maps.clear();
+        let mut source = self.source_view();
         let [start, end] = &self.endpoints;
         source.endpoints = [pull(start)?, pull(end)?];
         let mut sections = source.source_line_sections(source_line, policy)?;
@@ -1287,8 +1335,7 @@ impl PolynomialCurveBranch2 {
     ) -> ExactCurveResult<PolynomialLineSections2> {
         use hypersolve::BivariatePolynomial;
         use hypersolve::bivariate_arithmetic::{
-            bivariate_add, bivariate_parameter_derivative as derivative, bivariate_scale,
-            bivariate_substitute_second_equal_affine_first,
+            bivariate_scale, bivariate_substitute_second_equal_affine_first,
         };
         debug_assert!(self.is_source_image());
         let (dx, dy) = line.delta();
@@ -1326,11 +1373,8 @@ impl PolynomialCurveBranch2 {
                     vec![-offset.clone(), Real::one()],
                     vec![-slope.clone()],
                 ]);
-                let residual = hypersolve::divide_bivariate_polynomial_exact(
-                    self.topology().graph_equation(),
-                    &component,
-                )
-                .ok_or_else(|| blocked(UncertaintyReason::Predicate))?;
+                let residual =
+                    decided(self.topology().graph_equation().exact_quotient(&component))?;
                 substituted =
                     bivariate_substitute_second_equal_affine_first(&residual, &slope, &offset);
                 residual_equation = Some(residual);
@@ -1347,39 +1391,33 @@ impl PolynomialCurveBranch2 {
         // Sign queries are built on first use; an interior vertical section
         // needs none of them.
         let forms = std::cell::OnceCell::new();
-        let forms = || {
-            forms.get_or_init(|| {
-                let equation = residual_equation
-                    .as_ref()
-                    .unwrap_or_else(|| self.topology().graph_equation());
-                let fy = derivative(equation, CurveResultantParameter::Second);
-                // Where F_y != 0, t x d has the sign of (dy F_y + dx F_x) F_y;
-                // for a vertical line, that of dy.
-                let sloped = (!vertical).then(|| {
-                    [
-                        BivariatePolynomial::new(vec![
-                            vec![&dx * y0 - &dy * x0, -&dx],
-                            vec![dy.clone()],
-                        ]),
-                        bivariate_add(
-                            &bivariate_scale(fy.clone(), &dy),
-                            &bivariate_scale(
-                                derivative(equation, CurveResultantParameter::First),
-                                &dx,
-                            ),
-                        ),
-                    ]
-                });
-                LineSectionForms {
-                    one: BivariatePolynomial::new(vec![vec![Real::one()]]),
-                    fy,
-                    sloped,
-                }
+        let build_forms = || -> ExactCurveResult<LineSectionForms> {
+            let equation = residual_equation
+                .as_ref()
+                .unwrap_or_else(|| self.topology().graph_equation());
+            let fy = equation
+                .partial_derivative(CurveResultantParameter::Second)
+                .map_err(row_failure)?;
+            // Where Fy is nonzero, the cross sign is that of (dy Fy + dx Fx) Fy.
+            let sloped = if vertical {
+                None
+            } else {
+                let line = BivariatePolynomial::new(vec![
+                    vec![&dx * y0 - &dy * x0, -&dx],
+                    vec![dy.clone()],
+                ]);
+                let first = bivariate_scale(decided(storage::copy_bivariate(&fy))?, &dy);
+                let fx = equation
+                    .partial_derivative(CurveResultantParameter::First)
+                    .map_err(row_failure)?;
+                let tangent = first.sum(&bivariate_scale(fx, &dx)).map_err(row_failure)?;
+                Some([line, tangent])
+            };
+            Ok(LineSectionForms {
+                one: BivariatePolynomial::new(vec![vec![Real::one()]]),
+                fy,
+                sloped,
             })
-        };
-        let sign = |point: &CurvePoint2, polynomial: &BivariatePolynomial| {
-            crate::bezier_offset::point_rational_form_sign(point, polynomial, &forms().one, policy)
-                .map_err(invalid)
         };
         let compare = |value: &CurveParameter2, boundary: &CurveParameter2| {
             decided(value.cmp_by_refinement(boundary, policy).map_err(invalid)?)
@@ -1411,7 +1449,16 @@ impl PolynomialCurveBranch2 {
                     cross: Some(dy_sign()?),
                 }));
             }
-            let forms = forms();
+            let forms = forms
+                .get_or_init(build_forms)
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let sign = |point: &CurvePoint2, polynomial: &BivariatePolynomial| {
+                crate::bezier_offset::point_rational_form_sign(
+                    point, polynomial, &forms.one, policy,
+                )
+                .map_err(invalid)
+            };
             if let Some([residual, _]) = &forms.sloped
                 && decided(sign(&point, residual)?)? != RealSign::Zero
             {
@@ -1444,12 +1491,17 @@ impl PolynomialCurveBranch2 {
         };
         if vertical {
             return Ok(PolynomialLineSections2::Isolated(
-                section_at(x0.clone().into())?.into_iter().collect(),
+                match section_at(x0.clone().into())? {
+                    Some(section) => decided(storage::singleton(section))?,
+                    None => Vec::new(),
+                },
             ));
         }
         let mut sections = Vec::new();
         for candidate in candidates {
-            sections.extend(section_at(candidate)?);
+            if let Some(section) = section_at(candidate)? {
+                decided(storage::push(&mut sections, section))?;
+            }
         }
         Ok(PolynomialLineSections2::Isolated(sections))
     }
@@ -1517,7 +1569,7 @@ impl PolynomialCurveBranch2 {
         let slab = &self.topology().slabs()[self.slab];
         let root = &slab.roots()[self.root];
         Ok(PolynomialPoint2::from_fiber(
-            self.fiber_equation().clone(),
+            decided(storage::copy_bivariate(self.fiber_equation()))?,
             BezierParameter2::Exact(slab.sample().clone()),
             std::slice::from_ref(root),
         )?
@@ -1528,6 +1580,8 @@ impl PolynomialCurveBranch2 {
     /// The distinct real roots of a section's candidate polynomial in the
     /// source rectangle's first interval, in increasing order. Every root
     /// still needs replay on the original selected branch and active domain.
+    /// A zero polynomial needs a component proof. Refused square-free,
+    /// isolation or parameter rows block the entire section.
     pub(crate) fn section_abscissas(
         &self,
         substituted: Vec<Real>,
@@ -1541,13 +1595,21 @@ impl PolynomialCurveBranch2 {
         if substituted.len() <= 1 {
             return Ok(Vec::new());
         }
-        let polynomial =
-            hypersolve::square_free_part(substituted, hyperlimit::PredicatePolicy::STRICT)
-                .ok_or_else(|| blocked(UncertaintyReason::Predicate))?;
+        let polynomial = decided(crate::policy::optional_predicate(
+            crate::bezier_parameter::sturm_evidence(
+                hypersolve::root_isolation::square_free_for_proof(
+                    substituted,
+                    hyperlimit::PredicatePolicy::STRICT,
+                ),
+            ),
+        ))?
+        .ok_or_else(|| blocked(UncertaintyReason::Predicate))?;
+        let equation =
+            hypersolve::BivariatePolynomial::new(decided(storage::singleton(polynomial))?);
         let domain = &self.topology().domain().first;
         let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
         let report = isolate_bivariate_fiber_roots_at_algebraic_parameter(
-            &hypersolve::BivariatePolynomial::new(vec![polynomial.clone()]),
+            &equation,
             CurveResultantParameter::First,
             &zero,
             &domain[0],
@@ -1574,25 +1636,25 @@ impl PolynomialCurveBranch2 {
         {
             return Err(blocked(UncertaintyReason::Predicate));
         }
-        report
-            .intervals
-            .into_iter()
-            .enumerate()
-            .map(|(index, interval)| {
-                let mut root = zero.clone();
-                root.polynomial_coefficients = polynomial.clone();
-                root.interval = interval;
-                root.interval_index = index;
-                root.validation = hypersolve::validate_algebraic_root_representation(
-                    &root,
-                    hyperlimit::PredicatePolicy::STRICT,
-                );
-                if !root.is_valid() {
-                    return Err(invalid(CurveError::InvalidBezierAlgebraicParameter));
-                }
-                parameter(&root).map(CurveParameter2::from)
-            })
-            .collect()
+        let mut parameters = decided(storage::workspace(report.intervals.len()))?;
+        for (index, interval) in report.intervals.into_iter().enumerate() {
+            let mut root = AlgebraicRootRepresentation {
+                polynomial_coefficients: decided(storage::copy(&equation.coefficients[0]))?,
+                interval,
+                interval_index: index,
+                validation: zero.validation.clone(),
+                ..zero
+            };
+            root.validation = hypersolve::validate_algebraic_root_representation(
+                &root,
+                hyperlimit::PredicatePolicy::STRICT,
+            );
+            if !root.is_valid() {
+                return Err(invalid(CurveError::InvalidBezierAlgebraicParameter));
+            }
+            parameters.push(parameter(&root)?.into());
+        }
+        Ok(parameters)
     }
 
     /// Locate a point in the original injective graph chart. The inverse
@@ -1640,9 +1702,10 @@ impl PolynomialCurveBranch2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Option<Vec<CurveParameter2>>> {
         if self.similarity_view().is_some() || self.inverse_affine_view().is_some() {
-            return self
-                .point_parameter(point, policy)
-                .map(|p| Some(p.into_iter().collect()));
+            return Ok(Some(match self.point_parameter(point, policy)? {
+                Some(parameter) => decided(storage::singleton(parameter))?,
+                None => Vec::new(),
+            }));
         }
         // Preserve the original ordinary-section and constant-image proofs
         // before spending work on previously unsupported common components.
@@ -1650,7 +1713,7 @@ impl PolynomialCurveBranch2 {
         match self.nonlinear_point_parameters_in_map(point, policy, None, &mut common) {
             Err(ExactCurveError::Blocked(blocker))
                 if blocker.reason() == UncertaintyReason::Unsupported
-                    && self.certifies_constant_image(None) =>
+                    && self.certifies_constant_image(None)? =>
             {
                 Ok(if decided(self.endpoints[0].same_point(point, policy))? {
                     None
@@ -1680,20 +1743,19 @@ impl PolynomialCurveBranch2 {
         map: &crate::RationalMap2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurvePointLocations2> {
-        let locations = |parameters: Option<Vec<CurveParameter2>>| match parameters {
-            None => CurvePointLocations2::EntireCurve,
-            Some(parameters) => CurvePointLocations2::Locations(
-                parameters
-                    .into_iter()
-                    .map(|p| {
-                        CurveLocation2::new(
-                            0,
-                            CurveSpanRange2::from_affine_chart(&Real::one(), &Real::zero()),
-                            p,
-                        )
-                    })
-                    .collect(),
-            ),
+        let locations = |parameters: Option<Vec<CurveParameter2>>| {
+            let Some(parameters) = parameters else {
+                return Ok(CurvePointLocations2::EntireCurve);
+            };
+            let mut visits = decided(storage::workspace(parameters.len()))?;
+            for p in parameters {
+                visits.push(CurveLocation2::new(
+                    0,
+                    CurveSpanRange2::from_affine_chart(&Real::one(), &Real::zero()),
+                    p,
+                ));
+            }
+            Ok(CurvePointLocations2::Locations(visits))
         };
         // Affine maps have a constant, already checked denominator. Retain the
         // existing inverse-chart fast paths when this temporary image is valid.
@@ -1701,18 +1763,16 @@ impl PolynomialCurveBranch2 {
             == Some(0)
             && map.rational_affine().is_some()
         {
-            let mapped = Curve2::from_polynomial_branch(self.clone()).rational_image(map)?;
-            return mapped
-                .polynomial_branch()
-                .expect("a retained polynomial image")
+            return self
+                .mapped_branch(map)?
                 .point_parameters(point, policy)
-                .map(locations);
+                .and_then(locations);
         }
         let mut common = [mapped_chord::CommonSectionAttempt2::default(); 2];
         match self.nonlinear_point_parameters_in_map(point, policy, Some(map), &mut common) {
             Err(ExactCurveError::Blocked(blocker))
                 if blocker.reason() == UncertaintyReason::Unsupported
-                    && self.certifies_constant_image(Some(map)) =>
+                    && self.certifies_constant_image(Some(map))? =>
             {
                 if let Err(error) = map.bounds(&self.bounds()?) {
                     if matches!(&error, ExactCurveError::Blocked(b)
@@ -1723,11 +1783,11 @@ impl PolynomialCurveBranch2 {
                     return self.constant_mapped_point_locations(point, map, policy);
                 }
                 let image = self.endpoints[0].rational_image_with_policy(map, policy)?;
-                Ok(locations(if decided(image.same_point(point, policy))? {
+                locations(if decided(image.same_point(point, policy))? {
                     None
                 } else {
                     Some(Vec::new())
-                }))
+                })
             }
             Err(ExactCurveError::Blocked(blocker))
                 if blocker.reason() == UncertaintyReason::Unsupported =>
@@ -1736,9 +1796,9 @@ impl PolynomialCurveBranch2 {
                     .iter_mut()
                     .for_each(mapped_chord::CommonSectionAttempt2::enable);
                 self.nonlinear_point_parameters_in_map(point, policy, Some(map), &mut common)
-                    .map(|parameters| locations(Some(parameters)))
+                    .and_then(|parameters| locations(Some(parameters)))
             }
-            result => result.map(|parameters| locations(Some(parameters))),
+            result => result.and_then(|parameters| locations(Some(parameters))),
         }
     }
 
@@ -1748,16 +1808,14 @@ impl PolynomialCurveBranch2 {
         &self,
         axis: usize,
         map: Option<&crate::RationalMap2>,
-    ) -> Option<(
-        hypersolve::BivariatePolynomial,
-        hypersolve::BivariatePolynomial,
-    )> {
-        match map {
+    ) -> ExactCurveResult<Option<CoordinateForm>> {
+        Ok(match map {
             None => self.coordinate_form(axis),
-            Some(map) => {
-                self.pullback_form(map.numerators()[axis].clone(), map.denominator().clone())
-            }
-        }
+            Some(map) => self.pullback_form(
+                decided(storage::copy_bivariate(&map.numerators()[axis]))?,
+                decided(storage::copy_bivariate(map.denominator()))?,
+            ),
+        })
     }
 
     // A rational coordinate with zero tangent derivative on this connected
@@ -1769,30 +1827,37 @@ impl PolynomialCurveBranch2 {
     /// Test whether both rational coordinates have zero tangent derivative modulo the
     /// reduced equation. A proof applies wherever the map is defined and does not remove
     /// pole exclusions. An inconclusive test returns false.
-    fn certifies_constant_image(&self, map: Option<&crate::RationalMap2>) -> bool {
-        use hypersolve::bivariate_arithmetic::{
-            bivariate_multiply as mul, bivariate_parameter_derivative as derivative,
-            bivariate_subtract as sub,
-        };
+    /// A refused derivative, product or divisibility row stops the search
+    /// before either another coordinate or a shared-component fallback.
+    fn certifies_constant_image(
+        &self,
+        map: Option<&crate::RationalMap2>,
+    ) -> ExactCurveResult<bool> {
+        use CurveResultantParameter::{First, Second};
         let equation = self.topology().geometric_equation();
-        let fx = derivative(equation, CurveResultantParameter::First);
-        let fy = derivative(equation, CurveResultantParameter::Second);
-        (0..2).all(|axis| {
-            let Some((n, w)) = self.mapped_coordinate_form(axis, map) else {
-                return false;
+        let fx = equation.partial_derivative(First).map_err(row_failure)?;
+        let fy = equation.partial_derivative(Second).map_err(row_failure)?;
+        for axis in 0..2 {
+            let Some((n, w)) = self.mapped_coordinate_form(axis, map)? else {
+                return Ok(false);
             };
             let d = |variable| {
-                sub(
-                    &mul(&derivative(&n, variable), &w),
-                    &mul(&n, &derivative(&w, variable)),
-                )
+                n.partial_derivative(variable)?
+                    .product(&w)?
+                    .difference(&n.product(&w.partial_derivative(variable)?)?)
             };
-            let along = sub(
-                &mul(&d(CurveResultantParameter::First), &fy),
-                &mul(&d(CurveResultantParameter::Second), &fx),
-            );
-            hypersolve::divide_bivariate_polynomial_exact(&along, equation).is_some()
-        })
+            let along = d(First)
+                .and_then(|dx| dx.product(&fy)?.difference(&d(Second)?.product(&fx)?))
+                .map_err(row_failure)?;
+            if decided(crate::policy::optional_predicate(
+                along.exact_quotient(equation),
+            ))?
+            .is_none()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Find the sole preimage when it exists. A finite list with multiple visits blocks
@@ -1866,7 +1931,7 @@ impl PolynomialCurveBranch2 {
                     .source_branch(policy)?
                     .point_parameter(&source, policy)?
             {
-                return Ok(vec![parameter]);
+                return decided(storage::singleton(parameter));
             }
         }
         let sections = if let Some(coordinates) = point.coordinates().filter(|_| map.is_none()) {
@@ -1930,6 +1995,7 @@ impl PolynomialCurveBranch2 {
                 )?
                 .is_eq()
             {
+                decided(storage::reserve_for_append(&mut found, 1))?;
                 found.insert(index, section.parameter);
             }
         }
@@ -2065,7 +2131,11 @@ impl PolynomialCurveBranch2 {
             return self.query_fiber_point(value, policy);
         }
         let (base, equation, map) = if let Some(base) = value.as_bezier_parameter() {
-            (base.clone(), self.fiber_equation().clone(), None)
+            (
+                base.clone(),
+                decided(storage::copy_bivariate(self.fiber_equation()))?,
+                None,
+            )
         } else {
             let (base, equation, map) = abscissa::pullback(self.fiber_equation(), value, policy)?;
             (base, equation, Some(map))
@@ -2184,7 +2254,7 @@ impl PolynomialCurveBranch2 {
             return Err(invalid(CurveError::InvalidBezierAlgebraicParameter));
         }
         let mut points = PolynomialPoint2::from_parameter_fiber(
-            equation.clone(),
+            decided(storage::copy_bivariate(equation))?,
             value.clone(),
             &report[self.root..=self.root],
             policy,
@@ -2192,6 +2262,34 @@ impl PolynomialCurveBranch2 {
         points
             .pop()
             .ok_or_else(|| invalid(CurveError::InvalidBezierAlgebraicParameter))
+    }
+
+    /// Extend the map list only after proving the new guard on the current
+    /// box. Copy each preceding definition once and fold a final similarity
+    /// into the list before the new map. A failed endpoint drops the new list.
+    fn mapped_branch(&self, map: &crate::RationalMap2) -> ExactCurveResult<Self> {
+        map.bounds(&self.bounds()?)?;
+        let mut branch = self.source_view();
+        let count = self
+            .maps
+            .len()
+            .checked_add(if self.transform.is_some() { 2 } else { 1 })
+            .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
+        branch.maps = decided(storage::workspace(count))?;
+        for previous in &self.maps {
+            branch.maps.push(decided(previous.copy_definition())?);
+        }
+        if let Some(transform) = &self.transform {
+            branch
+                .maps
+                .push(crate::RationalMap2::from_similarity(transform));
+        }
+        branch.maps.push(decided(map.copy_definition())?);
+        branch.endpoints = [
+            self.endpoints[0].rational_image(map)?,
+            self.endpoints[1].rational_image(map)?,
+        ];
+        Ok(branch)
     }
 
     /// Apply retained rational guards in construction order, then carry the selected point through the outer similarity with its local replay requirement.
@@ -2305,7 +2403,7 @@ impl PolynomialCurveBranch2 {
         for map in &self.maps {
             bounds = map.bounds(&bounds)?;
         }
-        let mut corners = Vec::with_capacity(4);
+        let mut corners = decided(storage::workspace(4))?;
         for x in [bounds.min().x(), bounds.max().x()] {
             for y in [bounds.min().y(), bounds.max().y()] {
                 let point = Point2::new(x.clone(), y.clone());
@@ -2325,23 +2423,13 @@ impl Curve2 {
     /// source parameter chart and original pole guards. The whole selected source
     /// box must certify a nonzero denominator; other carriers report a blocker.
     /// Injectivity is a separate claim, checked by callers that require it.
+    /// A refused map list or coefficient copy leaves the original branch
+    /// intact. The construction does not bound total scalar or owner storage.
     pub fn rational_image(&self, map: &crate::RationalMap2) -> ExactCurveResult<Self> {
         let source = self
             .polynomial_branch()
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        map.bounds(&source.bounds()?)?;
-        let mut branch = source.clone();
-        if let Some(transform) = branch.transform.take() {
-            branch
-                .maps
-                .push(crate::RationalMap2::from_similarity(&transform));
-        }
-        branch.maps.push(map.clone());
-        branch.endpoints = [
-            source.endpoints[0].rational_image(map)?,
-            source.endpoints[1].rational_image(map)?,
-        ];
-        Ok(Self::from_polynomial_branch(branch))
+        source.mapped_branch(map).map(Self::from_polynomial_branch)
     }
 
     /// Borrows a retained polynomial branch and its source/root identity.
@@ -2672,3 +2760,8 @@ mod source_chart_tests {
         }
     }
 }
+
+/// Reconstruct incident graph roots and exercise refused proof storage.
+#[cfg(test)]
+#[path = "polynomial_curve_tests.rs"]
+mod section_tests;

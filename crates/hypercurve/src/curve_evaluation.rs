@@ -402,7 +402,7 @@ impl Curve2 {
                         vec![delta * a],
                     ])
                 };
-                Some(point.mapped(&crate::RationalMap2::new(
+                Some(point.mapped(crate::RationalMap2::new(
                     [
                         coordinate(&dx, line.start().x()),
                         coordinate(&dy, line.start().y()),

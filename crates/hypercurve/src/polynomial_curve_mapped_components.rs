@@ -45,8 +45,7 @@ impl PolynomialCurveBranch2 {
         if self.selects_component(&common, policy)? {
             return Ok(None);
         }
-        let residual = hypersolve::divide_bivariate_polynomial_exact(equation, &common)
-            .ok_or_else(|| blocked(UncertaintyReason::Predicate))?;
+        let residual = decided(equation.exact_quotient(&common))?;
         let report = resultant_bivariate_polynomial_system_complete(
             &residual,
             &guard,

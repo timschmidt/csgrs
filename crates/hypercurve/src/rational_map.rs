@@ -44,6 +44,19 @@ fn box_proof_after_work<T>(value: T) -> ExactCurveResult<T> {
 }
 
 impl RationalMap2 {
+    /// Retain all three authored grids, including padding and original
+    /// pole factors. Refusal drops every preceding coefficient row.
+    pub(crate) fn copy_definition(&self) -> crate::Classification<Self> {
+        use crate::storage::copy_bivariate;
+        crate::Classification::Decided(Self::new(
+            [
+                decided!(copy_bivariate(&self.numerators[0])),
+                decided!(copy_bivariate(&self.numerators[1])),
+            ],
+            decided!(copy_bivariate(&self.denominator)),
+        ))
+    }
+
     /// Retains the definition without cancelling any denominator factor.
     pub fn new(numerators: [BivariatePolynomial; 2], denominator: BivariatePolynomial) -> Self {
         Self {
@@ -329,7 +342,10 @@ impl CurvePoint2 {
         })?;
         ExactCurveError::decided(CurveOperation2::Construction, guard.into_value())?;
         match &self.0 {
-            CurvePointData2::Polynomial(point) => Ok(point.mapped(map)),
+            CurvePointData2::Polynomial(point) => Ok(point.mapped(ExactCurveError::decided(
+                CurveOperation2::Construction,
+                map.copy_definition(),
+            )?)),
             CurvePointData2::Exact(point) => {
                 let axes = [point.x(), point.y()].map(|value| RealInterval {
                     lower: value.clone(),

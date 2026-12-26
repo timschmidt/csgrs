@@ -6,7 +6,10 @@
 //! coefficient structure. Factor checks can require certified zero or nonzero
 //! decisions, and exact division can decline a quotient.
 
+use crate::curve_resultant::zero_grid;
+use crate::integer_interpolation::reserved_row;
 use hyperreal::{Real, ZeroKnowledge};
+use std::collections::TryReserveError;
 
 use crate::curve_resultant::{
     BivariatePolynomial, CurveResultantParameter, divide_bivariate_polynomial_exact,
@@ -315,6 +318,17 @@ fn bivariate_combine(
     second: &BivariatePolynomial,
     subtract_second: bool,
 ) -> BivariatePolynomial {
+    let (rows, columns) = combined_shape(first, second);
+    combine_into(
+        first,
+        second,
+        subtract_second,
+        vec![vec![Real::zero(); columns]; rows],
+    )
+}
+
+/// Smallest rectangle containing both stored grids, including explicit padding.
+fn combined_shape(first: &BivariatePolynomial, second: &BivariatePolynomial) -> (usize, usize) {
     let first_count = first.coefficients.len().max(second.coefficients.len());
     let second_count = first
         .coefficients
@@ -323,7 +337,17 @@ fn bivariate_combine(
         .map(Vec::len)
         .max()
         .unwrap_or(0);
-    let mut coefficients = vec![vec![Real::zero(); second_count]; first_count];
+    (first_count, second_count)
+}
+
+/// Add both grids to a preallocated rectangle, negating the second
+/// contribution for subtraction. Preserve the scalar operation order.
+fn combine_into(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+    subtract_second: bool,
+    mut coefficients: Vec<Vec<Real>>,
+) -> BivariatePolynomial {
     for (target, source) in coefficients.iter_mut().zip(&first.coefficients) {
         for (target, source) in target.iter_mut().zip(source) {
             *target += source;
@@ -348,14 +372,7 @@ pub fn bivariate_scaled_difference(
     second: &BivariatePolynomial,
     second_scale: &Real,
 ) -> BivariatePolynomial {
-    let first_count = first.coefficients.len().max(second.coefficients.len());
-    let second_count = first
-        .coefficients
-        .iter()
-        .chain(&second.coefficients)
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0);
+    let (first_count, second_count) = combined_shape(first, second);
     let mut coefficients = vec![vec![Real::zero(); second_count]; first_count];
     for (target, source) in coefficients.iter_mut().zip(&first.coefficients) {
         for (target, source) in target.iter_mut().zip(source) {
@@ -401,15 +418,55 @@ pub fn bivariate_multiply(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
 ) -> BivariatePolynomial {
-    let first_second_count = first.coefficients.iter().map(Vec::len).max().unwrap_or(0);
-    let second_second_count = second.coefficients.iter().map(Vec::len).max().unwrap_or(0);
-    if first_second_count == 0 || second_second_count == 0 {
+    let Some((rows, columns)) = product_shape(first, second) else {
         return BivariatePolynomial::new(Vec::new());
+    };
+    product_into(first, second, vec![vec![Real::zero(); columns]; rows])
+}
+
+/// Exact bivariate product, or `None` if the result grid cannot be allocated.
+/// Initializes each cell separately. [`BivariatePolynomial::product`] shares
+/// the zero seed and preserves the reservation error.
+pub fn try_bivariate_multiply(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+) -> Option<BivariatePolynomial> {
+    let Some((rows, columns)) = product_shape(first, second) else {
+        return Some(BivariatePolynomial::new(Vec::new()));
+    };
+    Some(product_into(
+        first,
+        second,
+        try_zero_bivariate_coefficients(rows, columns)?,
+    ))
+}
+
+/// Stored convolution shape. No rows are needed if either input has
+/// no scalar slots. Each axis length comes from a live vector of
+/// nonzero-sized elements and is at most isize::MAX, so two lengths
+/// can be added in usize. Allocation still checks the output layout.
+fn product_shape(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+) -> Option<(usize, usize)> {
+    let width = |p: &BivariatePolynomial| p.coefficients.iter().map(Vec::len).max().unwrap_or(0);
+    let (a, b) = (width(first), width(second));
+    if a == 0 || b == 0 {
+        return None;
     }
-    let mut coefficients = vec![
-        vec![Real::zero(); first_second_count + second_second_count - 1];
-        first.coefficients.len() + second.coefficients.len() - 1
-    ];
+    Some((
+        first.coefficients.len() + second.coefficients.len() - 1,
+        a + b - 1,
+    ))
+}
+
+/// Accumulate the power-basis convolution in left-major order into
+/// a zero rectangle of the full stored product shape.
+fn product_into(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+    mut coefficients: Vec<Vec<Real>>,
+) -> BivariatePolynomial {
     for (first_power, first_row) in first.coefficients.iter().enumerate() {
         for (second_power, second_row) in second.coefficients.iter().enumerate() {
             for (first_column, first_coefficient) in first_row.iter().enumerate() {
@@ -423,36 +480,47 @@ pub fn bivariate_multiply(
     BivariatePolynomial::new(coefficients)
 }
 
-/// Exact bivariate product, or `None` if the result size overflows or cannot be allocated.
-pub fn try_bivariate_multiply(
-    first: &BivariatePolynomial,
-    second: &BivariatePolynomial,
-) -> Option<BivariatePolynomial> {
-    let first_second_count = first.coefficients.iter().map(Vec::len).max().unwrap_or(0);
-    let second_second_count = second.coefficients.iter().map(Vec::len).max().unwrap_or(0);
-    if first_second_count == 0 || second_second_count == 0 {
-        return Some(BivariatePolynomial::new(Vec::new()));
+impl BivariatePolynomial {
+    /// Add exact coefficients with zero extension to the joint rectangle.
+    /// A refused table or row stops construction. Scalar allocations are separate.
+    pub fn sum(&self, other: &Self) -> Result<Self, TryReserveError> {
+        let (rows, columns) = combined_shape(self, other);
+        Ok(combine_into(self, other, false, zero_grid(rows, columns)?))
     }
-    let first_count = first
-        .coefficients
-        .len()
-        .checked_add(second.coefficients.len())?
-        .checked_sub(1)?;
-    let second_count = first_second_count
-        .checked_add(second_second_count)?
-        .checked_sub(1)?;
-    let mut coefficients = try_zero_bivariate_coefficients(first_count, second_count)?;
-    for (first_power, first_row) in first.coefficients.iter().enumerate() {
-        for (second_power, second_row) in second.coefficients.iter().enumerate() {
-            for (first_column, first_coefficient) in first_row.iter().enumerate() {
-                for (second_column, second_coefficient) in second_row.iter().enumerate() {
-                    coefficients[first_power + second_power][first_column + second_column] +=
-                        first_coefficient * second_coefficient;
-                }
-            }
+
+    /// Subtract the second grid from the first with zero extension.
+    /// A refused table or row stops construction. Scalar allocations are separate.
+    pub fn difference(&self, other: &Self) -> Result<Self, TryReserveError> {
+        let (rows, columns) = combined_shape(self, other);
+        Ok(combine_into(self, other, true, zero_grid(rows, columns)?))
+    }
+
+    /// Convolve both axes exactly, including stored padding. A grid
+    /// with no scalar entries gives an empty product grid. Check the table
+    /// and each row before multiplying. Scalar allocations are separate.
+    pub fn product(&self, other: &Self) -> Result<Self, TryReserveError> {
+        let Some((rows, columns)) = product_shape(self, other) else {
+            return Ok(Self::new(Vec::new()));
+        };
+        Ok(product_into(self, other, zero_grid(rows, columns)?))
+    }
+
+    /// Differentiate on one axis without trimming ragged rows or leading
+    /// zeros. Reserve the output table and each coefficient row before use.
+    /// Individual scalar operations can still allocate independently.
+    pub fn partial_derivative(
+        &self,
+        parameter: CurveResultantParameter,
+    ) -> Result<Self, TryReserveError> {
+        let rows = derivative_rows(self, parameter);
+        let mut coefficients = reserved_row(rows.len())?;
+        for row in rows {
+            let mut output = reserved_row(row.len())?;
+            output.extend(row);
+            coefficients.push(output);
         }
+        Ok(Self::new(coefficients))
     }
-    Some(BivariatePolynomial::new(coefficients))
 }
 
 /// Multiplies every coefficient by one exact scalar.
@@ -676,30 +744,35 @@ pub fn bivariate_parameter_derivative(
     polynomial: &BivariatePolynomial,
     parameter: CurveResultantParameter,
 ) -> BivariatePolynomial {
-    let coefficients = match parameter {
-        CurveResultantParameter::First => polynomial
-            .coefficients
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(power, row)| {
-                let scale = Real::from(power as u64);
-                row.iter().map(|coefficient| coefficient * &scale).collect()
-            })
+    BivariatePolynomial::new(
+        derivative_rows(polynomial, parameter)
+            .map(Iterator::collect)
             .collect(),
-        CurveResultantParameter::Second => polynomial
-            .coefficients
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .enumerate()
-                    .skip(1)
-                    .map(|(power, coefficient)| coefficient * Real::from(power as u64))
-                    .collect()
-            })
-            .collect(),
-    };
-    BivariatePolynomial::new(coefficients)
+    )
+}
+
+/// Drop the constant row or column and scale by the original power.
+/// First-axis differentiation shares one scale per row.
+fn derivative_rows(
+    polynomial: &BivariatePolynomial,
+    parameter: CurveResultantParameter,
+) -> impl ExactSizeIterator<Item = impl ExactSizeIterator<Item = Real> + '_> + '_ {
+    let first = parameter == CurveResultantParameter::First;
+    polynomial
+        .coefficients
+        .iter()
+        .enumerate()
+        .skip(usize::from(first))
+        .map(move |(i, row)| {
+            let scale = first.then(|| Real::from(i as u64));
+            row.iter()
+                .enumerate()
+                .skip(usize::from(!first))
+                .map(move |(j, value)| match &scale {
+                    Some(scale) => value * scale,
+                    None => value * Real::from(j as u64),
+                })
+        })
 }
 
 /// Sum the stored axis degrees, counting padded rows and columns. Empty axes contribute zero.
@@ -991,6 +1064,9 @@ mod tests {
         let q = BivariatePolynomial::new(vec![vec![r(0), r(0), r(-1)], vec![r(1)]]);
         for (s, t) in [(r(0), r(0)), (r(2), r(-3)), (r(-1), r(5))] {
             let (ps, qs) = (evaluate(&p, &s, &t), evaluate(&q, &s, &t));
+            assert_eq!(evaluate(&p.sum(&q).unwrap(), &s, &t), &ps + &qs);
+            assert_eq!(evaluate(&p.difference(&q).unwrap(), &s, &t), &ps - &qs);
+            assert_eq!(evaluate(&p.product(&q).unwrap(), &s, &t), &ps * &qs);
             assert_eq!(evaluate(&bivariate_add(&p, &q), &s, &t), &ps + &qs);
             assert_eq!(evaluate(&bivariate_subtract(&p, &q), &s, &t), &ps - &qs);
             assert_eq!(evaluate(&bivariate_multiply(&p, &q), &s, &t), &ps * &qs);
@@ -1059,7 +1135,17 @@ mod tests {
         let (s, t) = (r(5), r(-2));
         // d/ds p = 2 + 4t and d/dt p = 3 + 4s.
         let ds = bivariate_parameter_derivative(&p, CurveResultantParameter::First);
+        assert_eq!(
+            p.partial_derivative(CurveResultantParameter::First)
+                .unwrap(),
+            ds
+        );
         let dt = bivariate_parameter_derivative(&p, CurveResultantParameter::Second);
+        assert_eq!(
+            p.partial_derivative(CurveResultantParameter::Second)
+                .unwrap(),
+            dt
+        );
         assert_eq!(evaluate(&ds, &s, &t), r(2) + r(4) * &t);
         assert_eq!(evaluate(&dt, &s, &t), r(3) + r(4) * &s);
         let complement = bivariate_complement_second_parameter(&p);

@@ -203,10 +203,10 @@ impl PolynomialCurveBranch2 {
         common: &mut CommonSectionAttempt2,
     ) -> ExactCurveResult<Option<Vec<PolynomialLineSection2>>> {
         let (nx, wx) = self
-            .mapped_coordinate_form(0, map)
+            .mapped_coordinate_form(0, map)?
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
         let (ny, wy) = self
-            .mapped_coordinate_form(1, map)
+            .mapped_coordinate_form(1, map)?
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
         let [x, y, w] = if wx == wy {
             [nx, ny, wx]

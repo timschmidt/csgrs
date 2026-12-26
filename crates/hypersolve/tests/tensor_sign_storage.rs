@@ -1404,6 +1404,42 @@ fn ratio_relation_sturm_derivative() {
     }
 }
 
+/// A ragged 1 + t⁶u grid forces a seven-row result even for a
+/// constant multiplier. No operation may truncate the last term.
+#[test]
+fn checked_bivariate_rows() {
+    use hypersolve::{BivariatePolynomial, CurveResultantParameter};
+    let mut rows = vec![vec![]; 7];
+    rows[0] = ints(&[1]);
+    rows[6] = ints(&[0, 1]);
+    let p = BivariatePolynomial::new(rows);
+    let one = BivariatePolynomial::new(vec![ints(&[1])]);
+    let derivative = || p.partial_derivative(CurveResultantParameter::Second);
+    assert!(refuse_row::<Vec<Real>, _>(7, || p.sum(&one)).is_err());
+    assert!(refuse_row::<Vec<Real>, _>(7, || p.difference(&one)).is_err());
+    assert!(refuse_row::<Vec<Real>, _>(7, || p.product(&one)).is_err());
+    assert!(refuse_row::<Vec<Real>, _>(7, derivative).is_err());
+    for (grid, constant) in [
+        (p.sum(&one).unwrap(), 2),
+        (p.difference(&one).unwrap(), 0),
+        (p.product(&one).unwrap(), 1),
+    ] {
+        let mut expected = vec![ints(&[0, 0]); 7];
+        expected[0][0] = constant.into();
+        expected[6][1] = Real::one();
+        assert_eq!(grid.coefficients, expected);
+    }
+    let mut expected = vec![vec![]; 7];
+    expected[6] = ints(&[1]);
+    assert_eq!(derivative().unwrap().coefficients, expected);
+    assert!(
+        p.product(&BivariatePolynomial::new(vec![vec![]]))
+            .unwrap()
+            .coefficients
+            .is_empty()
+    );
+}
+
 /// The factor t + u³ divides t² − u⁶ with quotient t − u³.
 /// Reject the divisor and dividend copies independently. A perturbed
 /// constant or a zero divisor cannot certify incidence.
@@ -1421,6 +1457,10 @@ fn ratio_relation_multiple_proof() {
         &token,
         || {
             assert_eq!(
+                product.exact_quotient(&factor),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
                 proof(),
                 Classification::Uncertain(UncertaintyReason::BudgetExhausted)
             );
@@ -1431,6 +1471,10 @@ fn ratio_relation_multiple_proof() {
         hypersolve::work_budget::WorkKind::Cancellation
     );
     for slots in [4, 7] {
+        assert_eq!(
+            refuse_row::<Real, _>(slots, || product.exact_quotient(&factor)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
         assert_eq!(
             refuse_row::<Real, _>(slots, proof),
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
@@ -1445,10 +1489,26 @@ fn ratio_relation_multiple_proof() {
     assert_eq!(proof(), Classification::Decided(()));
     let quotient = BivariatePolynomial::new(vec![ints(&[0, 0, 0, -1]), ints(&[1])]);
     assert_eq!(
+        product.exact_quotient(&factor),
+        Classification::Decided(quotient.clone())
+    );
+    assert_eq!(
         divide_bivariate_polynomial_exact(&product, &factor),
         Some(quotient)
     );
     let zero = BivariatePolynomial::new(vec![]);
+    assert_eq!(
+        refuse_final_row::<Real, _>(1, || zero.exact_quotient(&factor)),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        zero.exact_quotient(&factor),
+        Classification::Decided(BivariatePolynomial::new(vec![ints(&[0])]))
+    );
+    assert_eq!(
+        product.exact_quotient(&zero),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
     let zero_quotient = || divide_bivariate_polynomial_exact(&zero, &factor);
     assert!(refuse_final_row::<Real, _>(1, zero_quotient).is_none());
     assert_eq!(
@@ -1464,6 +1524,10 @@ fn ratio_relation_multiple_proof() {
         Classification::Uncertain(UncertaintyReason::Predicate)
     );
     product.coefficients[0][0] = Real::one();
+    assert_eq!(
+        product.exact_quotient(&factor),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
     assert_eq!(
         product.certify_multiple_of(&factor),
         Classification::Uncertain(UncertaintyReason::Predicate)

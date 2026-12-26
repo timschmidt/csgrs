@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Reconstruct graph endpoints on whole vertical components from the
+  incident root of the residual equation. A mapped graph can now recover
+  its source at such a crossing.
+- Polynomial graph import, section queries, derivatives and map extension
+  report `StorageUnavailable` for refused checked rows. A failed tangent
+  proof stops the query before it can misclassify a constant image.
 - Selected parameter replay propagates storage refusals from cofactor
   lifts and trivariate elimination. A refused lift leaves the cache
   available for a fresh attempt.
