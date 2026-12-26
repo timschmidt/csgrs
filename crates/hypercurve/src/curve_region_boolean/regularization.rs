@@ -815,8 +815,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // these authoritative actions instead of retaining stale decisions.
         let mut authoritative_actions = topology.split_rows(None)?;
         authoritative_actions.clone_from(&actions);
-        let mut face_windings = filled(face_count, None)?;
-        let mut transverse_face_windings = filled(face_count, None)?;
+        let mut face_windings = LoopWindings::unknown_faces(face_count)?;
+        let mut transverse_face_windings = LoopWindings::unknown_faces(face_count)?;
         let mut face_equation_faces_valid = filled(face_count, true)?;
         let mut transverse_face_equation_faces_valid = filled(face_count, true)?;
         let action_from_windings = |carrier_index: usize,

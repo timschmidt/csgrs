@@ -59826,14 +59826,76 @@ Local evidence branch `rustdoc-winding-20261226` at
 `docs/evidence/2026-12-26-winding`
 (53 files, 216,367 bytes, digest `6a6d0c2cfe621435634cd81554fc9bd35b62f8cfe2831c7cf88ec0802dea8dd6`).
 
+## Sparse Boolean winding retries (26 December 2026)
+
+**Witness.** On `09a03f648`, windings 1 and 0 on the first pair
+conflicted with the new left seed 0. On the other pair a right
+seed of `i32::MAX` made the left winding unrepresentable. The
+solver correctly reported overflow but left the first pair disabled.
+A denied work scope returned success in a separate two-face test.
+A nonzero seed bypassed an injected storage refusal. These are
+internal propagation witnesses for P4, P6, P14–15, P17–20 and
+P35–37. The enclosing selector has its own publication check.
+
+**Repair.** Seeding borrows dense loop counts. A seed or a directed
+copy reserves only the nonzero entries. Each newly reached face
+requires both a staged value and a queue slot. Reserve before
+inserting new loop entries. Check work before traversal, between
+faces, at conflicts and before publishing a consistent pass.
+A successful contradictory pass disables the connected component
+and rebuilds derived decisions from surviving equations and direct
+geometry. A retry can fail. Record only previously enabled faces,
+reuse this list for breadth-first traversal and restore those flags
+on error. Keep their published values until the final pass succeeds.
+
+Tests refuse the seed, map, queue, sparse insertion, both directed
+copies, component list and independent retry. Cancellation during
+the return jump leaves both staged faces unknown under either policy.
+After failure the same graph can disable exactly one contradictory
+component and retain windings 4 and 3 on its independent neighbor.
+The unit jump remains signed and reverse traversal of an aggregate
+containing `i32::MIN` still uses widened arithmetic.
+
+**Reading.** Reviewed all of the extracted
+`crates/hypercurve/src/curve_region_boolean/winding.rs` including
+its eight tests. Reviewed the imports, prior solver, error mapping
+and fill consumers in `crates/hypercurve/src/curve_region_boolean.rs`
+and the two graph initializations and seed callers in
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`.
+Updated both the source and expanded test inventories in
+`scripts/test-hypercurve-rustdoc.py`. These checks cover the
+solver's storage requests and work polls. They establish no
+process-wide bound or performance comparison.
+
+**Checks.** Passed 339 distinct all-feature units, 19 default cases,
+66 Hypercurve integrations, 16 HyperBREP face charts, 13 doctests
+and ten inventory tests. The Hypercurve inventory found documentation
+on 13,030 declarations and 14,140 with test helpers. Matched 3,252
+documented test registrations to the executable. Removing an individual
+registration, source or helper description triggered the expected
+diagnostic. Checked 2,320 private and 671 public rendered derived
+methods and links across 6,887 Hypercurve and HyperBREP pages.
+Workspace formatting, stable all-target Clippy on both crates, WASI
+test compilation and warning-denied public and private Rustdoc passed.
+The two manifest and three nightly test trait-depth warnings remain.
+Full workflow checks were waived.
+
+**Follow-up witnesses.** In an isolated archive of these sources,
+an uncached coarse box on a quadratic lens and a boundary intersection
+on a disjoint square and lens each consumed an injected storage
+failure and returned successful actions. The regularizer can still
+lose a refusal before sparse propagation. See `exterior.sh` and
+`exterior.log` in the record below.
+
+Local evidence branch `rustdoc-sparse-20261226` at
+`e08e2530524d7507a5815ce48d48b015a07a42e2` retains
+`docs/evidence/2026-12-26-sparse`
+(49 files, 175,914 bytes, digest `e1b100483854b102b367eaddac220e7f1610194974e5e147e369426d8cc27b84`).
+
 ## Next work
 
-Follow [Boolean winding tables](#boolean-winding-tables-and-publication-26-december-2026)
-through sparse propagation in `crates/hypercurve/src/curve_region_boolean.rs`.
-Check dense seed conversion, sparse copies and insertion, staged
-map and queue growth and contradiction cleanup. Exercise refusal
-before publication, a contradictory component next to an independent
-component, and same-context retry. Check the exterior ray's
+Follow [sparse winding retries](#sparse-boolean-winding-retries-26-december-2026)
+through the two reproduced exterior refusals. Check the exterior ray's
 coarse bounds, chord creation, intersection and contact comparisons
 for resource refusals treated as unusable geometry. Follow split
 actions into the reconstruction vectors. Exercise cold line fits
