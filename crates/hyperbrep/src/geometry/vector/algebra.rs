@@ -225,18 +225,13 @@ impl GeometricVector3 {
         coordinates: [Form; 3],
         divisor: Option<Cow<'_, PositiveForm>>,
     ) -> GeometryResult<Self> {
-        let source = Self::from_forms(coordinates);
+        let source = Self::from_forms(coordinates)?;
         let divisor_squared = match divisor {
             None => return Ok(source),
             Some(Cow::Owned(value)) => value,
             Some(Cow::Borrowed(value)) => value.try_clone()?,
         };
-        Ok(Self {
-            data: VectorData3::RootScaled(Box::new(RootScaledVector3 {
-                source,
-                divisor_squared,
-            })),
-        })
+        Self::root_scaled(source, divisor_squared)
     }
 
     /// Compare a linear combination of the joint numerators after accounting for the positive divisor.
@@ -325,31 +320,16 @@ impl GeometricVector3 {
         })
     }
 
-    /// Obtain an independent direction before constructing the norm.
-    /// A freshly lifted planar vector already owns its grids. An existing
-    /// joint vector requires a checked copy. Keep this temporary storage
-    /// out of the subsequent squared-length calculation.
-    #[inline(never)]
-    fn owned_direction(&self) -> GeometryResult<Self> {
-        match self.normal_direction()? {
-            Cow::Borrowed(Self {
-                data: VectorData3::Joint(image),
-            }) => Ok(Self::from_forms(forms3(|i| {
-                Ok(image.coordinates[i].try_clone()?)
-            })?)),
-            direction => Ok(direction.into_owned()),
-        }
-    }
-
     /// Returns a unit vector in the same direction. The zero vector returns
     /// [`GeometryError::DegenerateVector`]. Selected coordinates retain the
     /// proved positive square-root divisor, so the stored-coordinate view may
     /// remain unavailable even when all vector queries are exact.
     /// An existing positive divisor cancels before the norm is formed.
-    /// The result owns the numerator forms independently of the input.
+    /// The result shares an existing joint numerator or retains the forms
+    /// of a new planar lift. It remains usable after the input is dropped.
     pub fn normalized(&self) -> GeometryResult<Self> {
         crate::context::strict(|| {
-            let source = self.owned_direction()?;
+            let source = self.normal_direction()?.into_owned();
             if let Some(vector) = source.try_coordinates() {
                 if decided_order(compare_reals(
                     &vector.norm_squared(),
@@ -367,12 +347,7 @@ impl GeometricVector3 {
             debug_assert!(parts.divisor_squared.is_none());
             let divisor_squared =
                 PositiveForm::require(dot(&parts.coordinates, &parts.coordinates)?)?;
-            Ok(Self {
-                data: VectorData3::RootScaled(Box::new(RootScaledVector3 {
-                    source,
-                    divisor_squared,
-                })),
-            })
+            Self::root_scaled(source, divisor_squared)
         })
     }
 
@@ -417,7 +392,7 @@ impl GeometricVector3 {
                 &image.value.direction_image()?,
                 &image.u,
                 &image.v,
-            )?))),
+            )?)?)),
             _ => Ok(Cow::Borrowed(self)),
         }
     }
@@ -442,11 +417,11 @@ impl GeometricVector3 {
         if u.divisor_squared.is_some() || v.divisor_squared.is_some() {
             return Err(GeometryError::UnsupportedSelectedEvaluation);
         }
-        Ok(Self::from_forms(forms3(|i| {
+        Self::from_forms(forms3(|i| {
             Ok(u.coordinates[i]
                 .multiply(&a)?
                 .add(&v.coordinates[i].multiply(&b)?)?)
-        })?))
+        })?)
     }
 }
 
@@ -479,6 +454,7 @@ mod tests {
             )
             .unwrap();
         GeometricVector3::from_forms([-3, 4, 0].map(|c| quotient.scaled(&c.into()).unwrap()))
+            .unwrap()
     }
 
     /// Read-only consumers must use the retained grids, including through

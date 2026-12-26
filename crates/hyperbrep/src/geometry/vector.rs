@@ -3,8 +3,11 @@
 use super::*;
 use hypercurve::{CurvePointRationalForm2, CurveVector2};
 use hyperreal::RealSign;
+use triomphe::Arc;
 
 mod algebra;
+#[cfg(test)]
+mod storage;
 
 /// An exact spatial vector, including derivatives at selected parameters.
 ///
@@ -18,8 +21,10 @@ mod algebra;
 /// When a new vector needs its own copy, a refused coefficient grid or
 /// row is reported through [`GeometryError::PlanarCurve`] with a
 /// [`hypercurve::UncertaintyReason::StorageUnavailable`] blocker.
-/// This covers the copied grids. Explicit [`Clone`], boxed vector storage
-/// and scalar operations have separate allocation requirements.
+/// Cloning a retained vector shares its immutable definition, including
+/// any grids. Refusal of storage for a new spatial definition returns
+/// `GeometryError::Numeric(Problem::Exhausted)`. This check does not
+/// cover nested scalar operations or planar evaluation.
 #[derive(Clone, Debug)]
 pub struct GeometricVector3 {
     /// Coordinate storage or the retained definition used to decide spatial queries.
@@ -37,27 +42,27 @@ enum VectorData3 {
     /// Planar vector lifted through two spatial basis directions.
     Planar(
         /// Common planar selection and its linear embedding.
-        Box<PlanarVector3>,
+        Arc<PlanarVector3>,
     ),
     /// A derivative retained in the native rational curve's parameter chart.
     NativeDerivative(
         /// Curve, differential order and optional affine transport.
-        Box<NativeDerivative3>,
+        Arc<NativeDerivative3>,
     ),
     /// Coordinate queries sharing exact point-form evidence.
     Joint(
         /// Three spatial coordinates evaluated as rational forms of the selected source.
-        Box<JointVector3>,
+        Arc<JointVector3>,
     ),
     /// Vector divided by a positive square root.
     RootScaled(
         /// Exact numerator and the guarded squared divisor.
-        Box<RootScaledVector3>,
+        Arc<RootScaledVector3>,
     ),
 }
 
 /// Cartesian components expressed in the scalar fields of the retained point forms.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct JointVector3 {
     /// Three rational forms in x, y, z order, including their denominator guards.
     coordinates: [CurvePointRationalForm2; 3],
@@ -71,7 +76,7 @@ struct PositiveForm(
 );
 
 /// Exact vector quotient used for normalization and products of normalized vectors.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct RootScaledVector3 {
     /// Numerator in the original vector's selected field.
     source: GeometricVector3,
@@ -80,7 +85,7 @@ struct RootScaledVector3 {
 }
 
 /// The spatial vector dx·u + dy·v with a common selected planar velocity.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct PlanarVector3 {
     /// Joint planar differential or an oriented direction with retained speed evidence.
     value: CurveVector2,
@@ -91,7 +96,7 @@ struct PlanarVector3 {
 }
 
 /// Unevaluated spatial derivative with two certified native projections at one parameter.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct NativeDerivative3 {
     /// Rational curve supplying the original controls and projection charts.
     curve: Curve3,
@@ -229,46 +234,58 @@ impl GeometricVector3 {
     pub fn affine_image(&self, transform: &Matrix4) -> GeometryResult<Self> {
         crate::context::strict(|| {
             affine_transform_orientation(transform)?;
-            Ok(match &self.data {
+            match &self.data {
                 VectorData3::Represented(v) => {
-                    Self::from_coordinates(transform.transform_direction3(v))
+                    Ok(Self::from_coordinates(transform.transform_direction3(v)))
                 }
                 VectorData3::Planar(image) => Self::from_planar(
                     image.value.clone(),
                     transform.transform_direction3(&image.u),
                     transform.transform_direction3(&image.v),
                 ),
-                VectorData3::NativeDerivative(image) => Self {
-                    data: VectorData3::NativeDerivative(Box::new(image.transformed(transform))),
-                },
+                VectorData3::NativeDerivative(image) => Ok(Self {
+                    data: VectorData3::NativeDerivative(share_geometry(
+                        image.transformed(transform),
+                    )?),
+                }),
                 VectorData3::Joint(image) => {
                     Self::from_forms(algebra::transform_forms(&image.coordinates, transform)?)
                 }
-                VectorData3::RootScaled(image) => Self {
-                    data: VectorData3::RootScaled(Box::new(RootScaledVector3 {
-                        source: image.source.affine_image(transform)?,
-                        divisor_squared: image.divisor_squared.try_clone()?,
-                    })),
-                },
-            })
+                VectorData3::RootScaled(image) => Self::root_scaled(
+                    image.source.affine_image(transform)?,
+                    image.divisor_squared.try_clone()?,
+                ),
+            }
         })
     }
 
-    /// Lift represented components immediately and retain the common planar source for selected components.
-    pub(super) fn from_planar(value: CurveVector2, u: Vector3, v: Vector3) -> Self {
+    /// Lift stored components immediately. A selected differential needs
+    /// storage for the common planar source and its two basis vectors.
+    pub(super) fn from_planar(value: CurveVector2, u: Vector3, v: Vector3) -> GeometryResult<Self> {
         if let Some((x, y)) = value.represented_coordinates() {
-            return Self::from_coordinates(u * x + v * y);
+            return Ok(Self::from_coordinates(u * x + v * y));
         }
-        Self {
-            data: VectorData3::Planar(Box::new(PlanarVector3 { value, u, v })),
-        }
+        Ok(Self {
+            data: VectorData3::Planar(share_geometry(PlanarVector3 { value, u, v })?),
+        })
     }
 
-    /// Keep all three rational forms, preserving their dependencies for joint arithmetic.
-    pub(super) fn from_forms(coordinates: [CurvePointRationalForm2; 3]) -> Self {
-        Self {
-            data: VectorData3::Joint(Box::new(JointVector3 { coordinates })),
-        }
+    /// Reserve one definition for all three forms, preserving their joint dependencies.
+    pub(super) fn from_forms(coordinates: [CurvePointRationalForm2; 3]) -> GeometryResult<Self> {
+        Ok(Self {
+            data: VectorData3::Joint(share_geometry(JointVector3 { coordinates })?),
+        })
+    }
+
+    /// Retain the numerator and its proved positive squared divisor together.
+    /// A refused allocation releases both without publishing a quotient.
+    fn root_scaled(source: Self, divisor_squared: PositiveForm) -> GeometryResult<Self> {
+        Ok(Self {
+            data: VectorData3::RootScaled(share_geometry(RootScaledVector3 {
+                source,
+                divisor_squared,
+            })?),
+        })
     }
 
     /// For a positive order, check derivative table size and evaluate both native projections
@@ -293,12 +310,12 @@ impl GeometricVector3 {
                 .derivatives_at(&parameter.curve_parameter(), order)?;
         }
         Ok(Self {
-            data: VectorData3::NativeDerivative(Box::new(NativeDerivative3 {
+            data: VectorData3::NativeDerivative(share_geometry(NativeDerivative3 {
                 curve: curve.clone(),
                 parameter: parameter.clone(),
                 order,
                 transform: None,
-            })),
+            })?),
         })
     }
 }

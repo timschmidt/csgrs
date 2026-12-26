@@ -6869,6 +6869,36 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#spatial-curve-ownership-and-parameter-maps-26-december-2026",
       "limits": "No total bound on scalar work, peak storage or cancellation. Point images, projection caches and copies for archive encoding can still allocate separately."
+    },
+    {
+      "id": "selected-spatial-points-and-vectors",
+      "source_base_revision": "5e586ae6d",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Recover from refused selected point, projection cache and retained vector allocations. Share immutable vector evidence across clones and reuse the original numerator when normalizing a joint vector.",
+      "source": "../src/geometry/point.rs",
+      "regressions": [
+        "surface_points_own_their_sources_without_cycles",
+        "selected_planar_points_keep_sources_alive_without_cycles",
+        "lazy_projected_points_keep_the_source_alive_without_an_ownership_cycle",
+        "derivative_owner_retry",
+        "partial_and_quotient_owner_retry",
+        "signed_products_retain_source_guards_and_positive_divisors"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#selected-spatial-points-and-vectors-26-december-2026",
+      "limits": "Measurements cover selected finite fixtures. Scalar storage, planar operations, archive copies, aggregate work and cancellation remain separate."
     }
   ],
   "work_packages": [

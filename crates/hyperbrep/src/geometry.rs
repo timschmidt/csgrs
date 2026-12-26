@@ -552,7 +552,7 @@ struct Curve3Data {
     /// Conservative spatial enclosure initialized on the first successful bound.
     bounds: OnceLock<Aabb>,
     /// Lazy xy and xz projections for selected coordinate comparisons.
-    projections: OnceLock<Box<point::CurveProjections3>>,
+    projections: OnceLock<triomphe::Arc<point::CurveProjections3>>,
 }
 
 /// Spatial evaluator and the source data needed to lift exact queries into its chart.
@@ -1484,8 +1484,9 @@ impl Curve3 {
     ///
     /// At a selected Bézier or NURBS parameter, both xy and xz projections
     /// must support the requested order. The derivative retains the curve
-    /// and parameter in the original chart. A refused local control, weight
-    /// or knot array gives `Numeric(Exhausted)`. A completed projection
+    /// and parameter in the original chart. Refusal of a projection cache,
+    /// control, weight or knot array, or retained vector definition gives
+    /// `Numeric(Exhausted)`. A completed projection
     /// remains reusable if the other fails. Planar evaluation errors
     /// propagate through [`GeometryError::PlanarCurve`].
     pub fn derivative_at(
@@ -1598,7 +1599,7 @@ impl Curve3 {
                     branch.tangent_direction_at(&mapped.curve_parameter())?,
                     image.u.clone() * &image.source_scale,
                     image.v.clone() * &image.source_scale,
-                )
+                )?
             } else {
                 self.derivative_at(parameter, 1)?
             };
@@ -11770,7 +11771,7 @@ mod tests {
     mod iso_storage;
 
     /// Deny a specific reservation and require the original numeric diagnosis.
-    fn exhausted<T, R>(skip: usize, run: impl FnOnce() -> GeometryResult<R>) {
+    pub(super) fn exhausted<T, R>(skip: usize, run: impl FnOnce() -> GeometryResult<R>) {
         assert_eq!(
             crate::reservation::with_refused_reservation::<T, _>(skip, run).err(),
             Some(GeometryError::Numeric(hyperreal::Problem::Exhausted))

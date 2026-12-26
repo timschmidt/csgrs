@@ -4,15 +4,18 @@
 mod queries;
 
 use std::cmp::Ordering;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
+use triomphe::Arc;
 
 use hypercurve::{Axis2, Curve2, CurvePoint2, CurvePointAffineForm2, Point2, RationalBezier2};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
+use super::surface_point::RationalSurfacePoint;
 use super::tensor;
 use super::{
     Curve3, CurveGeometry3, Surface, SurfaceGeometry, TransformMetric, affine_transform_orientation,
 };
+use crate::reservation::share_geometry;
 use crate::{Aabb, GeometryError, GeometryResult, Matrix4, Parameter, Point3, Real, Vector3};
 
 /// Model-space coordinate axis.
@@ -39,9 +42,10 @@ pub enum Axis {
 /// For a selected native line, rational Bézier or NURBS, coordinate
 /// queries prepare the xy or xz control image on demand. Each successful
 /// image is shared across points on that curve. A failed build leaves
-/// that projection available for retry. A refused control, weight or knot
-/// array returns `GeometryError::Numeric(Problem::Exhausted)`. This does
-/// not cover the cache owner, scalar storage or the planar evaluator.
+/// that projection available for retry. Refusal of the shared image,
+/// projection cache or local control, weight or knot arrays returns
+/// `GeometryError::Numeric(Problem::Exhausted)`. Scalar operations
+/// and the planar evaluator have separate storage requirements.
 #[derive(Clone, Debug)]
 pub struct GeometricPoint3 {
     /// Authoritative coordinates or the source and selector from which to recover them.
@@ -61,22 +65,36 @@ enum PointData3 {
         /// Shared curve, parameter and projected evaluation evidence.
         Arc<CurvePointImage3>,
     ),
-    /// A surface evaluated at one correlated UV point.
-    SurfaceImage(
-        /// Shared surface, UV selection and optional homogeneous maps.
-        Arc<SurfacePointImage3>,
+    /// A plane evaluated directly through its affine frame.
+    PlaneImage(
+        /// Shared plane and joint UV selection.
+        Arc<SurfacePointImage3<()>>,
+    ),
+    /// A tensor or profile extrusion evaluated in one selected chart.
+    RationalImage(
+        /// Shared surface, UV selection and checked homogeneous maps.
+        Arc<SurfacePointImage3<RationalSurfacePoint>>,
     ),
 }
 
 /// A selected UV and its source survive together across clones of the spatial point.
 #[derive(Debug)]
-struct SurfacePointImage3 {
+struct SurfacePointImage3<T> {
     /// Immutable surface whose chart contains the UV selection.
     surface: Surface,
     /// Joint parameter point, including any relations between its two coordinates.
     parameter: CurvePoint2,
-    /// Prepared homogeneous maps for a rational surface or extrusion span. A plane uses its frame.
-    rational: Option<Box<super::surface_point::RationalSurfacePoint>>,
+    /// Homogeneous maps stored alongside the selection. A plane needs no extra data.
+    rational: T,
+}
+
+impl<T> SurfacePointImage3<T> {
+    /// Re-evaluate the same joint UV on the transformed surface, rebuilding any maps.
+    fn transformed(&self, transform: &Matrix4) -> GeometryResult<GeometricPoint3> {
+        self.surface
+            .transformed(&TransformMetric::new(transform), false)?
+            .point_at(&self.parameter)
+    }
 }
 
 /// Borrow a retained planar point and its affine embedding into model space.
@@ -159,14 +177,18 @@ impl GeometricPoint3 {
     pub fn try_coordinates(&self) -> Option<&Point3> {
         match &self.data {
             PointData3::Authored(point) => Some(point),
-            PointData3::CurveImage(_) | PointData3::SurfaceImage(_) => None,
+            PointData3::CurveImage(_)
+            | PointData3::PlaneImage(_)
+            | PointData3::RationalImage(_) => None,
         }
     }
 
     /// Borrows the retained source curve and its authored parameter, if present.
     pub fn curve_source(&self) -> Option<(&Curve3, &Parameter)> {
         match &self.data {
-            PointData3::Authored(_) | PointData3::SurfaceImage(_) => None,
+            PointData3::Authored(_) | PointData3::PlaneImage(_) | PointData3::RationalImage(_) => {
+                None
+            }
             PointData3::CurveImage(image) => Some((&image.curve, &image.parameter)),
         }
     }
@@ -177,35 +199,39 @@ impl GeometricPoint3 {
     /// promise independent UV or spatial scalar coordinates.
     pub fn surface_source(&self) -> Option<(&Surface, &CurvePoint2)> {
         match &self.data {
-            PointData3::SurfaceImage(image) => Some((&image.surface, &image.parameter)),
+            PointData3::PlaneImage(image) => Some((&image.surface, &image.parameter)),
+            PointData3::RationalImage(image) => Some((&image.surface, &image.parameter)),
             _ => None,
         }
     }
 
-    /// Retain a selected UV on its plane for subsequent affine-frame queries.
-    pub(super) fn from_surface_image(surface: Surface, parameter: CurvePoint2) -> Self {
-        Self {
-            data: PointData3::SurfaceImage(Arc::new(SurfacePointImage3 {
-                surface,
-                parameter,
-                rational: None,
-            })),
-        }
-    }
-
-    /// Retain the UV and the homogeneous maps prepared for this surface at that selection.
-    pub(super) fn from_rational_surface_image(
-        surface: Surface,
-        parameter: CurvePoint2,
-        rational: super::surface_point::RationalSurfacePoint,
-    ) -> Self {
-        Self {
-            data: PointData3::SurfaceImage(Arc::new(SurfacePointImage3 {
-                surface,
-                parameter,
-                rational: Some(Box::new(rational)),
-            })),
-        }
+    /// Retain a domain-checked UV and its surface in one allocation. Check the
+    /// original weight before retaining a rational image. A plane uses its frame.
+    pub(super) fn from_surface_image(
+        surface: &Surface,
+        parameter: &CurvePoint2,
+    ) -> GeometryResult<Self> {
+        let data = match &surface.data.geometry {
+            SurfaceGeometry::Plane(_) => {
+                PointData3::PlaneImage(share_geometry(SurfacePointImage3 {
+                    surface: surface.clone(),
+                    parameter: parameter.clone(),
+                    rational: (),
+                })?)
+            }
+            SurfaceGeometry::RationalBezier(_)
+            | SurfaceGeometry::Nurbs(_)
+            | SurfaceGeometry::Extrusion(_) => {
+                let rational = RationalSurfacePoint::new(surface, parameter)?;
+                PointData3::RationalImage(share_geometry(SurfacePointImage3 {
+                    surface: surface.clone(),
+                    parameter: parameter.clone(),
+                    rational,
+                })?)
+            }
+            _ => return Err(GeometryError::UnsupportedSelectedEvaluation),
+        };
+        Ok(Self { data })
     }
 
     /// Certifies whether two spatial points coincide, under strict predicates.
@@ -240,11 +266,16 @@ impl GeometricPoint3 {
             {
                 return Ok(true);
             }
-            if let (PointData3::SurfaceImage(first), PointData3::SurfaceImage(second)) =
-                (&self.data, &other.data)
-                && Arc::ptr_eq(first, second)
-            {
-                return Ok(true);
+            match (&self.data, &other.data) {
+                (PointData3::PlaneImage(a), PointData3::PlaneImage(b)) if Arc::ptr_eq(a, b) => {
+                    return Ok(true);
+                }
+                (PointData3::RationalImage(a), PointData3::RationalImage(b))
+                    if Arc::ptr_eq(a, b) =>
+                {
+                    return Ok(true);
+                }
+                _ => {}
             }
             // Distinct points almost always differ along a generic direction,
             // which refinement separates cheaply; proving a shared coordinate
@@ -356,7 +387,9 @@ impl GeometricPoint3 {
                         Axis2::X,
                     )?)
                 }
-                PointData3::SurfaceImage(_) => Err(GeometryError::UnsupportedSelectedEvaluation),
+                PointData3::PlaneImage(_) | PointData3::RationalImage(_) => {
+                    Err(GeometryError::UnsupportedSelectedEvaluation)
+                }
             }
         })
     }
@@ -397,6 +430,7 @@ impl GeometricPoint3 {
     }
 
     /// Applies a certified invertible affine transform while retaining the selector.
+    /// Re-evaluation can fail to reserve the transformed image or its source.
     pub fn transformed(&self, transform: &Matrix4) -> GeometryResult<Self> {
         crate::context::strict(|| {
             affine_transform_orientation(transform)?;
@@ -410,10 +444,8 @@ impl GeometricPoint3 {
                     .curve
                     .transformed(transform)?
                     .point_at(&image.parameter),
-                PointData3::SurfaceImage(image) => image
-                    .surface
-                    .transformed(&TransformMetric::new(transform), false)?
-                    .point_at(&image.parameter),
+                PointData3::PlaneImage(image) => image.transformed(transform),
+                PointData3::RationalImage(image) => image.transformed(transform),
             }
         })
     }
@@ -421,7 +453,7 @@ impl GeometricPoint3 {
     /// Borrow a plane frame for a surface point or a point evaluated on a planar curve image.
     fn planar_source(&self) -> Option<PlanarPointView<'_>> {
         match &self.data {
-            PointData3::SurfaceImage(image) => {
+            PointData3::PlaneImage(image) => {
                 let SurfaceGeometry::Plane(frame) = &image.surface.data.geometry else {
                     return None;
                 };
@@ -445,18 +477,16 @@ impl GeometricPoint3 {
                     v: &frame.v,
                 })
             }
-            PointData3::Authored(_) => None,
+            PointData3::Authored(_) | PointData3::RationalImage(_) => None,
         }
     }
 
     /// Borrow the prepared rational fields and their joint UV selection when available.
-    fn rational_surface_source(
-        &self,
-    ) -> Option<(&super::surface_point::RationalSurfacePoint, &CurvePoint2)> {
-        let PointData3::SurfaceImage(image) = &self.data else {
+    fn rational_surface_source(&self) -> Option<(&RationalSurfacePoint, &CurvePoint2)> {
+        let PointData3::RationalImage(image) = &self.data else {
             return None;
         };
-        image.rational.as_deref().map(|map| (map, &image.parameter))
+        Some((&image.rational, &image.parameter))
     }
 
     /// Express a spatial coordinate over the surface weight, or over one for an affine coordinate.
@@ -505,7 +535,9 @@ impl GeometricPoint3 {
     /// Project stored coordinates directly, or evaluate and cache the native curve at its selected parameter.
     fn projection(&self, axis: Axis) -> GeometryResult<CurvePoint2> {
         match &self.data {
-            PointData3::SurfaceImage(_) => Err(GeometryError::UnsupportedSelectedEvaluation),
+            PointData3::PlaneImage(_) | PointData3::RationalImage(_) => {
+                Err(GeometryError::UnsupportedSelectedEvaluation)
+            }
             PointData3::Authored(point) => Ok(Point2::new(
                 point.x.clone(),
                 if axis == Axis::Z {
@@ -562,7 +594,8 @@ impl Curve3 {
     ///
     /// Represented Bézier endpoints bypass the weighted row. Interior
     /// Bézier and represented NURBS queries can return numeric exhaustion
-    /// for control or scratch storage. A failed cold build can be retried.
+    /// for control or scratch storage. The same error applies if a selected
+    /// image cannot be retained. A failed cold build can be retried.
     /// These reservations do not cover nested scalar allocations.
     ///
     /// ```
@@ -644,11 +677,11 @@ impl Curve3 {
                 PointProjections3::default()
             };
             Ok(GeometricPoint3 {
-                data: PointData3::CurveImage(Arc::new(CurvePointImage3 {
+                data: PointData3::CurveImage(share_geometry(CurvePointImage3 {
                     curve: self.clone(),
                     parameter: parameter.clone(),
                     projections,
-                })),
+                })?),
             })
         })
     }
@@ -656,9 +689,12 @@ impl Curve3 {
     /// Prepare the native curve’s parameter-preserving (x, y) or (x, z)
     /// control image on demand. X and Y share the first cache. Only a
     /// validated curve is published. A competing success may satisfy a
-    /// reader whose own attempt failed.
+    /// reader whose own attempt failed. A refused cache allocation leaves
+    /// both axes available for retry.
     pub(super) fn projection(&self, axis: Axis) -> GeometryResult<&Curve2> {
-        let projections = self.data.projections.get_or_init(Box::default);
+        let projections = crate::cache::get_or_try_init(&self.data.projections, || {
+            share_geometry(CurveProjections3::default())
+        })?;
         let cache = if axis == Axis::Z {
             &projections.xz
         } else {
@@ -700,6 +736,8 @@ impl Curve3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::tests::exhausted;
+    use std::sync::Arc;
 
     /// Two polynomial descriptions of the same parameter require a comparison before any image projection.
     #[test]
@@ -821,7 +859,14 @@ mod tests {
             let data = triomphe::Arc::get_mut(&mut surface.data).unwrap();
             let weak = Arc::downgrade(data.lifetime.insert(Arc::new(())));
             assert_eq!(weak.strong_count(), 1);
+            let deny = || surface.point_at(&uv);
+            if surface.plane_origin().is_some() {
+                exhausted::<SurfacePointImage3<()>, _>(0, deny);
+            } else {
+                exhausted::<SurfacePointImage3<RationalSurfacePoint>, _>(0, deny);
+            }
             let point = surface.point_at(&uv).unwrap();
+            assert!(point.coincides_with(&point.clone()).unwrap());
             assert!(point.try_coordinates().is_none());
             drop(surface);
             assert!(weak.upgrade().is_some());
@@ -864,6 +909,7 @@ mod tests {
         let mut curve =
             Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
         let weak = curve.observe_lifetime();
+        exhausted::<CurvePointImage3, _>(0, || curve.point_at(&parameters[0]));
         let point = curve.point_at(&parameters[0]).unwrap();
         drop(curve);
         assert!(weak.upgrade().is_some());
@@ -903,6 +949,7 @@ mod tests {
             panic!("expected a selected root");
         };
         let source = curve.observe_lifetime();
+        exhausted::<CurvePointImage3, _>(0, || curve.point_at(&parameters[0]));
         let selected = curve.point_at(&parameters[0]).unwrap();
         assert!(selected.try_coordinates().is_none());
         assert!(curve.data.projections.get().is_none());
@@ -912,13 +959,16 @@ mod tests {
             unreachable!()
         };
         let origin = GeometricPoint3::from_coordinates(Point3::origin());
+        exhausted::<CurveProjections3, _>(0, || selected.compare_coordinate(&origin, Axis::X));
+        assert!(image.curve.data.projections.get().is_none());
+        let PointProjections3::Native { xy, xz } = &image.projections else {
+            panic!("native projection required")
+        };
+        assert!(xy.get().is_none() && xz.get().is_none());
         assert_eq!(
             selected.compare_coordinate(&origin, Axis::X).unwrap(),
             Ordering::Equal
         );
-        let PointProjections3::Native { xy, xz } = &image.projections else {
-            panic!("native projection required")
-        };
         assert!(xy.get().is_some());
         assert!(xz.get().is_none());
         let projections = image.curve.data.projections.get().unwrap();

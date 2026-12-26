@@ -14,6 +14,55 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected spatial points and vectors (26 December 2026)
+
+Keep [checked image and vector allocation](rustdoc-audit.md#selected-spatial-points-and-vectors-26-december-2026).
+On x86-64 Linux with Rust 1.95.0, shared curve points requested
+128 bytes instead of 136, planes 32 instead of 48 and rational
+images 128 instead of 144 across two earlier allocations. A cold
+projection cache and each new retained vector requested eight extra
+bytes. Clones of joint, normalized, native and planar vectors saved
+2,736, 5,064, 840 and 392 bytes respectively. Normalizing the joint
+partial saved 22 requests and 2,728 bytes.
+
+Maximum observed bytes over three fresh release processes per case
+include the source, selection, point, derivatives or partials, clones,
+affine transport, repeated exact queries and cleanup. Surface cases
+also normalize and form a cross product. Retained output was measured
+before drop. Each worker repeated the chain, with the same savings
+in requested bytes on its second pass. Residual bytes after drop and
+reallocation counts were unchanged.
+
+| Chain | Peak requested, parent → current | Retained, parent → current | Stack watermark, parent → current |
+| --- | ---: | ---: | ---: |
+| Native quadratic | 52,118 → 51,286 | 43,867 → 43,035 | 45,816 → 45,864 |
+| Lifted quadratic | 42,048 → 41,656 | 35,504 → 35,112 | 45,624 → 45,624 |
+| Plane | 18,232 → 18,200 | 17,288 → 17,256 | 16,304 → 16,304 |
+| Bilinear patch | 147,152 → 133,832 | 108,280 → 94,960 | 22,224 → 21,872 |
+
+For these four single-worker probes, `memory.py` checks positive
+growth against `5e586ae6d` separately for each chain and pass.
+The smaller of 5% of each original value and 512 bytes for heap
+or 4,096 bytes for stack applies to incremental and cumulative growth.
+Only the native stack incurred a charge, 48 bytes (0.105%), leaving
+2,242 whole bytes under the tighter limit. All other charges were
+zero. Required headroom was half the 2 MiB thread stack and half
+a 1 MiB heap allowance. The largest current glibc usable heap peak
+was 140,520 bytes. The byte watermark covers worker startup through
+both calls, excluding final pthread teardown. Unwritten space may
+escape measurement. These are fixture limits for one selected
+quintic root and at most four controls. Concurrent calls, allocator
+metadata and whole-process memory remain outside this account.
+
+Six alternating runs per revision on a Xeon E5-2680 v2 gave matching
+checksums and metadata for all 15 workloads. Spline medians ranged
+from 0.47% faster to 0.43% slower. The 100 eight-replay batches
+took 1,538 ms, up from 1,534 ms. Point medians ranged from 1.89%
+faster for shared identity to 1.55% slower for an authored line.
+Development text shrank by 8,900 bytes for spline replay and grew
+by 5,600 bytes for retained points. These samples establish neither
+a general throughput change nor shipped binary size.
+
 ### Spatial curve ownership and parameter maps (26 December 2026)
 
 Keep the [fallible curve owners and lazy witnesses](rustdoc-audit.md#spatial-curve-ownership-and-parameter-maps-26-december-2026).

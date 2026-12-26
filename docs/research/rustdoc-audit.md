@@ -65277,6 +65277,88 @@ branch `rustdoc-curve3-20261226` at
 `docs/evidence/2026-12-26-curve3` (236 files, 1,009,703 bytes,
 digest `89b849de6891b057ec772618d0c09fae27afd7efc6a980f2392d2ce8ae4e694e`).
 
+## Selected spatial points and vectors (26 December 2026)
+
+**Review.** At `5e586ae6d` read the retained point definitions, exact
+comparisons, linear forms, bounds, chart transport and lifetime tests in
+`crates/hyperbrep/src/geometry/point.rs` and
+`crates/hyperbrep/src/geometry/point_queries.rs`. Reviewed represented
+and selected surface evaluation in
+`crates/hyperbrep/src/geometry/surface_point.rs`, vector evidence and
+affine transport in `crates/hyperbrep/src/geometry/vector.rs`, and
+joint products, pole guards and normalization in
+`crates/hyperbrep/src/geometry/vector/algebra.rs`. Reviewed the new
+refusal tests in `crates/hyperbrep/src/geometry/vector/storage.rs`.
+Followed derivative, tangent and projection callers in
+`crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/geometry/planar_image.rs` and
+`crates/hyperbrep/src/geometry/tensor_image.rs`, and weight validation
+and quotient-rule partials in
+`crates/hyperbrep/src/geometry/surface_point/rational.rs`.
+These last four reviews cover selected paths. P4–P6, P10, P15,
+P17–P20 and P35–P37 apply.
+
+**Failure and correction.** Fifteen release control processes
+aborted on a refused allocation. The fixture uses the unique root
+of `t⁵ + t − 1` in the unit interval. The polynomial has a positive
+derivative and opposite signs at the endpoints.
+
+- Six controls refused the native or planar curve image, plane
+  image, rational map, rational image or lazy projection cache.
+  A retained point now uses a checked shared definition. Rational
+  images store the checked homogeneous maps with the correlated UV
+  and original surface. Planes keep their affine frame through the
+  surface alone. A failed cold cache request leaves both projections
+  available for retry unless a concurrent success is already visible.
+- Five more refused native or lifted derivatives, the second tensor
+  partial, a normalized direction or its affine image. The spatial
+  constructors now propagate numeric exhaustion through their callers.
+  Both partials must succeed. Local tests also refuse the first
+  partial, transformed numerators and cross-product definitions.
+- Four refused clones. Cloning now shares each immutable definition.
+  Normalizing an existing joint vector retains its numerator without
+  duplicating the grids. A positive divisor cancels before computing
+  the new norm. Affine transport and products still preserve original
+  guards when they require a divisor copy.
+
+All ten corresponding release refusals returned
+`GeometryError::Numeric(Problem::Exhausted)` and recovered on retry.
+The other five requests disappeared. Tests compare the lifted and native
+derivatives against exact components and signs, query an oriented
+cross product after dropping the transformed unit partial and the
+other inputs, and check that failed evaluation creates no source cycle.
+Scalar work, nested planar operations, total memory, cancellation and
+complete solver budgets remain separate concerns.
+
+**Checks.** All 24 parent/current pairs matched certified outcomes,
+complete dispatch traces, rational statistics and result bytes under
+`STRICT` and `APPROXIMATE_512`. Four spline sheets retained 60,891
+archive bytes per policy. Eight additional cases per policy checked
+selected images, affine transport, partials and signed products.
+The [cost record](feature-tradeoffs.md#selected-spatial-points-and-vectors-26-december-2026)
+separates individual requests from peak live storage.
+
+Passed 771 all-feature library tests, nine doctests, 97 selected
+no-default tests and 98 selected WASI tests. The 70 release integration
+binaries passed 455 HyperBREP and 59 HyperBREP IO tests, counting
+the component replay child once. Formatting, library and test Clippy,
+fuzz checks and Clippy, bare WebAssembly checks and private docs for
+both crates passed. Full CI was waived.
+
+The direct HyperBREP inventory still exits 1 with 5,442 of 6,241
+documented items. All 799 missing entries are compiler-derived trait
+members. The test configuration has 803 such entries among 6,535 items.
+Checked all 1,655 ordinary and 1,657 test fields. The rendered check
+found descriptions for 404 methods on 159 public pages, 1,203 on
+502 private pages and 1,207 on 504 private test pages. The expanded
+harness check matched all 771 tests with documentation. This leaves
+wider configuration and repository line review open.
+
+Local evidence branch `rustdoc-point3-20261226` at
+`b908f9f1fc97d46774689a897560c556d1d44c24` retains
+`docs/evidence/2026-12-26-point3` (272 files, 1,158,790 bytes,
+digest `69cdc42b7c587ebe55fbd8c617ca86c41f41a51dc602d57fa2d6eaa1b0883302`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65285,8 +65367,9 @@ inventory. Extend the [library checks](#generated-equality-checks-across-all-lib
 to non-library targets and compare rendered payload types when field
 names alone cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
-Follow retained curve and surface point owners, rational point data
-and lazy native projections in `crates/hyperbrep/src/geometry/point.rs`.
+Replace the always-successful private `Parameter::from_curve` in
+`crates/hyperbrep/src/parameter.rs` with the existing owned conversion
+through its geometry, Boolean, topology and persistence callers.
 Check deep copies in `Curve3::exact_data` and archive encoding.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign

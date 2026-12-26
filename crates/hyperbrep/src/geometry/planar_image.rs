@@ -475,11 +475,11 @@ impl PlanarCurve3 {
         for _ in 0..order {
             power *= &self.source_scale;
         }
-        Ok(GeometricVector3::from_planar(
+        GeometricVector3::from_planar(
             derivatives.pop().expect("positive derivative order"),
             self.u.clone() * &power,
             self.v.clone() * power,
-        ))
+        )
     }
 
     /// Preserve the owner's chart and return its exact map to the target

@@ -41,11 +41,11 @@ impl RationalSurfacePoint {
                     &bivariate_multiply(&self.coordinates[i], &weight_derivative),
                 )
             };
-            Ok(GeometricVector3::from_forms([
+            GeometricVector3::from_forms([
                 uv.rational_form(numerator(0), tensor::copy_pullback(&denominator)?)?,
                 uv.rational_form(numerator(1), tensor::copy_pullback(&denominator)?)?,
                 uv.rational_form(numerator(2), denominator)?,
-            ]))
+            ])
         };
         Ok(SurfacePartials {
             u: partial(hypersolve::CurveResultantParameter::First)?,

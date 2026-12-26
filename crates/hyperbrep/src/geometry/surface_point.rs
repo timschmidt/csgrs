@@ -21,11 +21,10 @@ impl Surface {
     /// axes accept every real parameter. Selected angular images and other
     /// unavailable fields return a typed blocker.
     ///
-    /// A refused local control grid, evaluation buffer or coefficient
-    /// copy returns numeric exhaustion. For a selected rational image
+    /// A refused local control grid, evaluation buffer, coefficient copy
+    /// or shared image returns numeric exhaustion. For a selected rational image
     /// the original weight must pass its nonzero check before the point
-    /// is retained. Scalar arithmetic, solver tables and shared point
-    /// storage allocate separately.
+    /// is retained. Scalar arithmetic and solver tables allocate separately.
     ///
     /// ```
     /// use hyperbrep::{Surface, Point3, Vector3};
@@ -43,23 +42,7 @@ impl Surface {
                     .map(GeometricPoint3::from_coordinates);
             }
             self.validate_selected_uv(parameter)?;
-            match &self.data.geometry {
-                SurfaceGeometry::Plane(_) => Ok(GeometricPoint3::from_surface_image(
-                    self.clone(),
-                    parameter.clone(),
-                )),
-                SurfaceGeometry::RationalBezier(_)
-                | SurfaceGeometry::Nurbs(_)
-                | SurfaceGeometry::Extrusion(_) => {
-                    let image = RationalSurfacePoint::new(self, parameter)?;
-                    Ok(GeometricPoint3::from_rational_surface_image(
-                        self.clone(),
-                        parameter.clone(),
-                        image,
-                    ))
-                }
-                _ => Err(GeometryError::UnsupportedSelectedEvaluation),
-            }
+            GeometricPoint3::from_surface_image(self, parameter)
         })
     }
 
@@ -74,7 +57,7 @@ impl Surface {
     ///
     /// For a selected tensor with homogeneous numerator X and weight W,
     /// each component uses `(X′W − XW′) / W²` at that same UV selection.
-    /// Refusal of a local grid, derivative buffer or denominator copy
+    /// Refusal of a local grid, derivative buffer, denominator copy or vector definition
     /// returns numeric exhaustion before either partial is published.
     pub fn partials_at(
         &self,
