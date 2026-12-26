@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Handle the new `StorageUnavailable` error when assembling native
+Bézier and arc splits, mixed separation records and curved cell
+graphs. A failed required reservation stops the arrangement.
+An optional interior probe keeps its own loop blocker.
+
 Cubic ray tests now compare selected roots at overlapping bounds.
 Loop reports distinguish solver refusals from an unsuccessful search
 for an interior point. A lone bounded face can retain depth zero

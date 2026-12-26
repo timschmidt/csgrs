@@ -59687,6 +59687,87 @@ Local evidence branch `rustdoc-hyperpath-cubic-rays-20261225` at
 `docs/evidence/2026-12-25-hyperpath-cubic-rays`
 (100 files, 515,939 bytes, digest `10c28f37ff5f8e1ed14342922dc810ed2794f1701437af1bb93ac92653577dc0`).
 
+## Hyperpath subdivision storage (25 December 2026)
+
+**Reproduction and scope.** P4–P6, P8–P11, P15, P19–P20 and P36
+apply to caller-supplied rational cuts, circular splits, mixed
+separation evidence and retained curve topology. On `7819a210b`,
+close (3t, 2t³) with its chord and cut the cubic at one half.
+Eleven isolated attempts to refuse allocation by layout aborted
+with exit 134. Some layouts coincide. Refusing the isolated-root
+list during the optional face probe already preserved material
+at depth zero with a storage blocker.
+
+Reviewed breakpoint insertion, fragment counts and scalar scans
+in `crates/hyperpath/src/bezier_arrangement.rs`, the arc split
+path in `arrangement.rs`, and fragment conversion, incidence,
+ranking, walk assembly and role storage in `curve_cell.rs`.
+Followed `RealExactSetFacts::from_reals` through its ordered scan.
+Checked error translation in `mixed_bezier_arrangement.rs`,
+`mixed_cubic_arrangement.rs` and `mixed_conic_arrangement.rs`,
+then the combined chart merge, return splits, box and separation
+lists, source ownership and facts in `mixed_curve_arrangement.rs`.
+Reviewed all of `crates/hyperpath/tests/contact_storage.rs`.
+
+**Decision.** Required storage failure stops the schedule. Reserve
+known counts before filling, including twin and fragment counts.
+Grow lists of visits and pair proofs only as needed. Keep the first
+representation of an equal fraction. A full circle with one seam
+visit still contributes one fragment. Walk filtering now skips
+bridges while iterating the stored cycle. Retain every visit in
+the graph. Stream coordinates to the facts scan in the same order
+and reuse the original inputs already retained by family reports.
+See the [migration](../MIGRATIONS.md#hyperpath-subdivision-and-cell-storage-2026-12-25)
+for the eight error enums and remaining allocation limits.
+
+**Regressions.** Traced a remaining 192-byte abort to a cubic
+facts list that preceded the edge buffer of the same size. The
+mixed test then exposed unchecked arc endpoint seeding on native
+and WASI, followed by the mixed separation list on native. Final
+native backtraces identify all 74 injected refusals across both
+policies. The six-twin and four-separation layouts coincide on
+this host. The eight-twin fixture reaches the combined graph.
+The two-cap fixture reaches the conic source copy. Retried the
+original inputs and checked exact cuts, homogeneous controls,
+areas, graph counts, source order and role evidence. Also checked
+an overflowing byte layout without a large allocation.
+
+Seven controls matched the parent's reports and dispatch traces
+within each profile. Tests pin scalar constructor and fact scan
+counts. Every measured case requested fewer bytes. Wall timings
+varied under concurrent builds. Recorded both elapsed and thread
+CPU times in the [evidence](feature-tradeoffs.md#hyperpath-subdivision-storage-25-december-2026).
+
+**Coverage and checks.** Literal documentation rose from 100,006
+of 101,766 parsed declarations to 100,031 of 101,792. All 1,250
+block-local declarations have literal docs. The eight changed Rust
+files have 1,501 literal entries and four documented module targets.
+The initial name comparison found exactly one new module declaration
+for the shared test inputs. Verified its rendered page, then resolved
+all 1,758 module declarations to 1,451 documented files. Three more
+declarations include READMEs. Two interval scans agreed on 102
+candidates. Preserved 439 review rows and passed 13 inventory tests.
+
+Checked 86 rendered passages, nine expanded descriptions and 1,243
+fields. All 18 library tests, eight contact storage tests, 85 Bézier
+cell tests and 448 path primitives had expanded descriptions.
+Private Cargo and hidden library builds found zero broken links
+across 1,360 and 1,300 pages. The inventory included all library
+sources. Of 1,245 derived members, 144 compiler Eq witnesses still
+lack private method prose. Verified the annotated companion index.
+
+Hyperpath passed 699 debug and 699 release tests, eight doctests,
+535 native tests without defaults and 561 all-feature WASI tests.
+Formatting, all-feature all-target Hyperpath Clippy, checks for
+all 22 Hyperpath fuzz binaries and all-feature library checks for
+Hyperpath, Hypercurve, HyperBREP and csgrs passed. The owner waived
+the full workflow matrix.
+
+Local evidence branch `rustdoc-hyperpath-splits-20261225` at
+`a2fc02184afab7e74755e4e5f8fa1f860a65496d` retains
+`docs/evidence/2026-12-25-hyperpath-splits`
+(146 files, 1,083,159 bytes, digest `69bc459b533727da02feb6eb9a4f93b615004917c012446190efb63c9b302cee`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59707,9 +59788,11 @@ map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
 Review Hyperpath coordinate maps that lack a supported scalar
 representation even when a native source witness is available.
-Review storage for native splits and the remaining schedule and
-graph buffers. Check cubic ray storage denial through an actual
-face probe separately from work denial and synthetic image status.
+Follow the checked curved graph through standalone line splitting,
+line faces, the individual mixed family schedules and algebraic
+sequence and span records. Check stable sorting scratch, mixed
+extrema rows, ray polynomial temporaries, conic integration and
+scalar clones separately from the graph's topology buffers.
 Check fallible storage in frame projections, retained translation
 contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and

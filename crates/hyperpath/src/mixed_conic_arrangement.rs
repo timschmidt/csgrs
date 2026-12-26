@@ -61,6 +61,9 @@ pub enum LineRationalQuadraticBezierArrangementError {
         /// Edge index in the graph under construction.
         edge: usize,
     },
+    /// The curved cell graph could not reserve a required buffer.
+    /// Retry the original inputs with more storage.
+    StorageUnavailable,
 }
 
 /// Exact event between one retained line segment and one rational quadratic.
@@ -552,6 +555,7 @@ pub(crate) fn conic_events_allow_walks(
 }
 
 /// Preserve the graph location when attributing a failure to the conic scheduler.
+/// Keep storage refusal distinct from an undecided predicate.
 fn line_rational_quadratic_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> LineRationalQuadraticBezierArrangementError {
@@ -564,6 +568,9 @@ fn line_rational_quadratic_error_from_curve_cell_error(
         }
         CurveArrangementCellError::UndecidableCellArea { edge } => {
             LineRationalQuadraticBezierArrangementError::UndecidableCellArea { edge }
+        }
+        CurveArrangementCellError::StorageUnavailable => {
+            LineRationalQuadraticBezierArrangementError::StorageUnavailable
         }
     }
 }

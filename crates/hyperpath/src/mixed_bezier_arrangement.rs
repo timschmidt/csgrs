@@ -52,6 +52,9 @@ pub enum LineQuadraticBezierArrangementError {
         /// Graph edge at the start of the affected walk.
         edge: usize,
     },
+    /// The curved cell graph could not reserve a required buffer.
+    /// Retry the original inputs with more storage.
+    StorageUnavailable,
 }
 
 /// One line/curve decision, including disjoint and unresolved pairs.
@@ -303,6 +306,7 @@ pub fn arrange_line_segments_with_quadratic_beziers(
 }
 
 /// Preserve the failing graph index when translating cell assembly errors.
+/// Keep storage refusal distinct from an undecided predicate.
 fn line_quadratic_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> LineQuadraticBezierArrangementError {
@@ -315,6 +319,9 @@ fn line_quadratic_error_from_curve_cell_error(
         }
         CurveArrangementCellError::UndecidableCellArea { edge } => {
             LineQuadraticBezierArrangementError::UndecidableCellArea { edge }
+        }
+        CurveArrangementCellError::StorageUnavailable => {
+            LineQuadraticBezierArrangementError::StorageUnavailable
         }
     }
 }

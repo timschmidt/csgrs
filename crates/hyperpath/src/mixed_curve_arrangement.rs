@@ -25,8 +25,9 @@ use crate::arrangement::{
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
 use crate::bezier_arrangement::{derivative_cubic_real, eval_quadratic_at_real};
 use crate::curve_cell::{
-    CurveArrangementCellError, CurveArrangementCellGraph, WalkMode,
-    build_line_mixed_bezier_cell_graph, stationary_endpoint_direction, vector_is_zero,
+    CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, arrangement_buffer,
+    build_line_mixed_bezier_cell_graph, push_arrangement_entry, stationary_endpoint_direction,
+    vector_is_zero,
 };
 use crate::mixed_bezier_arrangement::compare_line_parameters;
 use crate::mixed_bezier_arrangement::{
@@ -112,6 +113,10 @@ pub enum LineMixedBezierArrangementError {
         /// Edge index in the graph under construction.
         edge: usize,
     },
+    /// A merged chart, fragment, separation proof or curved cell
+    /// graph buffer could not be reserved. A family-specific failure
+    /// instead carries its originating scheduler's error.
+    StorageUnavailable,
 }
 
 /// Source identity for a non-line fragment in the bounded mixed scheduler.
@@ -525,7 +530,10 @@ pub fn arrange_line_segments_with_mixed_beziers(
 /// to five monotone spans per such restriction. A return can appear
 /// in several pair records. Inspect the cubic source parameters to
 /// distinguish visits. Ordering the graph and deciding face areas
-/// are separate steps.
+/// are separate steps. A storage refusal while merging cuts, splitting
+/// returns, retaining envelopes or separation proofs, or constructing
+/// the combined graph stops publication. Family-specific schedules,
+/// sorting scratch and scalar work have separate resource limits.
 pub fn arrange_line_segments_with_mixed_curves(
     lines: &[LinePathSegment],
     arcs: &[ExplicitCircularArc],
@@ -549,7 +557,7 @@ pub fn arrange_line_segments_with_mixed_curves(
     )
     .map_err(LineMixedBezierArrangementError::RationalQuadratic)?;
 
-    let mut line_breakpoints = seed_line_breakpoints(lines);
+    let mut line_breakpoints = seed_line_breakpoints(lines)?;
     merge_arc_line_breakpoints(&mut line_breakpoints, &arc_report.line_breakpoints, policy)?;
     merge_quadratic_line_breakpoints(
         &mut line_breakpoints,
@@ -577,10 +585,13 @@ pub fn arrange_line_segments_with_mixed_curves(
         &rational_quadratic_report.conic_fragments,
         policy,
     )?;
-    let fragment_envelopes = fragment_boxes
-        .iter()
-        .map(MixedCurveFragmentEnvelope::from_box)
-        .collect::<Vec<_>>();
+    let mut fragment_envelopes =
+        arrangement_buffer(fragment_boxes.len()).map_err(mixed_error_from_curve_cell_error)?;
+    fragment_envelopes.extend(
+        fragment_boxes
+            .iter()
+            .map(MixedCurveFragmentEnvelope::from_box),
+    );
     let fragment_separations =
         validate_curve_fragment_separation(&fragment_boxes, &cubic_fragments, policy)?;
     // An unresolved quadratic pair excludes topology in its owning
@@ -630,11 +641,12 @@ pub fn arrange_line_segments_with_mixed_curves(
     };
 
     Ok(LineMixedBezierArrangementReport {
-        lines: lines.to_vec(),
-        arcs: arcs.to_vec(),
-        quadratic_curves: quadratic_curves.to_vec(),
-        cubic_curves: cubic_curves.to_vec(),
-        rational_quadratic_curves: rational_quadratic_curves.to_vec(),
+        // Each family already retained its original input order.
+        lines: arc_report.lines,
+        arcs: arc_report.arcs,
+        quadratic_curves: quadratic_report.curves,
+        cubic_curves: cubic_report.curves,
+        rational_quadratic_curves: rational_quadratic_report.curves,
         line_pair_events: arc_report.line_pair_events,
         arc_pair_events: arc_report.arc_pair_events,
         arc_events: arc_report.events,
@@ -684,6 +696,7 @@ pub fn arrange_line_segments_with_mixed_curves(
 }
 
 /// Preserve the failed vertex or edge in the combined graph's index space.
+/// Keep storage refusal distinct from an undecided predicate.
 fn mixed_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> LineMixedBezierArrangementError {
@@ -697,21 +710,24 @@ fn mixed_error_from_curve_cell_error(
         CurveArrangementCellError::UndecidableCellArea { edge } => {
             LineMixedBezierArrangementError::UndecidableCellArea { edge }
         }
+        CurveArrangementCellError::StorageUnavailable => {
+            LineMixedBezierArrangementError::StorageUnavailable
+        }
     }
 }
 
 /// Initialize each line chart with its own projected endpoints before family merges.
-fn seed_line_breakpoints(lines: &[LinePathSegment]) -> Vec<Vec<MixedLineArrangementBreakpoint>> {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(line_index, line)| {
-            vec![
-                line_breakpoint(line_index, line, line.start().clone()),
-                line_breakpoint(line_index, line, line.end().clone()),
-            ]
-        })
-        .collect()
+fn seed_line_breakpoints(
+    lines: &[LinePathSegment],
+) -> Result<Vec<Vec<MixedLineArrangementBreakpoint>>, LineMixedBezierArrangementError> {
+    let mut rows = arrangement_buffer(lines.len()).map_err(mixed_error_from_curve_cell_error)?;
+    for (line_index, line) in lines.iter().enumerate() {
+        let mut row = arrangement_buffer(2).map_err(mixed_error_from_curve_cell_error)?;
+        row.push(line_breakpoint(line_index, line, line.start().clone()));
+        row.push(line_breakpoint(line_index, line, line.end().clone()));
+        rows.push(row);
+    }
+    Ok(rows)
 }
 
 /// Copy line-line and line-arc visits from the arc scheduler, retaining the original
@@ -814,8 +830,7 @@ fn insert_line_breakpoint(
             None => return Err(LineMixedBezierArrangementError::UndecidablePointEquality),
         }
     }
-    breakpoints.push(point);
-    Ok(())
+    push_arrangement_entry(breakpoints, point).map_err(mixed_error_from_curve_cell_error)
 }
 
 /// Project the displacement onto the segment direction and retain squared length as the
@@ -866,7 +881,8 @@ fn sort_and_dedup_line_breakpoints(
                     None => return Err(LineMixedBezierArrangementError::UndecidablePointEquality),
                 }
             }
-            deduped.push(point);
+            push_arrangement_entry(&mut deduped, point)
+                .map_err(mixed_error_from_curve_cell_error)?;
         }
         *points = deduped;
     }
@@ -885,17 +901,21 @@ fn build_line_fragments(
             if compare_line_parameters(&window[0], &window[1], policy) == Some(Ordering::Equal) {
                 continue;
             }
-            fragments.push(MixedLineArrangementFragment {
-                source_line: window[0].line,
-                start: window[0].clone(),
-                end: window[1].clone(),
-                segment: LinePathSegment::new(
-                    window[0].point.clone(),
-                    window[1].point.clone(),
-                    policy,
-                )
-                .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?,
-            });
+            push_arrangement_entry(
+                &mut fragments,
+                MixedLineArrangementFragment {
+                    source_line: window[0].line,
+                    start: window[0].clone(),
+                    end: window[1].clone(),
+                    segment: LinePathSegment::new(
+                        window[0].point.clone(),
+                        window[1].point.clone(),
+                        policy,
+                    )
+                    .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?,
+                },
+            )
+            .map_err(mixed_error_from_curve_cell_error)?;
         }
     }
     Ok(fragments)
@@ -982,10 +1002,15 @@ fn build_curve_fragment_boxes(
 ) -> Result<Vec<FragmentBox>, LineMixedBezierArrangementError> {
     let mut boxes = Vec::new();
     for (index, fragment) in arcs.iter().enumerate() {
-        boxes.push(box_from_explicit_arc(index, fragment, policy)?);
+        push_arrangement_entry(&mut boxes, box_from_explicit_arc(index, fragment, policy)?)
+            .map_err(mixed_error_from_curve_cell_error)?;
     }
     for (index, fragment) in quadratics.iter().enumerate() {
-        boxes.push(box_from_quadratic_fragment(index, fragment, policy)?);
+        push_arrangement_entry(
+            &mut boxes,
+            box_from_quadratic_fragment(index, fragment, policy)?,
+        )
+        .map_err(mixed_error_from_curve_cell_error)?;
     }
     let mut index = 0;
     while index < cubics.len() {
@@ -993,6 +1018,11 @@ fn build_curve_fragment_boxes(
         let (hull, revisit) = box_from_cubic_fragment(index, fragment, policy)?;
         if let Some((endpoint, parameter)) = revisit {
             let parts = split_cubic_return(fragment, endpoint, parameter, policy)?;
+            // The replacement has at least one part. Its exact length
+            // bounds every new fragment index before the splice.
+            cubics
+                .try_reserve(parts.len() - 1)
+                .map_err(|_| LineMixedBezierArrangementError::StorageUnavailable)?;
             // Each piece follows a single monotone leg of a line.
             // Its two endpoint images therefore give the exact bounds.
             for (offset, part) in parts.iter().enumerate() {
@@ -1002,26 +1032,34 @@ fn build_curve_fragment_boxes(
                     [part.curve.start(), part.curve.end()],
                     policy,
                 )?;
-                boxes
-                    .push(bounds.with_tangents(cubic_start_tangent(part), cubic_end_tangent(part)));
+                push_arrangement_entry(
+                    &mut boxes,
+                    bounds.with_tangents(cubic_start_tangent(part), cubic_end_tangent(part)),
+                )
+                .map_err(mixed_error_from_curve_cell_error)?;
             }
             let count = parts.len();
             cubics.splice(index..=index, parts);
             index += count;
         } else {
-            boxes.push(hull);
+            push_arrangement_entry(&mut boxes, hull).map_err(mixed_error_from_curve_cell_error)?;
             index += 1;
         }
     }
     for (index, fragment) in conics.iter().enumerate() {
-        boxes.push(box_from_conic_fragment(index, fragment, policy)?);
+        push_arrangement_entry(
+            &mut boxes,
+            box_from_conic_fragment(index, fragment, policy)?,
+        )
+        .map_err(mixed_error_from_curve_cell_error)?;
     }
     Ok(boxes)
 }
 
 /// Record each unordered pair once. Accept siblings by provenance, otherwise try strict
 /// gaps, a shared corner and finally quadratic boundary separation.
-/// Stop at the first refusal.
+/// Grow the proof list after each successful decision so an early
+/// rejection does not require space for every possible pair.
 fn validate_curve_fragment_separation(
     boxes: &[FragmentBox],
     cubics: &[CubicBezierRealFragment],
@@ -1039,38 +1077,28 @@ fn validate_curve_fragment_separation(
             // isolated roots can split a conic or cubic into multiple native
             // fragments whose convex hull boxes still overlap at certified
             // same-source boundaries.
-            if boxes[left].owner() == boxes[right].owner() {
-                separations.push(fragment_separation(
+            let separation = if boxes[left].owner() == boxes[right].owner() {
+                fragment_separation(
                     &boxes[left],
                     &boxes[right],
                     MixedCurveFragmentSeparationClass::SameSourceSibling,
                     None,
                     None,
                     None,
-                ));
-                continue;
-            }
-            if let Some(class) = boxes_separation_class(&boxes[left], &boxes[right], policy)? {
-                separations.push(fragment_separation(
-                    &boxes[left],
-                    &boxes[right],
-                    class,
-                    None,
-                    None,
-                    None,
-                ));
-            } else if let Some(separation) =
-                endpoint_separation(&boxes[left], &boxes[right], cubics, policy)?
+                )
+            } else if let Some(class) = boxes_separation_class(&boxes[left], &boxes[right], policy)?
             {
-                separations.push(separation);
+                fragment_separation(&boxes[left], &boxes[right], class, None, None, None)
             } else {
-                return Err(
+                endpoint_separation(&boxes[left], &boxes[right], cubics, policy)?.ok_or(
                     LineMixedBezierArrangementError::UnsupportedCurveCurveInteraction {
                         left: boxes[left].source,
                         right: boxes[right].source,
                     },
-                );
-            }
+                )?
+            };
+            push_arrangement_entry(&mut separations, separation)
+                .map_err(mixed_error_from_curve_cell_error)?;
         }
     }
     Ok(separations)
@@ -1252,7 +1280,7 @@ fn split_cubic_return(
     } else {
         (&fragment.start, &fragment.end)
     };
-    let mut cuts = Vec::with_capacity(6);
+    let mut cuts = arrangement_buffer(6).map_err(mixed_error_from_curve_cell_error)?;
     cuts.push((Real::zero(), origin.point.clone()));
     match compare_required(&reach, &Real::one(), policy)? {
         Ordering::Less => {
@@ -1292,7 +1320,8 @@ fn split_cubic_return(
     }
     let span = &fragment.end.parameter - &fragment.start.parameter;
     let mut start = fragment.start.clone();
-    let mut parts = Vec::with_capacity(cuts.len() - 1);
+    let mut parts =
+        arrangement_buffer(cuts.len() - 1).map_err(mixed_error_from_curve_cell_error)?;
     for (i, pair) in cuts.windows(2).enumerate() {
         let (t, point) = &pair[1];
         let end = if i + 2 == cuts.len() {
@@ -2105,59 +2134,60 @@ fn input_exact_facts(
     cubics: &[CubicBezier],
     conics: &[RationalQuadraticBezier],
 ) -> RealExactSetFacts {
-    let mut values = Vec::new();
-    for line in lines {
-        values.extend([
-            &line.start().x,
-            &line.start().y,
-            &line.end().x,
-            &line.end().y,
-        ]);
-    }
-    for arc in arcs {
-        values.extend([
-            &arc.center().x,
-            &arc.center().y,
-            arc.radius(),
-            &arc.start().x,
-            &arc.start().y,
-            &arc.end().x,
-            &arc.end().y,
-        ]);
-    }
-    for curve in quadratics {
-        values.extend([
-            &curve.start().x,
-            &curve.start().y,
-            &curve.control().x,
-            &curve.control().y,
-            &curve.end().x,
-            &curve.end().y,
-        ]);
-    }
-    for curve in cubics {
-        values.extend([
-            &curve.start().x,
-            &curve.start().y,
-            &curve.control0().x,
-            &curve.control0().y,
-            &curve.control1().x,
-            &curve.control1().y,
-            &curve.end().x,
-            &curve.end().y,
-        ]);
-    }
-    for curve in conics {
-        values.extend([
-            &curve.start().x,
-            &curve.start().y,
-            &curve.control().x,
-            &curve.control().y,
-            curve.control_weight(),
-            &curve.end().x,
-            &curve.end().y,
-        ]);
-    }
+    let values = lines
+        .iter()
+        .flat_map(|line| {
+            [
+                &line.start().x,
+                &line.start().y,
+                &line.end().x,
+                &line.end().y,
+            ]
+        })
+        .chain(arcs.iter().flat_map(|arc| {
+            [
+                &arc.center().x,
+                &arc.center().y,
+                arc.radius(),
+                &arc.start().x,
+                &arc.start().y,
+                &arc.end().x,
+                &arc.end().y,
+            ]
+        }))
+        .chain(quadratics.iter().flat_map(|curve| {
+            [
+                &curve.start().x,
+                &curve.start().y,
+                &curve.control().x,
+                &curve.control().y,
+                &curve.end().x,
+                &curve.end().y,
+            ]
+        }))
+        .chain(cubics.iter().flat_map(|curve| {
+            [
+                &curve.start().x,
+                &curve.start().y,
+                &curve.control0().x,
+                &curve.control0().y,
+                &curve.control1().x,
+                &curve.control1().y,
+                &curve.end().x,
+                &curve.end().y,
+            ]
+        }))
+        .chain(conics.iter().flat_map(|curve| {
+            [
+                &curve.start().x,
+                &curve.start().y,
+                &curve.control().x,
+                &curve.control().y,
+                curve.control_weight(),
+                &curve.end().x,
+                &curve.end().y,
+            ]
+        }));
     Real::exact_set_facts(values)
 }
 
@@ -2170,60 +2200,61 @@ fn fragment_exact_facts(
     cubics: &[CubicBezierRealFragment],
     conics: &[RationalQuadraticBezierRealFragment],
 ) -> RealExactSetFacts {
-    let mut values = Vec::new();
-    for fragment in lines {
-        values.extend([
-            &fragment.segment.start().x,
-            &fragment.segment.start().y,
-            &fragment.segment.end().x,
-            &fragment.segment.end().y,
-        ]);
-    }
-    for fragment in arcs {
-        values.extend([
-            &fragment.arc.center().x,
-            &fragment.arc.center().y,
-            fragment.arc.radius(),
-            &fragment.arc.start().x,
-            &fragment.arc.start().y,
-            &fragment.arc.end().x,
-            &fragment.arc.end().y,
-        ]);
-    }
-    for fragment in quadratics {
-        values.extend([
-            &fragment.curve.start().x,
-            &fragment.curve.start().y,
-            &fragment.curve.control().x,
-            &fragment.curve.control().y,
-            &fragment.curve.end().x,
-            &fragment.curve.end().y,
-        ]);
-    }
-    for fragment in cubics {
-        values.extend([
-            &fragment.curve.start().x,
-            &fragment.curve.start().y,
-            &fragment.curve.control0().x,
-            &fragment.curve.control0().y,
-            &fragment.curve.control1().x,
-            &fragment.curve.control1().y,
-            &fragment.curve.end().x,
-            &fragment.curve.end().y,
-        ]);
-    }
-    for fragment in conics {
-        values.extend([
-            &fragment.start_control.x,
-            &fragment.start_control.y,
-            &fragment.start_control.w,
-            &fragment.control.x,
-            &fragment.control.y,
-            &fragment.control.w,
-            &fragment.end_control.x,
-            &fragment.end_control.y,
-            &fragment.end_control.w,
-        ]);
-    }
+    let values = lines
+        .iter()
+        .flat_map(|fragment| {
+            [
+                &fragment.segment.start().x,
+                &fragment.segment.start().y,
+                &fragment.segment.end().x,
+                &fragment.segment.end().y,
+            ]
+        })
+        .chain(arcs.iter().flat_map(|fragment| {
+            [
+                &fragment.arc.center().x,
+                &fragment.arc.center().y,
+                fragment.arc.radius(),
+                &fragment.arc.start().x,
+                &fragment.arc.start().y,
+                &fragment.arc.end().x,
+                &fragment.arc.end().y,
+            ]
+        }))
+        .chain(quadratics.iter().flat_map(|fragment| {
+            [
+                &fragment.curve.start().x,
+                &fragment.curve.start().y,
+                &fragment.curve.control().x,
+                &fragment.curve.control().y,
+                &fragment.curve.end().x,
+                &fragment.curve.end().y,
+            ]
+        }))
+        .chain(cubics.iter().flat_map(|fragment| {
+            [
+                &fragment.curve.start().x,
+                &fragment.curve.start().y,
+                &fragment.curve.control0().x,
+                &fragment.curve.control0().y,
+                &fragment.curve.control1().x,
+                &fragment.curve.control1().y,
+                &fragment.curve.end().x,
+                &fragment.curve.end().y,
+            ]
+        }))
+        .chain(conics.iter().flat_map(|fragment| {
+            [
+                &fragment.start_control.x,
+                &fragment.start_control.y,
+                &fragment.start_control.w,
+                &fragment.control.x,
+                &fragment.control.y,
+                &fragment.control.w,
+                &fragment.end_control.x,
+                &fragment.end_control.y,
+                &fragment.end_control.w,
+            ]
+        }));
     Real::exact_set_facts(values)
 }

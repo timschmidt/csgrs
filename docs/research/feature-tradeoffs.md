@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath subdivision storage (25 December 2026)
+
+Keep checked reservations for splits, curved graphs and mixed
+separation evidence. Stream control data into the scalar facts
+scan and reuse retained family inputs. The [refusal tests](rustdoc-audit.md#hyperpath-subdivision-storage-25-december-2026)
+check failures and retries. Completed controls matched `7819a210b`
+in report and dispatch trace text within debug and release.
+
+Each time is the median thread CPU time in µs for 20 arrangements,
+including result destruction, across 24 alternating release pairs
+on CPU 13. The allocation columns give changes per arrangement
+on the constructing thread through return. All three heap samples
+for each policy gave the same deltas.
+
+| Input | STRICT | APPROXIMATE_512 | Calls | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two quadratic caps | 12,079 → 11,991 | 12,745 → 12,547 | -5 | -368 | -112 |
+| Closed cubic in two parts | 32,397 → 31,635 | 33,239 → 32,129 | -5 | -1,512 | -1,320 |
+| Two unit-weight conics | 15,726 → 15,818 | 16,536 → 16,316 | -5 | -464 | -112 |
+| Closed cubic in 16 parts | 320,425 → 313,923 | 320,393 → 312,873 | -15 | -9,096 | -328 |
+| Full circle | 820 → 776 | 820 → 777 | -5 | -2,824 | -2,728 |
+| Circle with diameter cut | 4,097 → 3,997 | 4,104 → 3,981 | -14 | -2,472 | -1,864 |
+| Disjoint quadratic and cubic | 4,530 → 4,489 | 4,571 → 4,427 | -6 | -1,296 | 0 |
+
+Concurrent builds produced large elapsed-time swings. In the
+separate wall-clock run the strict quadratic median rose from
+13,382 to 19,657 µs. The archive retains both timing series.
+No speedup claim. The development probe gained 6,608 bytes of
+text and 1,648 of BSS and shed 64 of data. Shipped sizes were
+unmeasured. Recheck timing on an idle host and review remaining
+line and family-specific allocations before broader resource claims.
+
 ### Hyperpath cubic rays (25 December 2026)
 
 Keep the selected-root comparison for a cubic ray whose initial

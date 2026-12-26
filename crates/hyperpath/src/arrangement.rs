@@ -26,8 +26,9 @@ use crate::arc::{
     LineExplicitArcIntersectionClass,
 };
 use crate::curve_cell::{
-    CurveArrangementCellError, CurveArrangementCellGraph, build_explicit_arc_cell_graph,
-    build_line_arc_cell_graph,
+    CurveArrangementCellError, CurveArrangementCellGraph, arrangement_buffer,
+    build_explicit_arc_cell_graph, build_line_arc_cell_graph, push_arrangement_entry,
+    retain_sources,
 };
 use crate::segment::LinePathSegment;
 
@@ -128,6 +129,10 @@ pub enum LineArrangementError {
     },
     /// A retained explicit sub-arc could not be reconstructed from certified endpoints.
     ArcFragmentConstruction,
+    /// The line/arc scheduler could not reserve an arc subdivision,
+    /// joint event, retained source or curved cell graph buffer.
+    /// Retry the original inputs with more storage.
+    StorageUnavailable,
 }
 
 /// Errors that prevent explicit-arc arrangement cleanup from producing trusted splits.
@@ -174,6 +179,9 @@ pub enum ExplicitArcArrangementError {
     },
     /// A retained explicit sub-arc could not be reconstructed from certified endpoints.
     FragmentConstruction,
+    /// An arc subdivision or curved cell graph buffer could not be reserved.
+    /// Retry the original inputs with more storage.
+    StorageUnavailable,
 }
 
 /// Exact event class for one retained line segment against one explicit arc.
@@ -548,6 +556,9 @@ pub fn arrange_line_segments(
 /// sweep-order predicates as [`arrange_explicit_arcs`], including retained
 /// branch-cut ordering for full circles. A failed pair decision returns both
 /// input indices in the corresponding arrangement error.
+/// A rejected arc, joint event or curved graph reservation returns
+/// [`LineArrangementError::StorageUnavailable`]. This does not cover
+/// all line split buffers or allocations inside the scalar predicates.
 pub fn arrange_line_segments_with_explicit_arcs(
     lines: &[LinePathSegment],
     arcs: &[ExplicitCircularArc],
@@ -584,7 +595,7 @@ pub fn arrange_line_segments_with_explicit_arcs(
                 &mut arc_breakpoints,
                 policy,
             )?;
-            events.push(event);
+            push_arrangement_entry(&mut events, event).map_err(line_error_from_curve_cell_error)?;
         }
     }
 
@@ -596,29 +607,23 @@ pub fn arrange_line_segments_with_explicit_arcs(
         .map_err(line_arc_error_from_arc_error)?;
     let cell_graph = build_line_arc_cell_graph(&line_fragments, &arc_fragments, policy)
         .map_err(line_error_from_curve_cell_error)?;
-    let endpoint_refs = lines
-        .iter()
-        .flat_map(|segment| {
-            [
-                &segment.start().x,
-                &segment.start().y,
-                &segment.end().x,
-                &segment.end().y,
-            ]
-        })
-        .collect::<Vec<_>>();
-    let mut fragment_refs = line_fragments
-        .iter()
-        .flat_map(|fragment| {
-            [
-                &fragment.segment.start().x,
-                &fragment.segment.start().y,
-                &fragment.segment.end().x,
-                &fragment.segment.end().y,
-            ]
-        })
-        .collect::<Vec<_>>();
-    fragment_refs.extend(arc_fragments.iter().flat_map(|fragment| {
+    let endpoint_refs = lines.iter().flat_map(|segment| {
+        [
+            &segment.start().x,
+            &segment.start().y,
+            &segment.end().x,
+            &segment.end().y,
+        ]
+    });
+    let fragment_refs = line_fragments.iter().flat_map(|fragment| {
+        [
+            &fragment.segment.start().x,
+            &fragment.segment.start().y,
+            &fragment.segment.end().x,
+            &fragment.segment.end().y,
+        ]
+    });
+    let fragment_refs = fragment_refs.chain(arc_fragments.iter().flat_map(|fragment| {
         [
             &fragment.arc.start().x,
             &fragment.arc.start().y,
@@ -631,8 +636,8 @@ pub fn arrange_line_segments_with_explicit_arcs(
         fragment_exact: Real::exact_set_facts(fragment_refs),
     };
     Ok(LineArcArrangementReport {
-        lines: lines.to_vec(),
-        arcs: arcs.to_vec(),
+        lines: retain_sources(lines).map_err(line_error_from_curve_cell_error)?,
+        arcs: retain_sources(arcs).map_err(line_error_from_curve_cell_error)?,
         line_pair_events,
         arc_pair_events,
         events,
@@ -650,6 +655,10 @@ pub fn arrange_line_segments_with_explicit_arcs(
 /// Full-circle arcs use the retained coincident start/end point as a branch
 /// cut. Non-full arcs keep their authored direction and all arcs are split
 /// only at exact witnesses certified by existing arc/arc predicates.
+/// A failed subdivision or graph reservation returns
+/// [`ExplicitArcArrangementError::StorageUnavailable`] without
+/// publishing a subset of the arcs. Predicate internals and scalar
+/// allocations have separate resource contracts.
 pub fn arrange_explicit_arcs(
     arcs: &[ExplicitCircularArc],
     policy: PredicatePolicy,
@@ -662,20 +671,17 @@ pub fn arrange_explicit_arcs(
     let fragments = build_arc_fragments(arcs, &breakpoints, policy)?;
     let cell_graph = build_explicit_arc_cell_graph(&fragments, policy)
         .map_err(arc_error_from_curve_cell_error)?;
-    let fragment_refs = fragments
-        .iter()
-        .flat_map(|fragment| {
-            [
-                &fragment.arc.start().x,
-                &fragment.arc.start().y,
-                &fragment.arc.end().x,
-                &fragment.arc.end().y,
-            ]
-        })
-        .collect::<Vec<_>>();
+    let fragment_refs = fragments.iter().flat_map(|fragment| {
+        [
+            &fragment.arc.start().x,
+            &fragment.arc.start().y,
+            &fragment.arc.end().x,
+            &fragment.arc.end().y,
+        ]
+    });
     let fragment_exact = Real::exact_set_facts(fragment_refs);
     Ok(ExplicitArcSetArrangementReport {
-        arcs: arcs.to_vec(),
+        arcs: retain_sources(arcs).map_err(arc_error_from_curve_cell_error)?,
         events,
         breakpoints,
         fragments,
@@ -718,7 +724,7 @@ fn arc_pair_events(
             if event.class == ExplicitArcArrangementClass::Unknown {
                 return Err(ExplicitArcArrangementError::UndecidableArcPair { first, second });
             }
-            events.push(event);
+            push_arrangement_entry(&mut events, event).map_err(arc_error_from_curve_cell_error)?;
         }
     }
     Ok(events)
@@ -852,6 +858,7 @@ fn line_arc_error_from_arc_error(error: ExplicitArcArrangementError) -> LineArra
         ExplicitArcArrangementError::UndecidableCellArea { edge } => {
             LineArrangementError::UndecidableCellArea { edge }
         }
+        ExplicitArcArrangementError::StorageUnavailable => LineArrangementError::StorageUnavailable,
         ExplicitArcArrangementError::FragmentConstruction => {
             LineArrangementError::ArcFragmentConstruction
         }
@@ -859,6 +866,7 @@ fn line_arc_error_from_arc_error(error: ExplicitArcArrangementError) -> LineArra
 }
 
 /// Carry vertex, edge or point-equality failures from curved face construction into a mixed arrangement.
+/// Keep storage refusal distinct from an undecided predicate.
 fn line_error_from_curve_cell_error(error: CurveArrangementCellError) -> LineArrangementError {
     match error {
         CurveArrangementCellError::UndecidablePointEquality => {
@@ -870,10 +878,12 @@ fn line_error_from_curve_cell_error(error: CurveArrangementCellError) -> LineArr
         CurveArrangementCellError::UndecidableCellArea { edge } => {
             LineArrangementError::UndecidableCellArea { edge }
         }
+        CurveArrangementCellError::StorageUnavailable => LineArrangementError::StorageUnavailable,
     }
 }
 
 /// Preserve the cell builder’s failed graph entity in the arc-only result.
+/// Keep storage refusal distinct from an undecided predicate.
 fn arc_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> ExplicitArcArrangementError {
@@ -886,6 +896,9 @@ fn arc_error_from_curve_cell_error(
         }
         CurveArrangementCellError::UndecidableCellArea { edge } => {
             ExplicitArcArrangementError::UndecidableCellArea { edge }
+        }
+        CurveArrangementCellError::StorageUnavailable => {
+            ExplicitArcArrangementError::StorageUnavailable
         }
     }
 }
@@ -1013,23 +1026,28 @@ fn classify_line_arrangement_event(
     }
 }
 
-/// Admit both endpoint receipts and the chord decision before seeding each arc’s two boundary visits.
+/// Reserve one row per input. Check endpoint certification before
+/// reserving both visits, including the repeated seam of a full turn.
 fn seed_arc_endpoint_breakpoints(
     arcs: &[ExplicitCircularArc],
     policy: PredicatePolicy,
 ) -> Result<Vec<Vec<ExplicitArcArrangementBreakpoint>>, ExplicitArcArrangementError> {
-    arcs.iter()
-        .enumerate()
-        .map(|(index, arc)| {
-            if !arc.facts().has_certified_endpoints() {
-                return Err(ExplicitArcArrangementError::UncertifiedArc { arc: index });
-            }
-            Ok(vec![
-                make_arc_breakpoint(index, arc, arc.start().clone(), policy)?,
-                make_arc_breakpoint(index, arc, arc.end().clone(), policy)?,
-            ])
-        })
-        .collect()
+    let mut rows = arrangement_buffer(arcs.len()).map_err(arc_error_from_curve_cell_error)?;
+    for (index, arc) in arcs.iter().enumerate() {
+        if !arc.facts().has_certified_endpoints() {
+            return Err(ExplicitArcArrangementError::UncertifiedArc { arc: index });
+        }
+        let mut points = arrangement_buffer(2).map_err(arc_error_from_curve_cell_error)?;
+        points.push(make_arc_breakpoint(
+            index,
+            arc,
+            arc.start().clone(),
+            policy,
+        )?);
+        points.push(make_arc_breakpoint(index, arc, arc.end().clone(), policy)?);
+        rows.push(points);
+    }
+    Ok(rows)
 }
 
 /// Append a candidate only after replay on the selected input sweep.
@@ -1040,8 +1058,9 @@ fn add_arc_breakpoint(
     point: Point2,
     policy: PredicatePolicy,
 ) -> Result<(), ExplicitArcArrangementError> {
-    breakpoints[arc_index].push(make_arc_breakpoint(arc_index, arc, point, policy)?);
-    Ok(())
+    let cut = make_arc_breakpoint(arc_index, arc, point, policy)?;
+    push_arrangement_entry(&mut breakpoints[arc_index], cut)
+        .map_err(arc_error_from_curve_cell_error)
 }
 
 /// Check membership on the closed arc and retain the originating input index.
@@ -1104,6 +1123,9 @@ fn insert_sorted_arc_breakpoint(
     for index in 0..sorted.len() {
         match compare_arc_breakpoints(&point, &sorted[index], arc, policy)? {
             Ordering::Less => {
+                sorted
+                    .try_reserve(1)
+                    .map_err(|_| ExplicitArcArrangementError::StorageUnavailable)?;
                 sorted.insert(index, point);
                 return Ok(());
             }
@@ -1111,8 +1133,7 @@ fn insert_sorted_arc_breakpoint(
             Ordering::Greater => {}
         }
     }
-    sorted.push(point);
-    Ok(())
+    push_arrangement_entry(sorted, point).map_err(arc_error_from_curve_cell_error)
 }
 
 /// Compare two certified visits using endpoint order, a directed prefix arc or the full-turn seam.
@@ -1228,13 +1249,28 @@ fn full_circle_half_turn_rank(
     }
 }
 
-/// Retain successive directed sub-arcs and close the last interval of a full turn back to its seam.
+/// Reserve one fragment per adjacent pair and one more for each
+/// full turn, including an unsplit circle with a single seam visit.
+/// Retain the authored traversal through the closing interval.
 fn build_arc_fragments(
     arcs: &[ExplicitCircularArc],
     breakpoints: &[Vec<ExplicitArcArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<ExplicitArcArrangementFragment>, ExplicitArcArrangementError> {
-    let mut fragments = Vec::new();
+    let count = breakpoints
+        .iter()
+        .try_fold(0usize, |total, points| {
+            let closed = points
+                .first()
+                .is_some_and(|first| arcs[first.arc].facts().known_full_circle);
+            total.checked_add(if closed {
+                points.len()
+            } else {
+                points.windows(2).len()
+            })
+        })
+        .ok_or(ExplicitArcArrangementError::StorageUnavailable)?;
+    let mut fragments = arrangement_buffer(count).map_err(arc_error_from_curve_cell_error)?;
     for points in breakpoints {
         if points.len() == 1 && arcs[points[0].arc].facts().known_full_circle {
             let source = &arcs[points[0].arc];
@@ -1321,8 +1357,7 @@ fn push_unique_arc_point(
             None => return Err(ExplicitArcArrangementError::UndecidablePointEquality),
         }
     }
-    points.push(point);
-    Ok(())
+    push_arrangement_entry(points, point).map_err(arc_error_from_curve_cell_error)
 }
 
 /// Start each line chart with its two authored endpoints in traversal order.

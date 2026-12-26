@@ -69,6 +69,9 @@ pub enum LineCubicBezierArrangementError {
         /// Edge index in the graph under construction.
         edge: usize,
     },
+    /// The curved cell graph could not reserve a required buffer.
+    /// Retry the original inputs with more storage.
+    StorageUnavailable,
 }
 
 /// Exact event between one retained line segment and one cubic Bezier.
@@ -832,6 +835,7 @@ pub(crate) fn cubic_events_allow_walks(
 }
 
 /// Keep the graph index of any failed local ordering or area calculation.
+/// Keep storage refusal distinct from an undecided predicate.
 fn line_cubic_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> LineCubicBezierArrangementError {
@@ -844,6 +848,9 @@ fn line_cubic_error_from_curve_cell_error(
         }
         CurveArrangementCellError::UndecidableCellArea { edge } => {
             LineCubicBezierArrangementError::UndecidableCellArea { edge }
+        }
+        CurveArrangementCellError::StorageUnavailable => {
+            LineCubicBezierArrangementError::StorageUnavailable
         }
     }
 }

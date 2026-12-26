@@ -26,8 +26,9 @@ use hypersolve::{
 
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
 use crate::curve_cell::{
-    CurveArrangementCellError, CurveArrangementCellGraph, build_cubic_cell_graph,
-    build_quadratic_cell_graph, build_rational_quadratic_cell_graph, vector_is_zero,
+    CurveArrangementCellError, CurveArrangementCellGraph, arrangement_buffer,
+    build_cubic_cell_graph, build_quadratic_cell_graph, build_rational_quadratic_cell_graph,
+    retain_sources, vector_is_zero,
 };
 use crate::segment::{Axis, LinePathSegment};
 
@@ -59,6 +60,10 @@ pub enum BezierArrangementError {
         /// Edge index reported by the graph builder.
         edge: usize,
     },
+    /// A required source, breakpoint, fragment or cell graph buffer
+    /// exceeded the host layout limit or could not be reserved.
+    /// Retry with the same cuts. No partial subdivision is returned.
+    StorageUnavailable,
 }
 
 /// Certified class for a retained line segment against a quadratic Bezier.
@@ -586,8 +591,10 @@ pub struct RationalQuadraticBezierArrangementReport {
 /// Supply a nonempty curve slice and one list per source. An empty
 /// list leaves the source whole. Endpoints are automatic and repeated
 /// fractions collapse by value. Callers supply all required cuts.
-/// Invalid counts or undecided ordering and graph predicates return
-/// [`BezierArrangementError`].
+/// Invalid counts, undecided order or required graph decisions and
+/// failed subdivision or graph reservations return [`BezierArrangementError`].
+/// Inspect the graph separately for blocked loop roles. These checks
+/// impose no total work limit and do not cover scalar allocations.
 pub fn arrange_quadratic_beziers(
     curves: &[QuadraticBezier],
     events: &[Vec<BezierParameter>],
@@ -601,7 +608,7 @@ pub fn arrange_quadratic_beziers(
     let cell_graph = build_quadratic_cell_graph(&fragments, policy)
         .map_err(bezier_error_from_curve_cell_error)?;
     Ok(QuadraticBezierArrangementReport {
-        curves: curves.to_vec(),
+        curves: retain_sources(curves).map_err(bezier_error_from_curve_cell_error)?,
         breakpoints,
         fragments,
         fragment_exact,
@@ -614,8 +621,10 @@ pub fn arrange_quadratic_beziers(
 /// Supply a nonempty curve slice and one list per source. An empty
 /// list leaves the source whole. Endpoints are automatic and repeated
 /// fractions collapse by value. Callers supply all required cuts.
-/// Invalid counts or undecided ordering and graph predicates return
-/// [`BezierArrangementError`].
+/// Invalid counts, undecided order or required graph decisions and
+/// failed subdivision or graph reservations return [`BezierArrangementError`].
+/// Inspect the graph separately for blocked loop roles. These checks
+/// impose no total work limit and do not cover scalar allocations.
 pub fn arrange_cubic_beziers(
     curves: &[CubicBezier],
     events: &[Vec<BezierParameter>],
@@ -629,7 +638,7 @@ pub fn arrange_cubic_beziers(
     let cell_graph =
         build_cubic_cell_graph(&fragments, policy).map_err(bezier_error_from_curve_cell_error)?;
     Ok(CubicBezierArrangementReport {
-        curves: curves.to_vec(),
+        curves: retain_sources(curves).map_err(bezier_error_from_curve_cell_error)?,
         breakpoints,
         fragments,
         fragment_exact,
@@ -642,8 +651,10 @@ pub fn arrange_cubic_beziers(
 /// Supply a nonempty curve slice and one list per source. An empty
 /// list leaves the source whole. Endpoints are automatic and repeated
 /// fractions collapse by value. Callers supply all required cuts.
-/// Invalid counts or undecided ordering and graph predicates return
-/// [`BezierArrangementError`].
+/// Invalid counts, undecided order or required graph decisions and
+/// failed subdivision or graph reservations return [`BezierArrangementError`].
+/// Inspect the graph separately for blocked loop roles. These checks
+/// impose no total work limit and do not cover scalar allocations.
 pub fn arrange_rational_quadratic_beziers(
     curves: &[RationalQuadraticBezier],
     events: &[Vec<BezierParameter>],
@@ -657,7 +668,7 @@ pub fn arrange_rational_quadratic_beziers(
     let cell_graph = build_rational_quadratic_cell_graph(&fragments, policy)
         .map_err(bezier_error_from_curve_cell_error)?;
     Ok(RationalQuadraticBezierArrangementReport {
-        curves: curves.to_vec(),
+        curves: retain_sources(curves).map_err(bezier_error_from_curve_cell_error)?,
         breakpoints,
         fragments,
         fragment_exact,
@@ -667,6 +678,7 @@ pub fn arrange_rational_quadratic_beziers(
 
 /// Carry an unresolved graph decision back to the subdivision caller, keeping any
 /// offending vertex or edge index.
+/// Keep storage refusal distinct from an undecided predicate.
 fn bezier_error_from_curve_cell_error(error: CurveArrangementCellError) -> BezierArrangementError {
     match error {
         CurveArrangementCellError::UndecidablePointEquality => {
@@ -678,6 +690,7 @@ fn bezier_error_from_curve_cell_error(error: CurveArrangementCellError) -> Bezie
         CurveArrangementCellError::UndecidableCellArea { edge } => {
             BezierArrangementError::UndecidableCellArea { edge }
         }
+        CurveArrangementCellError::StorageUnavailable => BezierArrangementError::StorageUnavailable,
     }
 }
 
@@ -1206,61 +1219,67 @@ fn validate_inputs(curves_len: usize, events_len: usize) -> Result<(), BezierArr
     Ok(())
 }
 
-/// Seed each list with zero and one, then insert the supplied cuts in increasing
-/// value order. Comparisons are fallible and insertion can take quadratic work per
-/// source.
+/// Seed each row with both endpoints. Reserve the outer list by source
+/// count and grow each row only for distinct interior cuts. Insertion
+/// can take quadratic work per source. A failed row aborts the schedule.
 fn sorted_breakpoints(
     events: &[Vec<BezierParameter>],
     policy: PredicatePolicy,
 ) -> Result<Vec<Vec<BezierArrangementBreakpoint>>, BezierArrangementError> {
-    events
-        .iter()
-        .enumerate()
-        .map(|(source, source_events)| {
-            let mut points = vec![
-                BezierArrangementBreakpoint {
-                    source,
-                    parameter: BezierParameter::new(0, 1).expect("valid zero parameter"),
-                },
-                BezierArrangementBreakpoint {
-                    source,
-                    parameter: BezierParameter::new(1, 1).expect("valid one parameter"),
-                },
-            ];
-            for parameter in source_events {
-                insert_breakpoint(
-                    &mut points,
-                    BezierArrangementBreakpoint {
-                        source,
-                        parameter: *parameter,
-                    },
-                    policy,
-                )?;
-            }
-            Ok(points)
-        })
-        .collect()
+    let mut rows = arrangement_buffer(events.len()).map_err(bezier_error_from_curve_cell_error)?;
+    for (source, source_events) in events.iter().enumerate() {
+        let mut points = arrangement_buffer(2).map_err(bezier_error_from_curve_cell_error)?;
+        for parameter in [BezierParameter::START, BezierParameter::END] {
+            points.push(BezierArrangementBreakpoint { source, parameter });
+        }
+        for &parameter in source_events {
+            insert_breakpoint(
+                &mut points,
+                BezierArrangementBreakpoint { source, parameter },
+                policy,
+            )?;
+        }
+        rows.push(points);
+    }
+    Ok(rows)
 }
 
-/// Scan the sorted prefix for the first equal or greater parameter. Keep the earlier
-/// representation on equality and propagate any undecided order.
+/// Keep the first representation on equality. Find the insertion
+/// position before reserving so duplicate fractions require no growth.
 fn insert_breakpoint(
     points: &mut Vec<BezierArrangementBreakpoint>,
     point: BezierArrangementBreakpoint,
     policy: PredicatePolicy,
 ) -> Result<(), BezierArrangementError> {
-    for index in 0..points.len() {
-        match compare_parameters(point.parameter, points[index].parameter, policy)? {
+    let mut index = points.len();
+    for (i, existing) in points.iter().enumerate() {
+        match compare_parameters(point.parameter, existing.parameter, policy)? {
             Ordering::Less => {
-                points.insert(index, point);
-                return Ok(());
+                index = i;
+                break;
             }
             Ordering::Equal => return Ok(()),
             Ordering::Greater => {}
         }
     }
-    points.push(point);
+    points
+        .try_reserve(1)
+        .map_err(|_| BezierArrangementError::StorageUnavailable)?;
+    points.insert(index, point);
     Ok(())
+}
+
+/// Every consecutive pair of distinct cuts yields one restriction,
+/// including intervals whose endpoints have the same image. Check the
+/// sum across all sources before reserving the fragment list.
+fn fragment_buffer<T>(
+    rows: &[Vec<BezierArrangementBreakpoint>],
+) -> Result<Vec<T>, BezierArrangementError> {
+    let count = rows
+        .iter()
+        .try_fold(0usize, |count, row| count.checked_add(row.windows(2).len()))
+        .ok_or(BezierArrangementError::StorageUnavailable)?;
+    arrangement_buffer(count).map_err(bezier_error_from_curve_cell_error)
 }
 
 /// Compare exact rational values so equivalent fractions share a cut. Report an
@@ -1282,7 +1301,7 @@ fn build_quadratic_fragments(
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<QuadraticBezierArrangementFragment>, BezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments = fragment_buffer(breakpoints)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_parameters(window[0].parameter, window[1].parameter, policy)?
@@ -1309,7 +1328,7 @@ fn build_cubic_fragments(
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<CubicBezierArrangementFragment>, BezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments = fragment_buffer(breakpoints)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_parameters(window[0].parameter, window[1].parameter, policy)?
@@ -1336,7 +1355,7 @@ fn build_rational_quadratic_fragments(
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<RationalQuadraticBezierArrangementFragment>, BezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments = fragment_buffer(breakpoints)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_parameters(window[0].parameter, window[1].parameter, policy)?
@@ -1473,71 +1492,56 @@ pub(crate) fn homogeneous_derivative_real(
     }
 }
 
-/// Collect scalar representation facts from all three affine controls of each
+/// Stream scalar representation facts from all three affine controls of each
 /// quadratic restriction, counting shared endpoints per occurrence.
 fn quadratic_fragment_facts(fragments: &[QuadraticBezierArrangementFragment]) -> RealExactSetFacts {
-    Real::exact_set_facts(
-        fragments
-            .iter()
-            .flat_map(|fragment| {
-                [
-                    &fragment.curve.start().x,
-                    &fragment.curve.start().y,
-                    &fragment.curve.control().x,
-                    &fragment.curve.control().y,
-                    &fragment.curve.end().x,
-                    &fragment.curve.end().y,
-                ]
-            })
-            .collect::<Vec<_>>(),
-    )
+    Real::exact_set_facts(fragments.iter().flat_map(|fragment| {
+        [
+            &fragment.curve.start().x,
+            &fragment.curve.start().y,
+            &fragment.curve.control().x,
+            &fragment.curve.control().y,
+            &fragment.curve.end().x,
+            &fragment.curve.end().y,
+        ]
+    }))
 }
 
-/// Summarize the four control points per emitted cubic. Source parameters and graph
+/// Scan the four controls per cubic in traversal order. Source parameters and graph
 /// predicates do not enter these scalar facts.
 fn cubic_fragment_facts(fragments: &[CubicBezierArrangementFragment]) -> RealExactSetFacts {
-    Real::exact_set_facts(
-        fragments
-            .iter()
-            .flat_map(|fragment| {
-                [
-                    &fragment.curve.start().x,
-                    &fragment.curve.start().y,
-                    &fragment.curve.control0().x,
-                    &fragment.curve.control0().y,
-                    &fragment.curve.control1().x,
-                    &fragment.curve.control1().y,
-                    &fragment.curve.end().x,
-                    &fragment.curve.end().y,
-                ]
-            })
-            .collect::<Vec<_>>(),
-    )
+    Real::exact_set_facts(fragments.iter().flat_map(|fragment| {
+        [
+            &fragment.curve.start().x,
+            &fragment.curve.start().y,
+            &fragment.curve.control0().x,
+            &fragment.curve.control0().y,
+            &fragment.curve.control1().x,
+            &fragment.curve.control1().y,
+            &fragment.curve.end().x,
+            &fragment.curve.end().y,
+        ]
+    }))
 }
 
-/// Summarize the nine homogeneous coordinates per restriction, including weights
+/// Stream the nine homogeneous coordinates per restriction, including weights
 /// before any affine projection.
 fn rational_quadratic_fragment_facts(
     fragments: &[RationalQuadraticBezierArrangementFragment],
 ) -> RealExactSetFacts {
-    Real::exact_set_facts(
-        fragments
-            .iter()
-            .flat_map(|fragment| {
-                [
-                    &fragment.start_control.x,
-                    &fragment.start_control.y,
-                    &fragment.start_control.w,
-                    &fragment.control.x,
-                    &fragment.control.y,
-                    &fragment.control.w,
-                    &fragment.end_control.x,
-                    &fragment.end_control.y,
-                    &fragment.end_control.w,
-                ]
-            })
-            .collect::<Vec<_>>(),
-    )
+    Real::exact_set_facts(fragments.iter().flat_map(|fragment| {
+        [
+            &fragment.start_control.x,
+            &fragment.start_control.y,
+            &fragment.start_control.w,
+            &fragment.control.x,
+            &fragment.control.y,
+            &fragment.control.w,
+            &fragment.end_control.x,
+            &fragment.end_control.y,
+            &fragment.end_control.w,
+        ]
+    }))
 }
 
 /// Divide a derivative contribution by the degree. Map scalar division errors to the

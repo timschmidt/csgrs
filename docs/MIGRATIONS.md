@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath subdivision and cell storage (2026-12-25)
+
+Hyperpath 0.3.0 adds `StorageUnavailable` to the following error
+enums. Update exhaustive matches and retry the original inputs
+when enough storage is available.
+
+| Error type | Checked storage |
+| --- | --- |
+| `BezierArrangementError` | Caller-supplied split rows, restrictions, retained sources and graph |
+| `ExplicitArcArrangementError` | Arc event and visit lists, restrictions, retained sources and graph |
+| `LineArrangementError` | Arc splits, joint line/arc events, retained line/arc sources and curved graph |
+| `CurveArrangementCellError` | Conversion, incidence, ordering, walk and role buffers |
+| `LineQuadraticBezierArrangementError`, `LineCubicBezierArrangementError`, `LineRationalQuadraticBezierArrangementError` | Curved graph construction in each scheduler |
+| `LineMixedBezierArrangementError` | Merged line cuts, cubic return splits, boxes, envelopes, pair proofs and combined graph |
+
+The mixed scheduler keeps each family failure in its existing wrapper.
+A cubic or conic contact proof can still return
+`ContactFailure(BezierContactFailure::StorageUnavailable)`.
+An interior probe can leave `CurveArrangementLoopRoleBlocker::StorageUnavailable`
+on a retained face. Check the role before using its depth or point.
+
+A required reservation failure includes an unrepresentable byte layout.
+It supplies no partial arrangement. Do not drop cuts or infer disjointness.
+These checks impose no aggregate memory cap. Other allocations, including
+the standalone line graph, some family schedules, sorting scratch,
+predicate internals and scalar clones, can still fail outside this contract.
+
 ## Hyperpath cubic ray decisions (2026-12-25)
 
 In Hyperpath 0.3.0, read `CurveArrangementLoopRoleReport.class` and

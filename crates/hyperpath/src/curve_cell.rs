@@ -55,6 +55,9 @@ pub enum CurveArrangementCellError {
         /// Starting edge of the walk whose signed area could not be classified.
         edge: usize,
     },
+    /// A required subdivision, fragment conversion, incidence, walk or role buffer
+    /// exceeded the host layout limit or could not be reserved.
+    StorageUnavailable,
 }
 
 /// Exact vertex in a retained mixed curve cell graph.
@@ -196,7 +199,8 @@ pub enum CurveArrangementLoopRoleBlocker {
     TangentContact,
     /// The tested loop contains an unsupported edge family for exact ray replay.
     UnsupportedEdge,
-    /// A cubic ray proof or its isolated-root output could not reserve required storage.
+    /// The representative or a cubic ray proof could not reserve its
+    /// working storage. A proved role can survive a missing optional point.
     StorageUnavailable,
     /// The solver refused isolation, image or comparison work on a cubic ray.
     /// Consult the active work receipt for the limit or cancellation.
@@ -294,7 +298,9 @@ pub enum CurveArrangementUnresolvedWalk {
 /// mixed line/arc and arc-only arrangements. It does not decide fill rules,
 /// boolean ownership, or materialization. Those stages must replay the
 /// retained vertices, edge provenance, tangent ordering, and exact face-area
-/// evidence before accepting output.
+/// evidence before accepting output. Failed reservations for required
+/// topology stop graph construction. Storage refusal during an interior
+/// probe can instead appear on an individual loop role.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveArrangementCellGraph {
     /// Exact graph vertices.
@@ -330,6 +336,76 @@ impl CurveArrangementCellGraph {
     }
 }
 
+/// Reserve a known number of subdivision or graph entries before
+/// constructing them. A byte layout overflow and an allocator refusal
+/// both prevent publication. Allocations inside each entry are separate.
+pub(crate) fn arrangement_buffer<T>(count: usize) -> Result<Vec<T>, CurveArrangementCellError> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| CurveArrangementCellError::StorageUnavailable)?;
+    Ok(values)
+}
+
+/// Even a representable entry count can overflow the byte layout.
+/// No allocation is needed to reject it or to reserve an empty list.
+#[test]
+fn arrangement_buffer_layout() {
+    assert_eq!(
+        arrangement_buffer::<CurveArrangementHalfEdge>(usize::MAX),
+        Err(CurveArrangementCellError::StorageUnavailable)
+    );
+    assert_eq!(
+        arrangement_buffer::<CurveArrangementHalfEdge>(0)
+            .unwrap()
+            .capacity(),
+        0
+    );
+}
+
+/// Retain source order for replay after reserving the entire list.
+/// Each source still owns any allocations made inside its clone.
+pub(crate) fn retain_sources<T: Clone>(sources: &[T]) -> Result<Vec<T>, CurveArrangementCellError> {
+    let mut retained = arrangement_buffer(sources.len())?;
+    retained.extend_from_slice(sources);
+    Ok(retained)
+}
+
+/// Grow an arrangement list only when an additional entry survives
+/// classification. Return the refusal before publishing the graph.
+pub(crate) fn push_arrangement_entry<T>(
+    values: &mut Vec<T>,
+    value: T,
+) -> Result<(), CurveArrangementCellError> {
+    values
+        .try_reserve(1)
+        .map_err(|_| CurveArrangementCellError::StorageUnavailable)?;
+    values.push(value);
+    Ok(())
+}
+
+/// Start a new edge with exactly one contributing fragment. Duplicate
+/// images can add further source visits during the same sweep.
+fn push_curve_edge(
+    edges: &mut Vec<CurveArrangementCellEdge>,
+    kind: CurveArrangementCellEdgeKind,
+    start: usize,
+    end: usize,
+    fragment: usize,
+) -> Result<(), CurveArrangementCellError> {
+    let mut fragments = arrangement_buffer(1)?;
+    fragments.push(fragment);
+    push_arrangement_entry(
+        edges,
+        CurveArrangementCellEdge {
+            kind,
+            start,
+            end,
+            fragments,
+        },
+    )
+}
+
 /// Schedule already split lines and arcs and require every nontrivial walk's integral.
 pub(crate) fn build_line_arc_cell_graph(
     line_fragments: &[LineArrangementFragment],
@@ -346,9 +422,9 @@ pub(crate) fn build_line_quadratic_cell_graph(
     bezier_fragments: &[QuadraticBezierRealFragment],
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
-    let converted_lines = line_fragments
-        .iter()
-        .map(|fragment| LineArrangementFragment {
+    let mut converted_lines = arrangement_buffer(line_fragments.len())?;
+    for fragment in line_fragments {
+        converted_lines.push(LineArrangementFragment {
             source_segment: fragment.source_line,
             start: crate::arrangement::LineArrangementBreakpoint {
                 segment: fragment.start.line,
@@ -363,8 +439,8 @@ pub(crate) fn build_line_quadratic_cell_graph(
                 parameter_denominator: fragment.end.parameter_denominator.clone(),
             },
             segment: fragment.segment.clone(),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     build_curve_cell_graph(&converted_lines, &[], bezier_fragments, policy)
 }
 
@@ -374,9 +450,9 @@ pub(crate) fn build_quadratic_cell_graph(
     bezier_fragments: &[QuadraticBezierArrangementFragment],
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
-    let converted_beziers = bezier_fragments
-        .iter()
-        .map(|fragment| QuadraticBezierRealFragment {
+    let mut converted_beziers = arrangement_buffer(bezier_fragments.len())?;
+    for fragment in bezier_fragments {
+        converted_beziers.push(QuadraticBezierRealFragment {
             source_curve: fragment.source,
             start: QuadraticBezierRealBreakpoint {
                 curve: fragment.source,
@@ -389,8 +465,8 @@ pub(crate) fn build_quadratic_cell_graph(
                 point: fragment.curve.end().clone(),
             },
             curve: fragment.curve.clone(),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     build_curve_cell_graph(&[], &[], &converted_beziers, policy)
 }
 
@@ -402,9 +478,9 @@ pub(crate) fn build_line_cubic_cell_graph(
     walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
-    let converted_lines = line_fragments
-        .iter()
-        .map(|fragment| LineArrangementFragment {
+    let mut converted_lines = arrangement_buffer(line_fragments.len())?;
+    for fragment in line_fragments {
+        converted_lines.push(LineArrangementFragment {
             source_segment: fragment.source_line,
             start: crate::arrangement::LineArrangementBreakpoint {
                 segment: fragment.start.line,
@@ -419,8 +495,8 @@ pub(crate) fn build_line_cubic_cell_graph(
                 parameter_denominator: fragment.end.parameter_denominator.clone(),
             },
             segment: fragment.segment.clone(),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     build_curve_cell_graph_full(
         &converted_lines,
         &[],
@@ -443,9 +519,9 @@ pub(crate) fn build_line_mixed_bezier_cell_graph(
     walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
-    let converted_lines = line_fragments
-        .iter()
-        .map(|fragment| LineArrangementFragment {
+    let mut converted_lines = arrangement_buffer(line_fragments.len())?;
+    for fragment in line_fragments {
+        converted_lines.push(LineArrangementFragment {
             source_segment: fragment.source_line,
             start: crate::arrangement::LineArrangementBreakpoint {
                 segment: fragment.start.line,
@@ -460,19 +536,19 @@ pub(crate) fn build_line_mixed_bezier_cell_graph(
                 parameter_denominator: fragment.end.parameter_denominator.clone(),
             },
             segment: fragment.segment.clone(),
-        })
-        .collect::<Vec<_>>();
-    let converted_conics = conic_fragments
-        .iter()
-        .map(|fragment| RationalQuadraticCellFragment {
+        });
+    }
+    let mut converted_conics = arrangement_buffer(conic_fragments.len())?;
+    for fragment in conic_fragments {
+        converted_conics.push(RationalQuadraticCellFragment {
             source_curve: fragment.source_curve,
             start_point: fragment.start.point.clone(),
             end_point: fragment.end.point.clone(),
             start_control: fragment.start_control.clone(),
             control: fragment.control.clone(),
             end_control: fragment.end_control.clone(),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     build_curve_cell_graph_full(
         &converted_lines,
         arc_fragments,
@@ -490,9 +566,9 @@ pub(crate) fn build_cubic_cell_graph(
     cubic_fragments: &[CubicBezierArrangementFragment],
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
-    let converted_cubics = cubic_fragments
-        .iter()
-        .map(|fragment| CubicBezierRealFragment {
+    let mut converted_cubics = arrangement_buffer(cubic_fragments.len())?;
+    for fragment in cubic_fragments {
+        converted_cubics.push(CubicBezierRealFragment {
             source_curve: fragment.source,
             start: CubicBezierRealBreakpoint {
                 curve: fragment.source,
@@ -505,8 +581,8 @@ pub(crate) fn build_cubic_cell_graph(
                 point: fragment.curve.end().clone(),
             },
             curve: fragment.curve.clone(),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     build_curve_cell_graph_with_cubics(&[], &[], &[], &converted_cubics, policy)
 }
 
@@ -518,9 +594,9 @@ pub(crate) fn build_line_rational_quadratic_cell_graph(
     walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
-    let converted_lines = line_fragments
-        .iter()
-        .map(|fragment| LineArrangementFragment {
+    let mut converted_lines = arrangement_buffer(line_fragments.len())?;
+    for fragment in line_fragments {
+        converted_lines.push(LineArrangementFragment {
             source_segment: fragment.source_line,
             start: crate::arrangement::LineArrangementBreakpoint {
                 segment: fragment.start.line,
@@ -535,19 +611,19 @@ pub(crate) fn build_line_rational_quadratic_cell_graph(
                 parameter_denominator: fragment.end.parameter_denominator.clone(),
             },
             segment: fragment.segment.clone(),
-        })
-        .collect::<Vec<_>>();
-    let converted_conics = conic_fragments
-        .iter()
-        .map(|fragment| RationalQuadraticCellFragment {
+        });
+    }
+    let mut converted_conics = arrangement_buffer(conic_fragments.len())?;
+    for fragment in conic_fragments {
+        converted_conics.push(RationalQuadraticCellFragment {
             source_curve: fragment.source_curve,
             start_point: fragment.start.point.clone(),
             end_point: fragment.end.point.clone(),
             start_control: fragment.start_control.clone(),
             control: fragment.control.clone(),
             end_control: fragment.end_control.clone(),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     build_curve_cell_graph_full(
         &converted_lines,
         &[],
@@ -565,10 +641,12 @@ pub(crate) fn build_rational_quadratic_cell_graph(
     conic_fragments: &[RationalQuadraticBezierArrangementFragment],
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
-    let converted_conics = conic_fragments
-        .iter()
-        .map(|fragment| rational_quadratic_cell_fragment_from_arrangement(fragment, policy))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut converted_conics = arrangement_buffer(conic_fragments.len())?;
+    for fragment in conic_fragments {
+        converted_conics.push(rational_quadratic_cell_fragment_from_arrangement(
+            fragment, policy,
+        )?);
+    }
     build_curve_cell_graph_full(
         &[],
         &[],
@@ -651,7 +729,9 @@ struct RationalQuadraticCellFragment {
 /// classify walks. Each family must supply all fragments of each source together.
 /// Preserve fragment indices even for a shared edge. Vertex and
 /// duplicate searches can take quadratic work. The predicate policy supplies no
-/// aggregate storage limit.
+/// aggregate storage limit. Check required topology buffers before
+/// publishing the graph. An optional interior proof can instead leave
+/// a resource blocker on its own loop report.
 fn build_curve_cell_graph_full(
     line_fragments: &[LineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
@@ -678,14 +758,15 @@ fn build_curve_cell_graph_full(
                         || (edge.start == end && edge.end == start))
             })
         {
-            edge.fragments.push(fragment_index);
+            push_arrangement_entry(&mut edge.fragments, fragment_index)?;
         } else {
-            edges.push(CurveArrangementCellEdge {
-                kind: CurveArrangementCellEdgeKind::Line,
+            push_curve_edge(
+                &mut edges,
+                CurveArrangementCellEdgeKind::Line,
                 start,
                 end,
-                fragments: vec![fragment_index],
-            });
+                fragment_index,
+            )?;
         }
     }
 
@@ -701,14 +782,15 @@ fn build_curve_cell_graph_full(
             |i| arc_fragments[i].source_arc,
             |first| explicit_arc_fragments_same_image(&arc_fragments[first], fragment, policy),
         ) {
-            edge.fragments.push(fragment_index);
+            push_arrangement_entry(&mut edge.fragments, fragment_index)?;
         } else {
-            edges.push(CurveArrangementCellEdge {
-                kind: CurveArrangementCellEdgeKind::ExplicitArc,
+            push_curve_edge(
+                &mut edges,
+                CurveArrangementCellEdgeKind::ExplicitArc,
                 start,
                 end,
-                fragments: vec![fragment_index],
-            });
+                fragment_index,
+            )?;
         }
     }
 
@@ -727,14 +809,15 @@ fn build_curve_cell_graph_full(
             |i| bezier_fragments[i].source_curve,
             |first| quadratic_fragments_same_image(&bezier_fragments[first], fragment, policy),
         ) {
-            edge.fragments.push(fragment_index);
+            push_arrangement_entry(&mut edge.fragments, fragment_index)?;
         } else {
-            edges.push(CurveArrangementCellEdge {
-                kind: CurveArrangementCellEdgeKind::QuadraticBezier,
+            push_curve_edge(
+                &mut edges,
+                CurveArrangementCellEdgeKind::QuadraticBezier,
                 start,
                 end,
-                fragments: vec![fragment_index],
-            });
+                fragment_index,
+            )?;
         }
     }
 
@@ -770,14 +853,15 @@ fn build_curve_cell_graph_full(
             |i| cubic_fragments[i].source_curve,
             |first| cubic_fragments_same_image(&cubic_fragments[first], fragment, policy),
         ) {
-            edge.fragments.push(fragment_index);
+            push_arrangement_entry(&mut edge.fragments, fragment_index)?;
         } else {
-            edges.push(CurveArrangementCellEdge {
-                kind: CurveArrangementCellEdgeKind::CubicBezier,
+            push_curve_edge(
+                &mut edges,
+                CurveArrangementCellEdgeKind::CubicBezier,
                 start,
                 end,
-                fragments: vec![fragment_index],
-            });
+                fragment_index,
+            )?;
         }
     }
 
@@ -796,18 +880,23 @@ fn build_curve_cell_graph_full(
             |i| conic_fragments[i].source_curve,
             |first| conic_fragments_same_image(&conic_fragments[first], fragment, policy),
         ) {
-            edge.fragments.push(fragment_index);
+            push_arrangement_entry(&mut edge.fragments, fragment_index)?;
         } else {
-            edges.push(CurveArrangementCellEdge {
-                kind: CurveArrangementCellEdgeKind::RationalQuadraticBezier,
+            push_curve_edge(
+                &mut edges,
+                CurveArrangementCellEdgeKind::RationalQuadraticBezier,
                 start,
                 end,
-                fragments: vec![fragment_index],
-            });
+                fragment_index,
+            )?;
         }
     }
 
-    let mut half_edges = Vec::with_capacity(edges.len() * 2);
+    let twins = edges
+        .len()
+        .checked_mul(2)
+        .ok_or(CurveArrangementCellError::StorageUnavailable)?;
+    let mut half_edges = arrangement_buffer(twins)?;
     for (edge_index, edge) in edges.iter().enumerate() {
         let forward = half_edges.len();
         let reverse = forward + 1;
@@ -825,8 +914,8 @@ fn build_curve_cell_graph_full(
             twin: forward,
             next: None,
         });
-        vertices[edge.start].outgoing_half_edges.push(forward);
-        vertices[edge.end].outgoing_half_edges.push(reverse);
+        push_arrangement_entry(&mut vertices[edge.start].outgoing_half_edges, forward)?;
+        push_arrangement_entry(&mut vertices[edge.end].outgoing_half_edges, reverse)?;
     }
 
     for vertex in 0..vertices.len() {
@@ -876,7 +965,7 @@ fn build_curve_cell_graph_full(
         cubic_fragments,
         conic_fragments,
         policy,
-    );
+    )?;
 
     Ok(CurveArrangementCellGraph {
         vertices,
@@ -903,10 +992,13 @@ fn curve_vertex_index(
         }
     }
     let index = vertices.len();
-    vertices.push(CurveArrangementCellVertex {
-        point: point.clone(),
-        outgoing_half_edges: Vec::new(),
-    });
+    push_arrangement_entry(
+        vertices,
+        CurveArrangementCellVertex {
+            point: point.clone(),
+            outgoing_half_edges: Vec::new(),
+        },
+    )?;
     Ok(index)
 }
 
@@ -1053,7 +1145,8 @@ fn sort_curve_outgoing_half_edges(
     let ranks = if outgoing.len() <= small.len() {
         &mut small[..outgoing.len()]
     } else {
-        large = vec![0; outgoing.len()];
+        large = arrangement_buffer(outgoing.len())?;
+        large.resize(outgoing.len(), 0);
         &mut large[..]
     };
     for left in 0..outgoing.len() {
@@ -1401,7 +1494,8 @@ fn curve_cell_faces(
     ),
     CurveArrangementCellError,
 > {
-    let mut visited = vec![false; half_edges.len()];
+    let mut visited = arrangement_buffer(half_edges.len())?;
+    visited.resize(half_edges.len(), false);
     let mut faces = Vec::new();
     let mut unresolved = Vec::new();
     for start in 0..half_edges.len() {
@@ -1415,7 +1509,7 @@ fn curve_cell_faces(
                 break;
             }
             visited[current] = true;
-            cycle.push(current);
+            push_arrangement_entry(&mut cycle, current)?;
             let Some(next) = half_edges[current].next else {
                 break;
             };
@@ -1427,12 +1521,12 @@ fn curve_cell_faces(
         if current != start {
             continue;
         }
-        let area_cycle = cycle_without_canceling_twins(&cycle, half_edges);
-        if area_cycle.is_empty() {
+        let mut area_cycle = cycle_without_canceling_twins(&cycle, half_edges).peekable();
+        if area_cycle.peek().is_none() {
             continue;
         }
         let area = signed_curve_face_area_twice(
-            &area_cycle,
+            area_cycle,
             vertices,
             edges,
             half_edges,
@@ -1446,7 +1540,10 @@ fn curve_cell_faces(
         let area = match area {
             Ok(area) => area,
             Err(half_edge) if walk_mode == WalkMode::RetainUnresolved => {
-                unresolved.push(CurveArrangementUnresolvedWalk::Integral { half_edge });
+                push_arrangement_entry(
+                    &mut unresolved,
+                    CurveArrangementUnresolvedWalk::Integral { half_edge },
+                )?;
                 continue;
             }
             Err(_) => {
@@ -1464,12 +1561,15 @@ fn curve_cell_faces(
             PredicateOutcome::Unknown { needed, stage }
                 if walk_mode == WalkMode::RetainUnresolved =>
             {
-                unresolved.push(CurveArrangementUnresolvedWalk::Sign {
-                    half_edge: start,
-                    signed_area_twice: area,
-                    needed,
-                    stage,
-                });
+                push_arrangement_entry(
+                    &mut unresolved,
+                    CurveArrangementUnresolvedWalk::Sign {
+                        half_edge: start,
+                        signed_area_twice: area,
+                        needed,
+                        stage,
+                    },
+                )?;
                 continue;
             }
             PredicateOutcome::Unknown { .. } => {
@@ -1478,11 +1578,14 @@ fn curve_cell_faces(
                 });
             }
         };
-        faces.push(CurveArrangementCellFace {
-            half_edges: cycle,
-            signed_area_twice: area,
-            class,
-        });
+        push_arrangement_entry(
+            &mut faces,
+            CurveArrangementCellFace {
+                half_edges: cycle,
+                signed_area_twice: area,
+                class,
+            },
+        )?;
     }
     Ok((faces, unresolved))
 }
@@ -1490,6 +1593,7 @@ fn curve_cell_faces(
 /// Classify simple nested or disjoint walks by the parity of strictly enclosing loops.
 /// Unresolved walks may be containers. Only a complete walk inventory can
 /// establish depth zero for a lone bounded face without a representative.
+/// Report and container storage is required even when a role is uncertain.
 #[allow(clippy::too_many_arguments)]
 fn curve_loop_role_reports(
     vertices: &[CurveArrangementCellVertex],
@@ -1503,8 +1607,8 @@ fn curve_loop_role_reports(
     cubic_fragments: &[CubicBezierRealFragment],
     conic_fragments: &[RationalQuadraticCellFragment],
     policy: PredicatePolicy,
-) -> Vec<CurveArrangementLoopRoleReport> {
-    let mut reports = Vec::with_capacity(faces.len());
+) -> Result<Vec<CurveArrangementLoopRoleReport>, CurveArrangementCellError> {
+    let mut reports = arrangement_buffer(faces.len())?;
     let bounded_face_count = faces
         .iter()
         .filter(|face| face.class == CurveArrangementCellFaceClass::Bounded)
@@ -1604,7 +1708,7 @@ fn curve_loop_role_reports(
                         Some(Ordering::Greater)
                             if contact == NativePointFaceClassification::Inside =>
                         {
-                            containers.push(other_index)
+                            push_arrangement_entry(&mut containers, other_index)?
                         }
                         Some(Ordering::Equal | Ordering::Greater) => {
                             blocker = Some(CurveArrangementLoopRoleBlocker::BoundaryContact);
@@ -1650,7 +1754,7 @@ fn curve_loop_role_reports(
             blocker: None,
         });
     }
-    reports
+    Ok(reports)
 }
 
 /// Record a blocker before a representative or containment depth has been established.
@@ -1687,11 +1791,7 @@ fn native_face_representative(
 ) -> Result<Point2, CurveArrangementLoopRoleBlocker> {
     use CurveArrangementLoopRoleBlocker::{BudgetExhausted, Representative, StorageUnavailable};
     let area_cycle = cycle_without_canceling_twins(&face.half_edges, half_edges);
-    if area_cycle.is_empty() {
-        return Err(Representative);
-    }
-    let vertex_average =
-        average_cycle_vertices(&area_cycle, vertices, half_edges).ok_or(Representative)?;
+    let vertex_average = average_cycle_vertices(area_cycle.clone(), vertices, half_edges)?;
     let inside = |candidate: &Point2| match classify_point_against_native_face(
         candidate,
         face,
@@ -1711,9 +1811,9 @@ fn native_face_representative(
         }
         _ => Ok(false),
     };
-    for half_edge in &area_cycle {
+    for half_edge in area_cycle {
         let midpoint = half_edge_midpoint(
-            *half_edge,
+            half_edge,
             vertices,
             edges,
             half_edges,
@@ -1744,21 +1844,24 @@ fn native_face_representative(
 }
 
 /// Average unique origin vertices exactly. Repeated visits carry no extra weight. An
-/// empty walk has no candidate.
+/// empty walk has no candidate. Preserve a refusal to store the distinct
+/// vertex indices as a resource blocker for this probe.
 fn average_cycle_vertices(
-    cycle: &[usize],
+    cycle: impl Iterator<Item = usize>,
     vertices: &[CurveArrangementCellVertex],
     half_edges: &[CurveArrangementHalfEdge],
-) -> Option<Point2> {
+) -> Result<Point2, CurveArrangementLoopRoleBlocker> {
+    use CurveArrangementLoopRoleBlocker::{Representative, StorageUnavailable};
     let mut unique = Vec::<usize>::new();
     for half_edge in cycle {
-        let vertex = half_edges[*half_edge].from;
+        let vertex = half_edges[half_edge].from;
         if !unique.contains(&vertex) {
+            unique.try_reserve(1).map_err(|_| StorageUnavailable)?;
             unique.push(vertex);
         }
     }
     if unique.is_empty() {
-        return None;
+        return Err(Representative);
     }
     let mut x = Real::zero();
     let mut y = Real::zero();
@@ -1767,9 +1870,9 @@ fn average_cycle_vertices(
         y += vertices[*vertex].point.y.clone();
     }
     let denominator = Real::from(unique.len() as i64);
-    Some(Point2::new(
-        div_real(x, denominator.clone())?,
-        div_real(y, denominator)?,
+    Ok(Point2::new(
+        div_real(x, denominator.clone()).ok_or(Representative)?,
+        div_real(y, denominator).ok_or(Representative)?,
     ))
 }
 
@@ -2038,11 +2141,12 @@ fn horizontal_ray_crossings(
 }
 
 /// Remove opposite traversals of a bridge from the integration or ray query. The stored
-/// face still includes both.
-fn cycle_without_canceling_twins(
-    cycle: &[usize],
-    half_edges: &[CurveArrangementHalfEdge],
-) -> Vec<usize> {
+/// face still includes both. Scan the original cycle for each twin
+/// without allocating a second walk. Cloning restarts at the same position.
+fn cycle_without_canceling_twins<'a>(
+    cycle: &'a [usize],
+    half_edges: &'a [CurveArrangementHalfEdge],
+) -> impl Iterator<Item = usize> + Clone + 'a {
     // Bridge spikes in a planar half-edge walk appear as an edge and its twin
     // in the same cycle. They are retained in the face walk for topology
     // replay, but their Green-integral contributions cancel exactly, so area
@@ -2050,15 +2154,14 @@ fn cycle_without_canceling_twins(
     cycle
         .iter()
         .copied()
-        .filter(|half_edge| !cycle.contains(&half_edges[*half_edge].twin))
-        .collect()
+        .filter(move |half_edge| !cycle.contains(&half_edges[*half_edge].twin))
 }
 
 /// Sum oriented Green integrals in walk order. On failure return the first
 /// directed edge whose contribution was unavailable.
 #[allow(clippy::too_many_arguments)]
 fn signed_curve_face_area_twice(
-    cycle: &[usize],
+    cycle: impl Iterator<Item = usize>,
     vertices: &[CurveArrangementCellVertex],
     edges: &[CurveArrangementCellEdge],
     half_edges: &[CurveArrangementHalfEdge],
@@ -2072,7 +2175,7 @@ fn signed_curve_face_area_twice(
     let mut area = Real::zero();
     for half_edge in cycle {
         area += signed_curve_half_edge_area_twice(
-            *half_edge,
+            half_edge,
             vertices,
             edges,
             half_edges,
@@ -2083,7 +2186,7 @@ fn signed_curve_face_area_twice(
             conic_fragments,
             policy,
         )
-        .ok_or(*half_edge)?;
+        .ok_or(half_edge)?;
     }
     Ok(area)
 }
