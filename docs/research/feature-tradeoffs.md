@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath mixed family storage (25 December 2026)
+
+Keep checked reservations for mixed line/Bézier visits, fragment
+lists, solver tables and source copies. Reuse ordered rows and
+scan borrowed controls. The [refusal tests](rustdoc-audit.md#hyperpath-mixed-family-storage-25-december-2026)
+check the failure path independently. All ten completed controls
+matched `e748b024e` in report and dispatch trace text under both
+policies within each profile. Some reports retain unresolved
+events and algebraic candidates.
+
+Each time is the median thread CPU time in µs for 20 arrangements,
+including result destruction, across 24 alternating release pairs
+on CPU 13. The allocation columns give changes per arrangement
+on the constructing thread through return. All three heap samples
+for each policy gave the same deltas.
+
+| Input | STRICT | APPROXIMATE_512 | Calls | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Quadratic crossing | 745 → 740 | 744 → 739 | -8 | -5,328 | -3,328 |
+| Cubic crossing | 1,082 → 1,078 | 1,079 → 1,076 | -8 | -5,536 | -3,520 |
+| Weight-two conic crossing | 922 → 930 | 927 → 935 | -8 | -5,344 | -3,312 |
+| Linear quadratic overlap | 1,181 → 1,153 | 1,177 → 1,160 | -8 | -5,600 | -3,888 |
+| Two quadratic contacts | 3,457 → 3,428 | 3,432 → 3,402 | -8 | -3,664 | -1,664 |
+| Three disjoint pairs | 594 → 589 | 595 → 587 | -12 | -7,136 | -4,672 |
+| Three families on one line | 5,957 → 5,946 | 5,922 → 5,909 | -26 | -18,608 | -10,160 |
+| Cubic support root | 3,782 → 3,785 | 3,796 → 3,757 | -6 | -8,024 | -5,984 |
+| Cubic inverse visits | 13,864 → 13,761 | 13,787 → 13,690 | -6 | -9,264 | -6,144 |
+| Retracing conic beyond peak | 2,220 → 2,239 | 2,220 → 2,238 | -6 | -8,792 | -5,672 |
+
+Five of twenty CPU medians rose, including both weight-two conic
+crossings. Retain the checks for recoverable failure. The archive
+includes elapsed samples and separate quick atlas sweeps.
+
+The development probe gained 14,292 bytes of text, 40 bytes of data
+and 2,040 bytes of BSS. Shipped sizes were unmeasured. Recheck
+timing on an idle host and revisit algebraic evidence allocation
+before claiming an end-to-end resource bound.
+
 ### Hyperpath line arrangement storage (25 December 2026)
 
 Keep checked growth for line visits, pair events and graph entries.

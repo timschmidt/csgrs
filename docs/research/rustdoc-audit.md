@@ -59846,6 +59846,101 @@ Local evidence branch `rustdoc-hyperpath-lines-20261225` at
 `docs/evidence/2026-12-25-hyperpath-lines`
 (106 files, 885,619 bytes, digest `cb66ab51b9f12410378a8dfade172d71cd77804d2b08933acebac660f57ecf1d`).
 
+## Hyperpath mixed family storage (25 December 2026)
+
+**Scope and reproduction.** P4–P6, P8–P11, P15, P19–P20 and P36
+apply to finite lines split against quadratic, cubic and rational
+quadratic Béziers. On `e748b024e`, 18 isolated allocation refusals
+aborted with exit 134. Native backtraces identified line and curve
+seeding, insertion, events, fragment buffers and source copies.
+An additional attempt to refuse the conic source copy reached an
+already checked vertex buffer. The probe unwrapped the resulting
+storage error. Kept that outcome separate from the aborts.
+
+Reviewed the three line schedulers in
+`crates/hyperpath/src/mixed_bezier_arrangement.rs`,
+`mixed_cubic_arrangement.rs` and `mixed_conic_arrangement.rs`
+from projected endpoints through native insertion, pair publication,
+ordering, restrictions and control scans. Traced combined line
+merging and facts in `mixed_curve_arrangement.rs`, line coordinates
+in `arrangement.rs`, and buffer sharing in `curve_cell.rs` and
+`bezier_arrangement.rs`. Checked the added tests and allocator changes
+in `crates/hyperpath/tests/contact_storage.rs`.
+
+**Decision.** Keep two visits per source and reserve one fragment
+per adjacent pair of ordered visits. Compact each sorted row in place.
+Keep its earliest representative and stop at the first undecided
+comparison. The quadratic schedule compares line parameters during
+compaction. The cubic, conic and merged line schedules compare point
+images. Retain distinct curve parameters even for the same image.
+All four line fragment builders now require a decided comparison
+when rechecking adjacent projections. Borrow line and polynomial
+coordinates in traversal order. Preserve the individual and combined
+conic scans' different placement of the middle weight.
+
+A refused quadratic candidate row or insertion now stops publication,
+including during overlap replay. An undecided geometric overlap still
+retains its event and suppresses the graph. The combined scheduler
+preserves the family error. See the
+[migration](../MIGRATIONS.md#hyperpath-subdivision-and-cell-storage-2026-12-25).
+
+**Regressions.** A WASI refusal targeting the support candidate list
+first reached an unchecked 608-byte growth in
+`Problem::add_variable`. Reviewed the variable and constraint tables
+in `crates/hypersolve/src/model.rs`, cubic support and both inverse
+equation builders, and the visit list in
+`crates/hyperpath/src/bezier_arrangement/roots.rs`. Reserve one
+variable and one constraint for each problem and two boundary rows
+for each inverse schedule. Check the solver error before consuming
+any visits. This leaves the general model API unchanged.
+
+Traced 86 native refusals across both policies. A variable and a
+selected root each took 232 bytes on this host. Pass through earlier
+matching tables to reach the original root-list regression. Verified
+both sites independently. Retry assertions cover staged visits,
+exact controls on both sides of one half, homogeneous conic weights,
+overlap traversal, inverse roots, empty boundary equations and the
+family wrappers. Replayed the four pieces of a line crossing three
+families through the standalone line arranger. A private test also
+checks the survivor comparison sequence and early failure after a tie.
+
+Ten completed controls under both policies matched the parent's
+report and dispatch trace text within each profile. For the true
+cubic support root, debug replay of the constant image gives 381
+zero constructions and release gives 377. Tests pin both counts.
+Every control requested fewer bytes. Five of twenty thread CPU
+medians rose. The [cost record](feature-tradeoffs.md#hyperpath-mixed-family-storage-25-december-2026)
+includes the larger development executable. Both revisions passed
+54 Criterion validations and sampled 16 line/cubic atlas points.
+
+**Coverage and checks.** Literal documentation rose from 100,040
+of 101,801 parsed declarations to 100,051 of 101,812. All 1,249
+block-local declarations have literal docs. The eight changed Rust
+files contain 1,521 literal entries and four documented module
+targets. The same 1,758 module declarations resolve to 1,451
+documented files, with three additional README inclusions. Two
+interval scans agreed on 102 candidates. Preserved 439 review rows
+and passed 13 inventory tests.
+
+Checked 160 rendered passages, 20 expanded descriptions and 1,243
+fields. Confirmed expanded descriptions for 19 library tests, 18
+storage tests, 14 line/arc contact tests, 85 Bézier cell tests and
+448 path primitives. Private Cargo and hidden library link checks
+passed. Verified the annotated companion for 1,245 derived members.
+The 144 raw compiler Eq witnesses still lack private method prose.
+
+Hyperpath passed 710 debug and 710 release tests, eight doctests,
+558 selected native tests without defaults and 586 all-feature WASI
+tests. Formatting, all-feature all-target Hyperpath Clippy, checks
+for 22 Hyperpath fuzz binaries and all-feature library checks for
+Hyperpath, Hypercurve, HyperBREP and csgrs passed. The owner waived
+the full workflow matrix.
+
+Local evidence branch `rustdoc-hyperpath-families-20261225` at
+`3bec8ecafa09029092d6286cdc2ce13ea11539d6` retains
+`docs/evidence/2026-12-25-hyperpath-families`
+(142 files, 1,335,399 bytes, digest `1e506b87f6501cc68e25676fef02294bb3a7d2369cbb7a1f141d29a928fc44ae`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59866,9 +59961,12 @@ map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
 Review Hyperpath coordinate maps that lack a supported scalar
 representation even when a native source witness is available.
-Follow the checked graph through the individual mixed family
-schedules and algebraic sequence and span records. Check the stable
-outgoing sort and its repeated comparisons at line vertices, mixed
+Follow the mixed cubic and conic schedulers through algebraic visit
+retention, promotion receipts, order tables, sequence groups, blockers,
+source spans and endpoint envelopes. Check nested copies of inverse
+equations, expression nodes, names and solver analysis allocations.
+Check stable sorting scratch and repeated comparisons at line vertices
+and in mixed breakpoint order. Review mixed
 extrema rows, ray polynomial temporaries, conic integration and
 scalar clones separately from the graph's topology buffers.
 Check fallible storage in frame projections, retained translation

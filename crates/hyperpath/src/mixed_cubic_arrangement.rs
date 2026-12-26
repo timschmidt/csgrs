@@ -16,6 +16,7 @@ use hypersolve::{
     transform_algebraic_root_affine, transform_algebraic_root_polynomial_image,
 };
 
+use crate::arrangement::line_coordinates;
 use crate::bezier::CubicBezier;
 use crate::bezier_arrangement::solve_quadratic_roots;
 use crate::bezier_arrangement::{
@@ -24,11 +25,12 @@ use crate::bezier_arrangement::{
     LineCubicBezierAlgebraicSupportRoot, LineCubicBezierIntersection,
     LineCubicBezierIntersectionClass, LineCubicBezierIntersectionReport,
     LineCubicBezierInverseBoundarySource, LineCubicBezierSupportOverlap, compare_contact_roots,
-    derivative_cubic_real, image_in_closed_interval, intersect_line_cubic_bezier,
-    transformed_image_representation,
+    cubic_coordinates, derivative_cubic_real, image_in_closed_interval,
+    intersect_line_cubic_bezier, transformed_image_representation,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, build_line_cubic_cell_graph,
+    dedup_visits, endpoint_rows, fragment_buffer, push_arrangement_entry, retain_sources,
 };
 use crate::mixed_conic_arrangement::certified_min_max;
 use crate::mixed_conic_arrangement::real_in_closed_interval;
@@ -69,7 +71,8 @@ pub enum LineCubicBezierArrangementError {
         /// Edge index in the graph under construction.
         edge: usize,
     },
-    /// The curved cell graph could not reserve a required buffer.
+    /// A required buffer for endpoints, events, native splits, retained
+    /// sources or the curved graph could not be reserved. Includes layout overflow.
     /// Retry the original inputs with more storage.
     StorageUnavailable,
 }
@@ -572,7 +575,7 @@ pub struct LineCubicBezierArrangementReport {
     pub lines: Vec<LinePathSegment>,
     /// Retained input cubic Beziers.
     pub curves: Vec<CubicBezier>,
-    /// Certified or unknown pairwise events.
+    /// One event per line/curve pair in line-major order, including unresolved pairs.
     pub events: Vec<LineCubicBezierArrangementEvent>,
     /// Retained same-support cubic overlap candidates.
     pub support_overlaps: Vec<LineCubicBezierSupportOverlapCandidate>,
@@ -634,6 +637,12 @@ pub struct LineCubicBezierArrangementReport {
 /// directions or required face areas can prevent a report.
 /// Denied solver work or unavailable checked storage for a contact
 /// aborts the schedule before it can publish incomplete evidence.
+///
+/// A refused source, event, breakpoint, fragment or graph reservation
+/// returns [`LineCubicBezierArrangementError::StorageUnavailable`].
+/// The policy imposes no total memory bound. Algebraic evidence lists,
+/// stable sort scratch and allocations inside predicates and scalar
+/// clones remain separate.
 pub fn arrange_line_segments_with_cubic_beziers(
     lines: &[LinePathSegment],
     curves: &[CubicBezier],
@@ -641,8 +650,10 @@ pub fn arrange_line_segments_with_cubic_beziers(
 ) -> Result<LineCubicBezierArrangementReport, LineCubicBezierArrangementError> {
     let policy = policy.certified_only();
     reject_degenerate_lines(lines, policy)?;
-    let mut line_breakpoints = seed_line_breakpoints(lines);
-    let mut cubic_breakpoints = seed_cubic_breakpoints(curves);
+    let mut line_breakpoints =
+        seed_line_breakpoints(lines).map_err(line_cubic_error_from_curve_cell_error)?;
+    let mut cubic_breakpoints =
+        seed_cubic_breakpoints(curves).map_err(line_cubic_error_from_curve_cell_error)?;
     let mut events = Vec::new();
     let mut support_overlaps = Vec::new();
     let mut algebraic_breakpoints = Vec::new();
@@ -688,18 +699,26 @@ pub fn arrange_line_segments_with_cubic_beziers(
                     curve_index,
                     overlap,
                 ));
-                support_overlaps.push(LineCubicBezierSupportOverlapCandidate {
+                push_arrangement_entry(
+                    &mut support_overlaps,
+                    LineCubicBezierSupportOverlapCandidate {
+                        line: line_index,
+                        curve: curve_index,
+                        overlap: overlap.clone(),
+                    },
+                )
+                .map_err(line_cubic_error_from_curve_cell_error)?;
+            }
+            push_arrangement_entry(
+                &mut events,
+                LineCubicBezierArrangementEvent {
                     line: line_index,
                     curve: curve_index,
-                    overlap: overlap.clone(),
-                });
-            }
-            events.push(LineCubicBezierArrangementEvent {
-                line: line_index,
-                curve: curve_index,
-                class: intersection.class,
-                intersection,
-            });
+                    class: intersection.class,
+                    intersection,
+                },
+            )
+            .map_err(line_cubic_error_from_curve_cell_error)?;
         }
     }
 
@@ -767,8 +786,8 @@ pub fn arrange_line_segments_with_cubic_beziers(
     };
 
     Ok(LineCubicBezierArrangementReport {
-        lines: lines.to_vec(),
-        curves: curves.to_vec(),
+        lines: retain_sources(lines).map_err(line_cubic_error_from_curve_cell_error)?,
+        curves: retain_sources(curves).map_err(line_cubic_error_from_curve_cell_error)?,
         events,
         support_overlaps,
         algebraic_breakpoints,
@@ -874,39 +893,33 @@ fn reject_degenerate_lines(
 /// Start each line chart with the original endpoints and projection ratios.
 fn seed_line_breakpoints(
     lines: &[LinePathSegment],
-) -> Vec<Vec<MixedCubicLineArrangementBreakpoint>> {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(line_index, line)| {
-            vec![
-                line_breakpoint(line_index, line, line.start().clone()),
-                line_breakpoint(line_index, line, line.end().clone()),
-            ]
-        })
-        .collect()
+) -> Result<Vec<Vec<MixedCubicLineArrangementBreakpoint>>, CurveArrangementCellError> {
+    endpoint_rows(lines, |line_index, line| {
+        [
+            line_breakpoint(line_index, line, line.start().clone()),
+            line_breakpoint(line_index, line, line.end().clone()),
+        ]
+    })
 }
 
 /// Retain parameters zero and one separately even when the cubic closes.
-fn seed_cubic_breakpoints(curves: &[CubicBezier]) -> Vec<Vec<CubicBezierRealBreakpoint>> {
-    curves
-        .iter()
-        .enumerate()
-        .map(|(curve_index, curve)| {
-            vec![
-                CubicBezierRealBreakpoint {
-                    curve: curve_index,
-                    parameter: Real::zero(),
-                    point: curve.start().clone(),
-                },
-                CubicBezierRealBreakpoint {
-                    curve: curve_index,
-                    parameter: Real::one(),
-                    point: curve.end().clone(),
-                },
-            ]
-        })
-        .collect()
+fn seed_cubic_breakpoints(
+    curves: &[CubicBezier],
+) -> Result<Vec<Vec<CubicBezierRealBreakpoint>>, CurveArrangementCellError> {
+    endpoint_rows(curves, |curve_index, curve| {
+        [
+            CubicBezierRealBreakpoint {
+                curve: curve_index,
+                parameter: Real::zero(),
+                point: curve.start().clone(),
+            },
+            CubicBezierRealBreakpoint {
+                curve: curve_index,
+                parameter: Real::one(),
+                point: curve.end().clone(),
+            },
+        ]
+    })
 }
 
 /// Project each selected visit onto the line and retain certified joint-domain
@@ -2287,8 +2300,8 @@ fn insert_line_breakpoint(
             None => return Err(LineCubicBezierArrangementError::UndecidablePointEquality),
         }
     }
-    breakpoints.push(line_breakpoint(line_index, line, point));
-    Ok(())
+    push_arrangement_entry(breakpoints, line_breakpoint(line_index, line, point))
+        .map_err(line_cubic_error_from_curve_cell_error)
 }
 
 /// Transfer a direct event into the same parameter-indexed list used by promoted
@@ -2328,12 +2341,15 @@ fn insert_exact_cubic_breakpoint(
             }
         }
     }
-    breakpoints.push(CubicBezierRealBreakpoint {
-        curve: curve_index,
-        parameter,
-        point,
-    });
-    Ok(())
+    push_arrangement_entry(
+        breakpoints,
+        CubicBezierRealBreakpoint {
+            curve: curve_index,
+            parameter,
+            point,
+        },
+    )
+    .map_err(line_cubic_error_from_curve_cell_error)
 }
 
 /// Store the dot product from the line origin and the squared line length so later
@@ -2369,20 +2385,11 @@ fn sort_and_dedup_line_breakpoints(
             compare_line_parameters(left, right, policy)
                 .expect("line breakpoint order was certified before sorting")
         });
-        let mut deduped: Vec<MixedCubicLineArrangementBreakpoint> = Vec::new();
-        for point in points.drain(..) {
-            if let Some(last) = deduped.last() {
-                match point2_equal(&last.point, &point.point, policy).value() {
-                    Some(true) => continue,
-                    Some(false) => {}
-                    None => {
-                        return Err(LineCubicBezierArrangementError::UndecidablePointEquality);
-                    }
-                }
-            }
-            deduped.push(point);
-        }
-        *points = deduped;
+        dedup_visits(points, |last, point| {
+            point2_equal(&last.point, &point.point, policy)
+                .value()
+                .ok_or(LineCubicBezierArrangementError::UndecidablePointEquality)
+        })?;
     }
     Ok(())
 }
@@ -2432,22 +2439,14 @@ fn sort_and_dedup_cubic_breakpoints(
                 .value()
                 .expect("cubic breakpoint order was certified before sorting")
         });
-        let mut deduped: Vec<CubicBezierRealBreakpoint> = Vec::new();
-        for point in points.drain(..) {
-            if let Some(last) = deduped.last() {
-                match compare_reals(&last.parameter, &point.parameter, policy).value() {
-                    Some(Ordering::Equal) => continue,
-                    Some(Ordering::Less | Ordering::Greater) => {}
-                    None => {
-                        return Err(LineCubicBezierArrangementError::UndecidableCubicOrder {
-                            curve: curve_index,
-                        });
-                    }
-                }
-            }
-            deduped.push(point);
-        }
-        *points = deduped;
+        dedup_visits(points, |last, point| {
+            compare_reals(&last.parameter, &point.parameter, policy)
+                .value()
+                .map(|order| order == Ordering::Equal)
+                .ok_or(LineCubicBezierArrangementError::UndecidableCubicOrder {
+                    curve: curve_index,
+                })
+        })?;
     }
     Ok(())
 }
@@ -2477,10 +2476,16 @@ fn build_line_fragments(
     breakpoints: &[Vec<MixedCubicLineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<MixedCubicLineArrangementFragment>, LineCubicBezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments =
+        fragment_buffer(breakpoints).map_err(line_cubic_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
-            if compare_line_parameters(&window[0], &window[1], policy) == Some(Ordering::Equal) {
+            if compare_line_parameters(&window[0], &window[1], policy).ok_or(
+                LineCubicBezierArrangementError::UndecidableLineOrder {
+                    line: window[0].line,
+                },
+            )? == Ordering::Equal
+            {
                 continue;
             }
             fragments.push(MixedCubicLineArrangementFragment {
@@ -2506,7 +2511,8 @@ fn build_cubic_fragments(
     curves: &[CubicBezier],
     policy: PredicatePolicy,
 ) -> Result<Vec<CubicBezierRealFragment>, LineCubicBezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments =
+        fragment_buffer(breakpoints).map_err(line_cubic_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
             match compare_reals(&window[0].parameter, &window[1].parameter, policy).value() {
@@ -2591,28 +2597,9 @@ fn eval_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
 /// Summarize the scalar representations of all input endpoint and control
 /// coordinates, excluding derived root and parameter records.
 fn input_exact_facts(lines: &[LinePathSegment], curves: &[CubicBezier]) -> RealExactSetFacts {
-    let mut values = Vec::new();
-    for line in lines {
-        values.extend([
-            &line.start().x,
-            &line.start().y,
-            &line.end().x,
-            &line.end().y,
-        ]);
-    }
-    for curve in curves {
-        values.extend([
-            &curve.start().x,
-            &curve.start().y,
-            &curve.control0().x,
-            &curve.control0().y,
-            &curve.control1().x,
-            &curve.control1().y,
-            &curve.end().x,
-            &curve.end().y,
-        ]);
-    }
-    Real::exact_set_facts(values)
+    let endpoints = lines.iter().flat_map(line_coordinates);
+    let controls = curves.iter().flat_map(cubic_coordinates);
+    Real::exact_set_facts(endpoints.chain(controls))
 }
 
 /// Summarize endpoint and control coordinates after restriction. A repeated vertex
@@ -2621,26 +2608,11 @@ fn fragment_exact_facts(
     lines: &[MixedCubicLineArrangementFragment],
     curves: &[CubicBezierRealFragment],
 ) -> RealExactSetFacts {
-    let mut values = Vec::new();
-    for fragment in lines {
-        values.extend([
-            &fragment.segment.start().x,
-            &fragment.segment.start().y,
-            &fragment.segment.end().x,
-            &fragment.segment.end().y,
-        ]);
-    }
-    for fragment in curves {
-        values.extend([
-            &fragment.curve.start().x,
-            &fragment.curve.start().y,
-            &fragment.curve.control0().x,
-            &fragment.curve.control0().y,
-            &fragment.curve.control1().x,
-            &fragment.curve.control1().y,
-            &fragment.curve.end().x,
-            &fragment.curve.end().y,
-        ]);
-    }
-    Real::exact_set_facts(values)
+    let endpoints = lines
+        .iter()
+        .flat_map(|fragment| line_coordinates(&fragment.segment));
+    let controls = curves
+        .iter()
+        .flat_map(|fragment| cubic_coordinates(&fragment.curve));
+    Real::exact_set_facts(endpoints.chain(controls))
 }

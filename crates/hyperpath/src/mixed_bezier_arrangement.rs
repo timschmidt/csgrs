@@ -11,14 +11,16 @@ use std::cmp::Ordering;
 use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
 use hyperreal::{Real, RealExactSetFacts};
 
+use crate::arrangement::line_coordinates;
 use crate::bezier::QuadraticBezier;
 use crate::bezier_arrangement::{
     LineQuadraticBezierIntersection, LineQuadraticBezierIntersectionClass,
     LineQuadraticBezierIntersectionReport, derivative_quadratic_real, eval_quadratic_at_real,
-    intersect_line_quadratic_bezier,
+    intersect_line_quadratic_bezier, quadratic_coordinates,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, build_line_quadratic_cell_graph,
+    dedup_visits, endpoint_rows, fragment_buffer, push_arrangement_entry, retain_sources,
 };
 use crate::segment::LinePathSegment;
 
@@ -52,7 +54,8 @@ pub enum LineQuadraticBezierArrangementError {
         /// Graph edge at the start of the affected walk.
         edge: usize,
     },
-    /// The curved cell graph could not reserve a required buffer.
+    /// A required buffer for endpoints, events, native splits, retained
+    /// sources or the curved graph could not be reserved. Includes layout overflow.
     /// Retry the original inputs with more storage.
     StorageUnavailable,
 }
@@ -143,8 +146,8 @@ pub struct LineQuadraticBezierArrangementFacts {
 /// curve cell graph whose line and quadratic edges are ordered by exact
 /// tangents and whose nonzero face walks replay exact Green-integral area.
 ///
-/// This is an exact object package: uncertain line/Bezier relations
-/// remain explicit `Unknown` events and never create topology. Certified
+/// Uncertain line/Bézier relations remain explicit `Unknown` events
+/// and suppress the graph for the entire schedule. Certified
 /// events are replayed into ordered line and curve parameters before fragments
 /// are emitted.
 #[derive(Clone, Debug, PartialEq)]
@@ -153,7 +156,7 @@ pub struct LineQuadraticBezierArrangementReport {
     pub lines: Vec<LinePathSegment>,
     /// Retained input quadratic Beziers.
     pub curves: Vec<QuadraticBezier>,
-    /// Certified or unknown pairwise events.
+    /// One event per line/curve pair in line-major order, including unresolved pairs.
     pub events: Vec<LineQuadraticBezierArrangementEvent>,
     /// Sorted line breakpoints induced by line endpoints and certified events.
     pub line_breakpoints: Vec<Vec<MixedLineArrangementBreakpoint>>,
@@ -182,6 +185,13 @@ pub struct LineQuadraticBezierArrangementReport {
 /// construction return an indexed error where available. Each source
 /// checks all pairs of breakpoints before sorting. The policy limits
 /// predicate precision and imposes no aggregate work or storage quota.
+///
+/// A refused source, event, breakpoint, fragment or graph reservation
+/// returns [`LineQuadraticBezierArrangementError::StorageUnavailable`].
+/// A failed reservation during overlap replay stops the schedule before
+/// either row is published. Only geometric uncertainty can downgrade the
+/// overlap to `Unknown`. Stable sort scratch, intersection internals
+/// and scalar allocations remain outside these checks.
 pub fn arrange_line_segments_with_quadratic_beziers(
     lines: &[LinePathSegment],
     curves: &[QuadraticBezier],
@@ -189,16 +199,20 @@ pub fn arrange_line_segments_with_quadratic_beziers(
 ) -> Result<LineQuadraticBezierArrangementReport, LineQuadraticBezierArrangementError> {
     let policy = policy.certified_only();
     reject_degenerate_lines(lines, policy)?;
-    let mut line_breakpoints = seed_line_breakpoints(lines);
-    let mut bezier_breakpoints = seed_bezier_breakpoints(curves);
+    let mut line_breakpoints =
+        seed_line_breakpoints(lines).map_err(line_quadratic_error_from_curve_cell_error)?;
+    let mut bezier_breakpoints =
+        seed_bezier_breakpoints(curves).map_err(line_quadratic_error_from_curve_cell_error)?;
     let mut events = Vec::new();
 
     for (line_index, line) in lines.iter().enumerate() {
         for (curve_index, curve) in curves.iter().enumerate() {
             let mut intersection = intersect_line_quadratic_bezier(line, curve, policy);
             if intersection.class != LineQuadraticBezierIntersectionClass::Unknown {
-                let mut candidate_line = line_breakpoints[line_index].clone();
-                let mut candidate_bezier = bezier_breakpoints[curve_index].clone();
+                let mut candidate_line = retain_sources(&line_breakpoints[line_index])
+                    .map_err(line_quadratic_error_from_curve_cell_error)?;
+                let mut candidate_bezier = retain_sources(&bezier_breakpoints[curve_index])
+                    .map_err(line_quadratic_error_from_curve_cell_error)?;
                 let mut insertion_error = None;
                 for event in &intersection.intersections {
                     if let Err(error) = insert_line_breakpoint(
@@ -217,6 +231,10 @@ pub fn arrange_line_segments_with_quadratic_beziers(
                         insertion_error = Some(error);
                         break;
                     }
+                }
+                if insertion_error == Some(LineQuadraticBezierArrangementError::StorageUnavailable)
+                {
+                    return Err(LineQuadraticBezierArrangementError::StorageUnavailable);
                 }
                 let overlap_connectivity_uncertain = intersection.class
                     == LineQuadraticBezierIntersectionClass::Overlap
@@ -265,12 +283,16 @@ pub fn arrange_line_segments_with_quadratic_beziers(
                     bezier_breakpoints[curve_index] = candidate_bezier;
                 }
             }
-            events.push(LineQuadraticBezierArrangementEvent {
-                line: line_index,
-                curve: curve_index,
-                class: intersection.class,
-                intersection,
-            });
+            push_arrangement_entry(
+                &mut events,
+                LineQuadraticBezierArrangementEvent {
+                    line: line_index,
+                    curve: curve_index,
+                    class: intersection.class,
+                    intersection,
+                },
+            )
+            .map_err(line_quadratic_error_from_curve_cell_error)?;
         }
     }
 
@@ -293,8 +315,8 @@ pub fn arrange_line_segments_with_quadratic_beziers(
     };
 
     Ok(LineQuadraticBezierArrangementReport {
-        lines: lines.to_vec(),
-        curves: curves.to_vec(),
+        lines: retain_sources(lines).map_err(line_quadratic_error_from_curve_cell_error)?,
+        curves: retain_sources(curves).map_err(line_quadratic_error_from_curve_cell_error)?,
         events,
         line_breakpoints,
         bezier_breakpoints,
@@ -344,39 +366,35 @@ fn reject_degenerate_lines(
 }
 
 /// Project both endpoints of each segment in its original traversal.
-fn seed_line_breakpoints(lines: &[LinePathSegment]) -> Vec<Vec<MixedLineArrangementBreakpoint>> {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(line_index, line)| {
-            vec![
-                line_breakpoint(line_index, line, line.start().clone()),
-                line_breakpoint(line_index, line, line.end().clone()),
-            ]
-        })
-        .collect()
+pub(crate) fn seed_line_breakpoints(
+    lines: &[LinePathSegment],
+) -> Result<Vec<Vec<MixedLineArrangementBreakpoint>>, CurveArrangementCellError> {
+    endpoint_rows(lines, |line_index, line| {
+        [
+            line_breakpoint(line_index, line, line.start().clone()),
+            line_breakpoint(line_index, line, line.end().clone()),
+        ]
+    })
 }
 
 /// Keep parameters zero and one even when both endpoints have the same image.
-fn seed_bezier_breakpoints(curves: &[QuadraticBezier]) -> Vec<Vec<QuadraticBezierRealBreakpoint>> {
-    curves
-        .iter()
-        .enumerate()
-        .map(|(curve_index, curve)| {
-            vec![
-                QuadraticBezierRealBreakpoint {
-                    curve: curve_index,
-                    parameter: Real::zero(),
-                    point: curve.start().clone(),
-                },
-                QuadraticBezierRealBreakpoint {
-                    curve: curve_index,
-                    parameter: Real::one(),
-                    point: curve.end().clone(),
-                },
-            ]
-        })
-        .collect()
+fn seed_bezier_breakpoints(
+    curves: &[QuadraticBezier],
+) -> Result<Vec<Vec<QuadraticBezierRealBreakpoint>>, CurveArrangementCellError> {
+    endpoint_rows(curves, |curve_index, curve| {
+        [
+            QuadraticBezierRealBreakpoint {
+                curve: curve_index,
+                parameter: Real::zero(),
+                point: curve.start().clone(),
+            },
+            QuadraticBezierRealBreakpoint {
+                curve: curve_index,
+                parameter: Real::one(),
+                point: curve.end().clone(),
+            },
+        ]
+    })
 }
 
 /// Insert one projected point unless it already occurs on this line.
@@ -395,8 +413,8 @@ fn insert_line_breakpoint(
             None => return Err(LineQuadraticBezierArrangementError::UndecidablePointEquality),
         }
     }
-    breakpoints.push(line_breakpoint(line_index, line, point));
-    Ok(())
+    push_arrangement_entry(breakpoints, line_breakpoint(line_index, line, point))
+        .map_err(line_quadratic_error_from_curve_cell_error)
 }
 
 /// Deduplicate by source parameter so two visits to one point survive.
@@ -420,12 +438,15 @@ fn insert_bezier_breakpoint(
             }
         }
     }
-    breakpoints.push(QuadraticBezierRealBreakpoint {
-        curve: curve_index,
-        parameter: event.parameter.clone(),
-        point: event.point.clone(),
-    });
-    Ok(())
+    push_arrangement_entry(
+        breakpoints,
+        QuadraticBezierRealBreakpoint {
+            curve: curve_index,
+            parameter: event.parameter.clone(),
+            point: event.point.clone(),
+        },
+    )
+    .map_err(line_quadratic_error_from_curve_cell_error)
 }
 
 /// Store the unnormalized dot product and squared segment length.
@@ -461,18 +482,13 @@ fn sort_and_dedup_line_breakpoints(
             compare_line_parameters(left, right, policy)
                 .expect("line breakpoint order was certified before sorting")
         });
-        let mut deduped: Vec<MixedLineArrangementBreakpoint> = Vec::new();
-        for point in points.drain(..) {
-            if let Some(last) = deduped.last() {
-                match compare_line_parameters(last, &point, policy) {
-                    Some(Ordering::Equal) => continue,
-                    Some(Ordering::Less | Ordering::Greater) => {}
-                    None => unreachable!("line breakpoint order was certified before sorting"),
-                }
-            }
-            deduped.push(point);
-        }
-        *points = deduped;
+        dedup_visits(points, |last, point| {
+            compare_line_parameters(last, point, policy)
+                .map(|order| order == Ordering::Equal)
+                .ok_or(LineQuadraticBezierArrangementError::UndecidableLineOrder {
+                    line: line_index,
+                })
+        })?;
     }
     Ok(())
 }
@@ -522,24 +538,16 @@ fn sort_and_dedup_bezier_breakpoints(
                 .value()
                 .expect("Bezier breakpoint order was certified before sorting")
         });
-        let mut deduped: Vec<QuadraticBezierRealBreakpoint> = Vec::new();
-        for point in points.drain(..) {
-            if let Some(last) = deduped.last() {
-                match compare_reals(&last.parameter, &point.parameter, policy).value() {
-                    Some(Ordering::Equal) => continue,
-                    Some(Ordering::Less | Ordering::Greater) => {}
-                    None => {
-                        return Err(
-                            LineQuadraticBezierArrangementError::UndecidableBezierOrder {
-                                curve: curve_index,
-                            },
-                        );
-                    }
-                }
-            }
-            deduped.push(point);
-        }
-        *points = deduped;
+        dedup_visits(points, |last, point| {
+            compare_reals(&last.parameter, &point.parameter, policy)
+                .value()
+                .map(|order| order == Ordering::Equal)
+                .ok_or(
+                    LineQuadraticBezierArrangementError::UndecidableBezierOrder {
+                        curve: curve_index,
+                    },
+                )
+        })?;
     }
     Ok(())
 }
@@ -571,10 +579,16 @@ fn build_line_fragments(
     breakpoints: &[Vec<MixedLineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<MixedLineArrangementFragment>, LineQuadraticBezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments =
+        fragment_buffer(breakpoints).map_err(line_quadratic_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
-            if compare_line_parameters(&window[0], &window[1], policy) == Some(Ordering::Equal) {
+            if compare_line_parameters(&window[0], &window[1], policy).ok_or(
+                LineQuadraticBezierArrangementError::UndecidableLineOrder {
+                    line: window[0].line,
+                },
+            )? == Ordering::Equal
+            {
                 continue;
             }
             fragments.push(MixedLineArrangementFragment {
@@ -600,7 +614,8 @@ fn build_bezier_fragments(
     curves: &[QuadraticBezier],
     policy: PredicatePolicy,
 ) -> Result<Vec<QuadraticBezierRealFragment>, LineQuadraticBezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments =
+        fragment_buffer(breakpoints).map_err(line_quadratic_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
             match compare_reals(&window[0].parameter, &window[1].parameter, policy).value() {
@@ -644,26 +659,9 @@ fn quadratic_subcurve_real(curve: &QuadraticBezier, start: &Real, end: &Real) ->
 
 /// Aggregate scalar representation facts for all authored endpoints and controls.
 fn input_exact_facts(lines: &[LinePathSegment], curves: &[QuadraticBezier]) -> RealExactSetFacts {
-    let mut values = Vec::new();
-    for line in lines {
-        values.extend([
-            &line.start().x,
-            &line.start().y,
-            &line.end().x,
-            &line.end().y,
-        ]);
-    }
-    for curve in curves {
-        values.extend([
-            &curve.start().x,
-            &curve.start().y,
-            &curve.control().x,
-            &curve.control().y,
-            &curve.end().x,
-            &curve.end().y,
-        ]);
-    }
-    Real::exact_set_facts(values)
+    let endpoints = lines.iter().flat_map(line_coordinates);
+    let controls = curves.iter().flat_map(quadratic_coordinates);
+    Real::exact_set_facts(endpoints.chain(controls))
 }
 
 /// Aggregate emitted coordinates separately because algebraic splitting
@@ -672,24 +670,11 @@ fn fragment_exact_facts(
     lines: &[MixedLineArrangementFragment],
     curves: &[QuadraticBezierRealFragment],
 ) -> RealExactSetFacts {
-    let mut values = Vec::new();
-    for fragment in lines {
-        values.extend([
-            &fragment.segment.start().x,
-            &fragment.segment.start().y,
-            &fragment.segment.end().x,
-            &fragment.segment.end().y,
-        ]);
-    }
-    for fragment in curves {
-        values.extend([
-            &fragment.curve.start().x,
-            &fragment.curve.start().y,
-            &fragment.curve.control().x,
-            &fragment.curve.control().y,
-            &fragment.curve.end().x,
-            &fragment.curve.end().y,
-        ]);
-    }
-    Real::exact_set_facts(values)
+    let endpoints = lines
+        .iter()
+        .flat_map(|fragment| line_coordinates(&fragment.segment));
+    let controls = curves
+        .iter()
+        .flat_map(|fragment| quadratic_coordinates(&fragment.curve));
+    Real::exact_set_facts(endpoints.chain(controls))
 }

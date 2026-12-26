@@ -28,8 +28,8 @@ use crate::arc::{
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, arrangement_buffer,
-    build_explicit_arc_cell_graph, build_line_arc_cell_graph, push_arrangement_entry,
-    retain_sources,
+    build_explicit_arc_cell_graph, build_line_arc_cell_graph, fragment_buffer,
+    push_arrangement_entry, retain_sources,
 };
 use crate::segment::LinePathSegment;
 
@@ -670,7 +670,7 @@ pub fn arrange_explicit_arcs(
 }
 
 /// Borrow both endpoint pairs for the scalar scan in source traversal order.
-fn line_coordinates(segment: &LinePathSegment) -> [&Real; 4] {
+pub(crate) fn line_coordinates(segment: &LinePathSegment) -> [&Real; 4] {
     [
         &segment.start().x,
         &segment.start().y,
@@ -1514,11 +1514,7 @@ fn build_fragments(
     breakpoints: &[Vec<LineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<LineArrangementFragment>, LineArrangementError> {
-    let count = breakpoints
-        .iter()
-        .try_fold(0usize, |total, row| total.checked_add(row.windows(2).len()))
-        .ok_or(LineArrangementError::StorageUnavailable)?;
-    let mut fragments = arrangement_buffer(count).map_err(line_error_from_curve_cell_error)?;
+    let mut fragments = fragment_buffer(breakpoints).map_err(line_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_breakpoints(&window[0], &window[1], policy)? == Ordering::Equal {

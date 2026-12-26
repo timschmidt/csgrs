@@ -17,8 +17,8 @@ use hyperpath::{
 use hypersolve::AlgebraicRootRepresentation;
 
 thread_local! {
-    /// Refuse the first matching allocation on the requesting thread.
-    static ROW: Cell<Option<Layout>> = const { Cell::new(None) };
+    /// Requested layout and count of earlier matching rows to pass through.
+    static ROW: Cell<Option<(Layout, usize)>> = const { Cell::new(None) };
 }
 
 /// Inject one allocation failure in this integration binary.
@@ -34,7 +34,16 @@ unsafe impl GlobalAlloc for ContactAllocator {
     /// Disarm before returning null so diagnostics and retries can allocate.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if ROW
-            .try_with(|row| row.get() == Some(layout) && row.take().is_some())
+            .try_with(|row| {
+                let Some((target, skip)) = row.get() else {
+                    return false;
+                };
+                if target != layout {
+                    return false;
+                }
+                row.set(skip.checked_sub(1).map(|left| (target, left)));
+                skip == 0
+            })
             .unwrap_or(false)
         {
             std::ptr::null_mut()
@@ -52,7 +61,13 @@ unsafe impl GlobalAlloc for ContactAllocator {
 /// Arm a single layout only for the operation. Require a matching
 /// request before examining its outcome or allocating diagnostics.
 fn refuse<T>(layout: Layout, run: impl FnOnce() -> T) -> T {
-    ROW.set(Some(layout));
+    refuse_after(layout, 0, run)
+}
+
+/// Allow earlier tables of the same size to reach the system allocator.
+/// The targeted request must still occur on this thread.
+fn refuse_after<T>(layout: Layout, skip: usize, run: impl FnOnce() -> T) -> T {
+    ROW.set(Some((layout, skip)));
     let result = run();
     let remaining = ROW.take();
     assert!(remaining.is_none(), "no reservation for {layout:?}");
@@ -63,18 +78,28 @@ fn refuse<T>(layout: Layout, run: impl FnOnce() -> T) -> T {
 const POLICIES: [PredicatePolicy; 2] = [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512];
 
 /// The sole root of 2t³−1 in [0,1] requires one solver selection and
-/// one retained visit. Neither refusal can remove the crossing.
+/// one retained visit. Refusing the variable or constraint table,
+/// the root list or the mapped visit must preserve the failure.
 #[test]
 fn refused_contact_row_and_retry() {
     let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
     let lines = [LinePathSegment::new(p(0, 1), p(3, 1), PredicatePolicy::STRICT).unwrap()];
     for policy in POLICIES {
         let schedule = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
-        for layout in [
+        // A single solver variable and a single represented root can
+        // have identical layouts. Refuse each in construction order.
+        let rows = [
+            Layout::new::<hypersolve::Variable>(),
+            Layout::new::<hypersolve::Constraint>(),
             Layout::new::<AlgebraicRootRepresentation>(),
             Layout::new::<LineCubicBezierAlgebraicSupportRoot>(),
-        ] {
-            let result = refuse(layout, schedule);
+        ];
+        for (i, &layout) in rows.iter().enumerate() {
+            let skip = rows[..i]
+                .iter()
+                .filter(|&&earlier| earlier == layout)
+                .count();
+            let result = refuse_after(layout, skip, schedule);
             assert_eq!(
                 result.unwrap_err(),
                 LineCubicBezierArrangementError::ContactFailure(
@@ -83,6 +108,13 @@ fn refused_contact_row_and_retry() {
             );
             assert_eq!(schedule().unwrap().algebraic_breakpoints.len(), 1);
         }
+        #[cfg(feature = "dispatch-trace")]
+        check(
+            || schedule().unwrap(),
+            if cfg!(debug_assertions) { 381 } else { 377 },
+            35,
+            4,
+        );
     }
 }
 
@@ -753,5 +785,365 @@ fn line_nested_walk_storage() {
                 assert!(ids.into_iter().eq(edges.clone()));
             }
         }
+    }
+}
+
+/// One input of each kind, with a single transverse crossing. Seed two
+/// visits on each side, then grow both rows and emit two fragments each.
+fn family_layouts<L, C, E, F, G>() -> [Layout; 8] {
+    [
+        Layout::array::<L>(2).unwrap(),
+        Layout::array::<C>(2).unwrap(),
+        Layout::array::<L>(4).unwrap(),
+        Layout::array::<C>(4).unwrap(),
+        Layout::array::<E>(4).unwrap(),
+        Layout::array::<F>(2).unwrap(),
+        Layout::array::<G>(2).unwrap(),
+        Layout::new::<LinePathSegment>(),
+    ]
+}
+
+/// The vertical line cuts each curve at one half. Retries must retain
+/// both restrictions in the original chart, including the conic weight.
+#[test]
+fn family_split_storage() {
+    use hyperpath::{
+        CubicBezierRealBreakpoint, CubicBezierRealFragment, LineCubicBezierArrangementEvent,
+        LineQuadraticBezierArrangementError, LineQuadraticBezierArrangementEvent,
+        LineRationalQuadraticBezierArrangementError, LineRationalQuadraticBezierArrangementEvent,
+        MixedConicLineArrangementBreakpoint, MixedConicLineArrangementFragment,
+        MixedCubicLineArrangementBreakpoint, MixedCubicLineArrangementFragment,
+        MixedLineArrangementBreakpoint, MixedLineArrangementFragment, QuadraticBezier,
+        QuadraticBezierRealBreakpoint, QuadraticBezierRealFragment, RationalQuadraticBezier,
+        RationalQuadraticBezierRealBreakpoint, RationalQuadraticBezierRealFragment,
+        arrange_line_segments_with_quadratic_beziers,
+        arrange_line_segments_with_rational_quadratic_beziers,
+    };
+    for policy in POLICIES {
+        let lines = [line(policy)(3, -1, 3, 5)];
+        let q = [QuadraticBezier::new(p(0, 0), p(3, 8), p(6, 0))];
+        let c = [CubicBezier::new(p(0, 0), p(2, 4), p(4, 4), p(6, 0))];
+        let conic =
+            [RationalQuadraticBezier::new(p(0, 0), p(3, 3), p(6, 0), r(2), policy).unwrap()];
+        let quadratic = || arrange_line_segments_with_quadratic_beziers(&lines, &q, policy);
+        for layout in family_layouts::<
+            MixedLineArrangementBreakpoint,
+            QuadraticBezierRealBreakpoint,
+            LineQuadraticBezierArrangementEvent,
+            MixedLineArrangementFragment,
+            QuadraticBezierRealFragment,
+        >()
+        .into_iter()
+        .chain([Layout::new::<QuadraticBezier>()])
+        {
+            assert_eq!(
+                refuse(layout, quadratic).unwrap_err(),
+                LineQuadraticBezierArrangementError::StorageUnavailable
+            );
+            let report = quadratic().unwrap();
+            assert_eq!(report.lines, lines);
+            assert_eq!(report.curves, q);
+            assert_eq!(report.facts.input_exact.len, 10);
+            assert_eq!(report.facts.fragment_exact.len, 20);
+            assert_eq!(report.line_fragments.len(), 2);
+            assert_eq!(report.line_fragments[0].segment.end(), &p(3, 4));
+            assert_eq!(report.bezier_breakpoints[0][1].parameter, rq(1, 2));
+            let [left, right] = report.bezier_fragments.as_slice() else {
+                panic!("missing quadratic cut")
+            };
+            assert_eq!(left.end, right.start);
+            assert_eq!(left.curve.end(), &p(3, 4));
+            assert_eq!(left.curve.control(), &Point2::new(rq(3, 2), r(4)));
+            assert_eq!(right.curve.control(), &Point2::new(rq(9, 2), r(4)));
+            assert_eq!(report.cell_graph.edges.len(), 4);
+        }
+        let cubic = || arrange_line_segments_with_cubic_beziers(&lines, &c, policy);
+        for layout in family_layouts::<
+            MixedCubicLineArrangementBreakpoint,
+            CubicBezierRealBreakpoint,
+            LineCubicBezierArrangementEvent,
+            MixedCubicLineArrangementFragment,
+            CubicBezierRealFragment,
+        >()
+        .into_iter()
+        .chain([Layout::new::<CubicBezier>()])
+        {
+            assert_eq!(
+                refuse(layout, cubic).unwrap_err(),
+                LineCubicBezierArrangementError::StorageUnavailable
+            );
+            let report = cubic().unwrap();
+            assert_eq!(report.lines, lines);
+            assert_eq!(report.curves, c);
+            assert_eq!(report.facts.input_exact.len, 12);
+            assert_eq!(report.facts.fragment_exact.len, 24);
+            assert_eq!(report.line_fragments.len(), 2);
+            assert_eq!(report.line_fragments[0].segment.end(), &p(3, 3));
+            assert_eq!(report.cubic_breakpoints[0][1].parameter, rq(1, 2));
+            let [left, right] = report.cubic_fragments.as_slice() else {
+                panic!("missing cubic cut")
+            };
+            assert_eq!(left.end, right.start);
+            assert_eq!(left.curve.end(), &p(3, 3));
+            assert_eq!(left.curve.control1(), &p(2, 3));
+            assert_eq!(right.curve.control0(), &p(4, 3));
+            assert_eq!(report.cell_graph.edges.len(), 4);
+        }
+        let rational =
+            || arrange_line_segments_with_rational_quadratic_beziers(&lines, &conic, policy);
+        for layout in family_layouts::<
+            MixedConicLineArrangementBreakpoint,
+            RationalQuadraticBezierRealBreakpoint,
+            LineRationalQuadraticBezierArrangementEvent,
+            MixedConicLineArrangementFragment,
+            RationalQuadraticBezierRealFragment,
+        >() {
+            assert_eq!(
+                refuse(layout, rational).unwrap_err(),
+                LineRationalQuadraticBezierArrangementError::StorageUnavailable
+            );
+            let report = rational().unwrap();
+            assert_eq!(report.lines, lines);
+            assert_eq!(report.curves, conic);
+            assert_eq!(report.facts.input_exact.len, 11);
+            assert_eq!(report.facts.fragment_exact.len, 26);
+            assert_eq!(report.line_fragments.len(), 2);
+            assert_eq!(report.line_fragments[0].segment.end(), &p(3, 2));
+            assert_eq!(report.conic_breakpoints[0][1].parameter, rq(1, 2));
+            let [left, right] = report.conic_fragments.as_slice() else {
+                panic!("missing conic cut")
+            };
+            assert_eq!(left.end, right.start);
+            let cut = &left.end_control;
+            assert_eq!(cut, &right.start_control);
+            assert_eq!((&cut.x, &cut.y, &cut.w), (&rq(9, 2), &r(3), &rq(3, 2)));
+            assert_eq!(report.cell_graph.edges.len(), 4);
+        }
+        #[cfg(feature = "dispatch-trace")]
+        {
+            check(|| quadratic().unwrap(), 81, 9, 6);
+            check(|| cubic().unwrap(), 98, 11, 6);
+            check(|| rational().unwrap(), 90, 15, 4);
+            let remote = [10, 11, 12].map(|y| line(policy)(0, y, 6, y));
+            let chord = [line(policy)(-1, 3, 7, 3)];
+            check(
+                || arrange_line_segments_with_quadratic_beziers(&remote, &q, policy).unwrap(),
+                46,
+                4,
+                6,
+            );
+            check(
+                || arrange_line_segments_with_quadratic_beziers(&chord, &q, policy).unwrap(),
+                125,
+                21,
+                8,
+            );
+        }
+    }
+}
+
+/// A refused overlap visit must not become an unknown pair with a
+/// successful empty graph. The straight quadratic is B(t) = (6t, 0).
+#[test]
+fn family_overlap_storage() {
+    use hyperpath::{
+        LineQuadraticBezierArrangementError, LineQuadraticBezierIntersectionClass, QuadraticBezier,
+        QuadraticBezierRealBreakpoint, arrange_line_segments_with_quadratic_beziers,
+    };
+    for policy in POLICIES {
+        let lines = [line(policy)(1, 0, 5, 0)];
+        let q = [QuadraticBezier::new(p(0, 0), p(3, 0), p(6, 0))];
+        let run = || arrange_line_segments_with_quadratic_beziers(&lines, &q, policy);
+        let layout = Layout::array::<QuadraticBezierRealBreakpoint>(4).unwrap();
+        assert_eq!(
+            refuse(layout, run).unwrap_err(),
+            LineQuadraticBezierArrangementError::StorageUnavailable
+        );
+        let report = run().unwrap();
+        assert_eq!(
+            report.events[0].class,
+            LineQuadraticBezierIntersectionClass::Overlap
+        );
+        assert_eq!(report.line_fragments.len(), 1);
+        assert_eq!(report.bezier_fragments.len(), 3);
+        let common = &report.bezier_fragments[1];
+        assert_eq!(common.start.parameter, rq(1, 6));
+        assert_eq!(common.end.parameter, rq(5, 6));
+        assert_eq!(common.curve.start(), lines[0].start());
+        assert_eq!(common.curve.end(), lines[0].end());
+        assert!(!report.cell_graph.edges.is_empty());
+        #[cfg(feature = "dispatch-trace")]
+        check(|| run().unwrap(), 191, 24, 6);
+    }
+}
+
+/// Three distinct contacts along one line appear in its traversal
+/// order. Each family must identify its own refusal before merging.
+#[test]
+fn family_mixed_storage() {
+    use hyperpath::{
+        CubicBezierRealFragment, LineMixedBezierArrangementError as Mixed,
+        LineQuadraticBezierArrangementError, LineRationalQuadraticBezierArrangementError,
+        QuadraticBezier, QuadraticBezierRealFragment, RationalQuadraticBezier,
+        RationalQuadraticBezierRealFragment, arrange_line_segments_with_mixed_beziers,
+    };
+    for policy in POLICIES {
+        let lines = [line(policy)(3, -12, 3, 16)];
+        let q = [QuadraticBezier::new(p(0, 0), p(3, 8), p(6, 0))];
+        let high = [CubicBezier::new(p(0, 10), p(2, 14), p(4, 14), p(6, 10))];
+        let low =
+            [RationalQuadraticBezier::new(p(0, -10), p(3, -7), p(6, -10), r(2), policy).unwrap()];
+        let run = || arrange_line_segments_with_mixed_beziers(&lines, &q, &high, &low, policy);
+        for (layout, error) in [
+            (
+                Layout::array::<QuadraticBezierRealFragment>(2).unwrap(),
+                Mixed::Quadratic(LineQuadraticBezierArrangementError::StorageUnavailable),
+            ),
+            (
+                Layout::array::<CubicBezierRealFragment>(2).unwrap(),
+                Mixed::Cubic(LineCubicBezierArrangementError::StorageUnavailable),
+            ),
+            (
+                Layout::array::<RationalQuadraticBezierRealFragment>(2).unwrap(),
+                Mixed::RationalQuadratic(
+                    LineRationalQuadraticBezierArrangementError::StorageUnavailable,
+                ),
+            ),
+        ] {
+            assert_eq!(refuse(layout, run).unwrap_err(), error);
+            let report = run().unwrap();
+            assert!(
+                report.line_breakpoints[0]
+                    .iter()
+                    .map(|v| &v.point)
+                    .eq([-12, -8, 4, 13, 16].map(|y| p(3, y)).iter())
+            );
+            assert_eq!(report.line_fragments.len(), 4);
+            let pieces = report
+                .line_fragments
+                .into_iter()
+                .map(|f| f.segment)
+                .collect::<Vec<_>>();
+            let replay = arrange_line_segments(&pieces, policy).unwrap();
+            assert_eq!(replay.cell_graph.vertices.len(), 5);
+            assert_eq!(replay.cell_graph.edges.len(), 4);
+        }
+        #[cfg(feature = "dispatch-trace")]
+        check(|| run().unwrap(), 548, 55, 25);
+    }
+}
+
+/// The second pair must stage all three existing quadratic visits.
+/// Retry with reversed line discovery order relative to curve traversal.
+#[test]
+fn family_candidate_storage() {
+    use hyperpath::{
+        LineQuadraticBezierArrangementError, QuadraticBezier, QuadraticBezierRealBreakpoint,
+        arrange_line_segments_with_quadratic_beziers,
+    };
+    for policy in POLICIES {
+        let l = line(policy);
+        let lines = [l(3, -1, 3, 5), l(1, -1, 1, 5)];
+        let curves = [QuadraticBezier::new(p(0, 0), p(3, 8), p(6, 0))];
+        let run = || arrange_line_segments_with_quadratic_beziers(&lines, &curves, policy);
+        let layout = Layout::array::<QuadraticBezierRealBreakpoint>(3).unwrap();
+        assert_eq!(
+            refuse(layout, run).unwrap_err(),
+            LineQuadraticBezierArrangementError::StorageUnavailable
+        );
+        let report = run().unwrap();
+        assert!(
+            report.bezier_breakpoints[0]
+                .iter()
+                .map(|v| &v.parameter)
+                .eq([r(0), rq(1, 6), rq(1, 2), r(1)].iter())
+        );
+        assert_eq!(report.events[0].line, 0);
+        assert_eq!(report.events[1].line, 1);
+        assert_eq!(
+            report.line_fragments[2].segment.end(),
+            &Point2::new(r(1), rq(20, 9))
+        );
+    }
+}
+
+/// Retain the support record even when an inverse equation has
+/// no in-domain visit. A refusal must reach the caller before publication.
+#[test]
+fn family_support_storage() {
+    use hyperpath::{
+        LineCubicBezierSupportOverlapCandidate, LineRationalQuadraticBezierArrangementError,
+        LineRationalQuadraticBezierSupportOverlapCandidate, RationalQuadraticBezier,
+        arrange_line_segments_with_rational_quadratic_beziers,
+    };
+    for policy in POLICIES {
+        let l = line(policy);
+        let lines = [l(2, 0, 6, 0)];
+        let curves = [CubicBezier::new(p(0, 0), p(1, 0), p(7, 0), p(8, 0))];
+        let run = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
+        for layout in [
+            Layout::array::<hyperpath::LineCubicBezierInverseBoundaryRoots>(2).unwrap(),
+            Layout::new::<hypersolve::Variable>(),
+            Layout::new::<hypersolve::Constraint>(),
+        ] {
+            assert_eq!(
+                refuse(layout, run).unwrap_err(),
+                LineCubicBezierArrangementError::ContactFailure(
+                    BezierContactFailure::StorageUnavailable
+                )
+            );
+            assert_eq!(run().unwrap().support_overlaps.len(), 1);
+        }
+        let layout = Layout::array::<LineCubicBezierSupportOverlapCandidate>(4).unwrap();
+        assert_eq!(
+            refuse(layout, run).unwrap_err(),
+            LineCubicBezierArrangementError::StorageUnavailable
+        );
+        #[cfg(feature = "dispatch-trace")]
+        check(|| run().unwrap(), 998, 62, 4);
+        let report = run().unwrap();
+        assert_eq!(report.support_overlaps.len(), 1);
+        assert_eq!(report.algebraic_overlap_breakpoints.len(), 6);
+        let support = &report.support_overlaps[0].overlap;
+        assert_eq!(
+            Some(support),
+            report.events[0].intersection.support_overlap.as_ref()
+        );
+        assert_eq!(support.inverse_boundary_roots[0].value, r(2));
+        assert_eq!(support.inverse_boundary_roots[1].value, r(6));
+
+        let lines = [l(5, 0, 6, 0)];
+        let curves =
+            [RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap()];
+        let run = || arrange_line_segments_with_rational_quadratic_beziers(&lines, &curves, policy);
+        for layout in [
+            Layout::array::<hyperpath::LineRationalQuadraticBezierInverseBoundaryRoots>(2).unwrap(),
+            Layout::new::<hypersolve::Variable>(),
+            Layout::new::<hypersolve::Constraint>(),
+        ] {
+            assert_eq!(
+                refuse(layout, run).unwrap_err(),
+                LineRationalQuadraticBezierArrangementError::ContactFailure(
+                    BezierContactFailure::StorageUnavailable
+                )
+            );
+            assert_eq!(run().unwrap().support_overlaps.len(), 1);
+        }
+        let layout =
+            Layout::array::<LineRationalQuadraticBezierSupportOverlapCandidate>(4).unwrap();
+        assert_eq!(
+            refuse(layout, run).unwrap_err(),
+            LineRationalQuadraticBezierArrangementError::StorageUnavailable
+        );
+        #[cfg(feature = "dispatch-trace")]
+        check(|| run().unwrap(), 177, 44, 7);
+        let report = run().unwrap();
+        assert_eq!(report.support_overlaps.len(), 1);
+        let rows = &report.support_overlaps[0].overlap.inverse_boundary_roots;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].value, r(5));
+        assert_eq!(rows[1].value, r(6));
+        assert!(rows.iter().all(|row| row.roots.is_empty()));
+        assert!(report.algebraic_breakpoints.is_empty());
     }
 }

@@ -347,6 +347,70 @@ pub(crate) fn arrangement_buffer<T>(count: usize) -> Result<Vec<T>, CurveArrange
     Ok(values)
 }
 
+/// Keep two endpoint visits per source, even for a closed curve. Reserve
+/// the row before evaluating the endpoints in traversal order.
+pub(crate) fn endpoint_rows<S, T>(
+    sources: &[S],
+    endpoints: impl Fn(usize, &S) -> [T; 2],
+) -> Result<Vec<Vec<T>>, CurveArrangementCellError> {
+    let mut rows = arrangement_buffer(sources.len())?;
+    for (index, source) in sources.iter().enumerate() {
+        let mut row = arrangement_buffer(2)?;
+        row.extend(endpoints(index, source));
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// Reserve one restriction per adjacent pair of visits. Check the sum
+/// across all sources and the resulting byte layout. Equal images at
+/// distinct parameters can still delimit a nonconstant restriction.
+pub(crate) fn fragment_buffer<T, B>(rows: &[Vec<B>]) -> Result<Vec<T>, CurveArrangementCellError> {
+    let count = rows
+        .iter()
+        .try_fold(0usize, |n, row| n.checked_add(row.windows(2).len()))
+        .ok_or(CurveArrangementCellError::StorageUnavailable)?;
+    arrangement_buffer(count)
+}
+
+/// Compact sorted visits in place, keeping the first witness of each
+/// run. Compare the last survivor with the next visit in that order.
+/// The caller discards the private row on the first undecided comparison.
+pub(crate) fn dedup_visits<T, E>(
+    row: &mut Vec<T>,
+    same: impl Fn(&T, &T) -> Result<bool, E>,
+) -> Result<(), E> {
+    let mut kept = 0;
+    for index in 0..row.len() {
+        if kept > 0 && same(&row[kept - 1], &row[index])? {
+            continue;
+        }
+        if kept != index {
+            row.swap(kept, index);
+        }
+        kept += 1;
+    }
+    row.truncate(kept);
+    Ok(())
+}
+
+/// Tied visits retain their earliest witness. An undecided comparison
+/// after a tie must stop before the following pair is examined.
+#[test]
+fn dedup_visit_order() {
+    let mut row = vec![(1, 'a'), (1, 'b'), (2, 'c'), (2, 'd'), (3, 'e')];
+    let mut failed = row.clone();
+    dedup_visits(&mut row, |a, b| Ok::<_, ()>(a.0 == b.0)).unwrap();
+    assert_eq!(row, [(1, 'a'), (2, 'c'), (3, 'e')]);
+    let result = dedup_visits(&mut failed, |a, b| match (a.1, b.1) {
+        ('a', 'b') => Ok(true),
+        ('a', 'c') => Ok(false),
+        ('c', 'd') => Err(2),
+        pair => panic!("unexpected comparison {pair:?}"),
+    });
+    assert_eq!(result, Err(2));
+}
+
 /// Even a representable entry count can overflow the byte layout.
 /// No allocation is needed to reject it or to reserve an empty list.
 #[test]

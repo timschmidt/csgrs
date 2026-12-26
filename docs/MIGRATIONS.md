@@ -17,7 +17,7 @@ when enough storage is available.
 | `ExplicitArcArrangementError` | Arc event and visit lists, restrictions, retained sources and graph |
 | `LineArrangementError` | Line and arc splits, pair events, retained sources and both line and curved graphs |
 | `CurveArrangementCellError` | Conversion, incidence, ordering, walk and role buffers |
-| `LineQuadraticBezierArrangementError`, `LineCubicBezierArrangementError`, `LineRationalQuadraticBezierArrangementError` | Curved graph construction in each scheduler |
+| `LineQuadraticBezierArrangementError`, `LineCubicBezierArrangementError`, `LineRationalQuadraticBezierArrangementError` | Native visits, pair events, overlap candidate lists, fragments, source copies and curved graphs |
 | `LineMixedBezierArrangementError` | Merged line cuts, cubic return splits, boxes, envelopes, pair proofs and combined graph |
 
 Handle `LineArrangementError::StorageUnavailable` even for a line-only
@@ -25,16 +25,21 @@ arrangement. The mixed scheduler keeps each family failure in its
 existing wrapper. Its initial line/arc pass can report
 `LineMixedBezierArrangementError::Arc(LineArrangementError::StorageUnavailable)`
 even when the arc slice is empty.
-A cubic or conic contact proof can still return
-`ContactFailure(BezierContactFailure::StorageUnavailable)`.
+For a quadratic overlap, a refused candidate row stops the schedule.
+An `Unknown` event can still identify an unresolved geometric comparison.
+For cubic and conic contacts, reservation of the solver variable,
+constraint or inverse boundary rows can return
+`ContactFailure(BezierContactFailure::StorageUnavailable)`. This error
+also covers checked storage within the contact proof.
 An interior probe can leave `CurveArrangementLoopRoleBlocker::StorageUnavailable`
 on a retained face. Check the role before using its depth or point.
 
 A required reservation failure includes an unrepresentable byte layout.
 It supplies no partial arrangement. Do not drop cuts or infer disjointness.
 These checks impose no aggregate memory cap. Other allocations, including
-some family schedules, stable sorting scratch,
-predicate internals and scalar clones, can still fail outside this contract.
+algebraic sequence and span records, stable sorting scratch, expression
+construction, predicate internals and scalar clones, can still fail
+outside this contract.
 
 ## Hyperpath cubic ray decisions (2026-12-25)
 

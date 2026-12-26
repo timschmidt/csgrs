@@ -20,21 +20,23 @@ use crate::arc::{ExplicitArcPointClassification, ExplicitCircularArc};
 use crate::arrangement::{
     ExplicitArcArrangementFragment, ExplicitArcSetArrangementEvent, LineArcArrangementEvent,
     LineArrangementBreakpoint, LineArrangementError, LineArrangementEvent,
-    arrange_line_segments_with_explicit_arcs,
+    arrange_line_segments_with_explicit_arcs, line_coordinates,
 };
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
-use crate::bezier_arrangement::{derivative_cubic_real, eval_quadratic_at_real};
+use crate::bezier_arrangement::{
+    cubic_coordinates, derivative_cubic_real, eval_quadratic_at_real, quadratic_coordinates,
+};
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, arrangement_buffer,
-    build_line_mixed_bezier_cell_graph, push_arrangement_entry, stationary_endpoint_direction,
-    vector_is_zero,
+    build_line_mixed_bezier_cell_graph, dedup_visits, fragment_buffer, push_arrangement_entry,
+    stationary_endpoint_direction, vector_is_zero,
 };
-use crate::mixed_bezier_arrangement::compare_line_parameters;
 use crate::mixed_bezier_arrangement::{
     LineQuadraticBezierArrangementError, LineQuadraticBezierArrangementEvent,
     MixedLineArrangementBreakpoint, MixedLineArrangementFragment, QuadraticBezierRealFragment,
     arrange_line_segments_with_quadratic_beziers,
 };
+use crate::mixed_bezier_arrangement::{compare_line_parameters, seed_line_breakpoints};
 use crate::mixed_conic_arrangement::{
     LineRationalQuadraticBezierAlgebraicBreakpoint,
     LineRationalQuadraticBezierAlgebraicBreakpointOrder,
@@ -557,7 +559,8 @@ pub fn arrange_line_segments_with_mixed_curves(
     )
     .map_err(LineMixedBezierArrangementError::RationalQuadratic)?;
 
-    let mut line_breakpoints = seed_line_breakpoints(lines)?;
+    let mut line_breakpoints =
+        seed_line_breakpoints(lines).map_err(mixed_error_from_curve_cell_error)?;
     merge_arc_line_breakpoints(&mut line_breakpoints, &arc_report.line_breakpoints, policy)?;
     merge_quadratic_line_breakpoints(
         &mut line_breakpoints,
@@ -716,20 +719,6 @@ fn mixed_error_from_curve_cell_error(
     }
 }
 
-/// Initialize each line chart with its own projected endpoints before family merges.
-fn seed_line_breakpoints(
-    lines: &[LinePathSegment],
-) -> Result<Vec<Vec<MixedLineArrangementBreakpoint>>, LineMixedBezierArrangementError> {
-    let mut rows = arrangement_buffer(lines.len()).map_err(mixed_error_from_curve_cell_error)?;
-    for (line_index, line) in lines.iter().enumerate() {
-        let mut row = arrangement_buffer(2).map_err(mixed_error_from_curve_cell_error)?;
-        row.push(line_breakpoint(line_index, line, line.start().clone()));
-        row.push(line_breakpoint(line_index, line, line.end().clone()));
-        rows.push(row);
-    }
-    Ok(rows)
-}
-
 /// Copy line-line and line-arc visits from the arc scheduler, retaining the original
 /// segment and projection ratio.
 fn merge_arc_line_breakpoints(
@@ -833,27 +822,6 @@ fn insert_line_breakpoint(
     push_arrangement_entry(breakpoints, point).map_err(mixed_error_from_curve_cell_error)
 }
 
-/// Project the displacement onto the segment direction and retain squared length as the
-/// denominator.
-fn line_breakpoint(
-    line_index: usize,
-    line: &LinePathSegment,
-    point: Point2,
-) -> MixedLineArrangementBreakpoint {
-    let dx = line.end().x.clone() - line.start().x.clone();
-    let dy = line.end().y.clone() - line.start().y.clone();
-    let px = point.x.clone() - line.start().x.clone();
-    let py = point.y.clone() - line.start().y.clone();
-    let parameter_numerator = px * dx.clone() + py * dy.clone();
-    let parameter_denominator = dx.clone() * dx + dy.clone() * dy;
-    MixedLineArrangementBreakpoint {
-        line: line_index,
-        point,
-        parameter_numerator,
-        parameter_denominator,
-    }
-}
-
 /// Compare every pair before sorting. The sort assumes those decisions remain available.
 /// Merge neighboring equal points only after exact replay.
 fn sort_and_dedup_line_breakpoints(
@@ -872,19 +840,11 @@ fn sort_and_dedup_line_breakpoints(
             compare_line_parameters(left, right, policy)
                 .expect("merged line breakpoint order was certified before sorting")
         });
-        let mut deduped: Vec<MixedLineArrangementBreakpoint> = Vec::new();
-        for point in points.drain(..) {
-            if let Some(last) = deduped.last() {
-                match point2_equal(&last.point, &point.point, policy).value() {
-                    Some(true) => continue,
-                    Some(false) => {}
-                    None => return Err(LineMixedBezierArrangementError::UndecidablePointEquality),
-                }
-            }
-            push_arrangement_entry(&mut deduped, point)
-                .map_err(mixed_error_from_curve_cell_error)?;
-        }
-        *points = deduped;
+        dedup_visits(points, |last, point| {
+            point2_equal(&last.point, &point.point, policy)
+                .value()
+                .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)
+        })?;
     }
     Ok(())
 }
@@ -895,27 +855,28 @@ fn build_line_fragments(
     breakpoints: &[Vec<MixedLineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<MixedLineArrangementFragment>, LineMixedBezierArrangementError> {
-    let mut fragments = Vec::new();
+    let mut fragments = fragment_buffer(breakpoints).map_err(mixed_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
-            if compare_line_parameters(&window[0], &window[1], policy) == Some(Ordering::Equal) {
+            if compare_line_parameters(&window[0], &window[1], policy).ok_or(
+                LineMixedBezierArrangementError::UndecidableLineOrder {
+                    line: window[0].line,
+                },
+            )? == Ordering::Equal
+            {
                 continue;
             }
-            push_arrangement_entry(
-                &mut fragments,
-                MixedLineArrangementFragment {
-                    source_line: window[0].line,
-                    start: window[0].clone(),
-                    end: window[1].clone(),
-                    segment: LinePathSegment::new(
-                        window[0].point.clone(),
-                        window[1].point.clone(),
-                        policy,
-                    )
-                    .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?,
-                },
-            )
-            .map_err(mixed_error_from_curve_cell_error)?;
+            fragments.push(MixedLineArrangementFragment {
+                source_line: window[0].line,
+                start: window[0].clone(),
+                end: window[1].clone(),
+                segment: LinePathSegment::new(
+                    window[0].point.clone(),
+                    window[1].point.clone(),
+                    policy,
+                )
+                .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?,
+            });
         }
     }
     Ok(fragments)
@@ -2136,14 +2097,7 @@ fn input_exact_facts(
 ) -> RealExactSetFacts {
     let values = lines
         .iter()
-        .flat_map(|line| {
-            [
-                &line.start().x,
-                &line.start().y,
-                &line.end().x,
-                &line.end().y,
-            ]
-        })
+        .flat_map(line_coordinates)
         .chain(arcs.iter().flat_map(|arc| {
             [
                 &arc.center().x,
@@ -2155,28 +2109,8 @@ fn input_exact_facts(
                 &arc.end().y,
             ]
         }))
-        .chain(quadratics.iter().flat_map(|curve| {
-            [
-                &curve.start().x,
-                &curve.start().y,
-                &curve.control().x,
-                &curve.control().y,
-                &curve.end().x,
-                &curve.end().y,
-            ]
-        }))
-        .chain(cubics.iter().flat_map(|curve| {
-            [
-                &curve.start().x,
-                &curve.start().y,
-                &curve.control0().x,
-                &curve.control0().y,
-                &curve.control1().x,
-                &curve.control1().y,
-                &curve.end().x,
-                &curve.end().y,
-            ]
-        }))
+        .chain(quadratics.iter().flat_map(quadratic_coordinates))
+        .chain(cubics.iter().flat_map(cubic_coordinates))
         .chain(conics.iter().flat_map(|curve| {
             [
                 &curve.start().x,
@@ -2202,14 +2136,7 @@ fn fragment_exact_facts(
 ) -> RealExactSetFacts {
     let values = lines
         .iter()
-        .flat_map(|fragment| {
-            [
-                &fragment.segment.start().x,
-                &fragment.segment.start().y,
-                &fragment.segment.end().x,
-                &fragment.segment.end().y,
-            ]
-        })
+        .flat_map(|fragment| line_coordinates(&fragment.segment))
         .chain(arcs.iter().flat_map(|fragment| {
             [
                 &fragment.arc.center().x,
@@ -2221,28 +2148,16 @@ fn fragment_exact_facts(
                 &fragment.arc.end().y,
             ]
         }))
-        .chain(quadratics.iter().flat_map(|fragment| {
-            [
-                &fragment.curve.start().x,
-                &fragment.curve.start().y,
-                &fragment.curve.control().x,
-                &fragment.curve.control().y,
-                &fragment.curve.end().x,
-                &fragment.curve.end().y,
-            ]
-        }))
-        .chain(cubics.iter().flat_map(|fragment| {
-            [
-                &fragment.curve.start().x,
-                &fragment.curve.start().y,
-                &fragment.curve.control0().x,
-                &fragment.curve.control0().y,
-                &fragment.curve.control1().x,
-                &fragment.curve.control1().y,
-                &fragment.curve.end().x,
-                &fragment.curve.end().y,
-            ]
-        }))
+        .chain(
+            quadratics
+                .iter()
+                .flat_map(|fragment| quadratic_coordinates(&fragment.curve)),
+        )
+        .chain(
+            cubics
+                .iter()
+                .flat_map(|fragment| cubic_coordinates(&fragment.curve)),
+        )
         .chain(conics.iter().flat_map(|fragment| {
             [
                 &fragment.start_control.x,

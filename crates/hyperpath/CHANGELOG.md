@@ -8,6 +8,11 @@ graphs. A failed required reservation stops the arrangement.
 The mixed scheduler can return the line/arc error even with no arcs.
 An optional interior probe keeps its own loop blocker.
 
+Line/Bézier schedules now report failed reservations for native
+visits, events, fragments and retained sources. A quadratic overlap
+keeps storage failures separate from unresolved comparisons. Cubic
+and conic contact errors also cover solver table reservations.
+
 Cubic ray tests now compare selected roots at overlapping bounds.
 Loop reports distinguish solver refusals from an unsuccessful search
 for an interior point. A lone bounded face can retain depth zero

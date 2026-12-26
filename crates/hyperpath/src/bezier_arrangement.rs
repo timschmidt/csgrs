@@ -28,7 +28,7 @@ use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadr
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, arrangement_buffer,
     build_cubic_cell_graph, build_quadratic_cell_graph, build_rational_quadratic_cell_graph,
-    retain_sources, vector_is_zero,
+    fragment_buffer, retain_sources, vector_is_zero,
 };
 use crate::segment::{Axis, LinePathSegment};
 
@@ -116,11 +116,23 @@ pub struct LineQuadraticBezierIntersectionReport {
 /// whether two curves meet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BezierContactFailure {
-    /// A checked reservation for a proof or its selected visits failed.
+    /// A checked reservation for the one-variable equation, boundary
+    /// rows, proof or selected visits failed. Expression nodes, names
+    /// and scalar internals can still allocate separately.
     StorageUnavailable,
     /// The active solver scope denied work. Its receipt distinguishes
     /// cancellation from refinement, promotion and coefficient limits.
     WorkDenied,
+}
+
+/// Reserve the one binding and one residual shared by cubic support
+/// and inverse-boundary problems before constructing the expression.
+/// Either refused table makes this contact unavailable for scheduling.
+fn contact_problem() -> Result<Problem, BezierContactFailure> {
+    Ok(Problem {
+        variables: arrangement_buffer(1).map_err(|_| BezierContactFailure::StorageUnavailable)?,
+        constraints: arrangement_buffer(1).map_err(|_| BezierContactFailure::StorageUnavailable)?,
+    })
 }
 
 impl BezierContactFailure {
@@ -1269,19 +1281,6 @@ fn insert_breakpoint(
     Ok(())
 }
 
-/// Every consecutive pair of distinct cuts yields one restriction,
-/// including intervals whose endpoints have the same image. Check the
-/// sum across all sources before reserving the fragment list.
-fn fragment_buffer<T>(
-    rows: &[Vec<BezierArrangementBreakpoint>],
-) -> Result<Vec<T>, BezierArrangementError> {
-    let count = rows
-        .iter()
-        .try_fold(0usize, |count, row| count.checked_add(row.windows(2).len()))
-        .ok_or(BezierArrangementError::StorageUnavailable)?;
-    arrangement_buffer(count).map_err(bezier_error_from_curve_cell_error)
-}
-
 /// Compare exact rational values so equivalent fractions share a cut. Report an
 /// undecided comparison separately from equality.
 fn compare_parameters(
@@ -1301,7 +1300,7 @@ fn build_quadratic_fragments(
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<QuadraticBezierArrangementFragment>, BezierArrangementError> {
-    let mut fragments = fragment_buffer(breakpoints)?;
+    let mut fragments = fragment_buffer(breakpoints).map_err(bezier_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_parameters(window[0].parameter, window[1].parameter, policy)?
@@ -1328,7 +1327,7 @@ fn build_cubic_fragments(
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<CubicBezierArrangementFragment>, BezierArrangementError> {
-    let mut fragments = fragment_buffer(breakpoints)?;
+    let mut fragments = fragment_buffer(breakpoints).map_err(bezier_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_parameters(window[0].parameter, window[1].parameter, policy)?
@@ -1355,7 +1354,7 @@ fn build_rational_quadratic_fragments(
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<RationalQuadraticBezierArrangementFragment>, BezierArrangementError> {
-    let mut fragments = fragment_buffer(breakpoints)?;
+    let mut fragments = fragment_buffer(breakpoints).map_err(bezier_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_parameters(window[0].parameter, window[1].parameter, policy)?
@@ -1495,33 +1494,47 @@ pub(crate) fn homogeneous_derivative_real(
 /// Stream scalar representation facts from all three affine controls of each
 /// quadratic restriction, counting shared endpoints per occurrence.
 fn quadratic_fragment_facts(fragments: &[QuadraticBezierArrangementFragment]) -> RealExactSetFacts {
-    Real::exact_set_facts(fragments.iter().flat_map(|fragment| {
-        [
-            &fragment.curve.start().x,
-            &fragment.curve.start().y,
-            &fragment.curve.control().x,
-            &fragment.curve.control().y,
-            &fragment.curve.end().x,
-            &fragment.curve.end().y,
-        ]
-    }))
+    Real::exact_set_facts(
+        fragments
+            .iter()
+            .flat_map(|fragment| quadratic_coordinates(&fragment.curve)),
+    )
+}
+
+/// Borrow the 6 control coordinates in traversal order, including both endpoints.
+pub(crate) fn quadratic_coordinates(curve: &QuadraticBezier) -> [&Real; 6] {
+    [
+        &curve.start().x,
+        &curve.start().y,
+        &curve.control().x,
+        &curve.control().y,
+        &curve.end().x,
+        &curve.end().y,
+    ]
 }
 
 /// Scan the four controls per cubic in traversal order. Source parameters and graph
 /// predicates do not enter these scalar facts.
 fn cubic_fragment_facts(fragments: &[CubicBezierArrangementFragment]) -> RealExactSetFacts {
-    Real::exact_set_facts(fragments.iter().flat_map(|fragment| {
-        [
-            &fragment.curve.start().x,
-            &fragment.curve.start().y,
-            &fragment.curve.control0().x,
-            &fragment.curve.control0().y,
-            &fragment.curve.control1().x,
-            &fragment.curve.control1().y,
-            &fragment.curve.end().x,
-            &fragment.curve.end().y,
-        ]
-    }))
+    Real::exact_set_facts(
+        fragments
+            .iter()
+            .flat_map(|fragment| cubic_coordinates(&fragment.curve)),
+    )
+}
+
+/// Borrow the 8 control coordinates in traversal order, including both endpoints.
+pub(crate) fn cubic_coordinates(curve: &CubicBezier) -> [&Real; 8] {
+    [
+        &curve.start().x,
+        &curve.start().y,
+        &curve.control0().x,
+        &curve.control0().y,
+        &curve.control1().x,
+        &curve.control1().y,
+        &curve.end().x,
+        &curve.end().y,
+    ]
 }
 
 /// Stream the nine homogeneous coordinates per restriction, including weights
@@ -1827,7 +1840,15 @@ fn true_cubic_algebraic_support_report_from_polynomial(
         Some(Ordering::Less | Ordering::Greater) => {}
         Some(Ordering::Equal) | None => return line_cubic_unknown_report(),
     }
-    let mut problem = Problem::default();
+    let mut problem = match contact_problem() {
+        Ok(problem) => problem,
+        Err(reason) => {
+            return LineCubicBezierIntersectionReport {
+                class: LineCubicBezierIntersectionClass::ContactFailure(reason),
+                ..line_cubic_unknown_report()
+            };
+        }
+    };
     let parameter = problem.add_variable("line_cubic_parameter", Real::zero());
     let t = Expr::symbol(parameter.into(), "line_cubic_parameter");
     let residual = Expr::real(d)
@@ -3008,7 +3029,7 @@ fn cubic_inverse_boundary_roots(
     axis: Axis,
     policy: PredicatePolicy,
 ) -> Result<Vec<LineCubicBezierInverseBoundaryRoots>, BezierContactFailure> {
-    [
+    let boundaries = [
         (
             LineCubicBezierInverseBoundarySource::SegmentStart,
             varying_coordinate(segment.start(), axis),
@@ -3017,16 +3038,17 @@ fn cubic_inverse_boundary_roots(
             LineCubicBezierInverseBoundarySource::SegmentEnd,
             varying_coordinate(segment.end(), axis),
         ),
-    ]
-    .into_iter()
-    .map(|(source, value)| {
-        Ok(LineCubicBezierInverseBoundaryRoots {
+    ];
+    let mut retained = arrangement_buffer(boundaries.len())
+        .map_err(|_| BezierContactFailure::StorageUnavailable)?;
+    for (source, value) in boundaries {
+        retained.push(LineCubicBezierInverseBoundaryRoots {
             source,
             roots: represent_cubic_varying_roots(curve, axis, value.clone(), policy)?,
             value,
-        })
-    })
-    .collect()
+        });
+    }
+    Ok(retained)
 }
 
 /// Isolate the varying coordinate minus the boundary value. Preserve extrapolated
@@ -3039,7 +3061,7 @@ fn represent_cubic_varying_roots(
     policy: PredicatePolicy,
 ) -> Result<Vec<LineCubicBezierAlgebraicInverseRoot>, BezierContactFailure> {
     let (a, b, c, d) = cubic_varying_coordinate_polynomial(curve, axis, value);
-    let mut problem = Problem::default();
+    let mut problem = contact_problem()?;
     let parameter = problem.add_variable("cubic_inverse_parameter", Real::zero());
     let t = Expr::symbol(parameter.into(), "cubic_inverse_parameter");
     let residual = Expr::real(d)
@@ -3430,7 +3452,8 @@ fn rational_quadratic_inverse_boundary_roots(
             varying_coordinate(segment.end(), axis),
         ),
     ];
-    let mut retained = Vec::with_capacity(2);
+    let mut retained = arrangement_buffer(boundaries.len())
+        .map_err(|_| BezierContactFailure::StorageUnavailable)?;
     for (source, value) in boundaries {
         if retained.iter().any(
             |existing: &LineRationalQuadraticBezierInverseBoundaryRoots| {
@@ -3483,7 +3506,7 @@ fn represent_rational_quadratic_inverse_roots(
         return Ok(Vec::new());
     }
 
-    let mut problem = Problem::default();
+    let mut problem = contact_problem()?;
     let parameter = problem.add_variable("line_conic_inverse_parameter", Real::zero());
     let t = Expr::symbol(parameter.into(), "line_conic_inverse_parameter");
     let residual = Expr::real(c) + Expr::real(b) * t.clone() + Expr::real(a) * t.clone().powi(2);
