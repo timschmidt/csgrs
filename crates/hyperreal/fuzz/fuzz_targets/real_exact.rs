@@ -2,7 +2,8 @@
 //! Check specialized results against rational arithmetic, including parameter
 //! reconstruction, normalized coordinates, sign facts and JSON/CBOR replay.
 //! The compact supporting-line path may decline ineligible intermediates.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
 #![no_main]
 
 use arbitrary::Arbitrary;

@@ -10,10 +10,22 @@ Run the deterministic decoder, mesh sequence, prism and export regressions
 from the repository root with `cargo test --locked --manifest-path fuzz/Cargo.toml --lib`.
 The unpublished library shares these checks with the fuzz binaries.
 
-To read each harness's input domain and assertions, run
-`cargo doc --locked --manifest-path fuzz/Cargo.toml --bins --no-deps --document-private-items`
-from the repository root. Explicit binary selection includes the targets
-that Cargo skips by default.
+To read each harness's input domain and assertions, build the shared library
+pages first so that links from the binaries resolve. From the repository
+root, run both commands with the same target directory.
+
+```sh
+cargo doc --locked --manifest-path fuzz/Cargo.toml --lib --no-deps --document-private-items
+cargo doc --locked --manifest-path fuzz/Cargo.toml --bins --no-deps --document-private-items
+```
+
+Explicit binary selection includes the targets that Cargo skips by default.
+Each binary's crate page describes the [generated driver](driver.md) and
+shows the exact input and return types of its runner. Check these when
+replaying a short input or interpreting a corpus rejection. For a crate's
+own fuzz package, use its manifest and add `--all-features` to include
+feature-gated targets. Keep the output directories separate across packages
+because some binaries share names.
 
 Install the nightly fuzz driver and list targets as follows.
 

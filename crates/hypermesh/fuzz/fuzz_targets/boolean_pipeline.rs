@@ -1,6 +1,11 @@
 //! Exercise Boolean operations on two or three rational polyhedra. Optional
 //! subdivision and an additional shell on the first operand stress source
 //! reconstruction. Each mode checks the claims of one public call pattern.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 48]) -> ()`"
+)]
 #![cfg_attr(not(test), no_main)]
 
 #[path = "support/planar_edges.rs"]

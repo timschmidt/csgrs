@@ -1,7 +1,8 @@
 //! Closes split quadratics with straight chords and queries admitted even–odd
 //! regions. Other cases query the loop roles of two nested squares and exercise
 //! signed area contributions of rational quadratics with positive middle weight.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

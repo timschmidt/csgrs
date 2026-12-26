@@ -1,7 +1,8 @@
 //! Checks endpoints, squared length and midpoint abscissa after translating a
 //! quarter-turned unit segment by each pair of eight Hyperreal structural
 //! kinds. The fixed cases run independently of the input bytes.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(_data: &[u8]) -> ()`")]
 #![no_main]
 
 use hypercurve::{LineSeg2, Point2, PredicatePolicy, Similarity2};

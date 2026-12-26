@@ -3,6 +3,8 @@
 //! Check source attribution on their fragments, then use the last four bytes
 //! for an axis crossing with a known intersection. The fixed square must
 //! have four edges and a bounded face of doubled signed area 32.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 
 use hyperlimit::{PredicatePolicy, SegmentIntersection};
 use hyperpath::{

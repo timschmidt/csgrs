@@ -10,7 +10,8 @@
 //! surface triangulation and, for nonempty input, unit extrusion independently.
 //! The B-spline path case checks only a successful finite polyline projection.
 //! Check local mesh receipts separately from analytic fidelity.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/curve_profiles.rs"]

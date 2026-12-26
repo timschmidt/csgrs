@@ -3,7 +3,8 @@
 //! sign queries exercise their fallbacks, including the mixed term aπ + be.
 //! Addition, multiplication, squaring and negation also check the sample error
 //! by cross-multiplying the original integer inputs on each requested grid.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
 #![no_main]
 
 use arbitrary::Arbitrary;

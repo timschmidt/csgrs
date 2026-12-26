@@ -2,7 +2,8 @@
 //! Rational inputs use positive Euclidean weights or homogeneous controls with
 //! signed interior weights. Accepted NURBS also exercise insertion and attempted
 //! removal of the interior knot at one.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

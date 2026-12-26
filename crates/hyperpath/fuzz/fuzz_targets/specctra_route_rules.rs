@@ -1,5 +1,7 @@
 //! Use six bytes to vary rule scope, signed dimensions and grid denominator.
 //! Check exact record replay for valid rules and rejection of invalid values.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperpath::{

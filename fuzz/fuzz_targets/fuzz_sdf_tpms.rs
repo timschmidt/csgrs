@@ -2,7 +2,8 @@
 //! families and a constant field. The constant case must produce the empty
 //! sampled mesh for valid dimensions and a typed rejection at resolution one.
 //! Other families check the row indices of each successful mesh.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use csgrs::solid;

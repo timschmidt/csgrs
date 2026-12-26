@@ -1,4 +1,6 @@
 //! Project exact integer reflections at varying heights and check perturbations and wrong operand kinds.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_line_symmetry.rs"]

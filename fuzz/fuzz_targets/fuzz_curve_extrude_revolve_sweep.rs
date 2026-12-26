@@ -7,7 +7,8 @@
 //! Revolution, 1–8 point sweeps and twisted extrusions may reject the
 //! decoded parameters. Check successful meshes for closed edge pairing
 //! without claiming that they are embedded or free of self-intersections.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use csgrs_fuzz::input::{at_least_tolerance, clamp_real, decode_real};

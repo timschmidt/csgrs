@@ -1,5 +1,7 @@
 //! Generate an inclusive window around |Δx|, with arbitrary normal displacement
 //! and a lower bound clipped at zero. Zero slack exercises both equalities.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_distance_range.rs"]

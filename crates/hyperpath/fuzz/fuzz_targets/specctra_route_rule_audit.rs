@@ -1,5 +1,7 @@
 //! Compare width admission for one integer-grid trace with the integer width threshold.
 //! Seven bytes select the positive denominator, dimensions and global or net-layer scope.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlimit::PredicatePolicy;

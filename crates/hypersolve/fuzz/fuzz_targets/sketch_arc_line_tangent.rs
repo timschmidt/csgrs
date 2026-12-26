@@ -1,4 +1,6 @@
 //! Exercise selected arc-line endpoint contact, signed orientation and invalid operand domains.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_arc_line_tangent.rs"]

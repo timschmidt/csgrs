@@ -2,6 +2,8 @@
 //! Vary exact integer translations and scales of overlapping semicircle and
 //! quarter-circle supports, a pair of 3–4–5 circle intersections, and a full
 //! turn. Eight input bytes select the fixtures under strict predicates.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 
 use hyperlimit::PredicatePolicy;
 use hyperpath::{

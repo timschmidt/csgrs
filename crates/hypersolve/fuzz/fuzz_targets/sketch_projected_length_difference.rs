@@ -1,5 +1,7 @@
 //! Replay projected spatial length differences and their nonnegative distance guard.
 //! The first length is the second plus the unsigned difference. Zero lengths and zero difference are valid.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_replay.rs"]

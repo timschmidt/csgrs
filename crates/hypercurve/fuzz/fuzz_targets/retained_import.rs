@@ -3,7 +3,8 @@
 //! closed by repeating its first point. The ring goes through both the default
 //! and explicit nonzero-fill constructors. The harness accepts validation
 //! errors and does not assert geometric equivalence of the results.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hypercurve::{Contour2, CurveString2, FillRule};

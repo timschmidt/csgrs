@@ -2,7 +2,11 @@
 //! Use the first six bytes as three ordered pairs shifted into `[-128, 127]`.
 //! Ignore shorter inputs and any suffix. Repeated points, collinearity and
 //! clockwise traversal must fail before a model is published.
-
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`"
+)]
 #![cfg_attr(not(test), no_main)]
 
 use hyperbrep::{

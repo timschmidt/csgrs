@@ -2,6 +2,8 @@
 //! from -64 to zero. Nonpositive sources must fail and sources crossing zero
 //! have a lower-unbounded image. Replay each admitted image, check its set
 //! operations, then exponentiate it and bound the defined source again.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 4]) -> ()`")]
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;

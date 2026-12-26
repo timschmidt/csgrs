@@ -3,6 +3,8 @@
 //! sweep directions, 3–6 segments and either predicate policy. Balanced
 //! geometric edge multiplicities permit contacts that a manifold check
 //! could reject. A single ray probes winding only where it avoids cap edges.
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
 use hypercurve::{Contour2, CurveRegion2};

@@ -1,5 +1,6 @@
 //! Run the shared parameter replay workflow on the first six bytes of each sufficiently long fuzz input.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 /// Exercise the same numerical and evidence assertions as the isolated native probe.

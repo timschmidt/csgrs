@@ -8,10 +8,15 @@ For JSON also set RUSTDOCFLAGS to
 "-Zunstable-options --output-format=json --document-hidden-items" on nightly.
 Pass Cargo.toml and the two fresh doc directories in JSON, HTML order. Keep
 workspaces separate because several binaries share names and relative paths.
+For separate derived-method checks, build the arbitrary trait pages first
+with cargo doc -p arbitrary --no-deps in packages deriving Arbitrary. The
+hidden Eq checks need --document-hidden-items in HTML too and annotated
+copies from document_rustdoc_generated.py.
 
-Compare the current harnesses' //! prose and rendered first paragraphs. Count
-derived members without direct prose separately. The inventories cannot see
-every callback nested inside libfuzzer_sys anonymous constants.
+Compare the harness introductions and the three generated function sections
+in both formats. Rustdoc omits the functions inside libfuzzer_sys anonymous
+constants from the item index. Check the runner signature against the actual
+invocation and count derived members without direct prose separately.
 """
 
 import argparse
@@ -19,6 +24,7 @@ import json
 from pathlib import Path
 import tomllib
 
+from check_fuzz_driver import check_driver, driver_docs
 from check_rustdoc_html import check_introduction
 from check_rustdoc_items import diagnostics, item_coverage
 
@@ -34,12 +40,16 @@ def check_binary(directory, target, inventories, pages):
     if coverage["crate"] != name:
         raise ValueError(f"{source} does not match the Rustdoc crate name")
     # The harnesses use line docs, sometimes after #![no_main].
-    docs = "\n".join(line[3:].removeprefix(" ") for line in source.read_text().splitlines()
+    text = source.read_text()
+    docs = "\n".join(line[3:].removeprefix(" ") for line in text.splitlines()
                      if line.startswith("//!"))
-    if not docs.strip() or root["docs"] != docs:
+    driver = driver_docs(source, text)
+    if not docs.strip() or root["docs"] != f"{docs}\n{driver}":
         raise ValueError(f"{source} does not match the crate documentation")
-    if error := check_introduction(pages / name / "index.html", docs.split("\n\n", 1)[0]):
+    page = pages / name / "index.html"
+    if error := check_introduction(page, docs.split("\n\n", 1)[0]):
         raise ValueError(error)
+    check_driver(page, driver)
     missing = coverage["missing"]
     coverage["missing"] = [row for row in missing if row["role"] != "derived trait member"]
     if errors := list(diagnostics(coverage)):

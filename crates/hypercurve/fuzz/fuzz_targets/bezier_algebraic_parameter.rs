@@ -1,7 +1,8 @@
 //! Exercises root counts and isolation for integer polynomials of degree at most two.
 //! The candidate interval uses unit sixteenths in either order. Invalid intervals,
 //! failed isolation and undecided predicates are accepted by this harness.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

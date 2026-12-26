@@ -1,5 +1,7 @@
 //! Check arctangent on dyadic and rational intervals against directed MPFR for
 //! grid exponents −128 through 2, replay the finite result and check the entire-line image.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 4]) -> ()`")]
 #![no_main]
 /// Thread-local MPFR cache teardown for the independent oracle.
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]

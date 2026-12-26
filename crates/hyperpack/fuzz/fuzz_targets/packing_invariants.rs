@@ -2,7 +2,8 @@
 //! one-bin packing consumers. The two boxes touch on x. The fixed matrix
 //! checks item accounting, pair counts, output presence and heuristic visit
 //! counts. It runs for each invocation regardless of the supplied bytes.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(_data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperpack::{

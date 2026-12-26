@@ -1,5 +1,7 @@
 //! Compare reports for parallel traces with the doubled integer gap and combined widths.
 //! Seven bytes vary copper contact, required spacing, net identity and layer exemptions.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlimit::PredicatePolicy;

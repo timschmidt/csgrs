@@ -1,4 +1,6 @@
 //! Replay projected direction relations in an XY frame over generated integer endpoints.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_line_orientation.rs"]

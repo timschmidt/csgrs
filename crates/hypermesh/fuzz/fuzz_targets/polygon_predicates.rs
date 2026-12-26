@@ -1,6 +1,8 @@
 //! Eight input bytes choose an axial clip, a query point, box extents and two
 //! positively sized rectangles. Check closed box membership and distinguish
 //! empty, point, segment and area contact in either polygon order.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 8]) -> ()`")]
 #![no_main]
 
 mod support;

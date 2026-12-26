@@ -1,4 +1,6 @@
 //! Compare quotient branches and overlap against exact GMP bounds, then replay and reuse each image.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 8]) -> ()`")]
 #![no_main]
 use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval as E, IntervalSet2};
 use libfuzzer_sys::fuzz_target;

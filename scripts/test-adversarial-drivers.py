@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the geometry test runners against a recording Cargo command."""
+"""Check fuzz harness documentation and exercise geometry runners with a recording Cargo."""
 
 import json
 import os
@@ -11,9 +11,41 @@ import tempfile
 import tomllib
 import unittest
 
+from check_fuzz_driver import DRIVER, driver_docs
+
 
 ROOT = Path(__file__).resolve().parents[1]
 """Checkout supplying the scripts and the root geometry target manifest."""
+
+
+class FuzzDocumentation(unittest.TestCase):
+    """Catch missing callback docs before building the standalone workspaces."""
+
+    def test_driver_headers(self):
+        """Distinguish implicit keep, typed decoding and explicit corpus decisions."""
+        for header, signature in [
+            ("|data: &[u8]| {}", "(data: &[u8]) -> ()"),
+            ("|arg: (u8, bool)| check(arg)", "(arg: (u8, bool)) -> ()"),
+            ("|bytes: &[u8]| -> Corpus { Corpus::Reject }", "(bytes: &[u8]) -> Corpus"),
+        ]:
+            docs = driver_docs("fixture", f"libfuzzer_sys::fuzz_target!({header});")
+            self.assertEqual(docs.splitlines()[-1], f"`fn __libfuzzer_sys_run{signature}`")
+        for header in ["init: prepare(), |data: &[u8]| {}", "|arg: Input| -> Other {}"]:
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                driver_docs("fixture", f"fuzz_target!({header});")
+
+    def test_driver_signatures(self):
+        """Bind the shared contract and per-target signature to every declared binary."""
+        for manifest in [ROOT / "fuzz/Cargo.toml", *ROOT.glob("crates/*/fuzz/Cargo.toml")]:
+            for target in tomllib.loads(manifest.read_text())["bin"]:
+                source = manifest.parent / target["path"]
+                with self.subTest(source=source):
+                    text = source.read_text()
+                    docs = driver_docs(source, text)
+                    relative = Path(os.path.relpath(DRIVER, source.parent)).as_posix()
+                    self.assertIn(f'doc = include_str!("{relative}")', text)
+                    signature = docs.splitlines()[-1]
+                    self.assertIn(f'doc = "\\n\\n{signature}"', text)
 
 
 class GeometryDrivers(unittest.TestCase):

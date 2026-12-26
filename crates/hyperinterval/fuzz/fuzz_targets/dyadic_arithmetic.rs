@@ -2,6 +2,8 @@
 //! three grid exponents in -8..=8. Widened integer extrema and directed division
 //! supply expected arithmetic, order and bisection results. All operations in
 //! a case share one 256-bit, ten-million-work-unit budget.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 7]) -> ()`")]
 #![no_main]
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use libfuzzer_sys::fuzz_target;

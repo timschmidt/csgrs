@@ -1,7 +1,8 @@
 //! Checks even–odd fill between two parabolas sharing a horizontal tangent at
 //! the origin. The point halfway between the branches at `x = 1/2` must be
 //! inside, including after reflection below the axis.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

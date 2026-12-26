@@ -2,7 +2,8 @@
 //! A single unit ball on the aligned 3³ grid must complete. Other native
 //! failures end the case. Completed meshes must agree with bordered
 //! grid dimensions, the input ball count, sampling provenance and diagnostic rows.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use csgrs::solid::{MetaBall, MetaballDiagnostics};

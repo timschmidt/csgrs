@@ -1,5 +1,10 @@
 //! Require exact soup and hull outcomes on small integer fixtures. Independently
 //! check supporting half-spaces, shell multiplicity, and GPU rows and indices.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 24]) -> ()`"
+)]
 #![cfg_attr(not(test), no_main)]
 
 /// Shared policy and outward-oriented tetrahedron constructor.

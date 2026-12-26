@@ -1,6 +1,8 @@
 //! Compare attained signed-power bounds against GMP, then replay and reuse the image.
 //! Ordinary exponents have magnitude at most 32. A directed large-even case
 //! checks zero, unit and exhaustion using endpoint magnitude alone.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 5]) -> ()`")]
 #![no_main]
 use hyperinterval::{IntervalError, RationalInterval as I};
 use hyperreal::{Problem, Rational as R};

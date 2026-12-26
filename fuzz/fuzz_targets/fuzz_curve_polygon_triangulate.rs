@@ -4,7 +4,8 @@
 //! Construction and triangulation may reject the input. On success check
 //! the predicate receipt, triangle geometry and exact embedding in the XY
 //! plane. These checks alone cannot establish coverage of the filled region.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlattice::Real;

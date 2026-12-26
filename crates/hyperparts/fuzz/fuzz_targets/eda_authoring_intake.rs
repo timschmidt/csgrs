@@ -1,5 +1,6 @@
 //! Decode at least sixteen source bytes into an attributed EDA bundle and check report counts and downstream ownership.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperparts::{

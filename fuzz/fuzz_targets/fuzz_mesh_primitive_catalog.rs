@@ -5,7 +5,8 @@
 //! Invalid dimensions and coarse tessellations can fail. Check receipts
 //! where available, triangle geometry on success and closed edge pairing
 //! only for nonempty output. Sampling can still limit source fidelity.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use csgrs::{GeometryContext, solid};

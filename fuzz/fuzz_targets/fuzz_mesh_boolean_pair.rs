@@ -4,7 +4,8 @@
 //! The next selector chooses strict union, ordered difference, intersection
 //! or XOR. A Boolean may decline. Check every completed mesh for unique
 //! nondegenerate triangles without assuming manifold edge pairing.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use csgrs::solid::{self, SolidExt};

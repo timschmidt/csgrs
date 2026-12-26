@@ -20,7 +20,8 @@
 //! Graph depth is limited to 1–8 update rounds, but no independent total work,
 //! memory, cancellation, or execution-time budget is enforced here. External fuzz
 //! containment is needed; policy precision alone does not bound the whole target.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
 #![no_main]
 
 use arbitrary::Arbitrary;

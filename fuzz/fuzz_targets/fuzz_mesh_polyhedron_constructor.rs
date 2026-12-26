@@ -3,7 +3,8 @@
 //! candidates. On success even unreferenced position rows retain their input
 //! values. Coordinates use cyclic signed words scaled through binary64
 //! and clamped to ±1,000. Open and empty surfaces are valid inputs.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use csgrs_fuzz::input::decode_real;

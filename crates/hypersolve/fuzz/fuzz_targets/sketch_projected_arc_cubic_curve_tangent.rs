@@ -1,4 +1,6 @@
 //! Test arc contact after projecting the spatial cubic into the workplane.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_arc_cubic_curve_tangent.rs"]

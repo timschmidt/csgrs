@@ -2,6 +2,8 @@
 //! Five bytes select the fixture, scale, two translations and traversal.
 //! Check the finite split on the sloping notch, graph references on every
 //! fixture, and the same graph through the contour and path entry points.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

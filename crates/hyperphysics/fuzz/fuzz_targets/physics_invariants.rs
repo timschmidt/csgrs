@@ -1,7 +1,8 @@
 //! Exercise all 64 ordered pairs of eight fixed positive Hyperreal representatives.
 //! The first input byte selects a GJK iteration cap from one through eight.
 //! The other geometric expectations are independent of that cap.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperphysics::{

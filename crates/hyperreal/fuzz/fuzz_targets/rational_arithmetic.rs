@@ -2,7 +2,8 @@
 //! inverse cancellation, truncation and signs. A bounded power must retain a
 //! positive denominator. The first ratio's default display must reconstruct
 //! its exact value through the promoted benchmark reader.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
 #![no_main]
 
 use arbitrary::Arbitrary;

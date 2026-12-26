@@ -1,4 +1,6 @@
 //! Check projected clockwise major sweep lengths with a nonzero spatial height difference.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_line_arc_sweep_length.rs"]

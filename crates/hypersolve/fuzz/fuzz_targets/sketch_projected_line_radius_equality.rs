@@ -1,6 +1,8 @@
 //! Measure the XY projection of a spatial segment against a circle or arc
 //! radius. Vary segment direction and endpoint heights, enlarge the radius,
 //! and check the diagnostic for passing a scalar in place of a curve.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_replay.rs"]

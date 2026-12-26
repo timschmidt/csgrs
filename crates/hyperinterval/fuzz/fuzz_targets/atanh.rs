@@ -2,6 +2,11 @@
 //! grids with up to 60 fractional bits. The oracle checks domain coverage,
 //! finite or unbounded range shape and outward finite endpoint bounds using
 //! directed 512-bit MPFR. Output grid exponents range from -64 to 5.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    doc,
+    doc = "\n\n`fn __libfuzzer_sys_run(data: (u8, i16, u8, i16, u8, u8)) -> ()`"
+)]
 #![no_main]
 
 #[path = "../../tests/support/dyadic_oracle.rs"]

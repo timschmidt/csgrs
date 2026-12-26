@@ -1,6 +1,11 @@
 //! Replays one finest address across Morton, sparse, paged, and compressed stores.
 //! Checks its single-cell surface and edit cancellation, then exercises separate
 //! bounded dense fixtures for exact field intake and box classification.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    doc,
+    doc = "\n\n`fn __libfuzzer_sys_run(data: (u8, u64, u64, u64)) -> ()`"
+)]
 #![no_main]
 
 use hyperreal::Real;

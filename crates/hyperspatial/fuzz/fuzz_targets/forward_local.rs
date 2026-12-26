@@ -1,7 +1,8 @@
 //! Interpret six bytes as ellipsoid axes, surface angles, height/local axes
 //! and repetition count. Verify the surface equation, inverse and independent
 //! forward residuals, orthonormal frame and repeated normal displacements.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use std::{cmp::Ordering, sync::Arc};

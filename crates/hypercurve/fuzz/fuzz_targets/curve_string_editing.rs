@@ -1,7 +1,8 @@
 //! Exercises trimming, extension, linking and simplification on open integer
 //! polylines. Valid paths also exercise rectangle clipping, chord-setback chamfer
 //! and circular fillet at the first interior vertex with trimming only.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

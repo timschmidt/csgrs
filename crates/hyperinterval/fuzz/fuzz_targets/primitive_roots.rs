@@ -1,4 +1,6 @@
 //! Check eight fixed grids and both IEEE widths against GMP and MPFR, including typed failure after replay.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [u64; 2]) -> ()`")]
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;

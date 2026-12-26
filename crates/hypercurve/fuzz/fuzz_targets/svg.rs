@@ -4,7 +4,8 @@
 //! A separate pair of documents places the original bytes, hex-encoded,
 //! in version 3 and 4 native path attributes on the same straight stroke.
 //! Parser and exporter errors are accepted by the harness.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use hypercurve::{SvgOptions, import_svg_document, parse_svg_path_data};

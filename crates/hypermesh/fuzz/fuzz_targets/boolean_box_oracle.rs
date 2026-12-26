@@ -1,6 +1,8 @@
 //! Compare regularized Booleans of one to four outward integer boxes against
 //! the signed volume of occupied grid cells. Check every requested root,
 //! including empty outputs, under the campaign’s terminal-permitting policy.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 32]) -> ()`")]
 #![no_main]
 
 mod support;

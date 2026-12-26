@@ -1,4 +1,6 @@
 //! Check spatial reflection across a translated XY plane with exact integer offsets.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_workplane_symmetry.rs"]

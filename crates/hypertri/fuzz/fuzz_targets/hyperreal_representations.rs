@@ -1,5 +1,6 @@
 //! Cross every finite optimized Hyperreal certificate through Hypertri.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 /// Shared finite translations with their expected public structural categories.

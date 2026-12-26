@@ -2,6 +2,8 @@
 //! values in their low halves. Missing bytes are zero. On a qualified backend
 //! the first three words cover point and affine operations, and all four supply
 //! the endpoints for range multiplication and division.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;

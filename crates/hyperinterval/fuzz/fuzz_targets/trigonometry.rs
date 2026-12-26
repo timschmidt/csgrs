@@ -1,5 +1,7 @@
 //! Compare sine and cosine of dyadic and rational intervals with directed MPFR
 //! and quarter-turn extrema for grid exponents −64 through 2. Replay the range and apply sine again.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 4]) -> ()`")]
 #![no_main]
 /// Thread-local MPFR cache teardown for the independent oracle.
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]

@@ -1,7 +1,8 @@
 //! Checks the endpoint chain returned by a complete strict intersection topology
 //! for two quadratic Béziers with integer controls. Each chain must begin and end
 //! at its source endpoints, and consecutive pieces must meet.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

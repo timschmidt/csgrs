@@ -1,6 +1,11 @@
 //! Build a triangulated axis-aligned cube on a depth-two through depth-four grid.
 //! Exercise open-solid refusal and compare five closed-solid voxelizers on the
 //! same material, cells and predicate certification requirements.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    doc,
+    doc = "\n\n`fn __libfuzzer_sys_run(data: (u8, u8, u8, bool)) -> ()`"
+)]
 #![no_main]
 
 use hyperreal::Real;

@@ -1,5 +1,10 @@
 //! Check Boolean roots of two translated cubes against independent box
 //! indicators. The shared translation ranges over all eight structural kinds.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 8]) -> ()`"
+)]
 #![cfg_attr(not(test), no_main)]
 
 #[path = "support/planar_edges.rs"]

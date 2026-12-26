@@ -1,6 +1,8 @@
 //! Decode 15 bytes into a disk board, trace, pad and clearance. Check the public
 //! statuses against an integer containment oracle, reject a negative board dimension,
 //! and exercise a known roomy board. Shorter inputs return without constructing geometry.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/pcb_board.rs"]

@@ -1,5 +1,7 @@
 //! Check exact and outward interval conversions against GMP using eight input words.
 //! Each case also exercises Serde replay, regridding, resource refusal and fresh-budget retry.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [u64; 8]) -> ()`")]
 #![no_main]
 use hyperinterval::{
     DyadicBudget, DyadicInterval, FixedEndpoint, FixedInterval, IntervalError, RationalInterval,

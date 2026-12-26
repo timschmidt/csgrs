@@ -5,7 +5,8 @@
 //! diagonals, disjoint cycles and a tetrahedron with a fifth site. The expected
 //! incidence and cell counts follow from the generated coordinates. Coincident
 //! diagonal endpoints form the single deliberately invalid configuration.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: RawInput) -> ()`")]
 #![no_main]
 
 use arbitrary::Arbitrary;

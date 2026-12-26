@@ -1,4 +1,6 @@
 //! Replay exact feed, corner, ramp and polynomial hodograph witnesses from eight bytes.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "../../tests/support/routing_feed.rs"]

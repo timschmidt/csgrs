@@ -1,4 +1,6 @@
 //! Compare a projected spatial cubic and line under independent heights and check invalid endpoint branches.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_cubic_curve_line_tangent.rs"]

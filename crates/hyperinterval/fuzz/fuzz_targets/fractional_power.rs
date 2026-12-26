@@ -1,4 +1,6 @@
 //! Reduce six fuzz words to source bounds, shape, scale, exponent and grid for exact power and replay checks.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 6]) -> ()`")]
 #![no_main]
 /// Arrange thread-local cleanup for the directed MPFR point oracle.
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]

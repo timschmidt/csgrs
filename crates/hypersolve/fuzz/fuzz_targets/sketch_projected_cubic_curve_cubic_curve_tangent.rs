@@ -1,4 +1,6 @@
 //! Check projected G1 incidence, orientation and wrong-kind diagnostics for two spatial cubics.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_cubic_curve_cubic_curve_tangent.rs"]

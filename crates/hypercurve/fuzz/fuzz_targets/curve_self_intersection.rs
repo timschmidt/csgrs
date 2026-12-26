@@ -1,7 +1,8 @@
 //! Checks isolated strict self-contacts of integer-control cubics. For completed
 //! queries, knot insertion preserves the contact count and evaluation identifies
 //! the reported point. Splitting accounts separately for the shared joint.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

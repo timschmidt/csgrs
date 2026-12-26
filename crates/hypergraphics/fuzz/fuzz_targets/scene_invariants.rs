@@ -1,5 +1,6 @@
 //! Exact scene operations across pairs of Hyperreal representations.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: SceneInput) -> ()`")]
 #![no_main]
 
 use arbitrary::Arbitrary;

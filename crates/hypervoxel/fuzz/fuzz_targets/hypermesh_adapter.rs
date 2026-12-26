@@ -1,5 +1,10 @@
 //! Exercise integer and exactly representable binary64 tetrahedron coordinates under
 //! approximate policy, testing both closed preparation and an open-face refusal.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    doc,
+    doc = "\n\n`fn __libfuzzer_sys_run(data: (u8, bool, bool)) -> ()`"
+)]
 #![no_main]
 
 use hyperlimit::PredicatePolicy;

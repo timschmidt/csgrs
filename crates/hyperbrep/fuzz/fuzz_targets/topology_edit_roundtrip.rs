@@ -3,7 +3,11 @@
 //! primitive split or a retained plane/tensor partition. Other bytes select
 //! dimensions, weights, operand charts, trace order and direction. Assertions
 //! check the particular fixture’s topology, measure or deterministic archive.
-
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`"
+)]
 #![cfg_attr(not(test), no_main)]
 
 use hyperbrep::{

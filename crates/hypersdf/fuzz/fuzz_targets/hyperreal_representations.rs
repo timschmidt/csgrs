@@ -1,7 +1,8 @@
 //! Fixed matrix of all 64 ordered pairs of the eight structural kinds. Each
 //! input replays six expressions per pair at the origin and over [−1, 1]³.
 //! Input bytes do not vary the expressions or sample points.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(_data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlimit::Point3;

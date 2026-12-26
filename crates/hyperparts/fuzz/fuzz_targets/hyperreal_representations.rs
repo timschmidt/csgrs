@@ -1,7 +1,8 @@
 //! Exercise a fixed positive interval for each pair of Hyperreal structural kinds.
 //! Five input bytes also select a positive voltage scale and four raw endpoints.
 //! The integer coefficients determine an independent overlap or invalidity oracle.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperparts::{AssertionValue, VoltageEnvelope, VoltageRange};

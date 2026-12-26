@@ -2,6 +2,8 @@
 //! Four bytes select the defect, operation, triangle and invalid index.
 //! Removing a face exposes three boundary edges. Reversing one keeps the
 //! edge incidences and unbalances the three directed edge counts.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 4]) -> ()`")]
 #![no_main]
 
 /// Shared byte decoding, cube construction and campaign context.

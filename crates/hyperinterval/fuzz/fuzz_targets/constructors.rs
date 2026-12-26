@@ -2,6 +2,8 @@
 //! numerators. On inputs of at least 16 bytes, the first four little-endian
 //! words also define two closed intervals for exact hull and intersection
 //! checks. Integer ranges share their endpoint ordering and sign sets.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperinterval::{FixedInterval, IntegerRange, IntervalError};

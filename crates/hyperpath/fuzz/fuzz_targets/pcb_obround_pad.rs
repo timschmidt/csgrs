@@ -1,5 +1,6 @@
 //! Check capsule containment and the circular limit of a point spine.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "../../tests/support/pcb_obround_pad.rs"]

@@ -15,7 +15,8 @@
 //! The typed libFuzzer macro uses Arbitrary input decoding before the callback; manual
 //! Input implementations retain its default zero lower size hint. Macro-generated
 //! entry functions are not individually authored/documented Rust items here.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
 #![no_main]
 
 use std::sync::{Arc, atomic::AtomicBool};

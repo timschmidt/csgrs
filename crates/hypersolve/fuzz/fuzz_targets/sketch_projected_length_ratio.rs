@@ -1,4 +1,6 @@
 //! Replay projected spatial segment ratios with a nonzero denominator displacement.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 /// Acceptance assertions shared with deterministic replay of the same input.

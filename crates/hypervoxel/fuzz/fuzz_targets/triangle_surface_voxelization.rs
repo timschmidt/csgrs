@@ -1,6 +1,10 @@
 //! Check one integer triangle in a closed unit grid of depth one through three.
 //! The trailing Boolean is reserved to preserve existing corpus tuples.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    doc,
+    doc = "\n\n`fn __libfuzzer_sys_run(data: (u8, [u8; 9], bool)) -> ()`"
+)]
 #![no_main]
 
 use hyperreal::Real;

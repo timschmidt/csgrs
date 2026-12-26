@@ -1,6 +1,8 @@
 //! Project four spatial controls and a spatial point with independent heights
 //! into a translated XY frame. Their projected cubic is A + 3tD. Check both
 //! coordinate equations through extrapolation and single-coordinate errors.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_replay.rs"]

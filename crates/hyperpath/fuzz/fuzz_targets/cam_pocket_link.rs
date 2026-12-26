@@ -1,6 +1,8 @@
 #![no_main]
 //! Check a unit-radius tool on integer stock against the arithmetic inset
 //! sequence, its four oriented sides, and the two legs between adjacent seams.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{PocketLinkGraphError, RectangularPocket, rectangular_pocket_link_graph};

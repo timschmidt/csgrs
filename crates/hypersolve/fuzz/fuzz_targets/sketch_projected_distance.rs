@@ -1,5 +1,7 @@
 //! Vary horizontal and normal displacement independently in an XY frame.
 //! The frame and squared distance residuals both vanish at distance |Δx|.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_distance.rs"]

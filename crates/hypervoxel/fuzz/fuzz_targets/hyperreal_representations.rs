@@ -1,6 +1,7 @@
 //! Replay the same 64 ordered translations for every input, with one scalar
 //! from each of the eight Hyperreal structural kinds on each horizontal axis.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(_data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperreal::{Rational, Real, StructuralKind};

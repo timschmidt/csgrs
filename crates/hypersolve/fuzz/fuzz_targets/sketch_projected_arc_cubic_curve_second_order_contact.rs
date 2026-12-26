@@ -1,4 +1,6 @@
 //! Check regular projected tangent contact and the additional circle-acceleration equation.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_projected_arc_cubic_curve_second_order_contact.rs"]

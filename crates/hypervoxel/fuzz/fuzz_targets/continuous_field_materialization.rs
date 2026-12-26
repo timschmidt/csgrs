@@ -1,6 +1,10 @@
 //! Exercise exact batch intake on unit grids of depth one through three.
 //! The third input byte is reserved so existing corpus tuples retain their meaning.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    doc,
+    doc = "\n\n`fn __libfuzzer_sys_run(data: (u8, u8, bool, bool, bool, bool)) -> ()`"
+)]
 #![no_main]
 
 use hypervoxel::{

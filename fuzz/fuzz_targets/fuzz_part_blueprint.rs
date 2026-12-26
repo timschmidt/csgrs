@@ -8,7 +8,8 @@
 //!
 //! Ignore incomplete trailing records and bytes beyond the first 72.
 //! At least one complete record is required for a report.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use csgrs::solid::{self, SolidExt};

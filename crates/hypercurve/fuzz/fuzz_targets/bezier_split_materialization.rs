@@ -1,7 +1,8 @@
 //! Checks the endpoints of both pieces of a quadratic after an exact interior cut.
 //! Cuts include rational sixteenths and the isolated roots `1/2` and `√(1/2)`
 //! when their certificates can be constructed.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

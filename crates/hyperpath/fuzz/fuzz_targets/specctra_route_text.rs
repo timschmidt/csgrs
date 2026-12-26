@@ -1,5 +1,7 @@
 //! Exercise text intake on UTF-8 inputs and round-trip nonempty names verbatim.
 //! Sixteen bytes also generate a mixed document and a three-point path on one grid.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlimit::PredicatePolicy;

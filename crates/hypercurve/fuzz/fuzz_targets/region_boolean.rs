@@ -1,7 +1,8 @@
 //! Exercises all four regularized Booleans on pairs of axis-aligned rectangles.
 //! At an integer query off both boundaries, result membership must satisfy the
 //! operation's truth table. Each operation must complete even for a boundary query.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hypercurve::{

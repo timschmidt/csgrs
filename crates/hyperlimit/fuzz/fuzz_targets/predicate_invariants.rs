@@ -22,7 +22,8 @@
 //! enforced here. Run with external fuzz containment, for example the commands
 //! in this fuzz workspace's README. This target asserts invariants and may panic
 //! on a mismatch; merely compiling it does not demonstrate that the laws pass.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
 #![no_main]
 
 use arbitrary::Arbitrary;

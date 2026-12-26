@@ -1,6 +1,8 @@
 #![no_main]
 //! Replay up to eight rectangular cuts on integer stock, including point and
 //! segment inputs. Check every stage against a disjoint cover of unit cells.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{RectangularPocket, rectangular_rest_material_graph};

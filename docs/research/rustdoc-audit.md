@@ -64401,6 +64401,84 @@ Local evidence branch `rustdoc-gears-20261226` at
 `docs/evidence/2026-12-26-gears`
 (188 files, 1,124,336 bytes, digest `05f92e8a27fceda5f47989b57c41eb991e89dedab7d59eaaa67105ca2300aa49`).
 
+## Generated fuzz driver functions (26 December 2026)
+
+### Missing coverage and ownership
+
+At `74fd5992e`, the private check passed for
+`crates/hyperevolution/fuzz/fuzz_targets/evolution_invariants.rs`
+with all three generated functions absent from both the named JSON
+inventory and the HTML description. Reviewed the two macro paths in
+libfuzzer-sys 0.4.12 and 0.4.13, the panic hook, input wrapper,
+debug path cache and corpus conversion. The harness owns the choice
+of input and result, including short-input rejection in
+`crates/hyperinterval/fuzz/fuzz_targets/fixed_arithmetic.rs`.
+This is a documentation and verification change under P35–P37.
+
+`fuzz/driver.md` now supplies named Rustdoc sections for
+`LLVMFuzzerInitialize`, `rust_fuzzer_test_input` and
+`__libfuzzer_sys_run` on every binary crate page. Each page gives
+its own runner signature. A raw byte input can be empty. A typed
+input must pass the minimum size check and decode. Debug output
+bypasses execution and has different return codes for these paths.
+A normal unit return permits corpus admission even after an early exit.
+It provides no geometry completion or certainty receipt. Reviewed
+the shared text, injected attributes and invocation forms across
+the 201 targets. The six test-gated drivers keep that gate. These
+sections give readers the contracts for functions inside anonymous
+constants. They add no named compiler items or upstream attributes.
+
+### Reproduction and regressions
+
+`scripts/check_fuzz_driver.py` checks the reviewed macro forms and
+rendered sections. `scripts/test-fuzz-rustdoc.py` binds each
+introduction, complete crate Markdown, section anchors, rendered text
+and signature to the source. `scripts/test-adversarial-drivers.py`
+checks every declared binary without a documentation build and exercises
+typed input, byte input, explicit corpus decisions and unsupported
+headers. All 11 tests passed. The two private documentation commands
+in `fuzz/README.md` passed on the root package and the checker
+verified its 19 pages. Fourteen negative probes rejected old, incomplete,
+altered and cross-package output, including the passing parent witness.
+
+Rust 1.95.0 with bootstrap for expansion, hidden items and JSON checked
+20 standalone manifests with warnings denied for Rustdoc. Explicit
+all-feature builds covered 201 binaries and 1,673 non-derived items.
+The two additional default builds covered 78 binaries and 429
+non-derived items. Totals count shared modules per build. Cargo check
+and expansion verified every runner signature and the two adapter bodies
+after normalizing formatting and the decoded type. The all-feature
+counts were 137 byte inputs returning unit, 63 typed inputs returning
+unit and one byte input returning `Corpus`. The default counts were
+51, 26 and one. A separate minimal rendering witness also passed on
+1.88.0, 1.98.1, 1.100.0 and the installed 1.101.0 nightly.
+
+Raw derived members without direct prose numbered 116 and 14.
+Building the arbitrary trait pages before the affected binary pages
+restored the trait links. The page checks verified 110 and 12 linked
+methods with prose. The remaining six and two hidden equality assertions
+have separately verified field notes and rendered indexes. Their raw
+prose counts remain unchanged. The current compiler inventory includes
+field assertions for `cartesian_shapes` and `boolean_transformations`
+that were absent from the older inventory.
+
+Formatting, 11 scanner tests, five coverage report tests and 13 interval
+tests passed. The touched roots had 431/585 declarations with literal
+docs. The other 154 module declarations resolve to files with inner
+docs. The repository scan matched the parent by path, name and
+multiplicity with 1,251/1,251
+block-local and 100,425/102,190 parsed declarations documented literally.
+Both patches replayed to the reviewed hashes of 206 pre-ledger files.
+No executable harness logic or library API changed. Full CI was waived.
+This review covers generated drivers and documentation changes. It does
+not count the inventory as a new line review of all target bodies or
+establish complete stack coverage.
+
+Local evidence branch `rustdoc-fuzzdocs-20261226` at
+`68930a6b257186dc5300d68993e22ea792c59b7a` retains
+`docs/evidence/2026-12-26-fuzzdocs`
+(92 files, 704,736 bytes, digest `f6a94aea4126da40c341b5ba09cc9a01af285f43de9b8a132fd4b79946d77079`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

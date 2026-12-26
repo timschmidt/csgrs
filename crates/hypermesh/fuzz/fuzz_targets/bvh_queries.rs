@@ -1,6 +1,8 @@
 //! Checks polygon box queries and point half-spaces on integer triangle clouds.
 //! Each 33-byte input selects one to sixteen triangles. The queries compare
 //! point callbacks with direct classification and exercise source mutation.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 33]) -> ()`")]
 #![no_main]
 
 /// Shared integer constructors and approximate-policy outcome projection.

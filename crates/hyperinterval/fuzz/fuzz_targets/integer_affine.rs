@@ -2,6 +2,8 @@
 //! Four words supply the endpoints, factor and translation. Reduced factors
 //! exercise representable images, and the signed singleton case allows the
 //! product to overflow intermediate storage before the offset cancels it.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i128; 4]) -> ()`")]
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

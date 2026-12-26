@@ -1,6 +1,8 @@
 //! Project a spatial point onto a planar cubic in a translated XY frame.
 //! Equally spaced controls give the independent oracle A + 3tD, including
 //! integer parameters outside the unit interval. Perturb U or V separately.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/sketch_replay.rs"]

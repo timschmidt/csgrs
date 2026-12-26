@@ -1,6 +1,7 @@
 //! Check finite-difference gradients, projected points and sampled connectivity
 //! blockers for integer grids carrying primitive, polynomial or tangent fields.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlimit::Point3;

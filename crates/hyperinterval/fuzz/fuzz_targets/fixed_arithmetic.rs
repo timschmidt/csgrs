@@ -1,6 +1,8 @@
 //! Decode four little-endian signed lattice endpoints and check exact interval hulls.
 //! The first 16 bytes exercise Q2.30. Inputs of at least 32 bytes also exercise
 //! Q31.32 from the same prefix. Shorter-than-16-byte inputs are rejected.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> Corpus`")]
 #![no_main]
 use hyperinterval::{FixedInterval, IntervalError};
 use libfuzzer_sys::{Corpus, fuzz_target};

@@ -1,6 +1,11 @@
 //! Exercise transformed convex operands through the surface Boolean. Rational
 //! cases compare two distinct call paths. Symbolic cases check the selected
 //! operation and its reported qualifications when construction succeeds.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(data: [u8; 48]) -> ()`"
+)]
 #![cfg_attr(not(test), no_main)]
 
 /// Byte decoding, finite convex source generators and boundary checks.

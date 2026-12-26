@@ -2,6 +2,8 @@
 //! endpoints. Four signed words select ordered numerators in -8..=8, a dyadic
 //! scale or rational denominator, and a grid exponent in -72..=0. Each admitted
 //! range must survive JSON replay and remain enclosed on a grid 16 times coarser.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 4]) -> ()`")]
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;

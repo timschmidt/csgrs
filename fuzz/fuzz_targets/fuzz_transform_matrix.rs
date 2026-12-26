@@ -3,7 +3,8 @@
 //! Strict transformation can reject singular maps or triangles meeting
 //! the plane at infinity. Completed meshes must retain valid indices,
 //! finite coordinates and the original face count.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlattice::{Matrix4, Real};

@@ -10,7 +10,8 @@
 //! specific tensor partitions and validation of decoded archives. Archive
 //! byte equality is required only where explicitly checked. These samples
 //! do not certify the interiors of chordal triangles.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperbrep::{

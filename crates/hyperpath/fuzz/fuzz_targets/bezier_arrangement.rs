@@ -2,7 +2,8 @@
 //! and a conic weight from zero to fifteen. Ignore shorter inputs. Replay
 //! strict subdivision and mixed arrangement checks alongside fixed contact,
 //! overlap, algebraic breakpoint and face witnesses.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use std::cmp::Ordering;

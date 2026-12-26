@@ -1,6 +1,7 @@
 //! Replay endpoint, normal and sampled-only evidence on bounded integer grids.
 //! The shifted plane meets every X edge incident to its second sample layer.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperlimit::Point3;

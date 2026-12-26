@@ -6,7 +6,8 @@
 //! Strict construction, translation, Boolean or finite export may decline.
 //! The rectangle must succeed. For a successful export check the coordinates
 //! of all rings. Empty output passes without an assertion about set equality.
-
+#![cfg_attr(doc, doc = include_str!("../driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
 #[path = "support/curve_profiles.rs"]

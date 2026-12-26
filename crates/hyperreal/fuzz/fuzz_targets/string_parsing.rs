@@ -4,7 +4,8 @@
 //! When the scalar literal and report grammars both accept the input, require
 //! equal exact values. Real-only syntax and parse error variants are outside
 //! these comparisons.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperreal::{Rational, Real};

@@ -19,7 +19,11 @@
 //! Input decoder has an eight-byte lower size hint at this dependency revision; the
 //! typed libFuzzer macro rejects shorter inputs before calling the body. Generated
 //! entry functions have no individually authored Rustdoc in this source.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    doc,
+    doc = "\n\n`fn __libfuzzer_sys_run(input: representation_fuzz::Input) -> ()`"
+)]
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

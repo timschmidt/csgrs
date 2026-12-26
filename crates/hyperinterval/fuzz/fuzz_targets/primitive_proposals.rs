@@ -1,4 +1,6 @@
 //! Exercise native proposal arithmetic and bit-pair replay in both IEEE formats.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [u64; 4]) -> ()`")]
 #![no_main]
 use hyperinterval::{F32ProposalInterval, F64ProposalInterval, IntervalError};
 use libfuzzer_sys::fuzz_target;

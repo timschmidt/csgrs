@@ -2,7 +2,8 @@
 //! Cases compare the half-parameter with direct evaluation, bound a nonmonotone
 //! coordinate at the positive root of `2t² − 1`, and require rejection at the
 //! original denominator zero of a rational quadratic with weights `(1, −1, 1)`.
-
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 mod support;

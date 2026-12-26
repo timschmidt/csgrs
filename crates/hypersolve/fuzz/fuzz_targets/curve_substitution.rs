@@ -1,6 +1,8 @@
 //! Check degree-one Bézier and clamped spline conversions in Cartesian and
 //! homogeneous coordinates. For the rational parabola, clearing 1 + t in the
 //! height equation gives the expected resultant t² − ht − h.
+#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: [i16; 4]) -> ()`")]
 #![no_main]
 
 #[path = "support/curve_substitution.rs"]
