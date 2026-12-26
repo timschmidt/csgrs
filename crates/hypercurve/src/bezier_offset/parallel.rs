@@ -1160,13 +1160,12 @@ impl BezierParallel2 {
     /// A unit normal changes either source coordinate by at most `|distance|`,
     /// so expanding a certified source box by that amount is exact broad-phase
     /// evidence without sampling the parallel or materializing a finite curve.
+    /// A refused source hull or expanded corner blocks the enclosure.
     pub fn conservative_bounds(&self) -> CurveResult<Classification<Aabb2>> {
-        let source = decided!(self.source().certified_bounds(), Ok);
-        let radius = self.distance().abs();
-        Ok(Classification::Decided(Aabb2::new_unchecked(
-            Point2::new(source.min_x() - &radius, source.min_y() - &radius),
-            Point2::new(source.max_x() + &radius, source.max_y() + radius),
-        )))
+        Ok(crate::policy::classify_with_work(|| {
+            let source = decided!(self.source().certified_bounds());
+            source.expanded_by(&self.distance().abs())
+        }))
     }
 
     /// Bounds this analytic parallel over one represented source-parameter

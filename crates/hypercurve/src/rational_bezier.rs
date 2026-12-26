@@ -1026,18 +1026,23 @@ impl RationalQuadraticBezier2 {
     /// use the affine control hull; mixed weights share the general homogeneous
     /// subdivision bound after certifying that the denominator never vanishes.
     pub fn certified_bounds(&self) -> Classification<Aabb2> {
-        if self.weights_known_same_nonzero_sign(&CurveContext::STRICT) == Some(true) {
-            if self.weights_equal(&CurveContext::STRICT) == Some(true) {
-                return QuadraticBezier2::new(
-                    self.start.clone(),
-                    self.control.clone(),
-                    self.end.clone(),
-                )
-                .certified_bounds();
+        crate::policy::classify_with_work(|| {
+            if self.weights_known_same_nonzero_sign(&CurveContext::STRICT) == Some(true) {
+                if self.weights_equal(&CurveContext::STRICT) == Some(true) {
+                    return QuadraticBezier2::new(
+                        self.start.clone(),
+                        self.control.clone(),
+                        self.end.clone(),
+                    )
+                    .certified_bounds();
+                }
+                return Aabb2::from_points(self.control_points());
             }
-            return Aabb2::from_points(self.control_points());
-        }
-        RationalBezier2::from(self.clone()).certified_bounds_classified()
+            match RationalBezier2::promote_rational_quadratic(self) {
+                Ok(curve) => curve.certified_bounds_classified(),
+                Err(error) => crate::policy::projection_failure(error),
+            }
+        })
     }
 
     /// Classifies the sign of `w₁² − w₀w₂` under the active predicate policy.

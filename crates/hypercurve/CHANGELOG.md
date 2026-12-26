@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Exact bounds now preserve work and storage failures across trimmed
+  Béziers, mixed-weight subdivision, normal parallels and circular arcs.
+  Boolean and intersection queries propagate a blocked enclosure.
+  A geometric decline can still use a certified alternative.
+  Failed point insertion leaves both box corners unchanged.
 - Region queries now preserve resource failures when selecting a boundary
   sample, rejecting a point by its bounds or assigning an owned hole.
   Loop roles, profile lists and material component tables report refused

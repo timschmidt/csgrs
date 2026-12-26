@@ -12995,12 +12995,12 @@ fn algebraic_chord_strict_coordinate_between(
                               upper_bounds: Aabb2,
                               refinement_steps: usize|
      -> CurveResult<Option<Real>> {
-        let lower_bounds = lower_bounds
-            .certified_rational_outer_envelope(refinement_steps)
-            .unwrap_or(lower_bounds);
-        let upper_bounds = upper_bounds
-            .certified_rational_outer_envelope(refinement_steps)
-            .unwrap_or(upper_bounds);
+        let lower_bounds = crate::policy::require_projection(
+            lower_bounds.prefer_rational_envelope(refinement_steps),
+        )?;
+        let upper_bounds = crate::policy::require_projection(
+            upper_bounds.prefer_rational_envelope(refinement_steps),
+        )?;
         let lower_upper = match parameter_axis.axis {
             Axis2::X => lower_bounds.max().x(),
             Axis2::Y => lower_bounds.max().y(),

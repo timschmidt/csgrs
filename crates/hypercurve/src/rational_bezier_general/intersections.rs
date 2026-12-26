@@ -1812,11 +1812,7 @@ impl RationalBezier2 {
     ) -> Classification<bool> {
         let first = decided!(optional_predicate(self.certified_bounds_classified()));
         let second = decided!(optional_predicate(other.certified_bounds_classified()));
-        let (Some(first), Some(second)) = (first, second) else {
-            return Classification::Decided(false);
-        };
-        optional_predicate(first.overlaps_with_policy(&second, policy))
-            .map(|overlap| overlap == Some(false))
+        Aabb2::prove_separation(first, second, policy)
     }
 
     /// Recognize a shared interval or projectively equal controls first.

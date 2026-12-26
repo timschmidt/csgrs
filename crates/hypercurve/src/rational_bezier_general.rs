@@ -2422,8 +2422,10 @@ impl RationalBezier2 {
     }
 
     /// Returns a conservative exact bound, subdividing homogeneous controls when needed.
-    /// Refusal of the affine control projection or either final box corner
-    /// blocks the query. Mixed-weight subdivision has separate storage costs.
+    /// A common nonzero weight sign admits the affine hull. For mixed weights,
+    /// first exclude poles, then bound both halves of every unresolved net.
+    /// Storage refusal for the stack, control rows, projections or box corners
+    /// blocks the entire query. No partial union is returned.
     pub fn certified_bounds(&self) -> ExactCurveResult<Aabb2> {
         match self.certified_bounds_classified() {
             Classification::Decided(bounds) => Ok(bounds),
@@ -2439,7 +2441,11 @@ impl RationalBezier2 {
     /// control hull directly. For a proved pole-free mixed-weight net, bisect in
     /// homogeneous coordinates until each local net admits a hull and take their union.
     pub(crate) fn certified_bounds_classified(&self) -> Classification<Aabb2> {
-        if matches!(self.control_weight_sign(), Classification::Decided(_))
+        decided!(crate::policy::decided_after_work(()));
+        if decided!(crate::policy::optional_predicate(
+            self.control_weight_sign()
+        ))
+        .is_some()
             && let Some(points) = decided!(crate::policy::optional_predicate(
                 self.project_affine_controls()
             ))
@@ -2455,20 +2461,23 @@ impl RationalBezier2 {
         // Bernstein net after sufficiently fine subdivision. This is a bounds
         // calculation only: the stored curve retains its original degree.
         let half = (Real::one() / Real::from(2_i8)).expect("two is nonzero");
-        let mut stack = vec![self.homogeneous_controls().to_vec()];
+        let initial = decided!(crate::storage::copy(self.homogeneous_controls()));
+        let mut stack = decided!(crate::storage::singleton(initial));
         let mut bounds: Option<Aabb2> = None;
         while let Some(controls) = stack.pop() {
+            decided!(crate::policy::decided_after_work(()));
             match homogeneous_controls_common_weight_sign(&controls) {
                 Classification::Decided(Some(_)) => {}
                 Classification::Decided(None) => {
-                    let (left, right) = split_homogeneous_controls(&controls, &half);
+                    decided!(crate::storage::reserve_for_append(&mut stack, 2));
+                    let (left, right) = decided!(split_homogeneous_controls(&controls, &half));
                     stack.push(right);
                     stack.push(left);
                     continue;
                 }
                 Classification::Uncertain(reason) => return Classification::Uncertain(reason),
             }
-            let mut points = Vec::with_capacity(controls.len());
+            let mut points = decided!(crate::storage::workspace(controls.len()));
             for control in controls {
                 match project_homogeneous(
                     &control.weight,
@@ -2485,7 +2494,9 @@ impl RationalBezier2 {
                 Some(bounds) => decided!(bounds.union(&next)),
             });
         }
-        Classification::Decided(bounds.expect("a positive-degree finite curve has a bound"))
+        crate::policy::decided_after_work(
+            bounds.expect("a positive-degree finite curve has a bound"),
+        )
     }
 
     /// Certifies whether one coordinate is monotone on the full parameter domain.
@@ -4307,7 +4318,10 @@ impl RationalBezier2 {
                 if let Some(sign) = self.data.unit_weight_sign.get() {
                     return Ok(Classification::Decided(*sign));
                 }
-                if let Classification::Decided(sign) = self.control_weight_sign() {
+                if let Some(sign) = decided!(
+                    crate::policy::optional_predicate(self.control_weight_sign()),
+                    Ok
+                ) {
                     // The control hull proves the whole unit interval, even
                     // when this caller needs only one subrange.
                     let _ = self.data.unit_weight_sign.set(sign);
@@ -4349,6 +4363,9 @@ impl RationalBezier2 {
             {
                 Classification::Uncertain(reason)
             }
+            Err(CurveError::StorageUnavailable) => {
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            }
             Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         }
     }
@@ -4388,13 +4405,19 @@ impl RationalBezier2 {
                 CurveParameter2::from(upper.clone()),
             );
             if matches!(
-                self.denominator_sign(&envelope),
-                Classification::Decided(RealSign::Positive | RealSign::Negative)
+                decided!(
+                    crate::policy::optional_predicate(self.denominator_sign(&envelope)),
+                    Ok
+                ),
+                Some(RealSign::Positive | RealSign::Negative)
             ) {
                 return Ok(Classification::Decided(envelope));
             }
             let polynomial = match BezierParameterPolynomial::try_new_power_basis_with_policy(
-                self.homogeneous_power_basis()?.weight.clone(),
+                decided!(
+                    crate::storage::copy(&self.homogeneous_power_basis()?.weight),
+                    Ok
+                ),
                 policy,
             ) {
                 Ok(Classification::Decided(polynomial)) => polynomial,
@@ -7118,13 +7141,14 @@ impl HomogeneousControl2 {
 /// Split a nonempty Bernstein net by de Casteljau interpolation. Collect the
 /// two outer edges of the triangle in increasing local parameter order. This
 /// works in homogeneous space, including zero weights and extrapolated cuts.
+/// Reserve all three rows before interpolation. Work denial discards both edges.
 fn split_homogeneous_controls(
     source: &[HomogeneousControl2],
     parameter: &Real,
-) -> (Vec<HomogeneousControl2>, Vec<HomogeneousControl2>) {
-    let mut level = source.to_vec();
-    let mut left = Vec::with_capacity(level.len());
-    let mut right = Vec::with_capacity(level.len());
+) -> Classification<(Vec<HomogeneousControl2>, Vec<HomogeneousControl2>)> {
+    let mut level = decided!(crate::storage::copy(source));
+    let mut left = decided!(crate::storage::workspace(level.len()));
+    let mut right = decided!(crate::storage::workspace(level.len()));
     left.push(level[0].clone());
     right.push(
         level
@@ -7133,6 +7157,7 @@ fn split_homogeneous_controls(
             .clone(),
     );
     for next_len in (1..level.len()).rev() {
+        decided!(crate::policy::decided_after_work(()));
         for index in 0..next_len {
             level[index] = level[index].lerp(&level[index + 1], parameter);
         }
@@ -7140,7 +7165,7 @@ fn split_homogeneous_controls(
         right.push(level[next_len - 1].clone());
     }
     right.reverse();
-    (left, right)
+    crate::policy::decided_after_work((left, right))
 }
 
 /// Restrict a nonempty net to an ordered finite affine range already checked
@@ -7154,23 +7179,27 @@ fn affine_homogeneous_subcurve_controls(
     start_at_one: bool,
     policy: &CurveContext,
 ) -> CurveResult<Vec<HomogeneousControl2>> {
+    let split = |net: &[HomogeneousControl2], t: &Real| {
+        crate::policy::require_projection(split_homogeneous_controls(net, t))
+    };
     if compare_reals(start, end, policy) == Some(Ordering::Equal) {
-        let (left, _) = split_homogeneous_controls(source, start);
+        let (mut left, _) = split(source, start)?;
         let point = left
             .last()
             .expect("a homogeneous evaluation has one terminal point")
             .clone();
-        return Ok(vec![point; source.len()]);
+        left.fill(point);
+        return Ok(left);
     }
     if !start_at_one {
-        let (_, right) = split_homogeneous_controls(source, start);
+        let (_, right) = split(source, start)?;
         let local_end = ((end - start) / (Real::one() - start))?;
-        let (range, _) = split_homogeneous_controls(&right, &local_end);
+        let (range, _) = split(&right, &local_end)?;
         return Ok(range);
     }
-    let (left, _) = split_homogeneous_controls(source, end);
+    let (left, _) = split(source, end)?;
     let local_start = (start / end)?;
-    let (_, range) = split_homogeneous_controls(&left, &local_start);
+    let (_, range) = split(&left, &local_start)?;
     Ok(range)
 }
 

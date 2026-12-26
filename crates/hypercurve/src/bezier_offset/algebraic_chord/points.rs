@@ -2040,11 +2040,7 @@ impl BezierAlgebraicChordPairPoint2 {
             // Only an outer enclosure is needed by the support determinant.
             // Rational endpoints avoid replaying unrelated scalar expressions
             // during interval arithmetic and continue tightening on demand.
-            Classification::Decided(
-                bounds
-                    .certified_rational_outer_envelope(refinement_steps)
-                    .unwrap_or(bounds),
-            )
+            bounds.prefer_rational_envelope(refinement_steps)
         };
         if let (Some(first_direction), Some(second_direction)) = (
             first.certified_axis_direction(),

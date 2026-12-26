@@ -80,11 +80,13 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
     // domains. Exact replay excludes zero weights and undefined normals at
     // each candidate; component cells partition those same predicates.
     if unit_domain
-        && let (Classification::Decided(first_bounds), Classification::Decided(second_bounds)) =
-            (first.conservative_bounds()?, second.conservative_bounds()?)
-        && matches!(
-            first_bounds.overlaps_with_policy(&second_bounds, policy),
-            Classification::Decided(false)
+        && decided!(
+            Aabb2::prove_separation(
+                decided!(optional_predicate(first.conservative_bounds()?), Ok),
+                decided!(optional_predicate(second.conservative_bounds()?), Ok),
+                policy,
+            ),
+            Ok
         )
     {
         return Ok(Classification::Decided(None));

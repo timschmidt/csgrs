@@ -62137,6 +62137,170 @@ Local evidence branch `rustdoc-native-ownership-20261226` at
 `docs/evidence/2026-12-26-native-ownership`
 (111 files, 1,163,770 bytes, digest `da3406670dbbba389cea78801231f83ecdf548296b3e9111ef12f99af6458376`).
 
+## Finite support bounds (26 December 2026)
+
+**Contract.** Hypercurve owns the closed enclosures used to reject
+candidate pairs. P6, P9–P11, P14, P19–P20 and P35–P37 apply to
+finite support ranges, repeated queries, retained evidence and failures.
+An enclosure on a larger domain can serve a trim. A pole outside the
+trim can invalidate that enclosure without invalidating the trim.
+An unavailable geometric proof may permit another certified construction.
+Storage refusal or a denied work scope stops the attempt.
+
+**Reproduction.** On `1278a5e421d36bc22b0a71e642ac483d7db98682`
+four permanent tests failed before the fixes. The Boolean query
+returned a replacement for the refused hull. The mixed-weight stack
+bypassed the reservation test. Under STRICT and APPROXIMATE_512 the
+parent probe found these outcomes on refusing the first three-slot
+reservation. Each revised query reports `StorageUnavailable`.
+
+| Support | Parent result after refusal | Successful retry on both revisions |
+| --- | --- | --- |
+| (2t,t²), [1/4,3/4] | [1/2,3/2] × [1/16,9/16] | [0,2] × [0,1] |
+| Same trim, signed parallel distance −2 | [−2,4] × [−2,3] | [−2,4] × [−2,3] |
+| Unit quarter circle | [−1,1]² | [0,1]² |
+| Rational parabola, [1,2] | [2,4] × [1,4] | [2,4] × [1,4] |
+| Polynomial parabola, [1,2] | `Unsupported` | [2,4] × [1,4] |
+| Mixed weights 1, −1/2, 1 | `StorageUnavailable` | [−1,3] × [−1,0] |
+
+The parent could also return the disk after work denial on the warm
+quarter circle. The revised probe recorded twelve work refusals and
+twelve successful retries. These are support-level observations. A
+valid box alone cannot certify that the process respected its budget.
+
+**File reviews.** Read `crates/hypercurve/src/bbox.rs`
+(`176177f71b6587e8f6055a596a8391db82397c2212f21c66f03fd84881a92088`)
+including tests. Reviewed closed corners, unchecked construction,
+singleton sharing, first-pair ordering, staged insertion and union.
+A point owner is fallible for each new corner. Both axes must succeed
+before insertion replaces either endpoint. The arc uses four cardinal
+candidates and directed sweep membership. A geometric decline can
+enclose the full circle, including end displacements if incidence is
+unverified. Empty point sets and empty region views lack a finite box.
+Line chains skip repeated endpoints and certified closed line contours
+need only starts. Mixed strings and region views combine all segment
+and contour boxes, including hole boundaries.
+
+Reviewed ordered-coordinate containment and overlap, the edge-preview
+tolerance and the separate strict singleton comparison. Touching edges
+overlap. A unique point requires equality of the larger lower and
+smaller upper extrema on both axes. The curve pair still needs incidence
+and visit evidence. Optional rational envelopes use outward bounds
+at 32 or more bits and can decline unavailable precision. Failure to
+store a corner now stops the consuming proof. The older segment and
+contour filters still discard the reason when returning `None`.
+
+The three new box tests check atomic insertion, expansion, rational
+envelopes, singleton points and ten allocations for a quarter circle.
+Two initial native tests aborted when a layout-only refusal reached
+another allocation. Counting the prefix still depended on the build.
+The final test counts box point constructors and arms the allocator
+only inside the selected constructor. It also covers the two corners
+of the second accepted cardinal extremum. The test hook is absent
+from production builds.
+
+Read `crates/hypercurve/src/curve_support/bounds_tests.rs`
+(`f1fc4296fa57ca897103e46fe580b657d28bd8feea634fb1ecfc7fa56f253652`).
+Five tests cover refusal, cancellation, denied warm work, retries,
+conic promotion, mixed subdivision and sign counts. The circular
+fixture uses (1−t²,2t,1+t²) in homogeneous coordinates. The mixed
+net's denominator is 3(t−1/2)²+1/4. Its half nets project to the
+triples (0,0), (−1,−1), (1,−1) and (1,−1), (3,−1), (2,0).
+The tests check both stack reservations and six three-slot rows
+after the sign proof is warm.
+
+**Partial reviews.** Reviewed these paths and their callers. The
+archive includes exact source patches and file digests.
+
+- `crates/hypercurve/src/curve_support.rs` checks chart containment
+  before requesting the native box. A full-unit decline retains its
+  reason. A proper trim can use a pole-free discovery chart. The
+  circular fallback requires retained conic evidence. Polynomial
+  branches, selected lines and circles retain projection failures.
+- `crates/hypercurve/src/rational_bezier_general.rs` checks the
+  denominator before subdivision and preserves refusal before pole
+  clipping. Only a whole-unit proof can fill the unit sign cache.
+  The mixed stack reserves both child slots before pushing right
+  then left. The shared de Casteljau split checks the level and
+  both edge rows. Affine restriction reuses a left edge for a
+  singleton. `crates/hypercurve/src/rational_bezier.rs` and
+  `crates/hypercurve/src/bezier_split.rs` promote weighted quadratics
+  through the fallible control and weight copies.
+- `crates/hypercurve/src/bezier_offset/parallel.rs` expands both axes
+  by the absolute offset. A unit normal bounds either displacement
+  by that amount wherever defined. The shared separation test serves
+  `crates/hypercurve/src/rational_bezier_general/intersections.rs`,
+  `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
+  `crates/hypercurve/src/bezier_offset/bivariate_replay.rs` and
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`.
+  The latter retains the incident-ray exclusion and propagates
+  resource failures during chart and component selection.
+  `crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs`
+  exercises translated parabolas in both operand orders. Their
+  unit-offset boxes project to [−1,3] and [9,13] on x.
+- Reviewed rational endpoint enclosures in
+  `crates/hypercurve/src/bezier_offset.rs`,
+  `crates/hypercurve/src/bezier_offset/algebraic_chord.rs` and
+  `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`.
+  The callers preserve the original box on an unavailable interval.
+  The cut comparison in `crates/hypercurve/src/curve_region_boolean.rs`
+  needs two rational enclosures before comparing on the selected axis.
+  `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+  checks both traversals, cold coarse and refined slots, retained
+  probing and exact reuse after refusal.
+
+**Limits.** These tests do not bound arithmetic storage, allocation
+in selected supports, or the number of subdivisions on an arbitrary
+input. Underlying predicate, coefficient and point constructors have
+independent costs. The changes preserve public signatures. See the
+[cost record](feature-tradeoffs.md#finite-support-bounds-26-december-2026)
+for success-only comparisons and the different cache histories after
+interruption.
+
+**Inventory and validation.** Added eleven body and consumer reviews
+to `interval-inventory.tsv` and checked all 474 existing reviews for
+identity. Updated candidate locations in the affected sources.
+The seventeen Rust files contain 3,667 literal descriptions in 3,721
+parsed declarations. All 54 remaining declarations resolve to modules
+with inner prose. Across the tree, 100,309 of 102,073 declarations
+and all 1,250 block-local items have literal documentation. Resolved
+1,761 module declarations to 1,454 documented files and checked the
+three package README inclusions. These are inventory counts. A ledger
+reference or a literal description alone cannot establish a full
+semantic review.
+
+Rust 1.95.0 with frozen dependencies. Private docs passed with
+warnings denied. Verified links on 4,088 Hypercurve and 1,747
+HyperBREP pages with all features and 3,736 Hypercurve pages without
+defaults. Checked 606 public and 4,804 hidden test pages, 3,468
+fields, 41 rendered passages and the ten new tests in expansion.
+All 3,176 listed tests carry documentation. Raw JSON still lacks
+prose attached to 1,784 derived trait members. All 110 raw HTML
+gaps across the 767 checked pages were `Eq::assert_fields_are_eq`.
+Verified the generated companion and annotated index separately.
+
+Passed 67 distinct Hypercurve debug tests with all features, 67
+in release, 37 without defaults and 26 on wasm32-wasip1 with tracing.
+Passed 231 Hypercurve release integration cases on 18 targets
+including exact Boolean, parallel and fresh-process replay, 43
+HyperBREP cases on five targets, 38 csgrs cases with only `svg-io`
+and 21 doctests across Hypercurve and HyperBREP. The final allocator
+change scopes a test hook around point creation. The paired probes
+and optimized unit selection include that change. Earlier interrupted
+probes retain their matching patch in the archive.
+
+All-feature Clippy passed with warnings denied for both libraries
+and tests. Checked all-feature csgrs and Hyperpath libraries, Hypercurve
+fuzz binaries, workspace formatting and whitespace. Passed 13 interval
+checks, 11 scanner tests, 93 evidence, property and Rustdoc checks
+and the repository size budget. Replayed 21 files from the parent
+by patch and SHA-256. Full CI was waived.
+
+Local evidence branch `rustdoc-support-bounds-20261226` at
+`051a451aec2444b851c207348845e0a6a1557388` retains
+`docs/evidence/2026-12-26-support-bounds`
+(150 files, 827,926 bytes, digest `5ddcaadcef23caa43b44a1d037cd083339dac17236f2248ee7a04530d6e3f16c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62562,10 +62726,15 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [retained samples and native ownership](#retained-samples-and-native-ownership-26-december-2026)
-into the complete bounds calculation in `crates/hypercurve/src/curve_support.rs`.
-Test refused whole-unit controls on a proper trim before any subrange
-or circular fallback, and the same failure on a normal parallel.
+Follow [finite support bounds](#finite-support-bounds-26-december-2026)
+through the optional segment and contour filters in
+`crates/hypercurve/src/bbox.rs`. Test storage refusal during native
+event discovery and curve-string, contour and region queries before
+the filter becomes an absent box. Check denial during extrema
+comparisons and singleton decisions. Review selected chord and
+semicircle bounds internally, particularly corner construction and
+policy changes. Check mixed-net cancellation during control projection
+and the remaining affine weight composition and source allocations.
 Review the native loop conversion cache, source index tables, traversal
 reconstruction and shared component owners in
 `crates/hypercurve/src/bezier_region.rs`. Check the attribution of

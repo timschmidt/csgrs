@@ -10480,3 +10480,54 @@ fn circular_vertex_matching_stops_on_a_refused_inverse() {
         assert_eq!(query(), Classification::Decided(true));
     }
 }
+
+/// A blocked unit hull cannot publish a restricted replacement in either
+/// Boolean cache or allow the retained probe to continue refining.
+#[test]
+fn carrier_bounds_retry_trimmed_rational_hull() {
+    for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reversed in [false, true] {
+            let carrier = RegionCarrier {
+                geometry: CurveSupport2::Bezier(BezierSubcurve2::Rational(
+                    crate::test_support::homogeneous_parabola(),
+                )),
+                start: r!(1 / 4).into(),
+                end: r!(3 / 4).into(),
+                reversed,
+                ..injective_test_carrier()
+            };
+            for steps in [0, 2] {
+                assert_eq!(
+                    crate::storage::with_refused_workspace(3, 0, || carrier
+                        .optional_bounds(steps, &ctx))
+                    .unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::Boolean,
+                        CurveFamily2::RationalBezier,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            let probe = || retained_probe_outer_bounds(std::slice::from_ref(&carrier), &ctx);
+            assert_eq!(
+                crate::storage::with_refused_workspace(3, 0, probe),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(carrier.bounds.get().is_none());
+            assert!(
+                carrier
+                    .refined_bounds
+                    .iter()
+                    .all(|entry| entry.get().is_none())
+            );
+            let expected = Aabb2::new_unchecked(pt!(0, 0), pt!(2, 1));
+            for steps in [0, 2, 0, 2] {
+                assert_eq!(
+                    carrier.optional_bounds(steps, &ctx).unwrap().unwrap(),
+                    expected
+                );
+            }
+            assert_eq!(decided(probe()), expected);
+        }
+    }
+}

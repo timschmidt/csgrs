@@ -4212,12 +4212,8 @@ impl BezierAlgebraicChord2 {
         // Endpoint bounds already certify the geometry. Their union needs
         // conservative enclosures, without ordering unrelated exact scalar
         // expressions tightly. Honor refinement so close chords can separate.
-        let start = start
-            .certified_rational_outer_envelope(refinement_steps)
-            .unwrap_or(start);
-        let end = end
-            .certified_rational_outer_envelope(refinement_steps)
-            .unwrap_or(end);
+        let start = decided!(start.prefer_rational_envelope(refinement_steps), Ok);
+        let end = decided!(end.prefer_rational_envelope(refinement_steps), Ok);
         Ok(start.union(&end))
     }
 

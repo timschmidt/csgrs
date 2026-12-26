@@ -142,14 +142,15 @@ impl BezierParallel2 {
             return Ok(Classification::Uncertain(reason));
         }
 
-        let other_bounds = other.certified_bounds_classified();
-        if let (Classification::Decided(parallel_bounds), Classification::Decided(other_bounds)) =
-            (self.conservative_bounds()?, other_bounds)
-            && matches!(
-                parallel_bounds.overlaps_with_policy(&other_bounds, policy),
-                Classification::Decided(false)
-            )
-        {
+        let other_bounds = decided!(optional_predicate(other.certified_bounds_classified()), Ok);
+        if decided!(
+            Aabb2::prove_separation(
+                decided!(optional_predicate(self.conservative_bounds()?), Ok),
+                other_bounds,
+                policy,
+            ),
+            Ok
+        ) {
             return Ok(Classification::Decided(
                 BezierParallelIntersectionCandidateSystem2::projected(
                     CurveIntersectionCandidates2::NoIntersection,

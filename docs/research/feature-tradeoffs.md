@@ -14,6 +14,54 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Finite support bounds (26 December 2026)
+
+Keep the [refusal and retry fixes](rustdoc-audit.md#finite-support-bounds-26-december-2026).
+The parent `1278a5e42` could publish a box after a denied reservation.
+The new checks cost time on repeated queries. Measure opportunities
+to reduce repeated work checks and rational temporaries without
+changing failure order or weakening the corner and subdivision tests.
+
+Compared release builds on CPU 13 with 30 alternating process pairs,
+then repeated the experiment. Each policy and fixture gets 100 warmups
+and 1,000 certified queries including result destruction. Fresh runs
+use separately constructed inputs prepared outside the timer. Warm runs
+reuse one input per case across queries and policies. The fixtures
+are (2t,t²) over [0,1], its left parallel at distance −2, a quadratic
+with weights 1, −1/2, 1 requiring one bisection and the unit quarter
+circle. Columns give repeat medians in ns per query and the paired
+median time changes for the first and repeat runs.
+
+| Input and query | STRICT before → after | Changes | APPROXIMATE_512 before → after | Changes |
+| --- | --- | --- | --- | --- |
+| Fresh parabola | 1,010 → 968 | −4.27%, −4.39% | 810 → 795 | −4.41%, −3.71% |
+| Fresh parallel | 1,676 → 1,564 | −7.17%, −6.57% | 1,385 → 1,315 | −5.26%, −5.33% |
+| Fresh mixed net | 32,753 → 34,831 | +4.28%, +6.30% | 31,793 → 33,859 | +5.18%, +6.52% |
+| Fresh arc | 4,055 → 4,121 | +1.95%, +1.81% | 4,059 → 4,164 | +2.66%, +2.57% |
+| Warm parabola | 402 → 419 | +4.26%, +4.20% | 402 → 418 | +4.06%, +3.97% |
+| Warm parallel | 885 → 940 | +5.40%, +5.75% | 892 → 932 | +5.09%, +4.45% |
+| Warm mixed net | 6,163 → 6,627 | +6.68%, +6.65% | 6,132 → 6,605 | +7.01%, +6.89% |
+| Warm arc | 2,951 → 3,296 | +11.15%, +11.48% | 2,956 → 3,313 | +12.38%, +11.62% |
+
+A separate debug probe compared two successive calls on six supports
+under both policies. Fresh processes with the same successful workload
+gave 24 identical boxes, certainty receipts and full dispatch traces.
+All 36 warm allocation counts and requested byte totals matched.
+The trimmed hull and retained quarter circle each requested 208 bytes
+in two requests. The mixed net requested 3,712 bytes in 31 requests.
+Interleaving refused queries changed later arithmetic cache paths
+in ten traces. The revised code stops before work done by the parent
+on those refusals. All subsequent successful boxes and receipts
+still matched. These probes do not establish peak memory or whole
+model performance.
+
+Development text grew from 14,657,415 to 14,662,159 bytes in the
+warm release probe, from 14,673,071 to 14,677,815 in the fresh probe
+and from 72,007,212 to 72,093,744 in the debug probe with tests.
+The Rust change adds 572 net lines including fixtures. Shipped image
+size and instruction counts remain unmeasured. Recheck on long
+mixed-weight nets and repeated contact queries at the next phase review.
+
 ### Retained samples and native ownership (26 December 2026)
 
 Keep the checked reservations and the distinction between geometric

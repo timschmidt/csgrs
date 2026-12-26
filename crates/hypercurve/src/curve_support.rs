@@ -44,6 +44,30 @@ pub(crate) enum CurveSupport2 {
     ),
 }
 
+/// Try the native hull only for a range proved inside its chart. On a
+/// proper trim a pole elsewhere may invalidate the whole hull, so a
+/// geometric decline permits a local proof. Preserve the original reason
+/// on the full unit range and stop on resource failure on every range.
+fn unit_chart_bounds(
+    range: &CurveParameterRange2,
+    policy: &CurveContext,
+    compute: impl FnOnce() -> Classification<Aabb2>,
+) -> Classification<Option<Aabb2>> {
+    let unit = CurveParameterRange2::unit();
+    if decided!(crate::policy::optional_coordinate_proof(
+        CurveParameterDomain2::new(&unit, None).contains_finite_range(range, policy)
+    )) != Some(true)
+    {
+        return Classification::Decided(None);
+    }
+    let bounds = compute();
+    if range == &unit {
+        crate::policy::classification_after_work(bounds).map(Some)
+    } else {
+        crate::policy::optional_predicate(bounds)
+    }
+}
+
 /// Bounds a finite subrange using the native unit hull when possible. For an
 /// exterior interval or a local pole-free subrange, bounds its restricted chart.
 /// An unavailable enclosure leaves the broad-phase decision uncertain.
@@ -52,17 +76,10 @@ fn subcurve_certified_outer_bounds(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> Classification<Aabb2> {
-    let unit = CurveParameterRange2::unit();
-    if matches!(
-        CurveParameterDomain2::new(&unit, None).contains_finite_range(range, policy),
-        Ok(Classification::Decided(true))
-    ) {
-        let bounds = native_subcurve_outer_bounds(curve);
-        if matches!(bounds, Classification::Decided(_)) || range == &unit {
-            return bounds;
-        }
-        // The full source may have a pole outside the active subrange.
-        // A missing whole-unit box must not reject a finite restriction.
+    if let Some(bounds) = decided!(unit_chart_bounds(range, policy, || {
+        native_subcurve_outer_bounds(curve)
+    })) {
+        return Classification::Decided(bounds);
     }
     let discover = || -> CurveResult<Classification<Aabb2>> {
         let rational = RationalBezier2::try_from_subcurve(curve)?;
@@ -77,11 +94,11 @@ fn subcurve_certified_outer_bounds(
             },
         )
     };
-    discover().unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported))
+    discover().unwrap_or_else(crate::policy::projection_failure)
 }
 
 /// Uses polynomial hulls or certified rational bounds on the native interval.
-/// A retained circular conic can use its full disk box if its control hull fails.
+/// A retained circular conic can use its full disk box after a geometric decline.
 fn native_subcurve_outer_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2> {
     let bounds = match curve {
         BezierSubcurve2::Quadratic(curve) => curve.control_hull_box(),
@@ -89,7 +106,8 @@ fn native_subcurve_outer_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2
         BezierSubcurve2::RationalQuadratic(curve) => curve.certified_bounds(),
         BezierSubcurve2::Rational(curve) => curve.certified_bounds_classified(),
     };
-    if matches!(bounds, Classification::Decided(_)) {
+    let bounds = crate::policy::classification_after_work(bounds);
+    if !matches!(bounds, Classification::Uncertain(reason) if !reason.is_resource_failure()) {
         return bounds;
     }
     let Some((_, circle)) = retained_circular_support(curve) else {
@@ -104,10 +122,7 @@ fn native_subcurve_outer_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2
         Ok(radius) => radius,
         Err(_) => return bounds,
     };
-    Classification::Decided(Aabb2::new_unchecked(
-        crate::Point2::new(circle.center.x() - &radius, circle.center.y() - &radius),
-        crate::Point2::new(circle.center.x() + &radius, circle.center.y() + &radius),
-    ))
+    Aabb2::from_point(circle.center.clone()).expanded_by(&radius)
 }
 
 /// Returns both the implicit quadratic coefficients and the shared circle definition
@@ -482,33 +497,29 @@ impl CurveSupport2 {
     }
 
     /// Bounds the active finite image. Native hulls only certify their unit
-    /// chart; exterior ranges use a pole-free represented enclosure.
+    /// chart. Exterior ranges use a pole-free represented enclosure.
+    /// Work and storage failures block even a cached or optional proof.
     pub(crate) fn certified_outer_bounds(
         &self,
         range: &CurveParameterRange2,
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> Classification<Aabb2> {
-        match self {
+        crate::policy::classify_with_work(|| match self {
             Self::Polynomial(branch) => crate::ExactCurveError::classify_result(
                 crate::Curve2::from_polynomial_branch((**branch).clone())
                     .bounds()
                     .cloned(),
             )
-            .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+            .unwrap_or_else(crate::policy::projection_failure),
             Self::Bezier(curve) => subcurve_certified_outer_bounds(curve, range, policy),
             Self::Parallel(parallel) => {
-                let unit = CurveParameterRange2::unit();
-                if matches!(
-                    CurveParameterDomain2::new(&unit, None).contains_finite_range(range, policy),
-                    Ok(Classification::Decided(true))
-                ) {
-                    let bounds = parallel
+                if let Some(bounds) = decided!(unit_chart_bounds(range, policy, || {
+                    parallel
                         .conservative_bounds()
-                        .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    if matches!(bounds, Classification::Decided(_)) || range == &unit {
-                        return bounds;
-                    }
+                        .unwrap_or_else(crate::policy::projection_failure)
+                })) {
+                    return Classification::Decided(bounds);
                 }
                 let source = match parallel.source() {
                     crate::BezierParallelSource2::Quadratic(curve) => {
@@ -521,22 +532,17 @@ impl CurveSupport2 {
                         BezierSubcurve2::Rational(curve.clone())
                     }
                 };
-                subcurve_certified_outer_bounds(&source, range, policy).map(|bounds| {
-                    let radius = parallel.distance().abs();
-                    Aabb2::new_unchecked(
-                        crate::Point2::new(bounds.min_x() - &radius, bounds.min_y() - &radius),
-                        crate::Point2::new(bounds.max_x() + &radius, bounds.max_y() + &radius),
-                    )
-                })
+                let bounds = decided!(subcurve_certified_outer_bounds(&source, range, policy));
+                bounds.expanded_by(&parallel.distance().abs())
             }
             Self::Line(chord) => chord
                 .conservative_bounds_refined(refinement_steps, policy)
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                .unwrap_or_else(crate::policy::projection_failure),
             Self::Circle(fragment) => fragment
                 .semicircle()
                 .conservative_bounds_refined(refinement_steps, policy)
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
-        }
+                .unwrap_or_else(crate::policy::projection_failure),
+        })
     }
 
     /// Checks whether the caller can skip self-incidence discovery on this range.
@@ -621,6 +627,9 @@ impl CurveSupport2 {
         }
     }
 }
+
+#[cfg(test)]
+mod bounds_tests;
 
 /// Checks support-chart ownership, enclosures, singularities and transport across restrictions.
 #[cfg(test)]

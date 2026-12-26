@@ -89,15 +89,42 @@ impl Aabb2 {
                 }
             }
 
-            let corner = |x, y| match Point2::try_new(x, y) {
-                Ok(point) => Classification::Decided(point),
-                Err(error) => crate::policy::projection_failure(error),
-            };
-            Classification::Decided(Self {
-                min: decided!(corner(min_x, min_y)),
-                max: decided!(corner(max_x, max_y)),
-            })
+            Self::from_ordered_extrema(min_x, min_y, max_x, max_y)
         })
+    }
+
+    /// Allocate a candidate extremum or stored corner without losing the
+    /// reason for a refused point owner.
+    fn bound_point(x: Real, y: Real) -> Classification<Point2> {
+        let allocate = || Point2::try_new(x, y);
+        #[cfg(test)]
+        let allocate = || tests::allocate_bound_point(allocate);
+        allocate().map_or_else(crate::policy::projection_failure, Classification::Decided)
+    }
+
+    /// Store both corners after the caller has established their order.
+    /// A refusal drops the first corner before a partial box can escape.
+    fn from_ordered_extrema(
+        min_x: Real,
+        min_y: Real,
+        max_x: Real,
+        max_y: Real,
+    ) -> Classification<Self> {
+        crate::policy::decided_after_work(Self {
+            min: decided!(Self::bound_point(min_x, min_y)),
+            max: decided!(Self::bound_point(max_x, max_y)),
+        })
+    }
+
+    /// Widen each axis by a known nonnegative radius. This encloses every
+    /// displacement of Euclidean length at most that radius, in any direction.
+    pub(crate) fn expanded_by(&self, radius: &Real) -> Classification<Self> {
+        Self::from_ordered_extrema(
+            self.min_x() - radius,
+            self.min_y() - radius,
+            self.max_x() + radius,
+            self.max_y() + radius,
+        )
     }
 
     /// Constructs the bounding box of a finite line segment.
@@ -110,56 +137,67 @@ impl Aabb2 {
     /// Use both endpoints and cardinal extrema on the selected sweep. If endpoint
     /// ordering, sweep membership or an extremum comparison is undecided, use an
     /// envelope of the full circle and both stored endpoints. A square-root
-    /// failure from the stored radius is propagated.
+    /// failure from the stored radius is propagated. Work or storage
+    /// refusal stops construction even when a full circle would fit.
     pub fn from_arc(arc: &CircularArc2) -> CurveResult<Classification<Self>> {
-        let mut bbox = match Self::from_points([arc.start(), arc.end()]) {
-            Classification::Decided(bbox) => bbox,
-            Classification::Uncertain(reason) => {
-                if reason != UncertaintyReason::Ordering {
-                    return Ok(Classification::Uncertain(reason));
+        crate::policy::classify_result_with_work(|| {
+            let endpoints = crate::policy::classification_after_work(Self::from_points([
+                arc.start(),
+                arc.end(),
+            ]));
+            let mut bbox = match endpoints {
+                Classification::Decided(bbox) => bbox,
+                Classification::Uncertain(UncertaintyReason::Ordering) => {
+                    return Ok(Self::arc_circle_envelope(
+                        arc,
+                        &arc.radius_squared().sqrt()?,
+                    ));
                 }
-                let radius = arc.radius_squared().sqrt()?;
-                return Ok(Classification::Decided(Self::arc_circle_envelope(
-                    arc, &radius,
-                )));
-            }
-        };
-
-        let radius = arc.radius_squared().sqrt()?;
-        let candidates = [
-            Point2::new(arc.center().x() + &radius, arc.center().y().clone()),
-            Point2::new(arc.center().x() - &radius, arc.center().y().clone()),
-            Point2::new(arc.center().x().clone(), arc.center().y() + &radius),
-            Point2::new(arc.center().x().clone(), arc.center().y() - &radius),
-        ];
-
-        for candidate in &candidates {
-            match arc.contains_sweep_point_with_policy(candidate, &CurveContext::STRICT) {
-                Classification::Decided(true) => match bbox.include_point(candidate) {
-                    Classification::Decided(()) => {}
-                    Classification::Uncertain(_) => {
-                        return Ok(Classification::Decided(Self::arc_circle_envelope(
-                            arc, &radius,
-                        )));
-                    }
-                },
-                Classification::Decided(false) => {}
-                Classification::Uncertain(_) => {
-                    return Ok(Classification::Decided(Self::arc_circle_envelope(
-                        arc, &radius,
-                    )));
+                blocked => return Ok(blocked),
+            };
+            let radius = arc.radius_squared().sqrt()?;
+            let center = arc.center();
+            let candidates = [
+                decided!(
+                    Self::bound_point(center.x() + &radius, center.y().clone()),
+                    Ok
+                ),
+                decided!(
+                    Self::bound_point(center.x() - &radius, center.y().clone()),
+                    Ok
+                ),
+                decided!(
+                    Self::bound_point(center.x().clone(), center.y() + &radius),
+                    Ok
+                ),
+                decided!(
+                    Self::bound_point(center.x().clone(), center.y() - &radius),
+                    Ok
+                ),
+            ];
+            for candidate in &candidates {
+                let on_sweep =
+                    arc.contains_sweep_point_with_policy(candidate, &CurveContext::STRICT);
+                match decided!(crate::policy::optional_predicate(on_sweep), Ok) {
+                    Some(false) => continue,
+                    Some(true)
+                        if decided!(
+                            crate::policy::optional_predicate(bbox.include_point(candidate)),
+                            Ok
+                        )
+                        .is_some() => {}
+                    _ => return Ok(Self::arc_circle_envelope(arc, &radius)),
                 }
             }
-        }
-
-        Ok(Classification::Decided(bbox))
+            Ok(Classification::Decided(bbox))
+        })
     }
 
     /// Enclose the circle without deciding its sweep. When endpoint incidence
     /// lacks a certificate, each half-extent must also bound both endpoint
     /// displacements. Adding two nonnegative extents bounds either one if
     /// their maximum cannot be selected.
-    fn arc_circle_envelope(arc: &CircularArc2, radius: &Real) -> Self {
+    fn arc_circle_envelope(arc: &CircularArc2, radius: &Real) -> Classification<Self> {
         let center = arc.center();
         let extent = |origin: &Real, start: &Real, end: &Real| {
             let mut bound = radius.clone();
@@ -177,10 +215,12 @@ impl Aabb2 {
         };
         let x = extent(center.x(), arc.start().x(), arc.end().x());
         let y = extent(center.y(), arc.start().y(), arc.end().y());
-        Self {
-            min: Point2::new(center.x() - &x, center.y() - &y),
-            max: Point2::new(center.x() + x, center.y() + y),
-        }
+        Self::from_ordered_extrema(
+            center.x() - &x,
+            center.y() - &y,
+            center.x() + x,
+            center.y() + y,
+        )
     }
 
     /// Constructs the bounding box of a native line or circular-arc segment.
@@ -327,9 +367,10 @@ impl Aabb2 {
 
     /// Expand the stored extrema to include `point` using strict coordinate
     /// comparisons. Both axes are computed before either corner is replaced.
-    /// An undecided comparison returns `UncertaintyReason::Ordering` and
-    /// preserves the input box for a later query.
+    /// An undecided comparison returns `UncertaintyReason::Ordering`.
+    /// Ordering, work and storage failures all leave the input box intact.
     pub fn include_point(&mut self, point: &Point2) -> Classification<()> {
+        decided!(crate::policy::decided_after_work(()));
         let mut min_x = self.min.x().clone();
         let mut min_y = self.min.y().clone();
         let mut max_x = self.max.x().clone();
@@ -341,8 +382,7 @@ impl Aabb2 {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         }
 
-        self.min = Point2::new(min_x, min_y);
-        self.max = Point2::new(max_x, max_y);
+        *self = decided!(Self::from_ordered_extrema(min_x, min_y, max_x, max_y));
         Classification::Decided(())
     }
 
@@ -369,21 +409,48 @@ impl Aabb2 {
     /// equality decision. Initial queries use 32-bit computable precision;
     /// further refinement increases it without imposing a fixed ceiling on
     /// separation. Exact rational coordinates retain their original values.
-    /// Unrepresentable precision requests decline this optional conversion.
+    /// Missing coordinate intervals or unrepresentable precision decline
+    /// conversion. A refused corner or work limit blocks the caller.
     pub(crate) fn certified_rational_outer_envelope(
         &self,
         refinement_steps: usize,
-    ) -> Option<Self> {
-        let precision = -i32::try_from(refinement_steps.max(32)).ok()?;
+    ) -> Classification<Option<Self>> {
+        crate::policy::classify_with_work(|| {
+            let coordinates = || {
+                let precision = -i32::try_from(refinement_steps.max(32)).ok()?;
+                let [min_x, _] = self.min_x().certified_rational_interval(precision)?;
+                let [min_y, _] = self.min_y().certified_rational_interval(precision)?;
+                let [_, max_x] = self.max_x().certified_rational_interval(precision)?;
+                let [_, max_y] = self.max_y().certified_rational_interval(precision)?;
+                Some([min_x, min_y, max_x, max_y].map(Real::new))
+            };
+            let Some([min_x, min_y, max_x, max_y]) = coordinates() else {
+                return Classification::Decided(None);
+            };
+            Self::from_ordered_extrema(min_x, min_y, max_x, max_y).map(Some)
+        })
+    }
 
-        let [min_x, _] = self.min_x().certified_rational_interval(precision)?;
-        let [min_y, _] = self.min_y().certified_rational_interval(precision)?;
-        let [_, max_x] = self.max_x().certified_rational_interval(precision)?;
-        let [_, max_y] = self.max_y().certified_rational_interval(precision)?;
-        Some(Self::new_unchecked(
-            Point2::new(Real::new(min_x), Real::new(min_y)),
-            Point2::new(Real::new(max_x), Real::new(max_y)),
-        ))
+    /// Keep the existing enclosure if rational intervals are unavailable.
+    /// A denied conversion still blocks the consuming proof.
+    pub(crate) fn prefer_rational_envelope(self, refinement_steps: usize) -> Classification<Self> {
+        self.certified_rational_outer_envelope(refinement_steps)
+            .map(|bounds| bounds.unwrap_or(self))
+    }
+
+    /// Exclude a pair only when both optional boxes exist and a separating
+    /// axis is certified. Callers must propagate failed hull reservations
+    /// before passing the remaining geometric evidence.
+    pub(crate) fn prove_separation(
+        first: Option<Self>,
+        second: Option<Self>,
+        policy: &CurveContext,
+    ) -> Classification<bool> {
+        let (Some(first), Some(second)) = (first, second) else {
+            return crate::policy::decided_after_work(false);
+        };
+        crate::policy::optional_predicate(first.overlaps_with_policy(&second, policy))
+            .map(|overlap| overlap == Some(false))
     }
 
     /// Classifies whether this closed box contains `point`.
@@ -499,8 +566,10 @@ impl Aabb2 {
     /// Returns the sole point in the intersection of two closed boxes.
     ///
     /// `None` means the boxes are disjoint or their intersection has positive
-    /// extent in at least one axis. Uncertain coordinate order remains explicit.
+    /// extent in at least one axis. Uncertain coordinate order, denied work
+    /// and refusal of the shared point owner remain explicit.
     pub fn singleton_intersection(&self, other: &Self) -> Classification<Option<Point2>> {
+        decided!(crate::policy::decided_after_work(()));
         let x = decided!(singleton_interval_intersection(
             self.min_x(),
             self.max_x(),
@@ -513,7 +582,10 @@ impl Aabb2 {
             other.min_y(),
             other.max_y(),
         ));
-        Classification::Decided(x.zip(y).map(|(x, y)| Point2::new(x, y)))
+        match x.zip(y) {
+            Some((x, y)) => Self::bound_point(x, y).map(Some),
+            None => crate::policy::decided_after_work(None),
+        }
     }
 }
 
@@ -686,6 +758,120 @@ mod tests {
     use super::*;
     use crate::policy::resolve_certified_value;
     use crate::{CurveCertainty, CurvePreviewOptions};
+
+    thread_local! {
+        /// Count box point owners only. Scalar temporaries may share the
+        /// same layout and use an infallible allocator.
+        static SKIP_POINTS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Arm the allocator only inside the chosen fallible point constructor.
+    pub(super) fn allocate_bound_point(
+        allocate: impl FnOnce() -> CurveResult<Point2>,
+    ) -> CurveResult<Point2> {
+        if let Some(skip) = SKIP_POINTS.take() {
+            if skip == 0 {
+                return crate::bezier_offset::refuse_matching_row::<(usize, [Real; 2]), _>(
+                    1, 0, allocate,
+                );
+            }
+            SKIP_POINTS.set(Some(skip - 1));
+        }
+        allocate()
+    }
+
+    /// Require the query to reach and refuse the specified point owner.
+    fn refuse_bound_point<T>(skip: usize, query: impl FnOnce() -> T) -> T {
+        assert_eq!(SKIP_POINTS.replace(Some(skip)), None);
+        let result = query();
+        assert_eq!(SKIP_POINTS.take(), None, "missing point allocation");
+        result
+    }
+
+    /// Deny either shared point owner during insertion and expansion.
+    /// Even a refused upper corner must leave both old extrema available.
+    #[test]
+    fn aabb_corner_refusal_is_atomic() {
+        let original = Aabb2::from_point(pt!(0, 0));
+        let point = pt!(-2, 3);
+        let radius = r!(2);
+        let mut bounds = original.clone();
+        for skip in 0..2 {
+            assert_eq!(
+                refuse_bound_point(skip, || bounds.include_point(&point)),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(bounds, original);
+            assert_eq!(
+                refuse_bound_point(skip, || bounds.expanded_by(&radius)),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                bounds.include_point(&point),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(bounds, original);
+        assert_eq!(bounds.include_point(&point), Classification::Decided(()));
+        assert_eq!(bounds, Aabb2::new_unchecked(pt!(-2, 0), pt!(0, 3)));
+        assert_eq!(
+            bounds.expanded_by(&radius),
+            Classification::Decided(Aabb2::new_unchecked(pt!(-4, -2), pt!(2, 5)))
+        );
+    }
+
+    /// The first quadrant touches both positive cardinal extrema.
+    /// Refuse both initial corners, all four candidates and both corners
+    /// of each accepted extremum. A full disk cannot replace a denied insertion.
+    #[test]
+    fn arc_bounds_refuse_cardinal_storage() {
+        let arc = CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
+        let query = || Aabb2::from_arc(&arc).unwrap();
+        for skip in 0..10 {
+            assert_eq!(
+                refuse_bound_point(skip, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        let expected = Aabb2::new_unchecked(pt!(0, 0), pt!(1, 1));
+        assert_eq!(query(), Classification::Decided(expected));
+    }
+
+    /// An unavailable precision can retain the old box. An allocation
+    /// failure must block even when the original corners are rational.
+    #[test]
+    fn rational_envelope_refusal_blocks_reuse() {
+        let bounds = Aabb2::from_point(pt!(1, 2));
+        let query = || bounds.clone().prefer_rational_envelope(0);
+        for skip in 0..2 {
+            assert_eq!(
+                refuse_bound_point(skip, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            refuse_bound_point(0, || bounds.singleton_intersection(&bounds)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            bounds.singleton_intersection(&bounds),
+            Classification::Decided(Some(pt!(1, 2)))
+        );
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                query(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(
+            bounds.certified_rational_outer_envelope(usize::MAX),
+            Classification::Decided(None)
+        );
+        assert_eq!(bounds.clone().prefer_rational_envelope(usize::MAX), query());
+        assert_eq!(query(), Classification::Decided(bounds));
+    }
 
     /// Verify each decided point, segment, insertion or union box encloses both exact source points under both policies.
     #[test]

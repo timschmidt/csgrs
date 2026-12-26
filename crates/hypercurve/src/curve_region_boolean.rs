@@ -1587,9 +1587,7 @@ fn retained_probe_outer_bounds(
                     break;
                 }
             };
-            let bounds = bounds
-                .certified_rational_outer_envelope(refinement_steps)
-                .unwrap_or(bounds);
+            let bounds = decided!(bounds.prefer_rational_envelope(refinement_steps));
             accumulated = Some(match accumulated {
                 None => bounds,
                 Some(ref accumulated) => match accumulated.union(&bounds) {
@@ -5527,17 +5525,13 @@ fn carrier_optional_outer_bounds_uncached(
     let bounds = match &carrier.geometry {
         CurveSupport2::Line(chord) if chord.exact_line().is_none() => chord
             .conservative_local_bounds_refined(refinement_steps, policy)
-            .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+            .unwrap_or_else(crate::policy::projection_failure),
         _ if refinement_steps == 0 => carrier.coarse_bounds(policy).map(Clone::clone),
         _ => carrier
             .geometry
             .certified_outer_bounds(&carrier.range(), refinement_steps, policy),
     };
-    bounds.map(|bounds| {
-        bounds
-            .certified_rational_outer_envelope(refinement_steps)
-            .unwrap_or(bounds)
-    })
+    decided!(bounds).prefer_rational_envelope(refinement_steps)
 }
 
 /// Append this operand in loop order to the owned carrier table. Borrow
@@ -6296,8 +6290,14 @@ fn algebraic_chord_carrier_parameter_cmp(
             continue;
         };
         let (Some(first_bounds), Some(second_bounds)) = (
-            first_bounds.certified_rational_outer_envelope(refinement_steps),
-            second_bounds.certified_rational_outer_envelope(refinement_steps),
+            decided!(
+                first_bounds.certified_rational_outer_envelope(refinement_steps),
+                Ok
+            ),
+            decided!(
+                second_bounds.certified_rational_outer_envelope(refinement_steps),
+                Ok
+            ),
         ) else {
             continue;
         };

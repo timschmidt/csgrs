@@ -1,4 +1,4 @@
-//! Storage refusals and work limits for bivariate sign replay and shared rational cofactor maps.
+//! Storage refusals and work limits for parallel bounds, bivariate sign replay and shared rational cofactor maps.
 
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
@@ -426,6 +426,39 @@ fn lower_degree_remainder_retries_ragged_grid_storage() {
                 );
             }
             assert_eq!(reduce(), Classification::Decided(grid.clone()));
+        }
+    }
+}
+
+/// Unit offsets of translated parabolas have disjoint x ranges
+/// [−1,3] and [9,13]. Refusing the affine hull of either source must
+/// prevent both root projection and a successful empty result.
+#[test]
+fn parallel_pair_bounds_require_both_hulls() {
+    for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for swap in [false, true] {
+            let first = crate::test_support::homogeneous_parabola()
+                .parallel_left(r!(1))
+                .unwrap();
+            let second = crate::QuadraticBezier2::new(pt!(10, 0), pt!(11, 0), pt!(12, 1))
+                .parallel_left(r!(1))
+                .unwrap();
+            let (a, b) = if swap {
+                (&second, &first)
+            } else {
+                (&first, &second)
+            };
+            first.source_power_basis().unwrap();
+            second.source_power_basis().unwrap();
+            let query = || {
+                parallel_pair_equation_system_with_tangent_fields(a, b, None, None, true, &ctx)
+                    .unwrap()
+            };
+            assert!(matches!(
+                crate::storage::with_refused_workspace(3, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            assert!(matches!(query(), Classification::Decided(None)));
         }
     }
 }

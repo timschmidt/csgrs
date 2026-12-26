@@ -3233,10 +3233,12 @@ impl BezierAlgebraicCuspSemicircle2 {
         // These legacy native accelerators prove only the unit chart. A
         // finite exterior request proceeds through the common domain kernel.
         let unit = CurveParameterRange2::unit();
-        let native_range = matches!(
-            CurveParameterDomain2::new(&unit, None).contains_finite_range(range, policy),
-            Ok(Classification::Decided(true)),
-        );
+        let native_range = decided!(
+            crate::policy::optional_coordinate_proof(
+                CurveParameterDomain2::new(&unit, None).contains_finite_range(range, policy)
+            ),
+            Ok
+        ) == Some(true);
         if self.data.frame.rational().is_some()
             && let (Some(incident), Some(center)) =
                 (incident, decided!(self.exact_center(policy)?, Ok))
@@ -3375,14 +3377,23 @@ impl BezierAlgebraicCuspSemicircle2 {
             return self
                 .selected_parallel_normal_parallel_intersections(other, range, incident, policy);
         }
+        // Missing geometric evidence leaves the pair in the solver.
+        // Resource failures from either hull or their ordering stop it.
         if incident.is_none()
-            && let (Classification::Decided(first_bounds), Classification::Decided(second_bounds)) = (
-                self.conservative_bounds(policy)?,
-                crate::curve_support::CurveSupport2::Parallel(other.clone())
-                    .certified_outer_bounds(range, 0, policy),
+            && decided!(
+                crate::Aabb2::prove_separation(
+                    decided!(optional_predicate(self.conservative_bounds(policy)?), Ok),
+                    decided!(
+                        optional_predicate(
+                            crate::curve_support::CurveSupport2::Parallel(other.clone())
+                                .certified_outer_bounds(range, 0, policy)
+                        ),
+                        Ok
+                    ),
+                    policy,
+                ),
+                Ok
             )
-            && first_bounds.overlaps_with_policy(&second_bounds, policy)
-                == Classification::Decided(false)
         {
             return Ok(Classification::Decided(
                 BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
@@ -3392,9 +3403,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             ));
         }
         if self.uses_retained_circle_parallel_system() {
-            let intersections =
-                self.recursive_circle_parallel_intersections(other, range, incident, policy)?;
-            if matches!(intersections, Classification::Uncertain(_))
+            let intersections = classification_after_work(
+                self.recursive_circle_parallel_intersections(other, range, incident, policy)?,
+            );
+            if matches!(intersections, Classification::Uncertain(reason) if !reason.is_resource_failure())
                 && self.uses_selected_chord_normal_frame()
             {
                 return self.represented_parallel_intersections(other, range, incident, policy);
@@ -3405,11 +3417,14 @@ impl BezierAlgebraicCuspSemicircle2 {
         let system = self.parallel_system(other)?;
         let (shared_cusp_witness, witnessed_circular_component) = if incident.is_none() {
             if native_range && other.rational_source().is_some() {
-                match other.exact_circular_parallel_component(&CurveContext::STRICT)? {
-                    Classification::Decided(Some(curve)) => (None, Some(curve)),
-                    Classification::Decided(None) | Classification::Uncertain(_) => {
-                        (self.parallel_source_cusp_witness(other)?, None)
-                    }
+                match decided!(
+                    optional_specialization(
+                        other.exact_circular_parallel_component(&CurveContext::STRICT)?
+                    ),
+                    Ok
+                ) {
+                    Some(curve) => (None, Some(curve)),
+                    None => (self.parallel_source_cusp_witness(other)?, None),
                 }
             } else {
                 (self.parallel_source_cusp_witness(other)?, None)
