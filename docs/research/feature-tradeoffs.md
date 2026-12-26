@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar turns and projected area (26 December 2026)
+
+Keep [the turn order and exact magnitude change](rustdoc-audit.md#planar-turns-and-projected-area-26-december-2026).
+Four rational comparisons distinguish equal, opposite and different
+directions with a checked receipt. The earlier Boolean exposed only
+the less-than answer. Calling `Real::abs` on a clockwise rectangle's
+signed area also eliminates an unnecessary policy comparison.
+
+In a pinned x86-64 Linux release probe against `c957d7dfa`, median
+nanoseconds per four comparisons went from 2,088 to 2,082 under
+`STRICT` and 2,079 to 2,082 under `APPROXIMATE_512`. The rectangle
+magnitude went from 1,178 to 1,141 and 1,179 to 1,142 respectively.
+The new magnitude construction is policy independent. Those two
+measurements repeat it alongside the corresponding turn workloads.
+Each median covers 150 batches of 2,000 iterations. Variation between
+runs exceeded several differences. Only the final turn probe could
+check certainty. No general timing advantage is established.
+
+Both builds recorded zero allocator calls in warmed 128-iteration
+windows on these small integers. The development executable grew
+by 3,176 file bytes. Symbolic evaluation can still allocate and
+the probe gives no shipped size bound. Recheck the comparison costs
+when changing the planar determinant or receipt aggregation.
+
 ### Projected division receipts (26 December 2026)
 
 Keep [the denominator decision](rustdoc-audit.md#projected-division-receipts-26-december-2026)

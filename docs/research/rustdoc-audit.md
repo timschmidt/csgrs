@@ -64687,6 +64687,97 @@ Local evidence branch `rustdoc-projection-20261226` at
 `docs/evidence/2026-12-26-projection`
 (127 files, 895,946 bytes, digest `ed0e7096c7f3aed60888187b71e2fd8d657382783652819b8917f13ed1fbbd33`).
 
+## Planar turns and projected area (26 December 2026)
+
+Reviewed the turn and shoelace paths in
+`crates/hyperlimit/src/predicates/coplanar.rs`, their exports in
+`crates/hyperlimit/src/lib.rs`, the callers and regressions in
+`crates/hyperlimit/tests/composite_policy.rs` and
+`crates/hyperlimit/tests/promoted_mesh_helpers.rs`, and the scalar
+magnitude in `crates/hyperreal/src/real/arithmetic/representation.rs`.
+Updated `crates/hyperlimit/README.md` and `docs/MIGRATIONS.md`.
+The review covers P4, P6, P8–P10 and P35–P37.
+
+### Reproductions and changes
+
+On `c957d7dfa`, 307 existing tests passed. For a separate probe let
+`z = sin(e+1) - sin(e) cos(1) - cos(e) sin(1)`. Angle addition makes
+`z` zero. In XY, the triangle with vertices `(0,0)`, `(1,0)`,
+`(1,z-2^-640)` has negative doubled area. Strict comparison requested
+real refinement. The 512-bit terminal comparison returned approximate
+equality. The old absolute area helper consequently returned the
+negative value unchanged. An enclosure at precision -720 exposed the
+error. A unit circle identity minus `2^-3000` also lost the magnitude
+under strict policy when the comparison returned no decision.
+
+Callers now take `projected_polygon_area2_value(...).abs()`.
+`Real::abs` tries a cheap certified sign and can retain the exact
+square root of the square when that sign is unavailable. This can
+allocate. The magnitude proves neither orientation nor simplicity.
+Oppositely wound lobes can cancel in the signed sum before taking
+its magnitude. Tests enclose the tiny positive results at -720 and
+-3072, including the original XY case and its XZ analogue. Rational
+cases check reversal, cancellation and short walks across the planes.
+
+From east, the vector `(1,z-2^-640)` lies just below the angular
+cut. The former Boolean put it before north under the approximate
+policy without reporting the approximation. It also accepted zero
+directions and conflated ties with greater turns.
+`compare_ccw_turns2` takes displacements and returns
+`PredicateOutcome<Option<Ordering>>`. It checks the left half-turn
+first, using the dot only on a zero cross, then the right. A shared
+half requires the reversed ordering of the final cross against zero.
+Positive multiples tie. A decided `None` records zero cross and dot
+against the base. Certified results imply at least one zero vector.
+Approximation can hide a nonzero direction or cross the cut and is
+unsuitable for certified sorting. Each decided result carries the
+weakest certainty and highest stage used. The first unresolved
+comparison preserves its refinement request and stage.
+
+An integer octant oracle covers eight bases and all 64 pairs of
+scaled directions per base under each policy. Regressions include
+each collapsed input, both half-turn decisions, the dot, the final
+cross and strict retries after approximation. Four rational calls
+retain the parent dispatch counts per policy of 12 comparisons,
+24 products, 10 subtractions and two additions. See the
+[feature tradeoffs](feature-tradeoffs.md#planar-turns-and-projected-area-26-december-2026)
+for local timing, allocation and development binary measurements.
+
+### Validation and remaining coverage
+
+- Hyperlimit passed 466 all-feature tests including four doctests,
+  38 focused tests without defaults, 19 release tests, all-target
+  all-feature Clippy with warnings denied and WASI checks of both
+  integrations. Four csgrs area tests and the Hyperreal exact
+  magnitude test passed. A fresh replay matched all nine paths
+  before adding this narrative and the archive reference. No Rust
+  caller retained either removed name.
+- Warnings-denied Hyperlimit public and private documentation passed
+  link checks on 632 and 1,028 pages with all features and 608 and
+  1,003 without defaults. Checked 257 private fields per build,
+  the rendered turn and area pages and removal of the old pages.
+  Expanded test lists covered 288 library and 25 integration tests.
+  Both standalone integrations also passed private HTML and JSON
+  checks. Raw derived output still lacks direct prose on 78 hidden
+  `Eq::assert_fields_are_eq` methods per build, four in the coplanar
+  module. Supplemental generated member documentation was checked
+  separately.
+- Workspace formatting, 16 scanner tests, six test documentation
+  checks and 13 interval inventory tests passed. Literal coverage
+  was 122/122 declarations in the four changed Rust files and
+  1,251/1,251 tracked block locals. Parsed coverage went from
+  100,440/102,205 to 100,445/102,210 with unchanged residual names
+  and counts. The 1,762 module declarations led to 1,455 distinct
+  files with inner documentation. Refreshed 54 candidate locations
+  and added eight body reviews in `interval-inventory.tsv`, bringing
+  the recorded reviews to 578. These counts do not establish a
+  repository-wide semantic audit. Full CI was waived for this session.
+
+Local evidence branch `rustdoc-turn-20261226` at
+`ebcec99141f38e402acb92a403290b4cd20e5fea` retains
+`docs/evidence/2026-12-26-turn`
+(86 files, 495,001 bytes, digest `c5b5de169b173140912e975d455c5bb11654b018f15f155e44868b4b65450ea2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65150,8 +65241,9 @@ Follow [directional support buffers](#directional-support-buffers-26-december-20
 into the scalar copies and the feasibility solver behind plane reports.
 Recheck the box prefix capacity and the cost of early separation. Follow
 [projected division receipts](#projected-division-receipts-26-december-2026)
-into segment/plane and triangle reports. Check the projected turn
-ordering and absolute area helpers for discarded decisions.
+into segment/plane and triangle reports. Follow the projection choice
+into the coplanar triangle report, including collinear versus unresolved
+input, common edges and the qualification of replay.
 
 Follow [borrowed contour splits and pre-release APIs](#borrowed-contour-splits-and-pre-release-apis-26-december-2026)
 through support allocation on line and arc reconstruction in

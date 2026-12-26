@@ -7,9 +7,10 @@
 
 use hyperlimit::{
     CoplanarProjection, PlaneSide, Point2, Point3, SupportDopAxis3, SupportDopValidationError,
-    TriangleLocation, TrianglePlaneRelation, WitnessedSupportDop3, ccw_projected_turn_less,
-    classify_point_projected_triangle3, classify_triangle_against_oriented_plane, midpoint3,
-    point_at_projected_line_crossing3, projected_polygon_area2_abs_value, projected_vector3,
+    TriangleLocation, TrianglePlaneRelation, WitnessedSupportDop3,
+    classify_point_projected_triangle3, classify_triangle_against_oriented_plane,
+    compare_ccw_turns2, midpoint3, point_at_projected_line_crossing3,
+    projected_polygon_area2_value, projected_vector3,
 };
 use hyperreal::{Rational, Real};
 
@@ -142,8 +143,8 @@ fn triangle_plane_classifier_retains_sides_and_replays_sources() {
 fn projected_planar_helpers_cover_area_turns_and_intersections() {
     let square = vec![p3(0, 0, 0), p3(4, 0, 0), p3(4, 3, 0), p3(0, 3, 0)];
     assert_eq!(
-        projected_polygon_area2_abs_value(&square, CoplanarProjection::Xy, APPROX),
-        Some(r(24))
+        projected_polygon_area2_value(&square, CoplanarProjection::Xy).abs(),
+        r(24)
     );
 
     let midpoint = midpoint3(&square[0], &square[2]);
@@ -175,8 +176,8 @@ fn projected_planar_helpers_cover_area_turns_and_intersections() {
     assert_eq!(intersection, p3(2, 0, 0));
 
     assert_eq!(
-        ccw_projected_turn_less(&p2(1, 0), &p2(0, 1), &p2(0, -1), APPROX),
-        Some(true)
+        certified(compare_ccw_turns2(&p2(1, 0), &p2(0, 1), &p2(0, -1), APPROX)),
+        Some(core::cmp::Ordering::Less)
     );
 }
 
@@ -280,5 +281,112 @@ fn projected_ratios_separate_collapse_from_a_unique_crossing() {
             )),
             Ok(p3(2, 0, 5))
         );
+    }
+}
+
+/// Eight directions in angular order give an integer oracle for every cut
+/// and pair. Changing the vector lengths must preserve the order and ties.
+#[test]
+fn turns_wrap_at_the_base_and_reject_collapsed_directions() {
+    use hyperlimit::PredicatePolicy;
+    let rays = [
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+    ];
+    let zero = projected_vector3(&p3(1, 2, 0), &p3(1, 2, 5), CoplanarProjection::Xy);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        for (start, &(x, y)) in rays.iter().enumerate() {
+            let base = p2(x, y);
+            let rank = |index: usize| (index + rays.len() - start) % rays.len();
+            for (i, &(lx, ly)) in rays.iter().enumerate() {
+                let left = p2(2 * lx, 2 * ly);
+                for (j, &(rx, ry)) in rays.iter().enumerate() {
+                    let right = p2(3 * rx, 3 * ry);
+                    assert_eq!(
+                        certified(compare_ccw_turns2(&base, &left, &right, policy)),
+                        Some(rank(i).cmp(&rank(j))),
+                        "base {start}, left {i}, right {j}"
+                    );
+                }
+            }
+            for [b, l, r] in [
+                [&zero, &base, &base],
+                [&base, &zero, &base],
+                [&base, &base, &zero],
+            ] {
+                assert_eq!(certified(compare_ccw_turns2(b, l, r, policy)), None);
+            }
+        }
+    }
+}
+
+/// Count the cross and dot comparisons for different halves, the same
+/// half, opposite rays and a tie. No separate vector-length test is needed.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn turn_comparisons_keep_the_rational_dispatch_sequence() {
+    use core::cmp::Ordering::{Equal, Less};
+    use hyperlimit::PredicatePolicy;
+    use hyperreal::dispatch_trace as trace;
+    let east = p2(1, 0);
+    let west = p2(-1, 0);
+    let north = p2(0, 1);
+    let south = p2(0, -1);
+    let northeast = p2(1, 1);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        trace::reset();
+        trace::with_recording(|| {
+            for (left, right, expected) in [
+                (&north, &south, Less),
+                (&northeast, &north, Less),
+                (&east, &west, Less),
+                (&north, &north, Equal),
+            ] {
+                assert_eq!(
+                    certified(compare_ccw_turns2(&east, left, right, policy)),
+                    Some(expected)
+                );
+            }
+        });
+        let calls = trace::take_trace();
+        assert_eq!(
+            calls.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            12
+        );
+        assert_eq!(calls.operation_count("hyperlimit", "compare_reals"), 12);
+        assert_eq!(calls.path_count("real", "mul", "exact-rational"), 24);
+        assert_eq!(calls.path_count("real", "sub", "same-symbolic-basis"), 10);
+        assert_eq!(calls.path_count("real", "add", "same-symbolic-basis"), 2);
+    }
+}
+
+/// Dropping the unused coordinate preserves the chosen coordinate order.
+/// Reversing traversal changes the sign. Self-crossing lobes can cancel.
+#[test]
+fn projected_magnitudes_use_algebraic_area_in_each_plane() {
+    use CoplanarProjection::{Xy, Xz, Yz};
+    for plane in [Xy, Xz, Yz] {
+        let project = |(x, y)| match plane {
+            Xy => p3(x, y, 9),
+            Xz => p3(x, 9, y),
+            Yz => p3(9, x, y),
+        };
+        let mut ring = [(0, 0), (0, 3), (4, 0)].map(project);
+        for expected in [-12, 12] {
+            let area = projected_polygon_area2_value(&ring, plane);
+            assert_eq!(area, r(expected));
+            assert_eq!(area.abs(), r(12));
+            ring.reverse();
+        }
+        let bow = [(0, 0), (4, 3), (0, 3), (4, 0)].map(project);
+        for walk in [&bow[..], &bow[..2], &bow[..1], &bow[..0]] {
+            assert_eq!(projected_polygon_area2_value(walk, plane).abs(), r(0));
+        }
     }
 }

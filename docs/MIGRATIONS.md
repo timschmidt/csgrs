@@ -16,6 +16,21 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Projected area and planar turn order (2026-12-26)
+
+Replace `projected_polygon_area2_abs_value(points, projection, policy)`
+with `projected_polygon_area2_value(points, projection).abs()`. This
+constructs an exact magnitude directly, even for a signed expression
+whose sign the policy cannot resolve.
+
+Replace `ccw_projected_turn_less` with `compare_ccw_turns2`. Match
+`PredicateOutcome` and retain the certainty and stage. The previous
+true case corresponds to `Some(Ordering::Less)` for valid directions.
+Handle ties and greater angles separately when needed. A decided
+`None` marks an undefined angle under the chosen policy. Approximate
+zero does not prove a collapsed direction. An unresolved predicate
+returns `Unknown` with its refinement request.
+
 ## Hyperlimit division and projected crossings (2026-12-26)
 
 Match `PredicateOutcome` before the scalar `Result` from `reciprocal_real`,

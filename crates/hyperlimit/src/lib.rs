@@ -598,9 +598,6 @@ pub use predicates::coplanar::CoplanarTriangleValidationError;
 /// Labels spatial collinearity with certainty supplied by the enclosing outcome.
 ///
 pub use predicates::coplanar::TriangleDegeneracy;
-/// Orders nonzero planar directions by counterclockwise turn from a reference.
-///
-pub use predicates::coplanar::ccw_projected_turn_less_with_policy as ccw_projected_turn_less;
 /// Chooses the first nonzero projected turn, skipping unresolved planes.
 ///
 pub use predicates::coplanar::choose_coplanar_projection_with_policy as choose_coplanar_projection;
@@ -616,6 +613,9 @@ pub use predicates::coplanar::classify_point_projected_triangle3_with_policy as 
 /// Looks for a nonzero turn among the three coordinate projections.
 ///
 pub use predicates::coplanar::classify_triangle3_degeneracy_with_policy as classify_triangle3_degeneracy;
+/// Orders planar turns from a base vector and distinguishes an undefined angle.
+///
+pub use predicates::coplanar::compare_ccw_turns2_with_policy as compare_ccw_turns2;
 /// Combines supplied contact labels with overlap taking priority over touch.
 ///
 pub use predicates::coplanar::derive_coplanar_triangle_relation;
@@ -637,9 +637,6 @@ pub use predicates::coplanar::project_triangle3;
 /// Forms an affine parameter from two projected line determinants.
 ///
 pub use predicates::coplanar::projected_line_parameter3_with_policy as projected_line_parameter3;
-/// Conditionally negates doubled projected area, discarding comparison certainty.
-///
-pub use predicates::coplanar::projected_polygon_area2_abs_value_with_policy as projected_polygon_area2_abs_value;
 /// Signs the doubled shoelace area in the selected coordinate plane.
 ///
 pub use predicates::coplanar::projected_polygon_area2_sign_with_policy as projected_polygon_area2_sign;

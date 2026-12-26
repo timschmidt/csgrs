@@ -6,9 +6,9 @@
 //! triangles already lie in one plane and selects a projection from the left
 //! triangle before running 2D edge and vertex predicates.
 //!
-//! Projected ratios and their spatial lift carry the denominator receipt.
-//! The coplanar report and some `Option`-returning helpers
-//! discard certainty, escalation, and unresolved reasons. Their labels can
+//! Projected ratios, their spatial lift and planar turn comparisons carry
+//! their decision receipts. Projection selection and coplanar contact
+//! reports discard certainty and unresolved reasons. Their labels can
 //! therefore reflect policy-authorized approximation. Local validation and
 //! source replay do not restore those receipts or prove 3D coplanarity.
 //! Exact coordinate expressions alone do not certify the topology selected
@@ -17,12 +17,14 @@
 use crate::classify::{SegmentIntersection, TriangleLocation};
 use crate::geometry::{Point2, Point3};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, Sign};
-use crate::predicates::decision::{DecisionTrace, decided};
+use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
+use crate::predicates::order::compare_reals_with_policy;
 use crate::predicates::orient::orient2d_with_policy;
 use crate::predicates::ring::ring_area_sign_by;
 use crate::predicates::segment::classify_segment_intersection_with_policy;
 use crate::predicates::segment_plane::segment_parameter_from_axis_with_policy;
 use crate::predicates::triangle::classify_point_triangle_with_policy;
+use core::cmp::Ordering;
 use hyperreal::{Problem, Real};
 
 /// Coordinate plane selected by dropping one coordinate without rounding.
@@ -585,9 +587,23 @@ pub fn projected_polygon_area2_sign_with_policy(
 
 /// Construct the exact signed doubled shoelace area in the selected plane.
 ///
-/// The cyclic sum is zero for fewer than three points. It is neither an absolute
-/// area nor a 3D Euclidean area; self-intersections contribute algebraically.
-/// This expression carries no sign-decision receipt.
+/// The cyclic sum is zero for fewer than three points. Self-intersections
+/// contribute algebraically, so oppositely wound lobes can cancel. The value
+/// depends on the chosen coordinate pair and need not measure spatial area.
+///
+/// Call `.abs()` on the result for its exact magnitude. `Real::abs` can
+/// represent an unresolved sign by the square root of a square. Construction
+/// requires no policy decision and may allocate symbolic expressions. Use
+/// [`crate::projected_polygon_area2_sign`] for a separate orientation decision.
+///
+/// ```
+/// use hyperlimit::{CoplanarProjection, Point3, Real, projected_polygon_area2_value};
+/// let point = |x: i32, y: i32| Point3::new(x.into(), y.into(), 0.into());
+/// let ring = [point(0, 0), point(0, 3), point(4, 0)];
+/// let twice_area = projected_polygon_area2_value(&ring, CoplanarProjection::Xy);
+/// assert_eq!(twice_area, Real::from(-12));
+/// assert_eq!(twice_area.abs(), Real::from(12));
+/// ```
 pub fn projected_polygon_area2_value(points: &[Point3], projection: CoplanarProjection) -> Real {
     if points.len() < 3 {
         return Real::from(0);
@@ -599,26 +615,6 @@ pub fn projected_polygon_area2_value(points: &[Point3], projection: CoplanarProj
         sum += current.x * next.y.clone() - current.y * next.x;
     }
     sum
-}
-
-/// Negate signed projected area only when comparison with zero decides `Less`.
-///
-/// `Equal` and `Greater` retain the original expression; unresolved comparison
-/// returns `None`. The comparison receipt is discarded. In particular, an
-/// approximate `Equal` can retain a negative exact expression, so this helper
-/// alone does not certify a nonnegative mathematical absolute value.
-pub fn projected_polygon_area2_abs_value_with_policy(
-    points: &[Point3],
-    projection: CoplanarProjection,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    let signed = projected_polygon_area2_value(points, projection);
-    match crate::predicates::order::compare_reals_with_policy(&signed, &Real::from(0), policy)
-        .value()?
-    {
-        core::cmp::Ordering::Less => Some(Real::from(0) - &signed),
-        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Some(signed),
-    }
 }
 
 /// Construct `(a + b) / 2` coordinatewise with an exact rational half.
@@ -642,35 +638,51 @@ pub fn projected_vector3(from: &Point3, to: &Point3, projection: CoplanarProject
     Point2::new(to.x - &from.x, to.y - &from.y)
 }
 
-/// Compare counterclockwise turns from `base` using cross/dot sign decisions.
+/// Compare the counterclockwise angles from `base` to two planar vectors.
 ///
-/// For nonzero vectors and exact signs, half-plane buckets order turns from zero
-/// to a full revolution, with cross-product order inside a bucket. Equal turns
-/// return false. Nonzero inputs are required for the angular interpretation but
-/// are not checked. Evaluate the left bucket before the right; any unresolved
-/// comparison returns `None`. Successful comparison receipts are discarded,
-/// so a policy-authorized terminal result is not an unqualified exact order.
-pub fn ccw_projected_turn_less_with_policy(
+/// Interpret each [`Point2`] as a displacement from the origin, for example
+/// the result of [`crate::projected_vector3`]. Turns run from zero inclusive
+/// to one revolution exclusive. `Some(Ordering::Less)` puts `left` first.
+/// Positive multiples tie. Opposite directions differ by half a turn.
+///
+/// A decided `None` means that both cross and dot products with the base
+/// compared equal to zero for one candidate. With certified comparisons
+/// this proves that at least one input is zero and its angle is undefined.
+/// The first unresolved comparison returns [`PredicateOutcome::Unknown`].
+///
+/// Locate the left direction in a half-turn before testing the right.
+/// Only a shared half requires comparing the two candidates. The result
+/// retains the weakest certainty and highest stage used. Approximate
+/// comparisons can move a direction across the cut, create ties or hide
+/// a nonzero vector. Use certified decisions for a consistent sort order.
+/// Scalar expressions and refinement may allocate. No total work limit
+/// or source projection validity check is provided.
+pub fn compare_ccw_turns2_with_policy(
     base: &Point2,
     left: &Point2,
     right: &Point2,
     policy: PredicatePolicy,
-) -> Option<bool> {
-    let left_bucket = ccw_turn_bucket(base, left, policy)?;
-    let right_bucket = ccw_turn_bucket(base, right, policy)?;
-    if left_bucket != right_bucket {
-        return Some(left_bucket < right_bucket);
+) -> PredicateOutcome<Option<Ordering>> {
+    let mut trace = DecisionTrace::default();
+    let mut halves = [0; 2];
+    for (half, candidate) in halves.iter_mut().zip([left, right]) {
+        *half = match ccw_turn_half(base, candidate, policy, &mut trace) {
+            Ok(Some(value)) => value,
+            Ok(None) => return PredicateOutcome::decided(None, trace.certainty, trace.stage),
+            Err(unknown) => return unknown.into_outcome(),
+        };
     }
-    match crate::predicates::order::compare_reals_with_policy(
-        &cross2(left, right),
-        &Real::from(0),
-        policy,
-    )
-    .value()?
-    {
-        core::cmp::Ordering::Greater => Some(true),
-        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => Some(false),
-    }
+    let order = if halves[0] != halves[1] {
+        halves[0].cmp(&halves[1])
+    } else {
+        // Within one half, a positive cross places left before right.
+        let cross = compare_reals_with_policy(&cross2(left, right), &Real::zero(), policy);
+        match decided(cross, &mut trace) {
+            Ok(sign) => sign.reverse(),
+            Err(unknown) => return unknown.into_outcome(),
+        }
+    };
+    PredicateOutcome::decided(Some(order), trace.certainty, trace.stage)
 }
 
 /// Project the query and triangle, then preserve the 2D location outcome.
@@ -811,31 +823,26 @@ fn weighted_point3(start: &Point3, end: &Point3, t: &Real) -> Point3 {
     )
 }
 
-/// Select the first or second half-turn from cross sign, then collinear dot sign.
-///
-/// For nonzero vectors and exact decisions, bucket 0 covers angles from zero
-/// up to but excluding pi; bucket 1 covers pi up to but excluding a full turn.
-/// Zero vectors are not rejected. Unknown returns `None`; receipts are dropped.
-fn ccw_turn_bucket(base: &Point2, candidate: &Point2, policy: PredicatePolicy) -> Option<u8> {
-    match crate::predicates::order::compare_reals_with_policy(
-        &cross2(base, candidate),
-        &Real::from(0),
-        policy,
-    )
-    .value()?
-    {
-        core::cmp::Ordering::Greater => Some(0),
-        core::cmp::Ordering::Less => Some(1),
-        core::cmp::Ordering::Equal => {
-            match crate::predicates::order::compare_reals_with_policy(
-                &dot2(base, candidate),
-                &Real::from(0),
-                policy,
-            )
-            .value()?
-            {
-                core::cmp::Ordering::Greater | core::cmp::Ordering::Equal => Some(0),
-                core::cmp::Ordering::Less => Some(1),
+/// Return 0 for turns in `[0, π)` and 1 for `[π, 2π)`. At a zero cross,
+/// the dot sign separates parallel and opposite rays. Two zero labels
+/// leave the angle undefined. Join every decision into the caller's trace
+/// and stop at the first unresolved sign.
+fn ccw_turn_half(
+    base: &Point2,
+    candidate: &Point2,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Result<Option<u8>, UnknownDecision> {
+    let cross = compare_reals_with_policy(&cross2(base, candidate), &Real::zero(), policy);
+    match decided(cross, trace)? {
+        Ordering::Greater => Ok(Some(0)),
+        Ordering::Less => Ok(Some(1)),
+        Ordering::Equal => {
+            let dot = compare_reals_with_policy(&dot2(base, candidate), &Real::zero(), policy);
+            match decided(dot, trace)? {
+                Ordering::Greater => Ok(Some(0)),
+                Ordering::Less => Ok(Some(1)),
+                Ordering::Equal => Ok(None),
             }
         }
     }
@@ -1306,6 +1313,41 @@ mod tests {
         assert_eq!(indexed.validate(), Ok(()));
     }
 
+    /// Keep strict comparison with a known value after taking the magnitude
+    /// of a symbolic clockwise triangle. The angle identity also supplies
+    /// a zero and a nearby positive magnitude outside the old strict path.
+    #[test]
+    fn symbolic_area_magnitudes_remain_usable_in_exact_queries() {
+        let magnitude = |height| {
+            let ring = [
+                p3(0, 0, 0),
+                p3(1, 0, 0),
+                Point3::new(1.into(), height, 0.into()),
+            ];
+            projected_polygon_area2_value(&ring, CoplanarProjection::Xy).abs()
+        };
+        let unit = Real::from(2).powi_i64(-3000).unwrap();
+        for (signed, expected) in [
+            (-exact_normal_positive(), unit.clone()),
+            (crate::test_support::unit_circle_zero(), Real::zero()),
+        ] {
+            let area = magnitude(signed);
+            assert_eq!(area.exact_rational_normal_form(), expected.exact_rational());
+            assert!(matches!(
+                crate::compare_reals(&area, &expected, PredicatePolicy::STRICT),
+                PredicateOutcome::Decided {
+                    value: Ordering::Equal,
+                    certainty: Certainty::Exact,
+                    ..
+                }
+            ));
+        }
+        let area = magnitude(crate::test_support::unit_circle_zero() - &unit);
+        let [lo, hi] = area.certified_rational_interval(-3072).unwrap();
+        let expected = unit.exact_rational().unwrap();
+        assert!(Rational::zero() < lo && lo <= expected && expected <= hi);
+    }
+
     /// Exercise signed area, turn ties, axis fallback, parallel lines, and symbolic ratios.
     #[test]
     fn projected_area_turn_and_parameter_helpers_cover_boundary_branches() {
@@ -1320,12 +1362,8 @@ mod tests {
             Real::from(-24)
         );
         assert_eq!(
-            projected_polygon_area2_abs_value_with_policy(
-                &clockwise,
-                CoplanarProjection::Xy,
-                APPROX,
-            ),
-            Some(Real::from(24))
+            projected_polygon_area2_value(&clockwise, CoplanarProjection::Xy).abs(),
+            Real::from(24)
         );
         assert_eq!(
             projected_polygon_area2_value(&[], CoplanarProjection::Xy),
@@ -1336,35 +1374,23 @@ mod tests {
         let up = Point2::new(Real::from(0), Real::from(1));
         let down = Point2::new(Real::from(0), Real::from(-1));
         let northeast = Point2::new(Real::from(1), Real::from(1));
-        assert_eq!(
-            ccw_projected_turn_less_with_policy(&base, &up, &down, APPROX),
-            Some(true)
-        );
-        assert_eq!(
-            ccw_projected_turn_less_with_policy(&base, &down, &up, APPROX),
-            Some(false)
-        );
-        assert_eq!(
-            ccw_projected_turn_less_with_policy(&base, &northeast, &up, APPROX),
-            Some(true)
-        );
-        assert_eq!(
-            ccw_projected_turn_less_with_policy(&base, &up, &northeast, APPROX),
-            Some(false)
-        );
-        assert_eq!(
-            ccw_projected_turn_less_with_policy(&base, &up, &up, APPROX),
-            Some(false)
-        );
-        assert_eq!(
-            ccw_projected_turn_less_with_policy(
-                &base,
-                &Point2::new(Real::from(2), Real::from(0)),
-                &Point2::new(Real::from(-1), Real::from(0)),
-                APPROX,
+        for (left, right, expected) in [
+            (&up, &down, Ordering::Less),
+            (&down, &up, Ordering::Greater),
+            (&northeast, &up, Ordering::Less),
+            (&up, &northeast, Ordering::Greater),
+            (&up, &up, Ordering::Equal),
+            (
+                &Point2::new(2.into(), 0.into()),
+                &Point2::new((-1).into(), 0.into()),
+                Ordering::Less,
             ),
-            Some(true)
-        );
+        ] {
+            assert_eq!(
+                compare_ccw_turns2_with_policy(&base, left, right, APPROX),
+                PredicateOutcome::decided(Some(expected), Certainty::Exact, Escalation::Exact),
+            );
+        }
 
         let start = p3(0, 0, 0);
         let end = p3(0, 4, 0);

@@ -824,3 +824,74 @@ fn projected_division_distinguishes_terminal_zero_from_a_proof() {
         );
     }
 }
+
+/// The shoelace sum is exactly -2^-640 by angle addition. Its 512-bit
+/// terminal comparison gives equality. Check the magnitude against a
+/// strictly positive enclosure before refining the original signed value.
+#[test]
+fn absolute_projected_area_cannot_retain_a_negative_terminal_zero() {
+    use hyperlimit::{
+        CoplanarProjection::{Xy, Xz},
+        Escalation, Point3, compare_reals, projected_polygon_area2_value,
+    };
+    use hyperreal::Rational;
+    let step = Real::from(2).powi_i64(-640).unwrap();
+    for plane in [Xy, Xz] {
+        let height = terminal_zero() - &step;
+        let last = if plane == Xy {
+            Point3::new(1.into(), height, 0.into())
+        } else {
+            point(1, 0, height)
+        };
+        let ring = [point(0, 0, 0.into()), point(1, 0, 0.into()), last];
+        let signed = projected_polygon_area2_value(&ring, plane);
+        let magnitude = signed.abs();
+        assert_eq!(
+            compare_reals(&signed, &Real::zero(), PredicatePolicy::APPROXIMATE_512),
+            PredicateOutcome::decided(
+                core::cmp::Ordering::Equal,
+                Certainty::Approximate,
+                Escalation::Refined
+            )
+        );
+        let [lo, hi] = magnitude.certified_rational_interval(-720).unwrap();
+        let expected = step.exact_rational().unwrap();
+        assert!(Rational::zero() < lo && lo <= expected && expected <= hi);
+        assert!(signed.certified_rational_interval(-720).unwrap()[1] < Rational::zero());
+    }
+}
+
+/// An unresolved angle can occur in either half determination, a dot
+/// product, or the final cross. An earlier terminal decision must survive
+/// later exact comparisons, and a strict retry must still request refinement.
+#[test]
+fn turns_preserve_the_first_unknown_and_every_consumed_terminal() {
+    use core::cmp::Ordering::{Equal, Greater, Less};
+    use hyperlimit::{Escalation, Point2, RefinementNeed, compare_ccw_turns2};
+    let east = Point2::new(1.into(), 0.into());
+    let north = Point2::new(0.into(), 1.into());
+    let below = Point2::new(
+        1.into(),
+        terminal_zero() - Real::from(2).powi_i64(-640).unwrap(),
+    );
+    let diagonal = Point2::new(1.into(), 1.into());
+    let near = Point2::new(1.into(), Real::one() + terminal_zero());
+    let flat = Point2::new(terminal_zero(), 0.into());
+    for (left, right, terminal) in [
+        (&below, &north, Some(Less)),
+        (&north, &below, Some(Greater)),
+        (&diagonal, &near, Some(Equal)),
+        (&flat, &north, None),
+        (&north, &flat, None),
+    ] {
+        let strict = PredicatePolicy::STRICT;
+        let unknown =
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+        assert_eq!(compare_ccw_turns2(&east, left, right, strict), unknown);
+        assert_eq!(
+            compare_ccw_turns2(&east, left, right, PredicatePolicy::APPROXIMATE_512),
+            PredicateOutcome::decided(terminal, Certainty::Approximate, Escalation::Refined)
+        );
+        assert_eq!(compare_ccw_turns2(&east, left, right, strict), unknown);
+    }
+}

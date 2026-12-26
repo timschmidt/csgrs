@@ -232,7 +232,19 @@ so retained decisions can be checked against their source geometry.
 | Triangle/triangle | `classify_triangle_triangle3`, `classify_triangle_triangle3_points` |
 | Point/tetrahedron | `classify_point_tetrahedron` |
 | Coplanar triangles | `classify_coplanar_triangles`, `classify_coplanar_triangle_points`, `derive_coplanar_triangle_relation` |
-| Coplanar projection | `choose_coplanar_projection`, `project_point3`, `project_triangle3`, projected area, turn, line, and segment helpers |
+| Coplanar projection | `choose_coplanar_projection`, `project_point3`, `project_triangle3`, `projected_vector3` |
+| Projected area | `projected_polygon_area2_value`, `projected_polygon_area2_sign` |
+| Planar angular order | `compare_ccw_turns2` |
+
+For the exact magnitude of twice the signed projected area, use
+`projected_polygon_area2_value(points, projection).abs()`. Oppositely
+wound lobes can cancel. Use the sign predicate when orientation matters.
+
+`compare_ccw_turns2(base, left, right, policy)` compares planar vectors
+counterclockwise from the base ray. A certified `Some(Ordering::Equal)`
+means the candidates point in the same direction. A certified `None`
+means at least one vector is zero. Check for `PredicateOutcome::Unknown`
+and keep approximate decisions out of exact sorting.
 
 ### Support DOPs and halfspaces
 
