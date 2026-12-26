@@ -59615,6 +59615,78 @@ Local evidence branch `rustdoc-hyperpath-domain-20261225` at
 `docs/evidence/2026-12-25-hyperpath-domain`
 (128 files, 943,740 bytes, digest `4dce52fe5680182f33b39214662523027d4a101889524ab1fd18d65122e4561c`).
 
+## Hyperpath cubic rays (25 December 2026)
+
+**Reproduction.** On `d72909b78` a rightward ray from (1.88988, 1)
+against (3t², 2t³) returned `UnsupportedCubicRay` under both policies.
+The hit satisfies 4x³ = 27. Integer cubing gives the strict bounds
+1.88988 < x < 1.88989. Rays just below and above y = 2 also
+failed to distinguish the retained branch from its continuation.
+On (3t, 6t³ − 3t), the exact point (3√2/2, 0) failed the boundary test.
+
+A public arrangement of (3t, 2t³), its chord and a tiny lens around
+(2.38110, 1) left the hole uncertain. The control hull lies strictly
+above y = 2x³/27 and below the chord. Moving the lens to x = 2.38111
+puts the whole hull below the graph. At zero refinements, the outer
+and inner walks reported `Representative` and `UnsupportedCubicRay`
+even though the solver had denied work.
+
+**Review and decision.** P4, P6, P8–P11, P13, P19–P20 and P36
+apply to these retained simple walks with all required cuts supplied.
+Reviewed role evidence, representative selection, point classification,
+cubic ray isolation, clipping, image order and multiplicity in
+`crates/hyperpath/src/curve_cell.rs`. Followed the selected-root
+comparison in `bezier_arrangement/roots.rs` and the nesting and
+ray fixtures in `tests/bezier_cells.rs` and `tests/path_primitives.rs`.
+
+Keep exact witnesses and separated enclosures first. For overlapping
+bounds ask Hypersolve for the selected order through the existing
+contact comparison. Endpoint hits still use one-sided derivative
+signs. Unproved order remains uncertain. Check the work receipt
+before accepting isolated roots. A refused proof stops the interior
+probe search with the resource reason intact. A single bounded
+face with no unresolved walks proves material at depth zero even
+when its optional representative is unavailable. Documented the
+blocker semantics in the [migration](../MIGRATIONS.md#hyperpath-cubic-ray-decisions-2026-12-25).
+
+Five regressions failed against the parent and passed after the fix.
+They cover reversed traversal, exact equality, image comparison
+refusal, both lens placements and input orders, cancellation,
+refinement and promotion denials, and successful retry. A sixth
+test pins the parent dispatch counts for a separated control.
+See the [measurements](feature-tradeoffs.md#hyperpath-cubic-rays-25-december-2026).
+
+**Coverage and checks.** Literal documentation increased from
+99,997 of 101,757 parsed declarations to 100,006 of 101,766.
+All 1,249 block-local declarations have literal documentation.
+The same 1,757 module declarations resolve to 1,451 documented
+files and three more include READMEs. The changed Rust files have
+309 literal entries and three documented module targets. Two
+interval scans agreed on 15 candidates including the new bounds
+test. All 439 existing review rows were preserved and all 13
+inventory tests passed.
+
+Checked 29 rendered passages, seven expanded descriptions and
+1,243 fields. Expanded tests had documentation for 17 library,
+85 Bézier cell, 448 path primitive and one contact storage test.
+The test-enabled library inventory included every source file.
+Of 1,245 derived members, 144 compiler-generated Eq witnesses
+still lack private method prose. Verified the annotated companion
+index. Private Cargo and hidden library builds had zero broken
+links across 1,355 and 1,295 pages respectively. These counts
+track automated coverage separately from semantic review.
+
+Hyperpath passed 691 debug and 691 release tests, eight doctests,
+529 native tests without defaults and 553 WASI tests. Formatting,
+all-feature all-target Hyperpath Clippy, the Bézier fuzz target
+check and all-feature library checks for Hyperpath, Hypercurve,
+HyperBREP and csgrs passed. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-hyperpath-cubic-rays-20261225` at
+`f139aebf37a1db210c174837eebd2df2187bd2dd` retains
+`docs/evidence/2026-12-25-hyperpath-cubic-rays`
+(100 files, 515,939 bytes, digest `10c28f37ff5f8e1ed14342922dc810ed2794f1701437af1bb93ac92653577dc0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59635,9 +59707,9 @@ map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
 Review Hyperpath coordinate maps that lack a supported scalar
 representation even when a native source witness is available.
-Check cubic ray parameters and image comparisons at straddled
-bounds. Review storage for native splits and the remaining
-schedule and graph buffers.
+Review storage for native splits and the remaining schedule and
+graph buffers. Check cubic ray storage denial through an actual
+face probe separately from work denial and synthetic image status.
 Check fallible storage in frame projections, retained translation
 contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and

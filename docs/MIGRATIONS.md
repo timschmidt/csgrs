@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath cubic ray decisions (2026-12-25)
+
+In Hyperpath 0.3.0, read `CurveArrangementLoopRoleReport.class` and
+`containment_depth` for the nesting decision. Check `representative`
+before using the point. A single bounded face with no unresolved
+walks proves depth zero independently. Its `blocker` can now report
+`StorageUnavailable` or `BudgetExhausted` when the optional point
+could not be certified. A refusal during a required probe leaves
+the role uncertain. Check the solver scope receipt for cancellation
+or the exhausted limit and retry in a fresh scope.
+
+A horizontal ray can now distinguish a crossing, a miss and an
+exact boundary hit even when the initial isolator overlaps a
+parameter endpoint or the ray origin. Recompute cached uncertain
+roles from the original curves.
+
 ## Hyperpath selected contact domains (2026-12-25)
 
 In Hyperpath 0.3.0, read `LineCubicAlgebraicRootDomain` and

@@ -346,6 +346,177 @@ fn large_nested_children_cannot_reverse_containment() {
     }
 }
 
+/// Close (3t, 2t³) with its chord. The lens around (x / 10⁸, 1)
+/// stays within 10⁻⁸ on each axis by the convex hull property.
+fn cubic_ray_lens(x: i64) -> [CubicBezier; 4] {
+    let q =
+        |dx: i64, dy: i64| Point2::new(rq(x + dx, 100_000_000), rq(100_000_000 + dy, 100_000_000));
+    [
+        CubicBezier::new(p(0, 0), p(1, 0), p(2, 0), p(3, 2)),
+        CubicBezier::new(
+            p(3, 2),
+            Point2::new(r(2), rq(4, 3)),
+            Point2::new(r(1), rq(2, 3)),
+            p(0, 0),
+        ),
+        CubicBezier::new(q(-1, 0), q(-1, 1), q(1, 1), q(1, 0)),
+        CubicBezier::new(q(1, 0), q(1, -1), q(-1, -1), q(-1, 0)),
+    ]
+}
+
+/// Bound the whole lens against the increasing graph y = 2x³/27
+/// and the chord y = 2x/3. Neither placement can touch either edge.
+#[test]
+fn cubic_ray_lens_nesting() {
+    use hyperpath::CurveArrangementLoopRoleClass as Role;
+    let scale = 100_000_000_i128;
+    for (x, inside) in [(238_110_000, true), (238_111_000, false)] {
+        let mut curves = cubic_ray_lens(x);
+        let x = i128::from(x);
+        assert!(3 * (scale + 1) < 2 * (x - 1));
+        if inside {
+            assert!(2 * (x + 1).pow(3) < 27 * (scale - 1) * scale.pow(2));
+        } else {
+            assert!(2 * (x - 1).pow(3) > 27 * (scale + 1) * scale.pow(2));
+        }
+        for policy in POLICIES {
+            for _ in 0..2 {
+                let graph =
+                    arrange_cubic_beziers(&curves, &[vec![], vec![], vec![], vec![]], policy)
+                        .unwrap()
+                        .cell_graph;
+                assert_eq!(graph.faces.len(), 4);
+                let outer = graph
+                    .faces
+                    .iter()
+                    .position(|f| f.signed_area_twice == r(3))
+                    .unwrap();
+                let bounded = graph
+                    .loop_roles
+                    .iter()
+                    .filter(|role| graph.faces[role.face].class == Face::Bounded);
+                let mut count = 0;
+                for role in bounded {
+                    count += 1;
+                    let hole = inside && role.face != outer;
+                    assert_eq!(role.blocker, None);
+                    assert!(role.representative.is_some());
+                    assert_eq!(role.class, if hole { Role::Hole } else { Role::Material });
+                    assert_eq!(role.containment_depth, Some(usize::from(hole)));
+                    assert_eq!(role.containers, if hole { vec![outer] } else { vec![] });
+                }
+                assert_eq!(count, 2);
+                curves.rotate_left(2);
+            }
+        }
+    }
+}
+
+/// With the lens well inside the cap, all ray enclosures already
+/// separate. Pin scalar construction counts on this completed schedule.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn cubic_ray_lens_separated_dispatch() {
+    use hyperreal::dispatch_trace;
+    let curves = cubic_ray_lens(200_000_000);
+    let splits = [vec![], vec![], vec![], vec![]];
+    for policy in POLICIES {
+        let run = || arrange_cubic_beziers(&curves, &splits, policy).unwrap();
+        let expected = run();
+        dispatch_trace::reset();
+        let actual = dispatch_trace::with_recording(run);
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(actual, expected);
+        assert_eq!(trace.path_count("real", "constructor", "zero"), 912);
+        assert_eq!(trace.path_count("real", "constructor", "one"), 86);
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
+    }
+}
+
+/// A denied interior probe and a denied container test retain the
+/// solver refusal. An isolated walk needs no probe to prove depth zero.
+#[test]
+fn cubic_ray_lens_refusal_and_retry() {
+    use hyperpath::{
+        CurveArrangementLoopRoleBlocker as Blocker, CurveArrangementLoopRoleClass as Role,
+    };
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let curves = cubic_ray_lens(200_000_000);
+    let splits = [vec![], vec![], vec![], vec![]];
+    for policy in POLICIES {
+        for n in [4, 2] {
+            let run = || {
+                arrange_cubic_beziers(&curves[..n], &splits[..n], policy)
+                    .unwrap()
+                    .cell_graph
+            };
+            for (budget, kind) in [
+                (WorkBudget::ZERO, WorkKind::RootRefinement),
+                (
+                    WorkBudget {
+                        refinements: usize::MAX,
+                        promotions: 0,
+                    },
+                    WorkKind::AlgebraicPromotion,
+                ),
+                (WorkBudget::UNLIMITED, WorkKind::Cancellation),
+            ] {
+                let token = CancellationToken::new();
+                if kind == WorkKind::Cancellation {
+                    token.cancel();
+                }
+                let denied = with_cancellable_budget(budget, &token, || {
+                    let graph = run();
+                    let mut count = 0;
+                    for role in graph
+                        .loop_roles
+                        .iter()
+                        .filter(|role| role.class != Role::Exterior)
+                    {
+                        count += 1;
+                        assert_eq!(role.blocker, Some(Blocker::BudgetExhausted));
+                        assert!(role.containers.is_empty());
+                        if n == 2 {
+                            assert_eq!(role.class, Role::Material);
+                            assert_eq!(role.containment_depth, Some(0));
+                            assert!(role.representative.is_none());
+                        } else {
+                            assert_eq!(role.class, Role::Uncertain);
+                            assert_eq!(role.containment_depth, None);
+                            assert_eq!(
+                                role.representative.is_some(),
+                                graph.faces[role.face].signed_area_twice != r(3)
+                            );
+                        }
+                    }
+                    assert_eq!(count, n / 2);
+                });
+                assert_eq!(denied.result.unwrap_err().kind(), kind);
+                let retry = run();
+                assert!(retry.loop_roles.iter().all(|r| r.blocker.is_none()));
+                assert_eq!(
+                    retry
+                        .loop_roles
+                        .iter()
+                        .filter(|r| r.class == Role::Hole)
+                        .count(),
+                    usize::from(n == 4)
+                );
+                assert_eq!(
+                    retry
+                        .loop_roles
+                        .iter()
+                        .filter(|r| r.class == Role::Material && r.representative.is_some())
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+}
+
 /// Strict convexity places the cap between the triangle through the
 /// midpoint (height 8w/(1+w)) and the control triangle (height 8).
 /// The two weights exercise the atan and log antiderivatives.

@@ -182,7 +182,7 @@ pub enum CurveArrangementLoopRoleClass {
     Uncertain,
 }
 
-/// Why a native loop role is uncertain.
+/// Why a native loop role or its representative could not be certified.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CurveArrangementLoopRoleBlocker {
     /// Another walk lacks an area decision and could affect nesting parity.
@@ -198,7 +198,8 @@ pub enum CurveArrangementLoopRoleBlocker {
     UnsupportedEdge,
     /// A cubic ray proof or its isolated-root output could not reserve required storage.
     StorageUnavailable,
-    /// A cubic ray image needed more promotion or refinement work than allowed.
+    /// The solver refused isolation, image or comparison work on a cubic ray.
+    /// Consult the active work receipt for the limit or cancellation.
     BudgetExhausted,
     /// A genuinely cubic ray equation could not certify represented-root replay.
     UnsupportedCubicRay,
@@ -221,7 +222,9 @@ pub struct CurveArrangementLoopRoleReport {
     /// before the first blocker are present. A smaller child can contain
     /// the representative without containing this face.
     pub containers: Vec<usize>,
-    /// Explicit blocker when `class == Uncertain`.
+    /// Reason for an uncertain role. For a lone bounded face, a storage or
+    /// work refusal can prevent the optional representative while leaving
+    /// the material role and depth zero proved independently.
     pub blocker: Option<CurveArrangementLoopRoleBlocker>,
 }
 
@@ -1519,37 +1522,7 @@ fn curve_loop_role_reports(
             continue;
         }
 
-        if bounded_face_count == 1 && unresolved_walks.is_empty() {
-            // An isolated nonzero native face has containment depth zero
-            // without needing a ray against any other loop. This is still
-            // Yap's exact-object boundary: the face already exists only after
-            // exact half-edge ordering and exact Green-area replay. When a
-            // representative is available it is retained for later point
-            // location diagnostics, but it is not needed to prove depth zero.
-            let representative = native_face_representative(
-                face,
-                vertices,
-                edges,
-                half_edges,
-                line_fragments,
-                arc_fragments,
-                bezier_fragments,
-                cubic_fragments,
-                conic_fragments,
-                policy,
-            );
-            reports.push(CurveArrangementLoopRoleReport {
-                face: face_index,
-                class: CurveArrangementLoopRoleClass::Material,
-                representative,
-                containment_depth: Some(0),
-                containers: Vec::new(),
-                blocker: None,
-            });
-            continue;
-        }
-
-        let Some(representative) = native_face_representative(
+        let representative = native_face_representative(
             face,
             vertices,
             edges,
@@ -1560,12 +1533,36 @@ fn curve_loop_role_reports(
             cubic_fragments,
             conic_fragments,
             policy,
-        ) else {
-            reports.push(uncertain_loop_role(
-                face_index,
-                CurveArrangementLoopRoleBlocker::Representative,
-            ));
+        );
+        if bounded_face_count == 1 && unresolved_walks.is_empty() {
+            // An isolated nonzero native face has containment depth zero
+            // without needing a ray against any other loop. This is still
+            // Yap's exact-object boundary: the face already exists only after
+            // exact half-edge ordering and exact Green-area replay. When a
+            // representative is available it is retained for later point
+            // location diagnostics, but it is not needed to prove depth zero.
+            let (representative, blocker) = match representative {
+                Ok(point) => (Some(point), None),
+                Err(CurveArrangementLoopRoleBlocker::Representative) => (None, None),
+                Err(reason) => (None, Some(reason)),
+            };
+            reports.push(CurveArrangementLoopRoleReport {
+                face: face_index,
+                class: CurveArrangementLoopRoleClass::Material,
+                representative,
+                containment_depth: Some(0),
+                containers: Vec::new(),
+                blocker,
+            });
             continue;
+        }
+
+        let representative = match representative {
+            Ok(point) => point,
+            Err(reason) => {
+                reports.push(uncertain_loop_role(face_index, reason));
+                continue;
+            }
         };
 
         let mut containers = Vec::new();
@@ -1673,7 +1670,8 @@ fn uncertain_loop_role(
 
 /// Try points halfway from the vertex average to edge witnesses, then the average
 /// itself. Require a certified interior classification and decline failed
-/// constructions.
+/// constructions. An inconclusive candidate can give way to another.
+/// A solver resource refusal ends the search immediately.
 #[allow(clippy::too_many_arguments)]
 fn native_face_representative(
     face: &CurveArrangementCellFace,
@@ -1686,12 +1684,33 @@ fn native_face_representative(
     cubic_fragments: &[CubicBezierRealFragment],
     conic_fragments: &[RationalQuadraticCellFragment],
     policy: PredicatePolicy,
-) -> Option<Point2> {
+) -> Result<Point2, CurveArrangementLoopRoleBlocker> {
+    use CurveArrangementLoopRoleBlocker::{BudgetExhausted, Representative, StorageUnavailable};
     let area_cycle = cycle_without_canceling_twins(&face.half_edges, half_edges);
     if area_cycle.is_empty() {
-        return None;
+        return Err(Representative);
     }
-    let vertex_average = average_cycle_vertices(&area_cycle, vertices, half_edges)?;
+    let vertex_average =
+        average_cycle_vertices(&area_cycle, vertices, half_edges).ok_or(Representative)?;
+    let inside = |candidate: &Point2| match classify_point_against_native_face(
+        candidate,
+        face,
+        vertices,
+        edges,
+        half_edges,
+        line_fragments,
+        arc_fragments,
+        bezier_fragments,
+        cubic_fragments,
+        conic_fragments,
+        policy,
+    ) {
+        NativePointFaceClassification::Inside => Ok(true),
+        NativePointFaceClassification::Unknown(reason @ (StorageUnavailable | BudgetExhausted)) => {
+            Err(reason)
+        }
+        _ => Ok(false),
+    };
     for half_edge in &area_cycle {
         let midpoint = half_edge_midpoint(
             *half_edge,
@@ -1704,23 +1723,11 @@ fn native_face_representative(
             cubic_fragments,
             conic_fragments,
             policy,
-        )?;
-        let candidate = midpoint_between(&vertex_average, &midpoint)?;
-        if classify_point_against_native_face(
-            &candidate,
-            face,
-            vertices,
-            edges,
-            half_edges,
-            line_fragments,
-            arc_fragments,
-            bezier_fragments,
-            cubic_fragments,
-            conic_fragments,
-            policy,
-        ) == NativePointFaceClassification::Inside
-        {
-            return Some(candidate);
+        )
+        .ok_or(Representative)?;
+        let candidate = midpoint_between(&vertex_average, &midpoint).ok_or(Representative)?;
+        if inside(&candidate)? {
+            return Ok(candidate);
         }
     }
     // The vertex average is an exact constructed point, not a sampled
@@ -1731,23 +1738,9 @@ fn native_face_representative(
     // conic. It is still accepted only after the same exact boundary-first ray
     // replay, keeping the representative step inside Yap's exact
     // construction/predicate split.
-    if classify_point_against_native_face(
-        &vertex_average,
-        face,
-        vertices,
-        edges,
-        half_edges,
-        line_fragments,
-        arc_fragments,
-        bezier_fragments,
-        cubic_fragments,
-        conic_fragments,
-        policy,
-    ) == NativePointFaceClassification::Inside
-    {
-        return Some(vertex_average);
-    }
-    None
+    inside(&vertex_average)?
+        .then_some(vertex_average)
+        .ok_or(Representative)
 }
 
 /// Average unique origin vertices exactly. Repeated visits carry no extra weight. An
@@ -2360,10 +2353,9 @@ fn algebraic_cubic_ray_crossing(
     let d3y = cubic_y_third_derivative(fragment);
     let mut crossings = 0usize;
     for root in roots {
-        let Some(parameter) = algebraic_ray_parameter(&root, policy) else {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
-            );
+        let parameter = match algebraic_ray_parameter(&root, policy) {
+            Ok(parameter) => parameter,
+            Err(reason) => return RayCrossingResult::Unknown(reason),
         };
         if parameter == RayParameter::Outside {
             continue;
@@ -2450,7 +2442,8 @@ fn algebraic_cubic_ray_crossing(
 
 /// Collect isolated parameters of the ray equation. Coincidence and unresolved isolation
 /// cannot supply a finite crossing list. A nonzero constant supplies an empty
-/// list. Keep allocation refusal distinct from an unsupported equation.
+/// list. A solver denial can leave an incomplete isolation report.
+/// Check the active work receipt before using any roots.
 fn isolate_cubic_ray_roots(
     polynomial: (Real, Real, Real, Real),
     policy: PredicatePolicy,
@@ -2476,6 +2469,9 @@ fn isolate_cubic_ray_roots(
             max_refinement_steps: 96,
         },
     );
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Err(CurveArrangementLoopRoleBlocker::BudgetExhausted);
+    }
     // The problem above has exactly one active equality. Move its roots
     // directly so publication cannot require a second vector.
     let [report] = reports.try_into().map_err(|_| UnsupportedCubicRay)?;
@@ -2540,33 +2536,71 @@ fn algebraic_root_interval_contains_real(
     Some(lower != Ordering::Greater && upper != Ordering::Less)
 }
 
-/// An exact witness can prove an endpoint hit. An isolator alone must
-/// separate the root strictly from both endpoints or from the whole domain.
-fn algebraic_ray_parameter(
+/// Compare a selected parameter or image with an exact scalar when
+/// the enclosure alone cannot decide order or equality. Preserve a
+/// refused proof separately from an unsupported comparison.
+fn compare_ray_root_to_real(
     root: &AlgebraicRootRepresentation,
+    value: &Real,
     policy: PredicatePolicy,
-) -> Option<RayParameter> {
-    if let Some(witness) = root.exact_point_witness() {
-        return ray_parameter(witness, policy);
-    }
-
-    let lower_zero = compare_reals(&root.interval.lower, &Real::zero(), policy).value()?;
-    let upper_one = compare_reals(&root.interval.upper, &Real::one(), policy).value()?;
-    if matches!(lower_zero, Ordering::Greater) && matches!(upper_one, Ordering::Less) {
-        return Some(RayParameter::Interior);
-    }
-    let upper_zero = compare_reals(&root.interval.upper, &Real::zero(), policy).value()?;
-    let lower_one = compare_reals(&root.interval.lower, &Real::one(), policy).value()?;
-    if matches!(upper_zero, Ordering::Less) || matches!(lower_one, Ordering::Greater) {
-        Some(RayParameter::Outside)
-    } else {
-        None
+) -> Result<Ordering, CurveArrangementLoopRoleBlocker> {
+    use crate::bezier_arrangement::{BezierContactFailure, compare_contact_roots};
+    use CurveArrangementLoopRoleBlocker::{
+        BudgetExhausted, StorageUnavailable, UnsupportedCubicRay,
+    };
+    match compare_contact_roots(
+        root,
+        &AlgebraicRootRepresentation::from_exact_value(value),
+        policy,
+    ) {
+        Ok(order) => order.ok_or(UnsupportedCubicRay),
+        Err(BezierContactFailure::StorageUnavailable) => Err(StorageUnavailable),
+        Err(BezierContactFailure::WorkDenied) => Err(BudgetExhausted),
     }
 }
 
-/// Use an exact transformed witness or strict separation of its interval. An
-/// overlapping enclosure alone cannot prove equality. Preserve explicit
-/// storage and work refusals from the solver.
+/// Clip a selected parameter to the closed unit domain. A root at
+/// either endpoint needs a one-sided crossing test. Compare the
+/// selected root itself at any bound its isolator touches or straddles.
+fn algebraic_ray_parameter(
+    root: &AlgebraicRootRepresentation,
+    policy: PredicatePolicy,
+) -> Result<RayParameter, CurveArrangementLoopRoleBlocker> {
+    if let Some(witness) = root.exact_point_witness() {
+        return ray_parameter(witness, policy)
+            .ok_or(CurveArrangementLoopRoleBlocker::UnsupportedCubicRay);
+    }
+    let lower_zero = compare_reals(&root.interval.lower, &Real::zero(), policy).value();
+    let upper_one = compare_reals(&root.interval.upper, &Real::one(), policy).value();
+    if lower_zero == Some(Ordering::Greater) && upper_one == Some(Ordering::Less) {
+        return Ok(RayParameter::Interior);
+    }
+    let upper_zero = compare_reals(&root.interval.upper, &Real::zero(), policy).value();
+    let lower_one = compare_reals(&root.interval.lower, &Real::one(), policy).value();
+    if upper_zero == Some(Ordering::Less) || lower_one == Some(Ordering::Greater) {
+        return Ok(RayParameter::Outside);
+    }
+    if lower_zero != Some(Ordering::Greater) {
+        match compare_ray_root_to_real(root, &Real::zero(), policy)? {
+            Ordering::Less => return Ok(RayParameter::Outside),
+            Ordering::Equal => return Ok(RayParameter::Start),
+            Ordering::Greater => {}
+        }
+    }
+    if upper_one == Some(Ordering::Less) {
+        return Ok(RayParameter::Interior);
+    }
+    let upper = compare_ray_root_to_real(root, &Real::one(), policy)?;
+    Ok(match upper {
+        Ordering::Less => RayParameter::Interior,
+        Ordering::Equal => RayParameter::End,
+        Ordering::Greater => RayParameter::Outside,
+    })
+}
+
+/// Prefer an exact transformed witness or strict interval separation.
+/// Resolve overlap by selected-root comparison. Equality can certify
+/// a boundary hit or require a higher derivative for multiplicity.
 fn compare_algebraic_image_to_real(
     image: &AlgebraicRootPolynomialImageReport,
     value: &Real,
@@ -2587,19 +2621,16 @@ fn compare_algebraic_image_to_real(
             .value()
             .ok_or(UnsupportedCubicRay);
     }
-    let upper_value = compare_reals(&representation.interval.upper, value, policy)
-        .value()
-        .ok_or(UnsupportedCubicRay)?;
-    if upper_value == Ordering::Less {
+    if compare_reals(&representation.interval.upper, value, policy).value() == Some(Ordering::Less)
+    {
         return Ok(Ordering::Less);
     }
-    let lower_value = compare_reals(&representation.interval.lower, value, policy)
-        .value()
-        .ok_or(UnsupportedCubicRay)?;
-    if lower_value == Ordering::Greater {
+    if compare_reals(&representation.interval.lower, value, policy).value()
+        == Some(Ordering::Greater)
+    {
         return Ok(Ordering::Greater);
     }
-    Err(UnsupportedCubicRay)
+    compare_ray_root_to_real(representation, value, policy)
 }
 
 /// Compare a polynomial image at a represented algebraic root with a real value.
@@ -3560,26 +3591,114 @@ mod cubic_ray_tests {
 
     include!("../../hypersolve/tests/support/hidden_positive.rs");
 
+    /// Keep the full unit interval and both endpoint incidences for ray tests.
+    fn whole_cubic(curve: crate::CubicBezier) -> CubicBezierRealFragment {
+        CubicBezierRealFragment {
+            source_curve: 0,
+            start: CubicBezierRealBreakpoint {
+                curve: 0,
+                parameter: Real::zero(),
+                point: curve.start().clone(),
+            },
+            end: CubicBezierRealBreakpoint {
+                curve: 0,
+                parameter: Real::one(),
+                point: curve.end().clone(),
+            },
+            curve,
+        }
+    }
+
+    /// At y = 1 on (3t², 2t³), x³ = 27/4. The same increasing branch
+    /// meets y = 2 at its upper endpoint and never reaches a greater y.
+    #[test]
+    fn cubic_ray_straddled_bounds() {
+        let p = |x: i32, y: i32| Point2::new(Real::from(x), Real::from(y));
+        for fragment in [
+            whole_cubic(crate::CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))),
+            whole_cubic(crate::CubicBezier::new(p(3, 2), p(1, 0), p(0, 0), p(0, 0))),
+        ] {
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let query = |x, y| cubic_ray_crossing(&Point2::new(x, y), &fragment, policy);
+                for n in [188_988_i32, 188_989] {
+                    let x = (Real::from(n) / Real::from(100_000)).unwrap();
+                    let crosses = 4 * i128::from(n).pow(3) < 27 * 100_000_i128.pow(3);
+                    assert_eq!(
+                        query(x, Real::one()),
+                        RayCrossingResult::Crossings(usize::from(crosses))
+                    );
+                }
+                for delta in [-1, 0, 1] {
+                    let y = (Real::from(20_000_000 + delta) / Real::from(10_000_000)).unwrap();
+                    assert_eq!(
+                        query(Real::zero(), y),
+                        RayCrossingResult::Crossings(usize::from(delta <= 0))
+                    );
+                }
+            }
+        }
+    }
+
+    /// Prepare the image before denying work. Only comparison of
+    /// the selected x with the interior of its enclosure can be refused.
+    #[test]
+    fn cubic_ray_comparison_refusal_and_retry() {
+        use hypersolve::work_budget::{WorkBudget, with_budget};
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let roots = isolate_cubic_ray_roots(
+                (-Real::one(), Real::zero(), Real::zero(), Real::from(2)),
+                policy,
+            )
+            .unwrap();
+            let [root] = roots.as_slice() else {
+                panic!("expected one real cube root")
+            };
+            let image = transform_algebraic_root_polynomial_image(
+                root,
+                &[Real::zero(), Real::zero(), Real::from(3)],
+                policy,
+            );
+            let x = (Real::from(188_988) / Real::from(100_000)).unwrap();
+            let query = || compare_algebraic_image_to_real(&image, &x, policy);
+            let denied = with_budget(WorkBudget::ZERO, || {
+                assert_eq!(
+                    query(),
+                    Err(CurveArrangementLoopRoleBlocker::BudgetExhausted)
+                )
+            });
+            assert!(denied.result.is_err());
+            assert_eq!(query(), Ok(Ordering::Greater));
+        }
+    }
+
+    /// The positive root of 6t³ - 3t is √2/2. At that abscissa
+    /// a ray on y = 0 starts on the curve, even without a rational t.
+    #[test]
+    fn cubic_ray_selected_boundary() {
+        let p = |x: i32, y: i32| Point2::new(Real::from(x), Real::from(y));
+        let fragment = whole_cubic(crate::CubicBezier::new(
+            p(0, 0),
+            p(1, -1),
+            p(2, -2),
+            p(3, 3),
+        ));
+        let x = (Real::from(3) * Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap();
+        let point = Point2::new(x, Real::zero());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            assert_eq!(
+                cubic_ray_crossing(&point, &fragment, policy),
+                RayCrossingResult::Boundary
+            );
+        }
+    }
+
     /// The rightward ray from (0, 1) crosses (3t², 2t³) once at the
     /// cube root of one half. Both x and y′ need a quadratic image.
     #[test]
     fn cubic_ray_image_refusals_and_retry() {
         use hypersolve::work_budget::{WorkBudget, with_budget};
         let p = |x: i32, y: i32| Point2::new(Real::from(x), Real::from(y));
-        let fragment = CubicBezierRealFragment {
-            source_curve: 0,
-            start: CubicBezierRealBreakpoint {
-                curve: 0,
-                parameter: Real::zero(),
-                point: p(0, 0),
-            },
-            end: CubicBezierRealBreakpoint {
-                curve: 0,
-                parameter: Real::one(),
-                point: p(3, 2),
-            },
-            curve: crate::CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2)),
-        };
+        let fragment = whole_cubic(crate::CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2)));
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let query = || cubic_ray_crossing(&p(0, 1), &fragment, policy);
             assert_eq!(query(), RayCrossingResult::Crossings(1));

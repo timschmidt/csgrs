@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath cubic rays (25 December 2026)
+
+Keep the selected-root comparison for a cubic ray whose initial
+isolator cannot decide clipping, boundary membership or multiplicity.
+The [regressions](rustdoc-audit.md#hyperpath-cubic-rays-25-december-2026)
+include a hole that was previously uncertain. Each median is in µs
+for 20 complete arrangements after warmup. The first four rows use
+24 alternating release pairs on CPU 13 against `d72909b78`. Only
+the new implementation decided the final case, measured 24 times.
+
+| Input | STRICT | APPROXIMATE_512 |
+| --- | ---: | ---: |
+| Cubic and chord | 4,240 → 4,242 | 4,143 → 4,149 |
+| Lens alone | 7,592 → 7,442 | 7,602 → 7,461 |
+| Lens at x = 2 | 17,075 → 16,927 | 17,062 → 16,889 |
+| Exterior lens at x = 2.38111 | 16,463 → 16,297 | 16,433 → 16,263 |
+| Nested lens at x = 2.38110 | 17,869 | 17,849 |
+
+Control reports and dispatch traces matched byte for byte as debug
+text within each profile. Release allocation counts, bytes requested,
+net and peak live changes matched through return on the constructing
+thread. The new case requested 274,378 bytes across 4,149 allocations
+and peaked at 45,563 bytes on that measure. The outer loop alone
+had a slightly higher median under both policies. The development
+probe gained 118,480 bytes of text, 1,328 of data and 3,072 of BSS.
+Shipped sizes were unmeasured. Revisit the cost of repeated selected
+comparisons when profiling large nested walks.
+
 ### Hyperpath selected domains (25 December 2026)
 
 Keep selected-root clipping and affine projection of a certified

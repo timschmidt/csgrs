@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Cubic ray tests now compare selected roots at overlapping bounds.
+Loop reports distinguish solver refusals from an unsuccessful search
+for an interior point. A lone bounded face can retain depth zero
+with a blocker on its optional representative.
+
 Cubic contacts and conic inverse visits use selected-root order when
 an enclosure straddles a boundary. Read domain labels as membership
 of the selected value. Cubic projections can use a coordinate image
