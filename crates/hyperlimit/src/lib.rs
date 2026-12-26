@@ -586,7 +586,7 @@ pub use predicates::convex::classify_point_convex_polygon2_with_policy as classi
 /// Specifies which two coordinates survive planar reduction.
 ///
 pub use predicates::coplanar::CoplanarProjection;
-/// Retains projected contact labels without the original predicate receipts.
+/// Retains projected contact facts, aggregate qualification and any blocking request.
 ///
 pub use predicates::coplanar::CoplanarTriangleClassification;
 /// Summarizes projected edge and vertex contact under a coplanarity assumption.
@@ -598,13 +598,13 @@ pub use predicates::coplanar::CoplanarTriangleValidationError;
 /// Labels spatial collinearity with certainty supplied by the enclosing outcome.
 ///
 pub use predicates::coplanar::TriangleDegeneracy;
-/// Chooses the first nonzero projected turn, skipping unresolved planes.
+/// Returns a qualified nonzero projection, all-zero decision or unresolved request.
 ///
 pub use predicates::coplanar::choose_coplanar_projection_with_policy as choose_coplanar_projection;
 /// Reduces contacts for triangles already known to lie in one plane.
 ///
 pub use predicates::coplanar::classify_coplanar_triangle_points_with_policy as classify_coplanar_triangle_points;
-/// Looks up two coplanar triangles and reports unknown for invalid indices.
+/// Looks up two coplanar triangles, rejecting invalid indices before any predicate.
 ///
 pub use predicates::coplanar::classify_coplanar_triangles_with_policy as classify_coplanar_triangles;
 /// Tests only the chosen projection of the query against the projected triangle.
@@ -616,7 +616,7 @@ pub use predicates::coplanar::classify_triangle3_degeneracy_with_policy as class
 /// Orders planar turns from a base vector and distinguishes an undefined angle.
 ///
 pub use predicates::coplanar::compare_ccw_turns2_with_policy as compare_ccw_turns2;
-/// Combines supplied contact labels with overlap taking priority over touch.
+/// Requires complete edge and vertex labels before reducing contact.
 ///
 pub use predicates::coplanar::derive_coplanar_triangle_relation;
 /// Averages spatial coordinates using an exact rational half.
@@ -1003,6 +1003,9 @@ pub use predicates::triangle::triangle3_orientation;
 /// Signs the winding normal's dot product with a reference direction.
 ///
 pub use predicates::triangle::triangle3_winding_normal_sign_with_policy as triangle3_winding_normal_sign;
+/// Distinguishes a coplanar edge miss from contact with the finite triangle.
+///
+pub use predicates::triangle_triangle::TriangleEdgeContact;
 /// Stores triangle contact labels whose qualification resides in the outer outcome.
 ///
 pub use predicates::triangle_triangle::TriangleTriangleClassification;

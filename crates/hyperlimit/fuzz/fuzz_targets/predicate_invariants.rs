@@ -172,6 +172,7 @@ fuzz_target!(|input: Input| {
 /// incidence assertion is not a general segment-versus-ray equivalence. Reports
 /// are compared/replayed when available. Degeneracy must decide; segment/plane and
 /// coplanar records must validate, with crossing candidates checked where applicable.
+/// The projected report must decide contact or left collinearity exactly.
 /// Lifted triangle pairs lie in z=0, and swapped relations are compared if decided.
 ///
 /// Fixed fixtures check half parameters, zero-radius circle contacts, square/cube
@@ -564,7 +565,13 @@ fn predicate_invariants(input: Input) {
         Point3::new(&a.x + &Real::from(1), a.y.clone(), 0.into()),
         Point3::new(a.x.clone(), &a.y + &Real::from(1), 0.into()),
     ];
-    let coplanar = classify_coplanar_triangles(&lifted, [0, 1, 2], [3, 4, 5], APPROX);
+    let coplanar = classify_coplanar_triangles(&lifted, [0, 1, 2], [3, 4, 5], APPROX)
+        .expect("six points cover both triples");
+    assert_eq!(coplanar.certainty, hyperlimit::Certainty::Exact);
+    assert!(!matches!(
+        coplanar.relation,
+        hyperlimit::CoplanarTriangleRelation::Unknown(_)
+    ));
     coplanar
         .validate_against_sources(&lifted, [0, 1, 2], [3, 4, 5], APPROX)
         .expect("coplanar classifier must validate and replay");

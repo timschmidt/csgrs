@@ -236,6 +236,27 @@ so retained decisions can be checked against their source geometry.
 | Projected area | `projected_polygon_area2_value`, `projected_polygon_area2_sign` |
 | Planar angular order | `compare_ccw_turns2` |
 
+For two triangles known to share a plane, call
+`classify_coplanar_triangle_points` or use `classify_coplanar_triangles`
+with checked indices. Match the indexed result before using the report.
+Keep `certainty` and `stage` with its facts. A shared edge counts as
+`Overlapping` even when the interiors lie on opposite sides.
+`CollinearLeft` means the left triangle supplied only zero orientations.
+`Unknown(request)` identifies a blocked predicate. Any retained edge
+prefix in that case is incomplete evidence for contact.
+
+`choose_coplanar_projection` returns a predicate outcome. A decided
+`Some(plane)` supplies a usable projection under its receipt. Only a
+certified `None` proves collinearity. Use the spatial triangle classifier
+when the common plane is in question.
+
+In a spatial triangle pair, an edge can lie in the opposite plane
+without meeting the triangle. `TriangleEdgeContact::CoplanarDisjoint`
+and `TriangleEdgeContact::CoplanarContact` preserve the finite test.
+A standalone `SegmentTriangleIntersection::Coplanar` makes only the
+supporting-plane claim. Retain the outer predicate outcome for the
+certainty of the spatial classification.
+
 For the exact magnitude of twice the signed projected area, use
 `projected_polygon_area2_value(points, projection).abs()`. Oppositely
 wound lobes can cancel. Use the sign predicate when orientation matters.

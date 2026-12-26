@@ -14,7 +14,9 @@ also certify. Integer projections scaled by 720720 check the first minimum
 and maximum witness on the three coordinate axes and on x+y+z.
 Even-odd location, reversal and report replay require certified decisions
 at a ring vertex and at the XY coordinates of the first spatial point.
-Replay checks both direct and indexed traversal. Other laws
+Replay checks both direct and indexed traversal. The lifted coplanar
+triangles must produce an exact contact or left collinearity report
+that replays against its indexed sources. Other laws
 and report checks are conditional on a decided result, and most assertions
 compare values without certainty receipts.
 

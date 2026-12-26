@@ -16,6 +16,31 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Coplanar triangle reports (2026-12-26)
+
+Match `choose_coplanar_projection` as a predicate outcome. A decided
+`None` means all three turns compared equal to zero. Check certainty
+before inferring collinearity. An unresolved request survives if no
+plane provides a nonzero witness.
+
+Handle `IndexOutOfRange` from `classify_coplanar_triangles` and indexed
+replay. Both classifiers retain `certainty` and `stage` on the report.
+Match `CollinearLeft` separately from `Unknown(request)`. Keep partial
+edge facts with their receipt. Each of the nine ordered slots is now
+optional. The first absent slot ends the known prefix. A complete edge
+array alone does not establish a contact result. Handle the validation
+error from `derive_coplanar_triangle_relation` when any edge or vertex
+label is missing. Source replay now compares qualification as well as
+geometry labels.
+
+In `TriangleTriangleClassification`, match `TriangleEdgeContact` in the
+two edge arrays. Replace the old `SegmentTriangleIntersection::Coplanar`
+case with separate `CoplanarDisjoint` and `CoplanarContact` branches.
+Only the latter contributes boundary contact. A spatial miss without
+strict plane separation needs all six edge facts to validate. The
+degenerate, plane-separated and fully coplanar branches have no edge
+facts.
+
 ## Projected area and planar turn order (2026-12-26)
 
 Replace `projected_polygon_area2_abs_value(points, projection, policy)`

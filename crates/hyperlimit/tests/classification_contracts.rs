@@ -253,7 +253,7 @@ fn triangle_triangle_helpers_cover_every_variant() {
     }
 }
 
-/// Check four coplanar graph-retention labels and three synthetic ring-edge records.
+/// Check five coplanar graph-retention labels and three synthetic ring-edge records.
 ///
 /// Unknown remains a graph candidate. Boundary, straddling, and nonstraddling ring
 /// controls exercise helper booleans, not every metadata state or validation rule.
@@ -263,7 +263,14 @@ fn coplanar_and_ring_evidence_helpers_cover_all_states() {
         (CoplanarTriangleRelation::Disjoint, false),
         (CoplanarTriangleRelation::Touching, true),
         (CoplanarTriangleRelation::Overlapping, true),
-        (CoplanarTriangleRelation::Unknown, true),
+        (CoplanarTriangleRelation::CollinearLeft, true),
+        (
+            CoplanarTriangleRelation::Unknown(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided,
+            }),
+            true,
+        ),
     ] {
         assert_eq!(relation.needs_graph_construction(), expected);
     }

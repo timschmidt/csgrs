@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Coplanar contact reports (26 December 2026)
+
+Keep the [qualified projection and triangle reports](rustdoc-audit.md#coplanar-contact-reports-26-december-2026).
+The ordered edge prefix fits in nine inline slots. For one reversed
+common edge the direct and spatial calls each went from two allocations
+to one, requesting 32 bytes instead of 41 per call in warmed windows
+of 128 iterations. The projected report shrank from 32 to 20 bytes
+and the enclosing spatial report from 48 to 31 on x86-64 Linux.
+
+| Median ns per call | Strict parent | Strict current | Approximation permitted, parent | Approximation permitted, current |
+| --- | ---: | ---: | ---: | ---: |
+| YZ projection after two zeros | 1,116 | 406 | 1,116 | 406 |
+| Projected shared edge | 8,345 | 8,604 | 8,316 | 8,590 |
+| Spatial shared edge | 14,577 | 14,524 | 14,577 | 14,502 |
+
+Each median covers 90 batches of 500 calls over six pinned release
+runs per build against `8e06d5aa8`. Inputs were small integers.
+The direct report took slightly longer while retaining qualification
+and reducing storage. Only the candidate could assert the direct
+receipts. The development probe grew by 3,120 file bytes. These
+measurements provide no general speedup or bound on symbolic work.
+Recheck the direct cost when reviewing collinear segment scratch.
+
 ### Planar turns and projected area (26 December 2026)
 
 Keep [the turn order and exact magnitude change](rustdoc-audit.md#planar-turns-and-projected-area-26-december-2026).

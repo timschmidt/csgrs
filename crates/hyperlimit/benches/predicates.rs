@@ -991,8 +991,9 @@ fn bench_nd_symbolic_scale(c: &mut Criterion) {
 /// Fixed coplanar/noncoplanar triangles, a segment crossing z=0, and a six-point
 /// cloud drive degeneracy, plane events, triangle relations, projected parameters,
 /// and support-DOP rows. Require the expected geometry and replay each
-/// triangle report against its inputs under strict policy. The triangle/plane
-/// and coplanar reports and segment event have no local certainty field.
+/// triangle report against its inputs under strict policy. Require an exact
+/// coplanar report. The triangle/plane report and segment event have no
+/// local certainty field.
 /// Projected ratios require a certified midpoint and a transverse one-third
 /// crossing. A separate row requires certified refusal on XY collapse.
 ///
@@ -1103,7 +1104,9 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
     group.bench_function("coplanar_triangles/projected_overlap", |bench| {
         bench.iter(|| {
             let classification =
-                classify_coplanar_triangles(black_box(&points), [0, 1, 2], [3, 4, 5], APPROX);
+                classify_coplanar_triangles(black_box(&points), [0, 1, 2], [3, 4, 5], APPROX)
+                    .expect("six points cover both triples");
+            assert_eq!(classification.certainty, hyperlimit::Certainty::Exact);
             assert_eq!(
                 classification.relation,
                 CoplanarTriangleRelation::Overlapping

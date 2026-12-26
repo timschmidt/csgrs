@@ -895,3 +895,154 @@ fn turns_preserve_the_first_unknown_and_every_consumed_terminal() {
         assert_eq!(compare_ccw_turns2(&east, left, right, strict), unknown);
     }
 }
+
+/// A nonzero later determinant suffices even if XY is undecided. With
+/// no such witness, distinguish an approximate zero from a certified line.
+#[test]
+fn coplanar_projection_distinguishes_collinearity_from_refusal() {
+    use hyperlimit::{
+        CoplanarProjection, CoplanarTriangleRelation, Escalation, PredicateRefinement,
+        RefinementNeed, choose_coplanar_projection, classify_coplanar_triangle_points,
+    };
+    let a = point(0, 0, 0.into());
+    let b = point(1, 0, 0.into());
+    let c = Point3::new(2.into(), terminal_zero(), 0.into());
+    let elevated = Point3::new(2.into(), c.y.clone(), 1.into());
+    let original = Point3::new(2.into(), original_unit_circle_zero(), 0.into());
+    let strict = PredicatePolicy::STRICT;
+    for policy in [strict, PredicatePolicy::APPROXIMATE_512, strict] {
+        assert_eq!(
+            choose_coplanar_projection([&a, &b, &elevated], policy),
+            PredicateOutcome::decided(
+                Some(CoplanarProjection::Xz),
+                Certainty::Exact,
+                Escalation::Exact
+            )
+        );
+        assert!(matches!(
+            choose_coplanar_projection([&a, &b, &original], policy),
+            PredicateOutcome::Decided {
+                value: None,
+                certainty: Certainty::Exact | Certainty::Filtered,
+                ..
+            }
+        ));
+        let projection = choose_coplanar_projection([&a, &b, &c], policy);
+        let report = classify_coplanar_triangle_points([&a, &b, &c], [&a, &b, &original], policy);
+        assert_eq!(report.projection, None);
+        assert_eq!(report.validate(), Ok(()));
+        if policy == strict {
+            assert_eq!(
+                projection,
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+            assert_eq!(
+                report.relation,
+                CoplanarTriangleRelation::Unknown(PredicateRefinement {
+                    needed: RefinementNeed::RealRefinement,
+                    stage: Escalation::Undecided
+                })
+            );
+        } else {
+            assert_eq!(
+                projection,
+                PredicateOutcome::decided(None, Certainty::Approximate, Escalation::Refined)
+            );
+            assert_eq!(report.relation, CoplanarTriangleRelation::CollinearLeft);
+            assert_eq!(
+                (report.certainty, report.stage),
+                (Certainty::Approximate, Escalation::Refined)
+            );
+        }
+    }
+}
+
+/// The shifted vertex lies on the first edge by angle addition. Preserve
+/// the actual request through the spatial wrapper and reject an upgrade
+/// forged on the approximate report, even with identical contact labels.
+#[test]
+fn coplanar_edge_refusal_survives_spatial_classification_and_replay() {
+    use hyperlimit::{
+        CoplanarTriangleRelation, CoplanarTriangleValidationError, Escalation, PredicateRefinement,
+        RefinementNeed, SegmentIntersection, TriangleTriangleIntersection,
+        classify_coplanar_triangles, classify_triangle_triangle3_points,
+    };
+    let points = [
+        point(0, 0, 0.into()),
+        point(4, 0, 0.into()),
+        point(0, 4, 0.into()),
+        Point3::new(1.into(), terminal_zero(), 0.into()),
+        point(5, 1, 0.into()),
+        point(1, 5, 0.into()),
+    ];
+    let l = [0, 1, 2];
+    let r = [3, 4, 5];
+    let strict = PredicatePolicy::STRICT;
+    for policy in [strict, PredicatePolicy::APPROXIMATE_512, strict] {
+        let report = classify_coplanar_triangles(&points, l, r, policy).unwrap();
+        assert_eq!(
+            report.validate_against_sources(&points, l, r, policy),
+            Ok(())
+        );
+        let spatial = classify_triangle_triangle3_points(
+            l.map(|i| &points[i]),
+            r.map(|i| &points[i]),
+            policy,
+        );
+        if policy == strict {
+            assert_eq!(
+                report.relation,
+                CoplanarTriangleRelation::Unknown(PredicateRefinement {
+                    needed: RefinementNeed::RealRefinement,
+                    stage: Escalation::Undecided
+                })
+            );
+            assert_eq!(report.edge_intersections, [None; 9]);
+            let rotated = classify_coplanar_triangles(&points, l, [4, 5, 3], policy).unwrap();
+            assert_eq!(rotated.relation, report.relation);
+            assert_eq!(
+                rotated.edge_intersections[0],
+                Some(SegmentIntersection::Disjoint)
+            );
+            assert_eq!(rotated.edge_intersections[1..], [None; 8]);
+            assert_eq!(
+                rotated.validate_against_sources(&points, l, [4, 5, 3], policy),
+                Ok(())
+            );
+            assert_eq!(
+                spatial,
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+        } else {
+            assert_eq!(report.relation, CoplanarTriangleRelation::Overlapping);
+            assert_eq!(
+                report.edge_intersections[0],
+                Some(SegmentIntersection::EndpointTouch)
+            );
+            assert_eq!(
+                (report.certainty, report.stage),
+                (Certainty::Approximate, Escalation::Refined)
+            );
+            assert!(
+                matches!(spatial, PredicateOutcome::Decided{value, certainty:Certainty::Approximate,stage:Escalation::Refined} if value.relation==TriangleTriangleIntersection::CoplanarOverlapping && value.coplanar.as_ref()==Some(&report))
+            );
+            let mismatch = Err(CoplanarTriangleValidationError::SourceReplayMismatch);
+            assert_eq!(
+                report.validate_against_sources(&points, l, r, strict),
+                mismatch
+            );
+            let mut forged = report.clone();
+            forged.certainty = Certainty::Exact;
+            assert_eq!(
+                forged.validate_against_sources(&points, l, r, policy),
+                mismatch
+            );
+            forged = report;
+            forged.stage = Escalation::Exact;
+            assert_eq!(
+                forged.validate_against_sources(&points, l, r, policy),
+                mismatch
+            );
+        }
+    }
+}

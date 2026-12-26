@@ -205,20 +205,23 @@ fn ring_reports_validate_boundary_parity_and_each_edge_shape() {
 fn coplanar_reports_validate_projection_completeness_and_derived_relation() {
     let projectionless = CoplanarTriangleClassification {
         projection: None,
-        relation: CoplanarTriangleRelation::Unknown,
-        edge_intersections: Vec::new(),
+        relation: CoplanarTriangleRelation::Unknown(hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        }),
+        certainty: hyperlimit::Certainty::Exact,
+        stage: hyperlimit::Escalation::Structural,
+        edge_intersections: [None; 9],
         right_vertices_in_left: [None; 3],
         left_vertices_in_right: [None; 3],
     };
     assert_eq!(projectionless.validate(), Ok(()));
 
     let mut forged = projectionless.clone();
-    forged
-        .edge_intersections
-        .push(SegmentIntersection::Disjoint);
+    forged.edge_intersections[0] = Some(SegmentIntersection::Disjoint);
     assert_eq!(
         forged.validate(),
-        Err(CoplanarTriangleValidationError::ProjectionlessUnknownHasFacts)
+        Err(CoplanarTriangleValidationError::ProjectionlessReportHasFacts)
     );
     let mut forged = projectionless.clone();
     forged.relation = CoplanarTriangleRelation::Disjoint;
@@ -229,22 +232,52 @@ fn coplanar_reports_validate_projection_completeness_and_derived_relation() {
 
     let partial_unknown = CoplanarTriangleClassification {
         projection: Some(CoplanarProjection::Xy),
-        edge_intersections: vec![SegmentIntersection::Disjoint],
+        edge_intersections: core::array::from_fn(|i| {
+            (i == 0).then_some(SegmentIntersection::Disjoint)
+        }),
         ..projectionless.clone()
     };
     assert_eq!(partial_unknown.validate(), Ok(()));
 
+    for count in 0..=9 {
+        let mut prefix = partial_unknown.clone();
+        prefix.edge_intersections =
+            core::array::from_fn(|i| (i < count).then_some(SegmentIntersection::Disjoint));
+        assert_eq!(prefix.validate(), Ok(()));
+        for gap in 0..count.saturating_sub(1) {
+            let mut forged = prefix.clone();
+            forged.edge_intersections[gap] = None;
+            assert_eq!(
+                forged.validate(),
+                Err(CoplanarTriangleValidationError::InvalidPartialFacts)
+            );
+        }
+        prefix.left_vertices_in_right[0] = Some(TriangleLocation::Inside);
+        assert_eq!(
+            prefix.validate(),
+            Err(CoplanarTriangleValidationError::InvalidPartialFacts)
+        );
+    }
+    let mut forged = partial_unknown.clone();
+    forged.relation = CoplanarTriangleRelation::CollinearLeft;
+    assert_eq!(
+        forged.validate(),
+        Err(CoplanarTriangleValidationError::UnexpectedProjection)
+    );
+
     let complete = CoplanarTriangleClassification {
         projection: Some(CoplanarProjection::Xy),
         relation: CoplanarTriangleRelation::Disjoint,
-        edge_intersections: vec![SegmentIntersection::Disjoint; 9],
+        edge_intersections: [Some(SegmentIntersection::Disjoint); 9],
+        certainty: hyperlimit::Certainty::Exact,
+        stage: hyperlimit::Escalation::Exact,
         right_vertices_in_left: [Some(TriangleLocation::Outside); 3],
         left_vertices_in_right: [Some(TriangleLocation::Outside); 3],
     };
     assert_eq!(complete.validate(), Ok(()));
 
     let mut forged = complete.clone();
-    forged.edge_intersections.pop();
+    forged.edge_intersections[8] = None;
     assert_eq!(
         forged.validate(),
         Err(CoplanarTriangleValidationError::MissingEdgeIntersections)
@@ -265,8 +298,121 @@ fn coplanar_reports_validate_projection_completeness_and_derived_relation() {
     let points = [p3(0, 0, 0), p3(1, 0, 0), p3(0, 1, 0)];
     assert_eq!(
         projectionless.validate_against_sources(&points, [0, 1, 2], [0, 1, 3], POLICY),
-        Err(CoplanarTriangleValidationError::SourceReplayMismatch)
+        Err(CoplanarTriangleValidationError::IndexOutOfRange)
     );
+}
+
+/// The triangles lie on opposite sides of their common reversed edge.
+/// Check every pair and vertex against its expected incidence, including
+/// the same configuration in the two vertical coordinate planes.
+#[test]
+fn coplanar_shared_edge_is_overlap_without_shared_interior() {
+    use CoplanarProjection::{Xy, Xz, Yz};
+    use SegmentIntersection::{Disjoint, EndpointTouch, Identical};
+    use hyperlimit::{
+        Certainty, Escalation, classify_coplanar_triangles, derive_coplanar_triangle_relation,
+    };
+    let expected_edges = [
+        Identical,
+        EndpointTouch,
+        EndpointTouch,
+        EndpointTouch,
+        Disjoint,
+        EndpointTouch,
+        EndpointTouch,
+        EndpointTouch,
+        Disjoint,
+    ]
+    .map(Some);
+    let vertices = [
+        TriangleLocation::OnVertex,
+        TriangleLocation::OnVertex,
+        TriangleLocation::Outside,
+    ]
+    .map(Some);
+    for projection in [Xy, Xz, Yz] {
+        let points =
+            [(0, 0), (4, 0), (0, 4), (4, 0), (0, 0), (0, -4)].map(|(u, v)| match projection {
+                Xy => p3(u, v, 0),
+                Xz => p3(u, 0, v),
+                Yz => p3(0, u, v),
+            });
+        for policy in [PredicatePolicy::STRICT, POLICY] {
+            let (l, r) = ([0, 1, 2], [3, 4, 5]);
+            let report = classify_coplanar_triangles(&points, l, r, policy).unwrap();
+            assert_eq!(report.projection, Some(projection));
+            assert_eq!(report.relation, CoplanarTriangleRelation::Overlapping);
+            assert_eq!(
+                (report.certainty, report.stage),
+                (Certainty::Exact, Escalation::Exact)
+            );
+            assert_eq!(report.edge_intersections, expected_edges);
+            assert_eq!(report.left_vertices_in_right, vertices);
+            assert_eq!(report.right_vertices_in_left, vertices);
+            assert_eq!(
+                report.validate_against_sources(&points, l, r, policy),
+                Ok(())
+            );
+            let mut forged = report;
+            forged.edge_intersections.swap(1, 4);
+            assert_eq!(forged.validate(), Ok(()));
+            assert_eq!(
+                forged.validate_against_sources(&points, l, r, policy),
+                Err(CoplanarTriangleValidationError::SourceReplayMismatch)
+            );
+            assert_eq!(
+                classify_coplanar_triangles(&points, [usize::MAX, 1, 2], r, policy),
+                Err(CoplanarTriangleValidationError::IndexOutOfRange)
+            );
+            let line = classify_coplanar_triangles(&points, [0, 1, 0], r, policy).unwrap();
+            assert_eq!(line.relation, CoplanarTriangleRelation::CollinearLeft);
+            assert_eq!(
+                line.validate_against_sources(&points, [0, 1, 0], r, policy),
+                Ok(())
+            );
+        }
+    }
+    let mut edges = expected_edges;
+    edges[8] = None;
+    assert_eq!(
+        derive_coplanar_triangle_relation(&edges, vertices, vertices),
+        Err(CoplanarTriangleValidationError::MissingEdgeIntersections)
+    );
+    assert_eq!(
+        derive_coplanar_triangle_relation(&expected_edges, vertices, [None; 3]),
+        Err(CoplanarTriangleValidationError::MissingVertexLocations)
+    );
+}
+
+/// Pin the rational predicate calls for one reversed common edge. Changing
+/// fact storage and joining decisions must preserve the original dispatch.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn coplanar_contact_retains_the_rational_predicate_counts() {
+    use hyperreal::dispatch_trace as trace;
+    let left = [p3(0, 0, 0), p3(4, 0, 0), p3(0, 4, 0)];
+    let right = [p3(4, 0, 0), p3(0, 0, 0), p3(0, -4, 0)];
+    for policy in [PredicatePolicy::STRICT, POLICY] {
+        trace::reset();
+        let report = trace::with_recording(|| {
+            hyperlimit::classify_coplanar_triangle_points(left.each_ref(), right.each_ref(), policy)
+        });
+        let counts = trace::take_trace();
+        assert_eq!(report.relation, CoplanarTriangleRelation::Overlapping);
+        assert_eq!(counts.dispatch.len(), 3);
+        assert_eq!(
+            counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            74
+        );
+        assert_eq!(
+            counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+            31
+        );
+        assert_eq!(
+            counts.path_count("hyperlimit", "orient2d", "exact-word-rational-det2-filter"),
+            30
+        );
+    }
 }
 
 /// Check five side-array reductions, borrowed-source replay, and selected failures.
@@ -395,6 +541,31 @@ fn triangle_triangle_reports_reject_each_publicly_forgeable_shape() {
         TriangleDegeneracy::Degenerate
     );
 
+    let mut extra = degenerate_report.clone();
+    extra.right_against_left_plane = crossing_report.right_against_left_plane;
+    assert_eq!(
+        extra.validate(),
+        Err(TriangleTriangleValidationError::PlaneReportMismatch)
+    );
+    let mut extra = degenerate_report.clone();
+    extra.coplanar = coplanar_report.coplanar.clone();
+    assert_eq!(
+        extra.validate(),
+        Err(TriangleTriangleValidationError::UnexpectedCoplanarClassification)
+    );
+    let mut extra = coplanar_report.clone();
+    extra.left_edges_against_right = crossing_report.left_edges_against_right;
+    assert_eq!(
+        extra.validate(),
+        Err(TriangleTriangleValidationError::UnexpectedEdgeReports)
+    );
+    let mut extra = crossing_report.clone();
+    extra.right_against_left_plane = None;
+    assert_eq!(
+        extra.validate(),
+        Err(TriangleTriangleValidationError::PlaneReportMismatch)
+    );
+
     let mut forged = degenerate_report.clone();
     forged.relation = TriangleTriangleIntersection::Disjoint;
     assert_eq!(
@@ -494,5 +665,137 @@ fn parity_checks_shared_heights_before_geometric_replay() {
         prefix.edges[0].a_above = Some(true);
         prefix.edges[0].b_above = Some(true);
         reject(&prefix);
+    }
+}
+
+/// Two perpendicular planes share the x axis. The horizontal triangle
+/// occupies [0,4] on that line. Move the vertical edge through a gap, a
+/// single common endpoint and a shared interval, then exchange the operands.
+#[test]
+fn coplanar_edges_of_spatial_triangles_replay_finite_contact() {
+    use hyperlimit::{
+        Certainty, Escalation, TriangleEdgeContact, classify_triangle_triangle3_points,
+    };
+    let horizontal = [p3(0, 0, 0), p3(4, 0, 0), p3(0, 4, 0)];
+    for policy in [PredicatePolicy::STRICT, POLICY] {
+        for x in [6, 4, 2] {
+            let vertical = [p3(x, 0, 0), p3(x + 1, 0, 0), p3(x, 0, 1)];
+            for (left, right) in [(&horizontal, &vertical), (&vertical, &horizontal)] {
+                let l = left.each_ref();
+                let r = right.each_ref();
+                let PredicateOutcome::Decided {
+                    value: report,
+                    certainty: Certainty::Exact,
+                    stage: Escalation::Exact,
+                } = classify_triangle_triangle3_points(l, r, policy)
+                else {
+                    panic!("integer edge contacts must certify")
+                };
+                let (expected, edge) = if x > 4 {
+                    (
+                        TriangleTriangleIntersection::Disjoint,
+                        TriangleEdgeContact::CoplanarDisjoint,
+                    )
+                } else {
+                    (
+                        TriangleTriangleIntersection::BoundaryTouch,
+                        TriangleEdgeContact::CoplanarContact,
+                    )
+                };
+                assert_eq!(report.relation, expected);
+                assert_eq!(report.edge_report_count(), 6);
+                assert_eq!(report.left_edges_against_right[0], Some(edge));
+                assert_eq!(report.right_edges_against_left[0], Some(edge));
+                assert_eq!(report.validate(), Ok(()));
+                assert_eq!(report.validate_against_triangles(l, r, policy), Ok(()));
+                let mut missing = report.clone();
+                missing.left_edges_against_right[0] = None;
+                assert_eq!(
+                    missing.validate(),
+                    Err(TriangleTriangleValidationError::MissingEdgeReports)
+                );
+                let mut forged = report;
+                forged.left_edges_against_right[0] = Some(if x > 4 {
+                    TriangleEdgeContact::CoplanarContact
+                } else {
+                    TriangleEdgeContact::CoplanarDisjoint
+                });
+                if x > 4 {
+                    assert_eq!(
+                        forged.validate(),
+                        Err(TriangleTriangleValidationError::RelationMismatch)
+                    );
+                } else {
+                    assert_eq!(forged.validate(), Ok(()));
+                    assert_eq!(
+                        forged.validate_against_triangles(l, r, policy),
+                        Err(TriangleTriangleValidationError::SourceReplayMismatch)
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Retaining finite coplanar contact must not add predicate calls to
+/// the original three forward spatial queries under either policy.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn coplanar_edge_reports_preserve_spatial_dispatch() {
+    use hyperreal::dispatch_trace as trace;
+    let l = [p3(0, 0, 0), p3(4, 0, 0), p3(0, 4, 0)];
+    for policy in [PredicatePolicy::STRICT, POLICY] {
+        trace::reset();
+        trace::with_recording(|| {
+            for x in [6, 4, 2] {
+                let r = [p3(x, 0, 0), p3(x + 1, 0, 0), p3(x, 0, 1)];
+                assert!(matches!(
+                    hyperlimit::classify_triangle_triangle3_points(
+                        l.each_ref(),
+                        r.each_ref(),
+                        policy
+                    ),
+                    PredicateOutcome::Decided {
+                        certainty: hyperlimit::Certainty::Exact,
+                        ..
+                    }
+                ));
+            }
+        });
+        let counts = trace::take_trace();
+        let expected = [
+            ("classify_point_plane", "evidence-exact-product-sum", 12),
+            ("classify_point_plane", "real-dot", 12),
+            ("compare_reals", "exact-rational", 47),
+            ("decide_real_sign", "known-sign", 12),
+            ("orient2d", "certified-real-det2-filter", 52),
+            ("orient2d", "exact-word-rational-det2-filter", 31),
+            ("orient3d", "exact-word-rational-det3-filter", 12),
+            ("oriented_plane3_evidence", "certified-real-det3-filter", 6),
+            ("oriented_plane3_evidence", "derive", 6),
+            ("real", "known-sign", 12),
+            ("real_op", "add-ref", 84),
+            ("real_op", "mul-ref", 378),
+            ("real_op", "sub-ref", 474),
+            ("resolve_real_sign", "structural-real-facts", 12),
+            ("resolve_real_sign_direct", "structural-real-facts", 72),
+            ("triangle_triangle3", "plane-edge-composition", 3),
+            ("triangle_triangle3", "reuse-plane-sides-for-edges", 3),
+        ];
+        assert_eq!(
+            counts
+                .dispatch
+                .iter()
+                .filter(|entry| entry.layer == "hyperlimit")
+                .count(),
+            expected.len()
+        );
+        for (operation, path, count) in expected {
+            assert_eq!(
+                counts.path_count("hyperlimit", operation, path),
+                count,
+                "{operation}/{path}"
+            );
+        }
     }
 }

@@ -7,8 +7,8 @@
 //! supporting plane alone does not establish contact with the triangle.
 //!
 //! Public entry points use strict-first composite-policy replay to qualify a
-//! result that requires terminal approximation. The report stores labels, not
-//! child receipts, coordinates, or source identities; retain its enclosing
+//! result that requires terminal approximation. The projected subreport keeps its
+//! own receipt. For the full triangle pair retain the enclosing
 //! outcome for qualification. Local validation is a limited label-consistency
 //! check, and source replay compares report fields while discarding the new
 //! receipt. Neither method independently supplies the missing evidence.
@@ -36,11 +36,28 @@ use crate::predicates::triangle::{
 };
 use crate::resolve::resolve_composite_policy;
 
-/// Failure of retained-label consistency checks or source replay.
+/// Finite contact of a directed source edge with the opposite closed triangle.
 ///
-/// Validation checks report fields, not geometric source facts. Some branches
-/// ignore other fields, and label reduction loses the extra coplanar-edge contact
-/// decision made during classification; see [`TriangleTriangleClassification::validate`].
+/// A segment in the supporting plane requires a separate projected contact
+/// test. The last two variants retain that test's answer. Qualification
+/// belongs to the enclosing triangle-pair outcome.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TriangleEdgeContact {
+    /// A segment outside the coplanar branch missed the triangle.
+    Disjoint,
+    /// An interior point of the segment crossed the triangle interior.
+    Proper,
+    /// A noncoplanar segment met the triangle at a boundary or endpoint.
+    BoundaryTouch,
+    /// Both endpoints lay in the supporting plane but the finite sets missed.
+    CoplanarDisjoint,
+    /// The segment lay in the supporting plane and met the finite triangle.
+    /// This includes both a single point and a common interval.
+    CoplanarContact,
+}
+
+/// Failure of retained report shape, contact reduction or source replay.
+/// Local consistency alone establishes no incidence or source identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TriangleTriangleValidationError {
     /// The final Degenerate label disagrees with the retained degeneracy labels;
@@ -50,11 +67,16 @@ pub enum TriangleTriangleValidationError {
     MissingCoplanarClassification,
     /// A non-coplanar relation retained coplanar classification data.
     UnexpectedCoplanarClassification,
-    /// The projected label is Unknown, disagrees with the final relation, or
+    /// The projection lacks a contact decision, disagrees with the final label, or
     /// fails its own local validation.
     CoplanarRelationMismatch,
-    /// A noncoplanar, non-Disjoint relation lacked one or more of six edge labels.
+    /// A nondegenerate pair lacked a plane relation, or a shortcut retained
+    /// plane facts inconsistent with its branch.
+    PlaneReportMismatch,
+    /// The edge branch lacked one or more of the six finite contact labels.
     MissingEdgeReports,
+    /// A shortcut that performs no edge tests retained edge facts.
+    UnexpectedEdgeReports,
     /// Retained edge and plane facts derive a different relation.
     RelationMismatch,
     /// Recomputing the classifier from supplied source triangles did not
@@ -64,11 +86,10 @@ pub enum TriangleTriangleValidationError {
 
 /// Retained triangle-pair labels, qualified by the enclosing predicate outcome.
 ///
-/// Public fields contain neither source coordinates/identity nor child certainty
-/// and escalation. A bare report therefore cannot distinguish exact completion
-/// from an approximate composite replay. Plane-side arrays and coplanar-edge
-/// intersection booleans used during classification are not retained. Validation
-/// checks only the documented subset of label consistency conditions.
+/// Only the projected subreport carries its own qualification. No source
+/// coordinates or identity are stored. Plane-side arrays used for edge
+/// classification are transient. Keep the enclosing receipt to distinguish
+/// strict completion from an approximate replay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TriangleTriangleClassification {
     /// Coarse contact label; qualification lives in the enclosing outcome.
@@ -83,92 +104,86 @@ pub struct TriangleTriangleClassification {
     /// Left against right supporting plane; absent on classifier degeneracy exit.
     /// Individual vertex sides used by edge queries are not stored.
     pub left_against_right_plane: Option<PlaneTriangleRelation>,
-    /// Left edges 01, 12, 20 against the right triangle. A Coplanar label alone
-    /// does not retain whether the extra planar query found an intersection.
-    pub left_edges_against_right: [Option<SegmentTriangleIntersection>; 3],
-    /// Right edges 01, 12, 20 against the left triangle. Classifier shortcuts
-    /// for degeneracy, full coplanarity, or plane separation leave both arrays
-    /// entirely `None`.
-    pub right_edges_against_left: [Option<SegmentTriangleIntersection>; 3],
+    /// Finite contacts of left edges 01, 12, 20 with the right triangle.
+    /// All slots are absent on degeneracy, plane separation and full coplanarity.
+    pub left_edges_against_right: [Option<TriangleEdgeContact>; 3],
+    /// Finite contacts of right edges with the left triangle in the same
+    /// order. The two arrays are either both complete or both empty.
+    pub right_edges_against_left: [Option<TriangleEdgeContact>; 3],
     /// Projected report for pairs with both plane relations Coplanar. This
-    /// payload has no certainty receipt of its own.
+    /// payload qualifies its planar tests independently of the plane checks.
     pub coplanar: Option<CoplanarTriangleClassification>,
 }
 
 impl TriangleTriangleClassification {
-    /// Check selected consistency conditions between retained labels.
+    /// Check branch-specific report shape and recompute the contact label.
     ///
-    /// If either degeneracy label is `Degenerate`, only the final relation is checked;
-    /// all other fields are ignored. Otherwise a degenerate final relation is rejected.
-    /// A coplanar payload requires a matching coplanar final relation and successful
-    /// nested validation, but plane and edge fields are ignored in that branch.
-    ///
-    /// Without a coplanar payload, a coplanar final relation is rejected. Other
-    /// non-Disjoint relations require all six edge labels. The reducer then gives
-    /// plane separation priority over every edge label, followed by Proper crossing,
-    /// then BoundaryTouch or Coplanar. Missing edges are skipped, so a Disjoint report
-    /// with no plane or edge facts can pass. No source incidence or certainty is checked.
-    ///
-    /// Classification separately tests whether a coplanar edge actually intersects;
-    /// that boolean is not retained. This validator counts every Coplanar edge as a
-    /// touch and can therefore reject a classifier-produced Disjoint report whose
-    /// coplanar edges miss the opposite triangle. It is not a complete replay proof.
+    /// Degenerate inputs carry no plane, edge or projected facts. Otherwise
+    /// require both plane relations. Two coplanar labels require a matching
+    /// projected report. Strict plane separation skips all edge tests. All
+    /// remaining cases require six finite edge contacts, including for a miss.
+    /// This checks neither source incidence nor the outer predicate receipt.
     pub fn validate(&self) -> Result<(), TriangleTriangleValidationError> {
+        use TriangleTriangleValidationError as Error;
+        let planes = (self.right_against_left_plane, self.left_against_right_plane);
+        let check_no_edges = || {
+            if self.edge_report_count() == 0 {
+                Ok(())
+            } else {
+                Err(Error::UnexpectedEdgeReports)
+            }
+        };
         if self.left_degeneracy == TriangleDegeneracy::Degenerate
             || self.right_degeneracy == TriangleDegeneracy::Degenerate
         {
-            return if self.relation == TriangleTriangleIntersection::Degenerate {
-                Ok(())
-            } else {
-                Err(TriangleTriangleValidationError::DegeneracyMismatch)
-            };
+            if self.relation != TriangleTriangleIntersection::Degenerate {
+                return Err(Error::DegeneracyMismatch);
+            }
+            if self.coplanar.is_some() {
+                return Err(Error::UnexpectedCoplanarClassification);
+            }
+            if planes != (None, None) {
+                return Err(Error::PlaneReportMismatch);
+            }
+            return check_no_edges();
         }
         if self.relation == TriangleTriangleIntersection::Degenerate {
-            return Err(TriangleTriangleValidationError::DegeneracyMismatch);
+            return Err(Error::DegeneracyMismatch);
         }
-
-        if let Some(coplanar) = &self.coplanar {
-            if !matches!(
-                self.relation,
-                TriangleTriangleIntersection::CoplanarDisjoint
-                    | TriangleTriangleIntersection::CoplanarTouching
-                    | TriangleTriangleIntersection::CoplanarOverlapping
-            ) {
-                return Err(TriangleTriangleValidationError::UnexpectedCoplanarClassification);
+        let (Some(right), Some(left)) = planes else {
+            return Err(Error::PlaneReportMismatch);
+        };
+        if right == PlaneTriangleRelation::Coplanar && left == PlaneTriangleRelation::Coplanar {
+            let report = self
+                .coplanar
+                .as_ref()
+                .ok_or(Error::MissingCoplanarClassification)?;
+            if relation_from_coplanar(report.relation) != Some(self.relation) {
+                return Err(Error::CoplanarRelationMismatch);
             }
-            let expected = relation_from_coplanar(coplanar.relation)
-                .ok_or(TriangleTriangleValidationError::CoplanarRelationMismatch)?;
-            if self.relation == expected {
-                coplanar
-                    .validate()
-                    .map_err(|_| TriangleTriangleValidationError::CoplanarRelationMismatch)
-            } else {
-                Err(TriangleTriangleValidationError::CoplanarRelationMismatch)
-            }
-        } else if matches!(
-            self.relation,
-            TriangleTriangleIntersection::CoplanarDisjoint
-                | TriangleTriangleIntersection::CoplanarTouching
-                | TriangleTriangleIntersection::CoplanarOverlapping
-        ) {
-            Err(TriangleTriangleValidationError::MissingCoplanarClassification)
+            report
+                .validate()
+                .map_err(|_| Error::CoplanarRelationMismatch)?;
+            return check_no_edges();
+        }
+        if self.coplanar.is_some() {
+            return Err(Error::UnexpectedCoplanarClassification);
+        }
+        if separated_by_plane(right) || separated_by_plane(left) {
+            check_no_edges()?;
+        } else if self.edge_report_count() != 6 {
+            return Err(Error::MissingEdgeReports);
+        }
+        if derive_non_coplanar_relation(
+            planes.0,
+            planes.1,
+            self.left_edges_against_right,
+            self.right_edges_against_left,
+        ) == self.relation
+        {
+            Ok(())
         } else {
-            if self.edge_report_count() != 6
-                && self.relation != TriangleTriangleIntersection::Disjoint
-            {
-                return Err(TriangleTriangleValidationError::MissingEdgeReports);
-            }
-            if derive_non_coplanar_relation(
-                self.right_against_left_plane,
-                self.left_against_right_plane,
-                self.left_edges_against_right,
-                self.right_edges_against_left,
-            ) == self.relation
-            {
-                Ok(())
-            } else {
-                Err(TriangleTriangleValidationError::RelationMismatch)
-            }
+            Err(Error::RelationMismatch)
         }
     }
 
@@ -224,9 +239,10 @@ pub fn classify_triangle_triangle3_with_policy(
 /// For `APPROXIMATE_512`, first evaluate the entire composition under `STRICT`.
 /// A decided strict result is returned unchanged; only strict uncertainty triggers
 /// replay with terminal approximation, whose decided result is conservatively
-/// marked Approximate/Refined. Other policies evaluate directly. Internal child
-/// receipts are discarded; strict completion is labeled Exact/Exact rather than
-/// retaining the deepest child stage. An unresolved replay remains Unknown.
+/// marked Approximate/Refined. Other policies evaluate directly. Strict
+/// completion starts at Exact/Exact and includes the projected report's
+/// certainty and stage when present. Other children do not contribute
+/// stage information. An unresolved replay remains Unknown.
 ///
 /// Decide left degeneracy, then right, before handling either degenerate input.
 /// A degenerate pair receives a Degenerate report without asserting an intersection
@@ -237,8 +253,8 @@ pub fn classify_triangle_triangle3_with_policy(
 /// reusing endpoint sides. Proper crossing takes priority over boundary contact.
 ///
 /// Child uncertainty exits the current evaluation without publishing partial
-/// reports. An unresolved coplanar report becomes Unsupported/Undecided, losing
-/// its original reason. The retained report omits some decisions used in this
+/// reports. Preserve unresolved projection, edge and vertex requests from
+/// a coplanar report. The retained report omits some decisions used in this
 /// composition; see [`TriangleTriangleClassification::validate`] before using
 /// local validation as a handoff. The policy wrapper supplies no shared total-work
 /// budget across nested calls or replay.
@@ -252,11 +268,11 @@ pub fn classify_triangle_triangle3_points_with_policy(
     })
 }
 
-/// Evaluate one policy pass, stripping child receipts and retaining coarse labels.
+/// Evaluate one policy pass for the strict-first wrapper.
 ///
 /// The public composite wrapper owns strict-first replay and its aggregate
-/// qualification. This internal function labels every success Exact/Exact even
-/// when called directly with an approximate policy. Keep degeneracy, plane, and
+/// qualification. Only projected reports forward their own receipt here.
+/// Other successes use Exact/Exact internally. Keep degeneracy, plane, and
 /// edge evaluation order: an earlier Unknown returns before later witnesses.
 /// A decided left degeneracy does not skip the right degeneracy query.
 fn classify_triangle_triangle3_points_impl(
@@ -312,19 +328,29 @@ fn classify_triangle_triangle3_points_impl(
         && left_against_right_plane == PlaneTriangleRelation::Coplanar
     {
         let coplanar = classify_coplanar_triangle_points_with_policy(left, right, policy);
+        if let CoplanarTriangleRelation::Unknown(request) = coplanar.relation {
+            return PredicateOutcome::unknown(request.needed, request.stage);
+        }
         let Some(relation) = relation_from_coplanar(coplanar.relation) else {
+            // Projection now contradicts the earlier nondegeneracy decision.
             return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
         };
-        return decided(TriangleTriangleClassification {
-            relation,
-            left_degeneracy,
-            right_degeneracy,
-            right_against_left_plane: Some(right_against_left_plane),
-            left_against_right_plane: Some(left_against_right_plane),
-            left_edges_against_right: [None; 3],
-            right_edges_against_left: [None; 3],
-            coplanar: Some(coplanar),
-        });
+        let certainty = coplanar.certainty;
+        let stage = crate::predicates::decision::max_stage(Escalation::Exact, coplanar.stage);
+        return PredicateOutcome::decided(
+            TriangleTriangleClassification {
+                relation,
+                left_degeneracy,
+                right_degeneracy,
+                right_against_left_plane: Some(right_against_left_plane),
+                left_against_right_plane: Some(left_against_right_plane),
+                left_edges_against_right: [None; 3],
+                right_edges_against_left: [None; 3],
+                coplanar: Some(coplanar),
+            },
+            certainty,
+            stage,
+        );
     }
 
     if separated_by_plane(right_against_left_plane) || separated_by_plane(left_against_right_plane)
@@ -341,8 +367,6 @@ fn classify_triangle_triangle3_points_impl(
         });
     }
 
-    let mut saw_boundary = false;
-    let mut saw_crossing = false;
     crate::trace_dispatch!(
         "hyperlimit",
         "triangle_triangle3",
@@ -357,21 +381,18 @@ fn classify_triangle_triangle3_points_impl(
         left_plane.plane(),
         right_plane.plane(),
         policy,
-        &mut saw_boundary,
-        &mut saw_crossing,
     );
     let (left_edges_against_right, right_edges_against_left) = match edge_reports {
         Ok(reports) => reports,
         Err(unknown) => return unknown,
     };
 
-    let relation = if saw_crossing {
-        TriangleTriangleIntersection::NonCoplanarIntersection
-    } else if saw_boundary {
-        TriangleTriangleIntersection::BoundaryTouch
-    } else {
-        TriangleTriangleIntersection::Disjoint
-    };
+    let relation = derive_non_coplanar_relation(
+        Some(right_against_left_plane),
+        Some(left_against_right_plane),
+        left_edges_against_right,
+        right_edges_against_left,
+    );
 
     decided(TriangleTriangleClassification {
         relation,
@@ -386,7 +407,7 @@ fn classify_triangle_triangle3_points_impl(
 }
 
 /// Three optional edge labels in directed 01, 12, 20 source-edge order.
-type TriangleEdgeReports = [Option<SegmentTriangleIntersection>; 3];
+type TriangleEdgeReports = [Option<TriangleEdgeContact>; 3];
 /// Left-against-right edge labels followed by right-against-left labels.
 type TrianglePairEdgeReports = (TriangleEdgeReports, TriangleEdgeReports);
 /// Outcome carrier used for uncertainty returns from edge composition.
@@ -394,12 +415,8 @@ type TrianglePairEdgeReports = (TriangleEdgeReports, TriangleEdgeReports);
 /// The alias can represent Decided as a type; these helpers use its Unknown arm.
 type TrianglePairUnknown = PredicateOutcome<TriangleTriangleClassification>;
 
-/// Evaluate left edges before right edges, sharing accumulated contact flags.
-///
-/// Endpoint sides and supporting planes are trusted as belonging to the supplied
-/// triangles. On success both arrays are complete. On uncertainty no partial
-/// array is returned, though earlier contact flags may already have been set.
-#[allow(clippy::too_many_arguments)]
+/// Evaluate left edges before right edges against trusted supporting
+/// planes and endpoint sides. A refusal publishes neither edge array.
 fn classify_triangle_pair_edges(
     left: [&Point3; 3],
     right: [&Point3; 3],
@@ -408,8 +425,6 @@ fn classify_triangle_pair_edges(
     left_plane: &crate::geometry::Plane3,
     right_plane: &crate::geometry::Plane3,
     policy: PredicatePolicy,
-    saw_boundary: &mut bool,
-    saw_crossing: &mut bool,
 ) -> Result<TrianglePairEdgeReports, TrianglePairUnknown> {
     let mut reports = [[None; 3]; 2];
     for (direction, direction_reports) in reports.iter_mut().enumerate() {
@@ -424,8 +439,6 @@ fn classify_triangle_pair_edges(
             target,
             target_plane,
             policy,
-            saw_boundary,
-            saw_crossing,
         )?;
     }
     let [left_reports, right_reports] = reports;
@@ -436,16 +449,13 @@ fn classify_triangle_pair_edges(
 ///
 /// After each edge label, resolve any coplanar contact before storing the label.
 /// Continue after contact witnesses so success contains all three labels. Unknown
-/// aborts with no array; accumulated flags may retain earlier updates. Source-side
-/// association and supporting-plane validity are caller preconditions.
+/// aborts with no array. The caller supplies matching endpoint sides and plane.
 fn classify_triangle_edges_against_triangle(
     source: [&Point3; 3],
     source_sides: [PlaneSide; 3],
     target: [&Point3; 3],
     target_plane: &crate::geometry::Plane3,
     policy: PredicatePolicy,
-    saw_boundary: &mut bool,
-    saw_crossing: &mut bool,
 ) -> Result<TriangleEdgeReports, TrianglePairUnknown> {
     let mut reports = [None; 3];
     for (slot, (edge, endpoint_sides)) in triangle_edges(source)
@@ -453,36 +463,49 @@ fn classify_triangle_edges_against_triangle(
         .zip(triangle_edge_sides(source_sides))
         .enumerate()
     {
-        let relation = edge_against_triangle(edge, endpoint_sides, target, target_plane, policy)?;
-        absorb_edge_relation(relation, edge, target, policy, saw_boundary, saw_crossing)?;
-        reports[slot] = Some(relation);
+        reports[slot] = Some(edge_against_triangle(
+            edge,
+            endpoint_sides,
+            target,
+            target_plane,
+            policy,
+        )?);
     }
     Ok(reports)
 }
 
-/// Delegate using preclassified endpoint sides, discarding a decided receipt.
-///
-/// The supplied plane, target triangle, and side labels are assumed consistent.
-/// Unknown retains its need and stage while changing the outcome's value type.
+/// Use preclassified endpoint sides, resolving a coplanar segment against
+/// the finite triangle before testing the next edge. The plane and sides
+/// must belong to these inputs. Forward uncertainty from either query.
+/// The strict-first wrapper qualifies successful decisions.
 fn edge_against_triangle(
     edge: [&Point3; 2],
     endpoint_sides: [PlaneSide; 2],
     triangle: [&Point3; 3],
     plane: &crate::geometry::Plane3,
     policy: PredicatePolicy,
-) -> Result<SegmentTriangleIntersection, PredicateOutcome<TriangleTriangleClassification>> {
-    match classify_segment_triangle3_intersection_with_preclassified_sides(
-        edge,
-        triangle,
-        endpoint_sides,
-        plane,
-        policy,
-    ) {
-        PredicateOutcome::Decided { value, .. } => Ok(value),
-        PredicateOutcome::Unknown { needed, stage } => {
-            Err(PredicateOutcome::unknown(needed, stage))
+) -> Result<TriangleEdgeContact, TrianglePairUnknown> {
+    let relation = outcome_value(
+        classify_segment_triangle3_intersection_with_preclassified_sides(
+            edge,
+            triangle,
+            endpoint_sides,
+            plane,
+            policy,
+        ),
+    )?;
+    Ok(match relation {
+        SegmentTriangleIntersection::Disjoint => TriangleEdgeContact::Disjoint,
+        SegmentTriangleIntersection::Proper => TriangleEdgeContact::Proper,
+        SegmentTriangleIntersection::BoundaryTouch => TriangleEdgeContact::BoundaryTouch,
+        SegmentTriangleIntersection::Coplanar => {
+            if coplanar_segment_intersects_triangle(edge, triangle, policy)? {
+                TriangleEdgeContact::CoplanarContact
+            } else {
+                TriangleEdgeContact::CoplanarDisjoint
+            }
         }
-    }
+    })
 }
 
 /// Classify vertices in order against retained oriented-plane evidence.
@@ -531,36 +554,10 @@ fn classify_triangle_against_plane_evidence(
     Ok((relation, sides))
 }
 
-/// Accumulate proper crossing or actual boundary contact from an edge label.
-///
-/// Coplanar alone is insufficient: project and check the segment against the
-/// triangle before setting the boundary flag. Flags are only set, never cleared;
-/// an unresolved additional query propagates without an intersection boolean.
-fn absorb_edge_relation(
-    relation: SegmentTriangleIntersection,
-    edge: [&Point3; 2],
-    triangle: [&Point3; 3],
-    policy: PredicatePolicy,
-    saw_boundary: &mut bool,
-    saw_crossing: &mut bool,
-) -> Result<(), PredicateOutcome<TriangleTriangleClassification>> {
-    match relation {
-        SegmentTriangleIntersection::Disjoint => {}
-        SegmentTriangleIntersection::BoundaryTouch => *saw_boundary = true,
-        SegmentTriangleIntersection::Proper => *saw_crossing = true,
-        SegmentTriangleIntersection::Coplanar => {
-            if coplanar_segment_intersects_triangle(edge, triangle, policy)? {
-                *saw_boundary = true;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Test contact in projection for a segment assumed to lie in the triangle plane.
 ///
-/// Choose a nonzero triangle projection under policy; failure becomes
-/// Unsupported/Undecided. Test the segment's first endpoint then its second,
+/// Forward a projection refusal. All-zero turns are unsupported here because
+/// the caller already checked nondegeneracy. Test the endpoints in order,
 /// returning true for Inside/OnEdge/OnVertex. Otherwise test projected triangle
 /// edges 01, 12, 20, returning on the first intersection. Unknown exits at the
 /// first undecided query; only all completed misses yield false. Degenerate vertex
@@ -571,7 +568,8 @@ fn coplanar_segment_intersects_triangle(
     triangle: [&Point3; 3],
     policy: PredicatePolicy,
 ) -> Result<bool, PredicateOutcome<TriangleTriangleClassification>> {
-    let Some(projection) = choose_coplanar_projection_with_policy(triangle, policy) else {
+    let Some(projection) = outcome_value(choose_coplanar_projection_with_policy(triangle, policy))?
+    else {
         return Err(PredicateOutcome::unknown(
             RefinementNeed::Unsupported,
             Escalation::Undecided,
@@ -626,16 +624,14 @@ fn outcome_value<T, U>(outcome: PredicateOutcome<T>) -> Result<T, PredicateOutco
 
 /// Reduce retained labels without querying their sources or checking completeness.
 ///
-/// A separating plane takes priority even over conflicting Proper edge labels.
-/// Otherwise Proper beats BoundaryTouch/Coplanar, and no witness yields Disjoint;
-/// missing edges are ignored. Every Coplanar edge counts as touch here, unlike
-/// classification's additional projected contact query. The report does not
-/// retain that query's boolean, so this reducer cannot reproduce every result.
+/// A separating plane wins, followed by proper crossing, then boundary
+/// contact. A coplanar miss adds no contact. Callers must check which
+/// slots should be present before relying on a disjoint conclusion.
 fn derive_non_coplanar_relation(
     right_against_left_plane: Option<PlaneTriangleRelation>,
     left_against_right_plane: Option<PlaneTriangleRelation>,
-    left_edges_against_right: [Option<SegmentTriangleIntersection>; 3],
-    right_edges_against_left: [Option<SegmentTriangleIntersection>; 3],
+    left_edges_against_right: [Option<TriangleEdgeContact>; 3],
+    right_edges_against_left: [Option<TriangleEdgeContact>; 3],
 ) -> TriangleTriangleIntersection {
     if right_against_left_plane.is_some_and(separated_by_plane)
         || left_against_right_plane.is_some_and(separated_by_plane)
@@ -650,10 +646,10 @@ fn derive_non_coplanar_relation(
         .flatten()
     {
         match relation {
-            SegmentTriangleIntersection::Disjoint => {}
-            SegmentTriangleIntersection::BoundaryTouch => saw_boundary = true,
-            SegmentTriangleIntersection::Proper => saw_crossing = true,
-            SegmentTriangleIntersection::Coplanar => saw_boundary = true,
+            TriangleEdgeContact::Disjoint | TriangleEdgeContact::CoplanarDisjoint => {}
+            TriangleEdgeContact::BoundaryTouch => saw_boundary = true,
+            TriangleEdgeContact::Proper => saw_crossing = true,
+            TriangleEdgeContact::CoplanarContact => saw_boundary = true,
         }
     }
     if saw_crossing {
@@ -665,7 +661,7 @@ fn derive_non_coplanar_relation(
     }
 }
 
-/// Translate the three decided projected labels, returning None for Unknown.
+/// Translate contact labels. Collinearity and unresolved requests give no contact decision.
 fn relation_from_coplanar(
     relation: CoplanarTriangleRelation,
 ) -> Option<TriangleTriangleIntersection> {
@@ -675,7 +671,7 @@ fn relation_from_coplanar(
         CoplanarTriangleRelation::Overlapping => {
             Some(TriangleTriangleIntersection::CoplanarOverlapping)
         }
-        CoplanarTriangleRelation::Unknown => None,
+        CoplanarTriangleRelation::Unknown(_) | CoplanarTriangleRelation::CollinearLeft => None,
     }
 }
 
@@ -1012,7 +1008,16 @@ mod tests {
             Some(TriangleTriangleIntersection::CoplanarOverlapping)
         );
         assert_eq!(
-            relation_from_coplanar(CoplanarTriangleRelation::Unknown),
+            relation_from_coplanar(CoplanarTriangleRelation::CollinearLeft),
+            None
+        );
+        assert_eq!(
+            relation_from_coplanar(CoplanarTriangleRelation::Unknown(
+                crate::PredicateRefinement {
+                    needed: RefinementNeed::RealRefinement,
+                    stage: Escalation::Undecided
+                }
+            )),
             None
         );
 
@@ -1025,7 +1030,7 @@ mod tests {
             derive_non_coplanar_relation(
                 Some(PlaneTriangleRelation::Split),
                 Some(PlaneTriangleRelation::Split),
-                [Some(SegmentTriangleIntersection::BoundaryTouch), None, None],
+                [Some(TriangleEdgeContact::BoundaryTouch), None, None],
                 none,
             ),
             TriangleTriangleIntersection::BoundaryTouch
@@ -1034,8 +1039,8 @@ mod tests {
             derive_non_coplanar_relation(
                 None,
                 None,
-                [Some(SegmentTriangleIntersection::Proper), None, None],
-                [Some(SegmentTriangleIntersection::Coplanar), None, None],
+                [Some(TriangleEdgeContact::Proper), None, None],
+                [Some(TriangleEdgeContact::CoplanarContact), None, None],
             ),
             TriangleTriangleIntersection::NonCoplanarIntersection
         );
@@ -1066,7 +1071,10 @@ mod tests {
             .coplanar
             .as_mut()
             .expect("coplanar pair should retain its projected report")
-            .relation = CoplanarTriangleRelation::Unknown;
+            .relation = CoplanarTriangleRelation::Unknown(crate::PredicateRefinement {
+            needed: RefinementNeed::RealRefinement,
+            stage: Escalation::Undecided,
+        });
         assert_eq!(
             report.validate(),
             Err(TriangleTriangleValidationError::CoplanarRelationMismatch)
@@ -1248,8 +1256,6 @@ mod tests {
         ));
 
         let plane = oriented_plane3_evidence(&planar[0], &planar[1], &planar[2]);
-        let mut saw_boundary = false;
-        let mut saw_crossing = false;
         assert!(matches!(
             classify_triangle_edges_against_triangle(
                 [&endpoint_unknown, &p3(6, 1, 0), &p3(7, 1, 0)],
@@ -1257,8 +1263,6 @@ mod tests {
                 [&planar[0], &planar[1], &planar[2]],
                 plane.plane(),
                 PredicatePolicy::STRICT,
-                &mut saw_boundary,
-                &mut saw_crossing,
             ),
             Err(PredicateOutcome::Unknown { .. })
         ));

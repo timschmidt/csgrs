@@ -64778,6 +64778,118 @@ Local evidence branch `rustdoc-turn-20261226` at
 `docs/evidence/2026-12-26-turn`
 (86 files, 495,001 bytes, digest `c5b5de169b173140912e975d455c5bb11654b018f15f155e44868b4b65450ea2`).
 
+## Coplanar contact reports (26 December 2026)
+
+Reviewed projection selection, both contact paths and validation in
+`crates/hyperlimit/src/predicates/coplanar.rs` and
+`crates/hyperlimit/src/predicates/triangle_triangle.rs`, their exports in
+`crates/hyperlimit/src/lib.rs` and their callers under P4, P6, P8–P11
+and P35–P37. Updated `crates/hyperlimit/README.md`,
+`crates/hyperlimit/fuzz/README.md` and `docs/MIGRATIONS.md`.
+
+### Projection and evidence
+
+On `8e06d5aa8`, 318 existing tests passed. The parent returned the
+same absent projection for the line through (0,0), (1,0), (2,0)
+and for an unresolved turn after moving the last y coordinate by
+`sin(e+1) - sin(e) cos(1) - cos(e) sin(1)`. This vanishes by angle
+addition. The strict predicate still requests real refinement.
+The 512-bit terminal gives only approximate equality.
+
+`choose_coplanar_projection` now returns a predicate outcome. It
+borrows XY, XZ and YZ pairs in that order. One nonzero witness
+suffices despite earlier refusals. Without one, preserve the first
+request or the joined receipt of three zero decisions. Only the
+latter, when certified, proves collinearity. This per-plane search
+remains distinct from the stage-by-stage degeneracy search.
+
+With the same symbolic zero on the right triangle's first vertex,
+the old projected report lost its reason and the spatial classifier
+returned Unsupported. The report now keeps the request and separately
+qualifies its decided facts. The spatial caller propagates
+RealRefinement. The tests rotate the right triangle to preserve an
+earlier disjoint edge, cover each vertex array and check a strict
+retry after terminal approximation. Indexed callers distinguish an
+out-of-range triple from left collinearity and unresolved geometry.
+The direct classifier still assumes coplanarity.
+
+The parent accepted an unresolved projected report with ten edge
+labels and a vertex fact. Nine inline slots now bound the ordered
+prefix. Tests check every legal prefix length, holes and stray vertex
+facts. The reducer rejects missing facts even after an overlap.
+Replay compares qualification, request and ordered labels. Swapping
+facts can preserve a local reduction while failing source replay.
+The rational common-edge fixture checks all nine pairs and six
+vertices in each projection under both policies. The interiors lie
+on opposite sides of the reversed edge. Overlap includes that edge.
+
+### Spatial replay
+
+The horizontal triangle (0,0,0), (4,0,0), (0,4,0) and the vertical
+triangle (6,0,0), (7,0,0), (6,0,1) are disjoint by their x bounds.
+Both have an edge on the x axis. The parent and the intermediate
+planar fix returned Disjoint but rejected their own report and source
+replay with RelationMismatch. The local reducer treated membership
+in the opposite plane as finite contact.
+
+`TriangleEdgeContact` retains the projected hit or miss. Both the
+classifier and validator now reduce the same labels. Plane separation,
+degeneracy and full coplanarity have no edge reports. A disjoint
+decision in the edge branch requires all six. Regressions include the
+original gap, a single common endpoint, a common interval, both
+operand orders, both policies and forged fields. All 88 recorded
+dispatch entries across the two forward policy runs matched the parent.
+The permanent tests pin 17 Hyperlimit counts per policy and the three
+paths for the common-plane fixture.
+
+The enclosing spatial outcome still owns overall qualification.
+The projected subreport covers its planar facts alone. Other children
+do not contribute their individual stages, and spatial source replay
+still maps a refusal to a mismatch. The [cost measurements](feature-tradeoffs.md#coplanar-contact-reports-26-december-2026)
+show one fewer allocation per shared-edge call and a small direct
+timing increase. Neither workload establishes general resource bounds.
+
+### Checks and review scope
+
+- The changed controls in `crates/hyperlimit/tests/classification_contracts.rs`,
+  `crates/hyperlimit/tests/composite_policy.rs` and
+  `crates/hyperlimit/tests/retained_report_contracts.rs` passed within
+  472 all-feature tests and 48 focused tests without defaults. The
+  three integrations checked on WASI. Also passed 43 focused release
+  tests, 15 performance example tests, 11 Criterion smoke cases in
+  `crates/hyperlimit/benches/predicates.rs`, workspace formatting and
+  all-target all-feature Hyperlimit Clippy with warnings denied.
+- Both fuzz drivers passed Clippy and private documentation checks.
+  `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs`
+  completed 64 fixed inputs. The native comparison passed 28 library
+  and ten 3D tests with four existing third-party failures ignored.
+  Verified 85 pinned exactCorelib inputs and used matching MPFR 4.2.2
+  headers after the missing checkout and static linkage failures.
+- Warnings-denied public and private link checks passed on 634 and
+  1,030 Hyperlimit pages with all features, 610 and 1,005 without
+  defaults. The tuple field of Unknown initially lacked prose. Both
+  final JSON reports passed all 260 field checks. Verified the rendered
+  projection, contact, spatial query and reducer pages. Raw generated
+  output still lacks direct prose on 79 hidden equality methods in
+  each build. Supplemental member notes and indexes passed separately.
+  Expanded lists matched all 324 library and integration tests.
+  Standalone integration and benchmark pages also passed link checks.
+- The literal scanner counted 357/359 in the eight changed Rust files.
+  Both exceptions load `crates/hyperlimit/tests/support/certified.rs`
+  by explicit path with inner documentation. Repository totals rose
+  from 100,445/102,210 to 100,466/102,231 with unchanged residual
+  names and counts. Checked 1,251 block locals and resolved 1,762
+  module declarations to 1,455 files with inner documentation.
+  Refreshed 95 candidate locations and appended 50 body reviews to
+  `interval-inventory.tsv` (628 total). A fresh replay matched all
+  14 paths preceding this entry and the evidence reference. Full CI
+  was waived. The repository-wide semantic audit remains open.
+
+Local evidence branch `rustdoc-contact-20261226` at
+`9855534c5a15f1c5c0080ff058cc2f842f75cf0c` retains
+`docs/evidence/2026-12-26-contact`
+(125 files, 989,589 bytes, digest `9feb9d682c7b1204e05571964322715d1d2fdb3fbcfc7ea796fef2e9199d7acf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65241,9 +65353,11 @@ Follow [directional support buffers](#directional-support-buffers-26-december-20
 into the scalar copies and the feasibility solver behind plane reports.
 Recheck the box prefix capacity and the cost of early separation. Follow
 [projected division receipts](#projected-division-receipts-26-december-2026)
-into segment/plane and triangle reports. Follow the projection choice
-into the coplanar triangle report, including collinear versus unresolved
-input, common edges and the qualification of replay.
+into segment/plane and triangle reports. Follow
+[coplanar contact reports](#coplanar-contact-reports-26-december-2026)
+into collinear segment endpoint storage in 2D and 3D. Check the spatial
+pair's remaining child receipts, strict-first replay and the distinction
+between mismatch and refusal during validation.
 
 Follow [borrowed contour splits and pre-release APIs](#borrowed-contour-splits-and-pre-release-apis-26-december-2026)
 through support allocation on line and arc reconstruction in

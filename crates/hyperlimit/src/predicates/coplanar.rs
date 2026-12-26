@@ -6,20 +6,20 @@
 //! triangles already lie in one plane and selects a projection from the left
 //! triangle before running 2D edge and vertex predicates.
 //!
-//! Projected ratios, their spatial lift and planar turn comparisons carry
-//! their decision receipts. Projection selection and coplanar contact
-//! reports discard certainty and unresolved reasons. Their labels can
-//! therefore reflect policy-authorized approximation. Local validation and
-//! source replay do not restore those receipts or prove 3D coplanarity.
+//! Projection selection qualifies its witness. Coplanar reports retain
+//! aggregate certainty for their facts and distinguish a missing projection
+//! from a failed edge or vertex test. Replay compares that qualification
+//! along with the facts. Neither check proves 3D coplanarity.
 //! Exact coordinate expressions alone do not certify the topology selected
 //! using them; consumers must retain the necessary source and policy evidence.
 
 use crate::classify::{SegmentIntersection, TriangleLocation};
 use crate::geometry::{Point2, Point3};
-use crate::predicate::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, Sign};
+use crate::predicate::{
+    Certainty, Escalation, PredicateOutcome, PredicatePolicy, PredicateRefinement, Sign,
+};
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
 use crate::predicates::order::compare_reals_with_policy;
-use crate::predicates::orient::orient2d_with_policy;
 use crate::predicates::ring::ring_area_sign_by;
 use crate::predicates::segment::classify_segment_intersection_with_policy;
 use crate::predicates::segment_plane::segment_parameter_from_axis_with_policy;
@@ -43,7 +43,7 @@ pub enum CoplanarProjection {
 
 /// Coarse contact label derived from projected edge and vertex decisions.
 ///
-/// Qualification belongs to the originating predicates; this enum carries none.
+/// Keep the report for the certainty and stage of its decided facts.
 /// For nondegenerate coplanar triangles, overlap includes shared edge intervals
 /// as well as area. With unchecked degenerate inputs or arbitrary supplied facts,
 /// the label is not independently a dimension or positive-area certificate.
@@ -56,15 +56,22 @@ pub enum CoplanarTriangleRelation {
     /// A proper crossing, overlap edge, or inside vertex was reported.
     /// For nondegenerate coplanar triangles this includes shared edge intervals.
     Overlapping,
-    /// Projection selection or a required predicate was unresolved, or indices
-    /// were invalid. The report does not distinguish these reasons.
-    Unknown,
+    /// Every coordinate projection of the left triangle had zero orientation.
+    /// Only a certified report proves collinearity. No contact was classified.
+    CollinearLeft,
+    /// The first unresolved predicate blocking the contact classification.
+    /// A later usable projection supersedes earlier projection refusals.
+    Unknown(
+        /// Capability and stage reported by the blocking predicate.
+        PredicateRefinement,
+    ),
 }
 
 impl CoplanarTriangleRelation {
     /// Retain every label except `Disjoint` for subsequent graph handling.
     ///
-    /// `Unknown` also returns true; this neither resolves it nor constructs a graph.
+    /// This conservative test retains collinear and unresolved cases for
+    /// further handling. It does not assert that a graph can be built.
     pub const fn needs_graph_construction(self) -> bool {
         !matches!(self, Self::Disjoint)
     }
@@ -72,16 +79,21 @@ impl CoplanarTriangleRelation {
 
 /// Failure of local report-shape checks or field-for-field source replay.
 ///
-/// These errors do not cover every invalid geometric claim: validation does not
-/// prove coplanarity, source incidence, or the discarded predicate receipts.
+/// Local checks do not establish that the supplied geometry is coplanar.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CoplanarTriangleValidationError {
-    /// A decided relation was stored without a projection tag.
+    /// At least one source index is outside the supplied point slice.
+    IndexOutOfRange,
+    /// A disjoint, touching or overlapping label lacked a projection tag.
     DecidedRelationWithoutProjection,
-    /// An unknown relation with no projection retained downstream predicate
-    /// facts.
-    ProjectionlessUnknownHasFacts,
-    /// A decided relation stored an edge vector whose length was not nine.
+    /// A projectionless report retained downstream facts.
+    ProjectionlessReportHasFacts,
+    /// A collinear left triangle was paired with a chosen projection.
+    UnexpectedProjection,
+    /// An unresolved projected report has a gap in its edge prefix or
+    /// retains a vertex label despite incomplete classification.
+    InvalidPartialFacts,
+    /// A decided relation lacked at least one of nine edge labels.
     MissingEdgeIntersections,
     /// A decided relation did not retain all six vertex/triangle locations.
     MissingVertexLocations,
@@ -92,22 +104,27 @@ pub enum CoplanarTriangleValidationError {
     SourceReplayMismatch,
 }
 
-/// Projected triangle contact facts with no retained certainty or source identity.
+/// Projected contact facts for triangles assumed to share a supporting plane.
 ///
-/// Fields are mutable and contain labels rather than proof objects. A classifier
-/// may return an incomplete `Unknown` report; even decided reports can contain
-/// policy-authorized approximate decisions. Validation checks the documented
-/// shape/replay conditions, not an independent geometric certificate.
+/// Keep the aggregate receipt with the labels. For an unresolved report
+/// it qualifies only the decisions already made, never a contact claim.
+/// The failing predicate carries its own stage in the relation. All fields
+/// are mutable claims. No source identity or coplanarity proof is stored.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoplanarTriangleClassification {
-    /// Coordinate-plane tag, or `None` after invalid indices or unsuccessful
-    /// projection selection. The nonzero orientation receipt is not stored.
+    /// Chosen coordinate plane, absent if selection failed or all turns were zero.
     pub projection: Option<CoplanarProjection>,
-    /// Coarse contact label, without its certainty or unresolved reason.
+    /// Contact, left collinearity or the request that prevented a conclusion.
     pub relation: CoplanarTriangleRelation,
-    /// Edge-pair labels in left-edge-major order (01, 12, 20 on each side).
-    /// The classifier retains a prefix after an unresolved edge, otherwise nine.
-    pub edge_intersections: Vec<SegmentIntersection>,
+    /// Weakest certainty of the selected projection and decided contact
+    /// tests, or of the all-zero proof. An empty trace starts at Exact.
+    pub certainty: Certainty,
+    /// Highest stage of those decisions, starting at Structural.
+    pub stage: Escalation,
+    /// Left-edge-major pairs (01, 12, 20 on each side). A failed edge
+    /// leaves itself and all subsequent slots empty. Vertex failure keeps
+    /// all nine labels. The array needs no heap allocation.
+    pub edge_intersections: [Option<SegmentIntersection>; 9],
     /// Right vertices relative to the left triangle, in source order.
     /// The classifier clears all vertex labels if any vertex query is unresolved.
     pub right_vertices_in_left: [Option<TriangleLocation>; 3],
@@ -117,59 +134,55 @@ pub struct CoplanarTriangleClassification {
 }
 
 impl CoplanarTriangleClassification {
-    /// Check field presence and agreement with the coarse relation reducer.
+    /// Require the shape produced by the classifier and recompute complete labels.
     ///
-    /// Without a projection, only `Unknown` with no edge or vertex facts is accepted.
-    /// With a projection, **every `Unknown` report is accepted without further checks**.
-    /// Decided reports require exactly nine edge facts, six present vertex locations,
-    /// and agreement with [`derive_coplanar_triangle_relation`]. `Degenerate` locations
-    /// are not rejected. Projection validity, fact order, incidence, coplanarity,
-    /// and predicate certainty are not checked.
+    /// Projectionless reports must be fact-free. After projection, an unresolved
+    /// report retains a contiguous edge prefix and no vertices. Local checks do
+    /// not establish the receipt, order, incidence or geometric truth of facts.
     pub fn validate(&self) -> Result<(), CoplanarTriangleValidationError> {
+        use CoplanarTriangleRelation::{CollinearLeft, Unknown};
+        use CoplanarTriangleValidationError as Error;
+        let has_vertices =
+            || self.right_vertices_in_left != [None; 3] || self.left_vertices_in_right != [None; 3];
         if self.projection.is_none() {
-            return if self.relation == CoplanarTriangleRelation::Unknown
-                && self.edge_intersections.is_empty()
-                && self.right_vertices_in_left == [None, None, None]
-                && self.left_vertices_in_right == [None, None, None]
-            {
-                Ok(())
-            } else if self.relation == CoplanarTriangleRelation::Unknown {
-                Err(CoplanarTriangleValidationError::ProjectionlessUnknownHasFacts)
+            return if !matches!(self.relation, CollinearLeft | Unknown(_)) {
+                Err(Error::DecidedRelationWithoutProjection)
+            } else if self.edge_intersections != [None; 9] || has_vertices() {
+                Err(Error::ProjectionlessReportHasFacts)
             } else {
-                Err(CoplanarTriangleValidationError::DecidedRelationWithoutProjection)
+                Ok(())
             };
         }
-
-        if self.relation == CoplanarTriangleRelation::Unknown {
-            return Ok(());
+        if self.relation == CollinearLeft {
+            return Err(Error::UnexpectedProjection);
         }
-        if self.edge_intersections.len() != 9 {
-            return Err(CoplanarTriangleValidationError::MissingEdgeIntersections);
-        }
-        if self.right_vertices_in_left.iter().any(Option::is_none)
-            || self.left_vertices_in_right.iter().any(Option::is_none)
-        {
-            return Err(CoplanarTriangleValidationError::MissingVertexLocations);
+        if matches!(self.relation, Unknown(_)) {
+            let mut edges = self.edge_intersections.iter();
+            edges.find(|edge| edge.is_none());
+            return if edges.any(Option::is_some) || has_vertices() {
+                Err(Error::InvalidPartialFacts)
+            } else {
+                Ok(())
+            };
         }
         if derive_coplanar_triangle_relation(
             &self.edge_intersections,
             self.right_vertices_in_left,
             self.left_vertices_in_right,
-        ) == self.relation
+        )? == self.relation
         {
             Ok(())
         } else {
-            Err(CoplanarTriangleValidationError::RelationMismatch)
+            Err(Error::RelationMismatch)
         }
     }
 
     /// Run local checks, bounds-check both index triples, and compare a fresh report.
     ///
-    /// Replay uses the supplied policy and requires derived field equality, including
-    /// projection, fact order, and labels. It does not check 3D coplanarity or bind a
-    /// unique source identity. Matching `Unknown` reports can pass. Equality cannot
-    /// restore discarded certainty or certify earlier approximate decisions; different
-    /// representations or vertex orderings need not yield an identical report.
+    /// Replay includes aggregate certainty, stage and any unresolved request.
+    /// Matching partial reports remain incomplete. A stronger proof on replay
+    /// can change the stage and thus fail field equality. Matching reports
+    /// identify neither unique sources nor a verified common plane.
     pub fn validate_against_sources(
         &self,
         points: &[Point3],
@@ -178,10 +191,7 @@ impl CoplanarTriangleClassification {
         policy: PredicatePolicy,
     ) -> Result<(), CoplanarTriangleValidationError> {
         self.validate()?;
-        if !indices_in_range(points, left) || !indices_in_range(points, right) {
-            return Err(CoplanarTriangleValidationError::SourceReplayMismatch);
-        }
-        let replay = classify_coplanar_triangles_with_policy(points, left, right, policy);
+        let replay = classify_coplanar_triangles_with_policy(points, left, right, policy)?;
         if self == &replay {
             Ok(())
         } else {
@@ -367,172 +377,153 @@ const fn escalation_rank(stage: Escalation) -> u8 {
 
 /// Classify indexed triangles under the caller's existing coplanarity assumption.
 ///
-/// Out-of-range indices return a projectionless, fact-free `Unknown`, without a
-/// separate invalid-input reason. Repeated indices are allowed. Valid indices
-/// forward to [`crate::classify_coplanar_triangle_points`], including its
-/// projection, degeneracy, and receipt limitations.
+/// Reject either out-of-range triple before classification. Repeated indices
+/// are allowed. See [`crate::classify_coplanar_triangle_points`] for the
+/// projection and contact contract.
 pub fn classify_coplanar_triangles_with_policy(
     points: &[Point3],
     left: [usize; 3],
     right: [usize; 3],
     policy: PredicatePolicy,
-) -> CoplanarTriangleClassification {
+) -> Result<CoplanarTriangleClassification, CoplanarTriangleValidationError> {
     if !indices_in_range(points, left) || !indices_in_range(points, right) {
-        return CoplanarTriangleClassification {
-            projection: None,
-            relation: CoplanarTriangleRelation::Unknown,
-            edge_intersections: Vec::new(),
-            right_vertices_in_left: [None, None, None],
-            left_vertices_in_right: [None, None, None],
-        };
+        return Err(CoplanarTriangleValidationError::IndexOutOfRange);
     }
-    let left_points = [&points[left[0]], &points[left[1]], &points[left[2]]];
-    let right_points = [&points[right[0]], &points[right[1]], &points[right[2]]];
-    classify_coplanar_triangle_points_with_policy(left_points, right_points, policy)
+    Ok(classify_coplanar_triangle_points_with_policy(
+        left.map(|i| &points[i]),
+        right.map(|i| &points[i]),
+        policy,
+    ))
 }
 
-/// Reduce projected edge and vertex contacts for already-coplanar triangles.
+/// Reduce projected contacts for triangles already known to share a plane.
 ///
-/// Coplanarity is assumed, not checked. Choose a projection using only the left
-/// triangle; the right triangle's nondegeneracy is not independently validated.
-/// Evaluate all nine edge pairs in left-edge-major order, each triangle using
-/// edges 0→1, 1→2, 2→0. An unresolved edge returns `Unknown` with the preceding
-/// edge facts. A contact witness does not short-circuit the remaining edges.
+/// Only the left triangle supplies the projection. All-zero orientations
+/// yield [`CoplanarTriangleRelation::CollinearLeft`]. The right triangle
+/// may be degenerate. Its edge labels still contribute, while degenerate
+/// vertex queries provide no inside or boundary evidence.
 ///
-/// Next classify all right vertices against the left triangle, then all left
-/// vertices against the right. If any location is unresolved, retain the edges
-/// but discard all six vertex locations. Otherwise proper crossings, overlap
-/// edges, or inside vertices take priority over boundary touches. Degenerate
-/// vertex locations are ignored; a degenerate right triangle can consequently
-/// receive `Overlapping` without an area intersection. All child receipts and
-/// unresolved reasons are discarded from this report.
+/// Test edges in left-major order, stopping at the first refusal. Then
+/// query all right vertices against the left triangle before the reverse,
+/// retaining the first unresolved request if any. Only a complete set
+/// yields a contact label. Scalar evaluation can allocate and refine
+/// without a shared total-work bound.
 pub fn classify_coplanar_triangle_points_with_policy(
     left: [&Point3; 3],
     right: [&Point3; 3],
     policy: PredicatePolicy,
 ) -> CoplanarTriangleClassification {
-    let Some(projection) = choose_coplanar_projection_with_policy(left, policy) else {
-        return CoplanarTriangleClassification {
-            projection: None,
-            relation: CoplanarTriangleRelation::Unknown,
-            edge_intersections: Vec::new(),
-            right_vertices_in_left: [None, None, None],
-            left_vertices_in_right: [None, None, None],
-        };
+    let mut trace = DecisionTrace::default();
+    let mut edges = [None; 9];
+    let projection = match decided(
+        choose_coplanar_projection_with_policy(left, policy),
+        &mut trace,
+    ) {
+        Ok(Some(projection)) => projection,
+        Ok(None) => {
+            return incomplete_contact(None, CoplanarTriangleRelation::CollinearLeft, edges, trace);
+        }
+        Err(unknown) => return incomplete_contact(None, unresolved_contact(unknown), edges, trace),
     };
 
     let left2 = project_triangle3(left, projection);
     let right2 = project_triangle3(right, projection);
-    let mut edge_intersections = Vec::with_capacity(9);
-    let mut saw_touch = false;
-    let mut saw_overlap = false;
-
-    for left_edge in triangle_edges2(&left2) {
-        for right_edge in triangle_edges2(&right2) {
-            match classify_segment_intersection_with_policy(
-                left_edge[0],
-                left_edge[1],
-                right_edge[0],
-                right_edge[1],
-                policy,
-            ) {
-                PredicateOutcome::Decided { value, .. } => {
-                    if value.is_proper_crossing() || value.has_positive_length_overlap() {
-                        saw_overlap = true;
-                    } else if value.is_endpoint_touch() {
-                        saw_touch = true;
-                    }
-                    edge_intersections.push(value);
-                }
-                PredicateOutcome::Unknown { .. } => {
-                    return unknown_with_projection(projection, edge_intersections);
+    for (i, [a, b]) in triangle_edges2(&left2).into_iter().enumerate() {
+        for (j, [c, d]) in triangle_edges2(&right2).into_iter().enumerate() {
+            let contact = classify_segment_intersection_with_policy(a, b, c, d, policy);
+            match decided(contact, &mut trace) {
+                Ok(value) => edges[3 * i + j] = Some(value),
+                Err(unknown) => {
+                    return incomplete_contact(
+                        Some(projection),
+                        unresolved_contact(unknown),
+                        edges,
+                        trace,
+                    );
                 }
             }
         }
     }
 
-    let right_vertices_in_left = classify_vertices_in_triangle(&left2, &right2, policy);
-    let left_vertices_in_right = classify_vertices_in_triangle(&right2, &left2, policy);
-
-    finish_coplanar_triangle_classification(
-        projection,
-        edge_intersections,
-        right_vertices_in_left,
-        left_vertices_in_right,
-        saw_touch,
-        saw_overlap,
-    )
+    let right_vertices = classify_vertices_in_triangle(&left2, &right2, policy);
+    let left_vertices = classify_vertices_in_triangle(&right2, &left2, policy);
+    finish_coplanar_triangle_classification(projection, edges, right_vertices, left_vertices, trace)
 }
 
-/// Combine complete vertex labels with the caller's accumulated edge flags.
-///
-/// Any missing vertex label returns `Unknown` and drops all vertex labels.
-/// Otherwise inside beats boundary contact, while outside/degenerate add nothing.
-/// The edge flags are trusted; this does not rescan or validate the edge vector.
+/// Join all six vertex outcomes in query order. Keep the first refusal
+/// separate from the decided trace, and publish vertex facts only together.
 fn finish_coplanar_triangle_classification(
     projection: CoplanarProjection,
-    edge_intersections: Vec<SegmentIntersection>,
-    right_vertices_in_left: [Option<TriangleLocation>; 3],
-    left_vertices_in_right: [Option<TriangleLocation>; 3],
-    mut saw_touch: bool,
-    mut saw_overlap: bool,
+    edges: [Option<SegmentIntersection>; 9],
+    right: [PredicateOutcome<TriangleLocation>; 3],
+    left: [PredicateOutcome<TriangleLocation>; 3],
+    mut trace: DecisionTrace,
 ) -> CoplanarTriangleClassification {
-    if right_vertices_in_left.iter().any(Option::is_none)
-        || left_vertices_in_right.iter().any(Option::is_none)
-    {
-        return unknown_with_projection(projection, edge_intersections);
-    }
-
-    for location in right_vertices_in_left
-        .iter()
-        .chain(left_vertices_in_right.iter())
-        .flatten()
-    {
-        match location {
-            TriangleLocation::Inside => saw_overlap = true,
-            TriangleLocation::OnEdge | TriangleLocation::OnVertex => saw_touch = true,
-            TriangleLocation::Degenerate | TriangleLocation::Outside => {}
+    let mut first = None;
+    let mut collect = |outcome| match decided(outcome, &mut trace) {
+        Ok(value) => Some(value),
+        Err(unknown) => {
+            first.get_or_insert(unknown);
+            None
         }
-    }
-
-    let relation = if saw_overlap {
-        CoplanarTriangleRelation::Overlapping
-    } else if saw_touch {
-        CoplanarTriangleRelation::Touching
-    } else {
-        CoplanarTriangleRelation::Disjoint
     };
-
+    let right_vertices_in_left = right.map(&mut collect);
+    let left_vertices_in_right = left.map(collect);
+    if let Some(unknown) = first {
+        return incomplete_contact(Some(projection), unresolved_contact(unknown), edges, trace);
+    }
+    let relation =
+        derive_coplanar_triangle_relation(&edges, right_vertices_in_left, left_vertices_in_right)
+            .expect("the nested edge loops and both vertex arrays completed without refusal");
     CoplanarTriangleClassification {
         projection: Some(projection),
         relation,
-        edge_intersections,
+        certainty: trace.certainty,
+        stage: trace.stage,
+        edge_intersections: edges,
         right_vertices_in_left,
         left_vertices_in_right,
     }
 }
 
-/// Choose the first XY, XZ, or YZ orientation decided nonzero under `policy`.
+/// Search XY, XZ, then YZ for a nonzero projected orientation.
 ///
-/// Zero and unresolved outcomes both advance to the next plane. `None` conflates
-/// collinearity with unresolved projections; `Some` discards the witness's
-/// certainty and stage, so it need not denote an exact nondegeneracy proof.
+/// A usable projection carries its own witness. It proves nothing about
+/// earlier planes, which may have been unresolved or approximately zero.
+/// If none succeeds, forward the first unresolved request or return a
+/// decided `None` with the aggregate receipt of all three zero tests.
+/// Only certified zeros establish collinearity. Coordinates are borrowed.
+/// Scalar refinement may allocate. No common plane with other inputs is checked.
 pub fn choose_coplanar_projection_with_policy(
     triangle: [&Point3; 3],
     policy: PredicatePolicy,
-) -> Option<CoplanarProjection> {
+) -> PredicateOutcome<Option<CoplanarProjection>> {
+    let mut zeros = DecisionTrace::default();
+    let mut first = None;
     for projection in [
         CoplanarProjection::Xy,
         CoplanarProjection::Xz,
         CoplanarProjection::Yz,
     ] {
-        let projected = project_triangle3(triangle, projection);
-        let outcome = orient2d_with_policy(&projected[0], &projected[1], &projected[2], policy);
-        if matches!(outcome.value(), Some(Sign::Positive | Sign::Negative)) {
-            return Some(projection);
+        let [a, b, c] = triangle.map(|p| projected_coordinates(p, projection));
+        let outcome = super::orient::orient2d_coordinates_with_policy(a, b, c, policy);
+        match outcome {
+            PredicateOutcome::Decided {
+                value: Sign::Positive | Sign::Negative,
+                certainty,
+                stage,
+            } => return PredicateOutcome::decided(Some(projection), certainty, stage),
+            _ => {
+                if let Err(unknown) = decided(outcome, &mut zeros) {
+                    first.get_or_insert(unknown);
+                }
+            }
         }
     }
-    None
+    match first {
+        Some(unknown) => unknown.into_outcome(),
+        None => PredicateOutcome::decided(None, zeros.certainty, zeros.stage),
+    }
 }
 
 /// Borrow the ordered coordinate pair used for both materialized points
@@ -860,44 +851,41 @@ fn dot2(left: &Point2, right: &Point2) -> Real {
 
 /// Reduce supplied labels with overlap taking priority over touch and disjoint.
 ///
-/// Proper crossings, overlap edges, and inside vertices select overlap; boundary
-/// contacts select touch. Missing, outside, and degenerate vertex labels add
-/// nothing. This reducer never returns `Unknown`: even empty edges and absent
-/// vertices reduce to `Disjoint`. It validates neither completeness nor sources.
-/// The segment overlap helper also accepts `Identical` for zero-length segments;
-/// therefore arbitrary fact sets do not establish positive area or length.
+/// Require nine present edge pairs and six vertex locations. An incomplete
+/// prefix cannot establish disjointness. Proper crossings, common intervals
+/// and inside vertices imply overlap. Endpoint and vertex boundary contacts
+/// imply touch unless overlap wins. Outside and degenerate locations add
+/// nothing. Identical point segments also count as identical edges. This
+/// reducer checks presence only and cannot certify the supplied facts.
 pub fn derive_coplanar_triangle_relation(
-    edge_intersections: &[SegmentIntersection],
+    edge_intersections: &[Option<SegmentIntersection>; 9],
     right_vertices_in_left: [Option<TriangleLocation>; 3],
     left_vertices_in_right: [Option<TriangleLocation>; 3],
-) -> CoplanarTriangleRelation {
+) -> Result<CoplanarTriangleRelation, CoplanarTriangleValidationError> {
     let mut saw_touch = false;
     let mut saw_overlap = false;
-    for relation in edge_intersections {
-        if relation.is_proper_crossing() || relation.has_positive_length_overlap() {
-            saw_overlap = true;
-        } else if relation.is_endpoint_touch() {
-            saw_touch = true;
-        }
+    for edge in edge_intersections {
+        let relation = edge.ok_or(CoplanarTriangleValidationError::MissingEdgeIntersections)?;
+        saw_overlap |= relation.is_proper_crossing() || relation.has_positive_length_overlap();
+        saw_touch |= relation.is_endpoint_touch();
     }
     for location in right_vertices_in_left
-        .iter()
-        .chain(left_vertices_in_right.iter())
-        .flatten()
+        .into_iter()
+        .chain(left_vertices_in_right)
     {
-        match location {
+        match location.ok_or(CoplanarTriangleValidationError::MissingVertexLocations)? {
             TriangleLocation::Inside => saw_overlap = true,
             TriangleLocation::OnEdge | TriangleLocation::OnVertex => saw_touch = true,
             TriangleLocation::Degenerate | TriangleLocation::Outside => {}
         }
     }
-    if saw_overlap {
+    Ok(if saw_overlap {
         CoplanarTriangleRelation::Overlapping
     } else if saw_touch {
         CoplanarTriangleRelation::Touching
     } else {
         CoplanarTriangleRelation::Disjoint
-    }
+    })
 }
 
 /// Check all three indices against the point count, allowing repeated indices.
@@ -910,56 +898,42 @@ fn triangle_edges2(tri: &[Point2; 3]) -> [[&Point2; 2]; 3] {
     [[&tri[0], &tri[1]], [&tri[1], &tri[2]], [&tri[2], &tri[0]]]
 }
 
-/// Classify all three queries in order, retaining only their optional labels.
-///
-/// An unresolved query does not prevent later queries. Certainty, escalation,
-/// and unresolved reasons are discarded individually.
+/// Evaluate every query in source order, including after an unresolved
+/// query. The caller joins both arrays before publishing any vertex facts.
 fn classify_vertices_in_triangle(
     triangle: &[Point2; 3],
     query: &[Point2; 3],
     policy: PredicatePolicy,
-) -> [Option<TriangleLocation>; 3] {
-    [
-        classify_point_triangle_with_policy(
-            &triangle[0],
-            &triangle[1],
-            &triangle[2],
-            &query[0],
-            policy,
-        )
-        .value(),
-        classify_point_triangle_with_policy(
-            &triangle[0],
-            &triangle[1],
-            &triangle[2],
-            &query[1],
-            policy,
-        )
-        .value(),
-        classify_point_triangle_with_policy(
-            &triangle[0],
-            &triangle[1],
-            &triangle[2],
-            &query[2],
-            policy,
-        )
-        .value(),
-    ]
+) -> [PredicateOutcome<TriangleLocation>; 3] {
+    query.each_ref().map(|q| {
+        classify_point_triangle_with_policy(&triangle[0], &triangle[1], &triangle[2], q, policy)
+    })
 }
 
-/// Package a projection and supplied edge facts as `Unknown` with no vertex facts.
-///
-/// This constructor neither checks the edge-prefix shape nor adds qualification.
-fn unknown_with_projection(
-    projection: CoplanarProjection,
-    edge_intersections: Vec<SegmentIntersection>,
+/// Preserve the original child request separately from decided prefix facts.
+fn unresolved_contact(unknown: UnknownDecision) -> CoplanarTriangleRelation {
+    CoplanarTriangleRelation::Unknown(PredicateRefinement {
+        needed: unknown.needed,
+        stage: unknown.stage,
+    })
+}
+
+/// Keep the projection, ordered edge prefix and their qualification on
+/// incomplete paths. No vertex array is published without its counterpart.
+fn incomplete_contact(
+    projection: Option<CoplanarProjection>,
+    relation: CoplanarTriangleRelation,
+    edge_intersections: [Option<SegmentIntersection>; 9],
+    trace: DecisionTrace,
 ) -> CoplanarTriangleClassification {
     CoplanarTriangleClassification {
-        projection: Some(projection),
-        relation: CoplanarTriangleRelation::Unknown,
+        projection,
+        relation,
+        certainty: trace.certainty,
+        stage: trace.stage,
         edge_intersections,
-        right_vertices_in_left: [None, None, None],
-        left_vertices_in_right: [None, None, None],
+        right_vertices_in_left: [None; 3],
+        left_vertices_in_right: [None; 3],
     }
 }
 
@@ -967,8 +941,8 @@ fn unknown_with_projection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Real;
     use crate::test_support::exact_normal_positive;
+    use crate::{Real, RefinementNeed};
     use hyperreal::Rational;
 
     /// Terminal approximation policy used alongside strict controls in this module.
@@ -1108,31 +1082,51 @@ mod tests {
         );
     }
 
-    /// Check missing vertex labels produce Unknown and exercise receipt-join ordering.
-    ///
-    /// These assertions check the relation, not retention of known vertex labels.
+    /// Either vertex array can fail. Keep the earliest refusal and the
+    /// weakest decided receipt even when later vertex facts are withheld.
     #[test]
     fn coplanar_completion_preserves_unknown_vertex_classifications_and_all_stage_ranks() {
-        let outside = Some(TriangleLocation::Outside);
-        let unknown_right = finish_coplanar_triangle_classification(
-            CoplanarProjection::Xy,
-            Vec::new(),
-            [None, outside, outside],
-            [outside; 3],
-            false,
-            false,
+        let outside = PredicateOutcome::decided(
+            TriangleLocation::Outside,
+            Certainty::Exact,
+            Escalation::Exact,
         );
-        assert_eq!(unknown_right.relation, CoplanarTriangleRelation::Unknown);
-
-        let unknown_left = finish_coplanar_triangle_classification(
-            CoplanarProjection::Xy,
-            Vec::new(),
-            [outside; 3],
-            [outside, None, outside],
-            false,
-            false,
+        let approx = PredicateOutcome::decided(
+            TriangleLocation::Outside,
+            Certainty::Approximate,
+            Escalation::Refined,
         );
-        assert_eq!(unknown_left.relation, CoplanarTriangleRelation::Unknown);
+        let first =
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided);
+        let later =
+            PredicateOutcome::unknown(crate::RefinementNeed::Unsupported, Escalation::Undecided);
+        for (right, left) in [
+            ([first, outside, outside], [outside, outside, approx]),
+            ([outside; 3], [outside, first, approx]),
+            ([first, outside, outside], [outside, later, approx]),
+        ] {
+            let report = finish_coplanar_triangle_classification(
+                CoplanarProjection::Xy,
+                [Some(SegmentIntersection::Disjoint); 9],
+                right,
+                left,
+                DecisionTrace::default(),
+            );
+            assert_eq!(
+                report.relation,
+                CoplanarTriangleRelation::Unknown(crate::PredicateRefinement {
+                    needed: RefinementNeed::RealRefinement,
+                    stage: Escalation::Undecided
+                })
+            );
+            assert_eq!(
+                (report.certainty, report.stage),
+                (Certainty::Approximate, Escalation::Refined)
+            );
+            assert_eq!(report.right_vertices_in_left, [None; 3]);
+            assert_eq!(report.left_vertices_in_right, [None; 3]);
+            assert_eq!(report.validate(), Ok(()));
+        }
 
         assert_eq!(escalation_rank(Escalation::Structural), 0);
         assert_eq!(escalation_rank(Escalation::Filter), 1);
@@ -1196,11 +1190,14 @@ mod tests {
         ];
 
         let disjoint =
-            crate::classify_coplanar_triangles(&disjoint_points, [0, 1, 2], [3, 4, 5], APPROX);
+            crate::classify_coplanar_triangles(&disjoint_points, [0, 1, 2], [3, 4, 5], APPROX)
+                .unwrap();
         let touching =
-            crate::classify_coplanar_triangles(&touching_points, [0, 1, 2], [3, 4, 5], APPROX);
+            crate::classify_coplanar_triangles(&touching_points, [0, 1, 2], [3, 4, 5], APPROX)
+                .unwrap();
         let overlapping =
-            crate::classify_coplanar_triangles(&overlapping_points, [0, 1, 2], [3, 4, 5], APPROX);
+            crate::classify_coplanar_triangles(&overlapping_points, [0, 1, 2], [3, 4, 5], APPROX)
+                .unwrap();
 
         assert_eq!(disjoint.relation, CoplanarTriangleRelation::Disjoint);
         assert_eq!(touching.relation, CoplanarTriangleRelation::Touching);
@@ -1253,7 +1250,7 @@ mod tests {
         );
     }
 
-    /// Check plane choices, coordinate order, and valid Unknown report shapes.
+    /// Check qualified plane choices, coordinate order, collinearity and index refusal.
     #[test]
     fn projection_helpers_cover_all_coordinate_planes_and_degenerate_cases() {
         let xy = [p3(0, 0, 0), p3(1, 0, 0), p3(0, 1, 0)];
@@ -1263,19 +1260,31 @@ mod tests {
 
         assert_eq!(
             choose_coplanar_projection_with_policy([&xy[0], &xy[1], &xy[2]], APPROX),
-            Some(CoplanarProjection::Xy)
+            PredicateOutcome::decided(
+                Some(CoplanarProjection::Xy),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
         assert_eq!(
             choose_coplanar_projection_with_policy([&xz[0], &xz[1], &xz[2]], APPROX),
-            Some(CoplanarProjection::Xz)
+            PredicateOutcome::decided(
+                Some(CoplanarProjection::Xz),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
         assert_eq!(
             choose_coplanar_projection_with_policy([&yz[0], &yz[1], &yz[2]], APPROX),
-            Some(CoplanarProjection::Yz)
+            PredicateOutcome::decided(
+                Some(CoplanarProjection::Yz),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
         assert_eq!(
             choose_coplanar_projection_with_policy([&line[0], &line[1], &line[2]], APPROX),
-            None
+            PredicateOutcome::decided(None, Certainty::Exact, Escalation::Exact)
         );
 
         let point = p3(2, 3, 5);
@@ -1305,12 +1314,17 @@ mod tests {
             [&xy[0], &xy[1], &xy[2]],
             APPROX,
         );
-        assert_eq!(classification.relation, CoplanarTriangleRelation::Unknown);
+        assert_eq!(
+            classification.relation,
+            CoplanarTriangleRelation::CollinearLeft
+        );
         assert_eq!(classification.validate(), Ok(()));
 
         let indexed = classify_coplanar_triangles_with_policy(&xy, [0, 1, 2], [0, 1, 3], APPROX);
-        assert_eq!(indexed.relation, CoplanarTriangleRelation::Unknown);
-        assert_eq!(indexed.validate(), Ok(()));
+        assert_eq!(
+            indexed,
+            Err(CoplanarTriangleValidationError::IndexOutOfRange)
+        );
     }
 
     /// Keep strict comparison with a known value after taking the magnitude
@@ -1518,7 +1532,13 @@ mod tests {
             [&right[0], &right[1], &right[2]],
             PredicatePolicy::STRICT,
         );
-        assert_eq!(report.relation, CoplanarTriangleRelation::Unknown);
+        assert_eq!(
+            report.relation,
+            CoplanarTriangleRelation::Unknown(crate::PredicateRefinement {
+                needed: RefinementNeed::RealRefinement,
+                stage: Escalation::Undecided
+            })
+        );
         assert_eq!(report.projection, Some(CoplanarProjection::Xy));
         assert_eq!(report.validate(), Ok(()));
     }
