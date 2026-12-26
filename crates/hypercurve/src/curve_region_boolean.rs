@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::bezier_moment::RationalQuadraticAreaIntegralCache;
 use crate::bezier_offset::{
-    BezierAlgebraicChordAxisDirection2, BezierAlgebraicChordPairIntersections2,
+    BezierAlgebraicChordAxisDirection2, BezierAlgebraicChordPairIntersection2,
     BezierAlgebraicChordParallelIntersections2, BezierAlgebraicChordParameter2,
     BezierAlgebraicChordRationalIntersections2, BezierAlgebraicChordRationalOverlap2,
     BezierAlgebraicCuspSemicircleRetainedChordContact2,

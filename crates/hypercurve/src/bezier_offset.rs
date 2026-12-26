@@ -6363,18 +6363,24 @@ pub(crate) struct BezierAlgebraicChordPairOverlap2 {
     orientation: CurveOverlapOrientation2,
 }
 
-/// Finite intersections of two nondegenerate retained chords.
+/// Intersection of two nondegenerate finite straight chords. Distinct
+/// supports meet at most once. On a shared support each chord is a closed
+/// interval, so their intersection is empty, a point or one interval.
+/// Keep that distinction directly, including for algebraic endpoints.
+/// An undecided predicate or resource refusal travels separately.
 #[derive(Clone, Debug)]
-pub(crate) enum BezierAlgebraicChordPairIntersections2 {
-    /// Isolated common points, including endpoint contacts. Empty for disjoint chords.
-    Contacts(
-        /// Each contact carries the point and its parameters on both chords.
-        Vec<BezierAlgebraicChordPairContact2>,
+pub(crate) enum BezierAlgebraicChordPairIntersection2 {
+    /// The two finite segments have no point in common.
+    Disjoint,
+    /// One common point, including a collinear endpoint touch.
+    Contact(
+        /// Point, both local parameters and the oriented tangent cross sign.
+        BezierAlgebraicChordPairContact2,
     ),
-    /// Positive-length collinear intersections.
-    Overlaps(
-        /// Paired finite intervals in the first chord's traversal order.
-        Vec<BezierAlgebraicChordPairOverlap2>,
+    /// A collinear intersection of positive length.
+    Overlap(
+        /// Both finite charts in the first chord's traversal order.
+        BezierAlgebraicChordPairOverlap2,
     ),
 }
 

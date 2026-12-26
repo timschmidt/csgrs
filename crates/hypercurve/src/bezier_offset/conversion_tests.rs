@@ -1359,15 +1359,12 @@ fn chord_pair_selected_fiber_crossing_recovers_after_work_refusal() {
             },
             || first.chord_intersections(&second, &policy).unwrap(),
         );
-        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(contacts)) =
+        let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(contact)) =
             retry
                 .result
                 .expect("the selected crossing fits the retry budget")
         else {
             panic!("the chord intersection must recover the transverse contact")
-        };
-        let [contact] = contacts.as_slice() else {
-            panic!("expected one transverse crossing")
         };
         assert_eq!(contact.tangent_cross_sign(), RealSign::Negative);
         assert!(
@@ -4461,13 +4458,9 @@ fn retained_chord_pair_refinement_denial_precedes_overlap_and_disjointness() {
             );
         }
         let overlap = first.chord_intersections(&first, &policy).unwrap();
-        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Overlaps(parts)) =
-            overlap
+        let Classification::Decided(BezierAlgebraicChordPairIntersection2::Overlap(part)) = overlap
         else {
             panic!("the chord intersects itself in one positive-length interval")
-        };
-        let [part] = parts.as_slice() else {
-            panic!("expected the full overlap")
         };
         assert_eq!(part.orientation(), CurveOverlapOrientation2::Same);
         for range in [part.first_range(), part.second_range()] {
@@ -4476,11 +4469,10 @@ fn retained_chord_pair_refinement_denial_precedes_overlap_and_disjointness() {
                 [Some(false), Some(true)]
             );
         }
-        assert!(
-            matches!(first.chord_intersections(&separate, &policy).unwrap(),
-            Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(points))
-                if points.is_empty())
-        );
+        assert!(matches!(
+            first.chord_intersections(&separate, &policy).unwrap(),
+            Classification::Decided(BezierAlgebraicChordPairIntersection2::Disjoint)
+        ));
     }
 }
 
@@ -8054,10 +8046,7 @@ fn independent_represented_unit_tangents_keep_exact_forward_and_reverse_relation
             .unwrap();
         assert!(matches!(
             reconstructed_overlap,
-            Classification::Decided(BezierAlgebraicChordPairIntersections2::Overlaps(
-                ref overlaps
-            )) if overlaps.len() == 1
-                && overlaps[0].orientation()
+            Classification::Decided(BezierAlgebraicChordPairIntersection2::Overlap(ref overlap)) if overlap.orientation()
                     == CurveOverlapOrientation2::Reversed
         ));
     }
@@ -9619,14 +9608,11 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         let endpoint_result = first
             .chord_intersections(&endpoint_crossing, &policy)
             .unwrap();
-        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(
-            endpoint_contacts,
+        let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(
+            endpoint_contact,
         )) = endpoint_result
         else {
             panic!("endpoint contact must complete: {endpoint_result:?}");
-        };
-        let [endpoint_contact] = endpoint_contacts.as_slice() else {
-            panic!("expected one endpoint contact, got {endpoint_contacts:?}");
         };
         assert_eq!(endpoint_contact.tangent_cross_sign(), RealSign::Negative);
         assert_eq!(
@@ -9656,14 +9642,11 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         let interior_result = first
             .chord_intersections(&interior_crossing, &policy)
             .unwrap();
-        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(
-            interior_contacts,
+        let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(
+            interior_contact,
         )) = interior_result
         else {
             panic!("strict interior chord crossing must complete: {interior_result:?}");
-        };
-        let [interior_contact] = interior_contacts.as_slice() else {
-            panic!("expected one strict interior contact: {interior_contacts:?}");
         };
         let CurvePoint2(CurvePointData2::AlgebraicChordPair(interior_point)) =
             interior_contact.point()
@@ -9707,16 +9690,13 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         .unwrap() else {
             panic!("second independent interior-crossing chord must remain exact");
         };
-        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(
-            second_interior_contacts,
+        let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(
+            second_interior_contact,
         )) = first
             .chord_intersections(&second_interior_crossing, &policy)
             .unwrap()
         else {
             panic!("second strict interior chord crossing must complete");
-        };
-        let [second_interior_contact] = second_interior_contacts.as_slice() else {
-            panic!("expected one second strict interior contact");
         };
         assert_eq!(
             second_interior_contact
@@ -9759,13 +9739,10 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         let alternate_crossing =
             chord(&diagonal_crossing, &four_fifths_parameter, &tenth_parameter);
         let contact = |first: &BezierAlgebraicChord2, second: &BezierAlgebraicChord2| {
-            let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(contacts)) =
+            let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(contact)) =
                 first.chord_intersections(second, &policy).unwrap()
             else {
                 panic!("oblique correlated point proof must complete");
-            };
-            let [contact] = contacts.as_slice() else {
-                panic!("expected one oblique correlated contact");
             };
             contact.point().clone()
         };
@@ -9789,9 +9766,7 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         assert!(
             matches!(
                 &disjoint_result,
-                Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(
-                    contacts
-                )) if contacts.is_empty()
+                Classification::Decided(BezierAlgebraicChordPairIntersection2::Disjoint)
             ),
             "disjoint chord pair must complete: {disjoint_result:?}"
         );
@@ -9809,13 +9784,10 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
             (partial.reversed(), CurveOverlapOrientation2::Reversed),
         ] {
             let overlap_result = first.chord_intersections(&other, &policy).unwrap();
-            let Classification::Decided(BezierAlgebraicChordPairIntersections2::Overlaps(overlaps)) =
+            let Classification::Decided(BezierAlgebraicChordPairIntersection2::Overlap(overlap)) =
                 overlap_result
             else {
                 panic!("partial chord overlap must complete: {overlap_result:?}");
-            };
-            let [overlap] = overlaps.as_slice() else {
-                panic!("expected one partial overlap, got {overlaps:?}");
             };
             assert_eq!(overlap.orientation(), orientation);
             let [first_low, first_high] = overlap.first_range();
@@ -9849,9 +9821,7 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         let touch_result = first.chord_intersections(&touching, &policy).unwrap();
         assert!(matches!(
             touch_result,
-            Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(
-                contacts
-            )) if contacts.len() == 1 && contacts[0].tangent_cross_sign() == RealSign::Zero
+            Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(contact)) if contact.tangent_cross_sign() == RealSign::Zero
         ));
     }
 }
@@ -10233,13 +10203,10 @@ fn retained_offset_chord_pair_intersects_the_physical_supports() {
         let upward = divergent(vertical.end());
         assert!(!downward.shares_retained_support(&upward));
         let fan_result = downward.chord_intersections(&upward, &policy).unwrap();
-        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(fan_contacts)) =
+        let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(fan_contact)) =
             fan_result
         else {
             panic!("a divergent retained-offset fan must complete: {fan_result:?}");
-        };
-        let [fan_contact] = fan_contacts.as_slice() else {
-            panic!("expected one shared-endpoint fan contact: {fan_contacts:?}");
         };
         assert_ne!(fan_contact.tangent_cross_sign(), RealSign::Zero);
 
@@ -10248,13 +10215,10 @@ fn retained_offset_chord_pair_intersects_the_physical_supports() {
             (&vertical, &horizontal, RealSign::Negative),
         ] {
             let result = first.chord_intersections(second, &policy).unwrap();
-            let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(contacts)) =
+            let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(contact)) =
                 result
             else {
                 panic!("retained-offset chord crossing must complete: {result:?}");
-            };
-            let [contact] = contacts.as_slice() else {
-                panic!("expected one retained-offset crossing, got {contacts:?}");
             };
             assert_eq!(contact.tangent_cross_sign(), expected_cross);
             let CurvePoint2(CurvePointData2::AlgebraicChordPair(_point)) = contact.point() else {
@@ -10282,13 +10246,10 @@ fn retained_offset_chord_pair_intersects_the_physical_supports() {
             (overlapping.reversed(), CurveOverlapOrientation2::Reversed),
         ] {
             let result = horizontal.chord_intersections(&other, &policy).unwrap();
-            let Classification::Decided(BezierAlgebraicChordPairIntersections2::Overlaps(overlaps)) =
+            let Classification::Decided(BezierAlgebraicChordPairIntersection2::Overlap(overlap)) =
                 result
             else {
                 panic!("retained-offset overlap must complete: {result:?}");
-            };
-            let [overlap] = overlaps.as_slice() else {
-                panic!("expected one retained-offset overlap, got {overlaps:?}");
             };
             assert_eq!(overlap.orientation(), orientation);
         }
@@ -10349,13 +10310,10 @@ fn retained_offset_chord_pair_intersects_the_physical_supports() {
             (independent_horizontal.reversed(), independent_vertical),
         ] {
             let result = first.chord_intersections(&second, &policy).unwrap();
-            let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(contacts)) =
+            let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(contact)) =
                 result
             else {
                 panic!("independent retained-offset crossing must complete: {result:?}");
-            };
-            let [contact] = contacts.as_slice() else {
-                panic!("expected one independent offset crossing, got {contacts:?}");
             };
             assert!(matches!(
                 contact.point(),
@@ -12482,14 +12440,11 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
         assert_eq!(contacts[0].tangent_cross_sign, RealSign::Zero);
 
         let tangent_crossing = tangent.chord_intersections(&vertical, &policy).unwrap();
-        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(
+        let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(
             tangent_crossing,
         )) = tangent_crossing
         else {
             panic!("the two algebraic axis chords must intersect exactly");
-        };
-        let [tangent_crossing] = tangent_crossing.as_slice() else {
-            panic!("expected one algebraic tangent-support crossing");
         };
         assert!(matches!(
             tangent_crossing.point(),

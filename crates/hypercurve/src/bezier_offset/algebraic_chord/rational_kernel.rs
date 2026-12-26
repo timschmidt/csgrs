@@ -1336,9 +1336,10 @@ impl BezierAlgebraicChord2 {
     }
 
     /// Reuses finite chord replay when the rational source has the identical
-    /// normalized affine parameter. All endpoint contacts remain present;
-    /// adjacency belongs to the region consumer. A geometric decline permits general
-    /// incidence. A refusal of work or storage terminates the current attempt.
+    /// normalized affine parameter. Preserve isolated endpoints and oriented
+    /// overlaps. Adjacency belongs to the region consumer. Reserve a single
+    /// result slot only for a nonempty intersection. A geometric decline
+    /// permits general incidence. Work or storage refusal ends this attempt.
     pub(crate) fn exact_linear_rational_intersections(
         &self,
         source: &RationalBezier2,
@@ -1370,71 +1371,70 @@ impl BezierAlgebraicChord2 {
             return Ok(Classification::Decided(None));
         };
         let retained = match intersections {
-            BezierAlgebraicChordPairIntersections2::Contacts(contacts) => {
-                let mut retained = Vec::with_capacity(contacts.len());
-                for contact in contacts {
-                    let parameter = contact
-                        .second_parameter
-                        .exact_line_curve_parameter(policy)?;
-                    let Some(parameter) = decided!(optional_predicate(parameter), Ok) else {
+            BezierAlgebraicChordPairIntersection2::Disjoint => {
+                BezierAlgebraicChordRationalIntersections2::Contacts(Vec::new())
+            }
+            BezierAlgebraicChordPairIntersection2::Contact(contact) => {
+                let mut retained = decided!(crate::storage::workspace(1), Ok);
+                let parameter = contact
+                    .second_parameter
+                    .exact_line_curve_parameter(policy)?;
+                let Some(parameter) = decided!(optional_predicate(parameter), Ok) else {
+                    return Ok(Classification::Decided(None));
+                };
+                let parameter = if let Some(parameter) = parameter.as_recursive_projective() {
+                    // This contact owns the same tangent and finite-domain
+                    // evidence as general rational replay. Keep it with the
+                    // selected scalar so later corner operations can reuse
+                    // the proof. A pre-existing specialized identity needs
+                    // its complete kernel; never overwrite that evidence.
+                    if parameter.data.identity.is_some() {
                         return Ok(Classification::Decided(None));
-                    };
-                    let parameter = if let Some(parameter) = parameter.as_recursive_projective() {
-                        // This contact owns the same tangent and finite-domain
-                        // evidence as general rational replay. Keep it with the
-                        // selected scalar so later corner operations can reuse
-                        // the proof. A pre-existing specialized identity needs
-                        // its complete kernel; never overwrite that evidence.
-                        if parameter.data.identity.is_some() {
-                            return Ok(Classification::Decided(None));
-                        }
-                        let location = if contact.first_parameter.is_endpoint_of(self, true) {
-                            BezierRecursiveChordContactLocation2::Start
-                        } else if contact.first_parameter.is_endpoint_of(self, false) {
-                            BezierRecursiveChordContactLocation2::End
-                        } else {
-                            BezierRecursiveChordContactLocation2::Interior
-                        };
-                        CurveParameter2::from_recursive_projective(
-                            parameter.clone().with_chord_rational_tangent_identity(
-                                self.clone(),
-                                source.clone(),
-                                contact.tangent_cross_sign,
-                                location,
-                            ),
-                        )
+                    }
+                    let location = if contact.first_parameter.is_endpoint_of(self, true) {
+                        BezierRecursiveChordContactLocation2::Start
+                    } else if contact.first_parameter.is_endpoint_of(self, false) {
+                        BezierRecursiveChordContactLocation2::End
                     } else {
-                        parameter
+                        BezierRecursiveChordContactLocation2::Interior
                     };
-                    retained.push(BezierAlgebraicChordRationalContact2 {
-                        chord_parameter: contact.first_parameter,
-                        other_parameter: parameter,
-                        point: contact.point,
-                        tangent_cross_sign: contact.tangent_cross_sign,
-                    });
-                }
+                    CurveParameter2::from_recursive_projective(
+                        parameter.clone().with_chord_rational_tangent_identity(
+                            self.clone(),
+                            source.clone(),
+                            contact.tangent_cross_sign,
+                            location,
+                        ),
+                    )
+                } else {
+                    parameter
+                };
+                retained.push(BezierAlgebraicChordRationalContact2 {
+                    chord_parameter: contact.first_parameter,
+                    other_parameter: parameter,
+                    point: contact.point,
+                    tangent_cross_sign: contact.tangent_cross_sign,
+                });
                 BezierAlgebraicChordRationalIntersections2::Contacts(retained)
             }
-            BezierAlgebraicChordPairIntersections2::Overlaps(overlaps) => {
-                let mut retained = Vec::with_capacity(overlaps.len());
-                for overlap in overlaps {
-                    let mut parameters = [None, None];
-                    for (index, parameter) in overlap.second_range.iter().enumerate() {
-                        let mapped = parameter.exact_line_curve_parameter(policy)?;
-                        let Some(mapped) = decided!(optional_predicate(mapped), Ok) else {
-                            return Ok(Classification::Decided(None));
-                        };
-                        parameters[index] = Some(mapped);
-                    }
-                    let [start, end] = parameters.map(|p| p.expect("two overlap boundaries"));
-                    retained.push(BezierAlgebraicChordRationalOverlap2 {
-                        chord: self.clone(),
-                        source: source.clone(),
-                        chord_range: overlap.first_range,
-                        source_range: CurveParameterRange2::new_validated(start, end),
-                        orientation: overlap.orientation,
-                    });
+            BezierAlgebraicChordPairIntersection2::Overlap(overlap) => {
+                let mut retained = decided!(crate::storage::workspace(1), Ok);
+                let mut parameters = [None, None];
+                for (index, parameter) in overlap.second_range.iter().enumerate() {
+                    let mapped = parameter.exact_line_curve_parameter(policy)?;
+                    let Some(mapped) = decided!(optional_predicate(mapped), Ok) else {
+                        return Ok(Classification::Decided(None));
+                    };
+                    parameters[index] = Some(mapped);
                 }
+                let [start, end] = parameters.map(|p| p.expect("two overlap boundaries"));
+                retained.push(BezierAlgebraicChordRationalOverlap2 {
+                    chord: self.clone(),
+                    source: source.clone(),
+                    chord_range: overlap.first_range,
+                    source_range: CurveParameterRange2::new_validated(start, end),
+                    orientation: overlap.orientation,
+                });
                 BezierAlgebraicChordRationalIntersections2::Overlaps(retained)
             }
         };

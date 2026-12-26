@@ -1,6 +1,9 @@
 //! Cusp-semicircle fragment construction, splitting and queries.
 
 use super::*;
+use crate::policy::{
+    classification_after_work, decided_after_work, optional_predicate, optional_specialization,
+};
 
 impl BezierAlgebraicCuspSemicircleFragment2 {
     /// Locates a represented or retained point using this circle's incidence,
@@ -2331,6 +2334,20 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }))
     }
 
+    /// Admit both finite traversals before using even a structural endpoint
+    /// identity. A forced strict proof cannot consume a qualified chord or
+    /// circle. Refused work takes precedence over a geometric decline.
+    fn admit_endpoint_chord(
+        &self,
+        chord: &BezierAlgebraicChord2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<()>> {
+        self.validate_policy(policy)?;
+        chord.validate_policy(policy)?;
+        decided!(chord.consume_policy(policy), Ok);
+        Ok(self.consume_policy(policy))
+    }
+
     /// Signs this selected-circle traversal tangent crossed with one retained
     /// algebraic-chord direction without adjoining their selected fields.
     ///
@@ -2339,10 +2356,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// circle/chord contact remains the constant-time authority whenever the
     /// candidate shares that tangent direction.  Otherwise progressively
     /// refined exact endpoint boxes decide the dot-product sign.  Only an
-    /// APPROXIMATE_512 policy may terminate an unresolved equality at 512-bit
-    /// refinement only when the caller permits it. Speculative fast proofs
-    /// disable that terminal so they cannot consume certainty before a later
-    /// exact certificate is tried.
+    /// APPROXIMATE_512 caller permitting the terminal can accept a tie
+    /// after a complete 512-step enclosure and contact replay. A refused
+    /// proof blocks the query before any fallback or qualified tie.
     pub(crate) fn endpoint_tangent_cross_algebraic_chord(
         &self,
         start_endpoint: bool,
@@ -2350,12 +2366,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         permit_terminal_approximation: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.validate_policy(policy)?;
-        chord.validate_policy(policy)?;
-
+        decided!(self.admit_endpoint_chord(chord, policy)?, Ok);
         let endpoint_relation = self.endpoint_chord_tangent_relation(start_endpoint, policy)?;
-        if let Classification::Decided(Some((reference, reference_cross))) =
-            endpoint_relation.map(|relation| relation.map(|(chord, cross, _)| (chord, cross)))
+        if let Some((reference, reference_cross, _)) =
+            decided!(optional_specialization(endpoint_relation), Ok)
         {
             if let Some(reversed) = chord.retained_normal_offset_tangent_reversal_to(&reference) {
                 return Ok(Classification::Decided(product_sign(
@@ -2368,15 +2382,11 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 )));
             }
             let reference_relation = policy.strict_predicate_pass(|| -> CurveResult<_> {
-                Ok((
-                    reference.tangent_cross_sign(chord, policy)?,
-                    reference.tangent_dot_sign(chord, policy)?,
-                ))
+                let cross = reference.tangent_cross_sign(chord, policy)?;
+                Ok(cross.zip(reference.tangent_dot_sign(chord, policy)?))
             })?;
-            if let (
-                Classification::Decided(RealSign::Zero),
-                Classification::Decided(factor @ (RealSign::Negative | RealSign::Positive)),
-            ) = reference_relation
+            if let Some((RealSign::Zero, factor @ (RealSign::Negative | RealSign::Positive))) =
+                decided!(optional_predicate(reference_relation), Ok)
             {
                 return Ok(Classification::Decided(product_sign(
                     reference_cross,
@@ -2392,10 +2402,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // boxes to prove a correlated zero or invoking the full circle/line
         // intersection resultant.
         let tangent = self.endpoint_tangent_chord(start_endpoint, policy)?;
-        if let Classification::Decided(Some(tangent)) = tangent {
+        if let Some(tangent) = decided!(optional_specialization(tangent), Ok) {
             let direct =
                 policy.strict_predicate_pass(|| tangent.tangent_cross_sign(chord, policy))?;
-            if let Classification::Decided(cross) = direct {
+            if let Some(cross) = decided!(optional_predicate(direct), Ok) {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -2404,26 +2414,20 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 );
                 return Ok(Classification::Decided(cross));
             }
-            match policy.strict_predicate_pass(|| tangent.chord_intersections(chord, policy))? {
-                Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(
-                    contacts,
-                )) => {
-                    // Two noncollinear affine chords have one global tangent
-                    // relation, independent of which finite contact owns the
-                    // evidence.  The endpoint construction guarantees at
-                    // least their authored endpoint contact when the finite
-                    // adjacent chord is incident.
-                    if let Some(contact) = contacts.first() {
-                        #[cfg(feature = "dispatch-trace")]
-                        hyperreal::dispatch_trace::record(
-                            "hypercurve",
-                            "selected-circle-chord-tangent",
-                            "endpoint-tangent-contact",
-                        );
-                        return Ok(Classification::Decided(contact.tangent_cross_sign()));
-                    }
+            let relation =
+                policy.strict_predicate_pass(|| tangent.chord_intersections(chord, policy))?;
+            match decided!(optional_predicate(relation), Ok) {
+                Some(BezierAlgebraicChordPairIntersection2::Contact(contact)) => {
+                    // The tangent chord has one direction along its entire support.
+                    #[cfg(feature = "dispatch-trace")]
+                    hyperreal::dispatch_trace::record(
+                        "hypercurve",
+                        "selected-circle-chord-tangent",
+                        "endpoint-tangent-contact",
+                    );
+                    return Ok(Classification::Decided(contact.tangent_cross_sign()));
                 }
-                Classification::Decided(BezierAlgebraicChordPairIntersections2::Overlaps(_)) => {
+                Some(BezierAlgebraicChordPairIntersection2::Overlap(_)) => {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
                         "hypercurve",
@@ -2432,7 +2436,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     );
                     return Ok(Classification::Decided(RealSign::Zero));
                 }
-                Classification::Uncertain(_) => {}
+                Some(BezierAlgebraicChordPairIntersection2::Disjoint) | None => {}
             }
         }
 
@@ -2448,17 +2452,24 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         let center = decided!(self.data.semicircle.center_point_evidence(policy)?, Ok);
         let mut terminal_refined = false;
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let (
-                Classification::Decided(point),
-                Classification::Decided(center),
-                Classification::Decided(chord_start),
-                Classification::Decided(chord_end),
-            ) = (
-                algebraic_chord_endpoint_bounds_refined(&point, refinement_steps, policy),
-                algebraic_chord_endpoint_bounds_refined(&center, refinement_steps, policy),
-                algebraic_chord_endpoint_bounds_refined(chord.start(), refinement_steps, policy),
-                algebraic_chord_endpoint_bounds_refined(chord.end(), refinement_steps, policy),
-            )
+            let bounds = algebraic_chord_endpoint_bounds_refined(&point, refinement_steps, policy)
+                .zip(algebraic_chord_endpoint_bounds_refined(
+                    &center,
+                    refinement_steps,
+                    policy,
+                ))
+                .zip(algebraic_chord_endpoint_bounds_refined(
+                    chord.start(),
+                    refinement_steps,
+                    policy,
+                ))
+                .zip(algebraic_chord_endpoint_bounds_refined(
+                    chord.end(),
+                    refinement_steps,
+                    policy,
+                ));
+            let Some((((point, center), chord_start), chord_end)) =
+                decided!(optional_predicate(bounds), Ok)
             else {
                 continue;
             };
@@ -2495,7 +2506,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             } else {
                 None
             };
-            if let Some(projection_sign) = projection_sign {
+            if let Some(projection_sign) = decided!(decided_after_work(projection_sign), Ok) {
                 let clockwise = self.data.semicircle.is_clockwise() != self.data.reversed;
                 return Ok(Classification::Decided(if clockwise {
                     projection_sign
@@ -2514,25 +2525,22 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // terminate that equality; its mapped contact owns both the finite
         // endpoint identity and the oriented tangent sign.
         let retained_intersections = self.data.semicircle.chord_intersections(chord, policy)?;
-        if let Classification::Decided(contacts) = retained_intersections {
+        if let Some(contacts) = decided!(optional_predicate(retained_intersections), Ok) {
             let endpoint = self.endpoint_parameter(start_endpoint);
             for contact in contacts {
                 let order = contact.cusp_parameter.cmp_by_refinement(endpoint, policy)?;
-                match order {
-                    Classification::Decided(std::cmp::Ordering::Equal) => {
-                        #[cfg(feature = "dispatch-trace")]
-                        hyperreal::dispatch_trace::record(
-                            "hypercurve",
-                            "selected-circle-chord-tangent",
-                            "complete-intersection-replay",
-                        );
-                        return Ok(Classification::Decided(if self.data.reversed {
-                            product_sign(contact.tangent_cross_sign, RealSign::Negative)
-                        } else {
-                            contact.tangent_cross_sign
-                        }));
-                    }
-                    Classification::Decided(_) | Classification::Uncertain(_) => {}
+                if decided!(optional_predicate(order), Ok) == Some(std::cmp::Ordering::Equal) {
+                    #[cfg(feature = "dispatch-trace")]
+                    hyperreal::dispatch_trace::record(
+                        "hypercurve",
+                        "selected-circle-chord-tangent",
+                        "complete-intersection-replay",
+                    );
+                    return Ok(Classification::Decided(if self.data.reversed {
+                        product_sign(contact.tangent_cross_sign, RealSign::Negative)
+                    } else {
+                        contact.tangent_cross_sign
+                    }));
                 }
             }
         }
@@ -2551,18 +2559,18 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// may span independent selected fields.  Once parallelism is known, the
     /// nonzero orientation is obtained either from the authored chord contact
     /// or from the common endpoint tangent chord; its dot interval separates
-    /// without a circle/line resultant.
+    /// without a circle/line resultant. Refused work or storage ends the
+    /// proof even when a second tangent representation is available.
     pub(crate) fn endpoint_tangent_dot_algebraic_chord(
         &self,
         start_endpoint: bool,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.validate_policy(policy)?;
-        chord.validate_policy(policy)?;
-
-        if let Classification::Decided(Some((reference, _, Some(reference_dot)))) =
-            self.endpoint_chord_tangent_relation(start_endpoint, policy)?
+        decided!(self.admit_endpoint_chord(chord, policy)?, Ok);
+        let relation = self.endpoint_chord_tangent_relation(start_endpoint, policy)?;
+        if let Some((reference, _, Some(reference_dot))) =
+            decided!(optional_specialization(relation), Ok)
         {
             if let Some(reversed) = chord.retained_normal_offset_tangent_reversal_to(&reference) {
                 return Ok(Classification::Decided(product_sign(
@@ -2574,10 +2582,14 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     },
                 )));
             }
-            if reference.tangent_cross_sign(chord, policy)?
-                == Classification::Decided(RealSign::Zero)
-                && let Classification::Decided(factor @ (RealSign::Negative | RealSign::Positive)) =
-                    reference.tangent_dot_sign(chord, policy)?
+            if decided!(
+                optional_predicate(reference.tangent_cross_sign(chord, policy)?),
+                Ok
+            ) == Some(RealSign::Zero)
+                && let Some(factor @ (RealSign::Negative | RealSign::Positive)) = decided!(
+                    optional_predicate(reference.tangent_dot_sign(chord, policy)?),
+                    Ok
+                )
             {
                 return Ok(Classification::Decided(product_sign(reference_dot, factor)));
             }
@@ -2602,6 +2614,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// through the offset circle's new endpoint.  Source incidence supplies
     /// the exact cross sign; the two retained signed-radius/reversal factors
     /// transport that sign without rebuilding either selected point field.
+    /// An unavailable orientation proof permits a direct comparison.
+    /// A resource refusal or incompatible construction blocks replay.
     pub(crate) fn endpoint_tangent_cross_algebraic_chord_from_source(
         &self,
         source: &Self,
@@ -2611,26 +2625,29 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         self.validate_policy(policy)?;
-        source.validate_policy(policy)?;
-        let target_factor =
-            match self.tangent_orientation_factor_from(&source.data.semicircle, policy)? {
-                Classification::Decided(Some(factor)) => factor,
-                Classification::Decided(None) | Classification::Uncertain(_) => {
-                    return self.endpoint_tangent_cross_algebraic_chord(
-                        start_endpoint,
-                        chord,
-                        permit_terminal_approximation,
-                        policy,
-                    );
-                }
-            };
+        decided!(source.admit_endpoint_chord(chord, policy)?, Ok);
+        decided!(self.consume_policy(policy), Ok);
+        let Some(target_factor) = decided!(
+            optional_specialization(
+                self.tangent_orientation_factor_from(&source.data.semicircle, policy)?
+            ),
+            Ok
+        ) else {
+            return self.endpoint_tangent_cross_algebraic_chord(
+                start_endpoint,
+                chord,
+                permit_terminal_approximation,
+                policy,
+            );
+        };
         // A chord authored from both endpoints of this selected semicircle is
         // a certified secant. Its endpoint tangent-cross sign depends only on
         // traversal orientation and chord direction; neither recursive center
         // nor endpoint coordinate field participates in that predicate.
-        if let Classification::Decided(Some(chord_reversed)) =
-            source.authored_endpoint_chord_orientation(chord, policy)?
-        {
+        if let Some(chord_reversed) = decided!(
+            optional_specialization(source.authored_endpoint_chord_orientation(chord, policy)?),
+            Ok
+        ) {
             // `chord_reversed` is relative to fragment traversal. Reversing a
             // fragment reverses both that secant and its tangent, so their
             // cross sign is already the carrier sign below; only the target
@@ -2657,28 +2674,29 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 target_factor,
             )));
         }
-        let source_factor =
-            match source.tangent_orientation_factor_from(&source.data.semicircle, policy)? {
-                Classification::Decided(Some(factor)) => factor,
-                Classification::Decided(None) | Classification::Uncertain(_) => {
-                    return self.endpoint_tangent_cross_algebraic_chord(
-                        start_endpoint,
-                        chord,
-                        permit_terminal_approximation,
-                        policy,
-                    );
-                }
-            };
+        let Some(source_factor) = decided!(
+            optional_specialization(
+                source.tangent_orientation_factor_from(&source.data.semicircle, policy)?
+            ),
+            Ok
+        ) else {
+            return self.endpoint_tangent_cross_algebraic_chord(
+                start_endpoint,
+                chord,
+                permit_terminal_approximation,
+                policy,
+            );
+        };
         // The offset kernel invokes this predicate only for neighboring
         // source fragments.  Their authored adjacency is stronger than two
         // independently reconstructed direction fields: once the source
         // circle and chord certify their unique tangent endpoint, a
         // concentric target circle has the same tangent line.  Consume that
         // exact topology before attempting a selected-field zero predicate.
-        if policy.strict_predicate_pass(|| {
+        let adjacent = policy.strict_predicate_pass(|| {
             source.certified_adjacent_chord_is_endpoint_only(chord, start_endpoint, policy)
-        })? == Classification::Decided(true)
-        {
+        })?;
+        if decided!(optional_predicate(adjacent), Ok) == Some(true) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -2687,17 +2705,18 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             );
             return Ok(Classification::Decided(RealSign::Zero));
         }
-        match source.endpoint_tangent_cross_algebraic_chord(
+        let source_cross = source.endpoint_tangent_cross_algebraic_chord(
             start_endpoint,
             chord,
             permit_terminal_approximation,
             policy,
-        )? {
-            Classification::Decided(sign) => Ok(Classification::Decided(product_sign(
+        )?;
+        match decided!(optional_predicate(source_cross), Ok) {
+            Some(sign) => Ok(Classification::Decided(product_sign(
                 sign,
                 product_sign(target_factor, source_factor),
             ))),
-            Classification::Uncertain(_) => self.endpoint_tangent_cross_algebraic_chord(
+            None => self.endpoint_tangent_cross_algebraic_chord(
                 start_endpoint,
                 chord,
                 permit_terminal_approximation,
@@ -2708,6 +2727,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
 
     /// Transports an endpoint tangent-dot sign from a concentric source
     /// circle to this offset circle without moving the adjacent source chord.
+    /// Keep the qualifications of both arcs and the chord even when a
+    /// shared frame settles orientation. A refusal stops direct fallback.
     pub(crate) fn endpoint_tangent_dot_algebraic_chord_from_source(
         &self,
         source: &Self,
@@ -2716,31 +2737,32 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         self.validate_policy(policy)?;
-        source.validate_policy(policy)?;
-        let target_factor = match self
-            .tangent_orientation_factor_from(&source.data.semicircle, policy)?
-        {
-            Classification::Decided(Some(factor)) => factor,
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                return self.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy);
-            }
+        decided!(source.admit_endpoint_chord(chord, policy)?, Ok);
+        decided!(self.consume_policy(policy), Ok);
+        let Some(target_factor) = decided!(
+            optional_specialization(
+                self.tangent_orientation_factor_from(&source.data.semicircle, policy)?
+            ),
+            Ok
+        ) else {
+            return self.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy);
         };
-        let source_factor = match source
-            .tangent_orientation_factor_from(&source.data.semicircle, policy)?
-        {
-            Classification::Decided(Some(factor)) => factor,
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                return self.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy);
-            }
+        let Some(source_factor) = decided!(
+            optional_specialization(
+                source.tangent_orientation_factor_from(&source.data.semicircle, policy)?
+            ),
+            Ok
+        ) else {
+            return self.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy);
         };
-        match source.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy)? {
-            Classification::Decided(sign) => Ok(Classification::Decided(product_sign(
+        let source_dot =
+            source.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy)?;
+        match decided!(optional_predicate(source_dot), Ok) {
+            Some(sign) => Ok(Classification::Decided(product_sign(
                 sign,
                 product_sign(target_factor, source_factor),
             ))),
-            Classification::Uncertain(_) => {
-                self.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy)
-            }
+            None => self.endpoint_tangent_dot_algebraic_chord(start_endpoint, chord, policy),
         }
     }
 
@@ -3614,17 +3636,22 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// Reuses an endpoint contact only after proving it is the sole contact
     /// between this finite circle fragment and chord. This geometry certificate
     /// is independent of path adjacency or region boundary ownership.
+    /// Retry an undecided comparison in the opposite direction, but
+    /// propagate any refusal before visiting another endpoint.
     pub(crate) fn certified_chord_endpoint_contact(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleRetainedChordContact2>>>
     {
+        decided!(self.admit_endpoint_chord(chord, policy)?, Ok);
         let mut uncertainty = None;
         for cusp_at_start in [true, false] {
-            let point = match self.endpoint_point_evidence(cusp_at_start, policy)? {
-                Classification::Decided(Some(point)) => point,
-                Classification::Decided(None) | Classification::Uncertain(_) => continue,
+            let Some(point) = decided!(
+                optional_specialization(self.endpoint_point_evidence(cusp_at_start, policy)?),
+                Ok
+            ) else {
+                continue;
             };
             for (chord_at_start, endpoint) in [(true, chord.start()), (false, chord.end())] {
                 if !point.shares_storage(endpoint) {
@@ -3633,12 +3660,25 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     // comparison falls through to the complete circle/chord
                     // kernel instead of weakening an otherwise certified
                     // arrangement.
-                    let first = policy.strict_predicate_pass(|| point.same_point(endpoint, policy));
+                    let first = classification_after_work(
+                        policy.strict_predicate_pass(|| point.same_point(endpoint, policy)),
+                    );
+                    if let Classification::Uncertain(reason) = first
+                        && reason.is_resource_failure()
+                    {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     let second = if first == Classification::Decided(true) {
                         Classification::Decided(true)
                     } else {
                         policy.strict_predicate_pass(|| endpoint.same_point(&point, policy))
                     };
+                    let second = classification_after_work(second);
+                    if let Classification::Uncertain(reason) = second
+                        && reason.is_resource_failure()
+                    {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     match (first, second) {
                         (Classification::Decided(true), _) | (_, Classification::Decided(true)) => {
                         }
@@ -3658,6 +3698,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => continue,
                     Classification::Uncertain(reason) => {
+                        if reason.is_resource_failure() {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         uncertainty.get_or_insert(reason);
                         continue;
                     }
@@ -3667,6 +3710,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 })? {
                     Classification::Decided(cross) => cross,
                     Classification::Uncertain(reason) => {
+                        if reason.is_resource_failure() {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         uncertainty.get_or_insert(reason);
                         continue;
                     }
@@ -3697,22 +3743,29 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Ok(uncertainty.map_or(Classification::Decided(None), Classification::Uncertain))
     }
 
-    /// Certifies that a directly framed round join and an adjacent retained
-    /// chord share only their authored endpoint.
-    ///
-    /// At parameters 0 and 1 the half-circle tangent is perpendicular to the
-    /// stored cardinal normal; at 1/2 it is parallel to that normal. A nonzero
-    /// circle and a line through one of those points in the certified tangent
-    /// direction have exactly one support contact, so no general selected-field
-    /// circle/chord resultant is needed for authored adjacency.
+    /// Try to prove that the authored endpoint is the only contact of
+    /// this finite arc and chord. Use retained normal and tangent proofs,
+    /// then cardinal directions and the radial behavior of the segment.
+    /// A false result leaves general intersection discovery responsible
+    /// for the pair. Resource refusal blocks that fallback.
     pub(crate) fn certified_adjacent_chord_is_endpoint_only(
         &self,
         chord: &BezierAlgebraicChord2,
         shared_circle_start: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        self.validate_policy(policy)?;
-        chord.validate_policy(policy)?;
+        decided!(self.admit_endpoint_chord(chord, policy)?, Ok);
+        let has_endpoint = |point: &CurvePoint2| {
+            for endpoint in [chord.start(), chord.end()] {
+                if endpoint == point
+                    || decided!(optional_predicate(endpoint.same_point(point, policy)))
+                        == Some(true)
+                {
+                    return Classification::Decided(true);
+                }
+            }
+            Classification::Decided(false)
+        };
 
         // A selected chord-normal endpoint and the paired parallel chord that
         // owns it have a structural tangent-line certificate. The circle
@@ -3737,7 +3790,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         ) == Some(std::cmp::Ordering::Equal)
                 })
             });
-            if retained_contact {
+            if decided!(decided_after_work(retained_contact), Ok) {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -3754,8 +3807,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 None => Classification::Uncertain(UncertaintyReason::Unsupported),
             };
             if matches!(
-                represented_parallel,
-                Classification::Decided((RealSign::Zero, RealSign::Negative | RealSign::Positive))
+                decided!(optional_predicate(represented_parallel), Ok),
+                Some((RealSign::Zero, RealSign::Negative | RealSign::Positive))
             ) {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
@@ -3798,12 +3851,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             else {
                 continue;
             };
-            if source.shares_retained_support(chord)
-                && [chord.start(), chord.end()].into_iter().any(|endpoint| {
-                    endpoint == point
-                        || endpoint.same_point(point, policy) == Classification::Decided(true)
-                })
-            {
+            if source.shares_retained_support(chord) && decided!(has_endpoint(point), Ok) {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -3878,33 +3926,38 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // but does not change the infinite tangent support. Reuse the exact
         // rational component to certify that support and the shared authored
         // endpoint without introducing a circle/chord resultant.
-        if let Some(chord_line) = chord
+        let line = chord
             .exact_line()
-            .or_else(|| chord.strict_provenance_support_line(policy))
-        {
+            .or_else(|| chord.strict_provenance_support_line(policy));
+        if let Some(chord_line) = decided!(decided_after_work(line), Ok) {
             for circle_start in [true, false] {
                 let Some((parallel, _)) = self.endpoint_analytic_source(circle_start) else {
                     continue;
                 };
-                let component = match parallel.exact_rational_parallel_component(policy)? {
-                    Classification::Decided(Some(component)) => component,
-                    Classification::Decided(None) | Classification::Uncertain(_) => continue,
+                let Some(component) = decided!(
+                    optional_specialization(parallel.exact_rational_parallel_component(policy)?),
+                    Ok
+                ) else {
+                    continue;
                 };
                 if !matches!(
-                    component.relation_to_line_with_contacts(&chord_line, policy),
-                    Classification::Decided(BezierLineContactRelation::OnSupportingLine)
+                    decided!(
+                        optional_predicate(
+                            component.relation_to_line_with_contacts(&chord_line, policy)
+                        ),
+                        Ok
+                    ),
+                    Some(BezierLineContactRelation::OnSupportingLine)
                 ) {
                     continue;
                 }
-                let circle_point = match self.endpoint_point_evidence(circle_start, policy)? {
-                    Classification::Decided(Some(point)) => point,
-                    Classification::Decided(None) | Classification::Uncertain(_) => continue,
+                let Some(circle_point) = decided!(
+                    optional_specialization(self.endpoint_point_evidence(circle_start, policy)?),
+                    Ok
+                ) else {
+                    continue;
                 };
-                if [chord.start(), chord.end()].into_iter().any(|endpoint| {
-                    endpoint == &circle_point
-                        || endpoint.same_point(&circle_point, policy)
-                            == Classification::Decided(true)
-                }) {
+                if decided!(has_endpoint(&circle_point), Ok) {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
                         "hypercurve",
@@ -3922,13 +3975,17 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // the adjacent finite leg contains the same authored endpoint.
         let support = chord.retained_support();
         for circle_start in [true, false] {
-            let circle_point = match self.endpoint_point_evidence(circle_start, policy)? {
-                Classification::Decided(Some(point)) => point,
-                Classification::Decided(None) | Classification::Uncertain(_) => continue,
+            let Some(circle_point) = decided!(
+                optional_specialization(self.endpoint_point_evidence(circle_start, policy)?),
+                Ok
+            ) else {
+                continue;
             };
-            let tangent_point = match self.endpoint_tangent_support_point(circle_start, policy)? {
-                Classification::Decided(Some(point)) => point,
-                Classification::Decided(None) | Classification::Uncertain(_) => continue,
+            let Some(tangent_point) = decided!(
+                optional_specialization(self.endpoint_tangent_support_point(circle_start, policy)?),
+                Ok
+            ) else {
+                continue;
             };
             let support_matches = (support.start() == &circle_point
                 && support.end() == &tangent_point)
@@ -3948,11 +4005,14 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // algebraic, but both local directions remain canonical Real vectors.
         if let Some(chord_tangent) = chord.certified_unit_tangent() {
             for circle_start in [true, false] {
-                let circle_tangent =
-                    match self.represented_endpoint_tangent(circle_start, policy)? {
-                        Classification::Decided(Some(tangent)) => tangent,
-                        Classification::Decided(None) | Classification::Uncertain(_) => continue,
-                    };
+                let Some(circle_tangent) = decided!(
+                    optional_specialization(
+                        self.represented_endpoint_tangent(circle_start, policy)?
+                    ),
+                    Ok
+                ) else {
+                    continue;
+                };
                 if Real::diff_of_products(
                     &circle_tangent.0,
                     &chord_tangent.1,
@@ -3964,25 +4024,20 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 {
                     continue;
                 }
-                let circle_point = match self.endpoint_point_evidence(circle_start, policy)? {
-                    Classification::Decided(Some(point)) => point,
-                    Classification::Decided(None) | Classification::Uncertain(_) => continue,
+                let Some(circle_point) = decided!(
+                    optional_specialization(self.endpoint_point_evidence(circle_start, policy)?),
+                    Ok
+                ) else {
+                    continue;
                 };
-                if [chord.start(), chord.end()].into_iter().any(|endpoint| {
-                    endpoint == &circle_point
-                        || endpoint.same_point(&circle_point, policy)
-                            == Classification::Decided(true)
-                }) {
+                if decided!(has_endpoint(&circle_point), Ok) {
                     return Ok(Classification::Decided(true));
                 }
             }
         }
 
-        let chord_axis = match chord.axis_direction(policy)? {
-            Classification::Decided(Some(direction)) => Some(direction.axis()),
-            Classification::Decided(None) => None,
-            Classification::Uncertain(_) => None,
-        };
+        let chord_axis = decided!(optional_specialization(chord.axis_direction(policy)?), Ok)
+            .map(|direction| direction.axis());
         if let (Some(cardinal_normal), Some(chord_axis)) = (
             self.data
                 .semicircle
@@ -3995,10 +4050,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             let half = (Real::one() / Real::from(2_i8))?;
             for start_endpoint in [true, false] {
                 let parameter = self.endpoint_parameter(start_endpoint);
-                let parameter = match parameter.scalar_value(policy)? {
-                    Classification::Decided(Some(parameter)) => parameter,
-                    Classification::Decided(None) => continue,
-                    Classification::Uncertain(_) => continue,
+                let Some(parameter) =
+                    decided!(optional_specialization(parameter.scalar_value(policy)?), Ok)
+                else {
+                    continue;
                 };
                 let tangent_axis = if compare_reals(&parameter, &half, policy)
                     == Some(std::cmp::Ordering::Equal)
@@ -4041,12 +4096,11 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 }
                 let mut shared = false;
                 for endpoint in [chord.start(), chord.end()] {
-                    match point.same_point(endpoint, policy) {
-                        Classification::Decided(true) => {
-                            shared = true;
-                            break;
-                        }
-                        Classification::Decided(false) | Classification::Uncertain(_) => {}
+                    if decided!(optional_predicate(point.same_point(endpoint, policy)), Ok)
+                        == Some(true)
+                    {
+                        shared = true;
+                        break;
                     }
                 }
                 if shared {
@@ -4062,80 +4116,75 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // squared distance is monotone on the segment. Either proof makes the
         // shared boundary point the only possible circle contact.
         for circle_start in [true, false] {
-            let circle_point = match self.endpoint_point_evidence(circle_start, policy)? {
-                Classification::Decided(Some(point)) => point,
-                Classification::Decided(None) | Classification::Uncertain(_) => continue,
+            let Some(circle_point) = decided!(
+                optional_specialization(self.endpoint_point_evidence(circle_start, policy)?),
+                Ok
+            ) else {
+                continue;
             };
             let chord_points = [chord.start(), chord.end()];
-            let departs_outward_or_tangent = |chord_index: usize| -> CurveResult<bool> {
-                let opposite = |sign| match sign {
-                    RealSign::Negative => RealSign::Positive,
-                    RealSign::Zero => RealSign::Zero,
-                    RealSign::Positive => RealSign::Negative,
-                };
-                let cross = match self.endpoint_tangent_cross_algebraic_chord(
+            let isolated = |chord_index: usize| -> CurveResult<Classification<bool>> {
+                let cross = self.endpoint_tangent_cross_algebraic_chord(
                     circle_start,
                     chord,
                     false,
                     policy,
-                )? {
-                    Classification::Decided(cross) => cross,
-                    Classification::Uncertain(_) => return Ok(false),
-                };
-                // `cross` uses the chord's stored start-to-end direction. At
-                // its end the finite segment leaves the shared circle point
-                // in the opposite direction.
-                let toward_other_cross = if chord_index == 0 {
-                    cross
-                } else {
-                    opposite(cross)
-                };
-                // For clockwise circle traversal, T x D = R dot D; for
-                // counterclockwise traversal the sign is reversed. A
-                // nonnegative radial derivative at a boundary point makes
-                // |R+tD|^2 monotone increasing for every t >= 0, so the
-                // finite adjacent segment has no second circle contact.
-                let clockwise = self.data.semicircle.is_clockwise() != self.data.reversed;
-                let radial_dot = if clockwise {
-                    toward_other_cross
-                } else {
-                    opposite(toward_other_cross)
-                };
-                Ok(matches!(radial_dot, RealSign::Zero | RealSign::Positive))
-            };
-            let other_endpoint_is_strictly_inside = |chord_index: usize| -> CurveResult<bool> {
+                )?;
+                let cross = decided!(optional_predicate(cross), Ok);
+                let departs_outward_or_tangent = cross.is_some_and(|cross| {
+                    // `cross` uses the chord's stored start-to-end direction. At
+                    // its end the finite segment leaves the shared circle point
+                    // in the opposite direction.
+                    let toward_other_cross = if chord_index == 0 {
+                        cross
+                    } else {
+                        product_sign(cross, RealSign::Negative)
+                    };
+                    // For clockwise circle traversal, T x D = R dot D; for
+                    // counterclockwise traversal the sign is reversed. A
+                    // nonnegative radial derivative at a boundary point makes
+                    // |R+tD|^2 monotone increasing for every t >= 0, so the
+                    // finite adjacent segment has no second circle contact.
+                    let clockwise = self.data.semicircle.is_clockwise() != self.data.reversed;
+                    let radial_dot = if clockwise {
+                        toward_other_cross
+                    } else {
+                        product_sign(toward_other_cross, RealSign::Negative)
+                    };
+                    matches!(radial_dot, RealSign::Zero | RealSign::Positive)
+                });
+                if departs_outward_or_tangent {
+                    return Ok(Classification::Decided(true));
+                }
                 let incidence = self
                     .data
                     .semicircle
                     .retained_point_incidence_sign(chord_points[1 - chord_index], policy)?;
-                Ok(matches!(
-                    incidence,
-                    Classification::Decided(RealSign::Negative)
-                ))
+                Ok(optional_predicate(incidence).map(|sign| sign == Some(RealSign::Negative)))
             };
             if let Some(chord_index) = chord_points
                 .iter()
                 .position(|endpoint| circle_point == **endpoint)
             {
-                if departs_outward_or_tangent(chord_index)?
-                    || other_endpoint_is_strictly_inside(chord_index)?
-                {
+                if decided!(isolated(chord_index)?, Ok) {
                     return Ok(Classification::Decided(true));
                 }
                 continue;
             }
             for (chord_index, chord_point) in chord_points.iter().enumerate() {
-                if circle_point.same_point(chord_point, policy) != Classification::Decided(true) {
+                if decided!(
+                    optional_predicate(circle_point.same_point(chord_point, policy)),
+                    Ok
+                ) != Some(true)
+                {
                     continue;
                 }
-                if departs_outward_or_tangent(chord_index)?
-                    || other_endpoint_is_strictly_inside(chord_index)?
-                {
+                if decided!(isolated(chord_index)?, Ok) {
                     return Ok(Classification::Decided(true));
                 }
             }
         }
-        Ok(Classification::Decided(false))
+        Ok(decided_after_work(false))
     }
 
     /// Try to materialize a test endpoint directly, then from its source parallel at

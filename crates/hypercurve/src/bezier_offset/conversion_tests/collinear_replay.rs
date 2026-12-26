@@ -25,11 +25,8 @@ fn partial_overlap() {
         for (first, reverse_first) in [(first.clone(), false), (first.reversed(), true)] {
             for (second, reverse_second) in [(second.clone(), false), (second.reversed(), true)] {
                 let result = qualified_replay(|| first.chord_intersections(&second, &policy));
-                let BezierAlgebraicChordPairIntersections2::Overlaps(overlaps) = result else {
+                let BezierAlgebraicChordPairIntersection2::Overlap(overlap) = result else {
                     panic!("expected overlap")
-                };
-                let [overlap] = overlaps.as_slice() else {
-                    panic!("one shared interval")
                 };
                 assert_eq!(
                     overlap.orientation,
@@ -60,9 +57,10 @@ fn disjoint_pair() {
     for (first, second) in [(&a, &b), (&b, &a)] {
         let result =
             qualified_replay(|| first.chord_intersections(second, &CurveContext::APPROXIMATE_512));
-        assert!(
-            matches!(result,BezierAlgebraicChordPairIntersections2::Contacts(c) if c.is_empty())
-        );
+        assert!(matches!(
+            result,
+            BezierAlgebraicChordPairIntersection2::Disjoint
+        ));
     }
 }
 
@@ -79,11 +77,10 @@ fn transverse_pair() {
     for (first, second, expected) in [(&a, &b, RealSign::Positive), (&b, &a, RealSign::Negative)] {
         let result =
             qualified_replay(|| first.chord_intersections(second, &CurveContext::APPROXIMATE_512));
-        let BezierAlgebraicChordPairIntersections2::Contacts(c) = result else {
+        let BezierAlgebraicChordPairIntersection2::Contact(contact) = result else {
             panic!("one crossing")
         };
-        assert_eq!(c.len(), 1);
-        assert_eq!(c[0].tangent_cross_sign, expected);
+        assert_eq!(contact.tangent_cross_sign, expected);
     }
 }
 
@@ -95,7 +92,7 @@ fn shared_support() {
     let result =
         qualified_replay(|| a.collinear_chord_intersections(&b, &CurveContext::APPROXIMATE_512));
     assert!(
-        matches!(result,BezierAlgebraicChordPairIntersections2::Overlaps(v) if v.len()==1 && v[0].orientation==CurveOverlapOrientation2::Reversed)
+        matches!(result,BezierAlgebraicChordPairIntersection2::Overlap(part) if part.orientation == CurveOverlapOrientation2::Reversed)
     );
 }
 
@@ -254,9 +251,15 @@ fn strict_pair_control() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for (start, n) in [(3, 1), (4, 0)] {
             let result = decided_ok(a.chord_intersections(&horizontal(start, 5), &policy));
-            assert!(
-                matches!(result, BezierAlgebraicChordPairIntersections2::Contacts(v) if v.len()==n)
-            );
+            match result {
+                BezierAlgebraicChordPairIntersection2::Contact(contact) => {
+                    assert_eq!(n, 1);
+                    assert_eq!(contact.point.coordinates(), Some(&pt!(3, 1)));
+                    assert_eq!(contact.tangent_cross_sign, RealSign::Zero);
+                }
+                BezierAlgebraicChordPairIntersection2::Disjoint => assert_eq!(n, 0),
+                BezierAlgebraicChordPairIntersection2::Overlap(_) => panic!("no shared interval"),
+            }
         }
     }
 }
@@ -395,5 +398,112 @@ fn regular_component() {
             cut.point()
                 .same_point(&Point2::from_values(x, 1).into(), &policy)
         ));
+    }
+}
+
+/// A rational line may need a contact or an interval in the general
+/// rational result. Refusal of the output slot must stop specialization.
+#[test]
+fn affine_output_refusal_and_retry() {
+    let chord = horizontal(-3, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (source, overlap) in [(affine(3, 6), false), (affine(3, -3), true)] {
+            let query = || chord.exact_linear_rational_intersections(&source, &policy);
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, 0, query).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            match decided_ok(query()).unwrap() {
+                BezierAlgebraicChordRationalIntersections2::Contacts(points) => {
+                    assert!(!overlap);
+                    let [point] = points.as_slice() else {
+                        panic!("one endpoint")
+                    };
+                    assert_eq!(point.point.coordinates(), Some(&pt!(3, 1)));
+                    assert_eq!(point.other_parameter, CurveParameter2::from(Real::zero()));
+                    assert_eq!(point.tangent_cross_sign, RealSign::Zero);
+                }
+                BezierAlgebraicChordRationalIntersections2::Overlaps(parts) => {
+                    assert!(overlap);
+                    let [part] = parts.as_slice() else {
+                        panic!("one shared interval")
+                    };
+                    assert_eq!(part.orientation, CurveOverlapOrientation2::Reversed);
+                    assert_eq!(
+                        part.source_range.start(),
+                        &CurveParameter2::from(Real::one())
+                    );
+                    assert_eq!(
+                        part.source_range.end(),
+                        &CurveParameter2::from(Real::zero())
+                    );
+                }
+                other => panic!("unexpected affine result {other:?}"),
+            }
+        }
+    }
+}
+
+/// Check all three finite outcomes, distinguishing an isolated crossing
+/// from a collinear endpoint. The same four comparisons must keep the
+/// measured box, coordinate and collinearity proofs under both policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn finite_pair_dispatch() {
+    use BezierAlgebraicChordPairIntersection2::{Contact, Disjoint, Overlap};
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let base = horizontal(-3, 3);
+        let vertical = decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(0, 0).into(),
+            pt!(0, 2).into(),
+            &policy,
+        ));
+        reset();
+        let results = with_recording(|| {
+            [
+                vertical,
+                horizontal(3, 6),
+                horizontal(4, 6),
+                horizontal(0, 5).reversed(),
+            ]
+            .map(|other| decided_ok(base.chord_intersections(&other, &policy)))
+        });
+        let trace = take_trace();
+        let [
+            Contact(crossing),
+            Contact(touch),
+            Disjoint,
+            Overlap(interval),
+        ] = results
+        else {
+            panic!("expected a crossing, a touch, a gap and a partial overlap")
+        };
+        assert_eq!(crossing.tangent_cross_sign, RealSign::Positive);
+        assert_eq!(touch.tangent_cross_sign, RealSign::Zero);
+        assert_eq!(interval.orientation, CurveOverlapOrientation2::Reversed);
+        for (operation, path, count) in [
+            (
+                "algebraic-chord-pair-side-kernel",
+                "perpendicular-axis-coordinates",
+                1,
+            ),
+            (
+                "algebraic-chord-pair-side-kernel",
+                "refined-chord-box-disjointness",
+                1,
+            ),
+            (
+                "algebraic-chord-collinear-range",
+                "exact-tangent-orientation",
+                2,
+            ),
+        ] {
+            assert_eq!(
+                trace.path_count("hypercurve", operation, path),
+                count,
+                "{path}"
+            );
+        }
     }
 }

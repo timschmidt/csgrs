@@ -66529,16 +66529,74 @@ Local evidence branch `rustdoc-chords-20261226` at
 `docs/evidence/2026-12-26-chords`
 (66 files, 265,133 bytes, digest `1684674668c2cf7227aecff3d13280ada6520f9bcf5a87bd9cbcab23bb451c43`).
 
+## Finite chord intersections and qualified tangents (26 December 2026)
+
+**Scope.** On parent `23895ca7d`, followed P6, P14–15, P17–20 and
+P35–37 through Hypercurve's finite chord kernel, affine promotion and
+selected semicircle endpoint proofs. Read the full
+`bezier_offset/conversion_tests/chord_tangents.rs` and
+`bezier_offset/conversion_tests/collinear_replay.rs` fixtures. The
+other reviews cover the changed branches and direct consumers.
+
+**Cardinality.** Two nondegenerate straight segments intersect in
+the empty set, one point or one closed interval of positive length.
+`BezierAlgebraicChordPairIntersection2` encodes those cases directly.
+Updated the Boolean, support, circle and rational consumers and tests.
+The two parameters, tangent sign and overlap orientation remain
+available. General rational intersections still need collections.
+The affine adapter now reserves a nonempty output slot fallibly.
+An injected refusal missed this allocation on the parent. Tests
+exercise contact, reversed overlap and retry.
+
+**Tangent evidence.** A denied sole-endpoint proof returned false.
+A qualified diameter in the secant shortcut reported certified.
+Both failures reproduced. The chord and semicircle must admit their
+retained qualifications before reuse. Preserve refused work through
+the optional comparisons, endpoint enclosures and contact proof.
+Checked diameter and vertical controls, strict replay, qualification
+and retries under both policies. Five regression cases and a separate
+finite dispatch test remain in the suite.
+
+**Costs.** Four singleton vector constructions left the pair kernel.
+On this host the result grew from 32 to 72 bytes inline. The point
+and interval payloads remained 56 and 72 bytes. Shared evidence and
+downstream collections can still allocate. All 71 dispatch rows
+matched for the measured finite pairs and diameter under the two
+policies. No net memory, speed or shipped size conclusion.
+
+**Rustdoc.** Required six more source files and three fixture
+registrations in `scripts/test-hypercurve-rustdoc.py`. Detected six
+removed descriptions and three omitted registration sources in
+negative controls. Checked the private variants, payloads and seven
+fragment methods. Matched 3,241 documented tests to the executable.
+The all-feature inventories found prose on 13,014 library declarations
+and 14,123 with test helpers, including 3,450 and 3,466 fields.
+Checked 2,321 private and 671 public rendered derived methods and
+6,877 linked pages across Hypercurve and HyperBREP. These checks
+leave the repository-wide reading open.
+
+**Checks.** Passed 321 distinct all-feature unit cases, 104 default
+cases, 62 Hypercurve integration cases, 16 HyperBREP face chart tests,
+13 doctests and ten inventory tests. Passed workspace formatting,
+stable Clippy on both crates, Hypercurve WASI test compilation and
+nightly public and private Rustdoc with warnings denied. Two Cargo
+dependency warnings and three nightly trait-depth warnings remain.
+Full CI was waived. No WASI execution or general closure claim.
+
+Local evidence branch `rustdoc-finite-20261226` at
+`15d7a3e52d7885e40da0b041fa911211c11e1f03` retains
+`docs/evidence/2026-12-26-finite`
+(54 files, 286,270 bytes, digest `e9a25c04e6b95351422d571b0fa32456fdf7028551c2aff4edbaafa1131824a1`).
+
 ## Next work
 
-Follow [chord endpoint replay](#chord-endpoint-replay-and-refusal-attribution-26-december-2026)
-into the singleton contact and overlap allocations in
-`bezier_offset/algebraic_chord/chord_kernel.rs`. Before changing those
-allocations, check the strict tangent and chord consumers in
-`bezier_offset/cusp_semicircle/fragment.rs` for discarded refusals.
-Review the remaining vectors and endpoint append in
-`curve_region_boolean/pair_kernels.rs`, including the linear Bézier,
-rational and circle paths. Check line-fit refusal outside pair discovery.
+Follow [finite chord intersections](#finite-chord-intersections-and-qualified-tangents-26-december-2026)
+into `authored_adjacent_chord_is_structurally_endpoint_only` in
+`bezier_offset/cusp_semicircle/fragment.rs` and both callers in
+`curve_region_boolean/pair_kernels.rs`. Check the strict comparisons
+against `Decided(true)` and error attribution on refusal. Review the
+remaining vectors and endpoint append for linear Bézier, rational
+and circle pairs. Check line-fit refusal outside pair discovery.
 Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
 when investigating compiler trait depth.
 

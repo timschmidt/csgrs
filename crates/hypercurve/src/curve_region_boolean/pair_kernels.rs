@@ -4149,54 +4149,52 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 });
                             }
                             Classification::Decided(
-                                BezierAlgebraicChordPairIntersections2::Contacts(points),
+                                BezierAlgebraicChordPairIntersection2::Disjoint,
+                            ) => {}
+                            Classification::Decided(
+                                BezierAlgebraicChordPairIntersection2::Contact(contact),
                             ) => {
-                                contacts = self.pair_workspace(pair, points.len())?;
-                                for contact in points {
-                                    contacts.push(RegionPairContactEvidence::direct(
-                                        CurveParameter2::from_algebraic_chord(
-                                            contact.first_parameter().clone(),
-                                        ),
-                                        CurveParameter2::from_algebraic_chord(
-                                            contact.second_parameter().clone(),
-                                        ),
-                                        Some(contact.point().clone()),
-                                        contact.tangent_cross_sign() != RealSign::Zero,
-                                        Some(contact.tangent_cross_sign()),
-                                    ));
-                                }
+                                contacts = self.pair_workspace(pair, 1)?;
+                                contacts.push(RegionPairContactEvidence::direct(
+                                    CurveParameter2::from_algebraic_chord(
+                                        contact.first_parameter().clone(),
+                                    ),
+                                    CurveParameter2::from_algebraic_chord(
+                                        contact.second_parameter().clone(),
+                                    ),
+                                    Some(contact.point().clone()),
+                                    contact.tangent_cross_sign() != RealSign::Zero,
+                                    Some(contact.tangent_cross_sign()),
+                                ));
                             }
                             Classification::Decided(
-                                BezierAlgebraicChordPairIntersections2::Overlaps(spans),
+                                BezierAlgebraicChordPairIntersection2::Overlap(overlap),
                             ) => {
-                                overlaps = self.pair_workspace(pair, spans.len())?;
-                                for overlap in spans {
-                                    let [first_start, first_end] = overlap.first_range();
-                                    let [second_start, second_end] = overlap.second_range();
-                                    let first_range = CurveParameterRange2::new_validated(
-                                        CurveParameter2::from_algebraic_chord(first_start.clone()),
-                                        CurveParameter2::from_algebraic_chord(first_end.clone()),
-                                    );
-                                    let second_range = CurveParameterRange2::new_validated(
-                                        CurveParameter2::from_algebraic_chord(second_start.clone()),
-                                        CurveParameter2::from_algebraic_chord(second_end.clone()),
-                                    );
-                                    overlaps.push(CurveIntersectionOverlap2 {
-                                        first_span_index: 0,
-                                        second_span_index: 0,
-                                        endpoint_inclusion: [true, true],
-                                        parameter_correspondence:
-                                            CurveOverlapCorrespondence2::Chords {
-                                                first: chord.clone(),
-                                                second: other_chord.clone(),
-                                                first_range: first_range.clone(),
-                                                second_range: second_range.clone(),
-                                            },
-                                        first_range,
-                                        second_range,
-                                        orientation: overlap.orientation(),
-                                    });
-                                }
+                                overlaps = self.pair_workspace(pair, 1)?;
+                                let [first_start, first_end] = overlap.first_range();
+                                let [second_start, second_end] = overlap.second_range();
+                                let first_range = CurveParameterRange2::new_validated(
+                                    CurveParameter2::from_algebraic_chord(first_start.clone()),
+                                    CurveParameter2::from_algebraic_chord(first_end.clone()),
+                                );
+                                let second_range = CurveParameterRange2::new_validated(
+                                    CurveParameter2::from_algebraic_chord(second_start.clone()),
+                                    CurveParameter2::from_algebraic_chord(second_end.clone()),
+                                );
+                                overlaps.push(CurveIntersectionOverlap2 {
+                                    first_span_index: 0,
+                                    second_span_index: 0,
+                                    endpoint_inclusion: [true, true],
+                                    parameter_correspondence: CurveOverlapCorrespondence2::Chords {
+                                        first: chord.clone(),
+                                        second: other_chord.clone(),
+                                        first_range: first_range.clone(),
+                                        second_range: second_range.clone(),
+                                    },
+                                    first_range,
+                                    second_range,
+                                    orientation: overlap.orientation(),
+                                });
                             }
                         }
                         if self.authored_carriers_are_adjacent(pair) && overlaps.is_empty() {

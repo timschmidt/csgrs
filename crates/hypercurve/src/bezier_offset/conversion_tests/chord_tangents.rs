@@ -220,3 +220,165 @@ fn chord_magnitude_limit() {
     };
     check_magnitude_limit(|| map.selected_radial_nested_sign(&expression, contact.branch, &policy));
 }
+
+/// The upper unit semicircle starts upward and ends downward. Its diameter
+/// runs left. Neither incidence nor a retained direction can discharge a
+/// refused comparison, even when the source and target are identical.
+#[test]
+fn diameter_tangent_refusal_and_retry() {
+    use crate::test_support::after_denial;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(
+            synthetic_independent_unit_cusp_semicircle(&policy),
+            &policy,
+        );
+        let point = |start| decided_ok(arc.endpoint_point_evidence(start, &policy)).unwrap();
+        let diameter = decided_ok(BezierAlgebraicChord2::try_new(
+            point(true),
+            point(false),
+            &policy,
+        ));
+        for (start, sign) in [(true, RealSign::Positive), (false, RealSign::Negative)] {
+            let cross =
+                || arc.endpoint_tangent_cross_algebraic_chord(start, &diameter, true, &policy);
+            let replay = || {
+                arc.endpoint_tangent_cross_algebraic_chord_from_source(
+                    &arc, start, &diameter, true, &policy,
+                )
+            };
+            #[cfg(feature = "dispatch-trace")]
+            let recording = {
+                hyperreal::dispatch_trace::reset();
+                hyperreal::dispatch_trace::recording_scope()
+            };
+            assert_eq!(decided_ok(cross()), sign);
+            assert_eq!(decided_ok(replay()), sign);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                drop(recording);
+                let trace = hyperreal::dispatch_trace::take_trace();
+                for path in ["endpoint-tangent-direction", "authored-two-endpoint-secant"] {
+                    assert_eq!(
+                        trace.path_count("hypercurve", "selected-circle-chord-tangent", path),
+                        1,
+                        "{path}"
+                    );
+                }
+            }
+            after_denial(|| {
+                for result in [cross(), replay()] {
+                    assert_eq!(
+                        result.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                }
+            });
+            assert_eq!(decided_ok(cross()), sign);
+            assert_eq!(decided_ok(replay()), sign);
+        }
+    }
+}
+
+/// At the right endpoint of the upper unit half, a vertical chord points
+/// along the tangent. Reversing the chord negates the dot sign.
+#[test]
+fn vertical_tangent_refusal_and_retry() {
+    use crate::test_support::after_denial;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(
+            synthetic_independent_unit_cusp_semicircle(&policy),
+            &policy,
+        );
+        let up = decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(1, 0).into(),
+            pt!(1, 2).into(),
+            &policy,
+        ));
+        for (chord, sign) in [
+            (up.clone(), RealSign::Positive),
+            (up.reversed(), RealSign::Negative),
+        ] {
+            let dot = || arc.endpoint_tangent_dot_algebraic_chord(true, &chord, &policy);
+            let replay = || {
+                arc.endpoint_tangent_dot_algebraic_chord_from_source(&arc, true, &chord, &policy)
+            };
+            assert_eq!(decided_ok(dot()), sign);
+            assert_eq!(decided_ok(replay()), sign);
+            after_denial(|| {
+                for result in [dot(), replay()] {
+                    assert_eq!(
+                        result.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                }
+            });
+            assert_eq!(decided_ok(dot()), sign);
+            assert_eq!(decided_ok(replay()), sign);
+        }
+    }
+}
+
+/// A tangent at (1,0) meets the unit half only there. Neither a
+/// refused comparison nor a missing contact is a proof of isolation.
+#[test]
+fn sole_chord_endpoint_refusal_and_retry() {
+    use crate::test_support::after_denial;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(
+            synthetic_independent_unit_cusp_semicircle(&policy),
+            &policy,
+        );
+        let point = decided_ok(arc.endpoint_point_evidence(true, &policy)).unwrap();
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            point,
+            pt!(1, 2).into(),
+            &policy,
+        ));
+        let isolated = || arc.certified_adjacent_chord_is_endpoint_only(&chord, true, &policy);
+        let contact = || arc.certified_chord_endpoint_contact(&chord, &policy);
+        after_denial(|| {
+            assert_eq!(
+                isolated().unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert!(matches!(
+                contact().unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert!(decided_ok(isolated()));
+        let point = decided_ok(contact()).unwrap();
+        assert_eq!(point.tangent_cross_sign, RealSign::Zero);
+        assert_eq!(point.chord_parameter.endpoint_of(&chord), Some(false));
+        crate::test_support::assert_same_point(&point.point, &pt!(1, 0).into(), &policy);
+    }
+}
+
+/// A diameter authored under a qualified policy still determines both
+/// secant signs. The source shortcut must consume its qualification.
+#[test]
+fn diameter_secant_replays_chord_qualification() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let arc = BezierAlgebraicCuspSemicircleFragment2::full(
+        synthetic_independent_unit_cusp_semicircle(&policy),
+        &policy,
+    );
+    let point = |start| decided_ok(arc.endpoint_point_evidence(start, &policy)).unwrap();
+    let diameter = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        decided_ok(BezierAlgebraicChord2::try_new(
+            point(true),
+            point(false),
+            &policy,
+        ))
+    })
+    .into_unverified();
+    for (start, sign) in [(true, RealSign::Positive), (false, RealSign::Negative)] {
+        let cross = || {
+            arc.endpoint_tangent_cross_algebraic_chord_from_source(
+                &arc, start, &diameter, true, &policy,
+            )
+        };
+        assert_eq!(crate::test_support::qualified_replay(cross), sign);
+    }
+}

@@ -117,13 +117,12 @@ fn finite_crossing_scale() {
     let (a, b) = signed_crossing();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for (first, second, sign) in [(&a, &b, RealSign::Negative), (&b, &a, RealSign::Positive)] {
-            let BezierAlgebraicChordPairIntersections2::Contacts(contacts) =
+            let BezierAlgebraicChordPairIntersection2::Contact(contact) =
                 decided_ok(first.chord_intersections(second, &policy))
             else {
                 panic!("transverse crossing")
             };
-            assert_eq!(contacts.len(), 1);
-            assert_eq!(contacts[0].tangent_cross_sign, sign);
+            assert_eq!(contact.tangent_cross_sign, sign);
         }
     }
 }
@@ -452,14 +451,13 @@ fn generated_crossing_scale() {
             (&a.reversed(), &b, RealSign::Positive),
             (&b.reversed(), &a, RealSign::Negative),
         ] {
-            let BezierAlgebraicChordPairIntersections2::Contacts(contacts) =
+            let BezierAlgebraicChordPairIntersection2::Contact(contact) =
                 decided_ok(first.chord_intersections(second, &policy))
             else {
                 panic!("transverse crossing")
             };
-            assert_eq!(contacts.len(), 1);
-            assert_eq!(contacts[0].tangent_cross_sign, sign);
-            let point = contacts[0].point();
+            assert_eq!(contact.tangent_cross_sign, sign);
+            let point = contact.point();
             let t = r!(1 / 2).sqrt().unwrap();
             let u = ((Real::from(2) * &t) / (Real::from(3) + t)).unwrap();
             assert!(crate::test_support::decided(

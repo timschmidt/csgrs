@@ -3,7 +3,9 @@
 use super::*;
 
 impl BezierAlgebraicChord2 {
-    /// Intersect two finite retained chords. An isolated interior crossing keeps
+    /// Intersect two finite retained chords. The result itself needs no
+    /// collection. Point and parameter evidence may allocate separately.
+    /// An isolated interior crossing keeps
     /// both supports as correlated point evidence. Collinear overlaps retain
     /// the corresponding parameter ranges on both traversals. Under approximate
     /// policy an unresolved strict pass may retry with its terminal enabled.
@@ -12,7 +14,7 @@ impl BezierAlgebraicChord2 {
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersections2>> {
+    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersection2>> {
         decided!(self.admit_tangent_pair(other, policy)?, Ok);
         let intersect = || {
             self.chord_intersections_once(other, policy)
@@ -34,7 +36,7 @@ impl BezierAlgebraicChord2 {
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersections2>> {
+    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersection2>> {
         use crate::policy::optional_predicate;
         // Refine each finite chord before entering their infinite-support
         // relation. Disjoint Cartesian projections are an exact rejection
@@ -63,7 +65,7 @@ impl BezierAlgebraicChord2 {
                         "refined-chord-box-disjointness",
                     );
                     return Ok(Classification::Decided(
-                        BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                        BezierAlgebraicChordPairIntersection2::Disjoint,
                     ));
                 }
             }
@@ -82,7 +84,7 @@ impl BezierAlgebraicChord2 {
                 self.collinear_chord_intersections(other, policy)
             } else {
                 Ok(Classification::Decided(
-                    BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                    BezierAlgebraicChordPairIntersection2::Disjoint,
                 ))
             };
         }
@@ -100,7 +102,7 @@ impl BezierAlgebraicChord2 {
             return match self.support_collinearity(other, policy)? {
                 Classification::Decided(true) => self.collinear_chord_intersections(other, policy),
                 Classification::Decided(false) => Ok(Classification::Decided(
-                    BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                    BezierAlgebraicChordPairIntersection2::Disjoint,
                 )),
                 Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
             };
@@ -121,7 +123,7 @@ impl BezierAlgebraicChord2 {
                         self.collinear_chord_intersections(other, policy)
                     } else {
                         Ok(Classification::Decided(
-                            BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                            BezierAlgebraicChordPairIntersection2::Disjoint,
                         ))
                     };
                 }
@@ -210,7 +212,7 @@ impl BezierAlgebraicChord2 {
                         )) => (first_sides, second_sides),
                         Classification::Decided(BezierAlgebraicChordPairSides2::Disjoint) => {
                             return Ok(Classification::Decided(
-                                BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                                BezierAlgebraicChordPairIntersection2::Disjoint,
                             ));
                         }
                         Classification::Uncertain(reason) => {
@@ -257,7 +259,7 @@ impl BezierAlgebraicChord2 {
                     )) => (first_sides, second_sides),
                     Classification::Decided(BezierAlgebraicChordPairSides2::Disjoint) => {
                         return Ok(Classification::Decided(
-                            BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                            BezierAlgebraicChordPairIntersection2::Disjoint,
                         ));
                     }
                     Classification::Uncertain(reason) => {
@@ -306,7 +308,7 @@ impl BezierAlgebraicChord2 {
         };
         if misses_support(first_sides) || misses_support(second_sides) {
             return Ok(Classification::Decided(
-                BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                BezierAlgebraicChordPairIntersection2::Disjoint,
             ));
         }
 
@@ -378,14 +380,12 @@ impl BezierAlgebraicChord2 {
                 )),
             };
             return Ok(Classification::Decided(
-                BezierAlgebraicChordPairIntersections2::Contacts(vec![
-                    BezierAlgebraicChordPairContact2 {
-                        first_parameter: parameter(self),
-                        second_parameter: parameter(other),
-                        point,
-                        tangent_cross_sign,
-                    },
-                ]),
+                BezierAlgebraicChordPairIntersection2::Contact(BezierAlgebraicChordPairContact2 {
+                    first_parameter: parameter(self),
+                    second_parameter: parameter(other),
+                    point,
+                    tangent_cross_sign,
+                }),
             ));
         };
         let first_parameter = if let Some(endpoint) = first_endpoint {
@@ -407,7 +407,7 @@ impl BezierAlgebraicChord2 {
                     // chord. The opposite endpoint incidence identifies the
                     // infinite-line solution, not a segment contact.
                     return Ok(Classification::Decided(
-                        BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                        BezierAlgebraicChordPairIntersection2::Disjoint,
                     ));
                 }
                 Classification::Uncertain(reason) => {
@@ -429,7 +429,7 @@ impl BezierAlgebraicChord2 {
                 Classification::Decided(Some(parameter)) => parameter,
                 Classification::Decided(None) => {
                     return Ok(Classification::Decided(
-                        BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                        BezierAlgebraicChordPairIntersection2::Disjoint,
                     ));
                 }
                 Classification::Uncertain(reason) => {
@@ -438,14 +438,12 @@ impl BezierAlgebraicChord2 {
             }
         };
         Ok(Classification::Decided(
-            BezierAlgebraicChordPairIntersections2::Contacts(vec![
-                BezierAlgebraicChordPairContact2 {
-                    first_parameter,
-                    second_parameter,
-                    point,
-                    tangent_cross_sign,
-                },
-            ]),
+            BezierAlgebraicChordPairIntersection2::Contact(BezierAlgebraicChordPairContact2 {
+                first_parameter,
+                second_parameter,
+                point,
+                tangent_cross_sign,
+            }),
         ))
     }
 
@@ -574,7 +572,7 @@ impl BezierAlgebraicChord2 {
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersections2>> {
+    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersection2>> {
         /// An input endpoint ordered on the common axis, with parameters already known.
         #[derive(Clone)]
         struct Boundary {
@@ -754,7 +752,7 @@ impl BezierAlgebraicChord2 {
         let overlap_order = decided!(overlap_order, Ok);
         if overlap_order == std::cmp::Ordering::Greater {
             return Ok(Classification::Decided(
-                BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
+                BezierAlgebraicChordPairIntersection2::Disjoint,
             ));
         }
         if overlap_order == std::cmp::Ordering::Equal {
@@ -790,14 +788,12 @@ impl BezierAlgebraicChord2 {
                 }
             };
             return Ok(Classification::Decided(
-                BezierAlgebraicChordPairIntersections2::Contacts(vec![
-                    BezierAlgebraicChordPairContact2 {
-                        first_parameter,
-                        second_parameter,
-                        point: contact.point,
-                        tangent_cross_sign: RealSign::Zero,
-                    },
-                ]),
+                BezierAlgebraicChordPairIntersection2::Contact(BezierAlgebraicChordPairContact2 {
+                    first_parameter,
+                    second_parameter,
+                    point: contact.point,
+                    tangent_cross_sign: RealSign::Zero,
+                }),
             ));
         }
         for boundary in [&mut low, &mut high] {
@@ -830,25 +826,23 @@ impl BezierAlgebraicChord2 {
         let same_direction = self.data.parameter_axis.coordinate_increases
             == (second_order == std::cmp::Ordering::Less);
         Ok(Classification::Decided(
-            BezierAlgebraicChordPairIntersections2::Overlaps(vec![
-                BezierAlgebraicChordPairOverlap2 {
-                    first_range: if self.data.parameter_axis.coordinate_increases {
-                        [first_low, first_high]
-                    } else {
-                        [first_high, first_low]
-                    },
-                    second_range: if self.data.parameter_axis.coordinate_increases {
-                        [second_low, second_high]
-                    } else {
-                        [second_high, second_low]
-                    },
-                    orientation: if same_direction {
-                        CurveOverlapOrientation2::Same
-                    } else {
-                        CurveOverlapOrientation2::Reversed
-                    },
+            BezierAlgebraicChordPairIntersection2::Overlap(BezierAlgebraicChordPairOverlap2 {
+                first_range: if self.data.parameter_axis.coordinate_increases {
+                    [first_low, first_high]
+                } else {
+                    [first_high, first_low]
                 },
-            ]),
+                second_range: if self.data.parameter_axis.coordinate_increases {
+                    [second_low, second_high]
+                } else {
+                    [second_high, second_low]
+                },
+                orientation: if same_direction {
+                    CurveOverlapOrientation2::Same
+                } else {
+                    CurveOverlapOrientation2::Reversed
+                },
+            }),
         ))
     }
 

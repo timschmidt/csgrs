@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::bezier_offset::{
-    BezierAlgebraicChordPairIntersections2, BezierAlgebraicChordRationalIntersections2,
+    BezierAlgebraicChordPairIntersection2, BezierAlgebraicChordRationalIntersections2,
 };
 use crate::curve_support::CurveSupport2;
 use crate::policy::{optional_coordinate_proof, optional_predicate, optional_specialization};
@@ -207,52 +207,45 @@ impl Pair<'_> {
             first.chord_intersections(second, self.policy),
             CurveFamily2::Line,
         )? {
-            BezierAlgebraicChordPairIntersections2::Contacts(contacts) => {
-                for contact in contacts {
-                    self.append_contact(
-                        result,
-                        self.contact(
-                            CurveParameter2::from_algebraic_chord(
-                                contact.first_parameter().clone(),
-                            ),
-                            CurveParameter2::from_algebraic_chord(
-                                contact.second_parameter().clone(),
-                            ),
-                            contact.point().clone(),
-                            contact.tangent_cross_sign() != hyperreal::RealSign::Zero,
-                            Some(contact.tangent_cross_sign()),
-                        ),
-                    )?;
-                }
+            BezierAlgebraicChordPairIntersection2::Disjoint => {}
+            BezierAlgebraicChordPairIntersection2::Contact(contact) => {
+                self.append_contact(
+                    result,
+                    self.contact(
+                        CurveParameter2::from_algebraic_chord(contact.first_parameter().clone()),
+                        CurveParameter2::from_algebraic_chord(contact.second_parameter().clone()),
+                        contact.point().clone(),
+                        contact.tangent_cross_sign() != hyperreal::RealSign::Zero,
+                        Some(contact.tangent_cross_sign()),
+                    ),
+                )?;
             }
-            BezierAlgebraicChordPairIntersections2::Overlaps(overlaps) => {
-                for overlap in overlaps {
-                    let convert = |[start, end]: [&crate::bezier_offset::BezierAlgebraicChordParameter2;
-                                       2]| {
-                        CurveParameterRange2::new_validated(
-                            CurveParameter2::from_algebraic_chord(start.clone()),
-                            CurveParameter2::from_algebraic_chord(end.clone()),
-                        )
-                    };
-                    let first_range = convert(overlap.first_range());
-                    let second_range = convert(overlap.second_range());
-                    let correspondence = CurveOverlapCorrespondence2::Chords {
-                        first: first.clone(),
-                        second: second.clone(),
-                        first_range: first_range.clone(),
-                        second_range: second_range.clone(),
-                    };
-                    append_intersection_entries(
-                        self.families(),
-                        &mut result.overlaps,
-                        [self.overlap(
-                            [first_range, second_range],
-                            overlap.orientation(),
-                            [true, true],
-                            correspondence,
-                        )?],
-                    )?;
-                }
+            BezierAlgebraicChordPairIntersection2::Overlap(overlap) => {
+                let convert = |[start, end]: [&crate::bezier_offset::BezierAlgebraicChordParameter2;
+                                   2]| {
+                    CurveParameterRange2::new_validated(
+                        CurveParameter2::from_algebraic_chord(start.clone()),
+                        CurveParameter2::from_algebraic_chord(end.clone()),
+                    )
+                };
+                let first_range = convert(overlap.first_range());
+                let second_range = convert(overlap.second_range());
+                let correspondence = CurveOverlapCorrespondence2::Chords {
+                    first: first.clone(),
+                    second: second.clone(),
+                    first_range: first_range.clone(),
+                    second_range: second_range.clone(),
+                };
+                append_intersection_entries(
+                    self.families(),
+                    &mut result.overlaps,
+                    [self.overlap(
+                        [first_range, second_range],
+                        overlap.orientation(),
+                        [true, true],
+                        correspondence,
+                    )?],
+                )?;
             }
         }
         Ok(())
