@@ -61955,6 +61955,188 @@ Local evidence branch `rustdoc-display-charts-20261226` at
 `docs/evidence/2026-12-26-display-charts`
 (133 files, 842,587 bytes, digest `07166bf7982246db15a3dcbfeceedf7212ac770f9db79499fe628978573133b5`).
 
+## Retained samples and native ownership (26 December 2026)
+
+**Contract.** On `351842cbf6f055e36d073b0d912d2afbf2d5f421`
+the region owner could choose a different boundary witness after a
+refused operation. P6, P9–P11, P14, P19–P20 and P35–P37 apply to exact
+and selected samples, material and hole roles, finite profiles and
+reusable components. A missing geometric witness permits the next proof.
+A resource failure stops the query. Public signatures and native data
+formats are unchanged.
+
+**Reproduction.** Use the weighted cubic through controls (0,0), (1,3),
+(3,3), (4,0) with weights 1 through 4 and a straight return to the
+origin. At t = 1/2 the weighted Bernstein terms are proportional to
+1, 6, 9, 4. The point is (49/20, 9/4). The chord midpoint is (2,0).
+These are different points on one boundary. Neither is a proof of the
+location of an arbitrary interior point. Reproduced under STRICT and
+APPROXIMATE_512.
+
+| Intervention | Parent | Current |
+| --- | --- | --- |
+| Refuse the first four-slot power row | Chord midpoint (2,0) | `StorageUnavailable` |
+| Retry the same loop | Cubic midpoint | Cubic midpoint |
+| Deny root work before cached sampling | Cubic midpoint | `BudgetExhausted` |
+| Deny root work before raw role replay | Material, hole | `BudgetExhausted` |
+| Deny root work before raw profile grouping | `BudgetExhausted` | `BudgetExhausted` |
+
+The last row already failed at a later predicate. The earlier two
+internal successes did not establish that public queries bypassed their
+outer work guards. The first exploratory refusal missed a reservation.
+Validating the half-curve had already prepared the power basis. Kept
+that case for warm replay and used a full materialized span for cold
+admission. A one-slot refusal in a public call could also reach a
+predicate before the hole table. Tested each list independently.
+
+**Source review.** Reviewed the affected paths and callers in
+`crates/hypercurve/src/bezier_region.rs`
+(`a7651bf5fd5c2f71c49887209edbc4c1cf2316b0caa188cd6b751e1a8effb76a`)
+and `crates/hypercurve/src/bezier_region/point_location.rs`
+(`70282643011dcab834fcb16dcc2895c284eff60ac80e3936d53e447254772370`).
+These are partial reviews of both files.
+
+- The sampler tries fragments in traversal order. Polynomial branches
+  choose a strict interior scalar. Materialized spans use one half,
+  retained Béziers a scalar between their endpoints. Parallel, fiber,
+  chord and cusp carriers supply their own representatives. Preserve
+  the last geometric decline when none succeeds. Poll work before
+  the search and when accepting each candidate. A resource reason
+  cannot authorize a different sample.
+- Recheck policy before reusing certified roles. Single loops and
+  separated boxes can certify material directly. Normalized filled-left
+  traversals use nesting parity. A boundary hit blocks this depth
+  computation. Native nesting checks intersecting box pairs for actual
+  contact or overlap before testing area and containment. The line
+  adapter reuses native nesting. Checked reservations cover the role
+  copies and tables, pairwise boxes, native path slots, per-path curve
+  vectors, samples, signed areas and the outer line-contour table.
+- Exact and selected queries may discard a box after a geometric
+  decline. The same optional predicate rule applies to native hulls,
+  overlap and containment. The selected coordinate test compares each
+  minimum before its maximum, x before y. A strict exclusion skips the
+  ray. An undecided comparison can leave another face available.
+  The direct classifier, retained winding and arrangement probe
+  remain separate. An optional rational parallel image and a local
+  chord bound now preserve reported projection resource failures.
+- Count material roles before reserving profiles. Classify each hole
+  against material boundaries in source order. If two contain it,
+  compare the candidate boundary against the current owner and, when
+  needed, the reverse. Incomparable owners block ordering. Boundary
+  contact counts as containment here. Reserve both lists before
+  changing either length. Capture ownership policy after the last
+  assignment, including the normalization dependency.
+- Component extraction first normalizes. The single already-ordered
+  component retains its shared region. Other outputs clone the borrowed
+  exterior then its holes, preserving fragment evidence. Their roles
+  and filled-left certificates follow that order. Reserve each result
+  list and each boundary, role and side vector before filling them.
+  No partial component list escapes. Canonical empty input gives zero
+  components. Read the finite-profile consumer and the native,
+  segmentation, Boolean, offset and corner-edit role callers.
+
+**File reviews.** Read `crates/hypercurve/src/bezier_region/query_bounds.rs`
+(`7d5ea92087c96c11a9b00deea8b0f9cc512bffe007d3882abfe0ee82e1461596`).
+Each retained entry preserves a box or an ordinary decline. The optional
+binary64 union needs every box and a nonempty loop. Temporary predicate
+budgets and previews bypass the shared cell. Reuse checks policy and
+consumes the cached receipt. Denial leaves initialization retryable.
+Native boxes now use a checked vector. The common optional predicate
+replaces two local wrappers. Reviewed scalar enclosures and the four
+corner projections used for rejection, including overflow and the
+forward-ray test. This reading does not prove the floating error bound.
+
+Read `crates/hypercurve/src/test_support.rs`
+(`03809dedad6dc9f3bea84d3702ddd839ef6b097ebfd7c393f6ff19a90b9acc6d`).
+Checked the exact ratio and isolated parameter fixtures, selected
+points, displaced chord, certified and qualified outcome assertions,
+denial and retry helpers and the homogeneous parabola. Shared the
+trimmed cubic and even-odd triangular region with
+`crates/hypercurve/src/finite_projection_chart_tests.rs`
+(`77fe951273e01757d0a4bae90f9a90b99b5bf72b1aaa248f5a56c7ef22d7922f`).
+Rechecked that move against the previous complete review. Retained
+the existing display assertions and both policy contexts.
+
+Read `crates/hypercurve/src/bezier_region/ownership_tests.rs`
+(`9cd076d1bc0b13db61cd03816a10b6cf3f694594308823f4341593b67e17b998`).
+Six permanent regressions cover the following cases.
+
+- `retained_sample_refusal` denies each of six power reservations,
+  cancels the last and retries. The trimmed sample at t = 1/4 has
+  independent weights 27, 54, 27, 4 and image (151/112, 243/112).
+- `hole_assignment_refusal` checks refusal of each paired reservation,
+  cancellation, index alignment and pointer identity on retry.
+  `retained_role_tables` denies sample, bound and role workspaces.
+- `component_tables` refuses the output and both components' three
+  tables. It checks source order, left sides, roles, empty output
+  and reentry with shared evidence.
+- `ownership_dispatch` fixes nine filtered orientations and fourteen
+  same-class divisions across nesting, profile and component queries.
+- `ownership_bound_refusal` warms the midpoint of (2t,t²) before
+  refusing its three affine controls. Checks include the selected
+  abscissa −√(1/2), exact bounds [0,2] × [0,1], two disjoint materials,
+  refused native bounds, denied work and successful reuse.
+
+**Inventory and limits.** Reviewed 30 current rows of
+`interval-inventory.tsv`, preserving 444 earlier hand reviews. They
+include 15 bounds and point-location declarations, the relocated
+display interval test and 14 arrangement names containing “range”.
+The arrangement records identify source and graph indices, traversal
+validation, removal of stale cusp tangency, or the assembly of
+unordered native segments. These are topology operations. No
+interval conversion follows from the lexical match.
+
+Shared slice and region allocation, native loop materialization,
+deep fragment clones, graph and provenance tables, and arithmetic
+still have independent storage paths. No global work or heap bound
+is established. Review fallbacks inside support bounds separately.
+See the [cost record](feature-tradeoffs.md#retained-samples-and-native-ownership-26-december-2026)
+for the completed and declined comparisons.
+
+**Documentation and validation.** Rust 1.95.0, frozen dependencies.
+The six Rust files have 481 literal descriptions across 495 parsed
+declarations. The other 14 resolve to module documentation. Across
+the tree, 100,287 of 102,050 declarations and all 1,250 block-local
+items have literal docs. Resolved 1,760 module references to 1,453
+files with inner prose and retained the three README inclusions.
+After adding this entry all 3,479 Rust sources in the 5,198-path
+scan have ledger references. The three volumes omit self-references.
+This inventory leaves the repository-wide semantic review open.
+
+Warnings-denied private docs and link checks passed for 4,087
+Hypercurve and 1,747 HyperBREP pages and 3,735 Hypercurve pages
+without defaults. Checked 606 public and 4,796 hidden test pages,
+3,468 fields, 71 rendered passages and all six regressions in
+expansion. All 3,166 listed tests have expanded documentation.
+Raw JSON lacks attached prose for 1,784 derived trait members.
+The 110 raw HTML gaps on the 767 pages examined were all
+`Eq::assert_fields_are_eq`. Verified the generated companion
+and annotated member index separately.
+
+Passed 105 distinct Hypercurve unit tests across three all-feature
+debug selections, 45 in release, 42 without defaults and 19 on
+wasm32-wasip1 with tracing. Verified nested component recomposition,
+shared ownership and algebraic ray contacts. Passed 306 Hypercurve
+release integration cases on 23 targets, including the exact owners
+and source indices for a PCB region with 512 materials and 128 holes,
+qualified closure, marching squares and fresh-process replay.
+The csgrs adapter passed 38 cases with only `svg-io` enabled. Passed
+12 Hypercurve and nine HyperBREP doctests.
+
+All-feature Clippy with warnings denied passed for Hypercurve and
+HyperBREP libraries and tests. Checked all-feature Hyperpath and
+csgrs libraries, Hypercurve fuzz binaries, workspace formatting and
+whitespace. Passed 13 interval checks, 11 scanner tests, 93 evidence,
+property and Rustdoc checks and the repository size budget. Replayed
+ten files from the parent by patch and SHA-256. Full CI was waived.
+All 43 HyperBREP release integration cases passed on five targets,
+including selected profile edits, slab Booleans and archive replay.
+
+Local evidence branch `rustdoc-native-ownership-20261226` at
+`213677ffc719b4cbbceb15152e27a41dc56b67a7` retains
+`docs/evidence/2026-12-26-native-ownership`
+(111 files, 1,163,770 bytes, digest `da3406670dbbba389cea78801231f83ecdf548296b3e9111ef12f99af6458376`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62380,12 +62562,17 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [display parameters and profile ownership](#display-parameters-and-profile-ownership-26-december-2026)
-into the native grouping pass in `crates/hypercurve/src/bezier_region.rs`.
-Try a refused hole assignment and a later retry. Check whether
-`retained_loop_sample_point_evidence` in
-`crates/hypercurve/src/bezier_region/point_location.rs` can
-skip a resource refusal on one fragment and return a point from the next.
+Follow [retained samples and native ownership](#retained-samples-and-native-ownership-26-december-2026)
+into the complete bounds calculation in `crates/hypercurve/src/curve_support.rs`.
+Test refused whole-unit controls on a proper trim before any subrange
+or circular fallback, and the same failure on a normal parallel.
+Review the native loop conversion cache, source index tables, traversal
+reconstruction and shared component owners in
+`crates/hypercurve/src/bezier_region.rs`. Check the attribution of
+region-level construction failures on mixed families. Follow selected
+point and parallel ray failures through
+`crates/hypercurve/src/bezier_region/point_location.rs`, especially
+control subdivision, endpoint ordering and the zero-sign shortcut.
 Audit the growth of normalized geometry and triangle output in
 `crates/hypercurve/src/triangulation.rs`. Check the remaining
 subdivision-depth and parameter-order diagnostics in

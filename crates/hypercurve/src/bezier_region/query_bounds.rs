@@ -101,12 +101,6 @@ impl CurveRegionBoundaryLoop2 {
     }
 }
 
-/// An optional query accelerator may decline an ordinary predicate. A failure
-/// to reserve storage or complete work must still terminate the containing query.
-pub(super) fn optional_query_evidence<T>(result: Classification<T>) -> Classification<Option<T>> {
-    crate::policy::optional_specialization(result.map(Some))
-}
-
 impl CurveRegion2 {
     /// Cache complete boxes for materialized loops. An ordinary bounds decline leaves
     /// the exact nesting or winding algorithm available. Resource failures remain typed.
@@ -119,7 +113,7 @@ impl CurveRegion2 {
         };
         let bounds =
             resolve_cached_classification(&self.data.native_boundary_bounds, policy, |attempt| {
-                let mut bounds = Vec::with_capacity(native_loops.len());
+                let mut bounds = decided!(crate::storage::workspace(native_loops.len()), Ok);
                 for boundary_loop in native_loops {
                     match native_loop_bounds(boundary_loop, attempt) {
                         Classification::Decided(boundary_bounds) => bounds.push(boundary_bounds),

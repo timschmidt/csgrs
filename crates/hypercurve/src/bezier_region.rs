@@ -23,6 +23,8 @@ mod linear_stroke;
 mod native_fragments;
 mod offset_joins;
 mod offset_spans;
+#[cfg(test)]
+mod ownership_tests;
 mod point_location;
 mod point_ray;
 mod query_bounds;
@@ -43,6 +45,7 @@ pub(crate) use point_location::{
 
 use crate::CurvePointData2;
 use crate::classify::product_sign;
+use crate::policy::optional_predicate as optional_query_evidence;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -711,6 +714,25 @@ impl<'a> CurveRegionProfile2<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Admit both the source index and its borrowed boundary before
+    /// extending either list. A failed second reservation may leave spare
+    /// capacity in the first list but never an unmatched index.
+    fn assign_hole(
+        &mut self,
+        index: usize,
+        boundary: &'a CurveRegionBoundaryLoop2,
+    ) -> Classification<()> {
+        decided!(crate::storage::reserve_for_append(
+            &mut self.hole_loop_indices,
+            1
+        ));
+        decided!(crate::storage::reserve_for_append(&mut self.holes, 1));
+        decided!(crate::policy::decided_after_work(()));
+        self.hole_loop_indices.push(index);
+        self.holes.push(boundary);
+        Classification::Decided(())
     }
 
     /// Returns the material loop's index in its source region.
@@ -3563,7 +3585,7 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(Vec<CurveRegionLoopRole>, Vec<Contour2>)>> {
-        let mut contours = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut contours = decided!(crate::storage::workspace(self.len()), Ok);
         for boundary_loop in &self.data.boundary_loops {
             let contour = decided!(retained_line_loop_to_contour(boundary_loop, policy)?, Ok);
             contours.push(contour);
@@ -3599,7 +3621,8 @@ impl CurveRegion2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let native_bounds = decided!(self.native_boundary_bounds(policy), Ok);
-        let mut native_paths = vec![None; native_loops.len()];
+        let mut native_paths = decided!(crate::storage::workspace(native_loops.len()), Ok);
+        native_paths.resize_with(native_loops.len(), || None);
 
         // Role assignment is valid only for disjoint or strictly nested
         // loops. Validate every potentially overlapping pair through the same
@@ -3608,24 +3631,23 @@ impl CurveRegion2 {
         // predicate because either already proves that nesting is not valid.
         for first_index in 0..native_loops.len() {
             for second_index in first_index + 1..native_loops.len() {
-                if native_bounds.is_some_and(|bounds| {
-                    matches!(
-                        bounds[first_index].overlaps_with_policy(&bounds[second_index], policy),
-                        Classification::Decided(false)
-                    )
-                }) {
+                if let Some(bounds) = native_bounds
+                    && decided!(
+                        optional_query_evidence(
+                            bounds[first_index].overlaps_with_policy(&bounds[second_index], policy)
+                        ),
+                        Ok
+                    ) == Some(false)
+                {
                     continue;
                 }
                 for index in [first_index, second_index] {
                     if native_paths[index].is_some() {
                         continue;
                     }
-                    let curves = native_loops[index]
-                        .fragments()
-                        .iter()
-                        .cloned()
-                        .map(Curve2::from)
-                        .collect();
+                    let fragments = native_loops[index].fragments();
+                    let mut curves = decided!(crate::storage::workspace(fragments.len()), Ok);
+                    curves.extend(fragments.iter().cloned().map(Curve2::from));
                     match CurvePath2::try_new_raw(curves, policy) {
                         Ok(path) => native_paths[index] = Some(path),
                         Err(ExactCurveError::Invalid { cause, .. }) => return Err(cause),
@@ -3659,8 +3681,8 @@ impl CurveRegion2 {
             }
         }
 
-        let mut sample_points = Vec::with_capacity(self.data.boundary_loops.len());
-        let mut signed_areas = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut sample_points = decided!(crate::storage::workspace(self.len()), Ok);
+        let mut signed_areas = decided!(crate::storage::workspace(self.len()), Ok);
         for native_loop in native_loops {
             let area = match native_loop.signed_area_raw(policy)? {
                 Classification::Decided(Some(area)) => area,
@@ -3683,19 +3705,21 @@ impl CurveRegion2 {
             signed_areas.push(area);
         }
 
-        let mut roles = Vec::with_capacity(native_loops.len());
+        let mut roles = decided!(crate::storage::workspace(native_loops.len()), Ok);
         for (candidate_index, sample) in sample_points.iter().enumerate() {
             let mut depth = 0_usize;
             for (container_index, container) in native_loops.iter().enumerate() {
                 if candidate_index == container_index {
                     continue;
                 }
-                if native_bounds.is_some_and(|bounds| {
-                    matches!(
-                        bounds[container_index].contains_point_with_policy(sample, policy),
-                        Classification::Decided(false)
-                    )
-                }) {
+                if let Some(bounds) = native_bounds
+                    && decided!(
+                        optional_query_evidence(
+                            bounds[container_index].contains_point_with_policy(sample, policy)
+                        ),
+                        Ok
+                    ) == Some(false)
+                {
                     continue;
                 }
                 match classify_point_against_native_loop_after_bounds(container, sample, policy)? {
@@ -3719,7 +3743,7 @@ impl CurveRegion2 {
         // Check source identity on its authoritative owner instead of cloning
         // provenance into a separate nesting report and validating that copy.
         validate_retained_region_arrangement_sources(&self.data.boundary_loops)?;
-        Ok(Classification::Decided(NativeLoopNesting2 {
+        Ok(crate::policy::decided_after_work(NativeLoopNesting2 {
             roles,
             signed_areas,
         }))
@@ -3754,11 +3778,16 @@ impl CurveRegion2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<CurveRegionLoopRole>>> {
         self.validate_regularized_topology_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(roles) = &self.data.certified_loop_roles {
-            return Ok(Classification::Decided(roles.to_vec()));
+            return Ok(crate::policy::classification_after_work(
+                crate::storage::copy(roles),
+            ));
         }
         if self.data.boundary_loops.len() == 1 {
-            return Ok(Classification::Decided(vec![CurveRegionLoopRole::Material]));
+            return Ok(crate::policy::classification_after_work(
+                crate::storage::singleton(CurveRegionLoopRole::Material),
+            ));
         }
         if decided!(
             optional_query_evidence(retained_loops_have_pairwise_disjoint_bounds(
@@ -3768,10 +3797,9 @@ impl CurveRegion2 {
             Ok
         ) == Some(true)
         {
-            return Ok(Classification::Decided(vec![
-                CurveRegionLoopRole::Material;
-                self.data.boundary_loops.len()
-            ]));
+            let mut roles = decided!(crate::storage::workspace(self.len()), Ok);
+            roles.resize(self.len(), CurveRegionLoopRole::Material);
+            return Ok(crate::policy::decided_after_work(roles));
         }
         // The authoritative face walk has already certified that every output
         // chain is a noncrossing filled-left boundary. Replaying all-family
@@ -3806,47 +3834,48 @@ impl CurveRegion2 {
     /// boundary. Multi-field evidence stays retained and enters the Boolean
     /// carrier-pair probe. Nesting parity assigns material and hole roles
     /// without requiring a Green integral for procedural analytic parallels.
+    /// Only a decided box exclusion skips a containment test. A work or storage
+    /// refusal during sampling, bounding or classification stops the pass.
     pub(crate) fn regularized_retained_loop_roles_raw(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<CurveRegionLoopRole>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         match self.data.boundary_loops.len() {
             0 => return Ok(Classification::Decided(Vec::new())),
             1 => {
-                return Ok(Classification::Decided(vec![CurveRegionLoopRole::Material]));
+                return Ok(crate::policy::classification_after_work(
+                    crate::storage::singleton(CurveRegionLoopRole::Material),
+                ));
             }
             _ => {}
         }
-        let mut samples = Vec::with_capacity(self.data.boundary_loops.len());
-        let mut bounds = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut samples = decided!(crate::storage::workspace(self.len()), Ok);
+        let mut bounds = decided!(crate::storage::workspace(self.len()), Ok);
         for boundary_loop in &self.data.boundary_loops {
-            match retained_loop_sample_point_evidence(boundary_loop, policy)? {
-                Classification::Decided(point) => samples.push(point),
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-            bounds.push(match retained_loop_query_bounds(boundary_loop, policy) {
-                Classification::Decided(bounds) => Some(bounds),
-                Classification::Uncertain(_) => None,
-            });
+            samples.push(decided!(
+                retained_loop_sample_point_evidence(boundary_loop, policy)?,
+                Ok
+            ));
+            bounds.push(decided!(
+                optional_query_evidence(retained_loop_query_bounds(boundary_loop, policy)),
+                Ok
+            ));
         }
 
-        let mut roles = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut roles = decided!(crate::storage::workspace(self.len()), Ok);
         for (candidate_index, sample) in samples.iter().enumerate() {
             let mut depth = 0_usize;
-            for container_index in 0..self.data.boundary_loops.len() {
+            for (container_index, container_bounds) in bounds.iter().enumerate() {
                 if candidate_index == container_index {
                     continue;
                 }
-                if sample.coordinates().is_some_and(|point| {
-                    bounds[container_index].as_ref().is_some_and(|bounds| {
-                        matches!(
-                            bounds.contains_point_with_policy(point, policy),
-                            Classification::Decided(false)
-                        )
-                    })
-                }) {
+                if let (Some(point), Some(bounds)) = (sample.coordinates(), container_bounds)
+                    && decided!(
+                        optional_query_evidence(bounds.contains_point_with_policy(point, policy)),
+                        Ok
+                    ) == Some(false)
+                {
                     continue;
                 }
                 match classify_point_evidence_against_retained_loop(
@@ -3871,7 +3900,7 @@ impl CurveRegion2 {
                 CurveRegionLoopRole::Hole
             });
         }
-        Ok(Classification::Decided(roles))
+        Ok(crate::policy::decided_after_work(roles))
     }
 
     /// Returns the number of material and hole loops in authoritative topology.
@@ -3915,7 +3944,11 @@ impl CurveRegion2 {
     ///
     /// Roles come from [`Self::loop_roles`]. Each hole contributes exact
     /// retained representative evidence which is classified against material
-    /// carriers without materializing multi-field coordinates.
+    /// carriers without materializing multi-field coordinates. Material
+    /// loops retain source order. Each hole joins its innermost containing
+    /// material loop, in source order within that profile. Missing evidence
+    /// or an ambiguous owner can block the query. A resource failure while
+    /// sampling or grouping leaves no partial profile list.
     pub fn boundary_profiles(&self) -> crate::ExactCurveResult<Vec<CurveRegionProfile2<'_>>> {
         crate::ExactCurveError::principal_query(
             crate::CurveOperation2::Classification,
@@ -3939,6 +3972,9 @@ impl CurveRegion2 {
     /// Selected curves and certified connectivity are retained directly;
     /// decomposition does not reconstruct endpoints or intersect the boundary
     /// again after normalization and exact hole ownership have been decided.
+    /// The empty region yields no components. Failure to reserve a component
+    /// or its boundary tables blocks the entire construction. Cloning retained
+    /// fragments and allocating shared owners have separate storage costs.
     pub fn material_components(&self) -> crate::ExactCurveResult<Vec<Self>> {
         self.material_components_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -3974,39 +4010,41 @@ impl CurveRegion2 {
                     .copied()
                     .eq(1..normalized.len())
             {
-                return Ok(vec![normalized]);
+                return ExactCurveError::decided(
+                    CurveOperation2::Construction,
+                    crate::storage::singleton(normalized),
+                );
             }
             let retained_policy = attempt
                 .retained_object_policy_with_dependencies(normalized.data.normalized_policy());
-            Ok(profiles
-                .into_iter()
-                .map(|profile| {
-                    let indices = std::iter::once(profile.material_loop_index)
-                        .chain(profile.hole_loop_indices.iter().copied());
-                    let boundaries = indices
-                        .map(|index| normalized.data.boundary_loops[index].clone())
-                        .collect::<Vec<_>>();
-                    let loop_count = boundaries.len();
-                    let mut data = CurveRegionData2::new(boundaries);
-                    data.certified_loop_roles = Some(
-                        std::iter::once(CurveRegionLoopRole::Material)
-                            .chain(std::iter::repeat_n(
-                                CurveRegionLoopRole::Hole,
-                                loop_count - 1,
-                            ))
-                            .collect(),
-                    );
-                    // Removing other complete material components preserves
-                    // this component's regularized boundary. Ownership and
-                    // the source normalization remain decision dependencies.
-                    data.state = CurveRegionState2::Normalized(retained_policy);
-                    data.filled_side_is_left
-                        .certify(Arc::from(vec![true; loop_count]));
-                    Self {
-                        data: Arc::new(data),
-                    }
-                })
-                .collect())
+            let operation = CurveOperation2::Construction;
+            let mut components =
+                ExactCurveError::decided(operation, crate::storage::workspace(profiles.len()))?;
+            for profile in profiles {
+                let loop_count = 1 + profile.holes.len();
+                let mut boundaries =
+                    ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
+                let mut roles =
+                    ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
+                let mut sides =
+                    ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
+                ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
+                boundaries.push(profile.material.clone());
+                boundaries.extend(profile.holes.into_iter().cloned());
+                roles.push(CurveRegionLoopRole::Material);
+                roles.resize(loop_count, CurveRegionLoopRole::Hole);
+                sides.resize(loop_count, true);
+                let mut data = CurveRegionData2::new(boundaries);
+                data.certified_loop_roles = Some(roles.into());
+                // Removing complete components preserves each surviving boundary.
+                // Normalization and ownership remain decision dependencies.
+                data.state = CurveRegionState2::Normalized(retained_policy);
+                data.filled_side_is_left.certify(sides.into());
+                components.push(Self {
+                    data: Arc::new(data),
+                });
+            }
+            Ok(components)
         })
     }
 
@@ -4023,19 +4061,23 @@ impl CurveRegion2 {
             ));
         }
 
-        let mut profiles = roles
+        let material_count = roles
             .iter()
-            .enumerate()
-            .filter_map(|(index, role)| {
-                (*role == CurveRegionLoopRole::Material).then_some(CurveRegionProfile2 {
+            .filter(|role| **role == CurveRegionLoopRole::Material)
+            .count();
+        let mut profiles = decided!(crate::storage::workspace(material_count), Ok);
+        decided!(crate::policy::decided_after_work(()), Ok);
+        for (index, role) in roles.iter().enumerate() {
+            if *role == CurveRegionLoopRole::Material {
+                profiles.push(CurveRegionProfile2 {
                     ownership_policy: CurveContext::STRICT,
                     material_loop_index: index,
                     material: &self.data.boundary_loops[index],
                     hole_loop_indices: Vec::new(),
                     holes: Vec::new(),
-                })
-            })
-            .collect::<Vec<_>>();
+                });
+            }
+        }
         if profiles.is_empty() {
             return if roles.is_empty() {
                 Ok(Classification::Decided(profiles))
@@ -4130,10 +4172,10 @@ impl CurveRegion2 {
             let Some(owner) = owner else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
-            profiles[owner].hole_loop_indices.push(hole_index);
-            profiles[owner]
-                .holes
-                .push(&self.data.boundary_loops[hole_index]);
+            decided!(
+                profiles[owner].assign_hole(hole_index, &self.data.boundary_loops[hole_index]),
+                Ok
+            );
         }
         // Hole assignment can consume a weaker decision than role classification.
         let ownership =
@@ -4141,7 +4183,7 @@ impl CurveRegion2 {
         for profile in &mut profiles {
             profile.ownership_policy = ownership;
         }
-        Ok(Classification::Decided(profiles))
+        Ok(crate::policy::decided_after_work(profiles))
     }
 
     /// Reuse the coarser native junctions of an authored material loop.
@@ -5861,10 +5903,10 @@ impl CurveRegion2 {
         let mut inside = false;
         let mut signed_depth = 0_isize;
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
-            if let Classification::Decided(bounds) =
-                retained_loop_query_bounds(boundary_loop, policy)
-                && algebraic_point_is_decided_outside_bounds(&predicates, &bounds, policy)?
-            {
+            if decided!(
+                algebraic_point_outside_loop_bounds(&predicates, boundary_loop, policy)?,
+                Ok
+            ) {
                 continue;
             }
             let fill_rule = self

@@ -2,36 +2,13 @@
 
 use super::*;
 use crate::storage::{interrupt_workspace, with_refused_workspace};
-use crate::test_support::{after_denial, decided, sqrt_half_parameter, weighted_cubic};
-use crate::{
-    CancellationToken, CurveOperation2, ExactCurveError, FillRule, LineSeg2, PredicatePolicy,
-    UncertaintyReason, WorkBudget, WorkKind,
+use crate::test_support::{
+    after_denial, cubic_loop, decided, perforated_triangle, sqrt_half_parameter, weighted_cubic,
 };
-
-/// The weighted cubic reaches (49/20, 9/4) at t = 1/2. Return along the
-/// chord with its midpoint as the quadratic control to close the cycle.
-fn cubic_loop(policy: &CurveContext) -> CurveRegionBoundaryLoop2 {
-    let start = BezierParameter2::Exact(r!(0));
-    let arc = BezierSplitFragment2::RetainedBezier {
-        start: start.clone(),
-        end: BezierParameter2::Exact(r!(1 / 2)),
-        reversed: false,
-        source_curve: BezierSubcurve2::Rational(weighted_cubic()),
-        start_image: None,
-        end_image: None,
-    };
-    let chord = BezierSplitFragment2::Materialized {
-        start,
-        end: BezierParameter2::Exact(r!(1)),
-        curve: BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
-            Point2::new(r!(49 / 20), r!(9 / 4)),
-            Point2::new(r!(49 / 40), r!(9 / 8)),
-            pt!(0, 0),
-        )),
-    };
-    CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(vec![arc, chord], None, policy)
-        .unwrap()
-}
+use crate::{
+    CancellationToken, CurveOperation2, ExactCurveError, PredicatePolicy, UncertaintyReason,
+    WorkBudget, WorkKind,
+};
 
 /// A denied bracket cannot serve as a fresh enclosure even if the original
 /// endpoints are usable. The zero-step retry preserves both bounds around
@@ -176,26 +153,6 @@ fn retained_fragment_refusal() {
         .certified()
         .unwrap();
     }
-}
-
-/// Two positively oriented right triangles, one strictly inside the other.
-/// Even-odd fill selects a hole regardless of the input winding.
-fn perforated_triangle() -> CurveRegion2 {
-    let triangle = |x: i32, n: i32| {
-        let v = [(x, x), (x + n, x), (x, x + n)].map(|(x, y)| Point2::from_values(x, y));
-        CurvePath2::try_new(
-            (0..3)
-                .map(|i| {
-                    LineSeg2::try_new(v[i].clone(), v[(i + 1) % 3].clone())
-                        .unwrap()
-                        .into()
-                })
-                .collect(),
-        )
-        .unwrap()
-    };
-    CurveRegion2::try_from_boundary_paths(&[triangle(0, 10), triangle(1, 2)], FillRule::EvenOdd)
-        .unwrap()
 }
 
 /// Refuse the ring array, projected paths, joint tables and output

@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained samples and native ownership (26 December 2026)
+
+Keep the checked reservations and the distinction between geometric
+declines and resource failures. Compare `351842cbf` to the
+[audited change](rustdoc-audit.md#retained-samples-and-native-ownership-26-december-2026)
+on the even-odd triangle (0,0), (10,0), (0,10) with a triangular hole
+(1,1), (3,1), (1,3). Both finite projections use tolerance 0.01.
+For each run, alternate process order in 30 pairs pinned to CPU 13.
+Each process warms each query 100 times, then times 1,000 certified
+completions including result destruction. The table gives medians
+in microseconds on the repeat with fewer concurrent jobs and paired
+median time changes for both runs, first during builds then on repeat.
+
+| Query | STRICT before → after | Paired changes | APPROXIMATE_512 before → after | Paired changes |
+| --- | --- | --- | --- | --- |
+| Boundary profiles | 44.88 → 44.39 | +1.52%, −1.23% | 49.86 → 49.52 | +1.70%, −0.72% |
+| Material components | 45.25 → 45.01 | +1.95%, −0.50% | 49.91 → 49.80 | +1.77%, −0.48% |
+| Display profiles | 58.96 → 57.97 | −0.15%, −1.73% | 64.02 → 63.36 | +0.35%, −1.14% |
+| Native ownership with finite vertices | 59.14 → 58.12 | −0.24%, −1.91% | 64.11 → 63.24 | +0.40%, −1.47% |
+
+The timing direction changed on several paths. These runs do not
+establish a general speedup. In the debug probe, allocating exactly
+one profile saved 216 requested bytes for grouping, single-component
+extraction and native ownership with finite vertices under both
+policies. Grouping held at 180 and 198 allocation requests respectively,
+falling from 12,754 to 12,538 bytes and 14,626 to 14,410 bytes.
+The other measured allocation totals were unchanged. Counts stop
+before destruction. All 28 successful results, four native-view
+declines, certainty receipts and dispatch traces matched the parent.
+Interrupted results are recorded separately.
+
+Development text grew from 17,231,779 to 17,233,067 bytes for the
+release probe and from 71,974,696 to 72,056,524 bytes for the debug
+probe including the tests. Peak memory and shipped size remain open.
+Recheck costs on multiple components, curved material and large hole
+counts before extrapolating. The 512-material PCB regression checks
+ownership without a paired cost comparison.
+
 ### Display parameters and profile ownership (26 December 2026)
 
 Keep the checked restrictions and shared profile assembly. Release

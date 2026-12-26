@@ -22,13 +22,16 @@ pub(super) fn native_loop_sample_point(
     subcurve_point_at(fragment, half, policy)
 }
 
-/// Seek a representative point on a boundary fragment in traversal order. Retain
-/// selected point evidence when its carrier supplies it. If every attempt declines,
-/// return the last reason. The sample lies on the boundary of the source loop.
+/// Seek a point on the boundary in traversal order. Materialized spans
+/// use their midpoint parameter. Retained spans use an interior scalar or
+/// their own selected point evidence. A geometric decline permits the next
+/// fragment. Return the last such reason if none succeeds, or Unsupported
+/// for an empty loop. Denied work and storage stop the search immediately.
 pub(super) fn retained_loop_sample_point_evidence(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurvePoint2>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     if boundary_loop.fragments().is_empty() {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     }
@@ -71,9 +74,11 @@ pub(super) fn retained_loop_sample_point_evidence(
                 fragment.representative_point_evidence(policy)?
             }
         };
-        match candidate {
-            Classification::Decided(point) => return Ok(Classification::Decided(point)),
-            Classification::Uncertain(reason) => last_reason = reason,
+        match classification_after_work(candidate) {
+            Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+                last_reason = reason
+            }
+            result => return Ok(result),
         }
     }
     Ok(Classification::Uncertain(last_reason))
@@ -96,45 +101,44 @@ pub(crate) fn classify_point_evidence_against_retained_loop(
             UncertaintyReason::BudgetExhausted,
         ));
     }
-    let direct = match point {
-        CurvePoint2(CurvePointData2::Exact(point)) => Some(classify_point_against_retained_loop(
-            boundary_loop,
-            point,
-            policy,
-        )?),
-        CurvePoint2(CurvePointData2::Algebraic(point)) => {
-            Some(match point.predicate_evaluator(policy)? {
-                Classification::Decided(predicate) => {
-                    if let Classification::Decided(bounds) =
-                        retained_loop_query_bounds(boundary_loop, policy)
-                        && algebraic_point_is_decided_outside_bounds(&predicate, &bounds, policy)?
-                    {
-                        Classification::Decided(ContourPointLocation::Outside)
-                    } else {
-                        classify_algebraic_point_against_retained_loop(
-                            boundary_loop,
-                            &predicate,
-                            FillRule::EvenOdd,
-                            true,
-                            policy,
-                        )?
+    let direct =
+        match point {
+            CurvePoint2(CurvePointData2::Exact(point)) => Some(
+                classify_point_against_retained_loop(boundary_loop, point, policy)?,
+            ),
+            CurvePoint2(CurvePointData2::Algebraic(point)) => {
+                Some(match point.predicate_evaluator(policy)? {
+                    Classification::Decided(predicate) => {
+                        if decided!(
+                            algebraic_point_outside_loop_bounds(&predicate, boundary_loop, policy)?,
+                            Ok
+                        ) {
+                            Classification::Decided(ContourPointLocation::Outside)
+                        } else {
+                            classify_algebraic_point_against_retained_loop(
+                                boundary_loop,
+                                &predicate,
+                                FillRule::EvenOdd,
+                                true,
+                                policy,
+                            )?
+                        }
                     }
-                }
-                Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            })
-        }
-        CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-        | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-        | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-        | CurvePoint2(
-            CurvePointData2::Similarity(_)
-            | CurvePointData2::Endpoint(_)
-            | CurvePointData2::Polynomial(_)
-            | CurvePointData2::RationalImage(_),
-        ) => None,
-    };
+                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                })
+            }
+            CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
+            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
+            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
+            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
+            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
+            | CurvePoint2(
+                CurvePointData2::Similarity(_)
+                | CurvePointData2::Endpoint(_)
+                | CurvePointData2::Polynomial(_)
+                | CurvePointData2::RationalImage(_),
+            ) => None,
+        };
     match direct.map(classification_after_work) {
         Some(decided @ Classification::Decided(_)) => Ok(decided),
         Some(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
@@ -198,28 +202,35 @@ pub(super) fn subcurve_control_hull_contains_point(
     }
 }
 
-/// Certify exclusion if either selected coordinate lies strictly beyond one box face.
-/// A point on a face or an inconclusive comparison supplies no such certificate.
-pub(super) fn algebraic_point_is_decided_outside_bounds(
+/// Exclude the selected point only when a coordinate is strictly outside
+/// a certified loop box. Missing bounds and undecided orders leave the
+/// point for a full ray test. Resource failures prevent that fallback.
+pub(super) fn algebraic_point_outside_loop_bounds(
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
-    bounds: &Aabb2,
+    boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
-) -> CurveResult<bool> {
+) -> CurveResult<Classification<bool>> {
+    let Some(bounds) = decided!(
+        optional_query_evidence(retained_loop_query_bounds(boundary_loop, policy)),
+        Ok
+    ) else {
+        return Ok(Classification::Decided(false));
+    };
     for (use_x, minimum, maximum) in [
         (true, bounds.min_x(), bounds.max_x()),
         (false, bounds.min_y(), bounds.max_y()),
     ] {
-        if matches!(
-            point.coordinate_order_to_real(use_x, minimum, policy)?,
-            Classification::Decided(std::cmp::Ordering::Less)
-        ) || matches!(
-            point.coordinate_order_to_real(use_x, maximum, policy)?,
-            Classification::Decided(std::cmp::Ordering::Greater)
-        ) {
-            return Ok(true);
+        for (face, outside) in [
+            (minimum, std::cmp::Ordering::Less),
+            (maximum, std::cmp::Ordering::Greater),
+        ] {
+            let order = point.coordinate_order_to_real(use_x, face, policy)?;
+            if decided!(optional_query_evidence(order), Ok) == Some(outside) {
+                return Ok(Classification::Decided(true));
+            }
         }
     }
-    Ok(false)
+    Ok(Classification::Decided(false))
 }
 
 /// Compare the selected query with oriented line endpoints, testing collinear
@@ -1530,18 +1541,6 @@ pub(super) fn classify_point_against_native_loop_after_bounds(
     )
 }
 
-/// Preserve denial from an optional query filter. An unresolved geometric
-/// predicate permits another witness, while a decided filter retains its value.
-fn optional_point_query<T>(result: Classification<T>) -> Classification<Option<T>> {
-    match classification_after_work(result) {
-        Classification::Decided(value) => Classification::Decided(Some(value)),
-        Classification::Uncertain(reason) if reason.is_resource_failure() => {
-            Classification::Uncertain(reason)
-        }
-        Classification::Uncertain(_) => Classification::Decided(None),
-    }
-}
-
 /// Check eligible fragments for boundary incidence, then try each candidate ray
 /// until one decides the requested fill. Return the last reason if all decline.
 pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
@@ -1552,7 +1551,7 @@ pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
 ) -> CurveResult<Classification<ContourPointLocation>> {
     for fragment in boundary_loop.fragments() {
         if decided!(
-            optional_point_query(subcurve_control_hull_contains_point(
+            optional_query_evidence(subcurve_control_hull_contains_point(
                 fragment, point, policy
             )),
             Ok
@@ -1561,7 +1560,7 @@ pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
             continue;
         }
         if decided!(
-            optional_point_query(subcurve_contains_point(fragment, point, policy)),
+            optional_query_evidence(subcurve_contains_point(fragment, point, policy)),
             Ok
         ) == Some(true)
         {
@@ -1657,7 +1656,7 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
         let bounds = decided!(retained_loop_query_bounds(boundary_loop, policy));
         bounds.contains_point_with_policy(point, &CurveContext::STRICT)
     });
-    if decided!(optional_point_query(within_box), Ok) == Some(false) {
+    if decided!(optional_query_evidence(within_box), Ok) == Some(false) {
         return Ok(Classification::Decided(ContourPointLocation::Outside));
     }
     for (fragment, evaluator) in boundary_loop
@@ -1667,7 +1666,7 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
     {
         if let BezierSplitFragment2::Materialized { curve, .. } = fragment
             && decided!(
-                optional_point_query(subcurve_control_hull_contains_point(curve, point, policy)),
+                optional_query_evidence(subcurve_control_hull_contains_point(curve, point, policy)),
                 Ok
             ) == Some(false)
         {
@@ -1676,7 +1675,7 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
         let incidence = policy.strict_predicate_pass(|| {
             retained_fragment_contains_point(fragment, evaluator.as_ref(), point, policy)
         })?;
-        if decided!(optional_point_query(incidence), Ok) == Some(true) {
+        if decided!(optional_query_evidence(incidence), Ok) == Some(true) {
             return Ok(Classification::Decided(ContourPointLocation::Boundary));
         }
     }
@@ -1954,13 +1953,16 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
         }
         let exact_parallel_curve = match fragment {
             BezierSplitFragment2::Polynomial(_) => None,
-            BezierSplitFragment2::AnalyticParallel(fragment) => match fragment
-                .parallel()
-                .exact_rational_parallel_component(policy)
-            {
-                Ok(Classification::Decided(Some(curve))) => Some(BezierSubcurve2::Rational(curve)),
-                Ok(Classification::Decided(None) | Classification::Uncertain(_)) | Err(_) => None,
-            },
+            BezierSplitFragment2::AnalyticParallel(fragment) => decided!(
+                crate::policy::optional_specialization(
+                    fragment
+                        .parallel()
+                        .exact_rational_parallel_component(policy)
+                        .unwrap_or_else(crate::policy::projection_failure)
+                ),
+                Ok
+            )
+            .map(BezierSubcurve2::Rational),
             BezierSplitFragment2::Materialized { .. }
             | BezierSplitFragment2::RetainedBezier { .. }
             | BezierSplitFragment2::AlgebraicChord(_)
@@ -2677,7 +2679,7 @@ pub(super) fn retained_loops_have_pairwise_disjoint_bounds(
     boundary_loops: &[CurveRegionBoundaryLoop2],
     policy: &CurveContext,
 ) -> Classification<bool> {
-    let mut bounds = Vec::<Aabb2>::with_capacity(boundary_loops.len());
+    let mut bounds: Vec<Aabb2> = decided!(crate::storage::workspace(boundary_loops.len()));
     for boundary_loop in boundary_loops {
         let current = match crate::policy::classification_after_work(retained_loop_query_bounds(
             boundary_loop,
@@ -2739,7 +2741,7 @@ pub(crate) fn retained_fragment_query_bounds(
     if let BezierSplitFragment2::AlgebraicChord(chord) = fragment {
         return chord
             .conservative_local_bounds_refined(0, policy)
-            .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported));
+            .unwrap_or_else(crate::policy::projection_failure);
     }
     let range = if matches!(fragment, BezierSplitFragment2::Materialized { .. }) {
         CurveParameterRange2::unit()

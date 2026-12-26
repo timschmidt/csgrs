@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Region queries now preserve resource failures when selecting a boundary
+  sample, rejecting a point by its bounds or assigning an owned hole.
+  Loop roles, profile lists and material component tables report refused
+  storage. Retrying after a refusal keeps the original boundary order.
 - Finite projection preserves work and storage failures while selecting
   display parameters, restricting retained curves and assigning sampled
   rings. Only a geometric decline permits fallback to projected hole

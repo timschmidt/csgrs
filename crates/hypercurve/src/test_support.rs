@@ -125,6 +125,61 @@ pub(crate) fn weighted_cubic() -> crate::RationalBezier2 {
     .unwrap()
 }
 
+/// The weighted cubic reaches (49/20, 9/4) at t = 1/2. Return along the
+/// chord with its midpoint as the quadratic control to close the cycle.
+pub(crate) fn cubic_loop(policy: &crate::CurveContext) -> crate::CurveRegionBoundaryLoop2 {
+    use crate::{
+        BezierParameter2, BezierSplitFragment2, BezierSubcurve2, CurveRegionBoundaryLoop2, Point2,
+    };
+    let start = BezierParameter2::Exact(r!(0));
+    let arc = BezierSplitFragment2::RetainedBezier {
+        start: start.clone(),
+        end: BezierParameter2::Exact(r!(1 / 2)),
+        reversed: false,
+        source_curve: BezierSubcurve2::Rational(weighted_cubic()),
+        start_image: None,
+        end_image: None,
+    };
+    let chord = BezierSplitFragment2::Materialized {
+        start,
+        end: BezierParameter2::Exact(r!(1)),
+        curve: BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+            Point2::new(r!(49 / 20), r!(9 / 4)),
+            Point2::new(r!(49 / 40), r!(9 / 8)),
+            pt!(0, 0),
+        )),
+    };
+    CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(vec![arc, chord], None, policy)
+        .unwrap()
+}
+
+/// Two positively oriented right triangles, one strictly inside the other.
+/// Even-odd fill selects a hole regardless of the input winding.
+pub(crate) fn perforated_triangle() -> crate::CurveRegion2 {
+    crate::CurveRegion2::try_from_boundary_paths(
+        &[triangle_path(0, 10), triangle_path(1, 2)],
+        crate::FillRule::EvenOdd,
+    )
+    .unwrap()
+}
+
+/// A positive right triangle with equal legs of length `n` at (x,x).
+/// Use small positive lengths and coordinates whose sums fit in i32.
+pub(crate) fn triangle_path(x: i32, n: i32) -> crate::CurvePath2 {
+    use crate::{CurvePath2, LineSeg2, Point2};
+    let v = [(x, x), (x + n, x), (x, x + n)].map(|(x, y)| Point2::from_values(x, y));
+    CurvePath2::try_new(
+        (0..3)
+            .map(|i| {
+                LineSeg2::try_new(v[i].clone(), v[(i + 1) % 3].clone())
+                    .unwrap()
+                    .into()
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
 /// Deny work explicitly, then check the operation observed that same refusal.
 pub(crate) fn after_denial(check: impl FnOnce()) {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
