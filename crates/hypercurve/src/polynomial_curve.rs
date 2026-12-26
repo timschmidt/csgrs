@@ -3,6 +3,7 @@
 use super::*;
 use crate::bezier_algebraic_image::parameter_representation;
 use crate::bezier_offset::BezierSimilarityPoint2;
+use crate::policy::optional_predicate;
 use crate::polynomial_point::PolynomialPoint2;
 use crate::{CurveLocation2, CurvePointLocations2, CurveSpanRange2};
 use crate::{UncertaintyReason, storage};
@@ -731,49 +732,88 @@ impl PolynomialCurveBranch2 {
         self.endpoints[usize::from(start == self.reversed)].clone()
     }
 
-    /// The proved affine view of this branch's image: `Some(None)` for the
-    /// source plane, `Some(Some(S))` when every retained rational map is
-    /// certified as an exact similarity (composed with the final transform),
-    /// and `None` when some map is not. The original maps and denominators
-    /// remain authoritative; the view only answers queries.
+    /// Legacy similarity query. The outer option discards all failure
+    /// reasons, including refusal of work or storage. The inner option
+    /// distinguishes an explicit similarity from the source chart.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use certify_similarity_view to preserve resource failures"
+    )]
     pub fn similarity_view(&self) -> Option<Option<Similarity2>> {
-        if self.maps.is_empty() {
-            return Some(self.transform.clone());
+        match self.certify_similarity_view() {
+            Classification::Decided(view) => Some(view),
+            Classification::Uncertain(_) => None,
         }
-        let mut maps = self.maps.iter();
-        let mut image = maps.next()?.rational_similarity()?;
-        for map in maps {
-            image = image.then(&map.rational_similarity()?);
-        }
-        if let Some(next) = &self.transform {
-            image = image.then(next);
-        }
-        Some(Some(image))
     }
 
-    /// Coefficients `[a, b, d, e, x, y]` of the image
+    /// Certify the composed similarity from the source plane into the image.
+    /// `Decided(None)` denotes the untransformed source. An explicit
+    /// identity transform remains `Decided(Some(_))`. Each retained
+    /// rational map must separately admit an exact similarity quotient.
+    ///
+    /// An unrecognized quotient or similarity gives no certificate.
+    /// Preserve the original maps and all denominator guards. A refused
+    /// rational grid or division row gives `StorageUnavailable`. Shared
+    /// work exhaustion gives `BudgetExhausted` before publication.
+    pub fn certify_similarity_view(&self) -> Classification<Option<Similarity2>> {
+        crate::policy::classify_with_work(|| {
+            let mut maps = self.maps.iter();
+            let Some(first) = maps.next() else {
+                return Classification::Decided(self.transform.clone());
+            };
+            let mut image = decided!(first.rational_similarity());
+            for map in maps {
+                image = image.then(&decided!(map.rational_similarity()));
+            }
+            if let Some(next) = &self.transform {
+                image = image.then(next);
+            }
+            Classification::Decided(Some(image))
+        })
+    }
+
+    /// Legacy affine query. Absence includes unavailable storage and work.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use certify_affine_view to preserve resource failures"
+    )]
+    pub fn affine_view(&self) -> Option<[Real; 6]> {
+        match self.certify_affine_view() {
+            Classification::Decided(view) => Some(view),
+            Classification::Uncertain(_) => None,
+        }
+    }
+
+    /// Certify coefficients `[a, b, d, e, x, y]` of the image
     /// `(a*u + b*v + x, d*u + e*v + y)` of a source point `(u, v)`.
-    /// Each retained rational map must admit a rational affine quotient and
+    /// Each retained map must admit a rational affine quotient and
     /// their composition must be nonsingular. The final certified similarity
     /// may have algebraic coefficients. Original denominator guards still apply.
-    pub fn affine_view(&self) -> Option<[Real; 6]> {
-        self.oriented_affine_view().map(|(matrix, _)| matrix)
+    ///
+    /// A singular or unrecognized composition gives no inverse witness.
+    /// A refused grid or quotient row gives `StorageUnavailable`. Shared
+    /// work exhaustion gives `BudgetExhausted`. Neither permits fallback.
+    pub fn certify_affine_view(&self) -> Classification<[Real; 6]> {
+        crate::policy::classify_with_work(|| self.oriented_affine_view().map(|(matrix, _)| matrix))
     }
 
-    /// Affine view admitted by the world-chart loop and cross-chart resultant
-    /// paths, which are qualified for a rational composed determinant.
-    pub(crate) fn rational_determinant_affine_view(&self) -> Option<[Real; 6]> {
-        let image = self.affine_view()?;
-        if self.transform.is_some() {
-            let [a, b, d, e, _, _] = &image;
-            (a * e - b * d).exact_rational_normal_form()?;
-        }
-        Some(image)
+    /// World-chart loops and cross-chart resultants need a rational
+    /// composed determinant. Only a geometric decline permits fallback.
+    pub(crate) fn rational_determinant_affine_view(&self) -> Classification<Option<[Real; 6]>> {
+        optional_predicate(self.certify_affine_view()).map(|view| {
+            view.filter(|image| {
+                if self.transform.is_none() {
+                    return true;
+                }
+                let [a, b, d, e, _, _] = image;
+                (a * e - b * d).exact_rational_normal_form().is_some()
+            })
+        })
     }
 
     /// Compose the rational affine quotients, certify their determinant, then
     /// carry its sign through the final similarity using its certified orientation.
-    fn oriented_affine_view(&self) -> Option<([Real; 6], bool)> {
+    fn oriented_affine_view(&self) -> Classification<([Real; 6], bool)> {
         let then = |first: [Real; 6], [a2, b2, d2, e2, x2, y2]: [Real; 6]| {
             let [a1, b1, d1, e1, x1, y1] = first;
             [
@@ -794,12 +834,14 @@ impl PolynomialCurveBranch2 {
             Real::zero(),
         ];
         for map in &self.maps {
-            image = then(image, map.rational_affine()?);
+            image = then(image, decided!(map.rational_affine()));
         }
         let [a, b, d, e, _, _] = &image;
-        let determinant = (a * e - b * d).exact_rational_normal_form()?;
+        let Some(determinant) = (a * e - b * d).exact_rational_normal_form() else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
         if determinant.is_zero() {
-            return None;
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
         }
         let mut reverses = determinant.is_negative();
         if let Some(transform) = &self.transform {
@@ -817,19 +859,23 @@ impl PolynomialCurveBranch2 {
                 ],
             );
         }
-        Some((image, reverses))
+        Classification::Decided((image, reverses))
     }
 
     /// Whether every retained map is certified as an exact affine map with
     /// a nonzero determinant, so the branch's image is an injective affine
     /// image of the source branch.
-    pub(crate) fn has_injective_affine_view(&self) -> bool {
-        self.maps.iter().all(|map| {
-            // The certified coefficients are exact rationals, so the
-            // determinant's zero test is decided.
-            map.rational_affine()
-                .is_some_and(|[a, b, d, e, _, _]| !(&a * &e - &b * &d).definitely_zero())
-        })
+    pub(crate) fn has_injective_affine_view(&self) -> Classification<bool> {
+        for map in &self.maps {
+            let Some([a, b, d, e, _, _]) = decided!(optional_predicate(map.rational_affine()))
+            else {
+                return Classification::Decided(false);
+            };
+            if (&a * &e - &b * &d).definitely_zero() {
+                return Classification::Decided(false);
+            }
+        }
+        Classification::Decided(true)
     }
 
     /// Whether this branch lies in its polynomial's own plane.
@@ -849,10 +895,10 @@ impl PolynomialCurveBranch2 {
         // A retained rational definition may encode a similarity, including
         // a guarded identity. Use its proved affine view only for the query;
         // returned points still replay every original map and denominator.
-        let Some(transform) = self.similarity_view() else {
+        let Some(transform) = decided(optional_predicate(self.certify_similarity_view()))? else {
             // Other exact nonsingular affine views pull the line's authored
             // endpoints back through the inverse map.
-            let Some((inverse, reverses)) = self.inverse_affine_view() else {
+            let Some((inverse, reverses)) = decided(self.inverse_affine_view())? else {
                 // A nonlinear rational image: section the source branch
                 // with the line's exact pullback curve.
                 return self.pullback_line_sections(line, policy);
@@ -1159,13 +1205,13 @@ impl PolynomialCurveBranch2 {
     /// after certifying each map injective on an enclosure of the complete
     /// preceding image. A missing certificate does not assert
     /// that the image self-intersects. The certificate is recomputed per call.
-    pub(crate) fn injective_image_orientation(&self) -> Option<bool> {
+    pub(crate) fn injective_image_orientation(&self) -> Classification<Option<bool>> {
         let domain = self.topology().domain();
-        let Classification::Decided(rectangle) = crate::Aabb2::from_points(&[
+        let Some(rectangle) = decided!(optional_predicate(crate::Aabb2::from_points(&[
             crate::Point2::new(domain.first[0].clone(), domain.second[0].clone()),
             crate::Point2::new(domain.first[1].clone(), domain.second[1].clone()),
-        ]) else {
-            return None;
+        ]))) else {
+            return Classification::Decided(None);
         };
         self.injective_image_orientation_on(&rectangle)
     }
@@ -1173,48 +1219,67 @@ impl PolynomialCurveBranch2 {
     /// A nonconstant affine coordinate in the graph's source abscissa proves
     /// injectivity of this one branch even if its surrounding plane map folds.
     /// This does not certify a common chart for two different branches.
-    pub(crate) fn has_injective_parameter_coordinate(&self) -> bool {
-        (0..2).any(|axis| {
+    /// Refused division rows block the other axis and further fallback.
+    pub(crate) fn has_injective_parameter_coordinate(&self) -> Classification<bool> {
+        for axis in 0..2 {
             let Some((numerator, denominator)) = self.coordinate_form(axis) else {
-                return false;
+                continue;
             };
             let Some(quotient) =
-                hypersolve::divide_bivariate_polynomial_exact(&numerator, &denominator)
+                decided!(optional_predicate(numerator.exact_quotient(&denominator)))
             else {
-                return false;
+                continue;
             };
-            for (i, row) in quotient.coefficients.iter().enumerate() {
-                for (j, coefficient) in row.iter().enumerate() {
-                    if (i > 1 || j > 0) && !coefficient.definitely_zero() {
-                        return false;
-                    }
-                }
+            if quotient.coefficients.iter().enumerate().any(|(i, row)| {
+                row.iter()
+                    .enumerate()
+                    .any(|(j, c)| (i > 1 || j > 0) && !c.definitely_zero())
+            }) {
+                continue;
             }
-            quotient
+            if quotient
                 .coefficients
                 .get(1)
                 .and_then(|row| row.first())
                 .and_then(Real::exact_rational_normal_form)
                 .is_some_and(|slope| !slope.is_zero())
-        })
+            {
+                return Classification::Decided(true);
+            }
+        }
+        Classification::Decided(false)
     }
 
     /// One shared convex source enclosure is required for comparing images
-    /// of different branches; separate injectivity certificates do not suffice.
-    pub(crate) fn injective_image_orientation_on(&self, rectangle: &crate::Aabb2) -> Option<bool> {
+    /// of different branches. Each map consumes the previous box. A declined
+    /// certificate permits another chart, while resource failures stop here.
+    pub(crate) fn injective_image_orientation_on(
+        &self,
+        rectangle: &crate::Aabb2,
+    ) -> Classification<Option<bool>> {
         let mut rectangle = rectangle.clone();
         let mut reverses = false;
         for map in &self.maps {
-            reverses ^= map.certify_injective_orientation_on(&rectangle).ok()?;
-            rectangle = map.bounds(&rectangle).ok()?;
+            let Some(orientation) = decided!(crate::policy::optional_coordinate_proof(
+                ExactCurveError::classify_result(map.certify_injective_orientation_on(&rectangle))
+            )) else {
+                return Classification::Decided(None);
+            };
+            reverses ^= orientation;
+            let Some(next) = decided!(crate::policy::optional_coordinate_proof(
+                ExactCurveError::classify_result(map.propagated_bounds(&rectangle))
+            )) else {
+                return Classification::Decided(None);
+            };
+            rectangle = next;
         }
-        Some(
+        Classification::Decided(Some(
             reverses
                 ^ self
                     .transform
                     .as_ref()
                     .is_some_and(Similarity2::reverses_orientation),
-        )
+        ))
     }
 
     /// Compare the retained sequence of rational maps and final similarity structurally.
@@ -1224,9 +1289,11 @@ impl PolynomialCurveBranch2 {
 
     /// The inverse `[a, b, d, e, x, y]` of the exact affine view, and whether
     /// the view reverses orientation.
-    pub(crate) fn inverse_affine_view(&self) -> Option<([Real; 6], bool)> {
-        let (image, reverses) = self.oriented_affine_view()?;
-        Some((crate::transform::inverse_affine(image)?, reverses))
+    pub(crate) fn inverse_affine_view(&self) -> Classification<Option<([Real; 6], bool)>> {
+        optional_predicate(self.oriented_affine_view()).map(|view| {
+            let (image, reverses) = view?;
+            Some((crate::transform::inverse_affine(image)?, reverses))
+        })
     }
 
     /// Consumes an already certified source-chart support without a forward
@@ -1670,9 +1737,9 @@ impl PolynomialCurveBranch2 {
         // preimages; maps certified as exact similarities give their composed
         // affine view, while the final incidence check below still replays the
         // authoritative maps through `map_point`.
-        let Some(view) = self.similarity_view() else {
+        let Some(view) = decided(optional_predicate(self.certify_similarity_view()))? else {
             // Other exact nonsingular affine views invert the same way.
-            let Some(([a, b, d, e, x, y], _)) = self.inverse_affine_view() else {
+            let Some(([a, b, d, e, x, y], _)) = decided(self.inverse_affine_view())? else {
                 return self.nonlinear_point_parameter(point, policy);
             };
             return self.located_parameter(point, [a, b, x], [d, e, y], policy);
@@ -1701,7 +1768,9 @@ impl PolynomialCurveBranch2 {
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Option<Vec<CurveParameter2>>> {
-        if self.similarity_view().is_some() || self.inverse_affine_view().is_some() {
+        if decided(optional_predicate(self.certify_similarity_view()))?.is_some()
+            || decided(self.inverse_affine_view())?.is_some()
+        {
             return Ok(Some(match self.point_parameter(point, policy)? {
                 Some(parameter) => decided(storage::singleton(parameter))?,
                 None => Vec::new(),
@@ -1761,7 +1830,7 @@ impl PolynomialCurveBranch2 {
         // existing inverse-chart fast paths when this temporary image is valid.
         if hypersolve::bivariate_arithmetic::bivariate_active_total_degree(map.denominator())
             == Some(0)
-            && map.rational_affine().is_some()
+            && decided(optional_predicate(map.rational_affine()))?.is_some()
         {
             return self
                 .mapped_branch(map)?
@@ -1905,7 +1974,7 @@ impl PolynomialCurveBranch2 {
         map: Option<&crate::RationalMap2>,
         common: &mut [mapped_chord::CommonSectionAttempt2; 2],
     ) -> ExactCurveResult<Vec<CurveParameter2>> {
-        if map.is_none() && self.injective_image_orientation().is_some() {
+        if map.is_none() && decided(self.injective_image_orientation())?.is_some() {
             let mut source = Some(point.clone());
             if let Some(transform) = &self.transform {
                 source = match point.definition() {
@@ -2401,7 +2470,7 @@ impl PolynomialCurveBranch2 {
     /// failures.
     fn image_box(&self, mut bounds: Aabb2) -> ExactCurveResult<Aabb2> {
         for map in &self.maps {
-            bounds = map.bounds(&bounds)?;
+            bounds = map.propagated_bounds(&bounds)?;
         }
         let mut corners = decided(storage::workspace(4))?;
         for x in [bounds.min().x(), bounds.max().x()] {

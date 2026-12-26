@@ -226,29 +226,37 @@ fn shared_chart(
         return Ok(Some(SharedChart::Similarity(view)));
     }
     // Equal exact nonsingular affine views also share one source chart.
-    let (Some(a), Some(b)) = (first.affine_view(), second.affine_view()) else {
+    let (Some(a), Some(b)) = (
+        decided(crate::policy::optional_predicate(
+            first.certify_affine_view(),
+        ))?,
+        decided(crate::policy::optional_predicate(
+            second.certify_affine_view(),
+        ))?,
+    ) else {
         // A shared nonlinear map must be injective on one convex rectangle
         // containing BOTH domains. Separate certificates do not exclude two
         // disjoint source pieces having intersecting images.
         if !first.same_image_maps(second) {
             return Ok(None);
         }
-        let corners = [first, second]
-            .into_iter()
-            .flat_map(|branch| {
-                let domain = branch.topology().domain();
-                [
-                    crate::Point2::new(domain.first[0].clone(), domain.second[0].clone()),
-                    crate::Point2::new(domain.first[1].clone(), domain.second[1].clone()),
-                ]
-            })
-            .collect::<Vec<_>>();
-        return Ok(match crate::Aabb2::from_points(&corners) {
-            Classification::Decided(rectangle) => first
-                .injective_image_orientation_on(&rectangle)
-                .map(SharedChart::Injective),
-            Classification::Uncertain(_) => None,
+        let [[a, b], [c, d]] = [first, second].map(|branch| {
+            let domain = branch.topology().domain();
+            [
+                crate::Point2::new(domain.first[0].clone(), domain.second[0].clone()),
+                crate::Point2::new(domain.first[1].clone(), domain.second[1].clone()),
+            ]
         });
+        let corners = [a, b, c, d];
+        let Some(rectangle) = decided(crate::policy::optional_predicate(
+            crate::Aabb2::from_points(&corners),
+        ))?
+        else {
+            return Ok(None);
+        };
+        return Ok(
+            decided(first.injective_image_orientation_on(&rectangle))?.map(SharedChart::Injective)
+        );
     };
     let same = policy.strict_predicate_pass(|| -> ExactCurveResult<bool> {
         for (a, b) in a.iter().zip(&b) {
@@ -261,7 +269,7 @@ fn shared_chart(
     if !same {
         return Ok(None);
     }
-    let Some((inverse, reverses)) = first.inverse_affine_view() else {
+    let Some((inverse, reverses)) = decided(first.inverse_affine_view())? else {
         return Ok(None);
     };
     Ok(Some(SharedChart::Affine(
@@ -279,8 +287,14 @@ fn shared_similarity(
     // Retained rational maps certified as exact similarities contribute their
     // composed affine view; returned points still evaluate each branch's
     // authoritative definition.
-    let (Some(first_view), Some(second_view)) = (first.similarity_view(), second.similarity_view())
-    else {
+    let (Some(first_view), Some(second_view)) = (
+        decided(crate::policy::optional_predicate(
+            first.certify_similarity_view(),
+        ))?,
+        decided(crate::policy::optional_predicate(
+            second.certify_similarity_view(),
+        ))?,
+    ) else {
         return Ok(None);
     };
     let coefficients = |view: &Option<Similarity2>| {
@@ -387,8 +401,8 @@ fn cross_chart_candidates(
     policy: &CurveContext,
 ) -> ExactCurveResult<Option<Vec<(CurveParameter2, CurvePoint2)>>> {
     let (Some(view), Some(other_view)) = (
-        own.rational_determinant_affine_view(),
-        other.rational_determinant_affine_view(),
+        decided(own.rational_determinant_affine_view())?,
+        decided(other.rational_determinant_affine_view())?,
     ) else {
         return Ok(None);
     };

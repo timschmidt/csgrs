@@ -73,7 +73,13 @@ impl CurveSourceSpan2 {
                 // map certified as an exact similarity (its original quotient
                 // still authoritative) is injective. Other rational maps may
                 // collapse the branch.
-                if branch.similarity_view().is_some() || branch.has_injective_affine_view() {
+                if decided(
+                    crate::policy::optional_predicate(branch.certify_similarity_view()),
+                    family,
+                )?
+                .is_some()
+                    || decided(branch.has_injective_affine_view(), family)?
+                {
                     Classification::Decided(None)
                 } else {
                     // A continuous image whose two endpoints are certified
@@ -84,6 +90,9 @@ impl CurveSourceSpan2 {
                         .strict_predicate_pass(|| curve.start().same_point(&curve.end(), policy))
                     {
                         Classification::Decided(false) => Classification::Decided(None),
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            Classification::Uncertain(reason)
+                        }
                         _ => Classification::Uncertain(UncertaintyReason::Unsupported),
                     }
                 }

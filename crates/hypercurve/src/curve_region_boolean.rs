@@ -2323,7 +2323,13 @@ fn injective_source_loop(
         // Keep the world-chart arrangement for affine images with rational
         // determinant, including the source chart itself. Other common images
         // can use the source winding and a certified orientation below.
-        if branch.rational_determinant_affine_view().is_some() {
+        if ExactCurveError::decided_for(
+            CurveOperation2::Classification,
+            curve.family(),
+            branch.rational_determinant_affine_view(),
+        )?
+        .is_some()
+        {
             return Ok(None);
         }
         let domain = branch.topology().domain();
@@ -2340,7 +2346,12 @@ fn injective_source_loop(
                 }
             }
             None => {
-                let Some(reverses) = branch.injective_image_orientation() else {
+                let Some(reverses) = ExactCurveError::decided_for(
+                    CurveOperation2::Classification,
+                    curve.family(),
+                    branch.injective_image_orientation(),
+                )?
+                else {
                     return Ok(None);
                 };
                 sources = ExactCurveError::decided_for(

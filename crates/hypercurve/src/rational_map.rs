@@ -1,14 +1,14 @@
 //! Rational plane images keep the joint source and the original pole guards.
 
 use hypersolve::bivariate_arithmetic::{
-    bivariate_active_total_degree, bivariate_add, bivariate_homogeneous_compose,
-    bivariate_multiply, bivariate_parameter_derivative, bivariate_scale, bivariate_subtract,
+    bivariate_active_total_degree, bivariate_homogeneous_compose, bivariate_scale,
 };
 use hypersolve::{BivariatePolynomial, CurveResultantParameter, RealInterval};
 
 use crate::{
-    Aabb2, CurveContext, CurveError, CurveFamily2, CurveOperation2, CurvePoint2, CurvePointData2,
-    ExactCurveError, ExactCurveResult, Point2, Real, Similarity2, UncertaintyReason,
+    Aabb2, Classification, CurveContext, CurveError, CurveFamily2, CurveOperation2, CurvePoint2,
+    CurvePointData2, ExactCurveError, ExactCurveResult, Point2, Real, Similarity2,
+    UncertaintyReason,
 };
 
 /// A rational map `(x(u,v)/w(u,v), y(u,v)/w(u,v))`.
@@ -40,6 +40,33 @@ fn box_proof_after_work<T>(value: T) -> ExactCurveResult<T> {
         CurveOperation2::Construction,
         CurveFamily2::ImplicitPolynomial,
         crate::policy::decided_after_work(value),
+    )
+}
+
+/// Convert ragged rows to stored rational values without changing
+/// padding. A missing normal form permits another proof. A refused
+/// table or row stops the request before division.
+fn rational_grid(p: &BivariatePolynomial) -> Classification<BivariatePolynomial> {
+    let mut grid = decided!(crate::storage::workspace(p.coefficients.len()));
+    for row in &p.coefficients {
+        let mut converted = decided!(crate::storage::workspace(row.len()));
+        for value in row {
+            let Some(rational) = value.exact_rational_normal_form() else {
+                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            };
+            converted.push(Real::new(rational));
+        }
+        grid.push(converted);
+    }
+    Classification::Decided(BivariatePolynomial::new(grid))
+}
+
+/// A refused Jacobian table or coefficient row blocks the certificate.
+fn storage_error(_: std::collections::TryReserveError) -> ExactCurveError {
+    ExactCurveError::blocked(
+        CurveOperation2::Construction,
+        CurveFamily2::ImplicitPolynomial,
+        UncertaintyReason::StorageUnavailable,
     )
 }
 
@@ -75,37 +102,28 @@ impl RationalMap2 {
         &self.denominator
     }
 
-    /// A sufficient exact similarity view for a map with rational coefficients.
-    /// This does not replace the definition or discharge its denominator guard.
-    /// Callers must retain the original admitted map and its source domain.
-    pub(crate) fn rational_similarity(&self) -> Option<Similarity2> {
-        let [a, b, d, e, x, y] = self.rational_affine()?;
-        Similarity2::try_from_real_affine(a, b, d, e, x, y).ok()
+    /// Recognize a similarity after rational affine division. The original
+    /// map and its weight remain authoritative, including removable poles.
+    pub(crate) fn rational_similarity(&self) -> Classification<Similarity2> {
+        let [a, b, d, e, x, y] = decided!(self.rational_affine());
+        match Similarity2::try_from_real_affine(a, b, d, e, x, y) {
+            Ok(map) => Classification::Decided(map),
+            Err(error) => crate::policy::projection_failure(error),
+        }
     }
 
-    /// The exact affine coefficients `[a, b, d, e, x, y]` of `(a u + b v + x,
-    /// d u + e v + y)` when this map's rational quotients are affine.
-    pub(crate) fn rational_affine(&self) -> Option<[Real; 6]> {
-        let rational = |p: &BivariatePolynomial| -> Option<BivariatePolynomial> {
-            Some(BivariatePolynomial::new(
-                p.coefficients
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|value| value.exact_rational_normal_form().map(Real::new))
-                            .collect()
-                    })
-                    .collect::<Option<Vec<_>>>()?,
-            ))
-        };
-        let denominator = rational(&self.denominator)?;
-        let affine = |numerator: &BivariatePolynomial| -> Option<[Real; 3]> {
-            let quotient =
-                hypersolve::divide_bivariate_polynomial_exact(&rational(numerator)?, &denominator)?;
+    /// Recover the coefficients of (au + bv + x, du + ev + y) by exact
+    /// division over stored rational forms. A singular matrix is allowed
+    /// here. Failure to recognize a quotient supplies no inverse witness.
+    pub(crate) fn rational_affine(&self) -> Classification<[Real; 6]> {
+        let denominator = decided!(rational_grid(&self.denominator));
+        let affine = |numerator: &BivariatePolynomial| {
+            let numerator = decided!(rational_grid(numerator));
+            let quotient = decided!(numerator.exact_quotient(&denominator));
             for (i, row) in quotient.coefficients.iter().enumerate() {
                 for (j, value) in row.iter().enumerate() {
                     if i + j > 1 && !value.definitely_zero() {
-                        return None;
+                        return Classification::Uncertain(UncertaintyReason::Unsupported);
                     }
                 }
             }
@@ -117,11 +135,11 @@ impl RationalMap2 {
                     .cloned()
                     .unwrap_or_else(Real::zero)
             };
-            Some([coefficient(1, 0), coefficient(0, 1), coefficient(0, 0)])
+            Classification::Decided([coefficient(1, 0), coefficient(0, 1), coefficient(0, 0)])
         };
-        let [a, b, x] = affine(&self.numerators[0])?;
-        let [d, e, y] = affine(&self.numerators[1])?;
-        Some([a, b, d, e, x, y])
+        let [a, b, x] = decided!(affine(&self.numerators[0]));
+        let [d, e, y] = decided!(affine(&self.numerators[1]));
+        Classification::Decided([a, b, d, e, x, y])
     }
 
     /// The affine map `(a u + b v + x, d u + e v + y)` with unit weight.
@@ -196,6 +214,34 @@ impl RationalMap2 {
         ))
     }
 
+    /// Carry an admitted image box into a subsequent operation. After
+    /// checking the original guard, remove dependency on a common weight
+    /// when both quotients are affine. Independent numerator and weight
+    /// bounds can otherwise invent a pole in the next map's input box.
+    /// Keep the conservative enclosure if the sharper proof declines.
+    pub(crate) fn propagated_bounds(&self, domain: &Aabb2) -> ExactCurveResult<Aabb2> {
+        let enclosure = self.bounds(domain)?;
+        if matches!(self.denominator.coefficients.as_slice(), [row] if row.len() == 1) {
+            return Ok(enclosure);
+        }
+        let Some([a, b, d, e, x, y]) = self.guarded_affine()? else {
+            return box_proof_after_work(enclosure);
+        };
+        let [u, v] = axes(domain);
+        let coordinate = |a, b, offset| {
+            let left = RealInterval::evaluate_power_basis(&[offset, a], &u)?;
+            let right = RealInterval::evaluate_power_basis(&[Real::zero(), b], &v)?;
+            Some(left.add(&right))
+        };
+        let (Some(x), Some(y)) = (coordinate(a, b, x), coordinate(d, e, y)) else {
+            return box_proof_after_work(enclosure);
+        };
+        box_proof_after_work(Aabb2::new_unchecked(
+            Point2::new(x.lower, y.lower),
+            Point2::new(x.upper, y.upper),
+        ))
+    }
+
     /// Proves injectivity on a convex rectangle by strict monotonicity after
     /// a constant invertible linear change of image coordinates.
     ///
@@ -204,10 +250,15 @@ impl RationalMap2 {
     /// Exact interval bounds prove that the symmetric part of its Jacobian
     /// is positive definite everywhere. Integrating the positive quadratic
     /// form along the segment between distinct points proves distinct images.
+    /// If this enclosure is inconclusive, exact division can still prove
+    /// a nonsingular affine quotient. Both proofs require the original
+    /// denominator guard over the entire box.
     /// A blocker means this sufficient certificate was unavailable; it does
     /// not assert noninjectivity. Strict scalar predicates govern precision.
     /// The box and orientation checks respect shared work refusals. There
     /// is no separate cap on coefficient growth or total work here.
+    /// Refused Jacobian grids produce `StorageUnavailable`. Individual
+    /// scalar operations may allocate separately.
     pub fn certify_injective_on(&self, domain: &Aabb2) -> ExactCurveResult<()> {
         self.certify_injective_orientation_on(domain).map(|_| ())
     }
@@ -216,7 +267,8 @@ impl RationalMap2 {
     /// orientation on the rectangle. The certificate makes the normalized
     /// Jacobian's determinant positive throughout, so the homogeneous
     /// Jacobian's sign, a positive square multiple of the map's, is that of
-    /// its exact midpoint value.
+    /// its exact midpoint value. The same work and storage failures as
+    /// [`Self::certify_injective_on`] stop the orientation proof.
     pub fn certify_injective_orientation_on(&self, domain: &Aabb2) -> ExactCurveResult<bool> {
         self.bounds(domain)?;
         let axes = axes(domain);
@@ -227,19 +279,21 @@ impl RationalMap2 {
                 upper: mid,
             }
         });
-        let derivative = |p, axis| bivariate_parameter_derivative(p, axis);
-        let jacobian: [[BivariatePolynomial; 2]; 2] = std::array::from_fn(|i| {
-            [
-                CurveResultantParameter::First,
-                CurveResultantParameter::Second,
-            ]
-            .map(|axis| {
-                bivariate_subtract(
-                    &bivariate_multiply(&derivative(&self.numerators[i], axis), &self.denominator),
-                    &bivariate_multiply(&self.numerators[i], &derivative(&self.denominator, axis)),
-                )
-            })
-        });
+        let row = |n: &BivariatePolynomial| -> Result<_, std::collections::TryReserveError> {
+            let entry = |axis| {
+                let left = n.partial_derivative(axis)?.product(&self.denominator)?;
+                let right = n.product(&self.denominator.partial_derivative(axis)?)?;
+                left.difference(&right)
+            };
+            Ok([
+                entry(CurveResultantParameter::First)?,
+                entry(CurveResultantParameter::Second)?,
+            ])
+        };
+        let jacobian = [
+            row(&self.numerators[0]).map_err(storage_error)?,
+            row(&self.numerators[1]).map_err(storage_error)?,
+        ];
         let mut midpoint = [[Real::zero(), Real::zero()], [Real::zero(), Real::zero()]];
         for i in 0..2 {
             for j in 0..2 {
@@ -270,31 +324,64 @@ impl RationalMap2 {
                 &midpoint[0][0] * &reciprocal,
             ],
         ];
-        let normalized: [[BivariatePolynomial; 2]; 2] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                bivariate_add(
-                    &bivariate_scale(jacobian[0][j].clone(), &inverse[i][0]),
-                    &bivariate_scale(jacobian[1][j].clone(), &inverse[i][1]),
-                )
-            })
-        });
-        let off_diagonal = bivariate_add(&normalized[0][1], &normalized[1][0]);
-        let determinant = bivariate_subtract(
-            &bivariate_scale(
-                bivariate_multiply(&normalized[0][0], &normalized[1][1]),
-                &Real::from(4),
-            ),
-            &bivariate_multiply(&off_diagonal, &off_diagonal),
-        );
-        for polynomial in [&normalized[0][0], &normalized[1][1], &determinant] {
+        // The first row borrows the original Jacobian. Its second
+        // and last use can consume all four grids without another copy.
+        let combine = |a: BivariatePolynomial, b: BivariatePolynomial, i: usize| {
+            bivariate_scale(a, &inverse[i][0])
+                .sum(&bivariate_scale(b, &inverse[i][1]))
+                .map_err(storage_error)
+        };
+        let copy = |p| {
+            ExactCurveError::decided_for(
+                CurveOperation2::Construction,
+                CurveFamily2::ImplicitPolynomial,
+                crate::storage::copy_bivariate(p),
+            )
+        };
+        let [[a, b], [c, d]] = jacobian;
+        let xx = combine(copy(&a)?, copy(&c)?, 0)?;
+        let xy = combine(copy(&b)?, copy(&d)?, 0)?;
+        let yx = combine(a, c, 1)?;
+        let yy = combine(b, d, 1)?;
+        let off_diagonal = xy.sum(&yx).map_err(storage_error)?;
+        let determinant = bivariate_scale(xx.product(&yy).map_err(storage_error)?, &Real::from(4))
+            .difference(&off_diagonal.product(&off_diagonal).map_err(storage_error)?)
+            .map_err(storage_error)?;
+        for polynomial in [&xx, &yy, &determinant] {
             if RealInterval::evaluate_bivariate_power_basis(polynomial, &axes[0], &axes[1])
                 .and_then(|interval| interval.strict_nonzero_sign())
                 != Some(hyperreal::RealSign::Positive)
             {
-                return Err(blocked());
+                return self.guarded_affine_orientation();
             }
         }
         box_proof_after_work(orientation == hyperreal::RealSign::Negative)
+    }
+
+    /// Recover orientation when the interval determinant straddles
+    /// zero despite an affine quotient. The caller has already proved
+    /// the original weight nonzero on the entire rectangle. Only a
+    /// nonzero constant determinant proves injectivity in this case.
+    fn guarded_affine_orientation(&self) -> ExactCurveResult<bool> {
+        box_proof_after_work(())?;
+        let [a, b, d, e, _, _] = self.guarded_affine()?.ok_or_else(blocked)?;
+        let determinant = (a * e - b * d)
+            .exact_rational_normal_form()
+            .ok_or_else(blocked)?;
+        if determinant.is_zero() {
+            return Err(blocked());
+        }
+        box_proof_after_work(determinant.is_negative())
+    }
+
+    /// After the box guard succeeds, only a non-resource decline
+    /// permits continuing without an affine quotient.
+    fn guarded_affine(&self) -> ExactCurveResult<Option<[Real; 6]>> {
+        ExactCurveError::decided_for(
+            CurveOperation2::Construction,
+            CurveFamily2::ImplicitPolynomial,
+            crate::policy::optional_predicate(self.rational_affine()),
+        )
     }
 }
 

@@ -510,7 +510,7 @@ pub(crate) fn circular_arc_of(curve: &Curve2) -> GeometryResult<Option<hypercurv
     let Some(branch) = original.polynomial_branch() else {
         return Ok(None);
     };
-    let Some(view) = branch.similarity_view() else {
+    let Some(view) = super::planar_image::optional_chart(branch.certify_similarity_view())? else {
         return Ok(None);
     };
     let equation = branch.topology().geometric_equation();
@@ -613,7 +613,7 @@ pub(crate) fn source_circular_arc(
     let Some(branch) = original.polynomial_branch() else {
         return Ok(None);
     };
-    let Some(view) = branch.affine_view() else {
+    let Some(view) = super::planar_image::optional_chart(branch.certify_affine_view())? else {
         return Ok(None);
     };
     let equation = branch.topology().geometric_equation();
@@ -700,7 +700,9 @@ pub(crate) fn polynomial_graph_piece(curve: &Curve2) -> GeometryResult<Option<Gr
     let Some(branch) = original.polynomial_branch() else {
         return Ok(None);
     };
-    let Some([a, b, d, e, x, y]) = branch.affine_view() else {
+    let Some([a, b, d, e, x, y]) =
+        super::planar_image::optional_chart(branch.certify_affine_view())?
+    else {
         return Ok(None);
     };
     let equation = branch.topology().geometric_equation();

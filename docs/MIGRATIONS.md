@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Guarded rational charts (2026-12-26)
+
+Hypercurve 0.4.0 deprecates two `PolynomialCurveBranch2` queries for
+one release. Both old queries report `None` on resource failure.
+
+| Replace | With | Meaning of a decided result |
+| --- | --- | --- |
+| `affine_view()` | `certify_affine_view()` | `[a, b, d, e, x, y]` maps `(u,v)` to `(au+bv+x, du+ev+y)` with nonzero determinant |
+| `similarity_view()` | `certify_similarity_view()` | `None` for the source chart, `Some(transform)` for an explicit composition, even an identity |
+
+Match on `Classification`. If an `Uncertain(reason)` has
+`reason.is_resource_failure()`, propagate it and retry with the
+original branch when resources are available. Other declines leave
+the chart unproved and permit another exact method. HyperBREP reports
+resource refusals from these queries as
+`GeometryError::PlanarClassificationUnresolved(reason)`.
+
+Keep the original map sequence. A common polynomial weight can divide
+both numerators exactly and still exclude points. For example,
+`(x², xy)/x` is the identity only where `x ≠ 0`. A box crossing that
+line still fails the whole-box certificate. Conversely, a strictly
+positive common weight may allow a tighter box for a subsequent map.
+Retry earlier blocked compositions using the original definitions.
+
 ## Polynomial sections and vertical events (2026-12-26)
 
 Hypercurve 0.4.0 now recovers a graph endpoint even when the full

@@ -3,6 +3,7 @@
 use super::*;
 use crate::{CurvePointDefinition2, PolynomialCurveSet2};
 use hypersolve::AlgebraicFiberRootIsolationConfig;
+use hypersolve::bivariate_arithmetic::bivariate_add;
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
 };

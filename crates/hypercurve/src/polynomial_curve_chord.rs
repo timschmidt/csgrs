@@ -119,10 +119,12 @@ fn source_forms(
     branch: &crate::PolynomialCurveBranch2,
 ) -> ExactCurveResult<Option<[[Real; 3]; 2]>> {
     // Similarity-certified maps contribute their proved affine view.
-    let Some(view) = branch.similarity_view() else {
+    let Some(view) = decided(Ok(crate::policy::optional_predicate(
+        branch.certify_similarity_view(),
+    )))?
+    else {
         // Other exact nonsingular affine views contribute their inverse.
-        return Ok(branch
-            .inverse_affine_view()
+        return Ok(decided(Ok(branch.inverse_affine_view()))?
             .map(|([a, b, d, e, x, y], _)| [[a, b, x], [d, e, y]]));
     };
     let Some(image) = view.as_ref() else {
@@ -449,8 +451,8 @@ fn intersect_certified(
             }
             // A continuous injective map of a closed interval into a line is
             // strictly monotone there. Its endpoints bound its entire image.
-            if !branch.has_injective_parameter_coordinate()
-                && branch.injective_image_orientation().is_none()
+            if !decided(Ok(branch.has_injective_parameter_coordinate()))?
+                && decided(Ok(branch.injective_image_orientation()))?.is_none()
             {
                 return Err(ExactCurveError::blocked(
                     CurveOperation2::Intersection,

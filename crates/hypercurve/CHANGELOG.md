@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `PolynomialCurveBranch2::certify_affine_view` and
+  `certify_similarity_view` to distinguish resource failures from an
+  unavailable chart. The old optional queries are deprecated for one release.
+- A rational map with a certified nonzero weight and nonsingular affine
+  quotient can prove injectivity even when the Jacobian enclosure is
+  inconclusive. Repeated images use the quotient to tighten the next
+  input box. Original poles still split constant image preimages.
 - Reconstruct graph endpoints on whole vertical components from the
   incident root of the residual equation. A mapped graph can now recover
   its source at such a crossing.

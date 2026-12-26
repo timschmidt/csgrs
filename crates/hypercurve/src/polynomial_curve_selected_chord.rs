@@ -205,9 +205,8 @@ impl PolynomialCurveBranch2 {
         // Maps certified as exact similarities give their composed affine
         // view for the source-chart query; returned interior points still
         // replay the authoritative maps through `map_point`.
-        let Some(view) = self.similarity_view() else {
-            return Err(blocked(UncertaintyReason::Unsupported));
-        };
+        let view = decided(optional_predicate(self.certify_similarity_view()))?
+            .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
         chord.validate_policy(policy).map_err(invalid)?;
         let local = |point: &CurvePoint2| -> ExactCurveResult<CurvePoint2> {
             Ok(match &view {

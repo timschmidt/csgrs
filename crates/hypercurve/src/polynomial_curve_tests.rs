@@ -253,7 +253,7 @@ fn image_list() {
     }
 }
 
-/// Pin the exact scalar dispatch of the four warmed parent
+/// Pin the exact scalar dispatch of the warmed parent
 /// fixtures under both policies, including the original map order.
 #[cfg(feature = "dispatch-trace")]
 #[test]
@@ -286,6 +286,45 @@ fn section_dispatch() {
             assert_eq!(trace.path_count("real", "constructor", "one"), ones);
             assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
         };
+        let mirror = reflection();
+        let domain = crate::Aabb2::new_unchecked(point(0, -1), point(1, 2));
+        let image = curve.rational_image(&mirror).unwrap();
+        let mapped = image.polynomial_branch().unwrap();
+        let guard = punctured();
+        check(
+            &|| assert!(mirror.certify_injective_orientation_on(&domain).unwrap()),
+            1943,
+            11,
+            1616,
+        );
+        check(
+            &|| drop(crate::test_support::decided(mapped.certify_affine_view())),
+            20,
+            2,
+            18,
+        );
+        check(
+            &|| drop(crate::test_support::decided(mapped.certify_similarity_view()).unwrap()),
+            12,
+            0,
+            12,
+        );
+        check(
+            &|| {
+                drop(
+                    branch
+                        .constant_mapped_point_locations(
+                            &point(0, 0).into(),
+                            &guard,
+                            &CurveContext::STRICT,
+                        )
+                        .unwrap(),
+                )
+            },
+            688,
+            125,
+            541,
+        );
         check(&|| drop(import()), 54, 14, 16);
         check(
             &|| drop(branch.section_abscissas(polynomial.clone()).unwrap()),
@@ -313,5 +352,209 @@ fn section_dispatch() {
             6,
             51,
         );
+    }
+}
+
+/// Reflection with a retained, nonconstant positive guard.
+fn reflection() -> crate::RationalMap2 {
+    crate::RationalMap2::new(
+        [
+            bivariate(&[&[], &[-128], &[], &[], &[], &[], &[], &[-1]]),
+            bivariate(&[&[0, 128], &[], &[], &[], &[], &[], &[0, 1]]),
+        ],
+        bivariate(&[&[128], &[], &[], &[], &[], &[], &[1]]),
+    )
+}
+/// The zero map excludes precisely x = ±1/2 on the sextic graph.
+fn punctured() -> crate::RationalMap2 {
+    crate::RationalMap2::new(
+        [bivariate(&[&[0]]), bivariate(&[&[0]])],
+        bivariate(&[&[-1], &[], &[], &[], &[], &[], &[64]]),
+    )
+}
+
+/// On the symmetric box the determinant interval includes zero.
+/// Exact division still gives (−x,y). Reapply the map and check that
+/// the two reversals cancel without losing either denominator.
+#[test]
+fn guarded_reflection() {
+    let set = PolynomialCurveSet2::from_topology(graph(), Default::default()).unwrap();
+    let curve = &set.curves()[0];
+    let map = reflection();
+    let domain = crate::Aabb2::new_unchecked(point(-1, -1), point(1, 2));
+    assert_eq!(
+        curve.polynomial_branch().unwrap().certify_similarity_view(),
+        Classification::Decided(None)
+    );
+    let proof = || map.certify_injective_orientation_on(&domain);
+    for (rows, count) in [(7, 4), (8, 1), (13, 12), (25, 3)] {
+        for skip in 0..count {
+            storage_failure(
+                refuse::<Vec<Real>, _>(rows, skip, proof),
+                CurveOperation2::Construction,
+            );
+        }
+        assert_eq!(proof(), Ok(true));
+    }
+    // The enclosure declined. Refuse the first rational copy in
+    // the fallback before any affine quotient can be consumed.
+    storage_failure(
+        crate::storage::with_refused_workspace(8, 0, proof),
+        CurveOperation2::Construction,
+    );
+    map.certify_injective_on(&domain).unwrap();
+    let image = curve.rational_image(&map).unwrap();
+    let branch = image.polynomial_branch().unwrap();
+    let support = crate::curve_support::CurveSupport2::Polynomial(Box::new(branch.clone()));
+    let injective =
+        || support.certified_injective_image(image.parameter_domain(), &CurveContext::STRICT);
+    for skip in 0..3 {
+        let failure = UncertaintyReason::StorageUnavailable;
+        assert_eq!(
+            refuse::<Vec<Real>, _>(7, skip, || branch.certify_affine_view()),
+            Classification::Uncertain(failure)
+        );
+        assert_eq!(
+            refuse::<Vec<Real>, _>(7, skip, || branch.certify_similarity_view()),
+            Classification::Uncertain(failure)
+        );
+        assert_eq!(
+            refuse::<Vec<Real>, _>(7, skip, injective),
+            Classification::Uncertain(failure)
+        );
+    }
+    assert_eq!(
+        refuse::<Vec<Real>, _>(8, 0, || branch.certify_affine_view()),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse::<Vec<Real>, _>(25, 2, || branch.injective_image_orientation()),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            branch.certify_similarity_view(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(
+            branch.certify_affine_view(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(
+            branch.injective_image_orientation(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(injective(), Classification::Decided(true));
+    assert_eq!(
+        branch.certify_affine_view(),
+        Classification::Decided([-1, 0, 0, 1, 0, 0].map(Real::from))
+    );
+    assert!(
+        crate::test_support::decided(branch.certify_similarity_view())
+            .unwrap()
+            .reverses_orientation()
+    );
+    assert_eq!(
+        branch.injective_image_orientation(),
+        Classification::Decided(Some(true))
+    );
+    let first = image.start();
+    storage_failure(
+        refuse::<Vec<Real>, _>(8, 0, || {
+            branch.point_parameters(&first, &CurveContext::STRICT)
+        }),
+        CurveOperation2::Evaluation,
+    );
+    assert_eq!(
+        branch
+            .point_parameters(&first, &CurveContext::STRICT)
+            .unwrap()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(map.propagated_bounds(&domain).unwrap(), domain);
+    storage_failure(
+        refuse::<Vec<Real>, _>(8, 0, || map.propagated_bounds(&domain)),
+        CurveOperation2::Construction,
+    );
+    let twice = image.rational_image(&map).unwrap();
+    let twice_branch = twice.polynomial_branch().unwrap();
+    assert!(matches!(
+        twice_branch.certify_similarity_view(),
+        Classification::Decided(Some(_))
+    ));
+    assert_eq!(twice_branch.rational_maps(), &[map.clone(), map]);
+    assert_eq!(
+        twice_branch.injective_image_orientation(),
+        Classification::Decided(Some(false))
+    );
+    let x = crate::test_support::ratio(1, 2);
+    let y = crate::test_support::ratio(1, 64);
+    for (input, expected) in [(&image, -&x), (&twice, x.clone())] {
+        let actual = input.point_at(&x.clone().into()).unwrap();
+        assert_same_point(
+            &actual,
+            &crate::Point2::new(expected, y.clone()).into(),
+            &CurveContext::STRICT,
+        );
+    }
+    // The quotient is the identity, but the original weight x vanishes on the box.
+    let excluded = crate::RationalMap2::new(
+        [bivariate(&[&[], &[], &[1]]), bivariate(&[&[], &[0, 1]])],
+        bivariate(&[&[], &[1]]),
+    );
+    assert!(
+        matches!(excluded.certify_injective_on(&domain),Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::Unsupported)
+    );
+}
+
+/// Preserve both original holes when a constant image has a sixth-degree
+/// denominator. Every open end must survive refusal and a fresh census.
+#[test]
+fn punctured_constant() {
+    let set = PolynomialCurveSet2::from_topology(graph(), Default::default()).unwrap();
+    let branch = set.curves()[0].polynomial_branch().unwrap();
+    let guard = punctured();
+    let origin = point(0, 0).into();
+    let locate = || branch.constant_mapped_point_locations(&origin, &guard, &CurveContext::STRICT);
+    storage_failure(
+        refuse::<Vec<Real>, _>(7, 0, locate),
+        CurveOperation2::Evaluation,
+    );
+    // Twelve earlier seven-integer rows share the first zero list's
+    // layout on x86_64. On WASI the list has a distinct layout.
+    use std::alloc::Layout;
+    let collision = Layout::new::<[num::BigInt; 7]>() == Layout::new::<[CurveParameter2; 4]>();
+    storage_failure(
+        refuse::<CurveParameter2, _>(4, if collision { 12 } else { 0 }, locate),
+        CurveOperation2::Evaluation,
+    );
+    storage_failure(
+        refuse::<crate::CurveLocationComponent2, _>(4, 0, locate),
+        CurveOperation2::Evaluation,
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let CurvePointLocations2::Components(parts) = branch
+            .mapped_point_locations(&origin, &guard, &policy)
+            .unwrap()
+        else {
+            panic!("lost punctures")
+        };
+        assert_eq!(parts.len(), 3);
+        for (part, (lo, hi)) in parts.iter().zip([(-2, -1), (-1, 1), (1, 2)]) {
+            let crate::CurveParameterSet2::Range(range) = part.parameters().unwrap() else {
+                panic!("missing interval")
+            };
+            assert_eq!(part.endpoint_inclusion(), [lo == -2, hi == 2]);
+            for (end, n) in [(range.start(), lo), (range.end(), hi)] {
+                assert_eq!(
+                    end.compare(&crate::test_support::ratio(n, 2).into())
+                        .unwrap(),
+                    Ordering::Equal
+                );
+            }
+        }
     }
 }

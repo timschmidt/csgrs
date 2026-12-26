@@ -156,7 +156,7 @@ impl PolynomialCurveBranch2 {
         radius: &Real,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<(CurveParameter2, CurvePoint2)>> {
-        let view = available(self.similarity_view())?;
+        let view = available(decided(optional_predicate(self.certify_similarity_view()))?)?;
         match crate::classify::compare_reals(radius, &Real::zero(), policy) {
             Some(Ordering::Greater) => {}
             Some(_) => return Err(invalid(CurveError::InvalidBezierAlgebraicParameter)),

@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Guarded rational charts (26 December 2026)
+
+Keep the checked chart queries, Jacobian rows and guarded affine
+proof. On the symmetric sextic fixture the parent could neither
+prove the orientation nor apply the reflection twice. See the
+[audit](rustdoc-audit.md#guarded-rational-charts-26-december-2026)
+and [migration](../MIGRATIONS.md#guarded-rational-charts-2026-12-26).
+
+The release comparison with `bbec264ce` uses the one-sided box
+`[0,1] × [−1,2]` for orientation so both builds complete. The two
+views and the puncture census use the full graph of y = x⁶ on
+[−1,1]. All eight output, certainty and dispatch records matched.
+Times are median microseconds for five warm calls including drop,
+over 30 alternating process pairs pinned to CPU 13 during other
+builds. The repeat gave the same directions. Requests and cumulative
+bytes are for the third warm call per policy.
+
+| Query | STRICT | APPROXIMATE_512 | Requests | Bytes requested |
+| --- | ---: | ---: | ---: | ---: |
+| Orientation | 1080.16 → 1086.84 | 1044.78 → 1035.33 | 473 → 432 | 42,640 → 39,328 |
+| Affine view | 24.29 → 23.93 | 23.89 → 23.37 | 28 → 25 | 3,768 → 2,664 |
+| Similarity view | 26.69 → 26.31 | 24.19 → 23.28 | 28 → 25 | 3,768 → 2,664 |
+| Two punctures | 3758.26 → 3873.98 | 3641.22 → 3748.59 | 4,966 → 4,966 | 256,624 → 256,624 |
+
+Revisit the extra time for checked puncture lists and reuse of
+affine proofs in chained box queries at the next release. The
+development probe gained 9,884 text bytes including tests. The
+comparison excludes later test-only edits and establishes no
+shipped-size, peak-memory or general performance bound.
+
 ### Polynomial sections and vertical events (26 December 2026)
 
 Keep the residual event selector and checked graph and polynomial

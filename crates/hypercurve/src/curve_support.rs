@@ -565,10 +565,13 @@ impl CurveSupport2 {
             // its own injectivity proof on the source domain rectangle, which
             // contains every source point, before suppressing self events.
             return decided_after_work(
-                (branch.similarity_view().is_some()
-                    || branch.has_injective_affine_view()
-                    || branch.injective_image_orientation().is_some()
-                    || branch.has_injective_parameter_coordinate())
+                (decided!(crate::policy::optional_predicate(
+                    branch.certify_similarity_view()
+                ))
+                .is_some()
+                    || decided!(branch.has_injective_affine_view())
+                    || decided!(branch.injective_image_orientation()).is_some()
+                    || decided!(branch.has_injective_parameter_coordinate()))
                     && decided!(contained(branch.parameter_range())) == Some(true),
             );
         }

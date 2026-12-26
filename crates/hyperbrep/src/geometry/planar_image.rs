@@ -407,10 +407,10 @@ impl PlanarCurve3 {
             return Ok(self.lift(&image));
         }
         // The composed-equation fallback is used only for similarity views.
-        let Some([a, b, d, e, x, y]) = branch
-            .affine_view()
-            .filter(|_| branch.similarity_view().is_some())
-        else {
+        let Some([a, b, d, e, x, y]) = optional_chart(branch.certify_affine_view())? else {
+            return Err(GeometryError::UnrepresentableParameter);
+        };
+        if optional_chart(branch.certify_similarity_view())?.is_none() {
             return Err(GeometryError::UnrepresentableParameter);
         };
         let defining = branch.topology().geometric_equation();
@@ -682,6 +682,17 @@ pub(super) fn branch_source_point(
     }
 }
 
+/// An unavailable chart permits another representation. Refused storage
+/// or work must reach the spatial caller before a fallback is attempted.
+pub(super) fn optional_chart<T>(
+    result: hypercurve::Classification<T>,
+) -> GeometryResult<Option<T>> {
+    match result {
+        hypercurve::Classification::Uncertain(reason) if !reason.is_resource_failure() => Ok(None),
+        proof => super::resolve_planar_classification(proof).map(Some),
+    }
+}
+
 /// Certifies a selected point of a mapped polynomial branch: the unmapped
 /// source point is certified in the branch's own chart, where its selection
 /// was made, carried exactly through the composed affine view or, for other
@@ -694,7 +705,7 @@ pub(crate) fn certified_branch_point(
     branch: &hypercurve::PolynomialCurveBranch2,
 ) -> GeometryResult<Option<CurvePoint2>> {
     let base = branch_source_point(selected.clone())?;
-    let image = if let Some([a, b, d, e, x, y]) = branch.affine_view() {
+    let image = if let Some([a, b, d, e, x, y]) = optional_chart(branch.certify_affine_view())? {
         let Some(source_point) =
             super::certified_scalar_point(&base, branch.topology().geometric_equation())?
         else {
@@ -760,6 +771,33 @@ fn certified_branch_refusals() {
     let curve = &zeros.curves[0];
     let branch = curve.polynomial_branch().unwrap();
     let selected = curve.start();
+    use hypercurve::UncertaintyReason::{BudgetExhausted, StorageUnavailable, Unsupported};
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let decline = |reason| optional_chart::<()>(Classification::Uncertain(reason));
+    assert_eq!(decline(Unsupported), Ok(None));
+    assert_eq!(
+        decline(StorageUnavailable),
+        Err(GeometryError::PlanarClassificationUnresolved(
+            StorageUnavailable
+        ))
+    );
+    let graph = || super::tensor_graph::polynomial_graph_piece(curve);
+    let circle = || super::tensor_graph::circular_arc_of(curve);
+    let denied = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        for result in [graph().err(), circle().err()] {
+            assert_eq!(
+                result,
+                Some(GeometryError::PlanarClassificationUnresolved(
+                    BudgetExhausted
+                ))
+            );
+        }
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert!(graph().unwrap().is_some());
+    assert!(circle().unwrap().is_none());
     let recover = || certified_branch_point(&selected, branch);
     let point = recover().unwrap().unwrap();
     assert_eq!(point.y(), &(point.x() * point.x()));

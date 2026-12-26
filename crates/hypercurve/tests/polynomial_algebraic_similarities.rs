@@ -287,9 +287,9 @@ fn affine_sections_retain_orientation_after_irrational_area_scaling() {
             .transform_similarity(&scale(s.clone(), reflected))
             .unwrap();
         let branch = image.polynomial_branch().unwrap();
-        let view = branch
-            .affine_view()
-            .expect("composition of two nonsingular maps");
+        let hypercurve::Classification::Decided(view) = branch.certify_affine_view() else {
+            panic!("composition of two nonsingular maps")
+        };
         let x_scale = Real::from(if reflected { -2 } else { 2 }) * &s;
         assert_eq!(
             view,
@@ -414,7 +414,10 @@ fn singular_affine_prefix_keeps_its_collapse() {
             -s * q(1, 2),
         ),
     ] {
-        assert!(curve.polynomial_branch().unwrap().affine_view().is_none());
+        assert_eq!(
+            curve.polynomial_branch().unwrap().certify_affine_view(),
+            hypercurve::Classification::Uncertain(hypercurve::UncertaintyReason::Unsupported)
+        );
         assert!(
             curve
                 .point_at(&q(1, 2).into())

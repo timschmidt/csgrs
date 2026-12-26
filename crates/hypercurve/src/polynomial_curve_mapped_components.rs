@@ -11,6 +11,7 @@ use hypersolve::curve_resultant::{
 impl PolynomialCurveBranch2 {
     /// `None` proves that the extra guard vanishes on the whole selected arc.
     /// Otherwise every zero is checked on the original branch and active trim.
+    /// Refused guard copies and zero-list growth stop the entire census.
     fn map_denominator_zeros(
         &self,
         map: &crate::RationalMap2,
@@ -18,7 +19,7 @@ impl PolynomialCurveBranch2 {
     ) -> ExactCurveResult<Option<Vec<CurveParameter2>>> {
         let (guard, weight) = self
             .pullback_form(
-                map.denominator().clone(),
+                decided(storage::copy_bivariate(map.denominator()))?,
                 hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]),
             )
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
@@ -95,11 +96,17 @@ impl PolynomialCurveBranch2 {
                 .point_at_with_policy(&parameter, policy)?
                 .into_value();
             // Pullback clearing is not cancellation of an authored guard.
-            if form(&point, weight.clone())?.compare_to_real(&Real::zero())? == Ordering::Equal {
+            if form(&point, decided(storage::copy_bivariate(&weight))?)?
+                .compare_to_real(&Real::zero())?
+                == Ordering::Equal
+            {
                 return Err(blocked(UncertaintyReason::Unsupported));
             }
-            if form(&point, guard.clone())?.compare_to_real(&Real::zero())? == Ordering::Equal {
-                zeros.push(parameter);
+            if form(&point, decided(storage::copy_bivariate(&guard))?)?
+                .compare_to_real(&Real::zero())?
+                == Ordering::Equal
+            {
+                decided(storage::push(&mut zeros, parameter))?;
             }
         }
         Ok(Some(zeros))
@@ -108,6 +115,7 @@ impl PolynomialCurveBranch2 {
     /// Requires the caller's exact zero-tangent-derivative proof. A complete
     /// denominator census supplies the defined domain; one valid witness then
     /// identifies the constant, including independent selected query points.
+    /// A refused interval list never yields a partial preimage.
     pub(super) fn constant_mapped_point_locations(
         &self,
         point: &CurvePoint2,
@@ -127,15 +135,18 @@ impl PolynomialCurveBranch2 {
             .chain(std::iter::once((self.range.end(), true)))
         {
             if decided(start.cmp_by_refinement(end, policy).map_err(invalid)?)?.is_lt() {
-                components.push(CurveLocationComponent2::new(
-                    0,
-                    chart.clone(),
-                    CurveParameterSet2::Range(CurveParameterRange2::new_validated(
-                        start.clone(),
-                        end.clone(),
-                    )),
-                    [included, end_included],
-                ));
+                decided(storage::push(
+                    &mut components,
+                    CurveLocationComponent2::new(
+                        0,
+                        chart.clone(),
+                        CurveParameterSet2::Range(CurveParameterRange2::new_validated(
+                            start.clone(),
+                            end.clone(),
+                        )),
+                        [included, end_included],
+                    ),
+                ))?;
             }
             start = end.clone();
             included = false;

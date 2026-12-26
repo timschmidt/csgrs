@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- Hypercurve [guarded rational charts](docs/MIGRATIONS.md#guarded-rational-charts-2026-12-26)
+  can certify repeated affine images with nonconstant weights. HyperBREP
+  now propagates refused chart proofs during planar lifts and tensor sections.
+
 - HyperBREP [tensor control storage](docs/MIGRATIONS.md#hyperbrep-tensor-control-storage-2026-12-22)
   reports refused buffers during grid preparation, iso-curve extraction
   and translated profile construction. Failed grid builds can be retried.

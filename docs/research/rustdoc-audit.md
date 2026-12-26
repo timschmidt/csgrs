@@ -61026,6 +61026,136 @@ Local evidence branch `rustdoc-polynomial-sections-20261226` at
 `docs/evidence/2026-12-26-polynomial-sections`
 (169 files, 1,027,285 bytes, digest `8e9d03e376df81571d7a97f15c878565de74c31163295841091fb9f2566f9c6c`).
 
+## Guarded rational charts (26 December 2026)
+
+**Scope.** Started at `bbec264ce478736c06d742452ed78742b3f96f46`.
+P6, P9–P11, P14–P15, P17–P20 and P35–P37 govern chart selection,
+whole-box injectivity, pole guards and proof refusals. Read these
+files in full.
+
+- `crates/hypercurve/src/rational_map.rs`
+  (`f17d4c94f730d5fe5ab5b243e9510430181fd7507022cf42c730da8db8713250`).
+  A shared weight belongs to the source definition. A point check
+  applies to that point only. A whole-box certificate needs a
+  nonzero weight everywhere. Normalize the homogeneous Jacobian
+  by its exact midpoint inverse. Strict positivity of the symmetric
+  part along every segment proves injectivity. A singular midpoint
+  still blocks this method. A failed interval test can now use a
+  proved nonsingular affine quotient after checking the guard.
+- `crates/hypercurve/src/rational_map/tests.rs`
+  (`0bc0a233aa423a5c8f3c4cbcbb7fe2b8e7294267471c1c7c777eab06d32ef231`).
+  Reviewed the joint circle selections, both transform orders,
+  a removable pole, folds, collapsed coordinates, image equivalence
+  modulo the source equation and sixteen projective steps.
+- `crates/hypercurve/src/polynomial_curve_mapped_components.rs`
+  (`d7edf8bc32024002c4baf9f82a7e1797ff4d0dce1130cc49baa981f279942c45`).
+  On a proved constant image, separate a guard vanishing on the
+  selected component from isolated zeros on its residual. Recheck
+  each candidate against the branch, trim and clearing weight.
+  Split at verified zeros before evaluating a witness. A refused
+  row stops the census before it publishes any interval.
+- `crates/hypercurve/src/polynomial_curve_tests.rs`
+  (`c24d5b077a2903b951f7d88dbf2946a5a1ee8cab9ed2dbb254e1ecb6ac9c7666`).
+  Retained the whole-column, repeated-section, import, jet and
+  tangent witnesses. Added reflection composition, exact puncture
+  endpoints and both-policy dispatch counts for four more queries.
+
+Rechecked the chart, point location, orientation and enclosure
+paths in `crates/hypercurve/src/polynomial_curve.rs`
+(`74bccc19aeea67f77e114ef1a739a448aa1f0af8e3e26933695bfb68af082088`).
+Reviewed the affected calls in polynomial chord, circle and pair
+sections, subdivision, support, region classification, the algebraic
+similarity integration test, and HyperBREP planar images and tensor
+graphs. The [migration](../MIGRATIONS.md#guarded-rational-charts-2026-12-26)
+distinguishes an untransformed chart from an explicit identity
+and a declined proof from refused resources. Updated both
+`CHANGELOG.md` and `crates/hypercurve/CHANGELOG.md`.
+
+**Reproduction.** The selected graph is y = x⁶ for −1 ≤ x ≤ 1.
+For W = 128 + x⁶ the map (−xW, yW)/W is a reflection on the
+rectangle [−1,1] × [−1,2]. The parent proved W nonzero and
+obtained midpoint determinant −268435456, yet returned
+`Unsupported`. Both normalized diagonal intervals were
+[7/16,25/16]. The enclosure of four times the symmetric determinant
+was [−113/64,625/64]. This interval contains zero. Exact division
+now proves the constant reflection matrix. Carrying the quotient
+box forward also fixes a second failure observed after the first
+repair. Independent numerator and weight enclosures made the
+second guard inconclusive. Two reflections now preserve both
+definitions, restore orientation and recover (1/2,1/64).
+The identity quotient (x²,xy)/x still fails across x = 0.
+
+On the 64-bit parent, denying 168, 192, 312 and 600 byte requests
+in the Jacobian proof aborted the process. Refusing a numerator
+conversion or denominator copy could also abort. Refused division
+rows returned ordinary absence from optional chart queries.
+The constant zero image with weight 64x⁶ − 1 aborted on its 224
+byte zero list and 896 byte interval list. Twelve earlier integer
+rows shared the zero list layout on this host. The regression
+checks the actual layouts so the distinct WASI request is also
+exercised. Retry recovers [−1,−1/2), (−1/2,1/2) and (1/2,1]
+with exact endpoint comparisons and inclusion flags under both
+policies. The spatial regression distinguishes missing charts
+from work and storage refusals and recovers a parabola on retry.
+
+**Cost.** The [tradeoff entry](feature-tradeoffs.md#guarded-rational-charts-26-december-2026)
+records two runs of 30 paired processes. All eight completed records
+matched, including scalar dispatch. One-sided orientation saved
+41 allocation requests per call. The stricter puncture census took
+about 3% longer under STRICT. The symmetric case is a new completion
+and has no successful parent timing. These checked grids and lists
+do not bound total work, coefficient growth or scalar allocations.
+
+**Inventory.** Literal documentation moved from 100,211/101,972
+to 100,223/101,984 declarations with all 1,250 local items covered.
+The same 1,758 references to 1,451 files with inner docs and three
+README inclusions remain. The 15 edited Rust files had 913 literal
+entries and 16 references to documented modules. Two interval
+scans agreed on 42 candidates, including the existing
+`optional_bounds` and new `propagated_bounds`. Preserved all 440
+reviewed records. All 13 interval inventory tests passed.
+
+**Rustdoc.** Verified 70 rendered passages and six expanded
+descriptions. All-feature private link checks covered 4,082
+Hypercurve and 1,746 HyperBREP pages. The joint build without
+defaults covered 3,918 and 1,695. HyperBREP requests Hypercurve
+SVG support. Checked 606 public Hypercurve pages and ten pages
+for the algebraic similarities integration target. The hidden
+test builds covered 4,784 and 1,795 pages, 3,464 and 1,654 local
+fields and 3,137 and 758 documented tests respectively. The
+integration target had 11 documented tests. Rustdoc omits the
+test functions from ordinary HTML. Checked their expanded text
+and the eight rendered helper descriptions separately. The
+final layout-aware test expansion preserved the same inventory.
+Raw derived checks reported 110 of 1,784 and 61 of 868 missing
+`core::cmp::Eq::assert_fields_are_eq` descriptions. Verified
+both annotated companions independently. These inventories do
+not establish repository-wide semantic coverage.
+
+**Behavior.** The parent passed nine existing tests. With the
+repairs Hypercurve passed 203 selected unit tests including region
+classification and subdivision. The 26 graph and map tests also
+passed in release and on 32-bit WASI. Without defaults 25 passed.
+The final layout selection passed in the 14-test native rerun,
+without defaults and on WASI. Five release capability fixtures
+passed with stable inputs, covering a shared similarity, boundary
+guards, algebraic composition, chamfer and nonlinear overlap.
+HyperBREP passed 21 unit tests, 67 integrations and nine doctests.
+The branch refusal case passed without defaults and on WASI.
+Hypercurve passed 156 debug integration tests in 15 targets,
+140 release integration tests in 13 other targets and 12 doctests.
+The 27 rational image location cases took 178.46 s in debug,
+including independent quintic endpoint incidence and cold replay.
+Workspace formatting, patch replay and warnings-denied Clippy
+for both all-feature libraries and tests passed. Also checked the
+all-feature Hyperpath, HyperBREP and csgrs libraries and Hypercurve
+fuzz binaries. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-rational-guards-20261226` at
+`8310acdfeb0915a61eca04c1dae12a139dff0b0b` retains
+`docs/evidence/2026-12-26-rational-guards`
+(214 files, 1,517,031 bytes, digest `d8533a0c0026b6b0ca9a01cec6bbc93c7b247b95bd6ee8b20eedf9b6f266d516`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61521,12 +61651,13 @@ into sign caches, recursive expression copies, positive scaling and
 higher extension inverses. Follow [component division and interpolation](#component-division-and-interpolation-26-december-2026)
 into the raw trivariate and quadrivariate sample tensors, axis
 factor division and the scalar cofactor matrix in `curve_resultant.rs`.
-Check optional divisibility in parametrization equality, polynomial
-identity and coordinate injectivity in `crates/hypercurve/src/polynomial_curve.rs`.
-Trace polynomial chord products through mapped components and pair charts.
-Check the zero list, puncture intervals and pullback copies in
-`crates/hypercurve/src/polynomial_curve_mapped_components.rs` and
-the optional affine extraction and Jacobian grids in `crates/hypercurve/src/rational_map.rs`.
+Follow [guarded rational charts](#guarded-rational-charts-26-december-2026)
+into optional divisibility for parametrization equality and
+polynomial identity in `crates/hypercurve/src/polynomial_curve.rs`
+and the spatial consumers of those two Boolean queries. Check
+homogeneous composition, joint point proof copies and remaining
+mapped chord and pair products. Measure repeated affine proofs
+across long image sequences and the puncture census.
 Check the integer sequence fallback in `root_sign.rs` and storage
 in the two sample specializations before the coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers
