@@ -42,6 +42,8 @@ pub(crate) use profile::NativeLoopCheck;
 pub(crate) use profile::check_native_loop;
 /// Require a revolution profile to stay strictly clear of the axis.
 pub(crate) use profile::positive_radius;
+/// Apply the same exterior and hole roles to retained or projected paths.
+pub(crate) use profile::region_from_outer_and_holes;
 mod query;
 mod records;
 mod sweep;
@@ -951,6 +953,43 @@ struct TensorPathChain {
     parameter_end: Real,
 }
 
+/// Pin the warmed ordering decisions for a complete footprint under
+/// both ambient policies. A declined proof cannot satisfy the counts.
+#[cfg(all(test, feature = "dispatch-trace"))]
+pub(crate) fn check_profile_dispatch<T>(
+    recover: impl Fn() -> Result<Option<T>, GeometryError>,
+    rational: u64,
+    structural_signs: [u64; 2],
+) {
+    use hypercurve::PredicatePolicy;
+    use hyperreal::dispatch_trace;
+    for (policy, signs) in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512]
+        .into_iter()
+        .zip(structural_signs)
+    {
+        hypercurve::evaluate_under(policy, || {
+            assert!(recover().unwrap().is_some());
+            dispatch_trace::reset();
+            assert!(dispatch_trace::with_recording(&recover).unwrap().is_some());
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                rational
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                signs
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
 /// Vertical prism operand recovered for planar Boolean operations.
 pub(crate) struct CertifiedZPrismProfile {
     /// Complete xy material footprint.
@@ -1106,7 +1145,7 @@ impl CertifiedRevolutionShell {
     /// Preserve the planar reason for a refused contour copy. Check the
     /// path, role and fill tables before admitting a mixed profile.
     pub(crate) fn region(&self) -> Result<CurveRegion2, GeometryError> {
-        use crate::reservation::{collect_geometry, geometry_table, geometry_vec};
+        use crate::reservation::{collect_geometry, geometry_vec};
         if let Some((outer, holes)) = self.native_contours() {
             let copy = |boundary: &Contour2| resolve_planar_classification(boundary.try_clone());
             return CurveRegion2::try_from_native_contours(
@@ -1120,19 +1159,7 @@ impl CertifiedRevolutionShell {
                 .chain(&self.voids)
                 .map(CertifiedRevolutionBoundary::as_curve_path),
         )?;
-        let roles = geometry_table((0..paths.len()).map(|index| {
-            if index == 0 {
-                hypercurve::CurveRegionLoopRole::Material
-            } else {
-                hypercurve::CurveRegionLoopRole::Hole
-            }
-        }))?;
-        let fills = geometry_table(std::iter::repeat_n(
-            hypercurve::FillRule::NonZero,
-            paths.len(),
-        ))?;
-        CurveRegion2::try_from_boundary_paths_with_loop_semantics(&paths, &roles, &fills)
-            .map_err(GeometryError::from)
+        region_from_outer_and_holes(&paths)
     }
 }
 

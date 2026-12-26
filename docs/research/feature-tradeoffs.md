@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Prism reconstruction and shared surfaces (26 December 2026)
+
+Keep [checked prism dispatch and fallible surface construction](rustdoc-audit.md#prism-reconstruction-and-shared-surfaces-26-december-2026).
+They prevent two false successes and nine process aborts on storage
+refusal. On x86-64 Linux with Rust 1.95.0 and a Xeon E5-2680 v2,
+each measured surface owner requested 920 bytes, down from 928.
+
+All four prism and eleven coplanar cases retained their certified
+receipts. Median elapsed time over three paired prism runs increased
+1.8–2.9%. In one coplanar pair per case, elapsed time increased
+1.3–11.5%. Axial torus reconstruction rose from 2,674 to 2,981 ms.
+The similarity matrix rose from 33,966 to 35,513 ms. These pinned
+runs shared a host with concurrent builds. Repeat under controlled
+load before attributing the slowdown. Cumulative requested bytes
+fell by 288–25,672 per measured workload. Median allocation counts
+changed by +1 for equal heights and −5 for covering cylinders, with
+no other change in the paired comparison. Counts can vary across runs.
+Development harness text shrank by 72 bytes for prisms and 216 bytes
+for coplanar cases. Each data section grew by 192 bytes. Peak memory
+and shipped binary size remain unmeasured.
+
 ### Collinear segment storage (26 December 2026)
 
 Keep the [fixed endpoint collection](rustdoc-audit.md#collinear-segment-storage-26-december-2026).

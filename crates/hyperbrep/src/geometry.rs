@@ -3692,10 +3692,16 @@ impl SurfacePartials {
 }
 
 /// Immutable exact parametric surface.
+///
+/// Clones share the validated definition, its chart and cached bounds.
+/// Every constructor reports [`GeometryError::Numeric`] with
+/// [`hyperreal::Problem::Exhausted`] if the shared surface allocation
+/// fails. Validation, scalar arithmetic and construction of any profile
+/// curve can require separate storage.
 #[derive(Clone, Debug)]
 pub struct Surface {
     /// Clones share immutable coefficients, the native chart and successful bounds.
-    data: Arc<SurfaceData>,
+    data: triomphe::Arc<SurfaceData>,
 }
 
 /// One validated carrier and the derived data whose lifetime matches its coefficients.
@@ -3707,6 +3713,10 @@ struct SurfaceData {
     domain: SurfaceDomain,
     /// First successful full-carrier enclosure or unbounded classification.
     bounds: OnceLock<SurfaceBounds>,
+    /// The point lifetime test installs a unique token before sharing.
+    /// Its weak observer cannot keep this definition or the token alive.
+    #[cfg(test)]
+    lifetime: Option<Arc<()>>,
 }
 
 /// Native surface definitions used for family-specific evaluation and intersection.
@@ -3889,13 +3899,13 @@ impl Surface {
                 PredicateOutcome::Decided {
                     value: Ordering::Greater,
                     ..
-                } => Ok(Self::from_parts(
+                } => Self::from_parts(
                     SurfaceGeometry::Plane(PlaneSurface { origin, u, v }),
                     SurfaceDomain {
                         u: SurfaceParameterDomain::Unbounded,
                         v: SurfaceParameterDomain::Unbounded,
                     },
-                )),
+                ),
                 PredicateOutcome::Decided { .. } => Err(GeometryError::DegeneratePlaneBasis),
                 PredicateOutcome::Unknown { needed, stage } => {
                     Err(GeometryError::PredicateUnresolved { needed, stage })
@@ -3919,14 +3929,14 @@ impl Surface {
         crate::context::strict(|| {
             let frame = validate_orthonormal_frame(x, y, axis)?;
             require_positive(&radius, GeometryError::InvalidRadius)?;
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::Cylinder(CylinderSurface {
                     origin,
                     frame,
                     radius,
                 }),
                 angle_unbounded_domain(),
-            ))
+            )
         })
     }
 
@@ -3946,7 +3956,7 @@ impl Surface {
             let frame = validate_orthonormal_frame(x, y, axis)?;
             require_positive(&radius, GeometryError::InvalidRadius)?;
             let half_pi = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::Sphere(SphereSurface {
                     center,
                     frame,
@@ -3958,7 +3968,7 @@ impl Surface {
                         ParameterDomain::new(-half_pi.clone(), half_pi)?.into(),
                     ),
                 },
-            ))
+            )
         })
     }
 
@@ -3993,7 +4003,7 @@ impl Surface {
             {
                 return Err(GeometryError::InvalidConeAngle);
             }
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::Cone(ConeSurface {
                     apex,
                     frame,
@@ -4005,7 +4015,7 @@ impl Surface {
                         start: Real::zero(),
                     },
                 },
-            ))
+            )
         })
     }
 
@@ -4033,7 +4043,7 @@ impl Surface {
             {
                 return Err(GeometryError::InvalidTorusRadii);
             }
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::Torus(TorusSurface {
                     center,
                     frame,
@@ -4044,7 +4054,7 @@ impl Surface {
                     u: angle_domain(),
                     v: angle_domain(),
                 },
-            ))
+            )
         })
     }
 
@@ -4078,13 +4088,13 @@ impl Surface {
                 return Err(GeometryError::DegenerateExtrusionDirection);
             }
             let u_domain = profile.domain().clone();
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::Extrusion(ExtrusionSurface { profile, direction }),
                 SurfaceDomain {
                     u: SurfaceParameterDomain::Closed(u_domain),
                     v: SurfaceParameterDomain::Unbounded,
                 },
-            ))
+            )
         })
     }
 
@@ -4106,7 +4116,7 @@ impl Surface {
                 return Err(GeometryError::InvalidRevolutionAxis);
             }
             let v_domain = profile.domain().clone();
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::Revolution(RevolutionSurface {
                     profile,
                     axis_origin,
@@ -4116,7 +4126,7 @@ impl Surface {
                     u: angle_domain(),
                     v: SurfaceParameterDomain::Closed(v_domain),
                 },
-            ))
+            )
         })
     }
 
@@ -4135,7 +4145,7 @@ impl Surface {
             let (u_count, _) = validate_surface_control_net(&control_points, &weights)?;
             validate_positive_surface_weights(&weights)?;
             debug_assert!(u_count >= 2);
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::RationalBezier(RationalBezierSurface {
                     control_points,
                     weights,
@@ -4145,7 +4155,7 @@ impl Surface {
                     u: SurfaceParameterDomain::Closed(ParameterRange::unit()),
                     v: SurfaceParameterDomain::Closed(ParameterRange::unit()),
                 },
-            ))
+            )
         })
     }
 
@@ -4176,7 +4186,7 @@ impl Surface {
                 ParameterDomain::new(u_knots[u_degree].clone(), u_knots[u_count].clone())?;
             let v_domain =
                 ParameterDomain::new(v_knots[v_degree].clone(), v_knots[v_count].clone())?;
-            Ok(Self::from_parts(
+            Self::from_parts(
                 SurfaceGeometry::Nurbs(NurbsSurface {
                     u_degree,
                     v_degree,
@@ -4190,19 +4200,22 @@ impl Surface {
                     u: SurfaceParameterDomain::Closed(u_domain.into()),
                     v: SurfaceParameterDomain::Closed(v_domain.into()),
                 },
-            ))
+            )
         })
     }
 
     /// Pair validated geometry with its matching domain and start with no cached enclosure.
-    fn from_parts(geometry: SurfaceGeometry, domain: SurfaceDomain) -> Self {
-        Self {
-            data: Arc::new(SurfaceData {
+    /// Drop both on allocation failure without returning a partial surface.
+    fn from_parts(geometry: SurfaceGeometry, domain: SurfaceDomain) -> GeometryResult<Self> {
+        Ok(Self {
+            data: crate::reservation::share_geometry(SurfaceData {
+                #[cfg(test)]
+                lifetime: None,
                 geometry,
                 domain,
                 bounds: OnceLock::new(),
-            }),
-        }
+            })?,
+        })
     }
 
     /// Returns the surface family.
@@ -12854,6 +12867,104 @@ mod tests {
                 .unwrap(),
             Ordering::Equal
         );
+    }
+
+    /// Exercise all nine constructors at the shared owner boundary.
+    /// After a refusal reconstruct the same native chart and check the
+    /// image at the origin, including the singular cone apex.
+    #[test]
+    fn surface_owner_retry() {
+        use crate::reservation::with_refused_reservation;
+
+        let check = |kind: SurfaceKind,
+                     expected: Point3,
+                     build: &dyn Fn() -> GeometryResult<Surface>| {
+            #[cfg(feature = "dispatch-trace")]
+            for policy in [
+                hypercurve::PredicatePolicy::STRICT,
+                hypercurve::PredicatePolicy::APPROXIMATE_512,
+            ] {
+                hypercurve::evaluate_under(policy, || {
+                    use hyperreal::dispatch_trace;
+                    let warm = build().unwrap();
+                    dispatch_trace::reset();
+                    let measured = dispatch_trace::with_recording(build).unwrap();
+                    let trace = dispatch_trace::take_trace();
+                    let (rational, certified) = match kind {
+                        SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => {
+                            (1, 0)
+                        }
+                        SurfaceKind::Cylinder => (8, 0),
+                        SurfaceKind::Sphere | SurfaceKind::Cone => (8, 1),
+                        SurfaceKind::Torus => (9, 0),
+                        SurfaceKind::RationalBezier => (4, 0),
+                        SurfaceKind::Nurbs => (16, 0),
+                    };
+                    assert_eq!(
+                        trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                        rational
+                    );
+                    assert_eq!(
+                        trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                        certified
+                    );
+                    assert_eq!(warm.kind(), measured.kind());
+                })
+                .certified()
+                .unwrap();
+            }
+            assert_eq!(
+                with_refused_reservation::<SurfaceData, _>(0, build).unwrap_err(),
+                GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            );
+            let surface = build().unwrap();
+            assert_eq!(surface.kind(), kind);
+            let copy = surface.clone();
+            assert!(triomphe::Arc::ptr_eq(&surface.data, &copy.data));
+            let restored = Surface::from_exact_data(surface.exact_data()).unwrap();
+            assert_eq!(restored.kind(), kind);
+            for s in [copy, restored] {
+                assert_points_equal(
+                    &s.evaluate_real(&Point2::new(r(0), r(0))).unwrap(),
+                    &expected,
+                );
+            }
+        };
+        let o = Point3::origin;
+        let x = Vector3::x;
+        let y = Vector3::y;
+        let z = Vector3::z;
+        check(SurfaceKind::Plane, p(1, 2, 3), &|| {
+            Surface::plane(p(1, 2, 3), x(), y())
+        });
+        check(SurfaceKind::Cylinder, p(1, 0, 0), &|| {
+            Surface::cylinder(o(), x(), y(), z(), r(1))
+        });
+        check(SurfaceKind::Sphere, p(1, 0, 0), &|| {
+            Surface::sphere(o(), x(), y(), z(), r(1))
+        });
+        check(SurfaceKind::Cone, o(), &|| {
+            Surface::cone(o(), x(), y(), z(), r(1))
+        });
+        check(SurfaceKind::Torus, p(3, 0, 0), &|| {
+            Surface::torus(o(), x(), y(), z(), r(2), r(1))
+        });
+        let profile = Curve3::line(p(1, 0, 0), p(1, 0, 1)).unwrap();
+        check(SurfaceKind::Extrusion, p(1, 0, 0), &|| {
+            Surface::extrusion(profile.clone(), x())
+        });
+        check(SurfaceKind::Revolution, p(1, 0, 0), &|| {
+            Surface::revolution(profile.clone(), o(), z())
+        });
+        let net = || vec![vec![p(0, 0, 0), p(1, 0, 0)], vec![p(0, 1, 0), p(1, 1, 0)]];
+        let weights = || vec![vec![r(1); 2]; 2];
+        let knots = || vec![r(0), r(0), r(1), r(1)];
+        check(SurfaceKind::RationalBezier, o(), &|| {
+            Surface::rational_bezier(net(), weights())
+        });
+        check(SurfaceKind::Nurbs, o(), &|| {
+            Surface::nurbs(1, 1, net(), weights(), knots(), knots())
+        });
     }
 
     /// Check the translated plane point and both authored basis vectors as partial derivatives.

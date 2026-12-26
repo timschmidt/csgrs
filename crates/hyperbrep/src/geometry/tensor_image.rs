@@ -441,7 +441,7 @@ impl Surface {
     /// Recognize shared surface storage or equal rational Bézier control nets
     /// with the same weights and chart.
     pub(crate) fn has_same_tensor_definition(&self, other: &Self) -> GeometryResult<bool> {
-        if Arc::ptr_eq(&self.data, &other.data) {
+        if triomphe::Arc::ptr_eq(&self.data, &other.data) {
             return Ok(true);
         }
         self.tensor_definition_matches(other, false)

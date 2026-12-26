@@ -96,6 +96,10 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 /// Positive gaps remain separate components. Matching bounds or outer curves
 /// alone do not establish profile equality; unequal-profile stepped shells
 /// retain their existing intersection and stitching restrictions.
+/// A resource failure during prism reduction stops the pair immediately.
+/// If incompatible slabs lead to a graph attempt and that attempt runs
+/// out of resources, [`BooleanError::FallbackFailed`] retains both causes.
+/// No further interval construction runs on that attempt.
 ///
 /// Fixed-frame polygon sweeps can combine cap cuts when both solids
 /// prove the same translated section, including holes, on a common
@@ -659,6 +663,27 @@ mod graph_storage {
         let result = run().unwrap();
         assert!(result.model().same_revision(a.model()));
         assert!(result.bodies().eq(a.bodies()));
+    }
+
+    /// These cubes also admit a graph solution. Neither a failed prism
+    /// proof nor a refused output array may be hidden by stitching it.
+    #[test]
+    fn prism_fallback_storage_retry() {
+        let (a, b) = boxes();
+        let run = || intersection(&a, &b);
+        refused::<VertexId, _>(0, run);
+        assert!(matches!(
+            with_refused_reservation::<SolidId, _>(0, run),
+            Err(BooleanError::Construction(ConstructionError::Build(
+                BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            )))
+        ));
+        let common = run().unwrap();
+        assert_eq!(common.len(), 1);
+        assert_eq!(
+            common.bodies().next().unwrap().volume().unwrap(),
+            Real::one()
+        );
     }
 
     /// Check both bound arrays and pair growth after the first retained pair.

@@ -11,6 +11,14 @@ use buffer::check_layout;
 /// Reserve an empty, checked geometry row with space for the requested records.
 pub(crate) use buffer::reserved_geometry_buffer;
 
+/// Allocate a shared geometry record after validation. On refusal
+/// drop its owned inputs and return exhaustion before publishing a handle.
+pub(crate) fn share_geometry<T>(value: T) -> GeometryResult<triomphe::Arc<T>> {
+    #[cfg(test)]
+    check_layout::<T>(1)?;
+    triomphe::Arc::try_new(value).map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))
+}
+
 /// Prepare a set for at most `count` distinct records. Reject an
 /// unaddressable element array before asking the table for its buckets.
 /// A failure to reserve the table, including overhead, is exhaustion.

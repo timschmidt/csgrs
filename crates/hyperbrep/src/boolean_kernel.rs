@@ -523,6 +523,35 @@ pub enum BooleanError {
     },
 }
 
+impl BooleanError {
+    /// Stop dispatch on cancellation, refused storage or exhausted work.
+    /// Construction and editing can retain the cause in a validation
+    /// report alongside independent topology errors.
+    fn is_resource_failure(&self) -> bool {
+        match self {
+            Self::Geometry(cause)
+            | Self::Query(QueryError::Geometry(cause))
+            | Self::Topology(TopologyEditError::Geometry(cause)) => cause.is_resource_failure(),
+            Self::Construction(ConstructionError::Build(cause))
+            | Self::Topology(TopologyEditError::Build(cause)) => cause.is_resource_failure(),
+            Self::Construction(ConstructionError::Validation(report))
+            | Self::Topology(TopologyEditError::Validation(report)) => report
+                .errors()
+                .iter()
+                .any(crate::BuildError::is_resource_failure),
+            Self::Unresolved(reason)
+            | Self::FaceInteriorWitnessUnavailable {
+                reason: Some(reason),
+                ..
+            } => reason.is_resource_failure(),
+            Self::FallbackFailed { optimized, graph } => {
+                optimized.is_resource_failure() || graph.is_resource_failure()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Display for BooleanError {
     /// Render the specific blocker, retaining both diagnostics for failed fallback.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -3120,7 +3149,7 @@ fn planar_boundary_contact(
 /// Union regular sheets of a coplanar revolution to preserve multiply
 /// covered material. Other projections use the oriented outer and inner
 /// paths with nonzero winding. Return no region for a missing image and
-/// propagate geometric and planar Boolean errors.
+/// propagate storage, geometric and planar Boolean errors.
 fn project_face_region_to_plane(
     model: &ArenaModel,
     face: FaceId,
@@ -3132,23 +3161,14 @@ fn project_face_region_to_plane(
     let Some(paths) = project_face_boundary_paths_to_plane(model, face, plane)? else {
         return Ok(None);
     };
-    let face = model.face(face).expect("validated contained face");
-    let roles = std::iter::once(CurveRegionLoopRole::Material)
-        .chain(std::iter::repeat_n(
-            CurveRegionLoopRole::Hole,
-            face.inner().len(),
-        ))
-        .collect::<Vec<_>>();
-    let fill_rules = vec![FillRule::NonZero; paths.len()];
-    Ok(Some(
-        CurveRegion2::try_from_boundary_paths_with_loop_semantics(&paths, &roles, &fill_rules)?,
-    ))
+    crate::topology::region_from_outer_and_holes(&paths).map(Some)
 }
 
 /// For a face known to lie in the target plane, restrict spatial edges to represented
 /// endpoints, apply wire traversal and project outer then inner wires. Return `None`
 /// without an outer wire or supported projection. Reject unavailable scalar endpoints
-/// and invalid paths.
+/// and invalid paths. Reserve one path per wire and one projected curve per
+/// use. A refusal discards all previously projected wires.
 fn project_face_boundary_paths_to_plane(
     model: &ArenaModel,
     face: FaceId,
@@ -3165,10 +3185,10 @@ fn project_face_boundary_paths_to_plane(
         .plane_directions()
         .expect("contained-region target must be a plane");
     let wires = std::iter::once(outer).chain(face.inner().iter().copied());
-    let mut paths = Vec::with_capacity(1 + face.inner().len());
+    let mut paths = reserved_geometry_buffer(1 + face.inner().len())?;
     for wire in wires {
         let wire = model.wire(wire).expect("validated contained-face wire");
-        let mut projected = Vec::with_capacity(wire.edge_uses().len());
+        let mut projected = reserved_geometry_buffer(wire.edge_uses().len())?;
         for edge_use in wire.edge_uses() {
             let edge_use = model
                 .edge_use(*edge_use)
@@ -5785,7 +5805,8 @@ pub fn difference(
 /// primitive, common-axis and translated sweep reductions in order. A specialist
 /// can decline with `None`. Its error normally stops dispatch.
 ///
-/// For a failed prism reduction, partition and stitch a fresh intersection graph. If
+/// Resource failures stop dispatch at either stage. For other prism
+/// failures, partition and stitch a fresh intersection graph. If
 /// that also fails on incompatible slabs, try the product identities for certified
 /// vertical prisms. A failed identity proof can propagate its own error. Otherwise
 /// retain both route failures. The solver limits do not bound all face pairs,
@@ -5891,6 +5912,7 @@ fn boolean(
     };
     match optimized {
         Ok(result) => Ok(result),
+        Err(error) if error.is_resource_failure() => Err(error),
         Err(optimized_error) => {
             let fallback = intersection_graph(first_model, first_solid, second_model, second_solid)
                 .and_then(|graph| {
@@ -5907,6 +5929,7 @@ fn boolean(
                 Ok(result) => Ok(result),
                 Err(graph) => {
                     if matches!(optimized_error, BooleanError::IncompatibleExtrusionSlabs)
+                        && !graph.is_resource_failure()
                         && let Some(result) = prism_interval_continuation(
                             first_model,
                             first_solid,
@@ -6079,6 +6102,7 @@ fn contained_solid_difference(
 /// covers the entire first slab. Discard zero-height contact. A missing product
 /// certificate differs from an incompatible height range. Extrude all material
 /// components and holes or propagate the failed proof or construction.
+/// A refused footprint or output table aborts the pair before graph fallback.
 fn z_prism_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -9520,12 +9544,117 @@ mod tests {
         );
     }
 
+    /// Recover both cap loops after failed incidence, projection and
+    /// region reservations. Intersect the recovered product with its plug
+    /// and restore the complete slab by union.
+    #[test]
+    fn prism_footprint_storage_retry() {
+        use crate::reservation::{with_refused_layout, with_refused_reservation};
+        let square = |lo: i32, hi: i32| {
+            [(lo, lo), (hi, lo), (hi, hi), (lo, hi)]
+                .map(|(x, y)| crate::Point2::new(x.into(), y.into()))
+        };
+        let (model, id) = crate::construction::extrude_region(
+            &square(0, 6),
+            &[square(2, 4).to_vec()],
+            (-1).into(),
+            2.into(),
+        )
+        .unwrap();
+        let archive = model.to_json().unwrap();
+        let (plug, plug_id) = crate::construction::cuboid(p(2, 2, -1), p(4, 4, 2)).unwrap();
+        let cut = || intersection(&model, id, &plug, plug_id);
+        let recover = || model.certified_z_prism_profile(id);
+        #[cfg(feature = "dispatch-trace")]
+        crate::topology::check_profile_dispatch(recover, 130, [18, 30]);
+        for result in [
+            with_refused_reservation::<crate::VertexId, _>(0, cut),
+            with_refused_reservation::<crate::VertexId, _>(1, cut),
+            with_refused_layout::<Segment2, _>(Some(4), 2, cut),
+            with_refused_layout::<Contour2, _>(Some(2), 1, cut),
+            with_refused_layout::<Contour2, _>(Some(1), 0, cut),
+        ] {
+            assert!(matches!(
+                result,
+                Err(BooleanError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                )))
+            ));
+        }
+        let profile = recover().unwrap().unwrap();
+        assert_eq!((profile.z_min, profile.z_max), ((-1).into(), 2.into()));
+        assert_eq!(
+            profile.region.loop_roles().unwrap(),
+            [CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole]
+        );
+        assert!(matches!(cut().unwrap(), ArenaBooleanResult::Empty));
+        let ArenaBooleanResult::Solid { model: full, solid } =
+            union(&model, id, &plug, plug_id).unwrap()
+        else {
+            panic!("the plug must restore one slab")
+        };
+        assert_eq!(full.solid_volume(solid).unwrap(), Real::from(108));
+        assert_eq!(
+            full.classify_point(solid, &p(3, 3, 0)).unwrap(),
+            SolidPointLocation::Inside
+        );
+        assert_eq!(model.to_json().unwrap(), archive);
+    }
+
+    /// A projected tensor face must keep its hole even when the second
+    /// wire or either table of loop semantics initially fails to fit.
+    #[test]
+    fn projected_footprint_storage_retry() {
+        use crate::reservation::with_refused_layout;
+        let (model, _, top) = unit_holed_affine_tensor_cap();
+        let plane = Surface::plane(p(0, 0, 1), crate::Vector3::x(), crate::Vector3::y()).unwrap();
+        let project = || project_face_region_to_plane(&model, top, &plane);
+        #[cfg(feature = "dispatch-trace")]
+        crate::topology::check_profile_dispatch(project, 44, [18, 30]);
+        for result in [
+            with_refused_layout::<CurvePath2, _>(Some(2), 0, project),
+            with_refused_layout::<Curve2, _>(Some(4), 1, project),
+            with_refused_layout::<CurveRegionLoopRole, _>(Some(2), 0, project),
+            with_refused_layout::<FillRule, _>(Some(2), 0, project),
+        ] {
+            assert!(matches!(
+                result,
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ));
+        }
+        let region = project().unwrap().unwrap();
+        assert_eq!(
+            region.loop_roles().unwrap(),
+            [CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole]
+        );
+        for (n, expected) in [
+            (1, RegionPointLocation::Inside),
+            (2, RegionPointLocation::Boundary),
+            (4, RegionPointLocation::Outside),
+        ] {
+            let fraction = |i: i32| (Real::from(i) / Real::from(8)).unwrap();
+            let point = hypercurve::Point2::new(fraction(n), fraction(4));
+            assert_eq!(region.classify_point(&point.into()).unwrap(), expected);
+        }
+    }
+
     /// A central cut of a product slab leaves two disjoint intervals.
-    /// Reject a failed component append before publishing either end.
+    /// A refused graph must stop before interval continuation. After a
+    /// fresh attempt reject a failed append before publishing either end.
     #[test]
     fn prism_interval_storage_retry() {
         let (a, i) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 5)).unwrap();
         let (b, j) = crate::construction::cuboid(p(0, 0, 1), p(2, 2, 3)).unwrap();
+        let subtract = || difference(&a, i, &b, j);
+        let stopped = crate::reservation::with_refused_reservation::<ArenaFacePairIntersection, _>(
+            0, subtract,
+        );
+        assert!(
+            matches!(stopped, Err(BooleanError::FallbackFailed {optimized, graph})
+            if matches!(*optimized, BooleanError::IncompatibleExtrusionSlabs) &&
+            matches!(*graph, BooleanError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))))
+        );
+        assert_volume(subtract().unwrap(), 12);
         let run = || prism_interval_continuation(&a, i, &b, j, BooleanOp::Difference);
         assert!(matches!(
             crate::reservation::with_refused_reservation::<(ArenaModel, SolidId), _>(0, run),
@@ -13329,6 +13458,8 @@ mod tests {
         // No native contour exists here. Reject incomplete path, role and
         // winding tables before retrying the exact curved region.
         let region = || certificate.region();
+        #[cfg(feature = "dispatch-trace")]
+        crate::topology::check_profile_dispatch(|| region().map(Some), 22, [17; 2]);
         use crate::reservation::with_refused_layout;
         for attempt in [
             with_refused_layout::<CurvePath2, _>(Some(1), 0, region),

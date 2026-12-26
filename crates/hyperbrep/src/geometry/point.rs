@@ -815,7 +815,12 @@ mod tests {
             )
             .unwrap(),
         ] {
-            let weak = Arc::downgrade(&surface.data);
+            // The surface owner has no weak handles. Watch a token
+            // held exclusively by this definition until its destruction.
+            let mut surface = surface;
+            let data = triomphe::Arc::get_mut(&mut surface.data).unwrap();
+            let weak = Arc::downgrade(data.lifetime.insert(Arc::new(())));
+            assert_eq!(weak.strong_count(), 1);
             let point = surface.point_at(&uv).unwrap();
             assert!(point.try_coordinates().is_none());
             drop(surface);

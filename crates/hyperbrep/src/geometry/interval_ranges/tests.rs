@@ -3,7 +3,7 @@ use super::*;
 use crate::geometry::RationalBezierSurface;
 use crate::{ArchiveLimits, ArenaModelBuilder, ImportedModel};
 use hyperlattice::Matrix4;
-use std::sync::Arc;
+use triomphe::Arc;
 
 /// Give one tensor preparation or query fresh entry and structural work limits.
 fn graph() -> ExpressionBudget {

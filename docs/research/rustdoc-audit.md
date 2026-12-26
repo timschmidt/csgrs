@@ -65107,6 +65107,89 @@ Local evidence branch `rustdoc-derived-20261226` at
 `docs/evidence/2026-12-26-derived`
 (116 files, 654,595 bytes, digest `442b8d4da95b09c48a569036ae7c835b10e920989d12162fa9329061c6cbc846`).
 
+## Prism reconstruction and shared surfaces (26 December 2026)
+
+**Scope.** On `3b01efd1d`, reviewed
+`crates/hyperbrep/src/topology/profile.rs` and
+`crates/hyperbrep/src/ownership/boolean.rs` throughout. Followed
+certification, contour storage and replay in
+`crates/hyperbrep/src/topology/query.rs`,
+`crates/hyperbrep/src/topology/mod.rs` and
+`crates/hyperbrep/src/construction.rs`. Traced projection, pair
+dispatch and nested diagnostics in `crates/hyperbrep/src/boolean_kernel.rs`,
+`crates/hyperbrep/src/boolean_kernel/sets.rs`,
+`crates/hyperbrep/src/ownership/changes.rs` and
+`crates/hyperbrep/src/topology/error.rs`. Checked surface construction
+and replay in `crates/hyperbrep/src/geometry.rs`, allocation in
+`crates/hyperbrep/src/reservation.rs`, alias lifetime in
+`crates/hyperbrep/src/geometry/point.rs` and identity tests in
+`crates/hyperbrep/src/geometry/tensor_image.rs` and
+`crates/hyperbrep/src/geometry/interval_ranges/tests.rs`. These
+additional reviews cover the named paths only. P5, P6, P15, P17–P20
+and P35–P37 govern the changes.
+
+**Failures and regressions.** The parent could return a successful
+cube intersection after a refused result solid ID array. It could
+also return a successful slab difference after refusal of its graph
+pair table. A resource failure now stops prism dispatch. When
+incompatible slabs lead to a graph failure, the caller retains both
+diagnostics and skips interval continuation on resource failure.
+The check follows typed causes through construction, editing,
+validation and planar decisions. `prism_fallback_storage_retry`
+checks the nested failure and the unit volume after retry.
+`prism_interval_storage_retry` checks both causes and the two
+remaining intervals of the original subtraction.
+
+Checked reservations now cover cap incidence, projected curves,
+wire segments, contours and the outer path. Projected faces, prism
+paths and revolutions share the material-first, nonzero winding
+tables. `prism_footprint_storage_retry` recovers both roles, checks
+empty intersection with the plug, restores a solid of volume 108
+by union, checks membership and compares the original archive.
+`projected_footprint_storage_retry` checks a tensor cap through
+interior, boundary and hole probes. Extended the spline extrusion
+and transverse revolution cases through the affected replay paths.
+
+Refusing the last allocation in each of nine surface constructors
+aborted nine separate parent processes. The same allocation ordinal
+now returns `GeometryError::Numeric(Problem::Exhausted)` and all
+nine retries succeed. The surface owner uses `triomphe::Arc::try_new`
+through the geometry reservation helper. Exact replay uses the same
+constructors. `surface_owner_retry` exercises refusal, retry, sharing
+and reconstructed images. The point lifetime test follows a token
+inside the shared data through the last alias. Tensor identity still
+admits equal control and weight data in distinct allocations. No
+public signature or archive format changed.
+
+**Checks.** Compared 10 isolated profile traces and 18 isolated
+surface traces across `STRICT` and `APPROXIMATE_512`. All matched
+the corresponding controls. Separate processes avoid comparing
+scalar work after an earlier assertion failed. Passed 764 all-feature
+library tests, nine doctests, 33 selected no-default tests, 36
+selected WASI tests, 12 interval range tests and one example test.
+All 36 selected release integration binaries passed with 241
+HyperBREP tests and 54 HyperBREP IO tests. Also passed formatting,
+all-feature library and test Clippy, fuzz binary checks and Clippy,
+the two-crate bare WebAssembly check and private docs with warnings
+denied. Full CI was waived.
+
+The HyperBREP JSON inventory still fails its direct documentation
+check with 5,440 of 6,243 items documented. All 803 omissions were
+derived trait members. The test configuration had 807 such omissions
+among 6,530 items. Checked 1,654 ordinary and 1,655 test fields,
+all 764 expanded test functions and rendered notes for 404 methods
+on 159 public pages and 1,207 methods on 502 private pages.
+Rendered checks leave the raw counts unchanged. These inventories
+do not establish repository-wide review.
+
+**Limits and evidence.** See the [paired costs](feature-tradeoffs.md#prism-reconstruction-and-shared-surfaces-26-december-2026).
+The checks cover selected allocations. Scalar operations, other
+shared owners, total work, peak memory and cancellation across the
+whole call remain open. Local evidence branch
+`rustdoc-prism-20261226` at `e3d50b112ad5799ee19e2efafa833529c70e7848`
+retains `docs/evidence/2026-12-26-prism` (135 files, 697,527 bytes,
+digest `e6198912ef3e3d1a1961e234747791976562401b51cdcbd693730e4c87eb9c2c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65115,7 +65198,8 @@ inventory. Extend the [library checks](#generated-equality-checks-across-all-lib
 to non-library targets and compare rendered payload types when field
 names alone cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
-Review shared plane ownership and reconstruction of prism profiles.
+Trace allocations for `Curve3Data` and parameterization identity
+through construction, transforms and replay.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check

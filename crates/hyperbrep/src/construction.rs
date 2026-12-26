@@ -5421,6 +5421,55 @@ mod tests {
                 .count(),
             2
         );
+        // Revalidation must recover both loops from paths. A NURBS edge
+        // is outside the line and circle projection shortcut.
+        let archive = model.to_json().unwrap();
+        let cold = crate::ImportedModel::from_json(&archive, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        let recover = || cold.certified_z_prism_profile(solid);
+        let check_outer = || check_native_loop(&outer);
+        assert!(matches!(
+            crate::reservation::with_refused_layout::<Curve2, _>(Some(4), 0, check_outer),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        ));
+        assert!(matches!(check_outer(), Ok(NativeLoopCheck::Simple)));
+        #[cfg(feature = "dispatch-trace")]
+        crate::topology::check_profile_dispatch(
+            || check_outer().map(|proof| matches!(proof, NativeLoopCheck::Simple).then_some(())),
+            0,
+            [60; 2],
+        );
+        #[cfg(feature = "dispatch-trace")]
+        crate::topology::check_profile_dispatch(recover, 86, [260; 2]);
+        use crate::reservation::with_refused_layout;
+        for result in [
+            with_refused_layout::<CurvePath2, _>(Some(2), 0, recover),
+            with_refused_layout::<hypercurve::CurveRegionLoopRole, _>(Some(2), 0, recover),
+            with_refused_layout::<hypercurve::FillRule, _>(Some(2), 0, recover),
+        ] {
+            assert!(matches!(
+                result,
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ));
+        }
+        let footprint = recover().unwrap().unwrap();
+        assert_eq!((footprint.z_min, footprint.z_max), (r(-1), r(2)));
+        use hypercurve::RegionPointLocation;
+        for (x, y, expected) in [
+            (1, 1, RegionPointLocation::Inside),
+            (2, 2, RegionPointLocation::Outside),
+            (3, 2, RegionPointLocation::Boundary),
+            (2, 0, RegionPointLocation::Boundary),
+        ] {
+            assert_eq!(
+                footprint.region.classify_point(&cp(x, y).into()).unwrap(),
+                expected
+            );
+        }
+        assert_eq!(cold.to_json().unwrap(), archive);
+
         let expected_volume = r(48) - r(3) * Real::pi();
         let expected_area = r(80) + r(4) * Real::pi();
         assert_eq!(

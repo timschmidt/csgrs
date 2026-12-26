@@ -1649,10 +1649,15 @@ impl ArenaModel {
     /// A certified vertical cylinder can have intermediate vertices on
     /// its wall. Its complete disk product is independent of that tiling.
     /// Return `None` for an ineligible operand and propagate proof failures.
+    /// A refused vertex set, boundary buffer or loop table stops recovery.
+    /// During projection only an unsupported segment prompts a retry from
+    /// the complete prism certificate.
     pub(crate) fn certified_z_prism_profile(
         &self,
         solid_id: SolidId,
     ) -> Result<Option<CertifiedZPrismProfile>, GeometryError> {
+        use crate::reservation::{geometry_vec, insert_geometry, reserved_geometry_buffer};
+
         let Some(solid) = self.solid(solid_id) else {
             return Ok(None);
         };
@@ -1729,24 +1734,10 @@ impl ArenaModel {
                         std::borrow::Cow::Borrowed(region)
                     }
                     CertifiedPrismProfile::Paths { outer, holes, .. } => {
-                        let paths = std::iter::once(outer)
-                            .chain(holes)
-                            .cloned()
-                            .collect::<Vec<_>>();
-                        let roles = std::iter::once(hypercurve::CurveRegionLoopRole::Material)
-                            .chain(std::iter::repeat_n(
-                                hypercurve::CurveRegionLoopRole::Hole,
-                                holes.len(),
-                            ))
-                            .collect::<Vec<_>>();
-                        std::borrow::Cow::Owned(
-                            CurveRegion2::try_from_boundary_paths_with_loop_semantics(
-                                &paths,
-                                &roles,
-                                &vec![hypercurve::FillRule::NonZero; paths.len()],
-                            )
-                            .map_err(GeometryError::from)?,
-                        )
+                        let mut paths = reserved_geometry_buffer(1 + holes.len())?;
+                        paths.push(outer.clone());
+                        paths.extend_from_slice(holes);
+                        std::borrow::Cow::Owned(region_from_outer_and_holes(&paths)?)
                     }
                 };
                 let region = region
@@ -1766,8 +1757,8 @@ impl ArenaModel {
                         .edge_use(*edge_use_id)
                         .expect("validated wire edge use");
                     let edge = self.edge(edge_use.edge).expect("validated edge reference");
-                    vertex_ids.insert(edge.start);
-                    vertex_ids.insert(edge.end);
+                    insert_geometry(&mut vertex_ids, edge.start)?;
+                    insert_geometry(&mut vertex_ids, edge.end)?;
                     if edge_use.direction == Direction::Forward {
                         let endpoints = [edge.start, edge.end]
                             .map(|vertex| self.vertex(vertex).expect("validated vertex").point());
@@ -1893,11 +1884,11 @@ impl ArenaModel {
         let mut top_region = None::<CurveRegion2>;
         for face_id in &shell.faces {
             let face = self.face(*face_id).expect("validated shell face");
-            let mut profiles = Vec::with_capacity(face.inner().len() + 1);
+            let mut profiles = reserved_geometry_buffer(face.inner().len() + 1)?;
             let mut is_top = true;
             for wire_id in face.boundary_wires() {
                 let wire = self.wire(*wire_id).expect("validated cap wire");
-                let mut segments = Vec::with_capacity(wire.edge_uses.len());
+                let mut segments = reserved_geometry_buffer(wire.edge_uses.len())?;
                 for edge_use_id in &wire.edge_uses {
                     let (start, end) = self.directed_vertices(*edge_use_id);
                     let point = self
@@ -1946,8 +1937,9 @@ impl ArenaModel {
             }
             if is_top && !profiles.is_empty() {
                 let outer = profiles.remove(0);
-                let region = CurveRegion2::try_from_native_contours(vec![outer], profiles)
-                    .map_err(GeometryError::from)?;
+                let region =
+                    CurveRegion2::try_from_native_contours(geometry_vec([outer])?, profiles)
+                        .map_err(GeometryError::from)?;
                 // A shape-preserving partition can split a cap into several
                 // faces. The profile is their complete material cover, not
                 // whichever face happens to occur first in the arena.

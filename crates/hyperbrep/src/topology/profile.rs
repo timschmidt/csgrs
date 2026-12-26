@@ -1,6 +1,28 @@
-//! Shared simplicity checks for native planar profiles in construction and replay.
+//! Planar profile admission and loop semantics for construction, replay and Booleans.
 
 use super::*;
+
+/// Rebuild a single component from its exterior followed by the holes
+/// assigned to it by the caller. Use nonzero winding on each path.
+/// Preserve the original path order and propagate failed role and fill
+/// reservations before passing the complete set to Hypercurve.
+pub(crate) fn region_from_outer_and_holes(
+    paths: &[CurvePath2],
+) -> Result<CurveRegion2, GeometryError> {
+    use crate::reservation::geometry_table;
+    use hypercurve::{CurveRegionLoopRole, FillRule};
+
+    let roles = geometry_table((0..paths.len()).map(|index| {
+        if index == 0 {
+            CurveRegionLoopRole::Material
+        } else {
+            CurveRegionLoopRole::Hole
+        }
+    }))?;
+    let fills = geometry_table(std::iter::repeat_n(FillRule::NonZero, paths.len()))?;
+    CurveRegion2::try_from_boundary_paths_with_loop_semantics(paths, &roles, &fills)
+        .map_err(GeometryError::from)
+}
 
 /// Distinguish a witnessed contact from a missing simplicity proof.
 /// The caller supplies the construction or shell diagnostic.
@@ -35,6 +57,8 @@ fn curve_location_is(
 /// pairs, allowing both end contacts of a two-span loop. Geometric errors
 /// propagate separately from an incomplete pair report. Pair work is
 /// quadratic in the fragment count before the cost of each intersection.
+/// Reserve one curve per fragment before testing pairs. A refusal cannot
+/// establish simplicity or self-contact.
 pub(crate) fn check_native_loop(profile: &CurvePath2) -> Result<NativeLoopCheck, GeometryError> {
     let fragments = profile
         .native_bezier_fragments()
@@ -50,11 +74,12 @@ pub(crate) fn check_native_loop(profile: &CurvePath2) -> Result<NativeLoopCheck,
             return Ok(NativeLoopCheck::Unsupported);
         }
     }
-    let curves = fragments
-        .iter()
-        .cloned()
-        .map(|fragment| fragment.into_curve())
-        .collect::<Vec<_>>();
+    let curves = crate::reservation::geometry_table(
+        fragments
+            .iter()
+            .cloned()
+            .map(|fragment| fragment.into_curve()),
+    )?;
     for first_index in 0..curves.len() {
         for second_index in first_index + 1..curves.len() {
             let result = curves[first_index]

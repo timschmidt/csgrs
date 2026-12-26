@@ -685,6 +685,21 @@ pub enum BuildError {
     ),
 }
 
+impl BuildError {
+    /// Inspect failures of geometric evaluation and retained wire contacts
+    /// before attempting a different construction. An arena index limit
+    /// is a representation restriction, separate from allocator refusal.
+    pub(crate) fn is_resource_failure(&self) -> bool {
+        match self {
+            Self::Geometry(error) => error.is_resource_failure(),
+            Self::IncompleteWireIntersection { blocker, .. } => {
+                blocker.kind().uncertainty_reason().is_resource_failure()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Display for BuildError {
     /// Display the variant and its diagnostic fields in debug form.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

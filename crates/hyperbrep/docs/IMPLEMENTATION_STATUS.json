@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-22",
+  "updated_on": "2026-12-26",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -6808,6 +6808,35 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#selected-surface-storage-22-december-2026",
       "limits": "Selected queries require a supported field and the original denominator evidence. Scalar operations, shared owners and solver allocation remain outside the local checks."
+    },
+    {
+      "id": "prism-reconstruction-and-shared-surfaces",
+      "source_base_revision": "3b01efd1d",
+      "properties": [
+        "P5",
+        "P6",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Preserve resource failures through prism and graph dispatch. Check reconstruction of cap loops and planar roles. Return typed exhaustion when shared surface allocation fails during construction or replay.",
+      "source": "../src/boolean_kernel.rs",
+      "regressions": [
+        "prism_fallback_storage_retry",
+        "prism_interval_storage_retry",
+        "prism_footprint_storage_retry",
+        "projected_footprint_storage_retry",
+        "path_extrusion_retains_native_splines_and_exact_through_holes",
+        "transverse_nurbs_revolution_slab_retains_exact_spline_profile",
+        "surface_owner_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#prism-reconstruction-and-shared-surfaces-26-december-2026",
+      "limits": "The checked reservations do not bound whole-call work or memory. Curve owners, parameterization identity and scalar allocations require further review."
     }
   ],
   "work_packages": [
