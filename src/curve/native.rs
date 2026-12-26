@@ -2756,6 +2756,7 @@ pub fn hilbert_paths_with_context(
 /// The result retains local predicate certainty and accumulated mesh construction
 /// qualifications. Validation checks valid, unique, nondegenerate triangle geometry;
 /// it does not require a closed solid or certify fidelity to the original curves.
+/// Output buffer growth can fail as described by [`try_extrude_vector`].
 pub fn try_triangulate(
     input: &CurveRegion2,
     context: GeometryContext,
@@ -2785,7 +2786,7 @@ fn try_triangulate_with(
         )?);
         for face in faces {
             let points = face.map(|p| Point3::new(p.x().clone(), p.y().clone(), Real::zero()));
-            append_indexed_triangle(&mut positions, &mut triangles, points, false);
+            append_indexed_triangle(&mut positions, &mut triangles, points, false)?;
         }
     }
     validate_surface_mesh(TriangleMesh::new(positions, triangles), decisions)
@@ -2892,7 +2893,8 @@ fn try_finite_profiles_with(
 /// Exact line members and represented native curve endpoints keep their coordinates
 /// in mixed profiles. Other boundary portions use the sampled modeling contract
 /// of [`SAMPLED_PROFILE_CHORD_ERROR`]. The mesh retains construction qualifications
-/// and local certainty; these do not certify source-curve fidelity.
+/// and local certainty. These do not certify source-curve fidelity.
+/// Output buffer growth can fail as described by [`try_extrude_vector`].
 pub fn try_extrude(
     region: &CurveRegion2,
     height: Real,
@@ -2916,6 +2918,9 @@ pub fn try_extrude(
 /// with canonical empty output allowed for an empty source. These checks do not
 /// establish vertex-link manifoldness or absence of geometric self-intersections.
 /// Fidelity and construction qualifications follow [`try_extrude`].
+/// Output positions and triangles report [`ValidationError::CapacityOverflow`]
+/// or [`ValidationError::AllocationFailed`] on failed growth. These checks
+/// do not cover allocations inside coordinates or bound total memory.
 pub fn try_extrude_vector(
     region: &CurveRegion2,
     direction: Vector3,
@@ -2979,26 +2984,26 @@ fn try_extrude_vector_with(
                         &mut triangles,
                         [bottom_b.clone(), bottom_a, top_a.clone()],
                         false,
-                    );
+                    )?;
                     append_indexed_triangle(
                         &mut positions,
                         &mut triangles,
                         [bottom_b, top_a, top_b],
                         false,
-                    );
+                    )?;
                 } else {
                     append_indexed_triangle(
                         &mut positions,
                         &mut triangles,
                         [bottom_a.clone(), bottom_b, top_b.clone()],
                         false,
-                    );
+                    )?;
                     append_indexed_triangle(
                         &mut positions,
                         &mut triangles,
                         [bottom_a, top_b, top_a],
                         false,
-                    );
+                    )?;
                 }
             }
         }
@@ -3074,28 +3079,39 @@ fn validate_closed_mesh(
 /// policy-aware mesh validation. A valid source can acquire a degenerate wall
 /// during placement. Only the caller knows which collapses (such as an apex)
 /// are intentional and omits those faces before calling this helper.
+///
+/// Reserve on growth only, so a reused position needs no spare slot. A
+/// capacity or reservation error can leave unused rows in the caller's local
+/// buffer. Callers discard the partial mesh on any error.
 fn append_indexed_triangle(
     positions: &mut Vec<Point3>,
     triangles: &mut Vec<hypermesh::Triangle>,
     points: [Point3; 3],
     reverse: bool,
-) {
+) -> Result<(), ValidationError> {
     let mut indices = [0; 3];
     for (slot, point) in indices.iter_mut().zip(points) {
-        *slot = positions
-            .iter()
-            .rposition(|candidate| candidate == &point)
-            .unwrap_or_else(|| {
+        *slot =
+            if let Some(index) = positions.iter().rposition(|candidate| candidate == &point) {
+                index
+            } else {
                 let index = positions.len();
+                if index == positions.capacity() {
+                    solid::reserve_additional(positions, 1)?;
+                }
                 positions.push(point);
                 index
-            });
+            };
+    }
+    if triangles.len() == triangles.capacity() {
+        solid::reserve_additional(triangles, 1)?;
     }
     triangles.push(if reverse {
         hypermesh::Triangle::new(indices[2], indices[1], indices[0])
     } else {
         hypermesh::Triangle::new(indices[0], indices[1], indices[2])
     });
+    Ok(())
 }
 
 /// Fallible placement of an exact profile point at a caller-selected section index.
@@ -3128,7 +3144,7 @@ fn emit_section_caps(
     for [a, b, c] in &cap_faces {
         for &(section, reverse) in caps {
             let points = [place(a, section)?, place(b, section)?, place(c, section)?];
-            append_indexed_triangle(positions, triangles, points, reverse);
+            append_indexed_triangle(positions, triangles, points, reverse)?;
         }
     }
     Ok(())
@@ -3187,9 +3203,9 @@ fn emit_section_walls(
                     triangles,
                     [a.clone(), b, c.clone()],
                     reverse,
-                );
+                )?;
                 if !tapered {
-                    append_indexed_triangle(positions, triangles, [a, c, d], reverse);
+                    append_indexed_triangle(positions, triangles, [a, c, d], reverse)?;
                 }
             }
         }
@@ -3899,7 +3915,11 @@ fn sweep_initial_frame(
 /// Path validation and frame construction precede profile conversion, including
 /// for an empty region; a valid empty source returns canonical empty geometry.
 /// Repeated-point checking compares all earlier retained points, and this API
-/// adds no total-work, allocation or cancellation bound.
+/// adds no total-work, allocation or cancellation bound. Path, chord,
+/// unit-direction, tangent and frame tables and the two output buffers
+/// report [`ValidationError::CapacityOverflow`] for unrepresentable sizes
+/// and [`ValidationError::AllocationFailed`] for a refused reservation.
+/// These checks exclude scalar internals, profile conversion and validation.
 ///
 /// Even a valid path can place three wall corners on a line. Final validation
 /// checks for unique nondegenerate faces and paired directed geometric edges
@@ -3912,7 +3932,7 @@ pub fn try_sweep(
     context: GeometryContext,
 ) -> Result<GeometryOutcome<TriangleMesh>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let mut deduplicated = Vec::with_capacity(path.len());
+    let mut deduplicated = solid::reserved(path.len())?;
     for point in path {
         let duplicate = match deduplicated.last() {
             Some(previous) => decisions.decide(
@@ -3952,17 +3972,22 @@ pub fn try_sweep(
     }
     let segment_count = if closed { slice_count } else { slice_count - 1 };
     // Each chord joins two points proved distinct above, so it is nonzero.
-    let chords = (0..segment_count)
-        .map(|index| &path[(index + 1) % slice_count] - &path[index])
-        .collect::<Vec<_>>();
-    let segment_directions = chords
-        .iter()
-        .map(|chord| sweep_unit_direction(chord, "sweep segment direction", &decisions))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut chords = solid::reserved(segment_count)?;
+    chords.extend(
+        (0..segment_count).map(|index| &path[(index + 1) % slice_count] - &path[index]),
+    );
+    let mut segment_directions = solid::reserved(segment_count)?;
+    for chord in &chords {
+        segment_directions.push(sweep_unit_direction(
+            chord,
+            "sweep segment direction",
+            &decisions,
+        )?);
+    }
     // Slice normals: the unit chord at an open endpoint, otherwise the
     // normalized bisector of the adjacent unit chords. The bisector vanishes
     // exactly when the path reverses, which is decided on the chords.
-    let mut tangents = Vec::with_capacity(slice_count);
+    let mut tangents = solid::reserved(slice_count)?;
     for index in 0..slice_count {
         if !closed && (index == 0 || index + 1 == slice_count) {
             let segment = if index == 0 { 0 } else { segment_count - 1 };
@@ -3980,7 +4005,7 @@ pub fn try_sweep(
         tangents.push((bisector, tangent));
     }
     let mut orientation = sweep_initial_frame(&tangents[0].0, &tangents[0].1, &decisions)?;
-    let mut frames = Vec::with_capacity(slice_count);
+    let mut frames = solid::reserved(slice_count)?;
     frames.push((orientation.clone(), path[0].clone()));
     for index in 1..slice_count {
         // Both tangents have a positive component along their shared chord,
@@ -4045,6 +4070,21 @@ pub fn try_sweep(
     Ok(decisions.finish_mesh(mesh))
 }
 
+/// Exact placement of one twisted extrusion section. Scale in the profile
+/// plane before rotating about Z, then lift the result to the section height.
+struct TwistSection {
+    /// Sine of the accumulated rotation in radians.
+    sin: Real,
+    /// Cosine of the same rotation.
+    cos: Real,
+    /// Linear interpolation from unit X scale to the terminal X scale.
+    scale_x: Real,
+    /// Linear interpolation from unit Y scale to the terminal Y scale.
+    scale_y: Real,
+    /// Signed height measured from the original profile plane.
+    z: Real,
+}
+
 /// Extrudes while varying twist and terminal XY scale.
 ///
 /// The section at fraction `f = i / slices`, for `i` in `0..=slices`, scales
@@ -4064,9 +4104,12 @@ pub fn try_sweep(
 ///
 /// Requires at least one slice. Slice count, height and both scale signs are
 /// checked before profile conversion, even for an empty region. Negative height
-/// reverses side and cap winding. The parameter table has `slices + 1` entries
-/// and is built before inspecting the profile; no table-capacity preflight or
-/// construction-wide work, memory or cancellation budget is imposed here.
+/// reverses side and cap winding. The `slices + 1` section count and inline
+/// table size must fit even for an empty input, which needs no section storage.
+/// An unrepresentable table or output buffer returns [`ValidationError::CapacityOverflow`].
+/// A refused reservation returns [`ValidationError::AllocationFailed`] with
+/// the requested element count. These checks do not bound total work, scalar
+/// storage or other allocations. There is no cancellation budget here.
 ///
 /// Each side quadrilateral between consecutive sections is split along the
 /// diagonal from its starting edge vertex to the opposite vertex in the next
@@ -4117,33 +4160,35 @@ pub fn extrude_twisted(
             });
         },
     };
-    let parameters = (0..=slices)
-        .map(|index| {
-            let fraction = (Real::from(index as u64) / Real::from(slices as u64)).ok()?;
-            let radians = (twist_degrees.clone() * fraction.clone() * Real::pi()
-                / Real::from(180_u16))
-            .ok()?;
-            Some((
-                radians.clone().sin(),
-                radians.cos(),
-                Real::one() + (end_scale[0].clone() - Real::one()) * fraction.clone(),
-                Real::one() + (end_scale[1].clone() - Real::one()) * fraction.clone(),
-                height.clone() * fraction,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(ValidationError::InvalidArguments)?;
-    let map = |point: &Point2, parameter: &(Real, Real, Real, Real, Real)| {
-        let x = point.x().clone() * parameter.2.clone();
-        let y = point.y().clone() * parameter.3.clone();
-        Point3::new(
-            x.clone() * parameter.1.clone() - y.clone() * parameter.0.clone(),
-            x * parameter.0.clone() + y * parameter.1.clone(),
-            parameter.4.clone(),
-        )
-    };
+    let count = solid::capacity::<TwistSection>(slices.checked_add(1))?;
+    if input.is_empty() {
+        decisions.exact_curve(|| input.boundary_profiles())?;
+        return Ok(decisions.finish_mesh(TriangleMesh::new(Vec::new(), Vec::new())));
+    }
+    let mut parameters = solid::reserved(count)?;
+    for index in 0..count {
+        let fraction = exact_ratio(index, slices)?;
+        let radians =
+            (twist_degrees.clone() * fraction.clone() * Real::pi() / Real::from(180_u16))?;
+        parameters.push(TwistSection {
+            sin: radians.clone().sin(),
+            cos: radians.cos(),
+            scale_x: Real::one() + (end_scale[0].clone() - Real::one()) * fraction.clone(),
+            scale_y: Real::one() + (end_scale[1].clone() - Real::one()) * fraction.clone(),
+            z: height.clone() * fraction,
+        });
+    }
     let reverse_sides = height_sign == hyperlimit::Sign::Negative;
-    let place = |point: &Point2, section: usize| Ok(map(point, &parameters[section]));
+    let place = |point: &Point2, section: usize| {
+        let row = &parameters[section];
+        let x = point.x().clone() * row.scale_x.clone();
+        let y = point.y().clone() * row.scale_y.clone();
+        Ok(Point3::new(
+            x.clone() * row.cos.clone() - y.clone() * row.sin.clone(),
+            x * row.sin.clone() + y * row.cos.clone(),
+            row.z.clone(),
+        ))
+    };
     // At the apex the last band is triangles and there is no top cap.
     let (end, caps): (_, &[_]) = if apex {
         (SectionWallEnd::Apex, &[(0, !reverse_sides)])
@@ -4174,11 +4219,8 @@ pub fn extrude_twisted(
             &place,
         )?;
     }
-    let mesh = validate_closed_mesh(
-        TriangleMesh::new(positions, triangles),
-        input.is_empty(),
-        &decisions,
-    )?;
+    let mesh =
+        validate_closed_mesh(TriangleMesh::new(positions, triangles), false, &decisions)?;
     Ok(decisions.finish_mesh(mesh))
 }
 
@@ -5764,7 +5806,8 @@ mod native_boundary_source_probe {
         let b = Point3::new(Real::one(), Real::zero(), Real::zero());
         let mut positions = Vec::new();
         let mut triangles = Vec::new();
-        append_indexed_triangle(&mut positions, &mut triangles, [a.clone(), b, a], false);
+        append_indexed_triangle(&mut positions, &mut triangles, [a.clone(), b, a], false)
+            .unwrap();
         assert_eq!(positions.len(), 2);
         assert_eq!(triangles.len(), 1);
         assert_eq!(triangles[0].indices(), [0, 1, 0]);

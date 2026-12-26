@@ -13,6 +13,40 @@ const samples = 2 ** 22;
 const empty = new CurveRegionJs();
 const square = CurveRegionJs.square(1);
 try {
+  for (const approximate of [false, true]) {
+    // The five-scalar table has one row for each end of the first
+    // interval, then one more for each remaining interval.
+    const sections = 2 ** 21;
+    const twist = (region, slices) =>
+      region.extrudeTwisted(2, 0, 1, 1, slices, approximate);
+    for (const region of [empty, square]) {
+      for (const slices of [0xffffffff, 0x40000000]) {
+        assert.throws(() => twist(region, slices), error =>
+          error instanceof Error && error.name === "GeometryError"
+          && error.code === "resource_exhausted");
+      }
+    }
+    const blank = twist(empty, sections - 1);
+    assert.equal(blank.certainty, GeometryCertaintyJs.Certified);
+    const mesh = blank.intoMesh();
+    try {
+      assert.equal(mesh.boundingBox(), undefined);
+    } finally {
+      mesh.free();
+    }
+    assert.throws(() => twist(square, sections - 1), error =>
+      error instanceof Error && error.name === "GeometryError"
+      && error.code === "resource_unavailable" && error.message.includes(String(sections)));
+    const retry = twist(square, 3);
+    assert.equal(retry.certainty, GeometryCertaintyJs.Certified);
+    const prism = retry.intoMesh();
+    try {
+      assert.equal(prism.vertexCount(), 16);
+      assert.equal(prism.triangleCount(), 28);
+    } finally {
+      prism.free();
+    }
+  }
   for (const operation of ["revolve", "revolveSolid"]) {
     for (const approximate of [false, true]) {
       const blank = empty[operation](360, samples, approximate);
@@ -47,4 +81,4 @@ try {
   square.free();
   empty.free();
 }
-console.log("WASM angular table refusal and recovery passed");
+console.log("WASM twist and angular table refusal and recovery passed");

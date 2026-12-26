@@ -64017,6 +64017,135 @@ Local evidence branch `rustdoc-rotation-20261226` at
 `docs/evidence/2026-12-26-rotation`
 (135 files, 755,011 bytes, digest `739aacb3b5d98e8b8164cf76042e6cfd9f7336e0213ae47806d62659a33e864a`).
 
+## Sweep and twist reservations (26 December 2026)
+
+### Reproduction and scope
+
+At `282a8836421ecf95eae5855fb24eb2debd5dffab` the native profile
+adapter used infallible growth for sweep frames, twisted sections and
+indexed triangles. Three isolated processes demonstrated P6 failures.
+Refusing the first 288-byte two-point path buffer aborted the sweep.
+Refusing the 960-byte four-section table aborted twisted extrusion
+for a square and for an empty region. In Node with a 64 MiB WASM
+memory cap, 2,097,152 sections trapped with `RuntimeError: unreachable`
+on both inputs.
+
+Reviewed the affected paths of `src/curve/native.rs`, the existing
+capacity and reservation helpers in `src/solid.rs`, the certainty
+accumulator in `src/context.rs` and the resource categories in
+`src/errors.rs`. The modeling adapter knows the required table lengths
+and owns the unpublished buffers. Sweep storage now uses checked
+reservations for deduplication, chords, unit directions, tangents and
+frames. The shared emitter still searches backwards for structurally
+equal positions. It reserves only when growing a full buffer.
+Failure discards partial local rows. Triangulation, straight extrusion,
+section walls and caps propagate that failure. Partial revolution uses
+the cap emitter but still builds its side rows separately.
+
+After the minimum count, height and both scale checks, twisted extrusion
+checks `slices + 1` and the inline bytes of the five-scalar
+`TwistSection`. Invalid dimensions retain precedence. Canonical empty
+input still goes through the boundary-profile decision and mesh
+qualification. It skips the section table and trigonometry. This
+supersedes the earlier observation that empty twists allocate the
+table. For nonempty profiles, fraction and radian divisions now
+propagate their scalar causes. Scaling still precedes rotation.
+
+An unrepresentable buffer returns `CapacityOverflow`. A refused
+reservation returns `AllocationFailed` with the required row count.
+This does not cover all storage in profile conversion, scalar
+expressions, validation, the WASM bridge or the allocator. Repeated
+point validation and structural vertex searches can be quadratic.
+No total memory, work or cancellation bound follows from these checks.
+
+### Regression and composition evidence
+
+- **P6, P30 and P35.** In `tests/storage_failures.rs`, refuse each
+  sweep table, position and triangle growth and the twist table.
+  Both policies retry on the same inputs, certify and preserve
+  expected vertices and paired edges. Cover count and inline-byte
+  overflow separately, invalid parameter precedence and the empty
+  shortcut. The growth injections use the tested Vec doubling layouts.
+  The shared allocator targets a matching layout on one thread.
+- **P1, P8 and P19.** In `tests/sweep_frames.rs`, eight length-25
+  chords form a nonplanar loop. Reflecting first in the source
+  plane and then in the bisector plane transports the normals and
+  fixes their common in-plane axis. This independent construction
+  predicts all 64 oriented triangles of the asymmetric profile.
+  Continuing transport around the seam would displace the first
+  corner. Both policies instead join to the original slice, with
+  eight unit rotations and 44 checked normalizations. The closed
+  result passes indexed and geometric pairing and face checks.
+  Reversal at the seam fails on empty and filled profiles. The
+  collinear wall and repeated-corner tests still require a geometry
+  error. These checks do not certify embedding or vertex links.
+- **P30.** Reviewed `src/wasm/curve_js.rs` and the complete
+  `tests/wasm/reservation_failure.cjs`. The actual generated Node
+  bindings now report `resource_exhausted` on overflow and
+  `resource_unavailable` on table refusal, preserve empty success
+  and complete a three-interval retry without reloading the module.
+  Checked both signatures in the generated declarations and ran
+  `scripts/test-wasm-bindings.sh`, including the TypeScript clients.
+- **P36.** The parent and current 102,234-byte comparison matched
+  over two policies and eight fixtures. It includes all stored exact
+  rational coordinates, ordered triangles, certainty and construction
+  history. It includes every nonempty dispatch snapshot. For empty
+  input the three scalar sign decisions remain, while 180 computable
+  constructor events disappear per call. The [cost record](feature-tradeoffs.md#sweep-and-twist-reservations-26-december-2026)
+  keeps both timing runs, including slower approximate-policy closed
+  sweeps, request counts and WASM sizes.
+
+### Checks and remaining scope
+
+All-feature native tests passed 108 library, eight frame and 44
+storage cases. Curve alone passed seven frame, 41 storage and five
+doctests. Curve with tracing passed 66 library, eight frame, 43
+storage, eight mixed-profile, two adversarial extrusion, six
+downstream profile and seven gear/airfoil cases. These include
+holed twist sections and further strict Booleans. Clippy passed
+with warnings denied on the library and the two edited integration
+targets in all three configurations. Seven focused 32-bit WASI
+cases passed, including the growth injections.
+
+Fourteen filtered tests passed in `tests/exact_profile_sweeps.rs`.
+The shared cap path also passed 36 selected regularized revolution
+rows, using six profile families and both policies at 180° with
+three segments, 270° with four and −270° with five. They checked
+3,888 membership queries and 3,888 windings. I stopped an additional
+broad debug run after seven minutes with 29 of 31 tests passing.
+The 576-row matrix and
+`full_revolution_regularizes_signed_material_without_phase_loss`
+were still running. Neither counts as a completed test.
+
+Public, private and hidden-item Rustdoc built with warnings denied.
+All-feature and curve-only JSON had 2,255/2,255 and 1,416/1,416
+documented non-derived items. Field and link checks passed.
+Verified all five private section fields and the affected native
+and binding signatures. Ordinary private pages omit the generated
+equality check on 66 and 61 pages respectively. Verified all 42
+and 37 distinct definitions in the annotated supplements.
+The expanded test inventories matched all 108, eight and 44
+all-feature tests. The tracing fixture roots had 19/19 and 23/23
+documented non-derived items. The storage JSON also flagged
+`Request::clone` from `crates/hypermesh/src/test_allocation.rs`.
+The derived-page check passed and expansion confirms a value copy.
+The equality and binding supplement has no entries for that fixture.
+
+Formatting, 11 scanner tests and 13 interval tests passed. Four
+edited Rust files had 299/300 literal declarations. The allocator
+module supplies its own inner documentation. Across tracked Rust,
+1,251/1,251 block-local and 100,418/102,183 parsed declarations
+carried literal docs. The remaining diagnostics matched the parent
+by path, name and multiplicity. Four interval candidate locations
+moved and all 532 review records survived. Patch replay matched eight
+pre-ledger files by SHA-256. The owner waived full CI. These are
+path reviews and inventories under P37. The stack audit remains open.
+
+Local evidence branch `rustdoc-seam-20261226` at
+`adbe181b4ec0b0be043bdcd15052c11de4e05827` retains
+`docs/evidence/2026-12-26-seam`
+(122 files, 480,412 bytes, digest `f370500b271cbbe8391bf8a8d3314ba6746813594f2ecd0176ab092aa6a66131`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64463,10 +64592,12 @@ from `crates/hypersolve/src/root_isolation.rs` and
 [symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
 through sign availability at the switching surface and cancellation
 between polls. Check regenerated chart parameter origins on B-rep
-replay, including sphere-pair edges. Follow [unit directions for rotation](#unit-directions-for-rotation-26-december-2026)
-into closed paths in `src/curve/native.rs`. Check the seam after
-frame transport, mesh storage growth and how validation reports
-a degenerate wall. Follow
+replay, including sphere-pair edges. Follow [sweep and twist reservations](#sweep-and-twist-reservations-26-december-2026)
+into `revolve_profiles` in `src/curve/native.rs`. Check ring and radial
+tables, axis-index duplication, face growth and validation scratch.
+Review the remaining profile conversion and orientation allocations.
+Check the total twist parameter of `helical_involute_gear` in
+`src/solid.rs` and how callers interpret it. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.

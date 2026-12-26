@@ -271,6 +271,110 @@ fn strict_sweep_completes_the_sampled_helix_of_the_extrude_example() {
     }
 }
 
+/// Transport an in-plane offset by two reflections, independently of
+/// axis-angle and Rodrigues construction. Reflection across the source
+/// plane takes its normal to the negative. The bisector reflection then
+/// takes that negative to the target normal, fixing the common axis.
+/// The two unit normals in this fixture are never opposite.
+fn reflect_transport(offset: &Vector3, from: &Vector3, to: &Vector3) -> Vector3 {
+    let reflect = |v: &Vector3, normal: &Vector3| {
+        let factor = (int(2) * v.dot(normal) / normal.dot(normal)).unwrap();
+        v - &(normal.clone() * factor)
+    };
+    reflect(&reflect(offset, from), &(from + to))
+}
+
+/// Eight length-25 chords form a nonplanar loop. Their bisectors have
+/// rational unit normals. A final minimal turn would rotate the first
+/// profile within its plane. The seam must instead connect to the original
+/// four vertices, with the prescribed diagonal and no duplicate cap.
+#[test]
+fn closed_sweep_connects_the_last_frame_to_the_original_first_frame() {
+    let path = [
+        point(0, 0, 0),
+        point(0, 0, 25),
+        point(24, 0, 32),
+        point(24, 0, 7),
+        point(24, 24, 14),
+        point(24, 24, 39),
+        point(0, 24, 32),
+        point(0, 24, 7),
+        point(0, 0, 0),
+    ];
+    let normals = [
+        unit(0, -4, 3, 5),
+        unit(3, 0, 4, 5),
+        unit(4, 0, -3, 5),
+        unit(0, 4, -3, 5),
+        unit(0, 3, 4, 5),
+        unit(-4, 0, 3, 5),
+        unit(-3, 0, -4, 5),
+        unit(0, -3, -4, 5),
+    ];
+    let mut offsets = PROFILE.map(|[x, y]| Vector3::new([int(x), int(y), int(0)]));
+    let mut previous = Vector3::z();
+    let mut slices = Vec::new();
+    for (center, normal) in path.iter().zip(&normals) {
+        offsets = offsets.map(|v| reflect_transport(&v, &previous, normal));
+        slices.push(offsets.each_ref().map(|v| center.clone() + v));
+        previous = normal.clone();
+    }
+    let continued = reflect_transport(&offsets[0], &previous, &normals[0]);
+    assert_ne!(exact(&continued[0]), exact(&slices[0][0].x));
+
+    for context in CONTEXTS {
+        let region = irregular_profile();
+        let sweep = || curve::try_sweep(&region, &path, context).unwrap();
+        #[cfg(feature = "dispatch-trace")]
+        let outcome = {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            let result = trace::with_recording(sweep);
+            let counts = trace::take_trace();
+            assert_eq!(
+                counts.path_count(
+                    "hyperlattice_matrix",
+                    "constructor",
+                    "rotation-between-unit-vectors"
+                ),
+                8
+            );
+            assert_eq!(
+                counts.path_count("hyperlattice_vector", "method", "normalize-checked"),
+                44
+            );
+            result
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let outcome = sweep();
+        assert_eq!(outcome.certainty, GeometryCertainty::Certified);
+        let mesh = outcome.into_value();
+        assert_certified_closed_solid(&mesh, "closed sweep");
+        assert_eq!(mesh.positions.len(), 32);
+        assert_eq!(mesh.triangles.len(), 64);
+        // Compare oriented triangles modulo cyclic permutation and face order.
+        for i in 0..slices.len() {
+            let here = &slices[i];
+            let next = &slices[(i + 1) % slices.len()];
+            for j in 0..PROFILE.len() {
+                let k = (j + 1) % PROFILE.len();
+                for expected in [
+                    [&here[j], &here[k], &next[k]],
+                    [&here[j], &next[k], &next[j]],
+                ] {
+                    assert!(
+                        mesh.triangles.iter().any(|face| {
+                            let points = face.indices().map(|index| &mesh.positions[index]);
+                            (0..3).any(|r| (0..3).all(|v| points[(r + v) % 3] == expected[v]))
+                        }),
+                        "missing oriented face at slice {i}, edge {j}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Three length-15 chords with rational unit directions and rational unit
 /// bisectors keep every transported frame and profile vertex rational.
 fn rational_frame_path() -> [Point3; 4] {
@@ -515,8 +619,8 @@ fn initial_tangent_orientation_is_decided_under_the_policy() {
 
 /// Empty/short, revisited and reversing paths retain typed invalid-input outcomes.
 ///
-/// Exercises both policies, including closure with only two distinct vertices
-/// and an all-duplicate path; unresolved predicates have separate witnesses.
+/// Both empty and filled profiles require valid paths under both policies.
+/// Unresolved predicates have separate witnesses.
 #[test]
 fn invalid_sweep_paths_remain_invalid_arguments() {
     let a = Point3::new(int(-1), int(1), int(-1));
@@ -527,6 +631,15 @@ fn invalid_sweep_paths_remain_invalid_arguments() {
         vec![point(0, 0, 0), point(0, 0, 0)],
         // Closed with only two distinct points.
         vec![point(0, 0, 0), point(1, 0, 0), point(0, 0, 0)],
+        // The incoming and outgoing chords at the seam point in opposite
+        // directions. No interior pair reverses.
+        vec![
+            point(0, 0, 0),
+            point(1, 0, 0),
+            point(1, 1, 0),
+            point(2, 0, 0),
+            point(0, 0, 0),
+        ],
         // An open path that revisits a vertex.
         vec![a.clone(), b.clone(), point(1, -1, 1), point(-1, 1, 1), a, b],
         // A chord that exactly reverses its predecessor.
@@ -534,10 +647,12 @@ fn invalid_sweep_paths_remain_invalid_arguments() {
     ];
     for path in invalid_paths {
         for context in CONTEXTS {
-            let error = curve::try_sweep(&irregular_profile(), &path, context)
-                .expect_err("invalid path");
-            assert_eq!(error, ValidationError::InvalidArguments, "{path:?}");
-            assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
+            for region in [irregular_profile(), curve::empty()] {
+                let error =
+                    curve::try_sweep(&region, &path, context).expect_err("invalid path");
+                assert_eq!(error, ValidationError::InvalidArguments, "{path:?}");
+                assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
+            }
         }
     }
 }

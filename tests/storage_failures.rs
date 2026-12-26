@@ -1506,6 +1506,150 @@ fn modeling_buffer_failures_distinguish_reservation_from_capacity() {
     }
 }
 
+/// Refuse each path table before construction and later growth of the two
+/// mesh buffers. The same seven retained slices must still form a prism
+/// after each error. The two six-row buffers hold chords then unit directions.
+#[cfg(feature = "curve")]
+#[test]
+fn sweep_storage_refusals_preserve_count_and_retry() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use hyperlattice::{Matrix4, Point3, UnitVector3, Vector3};
+    use std::alloc::Layout;
+
+    let square = curve::rectangle(Real::one(), Real::one()).unwrap();
+    let path = (0..7)
+        .map(|z| Point3::new(Real::zero(), Real::zero(), Real::from(z)))
+        .collect::<Vec<_>>();
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let run = || curve::try_sweep(&square, &path, policy);
+        for (layout, skip, elements) in [
+            (Layout::array::<Point3>(7), 0, 7),
+            (Layout::array::<Vector3>(6), 0, 6),
+            (Layout::array::<UnitVector3>(6), 1, 6),
+            (Layout::array::<(Vector3, UnitVector3)>(7), 0, 7),
+            (Layout::array::<(Matrix4, Point3)>(7), 0, 7),
+            // Vec doubles on growth. The diagnostic counts required rows,
+            // independently of the extra capacity requested by the allocator.
+            (Layout::array::<Point3>(16), 0, 9),
+            (Layout::array::<hypermesh::Triangle>(64), 0, 33),
+        ] {
+            let error = refuse(Some(layout.unwrap()), skip, run).unwrap_err();
+            assert_eq!(error, ValidationError::AllocationFailed { elements });
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            let result = run().unwrap();
+            assert_eq!(result.certainty, GeometryCertainty::Certified);
+            assert_eq!(result.value.positions.len(), 28);
+            assert_eq!(result.value.triangles.len(), 52);
+            assert!(result.value.has_paired_indexed_edges().unwrap());
+            assert!(result.value.positions.contains(&Point3::new(
+                1.into(),
+                1.into(),
+                6.into()
+            )));
+        }
+    }
+}
+
+/// Only the three scalar signs are needed before accepting an empty
+/// twist. In particular, no angle or trigonometric node should be built.
+#[cfg(all(feature = "curve", feature = "dispatch-trace"))]
+#[test]
+fn empty_twist_dispatch_stops_before_section_construction() {
+    use csgrs::{GeometryContext, Real, curve};
+    use hyperreal::dispatch_trace as trace;
+
+    let empty = curve::empty();
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        trace::reset();
+        trace::with_recording(|| {
+            curve::extrude_twisted(
+                &empty,
+                Real::one(),
+                Real::from(90),
+                [Real::one(), Real::one()],
+                15,
+                policy,
+            )
+        })
+        .unwrap();
+        let rows = trace::take_trace();
+        assert_eq!(
+            rows.operation_count("hyperlimit", "resolve_real_sign_direct"),
+            3
+        );
+        assert_eq!(rows.operation_count("computable", "constructor"), 0);
+    }
+}
+
+/// The twist table has one more row than the slice count. Check both
+/// overflow modes, parameter precedence and retry after a refused table.
+/// Empty profiles validate the count without allocating the table.
+#[cfg(feature = "curve")]
+#[test]
+fn twist_section_storage_preserves_count_validation_and_retry() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use std::alloc::Layout;
+
+    let square = curve::rectangle(Real::one(), Real::one()).unwrap();
+    let empty = curve::empty();
+    let layout = Layout::array::<[Real; 5]>(4).unwrap();
+    let scale = || [Real::one(), Real::one()];
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for region in [&empty, &square] {
+            let run = |height, end_scale, slices| {
+                curve::extrude_twisted(
+                    region,
+                    height,
+                    Real::from(90),
+                    end_scale,
+                    slices,
+                    policy,
+                )
+            };
+            for slices in [usize::MAX, isize::MAX as usize / size_of::<[Real; 5]>()] {
+                let error = run(Real::one(), scale(), slices).unwrap_err();
+                assert_eq!(error, ValidationError::CapacityOverflow);
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceExhausted);
+            }
+            assert!(matches!(
+                run(Real::zero(), scale(), usize::MAX),
+                Err(ValidationError::ZeroParameter { .. })
+            ));
+            assert!(matches!(
+                run(Real::one(), [Real::zero(), Real::one()], usize::MAX),
+                Err(ValidationError::NonPositiveParameter { .. })
+            ));
+            let (result, denied) =
+                test_allocation::try_refuse(Some(layout), 0, || run(Real::one(), scale(), 3));
+            if region.is_empty() {
+                assert_eq!(denied, None);
+                let result = result.unwrap();
+                assert_eq!(result.certainty, GeometryCertainty::Certified);
+                assert!(
+                    result.value.positions.is_empty() && result.value.triangles.is_empty()
+                );
+                assert_eq!(
+                    result.value.construction_evidence(),
+                    hypermesh::ConstructionEvidence::UNTRACKED
+                );
+            } else {
+                assert_eq!(denied, Some(layout));
+                let error = result.unwrap_err();
+                assert_eq!(error, ValidationError::AllocationFailed { elements: 4 });
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+                let result = run(Real::one(), scale(), 3).unwrap();
+                assert_eq!(result.certainty, GeometryCertainty::Certified);
+                assert!(result.value.has_paired_indexed_edges().unwrap());
+                assert!(result.value.positions.contains(&hyperlattice::Point3::new(
+                    (-1).into(),
+                    1.into(),
+                    1.into()
+                )));
+            }
+        }
+    }
+}
+
 /// Both angular lattices need sixteen pairs. Refuse just that table and
 /// retry the original profile, retaining its start vertex and closed surface.
 #[cfg(feature = "curve")]

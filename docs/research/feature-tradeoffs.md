@@ -14,6 +14,48 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sweep and twist reservations (26 December 2026)
+
+Keep the [fallible reservations](rustdoc-audit.md#sweep-and-twist-reservations-26-december-2026)
+for the sweep tables, twist sections and shared mesh emitter.
+The empty twist validates its parameters and table size without
+creating any sections. A refused buffer can now be retried in the
+same process.
+
+The native probe counted allocations and reallocations after one
+warmup using the debug build with curve and tracing enabled. The
+counter ran outside trace recording. The table gives reductions per
+call for a unit square unless the source is empty. Byte counts sum
+requests and do not measure peak or retained memory.
+
+| Input | Fewer requests | Fewer bytes requested |
+| --- | ---: | ---: |
+| Eight-section closed sweep | 1 | 576 |
+| Seven-section open sweep | 1 | 864 |
+| 15 intervals, zero twist, constant scale or taper to apex | 2 | 2,880 |
+| Empty, 15 intervals, 90° twist, STRICT | 633 | 43,488 |
+| Same empty case, APPROXIMATE_512 | 628 | 42,608 |
+| Triangulation or signed straight extrusion | 0 | 0 |
+
+Two runs each alternated eight pairs of Node processes pinned to one
+CPU. Both used the wasm profile and generated bindings, warmed each
+case 16 times and compared median elapsed times. Timings include
+construction, certainty, sampling and projection flags, vertex and
+triangle counts, and release of the returned objects. Each process
+ran STRICT first. Compare each policy only with itself.
+
+| Case and calls per process | STRICT, first / repeat | APPROXIMATE_512, first / repeat |
+| --- | ---: | ---: |
+| Closed sweep, 40 | −1.00% / +0.03% | +2.25% / +1.27% |
+| Constant scale and zero twist, 100 | −3.59% / −2.94% | −1.19% / −1.10% |
+| Empty 90° twist, 500 | −93.24% / −93.22% | −96.09% / −96.19% |
+
+The closed sweep took longer under the approximate policy in both
+comparisons with its parent. Both policies certified all timed cases.
+Only the empty fixture shows a large repeatable saving. The raw WASM
+module decreased from 14,995,014 to 14,986,955 bytes. The generated
+Node module decreased from 13,548,642 to 13,540,522 WASM bytes.
+
 ### Unit directions for rotation (26 December 2026)
 
 Keep [unit directions for rotation](rustdoc-audit.md#unit-directions-for-rotation-26-december-2026).

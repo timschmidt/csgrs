@@ -578,6 +578,7 @@ impl CurveRegionJs {
     /// closed-loop seam and fixed triangle bands. Revisited points/reversals fail;
     /// parameters are checked even for empty profiles. Retains certainty and mesh
     /// history, without a total work bound or proof of an embedded analytic sweep.
+    /// Native frame and mesh reservation failures throw `resource_unavailable`.
     pub fn sweep(
         &self,
         path: Vec<Point3Js>,
@@ -669,7 +670,9 @@ counted_bindings! { CurveRegionJs;
     #[doc = "Requires nonzero finite height, at least one slice and both end scales"]
     #[doc = "positive or both zero (an apex). Uses [`curve::extrude_twisted`]'s fixed"]
     #[doc = "triangle bands and validation; self-overlap is not regularized. Scalar"]
-    #[doc = "ingress failures throw `invalid_input`. No total work or memory bound is added."]
+    #[doc = "ingress failures throw `invalid_input`. The section table must fit even for empty"]
+    #[doc = "profiles, which skip allocation. Overflow throws `resource_exhausted` and"]
+    #[doc = "a refused reservation throws `resource_unavailable`. No total work bound is added."]
     #[js_export(js_extrude_twisted, extrudeTwisted)]
     pub fn extrude_twisted(
         &self,
