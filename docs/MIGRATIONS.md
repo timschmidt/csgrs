@@ -16,6 +16,28 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Hypercircuit board receipts (2026-12-26)
+
+Call `BoardOutline::boundary_geometry` and the board methods
+`classify_point`, `inset`, `contains_disc`, `contains_segment` and
+`contains_axis_aligned_box` without an `_outcome` suffix. All six return
+`hypercurve::Provisional`. For a strict consumer, handle `None` from
+`certified()` before inspecting the result. A certified operation can still
+return an error or an undecided classification. If accepting provisional
+geometry, retain the receipt across operations with `Provisional::map`.
+An explicit `into_unverified()` leaves the caller responsible for carrying
+that qualification forward.
+
+Match `PlacementSolveIssue::IndeterminateBoardContainment { instance, reason }`
+and `PhaseTuningSynthesisIssue::IndeterminateBoardBoundary { net, reason }`.
+For failed construction or segment queries, inspect
+`PhaseTuningSynthesisIssue::BoardBoundary { net, source }`. Handle
+`PhaseTuningIssue::Search` and `PhaseTuningSynthesisIssue::Search` for
+comparison refusals. Remove the unused `PhaseTuningIssue::IndeterminateSkew`
+and `PhaseTuningSynthesisIssue::IndeterminateOrdering` match arms.
+`LengthTuningIssue::IndeterminateOrdering` still reports a generated line
+construction failure.
+
 ## Contour events and split evidence (2026-12-26)
 
 The endpoint constructors return `ExactCurveResult` and work in a function that

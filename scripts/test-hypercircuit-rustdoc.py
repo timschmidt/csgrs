@@ -13,6 +13,33 @@ from pathlib import Path
 from check_rustdoc_items import item_coverage
 
 
+def check_board_receipts(items, board, root, errors):
+    """Require a documented receipt on every board query and reject parallel projections."""
+    name = board["name"]
+    required = ({"boundary_geometry"} if name == "BoardOutline" else {
+        "classify_point", "inset", "contains_disc", "contains_segment", "contains_axis_aligned_box",
+    })
+    methods = {}
+    for key in board["inner"]["struct"]["impls"]:
+        impl = items[str(key)]["inner"]["impl"]
+        if impl["trait"] is None:
+            for item in impl["items"]:
+                method = items[str(item)]
+                if method["visibility"] == "public":
+                    methods[method["name"]] = method
+    page = (root / "layout" / "board_boundary" / f"struct.{name}.html").read_text()
+    for query in sorted(required):
+        if query + "_outcome" in methods:
+            errors.append(f"duplicate board query {name}::{query}_outcome")
+        if query not in methods or f'id="method.{query}"' not in page:
+            errors.append(f"missing documented board query {name}::{query}")
+            continue
+        output = methods[query]["inner"]["function"]["sig"]["output"] or {}
+        path = output.get("resolved_path", {}).get("path", "")
+        if path.split("::")[-1] != "Provisional":
+            errors.append(f"missing certainty receipt on {name}::{query}")
+
+
 def check(inventory, root):
     """Check all emitted local declarations and the configured module and export contracts."""
     report = json.loads(inventory.read_text())
@@ -55,11 +82,14 @@ def check(inventory, root):
             "autoroute.rs", "route_constraints.rs", "tscircuit_routing.rs", "preview.rs", "layout_module.rs",
             "project.rs",
         ))
+        files.add(str(source.parent / "layout" / "board_boundary.rs"))
         files.add(str(source.parent / "layout" / "route_validation.rs"))
         files.add(str(source.parent / "layout" / "dimension.rs"))
         files.add(str(source.parent / "route_constraints" / "search.rs"))
         files.add(str(source.parent / "layout" / "dimension" / "tuning.rs"))
         required.update({
+            "BoardOutline", "BoardContour", "BoardContourSegment",
+            "BoardBoundaryGeometry", "BoardBoundaryGeometryError",
             "TuningComparison", "TuningSearchError",
             "DifferentialPairCheck", "TuningCheck", "LengthTuningIssue", "PhaseTuningSynthesisIssue",
             "RouteCheck", "RouteGeometryError",
@@ -209,6 +239,8 @@ def check(inventory, root):
             continue
         if not target or not (target["docs"] or "").strip():
             errors.append(f"missing target documentation for {binding['source']}")
+        if target and name in {"BoardOutline", "BoardBoundaryGeometry"}:
+            check_board_receipts(items, target, root, errors)
         if f'id="reexport.{name}"' not in index:
             errors.append(f"missing rendered re-export of {name}")
 

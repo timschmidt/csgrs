@@ -77,7 +77,8 @@ impl BoardContourSegment {
     }
 }
 
-/// Closed exact line/arc/Bezier substrate contour.
+/// Authored line, arc and cubic Bézier sequence intended to close a board loop.
+/// Construction from segments does not check closure or filled-region validity.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardContour {
     /// Authored traversal order, including any as-yet unvalidated joins.
@@ -193,6 +194,22 @@ pub enum BoardBoundaryGeometryError {
 }
 
 impl BoardBoundaryGeometryError {
+    /// A failed reservation or exhausted work allowance must stop a search
+    /// even if other candidate spans have yet to be tried.
+    pub(crate) const fn is_resource_failure(&self) -> bool {
+        match self {
+            Self::Exact {
+                source: ExactCurveError::Blocked(blocker),
+                ..
+            } => blocker.reason().is_resource_failure(),
+            Self::Primitive {
+                source: hypercurve::CurveError::StorageUnavailable,
+                ..
+            } => true,
+            _ => false,
+        }
+    }
+
     /// Whether the retained cause concerns an unresolved predicate or policy replay.
     /// Capability, invalidity and resource failures have separate causes.
     pub const fn is_policy_blocked(&self) -> bool {
@@ -243,6 +260,20 @@ impl std::error::Error for BoardBoundaryGeometryError {
     }
 }
 
+/// Require a terminal-free receipt before a strict layout consumer can use
+/// a boundary result. Keep the original error or uncertain classification
+/// when the operation used only certified decisions.
+pub(crate) fn certified_boundary<T>(
+    outcome: Provisional<Result<T, BoardBoundaryGeometryError>>,
+) -> Result<T, BoardBoundaryGeometryError> {
+    outcome
+        .certified()
+        .ok_or_else(|| BoardBoundaryGeometryError::Primitive {
+            context: "strict board query consumed an approximate decision".into(),
+            source: hypercurve::CurveError::IncompatiblePredicatePolicy,
+        })?
+}
+
 /// Canonical exact query carrier for a board exterior and its cutouts.
 ///
 /// Hypercircuit owns the PCB meaning of the loops while Hypercurve owns their
@@ -250,10 +281,16 @@ impl std::error::Error for BoardBoundaryGeometryError {
 /// placement, routing, stitching, and DRC handoffs should all derive from this
 /// carrier instead of reconstructing polygon-only interpretations.
 ///
-/// The `*_outcome` queries retain the certainty of the complete operation,
-/// including nested Hypercurve calls. Selecting an approximate policy does not
-/// itself qualify a result. These receipts describe the current query; they do
-/// not certify the provenance of an earlier board construction.
+/// Construction and each policy-bearing query return a [`Provisional`] receipt.
+/// [`Provisional::certified`] yields the inner result only if no approximate
+/// terminal contributed. That result can still contain an error or an
+/// uncertain classification. Hypercurve uses the requested policy. Local
+/// scalar distance and box order comparisons require strict proofs.
+///
+/// Keep the construction and inset receipts when chaining operations.
+/// A later query reports its own decisions and cannot certify an earlier
+/// unverified input. [`Provisional::map`] retains the input qualification
+/// alongside decisions observed during the callback.
 #[derive(Clone)]
 pub struct BoardBoundaryGeometry {
     /// Regularized material used for point membership and offsets.
@@ -296,117 +333,101 @@ impl BoardBoundaryGeometry {
         Ok((lattice_point(bounds.min()), lattice_point(bounds.max())))
     }
 
-    /// Classifies a board-space point and retains the query's certainty receipt.
-    pub fn classify_point_outcome(
-        &self,
-        point: &Point2,
-        policy: PredicatePolicy,
-    ) -> Provisional<Result<Classification<RegionPointLocation>, BoardBoundaryGeometryError>> {
-        hypercurve::evaluate_under(policy, || {
-            match self
-                .region
-                .classify_point(&hypercurve::CurvePoint2::from(curve_point(point)))
-            {
-                Ok(location) => Ok(Classification::Decided(location)),
-                Err(ExactCurveError::Blocked(blocker)) => {
-                    Ok(Classification::Uncertain(blocker.reason()))
-                }
-                Err(error) => Err(BoardBoundaryGeometryError::Exact {
-                    context: "board point classification failed".into(),
-                    source: error,
-                }),
-            }
-        })
-    }
-
-    /// Classifies a board-space point against the exact filled substrate.
-    ///
-    /// This compatibility method omits the certainty receipt. Use
-    /// [`Self::classify_point_outcome`] to retain it.
+    /// Distinguish interior, boundary and exterior of the filled substrate.
+    /// Blocked predicates retain their reason inside the query receipt.
     pub fn classify_point(
         &self,
         point: &Point2,
         policy: PredicatePolicy,
+    ) -> Provisional<Result<Classification<RegionPointLocation>, BoardBoundaryGeometryError>> {
+        hypercurve::evaluate_under(policy, || self.locate(point))
+    }
+
+    /// Locate a lattice point in the active query scope, retaining any blocked predicate.
+    fn locate(
+        &self,
+        point: &Point2,
     ) -> Result<Classification<RegionPointLocation>, BoardBoundaryGeometryError> {
-        self.classify_point_outcome(point, policy).into_unverified()
+        match self
+            .region
+            .classify_point(&hypercurve::CurvePoint2::from(curve_point(point)))
+        {
+            Ok(location) => Ok(Classification::Decided(location)),
+            Err(ExactCurveError::Blocked(blocker)) => {
+                Ok(Classification::Uncertain(blocker.reason()))
+            }
+            Err(error) => Err(BoardBoundaryGeometryError::Exact {
+                context: "board point classification failed".into(),
+                source: error,
+            }),
+        }
     }
 
     /// Erode by a nonnegative distance with round corners. The result may be
     /// disconnected or empty. A negative distance is a domain error, and
     /// unresolved geometry returns a classification with its blocker.
-    pub fn inset_outcome(
-        &self,
-        clearance: Real,
-        policy: PredicatePolicy,
-    ) -> Provisional<Result<Classification<Self>, BoardBoundaryGeometryError>> {
-        hypercurve::evaluate_under(policy, || {
-            hypersolve::decided!(checked_clearance(&clearance)?, Ok);
-            let region = match self
-                .region
-                .offset(-clearance.clone(), &OffsetCornerStyle2::Round)
-            {
-                Ok(region) => region,
-                Err(ExactCurveError::Blocked(blocker)) => {
-                    return Ok(Classification::Uncertain(blocker.reason()));
-                }
-                Err(error) => {
-                    return Err(BoardBoundaryGeometryError::Exact {
-                        context: "board inset failed".into(),
-                        source: error,
-                    });
-                }
-            };
-            let contour_paths = match region.boundary_paths() {
-                Ok(paths) => paths,
-                Err(ExactCurveError::Blocked(blocker)) => {
-                    return Ok(Classification::Uncertain(blocker.reason()));
-                }
-                Err(error) => {
-                    return Err(BoardBoundaryGeometryError::Exact {
-                        context: "board inset boundary extraction failed".into(),
-                        source: error,
-                    });
-                }
-            };
-            let mut exterior_bounds: Option<CurveAabb2> = None;
-            for path in &contour_paths {
-                let bounds = path
-                    .bounds()
-                    .map_err(|source| BoardBoundaryGeometryError::Exact {
-                        context: "board inset bounds".into(),
-                        source,
-                    })?;
-                exterior_bounds = Some(match exterior_bounds {
-                    None => bounds.clone(),
-                    Some(current) => hypersolve::decided!(current.union(bounds), Ok),
-                });
-            }
-            Ok(Classification::Decided(Self {
-                region,
-                contour_paths,
-                exterior_bounds,
-            }))
-        })
-    }
-
-    /// Contracts the filled substrate by an exact non-negative clearance.
-    ///
-    /// Polynomial/rational offsets that Hypercurve cannot represent remain an
-    /// explicit uncertainty classification.
-    /// This compatibility method omits the certainty receipt. Use
-    /// [`Self::inset_outcome`] to retain it.
     pub fn inset(
         &self,
         clearance: Real,
         policy: PredicatePolicy,
-    ) -> Result<Classification<Self>, BoardBoundaryGeometryError> {
-        self.inset_outcome(clearance, policy).into_unverified()
+    ) -> Provisional<Result<Classification<Self>, BoardBoundaryGeometryError>> {
+        hypercurve::evaluate_under(policy, || self.erode(clearance))
+    }
+
+    /// Erode under the enclosing query policy and rebuild the bounds of all surviving loops.
+    fn erode(&self, clearance: Real) -> Result<Classification<Self>, BoardBoundaryGeometryError> {
+        hypersolve::decided!(checked_clearance(&clearance)?, Ok);
+        let region = match self
+            .region
+            .offset(-clearance.clone(), &OffsetCornerStyle2::Round)
+        {
+            Ok(region) => region,
+            Err(ExactCurveError::Blocked(blocker)) => {
+                return Ok(Classification::Uncertain(blocker.reason()));
+            }
+            Err(error) => {
+                return Err(BoardBoundaryGeometryError::Exact {
+                    context: "board inset failed".into(),
+                    source: error,
+                });
+            }
+        };
+        let contour_paths = match region.boundary_paths() {
+            Ok(paths) => paths,
+            Err(ExactCurveError::Blocked(blocker)) => {
+                return Ok(Classification::Uncertain(blocker.reason()));
+            }
+            Err(error) => {
+                return Err(BoardBoundaryGeometryError::Exact {
+                    context: "board inset boundary extraction failed".into(),
+                    source: error,
+                });
+            }
+        };
+        let mut exterior_bounds: Option<CurveAabb2> = None;
+        for path in &contour_paths {
+            let bounds = path
+                .bounds()
+                .map_err(|source| BoardBoundaryGeometryError::Exact {
+                    context: "board inset bounds".into(),
+                    source,
+                })?;
+            exterior_bounds = Some(match exterior_bounds {
+                None => bounds.clone(),
+                Some(current) => hypersolve::decided!(current.union(bounds), Ok),
+            });
+        }
+        Ok(Classification::Decided(Self {
+            region,
+            contour_paths,
+            exterior_bounds,
+        }))
     }
 
     /// Check a nonnegative clearance radius about a center strictly inside
     /// the substrate. A line or arc may touch the disc at exactly that
     /// clearance. Other boundary families may require a round inset.
-    pub fn contains_disc_outcome(
+    pub fn contains_disc(
         &self,
         point: &Point2,
         clearance: Real,
@@ -415,29 +436,15 @@ impl BoardBoundaryGeometry {
         hypercurve::evaluate_under(policy, || {
             hypersolve::decided!(checked_clearance(&clearance)?, Ok);
             if let Some(decision) =
-                self.contains_disc_against_native_primitives(point, &clearance, policy)?
+                self.contains_disc_against_native_primitives(point, &clearance)?
             {
                 return Ok(decision);
             }
-            let inset = hypersolve::decided!(self.inset(clearance, policy)?, Ok);
+            let inset = hypersolve::decided!(self.erode(clearance)?, Ok);
             Ok(inset
-                .classify_point(point, policy)?
+                .locate(point)?
                 .map(|location| location != RegionPointLocation::Outside))
         })
-    }
-
-    /// Convenience classification for a closed-clearance disc centered at `point`.
-    ///
-    /// This compatibility method omits the certainty receipt. Use
-    /// [`Self::contains_disc_outcome`] to retain it.
-    pub fn contains_disc(
-        &self,
-        point: &Point2,
-        clearance: Real,
-        policy: PredicatePolicy,
-    ) -> Result<Classification<bool>, BoardBoundaryGeometryError> {
-        self.contains_disc_outcome(point, clearance, policy)
-            .into_unverified()
     }
 
     /// Test strict center membership, then compare squared distances to the retained lines and arcs. A different support requests the inset fallback.
@@ -445,9 +452,8 @@ impl BoardBoundaryGeometry {
         &self,
         point: &Point2,
         clearance: &Real,
-        policy: PredicatePolicy,
     ) -> Result<Option<Classification<bool>>, BoardBoundaryGeometryError> {
-        match self.classify_point(point, policy)? {
+        match self.locate(point)? {
             Classification::Decided(RegionPointLocation::Inside) => {}
             Classification::Decided(
                 RegionPointLocation::Outside | RegionPointLocation::Boundary,
@@ -491,8 +497,10 @@ impl BoardBoundaryGeometry {
 
     /// Check a straight, nondegenerate centerline at nonnegative clearance.
     /// Native lines and arcs use endpoint and interior clearance tests.
-    /// Other supports use the inset region and path intersection.
-    pub fn contains_segment_outcome(
+    /// For other supports, require both endpoints in the round inset and
+    /// reject any contact with its contours, including tangency. This can
+    /// reject equality at the clearance accepted by the native distance test.
+    pub fn contains_segment(
         &self,
         start: &Point2,
         end: &Point2,
@@ -508,14 +516,14 @@ impl BoardBoundaryGeometry {
                         source: error,
                     }
                 })?;
-            if let Some(decision) = self
-                .contains_segment_against_native_primitives(start, end, &line, &clearance, policy)?
+            if let Some(decision) =
+                self.contains_segment_against_native_primitives(start, end, &line, &clearance)?
             {
                 return Ok(decision);
             }
-            let inset = hypersolve::decided!(self.inset(clearance, policy)?, Ok);
+            let inset = hypersolve::decided!(self.erode(clearance)?, Ok);
             for point in [start, end] {
-                match inset.classify_point(point, policy)? {
+                match inset.locate(point)? {
                     Classification::Decided(RegionPointLocation::Outside) => {
                         return Ok(Classification::Decided(false));
                     }
@@ -553,22 +561,6 @@ impl BoardBoundaryGeometry {
         })
     }
 
-    /// Certifies that a straight centerline and its closed clearance radius
-    /// remain inside the substrate.
-    ///
-    /// This compatibility method omits the certainty receipt. Use
-    /// [`Self::contains_segment_outcome`] to retain it.
-    pub fn contains_segment(
-        &self,
-        start: &Point2,
-        end: &Point2,
-        clearance: Real,
-        policy: PredicatePolicy,
-    ) -> Result<Classification<bool>, BoardBoundaryGeometryError> {
-        self.contains_segment_outcome(start, end, clearance, policy)
-            .into_unverified()
-    }
-
     /// For line and arc boards, test the endpoint discs, reject boundary contact and check the interior span clearance. Other supports request erosion.
     fn contains_segment_against_native_primitives(
         &self,
@@ -576,7 +568,6 @@ impl BoardBoundaryGeometry {
         end: &Point2,
         line: &LineSeg2,
         clearance: &Real,
-        policy: PredicatePolicy,
     ) -> Result<Option<Classification<bool>>, BoardBoundaryGeometryError> {
         if self.contour_paths.iter().any(|contour| {
             contour.curves().iter().any(|curve| {
@@ -589,7 +580,7 @@ impl BoardBoundaryGeometry {
             return Ok(None);
         }
         for point in [start, end] {
-            match self.contains_disc_against_native_primitives(point, clearance, policy)? {
+            match self.contains_disc_against_native_primitives(point, clearance)? {
                 Some(Classification::Decided(true)) => {}
                 Some(Classification::Decided(false)) => {
                     return Ok(Some(Classification::Decided(false)));
@@ -656,7 +647,7 @@ impl BoardBoundaryGeometry {
     /// Check strict containment of a closed rectangle, including wholly
     /// enclosed boundary loops. Each minimum coordinate must be strictly
     /// less than the corresponding maximum.
-    pub fn contains_axis_aligned_box_outcome(
+    pub fn contains_axis_aligned_box(
         &self,
         min: &Point2,
         max: &Point2,
@@ -677,7 +668,7 @@ impl BoardBoundaryGeometry {
                 Point2::new(min.x.clone(), max.y.clone()),
             ];
             for corner in &corners {
-                match self.classify_point(corner, policy)? {
+                match self.locate(corner)? {
                     Classification::Decided(RegionPointLocation::Inside) => {}
                     Classification::Decided(
                         RegionPointLocation::Outside | RegionPointLocation::Boundary,
@@ -733,21 +724,6 @@ impl BoardBoundaryGeometry {
             }
             Ok(Classification::Decided(true))
         })
-    }
-
-    /// Certifies that an axis-aligned closed rectangle lies strictly inside the
-    /// substrate and neither crosses nor encloses a cutout.
-    ///
-    /// This compatibility method omits the certainty receipt. Use
-    /// [`Self::contains_axis_aligned_box_outcome`] to retain it.
-    pub fn contains_axis_aligned_box(
-        &self,
-        min: &Point2,
-        max: &Point2,
-        policy: PredicatePolicy,
-    ) -> Result<Classification<bool>, BoardBoundaryGeometryError> {
-        self.contains_axis_aligned_box_outcome(min, max, policy)
-            .into_unverified()
     }
 }
 
@@ -1067,20 +1043,13 @@ impl BoardOutline {
 
     /// Build the exterior-minus-cutouts carrier and report terminal decisions across
     /// segment promotion, path connectivity, region admission and exterior bounds.
-    pub fn boundary_geometry_outcome(
+    /// The receipt also covers failed construction. Check [`Provisional::certified`]
+    /// before using the resulting board as a certified input to later queries.
+    pub fn boundary_geometry(
         &self,
         policy: PredicatePolicy,
     ) -> Provisional<Result<BoardBoundaryGeometry, BoardBoundaryGeometryError>> {
         hypercurve::evaluate_under(policy, || self.build_boundary())
-    }
-
-    /// Build the boundary using the supplied policy. Use [`Self::boundary_geometry_outcome`]
-    /// when the caller also needs the construction certainty.
-    pub fn boundary_geometry(
-        &self,
-        policy: PredicatePolicy,
-    ) -> Result<BoardBoundaryGeometry, BoardBoundaryGeometryError> {
-        self.boundary_geometry_outcome(policy).into_unverified()
     }
 
     /// Promote authored paths in order and apply the nonzero fill with explicit material and hole roles.

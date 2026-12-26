@@ -332,15 +332,17 @@ Available with `layout`:
   separation features, `DesignForTestIntent`, test access, boundary scan,
   programming, and power-domain requirements.
 
-`BoardBoundaryGeometry` provides `classify_point_outcome`, `inset_outcome`,
-`contains_disc_outcome`, `contains_segment_outcome`, and
-`contains_axis_aligned_box_outcome`. Each accepts a `hyperlimit::PredicatePolicy` and returns
-a Hypercurve `Provisional<Result<Classification<_>, _>>`. Inspect its certainty
-before using an approximate result; `certified()` succeeds only when the query
-consumed no terminal decision. A certified receipt may still contain an
-uncertain classification or an error. Receipts describe the current query,
-separately from the provenance of the board. The original methods remain
-compatibility paths that omit the receipt.
+`BoardOutline::boundary_geometry(policy)` builds the filled substrate and
+returns a Hypercurve `Provisional<Result<BoardBoundaryGeometry, _>>`.
+Use `classify_point`, `inset`, `contains_disc`, `contains_segment`, or
+`contains_axis_aligned_box` on the board. Each takes a
+`hyperlimit::PredicatePolicy` and returns a
+`Provisional<Result<Classification<_>, _>>`.
+
+Call `certified()` to require that the operation consumed no approximate
+terminal. Handle the inner error or uncertain classification separately.
+Use `Provisional::map` to keep a construction or inset receipt while
+querying the result. A strict query on its own describes only that step.
 
 `RoutingProblemReport::from_layout` lowers placed-pad terminals, path rules,
 keepouts, fixed copper, and aliases into Hyperpath. `RoutingSolution` imports

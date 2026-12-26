@@ -332,11 +332,11 @@ impl RoutingProblemReport {
             ));
         }
 
-        let (bounds_min, bounds_max) = layout
-            .outline
-            .boundary_geometry(PredicatePolicy::STRICT)
-            .and_then(|boundary| boundary.exterior_bounds())
-            .map_err(TscircuitRoutingError::BoardBoundary)?;
+        let (bounds_min, bounds_max) = crate::layout::certified_boundary(
+            layout.outline.boundary_geometry(PredicatePolicy::STRICT),
+        )
+        .and_then(|boundary| boundary.exterior_bounds())
+        .map_err(TscircuitRoutingError::BoardBoundary)?;
         if !is_axis_aligned_rectangle(&layout.outline.exterior) {
             omissions.push(TscircuitRoutingOmission::BoardBoundaryReducedToBounds);
         }

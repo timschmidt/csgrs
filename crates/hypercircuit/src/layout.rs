@@ -21,6 +21,7 @@ mod route_validation;
 pub use route_validation::{RouteCheck, RouteGeometryError};
 
 mod board_boundary;
+pub(crate) use board_boundary::certified_boundary;
 /// Retained outline segments and the geometry used for board containment.
 pub use board_boundary::{
     BoardBoundaryGeometry, BoardBoundaryGeometryError, BoardContour, BoardContourSegment,

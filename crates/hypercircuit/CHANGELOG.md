@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Board construction and containment queries now return certainty receipts
+  under their direct names. Placement and phase tuning identify unresolved
+  board checks and phase tuning keeps construction and query errors.
+  See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-board-receipts-2026-12-26).
 - Handle `KiCadExportError::DegenerateDimension` when a required nonzero
   size or scale rounds to zero. The `semantic_edit` example reports
   projection and omission evidence and rejects extra arguments.
@@ -216,9 +220,6 @@
   equations into the same carrier. Root exclusion is distinct from unresolved
   zero-containing ranges and empty input domains.
 
-- `BoardBoundaryGeometry` adds outcome methods for point classification, inset,
-  disc, segment and axis-aligned box queries. They retain the complete query's
-  Hypercurve certainty receipt; existing methods keep their signatures.
 - Exact dense MNA solving: `LinearMnaSystem::solve_exact` eliminates with
   certified pivots and replays its own candidate, and
   `Circuit::linear_mna_from_devices` lowers device instances. `CircuitError`

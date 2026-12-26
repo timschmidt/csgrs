@@ -280,8 +280,6 @@ pub enum PhaseTuningIssue {
     },
     /// Final member centerline lengths exceed the retained group skew.
     SkewExceeded,
-    /// Legacy skew refusal. New comparisons return [`Self::Search`].
-    IndeterminateSkew,
     /// A differential-pair group no longer has one constant translated route shape.
     DifferentialCouplingLost,
     /// Constant-spacing differential coupling could not be decided.
@@ -455,16 +453,20 @@ pub enum PhaseTuningSynthesisIssue {
         /// Net without an admitted tuning span or bounding region.
         NetId,
     ),
-    /// Exact generated-copper containment against the board could not be decided.
-    IndeterminateBoardBoundary(
+    /// Construction of the substrate or a proposed segment query failed.
+    BoardBoundary {
+        /// Net whose proposal required the failed operation.
+        net: NetId,
+        /// Native board diagnostic, including the kernel cause when available.
+        source: crate::BoardBoundaryGeometryError,
+    },
+    /// A proposed span lacks a decision on board clearance.
+    IndeterminateBoardBoundary {
         /// Net whose candidate envelope could not be certified inside the board.
-        NetId,
-    ),
-    /// Legacy order refusal. New comparisons return [`Self::Search`].
-    IndeterminateOrdering(
-        /// Member requiring an unresolved length or span comparison.
-        NetId,
-    ),
+        net: NetId,
+        /// Missing predicate, unsupported operation or resource refusal.
+        reason: hypercurve::UncertaintyReason,
+    },
     /// Every generated assembly failed atomic phase/clearance certification.
     NoCertifiedAssembly,
     /// Candidate certification stopped at the caller's hard assembly bound.
@@ -2114,10 +2116,14 @@ fn tuning_synthesis_candidates(
     .ok_or_else(|| PhaseTuningSynthesisIssue::UnreachableTarget(net.clone()))?;
     let required_forward = policy.pitch.clone() * twice(cycles);
     let mut candidates = Vec::new();
-    let boundary = layout
-        .outline
-        .boundary_geometry(PredicatePolicy::STRICT)
-        .map_err(|_| PhaseTuningSynthesisIssue::IndeterminateBoardBoundary(net.clone()))?;
+    let board_failure = |source| PhaseTuningSynthesisIssue::BoardBoundary {
+        net: net.clone(),
+        source,
+    };
+    let boundary = crate::layout::certified_boundary(
+        layout.outline.boundary_geometry(PredicatePolicy::STRICT),
+    )
+    .map_err(board_failure)?;
     let mut unresolved = None;
     for route in layout.routes.iter().filter(|route| &route.net == net) {
         let route_radius = (route.width.clone() / Real::from(2))
@@ -2143,7 +2149,7 @@ fn tuning_synthesis_candidates(
                 }
                 Err(error) => return Err(failure(error)),
             }
-            for side in [LengthTuningSide::Left, LengthTuningSide::Right] {
+            'sides: for side in [LengthTuningSide::Left, LengthTuningSide::Right] {
                 let draft = LengthTuningPattern {
                     id: id.clone(),
                     net: net.clone(),
@@ -2165,34 +2171,35 @@ fn tuning_synthesis_candidates(
                     }
                     Err(error) => return Err(failure(error)),
                 };
-                let inside_board = points.windows(2).try_fold(true, |inside, pair| {
-                    poll().ok()?;
-                    if !inside {
-                        return Some(false);
-                    }
-                    match boundary
-                        .contains_segment(
-                            &pair[0],
-                            &pair[1],
-                            route_radius.clone(),
-                            PredicatePolicy::STRICT,
-                        )
-                        .ok()?
-                    {
-                        Classification::Decided(decision) => Some(decision),
-                        Classification::Uncertain(_) => None,
-                    }
-                });
-                poll().map_err(failure)?;
-                match inside_board {
-                    Some(true) => {}
-                    Some(false) => continue,
-                    None => {
-                        unresolved.get_or_insert_with(|| {
-                            PhaseTuningSynthesisIssue::IndeterminateBoardBoundary(net.clone())
-                        });
-                        continue;
-                    }
+                for pair in points.windows(2) {
+                    poll().map_err(failure)?;
+                    let result = crate::layout::certified_boundary(boundary.contains_segment(
+                        &pair[0],
+                        &pair[1],
+                        route_radius.clone(),
+                        PredicatePolicy::STRICT,
+                    ));
+                    poll().map_err(failure)?;
+                    let issue = match result {
+                        Ok(Classification::Decided(true)) => continue,
+                        Ok(Classification::Decided(false)) => continue 'sides,
+                        Ok(Classification::Uncertain(reason)) => {
+                            let issue = PhaseTuningSynthesisIssue::IndeterminateBoardBoundary {
+                                net: net.clone(),
+                                reason,
+                            };
+                            if reason.is_resource_failure() {
+                                return Err(issue);
+                            }
+                            issue
+                        }
+                        Err(source) if source.is_resource_failure() => {
+                            return Err(board_failure(source));
+                        }
+                        Err(source) => board_failure(source),
+                    };
+                    unresolved.get_or_insert(issue);
+                    continue 'sides;
                 }
                 match synthesis_region(&points, &policy.region_margin) {
                     Ok(Some(region)) => candidates.push(LengthTuningPattern { region, ..draft }),

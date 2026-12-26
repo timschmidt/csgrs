@@ -1181,7 +1181,7 @@ impl PcbLayout {
             return Err(GeometryMaterializationError::InvalidSourceModel);
         }
 
-        let construction = self.outline.boundary_geometry_outcome(decisions.predicates);
+        let construction = self.outline.boundary_geometry(decisions.predicates);
         decisions.observe_curve(construction.certainty());
         let boundary = construction
             .into_unverified()

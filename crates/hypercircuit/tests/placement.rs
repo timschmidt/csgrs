@@ -1063,9 +1063,7 @@ fn placement_empty_orientation_intersection_skips_grid() {
         assert!(
             !report
                 .issues
-                .contains(&PlacementSolveIssue::IndeterminateBoardContainment(
-                    instance.clone()
-                ))
+                .iter().any(|issue| matches!(issue, PlacementSolveIssue::IndeterminateBoardContainment { instance: affected, .. } if affected == &instance))
         );
     }
 }
@@ -1266,12 +1264,10 @@ fn placement_attributes_a_refused_candidate_to_its_constraint() {
             stage
         }
     );
-    assert!(
-        report
-            .issues
-            .iter()
-            .all(|issue| !matches!(issue, PlacementSolveIssue::IndeterminateBoardContainment(_)))
-    );
+    assert!(report.issues.iter().all(|issue| !matches!(
+        issue,
+        PlacementSolveIssue::IndeterminateBoardContainment { .. }
+    )));
 }
 
 /// Clearance equality on X is undecided. Separation on Y is nevertheless
@@ -1294,12 +1290,10 @@ fn placement_uses_any_proved_separating_axis() {
     assert!(
         matches!(&refused.issues[0],PlacementSolveIssue::UndecidedClearance{instance,other,..} if instance.as_str()=="U1" && other.as_str()=="U2")
     );
-    assert!(
-        !refused
-            .issues
-            .iter()
-            .any(|issue| matches!(issue, PlacementSolveIssue::IndeterminateBoardContainment(_)))
-    );
+    assert!(!refused.issues.iter().any(|issue| matches!(
+        issue,
+        PlacementSolveIssue::IndeterminateBoardContainment { .. }
+    )));
 }
 
 /// A collinear body has zero box height. The board query rejects the
@@ -1326,10 +1320,50 @@ fn placement_keeps_invalid_box_errors() {
                 })
         );
     }
+    assert!(!report.issues.iter().any(|issue| matches!(
+        issue,
+        PlacementSolveIssue::IndeterminateBoardContainment { .. }
+    )));
+}
+
+/// The left side of U1's box is symbolically zero. A missing point-location
+/// proof must reach placement with the same cause as the direct query.
+#[test]
+fn placement_retains_board_query_uncertainty() {
+    let (circuit, mut layout) = fixture();
+    let zero = symbolic::symbolic_zero();
+    layout.placements[0].position.x = Real::one() + zero.clone();
+    let instance = layout.placements[0].instance.clone();
+    let policy = hyperlimit::PredicatePolicy::STRICT;
+    let boundary = layout
+        .outline
+        .boundary_geometry(policy)
+        .certified()
+        .unwrap()
+        .unwrap();
+    let lower = Point2::new(zero.clone(), 4.into());
+    let upper = Point2::new(Real::from(2) + zero, 6.into());
+    let direct = boundary
+        .contains_axis_aligned_box(&lower, &upper, policy)
+        .certified()
+        .unwrap()
+        .unwrap();
+    let hypercurve::Classification::Uncertain(reason) = direct else {
+        panic!("strict left edge must be undecided, got {direct:?}");
+    };
+    let report = layout.solve_placement(
+        &circuit,
+        &PlacementSolvePolicy {
+            max_candidates_per_component: 1,
+            ..Default::default()
+        },
+    );
+    assert!(!report.is_solved());
     assert!(
-        !report
+        report
             .issues
-            .iter()
-            .any(|issue| matches!(issue, PlacementSolveIssue::IndeterminateBoardContainment(_)))
+            .contains(&PlacementSolveIssue::IndeterminateBoardContainment { instance, reason }),
+        "{:?}",
+        report.issues
     );
 }

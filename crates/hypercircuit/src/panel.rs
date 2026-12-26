@@ -738,12 +738,12 @@ fn substrate(
             id.into(),
         ));
     }
-    let geometry = outline
-        .boundary_geometry(crate::PREDICATE_POLICY)
-        .map_err(|source| PanelIssue::Boundary {
-            subject: id.into(),
-            source,
-        })?;
+    let geometry =
+        crate::layout::certified_boundary(outline.boundary_geometry(crate::PREDICATE_POLICY))
+            .map_err(|source| PanelIssue::Boundary {
+                subject: id.into(),
+                source,
+            })?;
     let geometry_error = |source| PanelIssue::Geometry {
         subject: id.into(),
         source,

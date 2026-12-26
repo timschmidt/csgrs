@@ -275,9 +275,11 @@ impl PcbLayout {
                 report.evidence.push(evidence);
                 continue;
             }
-            let board_boundary = match board_boundary
-                .get_or_init(|| self.outline.boundary_geometry(PredicatePolicy::STRICT))
-            {
+            let board_boundary = match board_boundary.get_or_init(|| {
+                crate::layout::certified_boundary(
+                    self.outline.boundary_geometry(PredicatePolicy::STRICT),
+                )
+            }) {
                 Ok(board) => board,
                 Err(source) => {
                     report.first_board_failure.get_or_insert_with(|| {
@@ -466,7 +468,11 @@ fn candidate_status<'a, 'b>(
         Some(false) => return CandidateStatus::OutsideZone,
         None => return CandidateStatus::Indeterminate,
     }
-    match board_boundary.contains_disc(center, boundary_radius.clone(), PredicatePolicy::STRICT) {
+    match crate::layout::certified_boundary(board_boundary.contains_disc(
+        center,
+        boundary_radius.clone(),
+        PredicatePolicy::STRICT,
+    )) {
         Ok(Classification::Decided(true)) => {}
         Ok(Classification::Decided(false)) => return CandidateStatus::BoardOrCutout,
         Ok(Classification::Uncertain(reason)) => return CandidateStatus::BoardUndecided(reason),

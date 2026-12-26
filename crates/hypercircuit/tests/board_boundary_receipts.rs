@@ -25,6 +25,8 @@ fn board() -> BoardBoundaryGeometry {
     BoardOutline::rectangle(10.into(), 10.into())
         .unwrap()
         .boundary_geometry(PredicatePolicy::STRICT)
+        .certified()
+        .unwrap()
         .unwrap()
 }
 
@@ -42,27 +44,19 @@ fn all_five_queries_retain_terminal_receipts_and_strict_retries() {
         // Mapping only interprets the returned values; it must preserve the
         // original receipt, including the nested classification in each query.
         let outcomes = [
+            board.classify_point(&boundary, policy).map(|result| {
+                result.map(|value| value.map(|location| location == RegionPointLocation::Boundary))
+            }),
             board
-                .classify_point_outcome(&boundary, policy)
-                .map(|result| {
-                    result.map(|value| {
-                        value.map(|location| location == RegionPointLocation::Boundary)
-                    })
-                }),
-            board
-                .contains_disc_outcome(&boundary, 0.into(), policy)
+                .contains_disc(&boundary, 0.into(), policy)
                 .map(|result| result.map(|value| value.map(|inside| !inside))),
             board
-                .contains_segment_outcome(&boundary, &p(5, 5), 0.into(), policy)
+                .contains_segment(&boundary, &p(5, 5), 0.into(), policy)
                 .map(|result| result.map(|value| value.map(|inside| !inside))),
             board
-                .contains_axis_aligned_box_outcome(
-                    &Point2::new(z.clone(), 3.into()),
-                    &p(7, 7),
-                    policy,
-                )
+                .contains_axis_aligned_box(&Point2::new(z.clone(), 3.into()), &p(7, 7), policy)
                 .map(|result| result.map(|value| value.map(|inside| !inside))),
-            board.inset_outcome(z.clone(), policy).map(|result| {
+            board.inset(z.clone(), policy).map(|result| {
                 result.map(|value| {
                     value.map(|inset| inset.exterior_bounds() == Ok((p(0, 0), p(10, 10))))
                 })
@@ -90,40 +84,50 @@ fn all_five_queries_retain_terminal_receipts_and_strict_retries() {
 /// Require rational containment and a one-unit inset to certify under both policies, then reuse the inset.
 #[test]
 fn choosing_approximate_policy_keeps_exact_queries_certified() {
+    #[cfg(feature = "dispatch-trace")]
+    let _recording = {
+        hyperreal::dispatch_trace::reset();
+        hyperreal::dispatch_trace::recording_scope()
+    };
     let board = board();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let point = board.classify_point_outcome(&p(5, 5), policy);
+        let point = board.classify_point(&p(5, 5), policy);
         assert_eq!(
             point.certified().unwrap().unwrap(),
             Classification::Decided(RegionPointLocation::Inside)
         );
         for outcome in [
-            board.contains_disc_outcome(&p(5, 5), 1.into(), policy),
-            board.contains_segment_outcome(&p(4, 5), &p(6, 5), 1.into(), policy),
-            board.contains_axis_aligned_box_outcome(&p(3, 3), &p(7, 7), policy),
+            board.contains_disc(&p(5, 5), 1.into(), policy),
+            board.contains_segment(&p(4, 5), &p(6, 5), 1.into(), policy),
+            board.contains_axis_aligned_box(&p(3, 3), &p(7, 7), policy),
         ] {
             assert_eq!(
                 outcome.certified().unwrap().unwrap(),
                 Classification::Decided(true)
             );
         }
-        let inset = board
-            .inset_outcome(1.into(), policy)
-            .certified()
-            .unwrap()
-            .unwrap();
+        let inset = board.inset(1.into(), policy).certified().unwrap().unwrap();
         let Classification::Decided(inset) = inset else {
             panic!("exact inset must complete")
         };
         assert_eq!(inset.exterior_bounds().unwrap(), (p(1, 1), p(9, 9)));
         assert_eq!(
             inset
-                .classify_point_outcome(&p(5, 5), PredicatePolicy::STRICT)
+                .classify_point(&p(5, 5), PredicatePolicy::STRICT)
                 .certified()
                 .unwrap()
                 .unwrap(),
             Classification::Decided(RegionPointLocation::Inside),
         );
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        let trace = hyperreal::dispatch_trace::snapshot_trace();
+        assert_eq!(
+            trace.path_count("real", "certified_sign_until", "structural-facts"),
+            77
+        );
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
     }
 }
 
@@ -133,12 +137,12 @@ fn nested_policy_scopes_report_consumption_and_restore_the_caller() {
     let board = board();
     let boundary = Point2::new(symbolic_zero(), 5.into());
     let outer = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
-        let strict = board.classify_point_outcome(&boundary, PredicatePolicy::STRICT);
+        let strict = board.classify_point(&boundary, PredicatePolicy::STRICT);
         assert!(matches!(
             strict.certified().unwrap().unwrap(),
             Classification::Uncertain(_)
         ));
-        board.contains_disc_outcome(&boundary, 0.into(), PredicatePolicy::APPROXIMATE_512)
+        board.contains_disc(&boundary, 0.into(), PredicatePolicy::APPROXIMATE_512)
     });
     assert_eq!(outer.certainty(), CurveCertainty::Approximate512Consumed);
     let inner = outer.into_unverified();
@@ -149,7 +153,7 @@ fn nested_policy_scopes_report_consumption_and_restore_the_caller() {
     );
     assert!(matches!(
         board
-            .classify_point_outcome(&boundary, PredicatePolicy::STRICT)
+            .classify_point(&boundary, PredicatePolicy::STRICT)
             .certified()
             .unwrap()
             .unwrap(),
@@ -162,11 +166,11 @@ fn nested_policy_scopes_report_consumption_and_restore_the_caller() {
 fn malformed_query_is_an_error_and_does_not_contaminate_later_receipts() {
     let board = board();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let outcome = board.contains_segment_outcome(&p(5, 5), &p(5, 5), 0.into(), policy);
+        let outcome = board.contains_segment(&p(5, 5), &p(5, 5), 0.into(), policy);
         assert!(outcome.certified().unwrap().is_err());
         assert_eq!(
             board
-                .contains_disc_outcome(&p(5, 5), 1.into(), policy)
+                .contains_disc(&p(5, 5), 1.into(), policy)
                 .certified()
                 .unwrap()
                 .unwrap(),
@@ -200,35 +204,31 @@ fn mixed_boundary_queries_preserve_holes_and_exact_receipts() {
         cutouts: vec![BoardContour::polygon(vec![p(2, 2), p(4, 2), p(4, 4), p(2, 4)]).unwrap()],
     }
     .boundary_geometry(policy)
+    .certified()
+    .unwrap()
     .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         assert_eq!(
             board
-                .classify_point_outcome(&p(3, 3), policy)
+                .classify_point(&p(3, 3), policy)
                 .certified()
                 .unwrap()
                 .unwrap(),
             Classification::Decided(RegionPointLocation::Outside),
         );
         for (outcome, expected) in [
+            (board.contains_disc(&p(5, 14), 2.into(), policy), false),
+            (board.contains_disc(&p(6, 6), 1.into(), policy), true),
             (
-                board.contains_disc_outcome(&p(5, 14), 2.into(), policy),
+                board.contains_segment(&p(1, 3), &p(5, 3), 0.into(), policy),
                 false,
             ),
             (
-                board.contains_disc_outcome(&p(6, 6), 1.into(), policy),
-                true,
-            ),
-            (
-                board.contains_segment_outcome(&p(1, 3), &p(5, 3), 0.into(), policy),
+                board.contains_axis_aligned_box(&p(1, 1), &p(5, 5), policy),
                 false,
             ),
             (
-                board.contains_axis_aligned_box_outcome(&p(1, 1), &p(5, 5), policy),
-                false,
-            ),
-            (
-                board.contains_axis_aligned_box_outcome(&p(5, 5), &p(7, 7), policy),
+                board.contains_axis_aligned_box(&p(5, 5), &p(7, 7), policy),
                 true,
             ),
         ] {
@@ -252,7 +252,7 @@ fn exact_near_boundary_queries_are_not_merged_by_approximate_policy() {
         ] {
             assert_eq!(
                 board
-                    .classify_point_outcome(&Point2::new(x, 5.into()), policy)
+                    .classify_point(&Point2::new(x, 5.into()), policy)
                     .certified()
                     .unwrap()
                     .unwrap(),
@@ -270,6 +270,8 @@ fn cutout_failure_exposes_curve_construction_source() {
     outline.cutouts.push(BoardContour::default());
     let error = outline
         .boundary_geometry(PredicatePolicy::STRICT)
+        .certified()
+        .unwrap()
         .unwrap_err();
     assert!(error.to_string().contains("board cutout 0"));
     let cause = error
@@ -296,6 +298,8 @@ fn invalid_segment_precedes_membership_and_retains_cause() {
     for point in [p(20, 20), p(5, 5)] {
         let error = board
             .contains_segment(&point, &point, 0.into(), PredicatePolicy::STRICT)
+            .certified()
+            .unwrap()
             .unwrap_err();
         assert_eq!(
             error
@@ -312,15 +316,21 @@ fn negative_clearance_is_invalid_for_every_board_query() {
     let board = board();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         assert!(matches!(
-            board.inset((-1).into(), policy),
+            board.inset((-1).into(), policy).certified().unwrap(),
             Err(BoardBoundaryGeometryError::NegativeClearance)
         ));
         assert_eq!(
-            board.contains_disc(&p(5, 5), (-1).into(), policy),
+            board
+                .contains_disc(&p(5, 5), (-1).into(), policy)
+                .certified()
+                .unwrap(),
             Err(BoardBoundaryGeometryError::NegativeClearance)
         );
         assert_eq!(
-            board.contains_segment(&p(1, 1), &p(2, 2), (-1).into(), policy),
+            board
+                .contains_segment(&p(1, 1), &p(2, 2), (-1).into(), policy)
+                .certified()
+                .unwrap(),
             Err(BoardBoundaryGeometryError::NegativeClearance)
         );
     }
@@ -333,14 +343,21 @@ fn reversed_box_cannot_hide_an_enclosed_cutout() {
     outline
         .cutouts
         .push(BoardContour::polygon(vec![p(3, 3), p(4, 3), p(4, 4), p(3, 4)]).unwrap());
-    let board = outline.boundary_geometry(PredicatePolicy::STRICT).unwrap();
+    let board = outline
+        .boundary_geometry(PredicatePolicy::STRICT)
+        .certified()
+        .unwrap()
+        .unwrap();
     for (min, max) in [
         (p(8, 1), p(1, 8)),
         (p(1, 8), p(8, 1)),
         (p(20, 20), p(20, 21)),
     ] {
         assert_eq!(
-            board.contains_axis_aligned_box(&min, &max, PredicatePolicy::STRICT),
+            board
+                .contains_axis_aligned_box(&min, &max, PredicatePolicy::STRICT)
+                .certified()
+                .unwrap(),
             Err(BoardBoundaryGeometryError::InvalidBox)
         );
     }
@@ -349,16 +366,23 @@ fn reversed_box_cannot_hide_an_enclosed_cutout() {
 /// Eroding a square to zero area returns a usable empty region.
 #[test]
 fn collapsed_inset_stays_a_queryable_empty_substrate() {
-    let Classification::Decided(empty) = board().inset(5.into(), PredicatePolicy::STRICT).unwrap()
+    let Classification::Decided(empty) = board()
+        .inset(5.into(), PredicatePolicy::STRICT)
+        .certified()
+        .unwrap()
+        .unwrap()
     else {
         panic!("the exact square collapse must be decided");
     };
     assert!(empty.region().is_empty());
     assert!(
-        matches!(empty.inset(1.into(), PredicatePolicy::STRICT), Ok(Classification::Decided(next)) if next.region().is_empty())
+        matches!(empty.inset(1.into(), PredicatePolicy::STRICT).certified().unwrap(), Ok(Classification::Decided(next)) if next.region().is_empty())
     );
     assert!(matches!(
-        empty.inset((-1).into(), PredicatePolicy::STRICT),
+        empty
+            .inset((-1).into(), PredicatePolicy::STRICT)
+            .certified()
+            .unwrap(),
         Err(BoardBoundaryGeometryError::NegativeClearance)
     ));
     assert!(empty.contour_paths().is_empty());
@@ -369,12 +393,16 @@ fn collapsed_inset_stays_a_queryable_empty_substrate() {
     assert_eq!(
         empty
             .contains_disc(&p(5, 5), 1.into(), PredicatePolicy::STRICT)
+            .certified()
+            .unwrap()
             .unwrap(),
         Classification::Decided(false)
     );
     assert_eq!(
         empty
             .classify_point(&p(5, 5), PredicatePolicy::STRICT)
+            .certified()
+            .unwrap()
             .unwrap(),
         Classification::Decided(RegionPointLocation::Outside)
     );
@@ -402,9 +430,14 @@ fn disconnected_inset_bounds_enclose_both_lobes() {
         cutouts: vec![],
     }
     .boundary_geometry(PredicatePolicy::STRICT)
+    .certified()
+    .unwrap()
     .unwrap();
-    let Classification::Decided(inset) =
-        substrate.inset(2.into(), PredicatePolicy::STRICT).unwrap()
+    let Classification::Decided(inset) = substrate
+        .inset(2.into(), PredicatePolicy::STRICT)
+        .certified()
+        .unwrap()
+        .unwrap()
     else {
         panic!("the fixture must produce an exact inset");
     };
@@ -417,6 +450,8 @@ fn disconnected_inset_bounds_enclose_both_lobes() {
         assert_eq!(
             inset
                 .classify_point(&point, PredicatePolicy::STRICT)
+                .certified()
+                .unwrap()
                 .unwrap(),
             Classification::Decided(expected)
         );
@@ -442,7 +477,7 @@ fn boundary_construction_scopes_path_joins_and_reports_consumption() {
         cutouts: vec![],
     };
     let nested = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
-        outline.boundary_geometry_outcome(policy)
+        outline.boundary_geometry(policy)
     });
     let error = nested
         .certified()
@@ -451,7 +486,7 @@ fn boundary_construction_scopes_path_joins_and_reports_consumption() {
         .unwrap()
         .unwrap_err();
     assert!(error.is_policy_blocked(), "{error:?}");
-    let approximate = outline.boundary_geometry_outcome(PredicatePolicy::APPROXIMATE_512);
+    let approximate = outline.boundary_geometry(PredicatePolicy::APPROXIMATE_512);
     assert_eq!(
         approximate.certainty(),
         CurveCertainty::Approximate512Consumed
@@ -460,7 +495,11 @@ fn boundary_construction_scopes_path_joins_and_reports_consumption() {
     // exact sign, and that later blocker must retain the earlier receipt.
     match approximate.into_unverified() {
         Ok(board) => assert_eq!(
-            board.classify_point(&p(5, 5), policy).unwrap(),
+            board
+                .classify_point(&p(5, 5), policy)
+                .certified()
+                .unwrap()
+                .unwrap(),
             Classification::Decided(RegionPointLocation::Inside),
         ),
         Err(BoardBoundaryGeometryError::Exact {
@@ -479,10 +518,32 @@ fn boundary_construction_scopes_path_joins_and_reports_consumption() {
     let exact = BoardOutline::rectangle(10.into(), 10.into()).unwrap();
     for policy in [policy, PredicatePolicy::APPROXIMATE_512] {
         let geometry = exact
-            .boundary_geometry_outcome(policy)
+            .boundary_geometry(policy)
             .certified()
             .unwrap()
             .unwrap();
         assert_eq!(geometry.exterior_bounds().unwrap(), (p(0, 0), p(10, 10)));
     }
+}
+
+/// A later exact point query cannot upgrade an inset admitted using a terminal
+/// decision. The outer receipt keeps the dependency even after the source drops.
+#[test]
+fn inset_chain_keeps_the_original_qualification() {
+    let chain = board()
+        .inset(symbolic_zero(), PredicatePolicy::APPROXIMATE_512)
+        .map(|result| {
+            let Classification::Decided(inset) = result.unwrap() else {
+                panic!("the zero inset should retain the original square");
+            };
+            inset.classify_point(&p(5, 5), PredicatePolicy::STRICT)
+        });
+    assert_eq!(chain.certainty(), CurveCertainty::Approximate512Consumed);
+    let query = chain.as_unverified();
+    assert!(query.is_certified());
+    assert_eq!(
+        query.as_unverified(),
+        &Ok(Classification::Decided(RegionPointLocation::Inside))
+    );
+    assert!(chain.certified().is_none());
 }

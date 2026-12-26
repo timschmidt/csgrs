@@ -696,10 +696,10 @@ impl PcbLayout {
         validate_policy(&validated_route_policy)?;
         let handoff = RoutingProblemReport::from_layout(circuit, self)
             .map_err(NegotiatedRouterError::InvalidProblem)?;
-        let boundary = self
-            .outline
-            .boundary_geometry(PredicatePolicy::STRICT)
-            .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
+        let boundary = crate::layout::certified_boundary(
+            self.outline.boundary_geometry(PredicatePolicy::STRICT),
+        )
+        .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
         let (board_min, board_max) = boundary
             .exterior_bounds()
             .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
@@ -1061,7 +1061,9 @@ pub(crate) fn placement_pin_access_report(
             return report;
         }
     };
-    let boundary = match layout.outline.boundary_geometry(PredicatePolicy::STRICT) {
+    let boundary = match crate::layout::certified_boundary(
+        layout.outline.boundary_geometry(PredicatePolicy::STRICT),
+    ) {
         Ok(boundary) => boundary,
         Err(error) => {
             report
@@ -1479,10 +1481,10 @@ impl Grid {
         handoff: &RoutingProblemReport,
         policy: &NegotiatedRoutePolicy,
     ) -> Result<Self, NegotiatedRouterError> {
-        let boundary = layout
-            .outline
-            .boundary_geometry(PredicatePolicy::STRICT)
-            .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
+        let boundary = crate::layout::certified_boundary(
+            layout.outline.boundary_geometry(PredicatePolicy::STRICT),
+        )
+        .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
         let (min, max) = boundary
             .exterior_bounds()
             .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
@@ -5216,6 +5218,7 @@ fn via_is_legal(
 ) -> Option<bool> {
     match boundary
         .contains_disc(point, radius.clone(), PredicatePolicy::STRICT)
+        .certified()?
         .ok()?
     {
         Classification::Decided(true) => {}
@@ -5243,6 +5246,7 @@ fn segment_is_legal(
 ) -> Option<bool> {
     match boundary
         .contains_segment(start, end, radius.clone(), PredicatePolicy::STRICT)
+        .certified()?
         .ok()?
     {
         Classification::Decided(true) => {}
@@ -6236,7 +6240,10 @@ mod grid_tests {
             xs: vec![Real::one(), x],
             ys: vec![Real::one(), y],
             layers: vec![TraceLayer(0)],
-            boundary: outline.boundary_geometry(PredicatePolicy::STRICT).unwrap(),
+            boundary: crate::layout::certified_boundary(
+                outline.boundary_geometry(PredicatePolicy::STRICT),
+            )
+            .unwrap(),
             injected_x_coordinates: 0,
             injected_y_coordinates: 0,
             active_planar_nodes: None,

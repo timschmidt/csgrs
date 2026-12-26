@@ -62894,6 +62894,103 @@ Local evidence branch `rustdoc-split-charts-20261226` at
 `docs/evidence/2026-12-26-split-charts`
 (119 files, 1,019,741 bytes, digest `9a6db6a89c36cd948033b629f767b04203350f46582dc3ffcbaee77e9f3f7aa6`).
 
+## Board boundary receipts (26 December 2026)
+
+On `edfd3f954b30c2cacef7eb0c51214cd96b12f2a1`, reviewed the authored
+items in `crates/hypercircuit/src/layout/board_boundary.rs` and
+`crates/hypercircuit/tests/board_boundary_receipts.rs`. Checked the
+query policy scopes in `crates/hypercurve/src/policy.rs` and strict
+scalar comparisons in `crates/hypercircuit/src/predicate.rs`. The
+affected properties are P6, P8, P9, P19 and P30 for line, circular
+arc and cubic contours with holes, including empty and disconnected
+insets and symbolic comparisons.
+
+A point on the left edge of a ten-unit square had an x coordinate
+equal to zero by the sine addition identity. The bare point query
+returned a decided boundary location. The same call with observation
+showed terminal 512-bit consumption. The strict retry stayed undecided.
+Requiring receipts on the direct names failed to compile on the parent.
+Removed all six projections. Board construction, location, round
+erosion and the three clearance tests now return `Provisional` under
+their direct names. Location and erosion inside another query use
+the enclosing policy and observation. The new inset-chain test
+separates local certification of the center from the earlier
+approximation retained by `Provisional::map`.
+
+Reviewed the affected calls in `crates/hypercircuit/src/layout.rs`,
+`crates/hypercircuit/src/placement.rs`,
+`crates/hypercircuit/src/stitching.rs`,
+`crates/hypercircuit/src/autoroute.rs`,
+`crates/hypercircuit/src/route_constraints.rs`,
+`crates/hypercircuit/src/tscircuit_routing.rs`,
+`crates/hypercircuit/src/panel.rs` and
+`crates/hypercircuit/src/materialize.rs`. Strict consumers require
+certification. Materialization records the receipt before unpacking.
+Checked the changed cases in `crates/hypercircuit/tests/curved_outline.rs`,
+`crates/hypercircuit/tests/autoroute.rs` and
+`crates/hypercircuit/tests/placement.rs`. These are scoped reviews.
+
+A diagonal cutout with a symbolically collinear vertex passed structural
+checks. The parent returned only the first net identifier when region
+admission failed. Synthesis now preserves the board error or the
+unresolved clearance reason. A board resource refusal during a segment
+test stops the search. The regression checks the original error, net,
+zero attempted assemblies and absence of published intent. Placement
+reports the instance and reason on a box refusal. Removed the two
+unused phase comparison variants after checking construction sites.
+The separate generated line diagnostic remains live. See the
+[caller changes](../MIGRATIONS.md#hypercircuit-board-receipts-2026-12-26).
+
+The full dispatch and rational snapshots matched for all 13 original
+board integration tests. The maintained rational case checks 77
+structural sign decisions and zero approximation events. The new
+chain is separate. No performance claim follows from these checks.
+Host runs passed 418 tests with all features and 116 with layout
+alone. The latter configuration excludes the curved outline and
+stitching suites. All 14 board tests also passed under WASI Preview 1.
+All-target Clippy with warnings denied passed for both configurations.
+Workspace formatting and patch replay passed. The owner waived full CI.
+
+Private Rustdoc passed with all features and layout alone. The two
+runs checked 4,699 and 3,474 fields, 1,707 and 1,252 pages without
+link failures, and 787 and 598 root re-exports respectively.
+`scripts/test-hypercircuit-rustdoc.py` requires the six rendered
+methods and their provisional return types. Restoring both the
+receipt omission and duplicate name in each of six in-memory JSON
+mutations produced both expected errors each time.
+
+The private all-feature test view checked 1,717 pages and all
+113 expanded library tests. Of 14,306 inventoried items, 10,761
+had direct docs. All 3,545 missing entries were derived members.
+Raw HTML lacked documentation on 435 compiler-generated
+`Eq::assert_fields_are_eq` methods. Verified the annotated companion
+and its generated index separately. The companion supplies no raw
+coverage credit.
+
+The repository syntax scan covered 102,102 declarations with 100,338
+literal docs. All 1,761 external module declarations resolve to 1,455
+files with nonempty inner docs. The other three declarations include
+their READMEs. All 1,250 block-local items have literal docs. The
+scanner's 11 tests passed. Refreshed interval locators and reviewed
+`BoardBoundaryGeometry::exterior_bounds` against the placement, grid
+and route export consumers. All 524 earlier review records survived
+unchanged. The 13 inventory tests passed. These checks do not establish
+a complete line-by-line audit or a general geometric closure result.
+
+Public links passed across 876 pages. Checked the two public redirects
+and all six target signatures. Verified documentation against the
+expanded integration lists for 14 board, 13 outline, 81 autoroute and
+26 placement tests. The library doctest passed. The separate CLI
+inventory covered all 25 local items, both fields and 24 pages with
+no link failures. Negotiated route legality still projects unresolved
+edge checks to an optional decision. The caller work below remains
+open.
+
+Local evidence branch `rustdoc-board-boundary-20261226` at
+`135001ec25d4028c6a5b82b5c463d1375c6247d6` retains
+`docs/evidence/2026-12-26-board-boundary`
+(106 files, 493,539 bytes, digest `95271fac85f6f4a2355084d4f6e1bd5f33ac0227c97095bdcdf8accc09f6d4df`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63321,9 +63418,17 @@ for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
 Apply the pre-release rule to every crate. The annotated deprecations
 are removed. Audit remaining unannotated convenience projections before
-editing their consumers. Check receipt loss in
-`crates/hypercircuit/src/layout/board_boundary.rs` and the line
-intersection projections in `crates/hyperlimit/src/predicates/segment.rs`.
+editing their consumers. Follow [board boundary receipts](#board-boundary-receipts-26-december-2026)
+into the optional legality results for negotiated routes and pin access
+in `crates/hypercircuit/src/autoroute.rs`. Preserve specific refusals
+through single and paired searches. Check the difference between
+tangency to an inset and native equality at positive clearance.
+Check resource propagation in placement and the storage of contour
+and cutout lists. Revisit the scalar and join comparisons that still
+combine unresolved causes. Check supporting-line projections in
+`crates/hyperlimit/src/predicates/segment.rs` and the consumers in
+`crates/hyperpath/src/arrangement.rs`,
+`crates/hypermesh/src/surface_arrangement.rs` and comparisons.
 Follow Sturm projections and infallible analysis into their callers
 from `crates/hypersolve/src/root_isolation.rs` and
 `crates/hypersolve/src/analysis.rs`. Check matrix reciprocal aliases in

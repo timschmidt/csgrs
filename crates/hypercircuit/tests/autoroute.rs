@@ -4845,3 +4845,50 @@ fn route_quality_distinguishes_zero_terminal_tree_from_an_unmeasurable_tree() {
         )]
     );
 }
+
+/// A symbolic zero hides collinearity from strict region admission. Keep
+/// the failed region admission and the affected member without publishing intent.
+#[test]
+fn phase_tuning_retains_board_admission_failure() {
+    let (circuit, mut layout) = differential_fixture();
+    install_differential_phase_tuning(&mut layout);
+    layout.rules.length_tuning_patterns.clear();
+    layout.rules.phase_tuning_groups.clear();
+    layout.outline.cutouts.push(
+        BoardContour::polygon(vec![
+            p(2, 2),
+            p(3, 3),
+            Point2::new(4.into(), Real::from(4) + symbolic::symbolic_zero()),
+        ])
+        .unwrap(),
+    );
+    assert!(layout.validate(&circuit).is_valid());
+    let source = layout
+        .outline
+        .boundary_geometry(hyperlimit::PredicatePolicy::STRICT)
+        .certified()
+        .unwrap()
+        .unwrap_err();
+    let policy = PhaseTuningSynthesisPolicy {
+        target_length: Some(Real::from(10)),
+        ..PhaseTuningSynthesisPolicy::new(
+            PhaseTuningGroupId::new("bad-cutout").unwrap(),
+            [NetId::new("A").unwrap(), NetId::new("B").unwrap()],
+            Real::one(),
+            Real::one(),
+            2,
+        )
+    };
+    let report = layout.synthesize_phase_tuning(&circuit, policy);
+    assert_eq!(report.status, PhaseTuningSynthesisStatus::Rejected);
+    assert!(report.group.is_none() && report.patterns.is_empty() && report.realization.is_none());
+    assert_eq!(report.candidate_assemblies_considered, 0);
+    assert!(source.is_policy_blocked(), "{source:?}");
+    assert_eq!(
+        report.issues,
+        [PhaseTuningSynthesisIssue::BoardBoundary {
+            net: NetId::new("A").unwrap(),
+            source,
+        }]
+    );
+}

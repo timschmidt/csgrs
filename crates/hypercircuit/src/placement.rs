@@ -392,10 +392,12 @@ pub enum PlacementSolveIssue {
         source: crate::BoardBoundaryGeometryError,
     },
     /// A board containment or grid extent comparison was undecided.
-    IndeterminateBoardContainment(
+    IndeterminateBoardContainment {
         /// Component whose trial could not be classified against the board.
-        CircuitInstanceId,
-    ),
+        instance: CircuitInstanceId,
+        /// Grid ordering refusal or the reason returned by the board query.
+        reason: hypercurve::UncertaintyReason,
+    },
     /// A candidate orientation or exact score could not be established or ranked.
     IndeterminateCandidateScore(
         /// Component whose orientation, cost or relative ranking was undecided.
@@ -696,13 +698,13 @@ impl PcbLayout {
         }
         report.placements = resolved.placements;
 
-        let (board_boundary, (board_min, board_max)) = match self
-            .outline
-            .boundary_geometry(PredicatePolicy::STRICT)
-            .and_then(|boundary| {
-                let bounds = boundary.exterior_bounds()?;
-                Ok((boundary, bounds))
-            }) {
+        let (board_boundary, (board_min, board_max)) = match crate::layout::certified_boundary(
+            self.outline.boundary_geometry(PredicatePolicy::STRICT),
+        )
+        .and_then(|boundary| {
+            let bounds = boundary.exterior_bounds()?;
+            Ok((boundary, bounds))
+        }) {
             Ok(pair) => pair,
             Err(error) => {
                 report
@@ -1010,7 +1012,10 @@ impl PcbLayout {
                     Some(_) => break,
                     None => {
                         geometry_issue.get_or_insert_with(|| {
-                            PlacementSolveIssue::IndeterminateBoardContainment(instance.clone())
+                            PlacementSolveIssue::IndeterminateBoardContainment {
+                                instance: instance.clone(),
+                                reason: hypercurve::UncertaintyReason::Ordering,
+                            }
                         });
                         break;
                     }
@@ -1022,7 +1027,10 @@ impl PcbLayout {
                         Some(_) => break,
                         None => {
                             geometry_issue.get_or_insert_with(|| {
-                                PlacementSolveIssue::IndeterminateBoardContainment(instance.clone())
+                                PlacementSolveIssue::IndeterminateBoardContainment {
+                                    instance: instance.clone(),
+                                    reason: hypercurve::UncertaintyReason::Ordering,
+                                }
                             });
                             break 'rows;
                         }
@@ -1584,15 +1592,18 @@ fn envelope_inside_board(
     boundary: &BoardBoundaryGeometry,
     instance: &CircuitInstanceId,
 ) -> Result<bool, PlacementSolveIssue> {
-    match boundary.contains_axis_aligned_box(
+    match crate::layout::certified_boundary(boundary.contains_axis_aligned_box(
         &Point2::new(bounds.min_x.clone(), bounds.min_y.clone()),
         &Point2::new(bounds.max_x.clone(), bounds.max_y.clone()),
         PredicatePolicy::STRICT,
-    ) {
+    )) {
         Ok(Classification::Decided(decision)) => Ok(decision),
-        Ok(Classification::Uncertain(_)) => Err(
-            PlacementSolveIssue::IndeterminateBoardContainment(instance.clone()),
-        ),
+        Ok(Classification::Uncertain(reason)) => {
+            Err(PlacementSolveIssue::IndeterminateBoardContainment {
+                instance: instance.clone(),
+                reason,
+            })
+        }
         Err(source) => Err(PlacementSolveIssue::BoardQueryFailed {
             instance: instance.clone(),
             source,
