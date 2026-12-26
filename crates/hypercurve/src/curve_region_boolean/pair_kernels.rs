@@ -4465,7 +4465,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     "algebraic-circle-rational-pair",
                     match (
                         self.authored_carriers_are_adjacent(pair),
-                        subcurve_is_strict_line_image(curve),
+                        matches!(
+                            self.optional_carrier_predicate(
+                                pair,
+                                curve_index,
+                                subcurve_strict_line_fit(curve)
+                            )?,
+                            Some(BezierLineImageFitRelation::Fit(_))
+                        ),
                         retained_circular_support(curve).is_some(),
                     ) {
                         (true, true, _) => "adjacent-line",

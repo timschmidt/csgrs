@@ -122,3 +122,137 @@ fn optional_line_evidence() {
     }
     expect_refusal(|| decide(Classification::Decided(true)));
 }
+
+/// The affine controls are (0,0), (1,0) and (2,0). Starting with
+/// homogeneous data leaves projection of that net to the first fit.
+fn cold_horizontal() -> BezierSubcurve2 {
+    use crate::HomogeneousControl2;
+    BezierSubcurve2::Rational(
+        RationalBezier2::from_homogeneous_controls(vec![
+            HomogeneousControl2::new(r!(0), r!(0), r!(1)),
+            HomogeneousControl2::new(r!(2), r!(0), r!(2)),
+            HomogeneousControl2::new(r!(2), r!(0), r!(1)),
+        ])
+        .unwrap(),
+    )
+}
+
+/// Replace the bottom edge by its exact rational chart after preparation.
+/// A refused fit cannot leave a cached negative for the next reconstruction.
+#[test]
+fn cold_line_fit_retries_in_the_same_arrangement() {
+    let region = square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for mut context in [
+            CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap(),
+            CurveRegionBooleanContext::try_new(&region, &region, &policy).unwrap(),
+        ] {
+            let geometry = CurveSupport2::Bezier(cold_horizontal());
+            let bottom = &mut context.data.carriers[0];
+            bottom.family = geometry.family();
+            bottom.geometry = geometry;
+            let fit = || context.strict_line_image_only();
+            let refused = crate::storage::with_refused_workspace(3, 0, fit);
+            assert_eq!(context.data.strict_line_image_only.get(), None);
+            assert_eq!(
+                refused,
+                Err(context.blocked(0, UncertaintyReason::StorageUnavailable))
+            );
+            assert_eq!(fit(), Ok(true));
+            assert_eq!(context.data.strict_line_image_only.get(), Some(&true));
+            expect_refusal(fit);
+            assert_eq!(fit(), Ok(true));
+        }
+    }
+}
+
+/// Two straight incident rays must still be checked for coincident
+/// directions. Refusing a line proof cannot bypass that ordering step.
+#[test]
+fn cold_line_fit_blocks_sector_and_output_selection() {
+    let region = square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let mut topology = context.build_split_topology().unwrap();
+        let fragment = BezierSplitFragment2::Materialized {
+            start: BezierParameter2::Exact(Real::zero()),
+            end: BezierParameter2::Exact(Real::one()),
+            curve: cold_horizontal(),
+        };
+        topology.split_fragments[0][0].fragment = fragment.clone();
+        let output = [BezierArrangementFragment2::new(0, 0, fragment)];
+        let sectors = || {
+            regularized_incident_ray_sectors(
+                &[(0, 0, true), (0, 0, true)],
+                &topology,
+                &[0, 1, 2, 3],
+                &context,
+            )
+        };
+        let lines = || arrangement_is_affine_line_output(&output);
+        let error = ExactCurveError::blocked(
+            CurveOperation2::Boolean,
+            CurveFamily2::RationalBezier,
+            UncertaintyReason::StorageUnavailable,
+        );
+        assert_eq!(
+            crate::storage::with_refused_workspace(3, 0, sectors).err(),
+            Some(error.clone())
+        );
+        let work = || topology.regularization_work(&[(0, 0), (1, 0), (2, 0), (3, 0)]);
+        assert_eq!(
+            crate::storage::with_refused_workspace(4, 0, work),
+            Err(ExactCurveError::blocked_unattributed(
+                CurveOperation2::Boolean,
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert_eq!(
+            crate::storage::with_refused_workspace(3, 0, work),
+            Err(error.clone())
+        );
+        assert_eq!(
+            crate::storage::with_refused_workspace(3, 0, lines),
+            Err(error)
+        );
+        assert_eq!(lines(), Ok(true));
+        assert_eq!(
+            work().unwrap(),
+            [(0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 3, 0)]
+        );
+        let links = sectors().unwrap().unwrap();
+        assert!(!links.distinct);
+        assert_eq!(links.winding_links, [(1, 0), (0, 0), (1, 1)]);
+    }
+}
+
+/// The mixed weights give W(t) = 15 − 48t(1−t) ≥ 3 and the numerator
+/// 2t W(t). The positive-weight fit cannot certify this exact segment.
+/// Its decline allows general reconstruction without caching a non-fit.
+#[test]
+fn mixed_weight_line_fit_declines_without_a_negative_certificate() {
+    let region = square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let curve = BezierSubcurve2::Rational(
+            RationalBezier2::try_new(
+                [0, -10, 12, 2].map(|x| Point2::from_values(x, 0)).to_vec(),
+                [15, -1, -1, 15].map(Real::from).to_vec(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            subcurve_is_strict_line_image(&curve),
+            Err(ExactCurveError::blocked(
+                CurveOperation2::Boolean,
+                CurveFamily2::RationalBezier,
+                UncertaintyReason::Unsupported
+            ))
+        );
+        let geometry = CurveSupport2::Bezier(curve);
+        context.data.carriers[0].family = geometry.family();
+        context.data.carriers[0].geometry = geometry;
+        assert_eq!(context.strict_line_image_only(), Ok(false));
+        assert_eq!(context.data.strict_line_image_only.get(), None);
+    }
+}

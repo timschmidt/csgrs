@@ -9108,12 +9108,26 @@ fn prepared_line_recognition_retries_after_denial() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let context = CurveRegionBooleanContext::try_new(&left, &right, &policy).unwrap();
         crate::test_support::after_denial(|| {
-            assert!(!context.strict_line_image_only());
+            assert_eq!(
+                context.strict_line_image_only(),
+                Err(ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
             assert_eq!(context.data.strict_line_image_only.get(), None);
         });
-        assert!(context.strict_line_image_only());
-        crate::test_support::after_denial(|| assert!(!context.strict_line_image_only()));
-        assert!(context.strict_line_image_only());
+        assert_eq!(context.strict_line_image_only(), Ok(true));
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                context.strict_line_image_only(),
+                Err(ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::BudgetExhausted
+                ))
+            )
+        });
+        assert_eq!(context.strict_line_image_only(), Ok(true));
     }
 }
 

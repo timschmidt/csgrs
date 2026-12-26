@@ -15,6 +15,39 @@ use super::*;
 use crate::bezier_region::add_ray_winding;
 use hypersolve::BivariatePolynomial;
 
+impl CurveRegionSplitTopology {
+    /// Rank the supplied splits for geometric probing, starting with
+    /// certified segments. The edge table visits carriers and their splits
+    /// in ascending order. Sorting the whole tuple preserves that order
+    /// within each rank without a second sorting buffer. A refused line fit
+    /// or table reservation blocks selection before any probe can run.
+    pub(super) fn regularization_work(
+        &self,
+        edge_sources: &[(usize, usize)],
+    ) -> ExactCurveResult<Vec<(u8, usize, usize)>> {
+        let mut work = ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            crate::storage::workspace(edge_sources.len()),
+        )?;
+        for &(carrier, split) in edge_sources {
+            let fragment = &self.split_fragments[carrier][split].fragment;
+            let rank = match fragment {
+                _ if split_fragment_is_affine_line(fragment)? => 0,
+                BezierSplitFragment2::AlgebraicChord(_) => 1,
+                BezierSplitFragment2::AlgebraicCuspSemicircle(_) => 2,
+                BezierSplitFragment2::Materialized { .. }
+                | BezierSplitFragment2::RetainedBezier { .. } => 3,
+                BezierSplitFragment2::AnalyticParallel(_)
+                | BezierSplitFragment2::Polynomial(_)
+                | BezierSplitFragment2::SelectedFiber(_) => 4,
+            };
+            work.push((rank, carrier, split));
+        }
+        work.sort_unstable();
+        Ok(work)
+    }
+}
+
 impl<'a> CurveRegionBooleanContext<'a> {
     /// Select each split of the first operand after complete unary pair replay.
     ///
@@ -836,17 +869,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             for (split_index, split) in splits.iter().enumerate() {
                 if actions[carrier_index][split_index].is_some()
                     || edge_overlapped[carrier_index][split_index]
-                    || !match &split.fragment {
-                        BezierSplitFragment2::AlgebraicChord(chord) => chord.exact_line().is_some(),
-                        BezierSplitFragment2::Materialized { .. } => {
-                            split_fragment_is_affine_line(&split.fragment)
-                        }
-                        BezierSplitFragment2::RetainedBezier { .. }
-                        | BezierSplitFragment2::Polynomial(_)
-                        | BezierSplitFragment2::AnalyticParallel(_)
-                        | BezierSplitFragment2::AlgebraicCuspSemicircle(_)
-                        | BezierSplitFragment2::SelectedFiber(_) => false,
-                    }
+                    || !split_fragment_is_affine_line(&split.fragment)?
                 {
                     continue;
                 }
@@ -1390,36 +1413,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )?;
         propagate_authored_actions(&mut actions, &blockers)?;
 
-        let mut work = topology
-            .split_fragments
-            .iter()
-            .enumerate()
-            .flat_map(|(carrier_index, splits)| {
-                splits.iter().enumerate().map(move |(split_index, split)| {
-                    let rank = match &split.fragment {
-                        BezierSplitFragment2::AlgebraicChord(chord)
-                            if chord.exact_line().is_some() =>
-                        {
-                            0_u8
-                        }
-                        BezierSplitFragment2::Materialized { .. }
-                            if split_fragment_is_affine_line(&split.fragment) =>
-                        {
-                            0
-                        }
-                        BezierSplitFragment2::AlgebraicChord(_) => 1,
-                        BezierSplitFragment2::AlgebraicCuspSemicircle(_) => 2,
-                        BezierSplitFragment2::Materialized { .. }
-                        | BezierSplitFragment2::RetainedBezier { .. } => 3,
-                        BezierSplitFragment2::AnalyticParallel(_)
-                        | BezierSplitFragment2::Polynomial(_)
-                        | BezierSplitFragment2::SelectedFiber(_) => 4,
-                    };
-                    (rank, carrier_index, split_index)
-                })
-            })
-            .collect::<Vec<_>>();
-        work.sort_by_key(|&(rank, _, _)| rank);
+        let work = topology.regularization_work(&edge_sources)?;
         loop {
             let mut equation_component_changed = false;
             for &(_, carrier_index, split_index) in &work {

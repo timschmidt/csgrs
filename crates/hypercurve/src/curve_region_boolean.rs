@@ -952,10 +952,11 @@ fn regularized_incident_ray_sectors(
         // only a coincident straight pair, which must merge as an overlap,
         // needs their turn order. A tangent-continuous junction otherwise
         // costs an exact zero-cross proof that cannot change the result.
+        let straight = |&(carrier, split, _): &(usize, usize, bool)| {
+            split_fragment_is_affine_line(&topology.split_fragments[carrier][split].fragment)
+        };
         if let [first, second] = incident
-            && !incident.iter().all(|&(carrier, split, _)| {
-                split_fragment_is_affine_line(&topology.split_fragments[carrier][split].fragment)
-            })
+            && !(straight(first)? && straight(second)?)
         {
             let sides = |&(carrier, split, outgoing): &(usize, usize, bool)| {
                 let edge = edge_offsets[carrier] + split;
@@ -983,7 +984,7 @@ fn regularized_incident_ray_sectors(
         let mut coincident = Vec::new();
         for &(carrier, split, outgoing) in incident {
             let fragment = &topology.split_fragments[carrier][split].fragment;
-            let straight = split_fragment_is_affine_line(fragment);
+            let straight = split_fragment_is_affine_line(fragment)?;
             let family = context.data.carriers[carrier].family;
             let ray = if outgoing {
                 fragment.clone()
@@ -4122,9 +4123,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     ExactCurveError::invalid_unattributed(CurveOperation2::Arrangement, cause)
                 });
         }
-        let affine_line_output = arrangement_fragments
-            .iter()
-            .all(|fragment| split_fragment_is_affine_line(fragment.fragment()));
+        let affine_line_output = arrangement_is_affine_line_output(&arrangement_fragments)?;
         let graph = BezierArrangementGraph2::from_certified_fragments(arrangement_fragments);
         let mut arrangement_index_by_source_edge =
             vec![NO_REGULARIZED_EDGE; fragment_selection.successor_edge_ids.len()];
@@ -4178,7 +4177,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         region = region
             .with_pairwise_disjoint_material_loop_roles(&self.data.policy)
             .map_err(|reason| self.blocked(0, reason))?;
-        if affine_line_output || self.strict_line_image_only() {
+        if affine_line_output || self.strict_line_image_only()? {
             return self.compact_line_image_result_or_retain(region);
         }
         if let Some(filled_side_is_left) = simple_loop_filled_side {
@@ -4444,10 +4443,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             }
         }
 
-        let affine_line_output = !arrangement_fragments.is_empty()
-            && arrangement_fragments
-                .iter()
-                .all(|fragment| split_fragment_is_affine_line(fragment.fragment()));
+        let affine_line_output = arrangement_is_affine_line_output(&arrangement_fragments)?;
         let graph = BezierArrangementGraph2::from_certified_fragments(arrangement_fragments);
         let certified_successors = ExactCurveError::decided(
             CurveOperation2::Boolean,
@@ -4505,30 +4501,33 @@ impl<'a> CurveRegionBooleanContext<'a> {
             .with_pairwise_disjoint_material_loop_roles(&self.data.policy)
             .map_err(|reason| self.blocked(0, reason))?;
         region = self.coalesce_certified_boolean_line_runs(region)?;
-        if affine_line_output || self.strict_line_image_only() {
+        if affine_line_output || self.strict_line_image_only()? {
             self.compact_line_image_result_or_retain(region)
         } else {
             Ok(region)
         }
     }
 
-    /// Cache whether every carrier is a represented chord or a Bézier span with a
-    /// strict line-image certificate. Other supports use general reconstruction.
-    fn strict_line_image_only(&self) -> bool {
-        matches!(
-            cached_carrier_certificate(&self.data.strict_line_image_only, || {
-                Classification::Decided(self.data.carriers.iter().all(|carrier| {
-                    match &carrier.geometry {
-                        CurveSupport2::Bezier(curve) => subcurve_is_strict_line_image(curve),
-                        CurveSupport2::Line(chord) => chord.exact_line().is_some(),
-                        CurveSupport2::Parallel(_)
-                        | CurveSupport2::Circle(_)
-                        | CurveSupport2::Polynomial(_) => false,
-                    }
-                }))
-            }),
-            Classification::Decided(true)
-        )
+    /// Cache a completed test of all carriers for straight reconstruction.
+    /// A missing geometric proof leaves general reconstruction available
+    /// without caching a miss. A refused fit blocks the current attempt.
+    fn strict_line_image_only(&self) -> ExactCurveResult<bool> {
+        let fit = cached_carrier_certificate(&self.data.strict_line_image_only, None, || {
+            for carrier in &self.data.carriers {
+                let straight = match &carrier.geometry {
+                    CurveSupport2::Bezier(curve) => subcurve_is_strict_line_image(curve)?,
+                    CurveSupport2::Line(chord) => chord.exact_line().is_some(),
+                    CurveSupport2::Parallel(_)
+                    | CurveSupport2::Circle(_)
+                    | CurveSupport2::Polynomial(_) => false,
+                };
+                if !straight {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        });
+        Ok(crate::error::optional_exact_proof(fit)? == Some(true))
     }
 
     /// Turn an inconclusive line test into a declined merge. Exhaustion or
@@ -5395,23 +5394,48 @@ fn carrier_is_symmetric_zero_chain(carrier: &RegionCarrier, policy: &CurveContex
     }
 }
 
-/// Accept an exact chord segment or a materialized subcurve whose complete image fits a
-/// line under strict predicates. Other retained charts stay on the general path.
-fn split_fragment_is_affine_line(fragment: &BezierSplitFragment2) -> bool {
+/// Test output pieces in order. An empty output or a missing fit
+/// declines this shortcut without inspecting any later pieces.
+/// A refused fit stops both unary and binary reconstruction.
+fn arrangement_is_affine_line_output(
+    fragments: &[BezierArrangementFragment2],
+) -> ExactCurveResult<bool> {
+    for fragment in fragments {
+        if !split_fragment_is_affine_line(fragment.fragment())? {
+            return Ok(false);
+        }
+    }
+    Ok(!fragments.is_empty())
+}
+
+/// Require a represented chord or a complete strict line-image proof.
+/// Other charts and geometric uncertainty keep the general path available.
+/// Refusal and invalid input propagate before any sector is assigned.
+fn split_fragment_is_affine_line(fragment: &BezierSplitFragment2) -> ExactCurveResult<bool> {
     match fragment {
-        BezierSplitFragment2::Materialized { curve, .. } => subcurve_is_strict_line_image(curve),
-        BezierSplitFragment2::AlgebraicChord(chord) => chord.exact_line().is_some(),
-        _ => false,
+        BezierSplitFragment2::Materialized { curve, .. } => Ok(crate::error::optional_exact_proof(
+            subcurve_is_strict_line_image(curve),
+        )? == Some(true)),
+        BezierSplitFragment2::AlgebraicChord(chord) => Ok(chord.exact_line().is_some()),
+        _ => Ok(false),
     }
 }
 
-/// Only a positive certificate can enable optional line reconstruction.
-/// Pair discovery consumes the full fit result to distinguish a refusal.
-fn subcurve_is_strict_line_image(curve: &BezierSubcurve2) -> bool {
-    matches!(
-        subcurve_strict_line_fit(curve),
-        Ok(Classification::Decided(BezierLineImageFitRelation::Fit(_)))
-    )
+/// Distinguish a decided non-fit from a missing certificate. Keep
+/// projection errors and refused storage attributed to the span family.
+fn subcurve_is_strict_line_image(curve: &BezierSubcurve2) -> ExactCurveResult<bool> {
+    let family = crate::curve_support::subcurve_family(curve);
+    let operation = CurveOperation2::Boolean;
+    let fit = subcurve_strict_line_fit(curve)
+        .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
+    Ok(matches!(
+        ExactCurveError::decided_for(
+            operation,
+            family,
+            crate::policy::classification_after_work(fit)
+        )?,
+        BezierLineImageFitRelation::Fit(_)
+    ))
 }
 
 /// Fit the whole Bézier chart under strict predicates, retaining the
@@ -8251,19 +8275,29 @@ fn locally_decidable_contact_parameter_cmp(
     policy.bounded_exact_predicate_pass(|| first.cmp_by_refinement(second, policy))
 }
 
-/// A missing optional proof keeps the full arrangement path enabled.
-/// Poll before reusing the answer and before caching a newly computed
-/// result so denied work cannot become a durable negative certificate.
+/// Poll before reusing or storing a completed certificate. A rejected
+/// proof leaves the cache empty and keeps its own diagnostic. A refusal
+/// at the cache boundary belongs to the supplied family for a single
+/// carrier or to the whole operation for an arrangement-wide proof.
 fn cached_carrier_certificate(
     cell: &OnceLock<bool>,
-    prove: impl FnOnce() -> Classification<bool>,
-) -> Classification<bool> {
-    decided!(crate::policy::decided_after_work(()));
+    family: Option<CurveFamily2>,
+    prove: impl FnOnce() -> ExactCurveResult<bool>,
+) -> ExactCurveResult<bool> {
+    let check = || {
+        let work = crate::policy::decided_after_work(());
+        match family {
+            Some(family) => ExactCurveError::decided_for(CurveOperation2::Boolean, family, work),
+            None => ExactCurveError::decided(CurveOperation2::Boolean, work),
+        }
+    };
+    check()?;
     if let Some(&answer) = cell.get() {
-        return Classification::Decided(answer);
+        return Ok(answer);
     }
-    let answer = decided!(crate::policy::classification_after_work(prove()));
-    Classification::Decided(*cell.get_or_init(|| answer))
+    let answer = prove()?;
+    check()?;
+    Ok(*cell.get_or_init(|| answer))
 }
 
 /// Only a positive proof on the complete retained range permits omitting
@@ -8273,15 +8307,17 @@ fn carrier_has_certified_injective_image(
     carrier: &RegionCarrier,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    ExactCurveError::decided_for(
-        CurveOperation2::Boolean,
-        carrier.family,
-        cached_carrier_certificate(&carrier.image_is_injective, || {
-            carrier
-                .geometry
-                .certified_injective_image(&carrier.range(), policy)
-        }),
-    )
+    cached_carrier_certificate(&carrier.image_is_injective, Some(carrier.family), || {
+        ExactCurveError::decided_for(
+            CurveOperation2::Boolean,
+            carrier.family,
+            crate::policy::classification_after_work(
+                carrier
+                    .geometry
+                    .certified_injective_image(&carrier.range(), policy),
+            ),
+        )
+    })
 }
 
 /// On each certified injective carrier, retain only the first event for every assigned
