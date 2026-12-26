@@ -547,19 +547,27 @@ at a time. For example, run the following from the workspace root.
     cargo +nightly rustc --locked --profile test --lib --all-features -p hyperbrep -- \
         -Zunpretty=expanded > "$work/expanded.rs"
     cargo +nightly test --locked --lib --all-features -p hyperbrep -- \
-        --list > "$work/tests.txt"
-    python3 -B scripts/check_rustdoc_tests.py "$work/expanded.rs" --test-list "$work/tests.txt"
+        --list -Z unstable-options --format=json > "$work/tests.jsonl"
+    python3 -B scripts/check_rustdoc_tests.py "$work/expanded.rs" --test-list "$work/tests.jsonl"
 )
 RUSTUP_TOOLCHAIN=nightly python3 -B scripts/test-rustdoc-tests.py
 ```
 
 The checker reads the function attributes after each libtest descriptor
 and compares short names and multiplicities with the expanded entry point.
-The optional `--test-list` comparison checks fully qualified names against
-the compiled executable. Use the same revision, toolchain, target and
-features for both commands. Supply the complete stdout from one test
-target without benchmarks or filters. This catches substitutions between
-modules that define tests with the same short name.
+For `--test-list`, supply the complete JSON discovery stream from a
+single nonempty test executable without filters or benchmarks. Plain
+listings omit locations and are rejected. The checker compares qualified
+names, source paths, start and end positions, ignore flags and the number
+of occurrences of each registration. It checks the suite boundaries and
+totals, including the ignored count. This catches different test targets
+that reuse the same names at different locations.
+
+Build both inputs afresh from the same revision, toolchain, features and
+target. Identical registrations can come from shared sources or different
+builds. The comparison cannot establish provenance or detect all changes
+to function bodies or attributes.
+
 The checker reports missing docs by qualified name and compiler source
 location. Exit 1 indicates a documentation gap. Exit 2 indicates an empty,
 incomplete or unrecognized inventory. This check depends on rustc’s unstable
@@ -66170,13 +66178,144 @@ Local evidence branch `rustdoc-witness-20261226` at
 `docs/evidence/2026-12-26-witness`
 (649 files, 3,309,878 bytes, digest `2ad35462dcd4f4bf33132bf2aec3b5c0978a31e4adf515081941bd72c0369c5e`).
 
+## Workspace test registrations and non-library Rustdoc (26 December 2026)
+
+**Reproduction and repair.** At `4ad04033aa3aac2e9ade3d34316f87cc6b45bdb7`,
+six README targets registered identical sets of qualified test names.
+They belong to Hyperevolution, Hypergraphics, Hyperlattice, Hyperparts,
+Hyperreal and the root package. The spherical and ellipsoidal Mercator
+dispatch tests in Hyperspatial also share a name. Both exercise all
+484 ordered pairs with the same input bytes through different projections.
+The plain listing check accepted all 32 ordered substitutions between
+targets within those two groups.
+
+Reviewed `scripts/check_rustdoc_tests.py` and its fixtures in
+`scripts/test-rustdoc-tests.py` under P35–P37. The [expanded test
+check](#checking-expanded-test-functions) now rejects all 32 substitutions.
+The minimized regression compiles two identically named files in
+different directories. Additional cases cover quoted and escaped
+paths, shifted positions, swapped ignore flags, duplicate fields,
+malformed entries, partial streams and inconsistent counts. The
+separate stable WASI runner still reads plain names for its execution
+inventory. It makes no source-location comparison.
+
+**Registration inventory.** On x86-64 Linux, nightly `8006091eb`,
+all workspace features, each of the following registrations had prose
+on its expanded function and matched its executable's discovery record.
+The counts include 59 ignored tests. Discovery does not run test bodies.
+
+| Nonempty harnesses | Targets | Registrations |
+| --- | ---: | ---: |
+| Library | 25 | 9,577 |
+| Integration | 860 | 8,897 |
+| Example | 26 | 138 |
+| Total | 911 | 18,612 |
+
+Verified the empty entry point and zero discovery totals separately
+for Hyperdynamics and three binary harnesses. Empty input still fails
+the checker. Executable discovery excludes doctests and custom
+benchmark drivers.
+
+**Private documentation.** Replayed the host all-target Cargo check's
+crate names, editions, configurations, dependency search paths and
+external crates with Rustdoc warnings denied. Built private JSON and
+HTML separately per target as a library, setting `cfg(test)` for test
+harnesses. Repeated with hidden items enabled. The first row comprises
+860 integration tests, 167 examples, 144 benchmarks and three binaries.
+The second covers additional test builds for 26 examples and three
+binaries. A shared source contributes once per importing view.
+
+| View | Named items with direct prose | With hidden items | Fields checked per build | Rendered derived methods / associated types | HTML pages checked per build |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary targets | 22,734/23,537 | 22,734/23,566 | 1,936 | 801 / 14 | 19,404 |
+| Additional test builds | 2,387/2,454 | 2,387/2,454 | 379 | 67 / 0 | 1,597 |
+
+All observed direct gaps were derived trait members. Ordinary rendered
+checks and local page link checks passed after supplying Rustdoc for
+the locked `arbitrary` dependency beside the Hyperlattice representation
+test. Without that sibling the four derived methods lacked trait links.
+Hidden builds added 29 `Eq::assert_fields_are_eq` occurrences across
+19 targets. Verified each supplementary note, rendered index and
+annotated page. Those notes leave the direct attachment counts unchanged.
+
+**Source reconciliation.** Item and registration locations covered
+1,521 tracked paths, including 912 contributing test registrations.
+Of 38 other candidate test, benchmark and example paths under the
+searched roots, 15 belong to Comparisons and 20 to Hypervoxel.
+`crates/hyperinterval/tests/support/fpcr.rs` requires the little-endian
+AArch64 Linux GNU configuration. Checked all four declarations in
+`crates/hyperinterval/tests/support/native_float_oracles.rs` against
+the private JSON for `crates/hyperinterval/tests/float.rs`. The include
+supplies module prose for MPFR cleanup, conversion, range and root
+oracles. Rustdoc attributes each module to its implementation file.
+
+Rechecked all 192 lines of `crates/hypermesh/tests/common/mod.rs`
+and searched for consumers. No target imported it. Removed the unused
+fixture module, including its dead-code allowance and wrappers that
+discarded successful certainty receipts. No public API changed.
+
+**Focused reading.** Checked these descriptions against their consumers
+separately from the automated inventories.
+
+- In `tests/support/successive_operations.rs`, the failure outcome
+  carries a category and diagnostic. Coordinate counts and maxima
+  describe storage occurrences and cannot certify the represented set.
+- In `crates/hyperinterval/tests/support/set_oracle.rs` and
+  `crates/hyperinterval/tests/extended.rs`, the ordered endpoints
+  bracket finite GMP rationals and finite integers respectively.
+- In `crates/hypersolve/tests/support/represented_roots.rs`, the
+  ownership errors distinguish a root count from an excluded lower
+  endpoint. The authority cases distinguish deferral, refusal with
+  an uncertainty reason and failure.
+- Read `crates/hypercircuit/benches/easyduino_full_pipeline/selection.rs`.
+  The default and explicitly empty check lists differ.
+  The check option requires profile mode.
+- Checked the eight-byte input order in
+  `crates/hyperlattice/tests/support/representation_fuzz.rs` against
+  the deterministic replay in `crates/hyperlattice/tests/real_representations.rs`.
+  The representation stride consumes byte four, counting from zero.
+- Read `crates/csgrs-wasm-docs/tests/generated_bindings.rs`. Its host
+  checks exercise generated type and conversion signatures. The 24
+  methods and 14 associated types do not establish JavaScript behavior.
+
+**Validation and limits.** All 10 checker tests passed on 1.88.0,
+1.95.0, 1.98.1, 1.100.0 and nightly, using bootstrap for unstable
+options on the four release toolchains. The seven stable WASI driver
+tests, workflow path check and Hypercurve registration consumer passed.
+The documented HyperBREP example matched 787 functions. All 68 tests
+in 17 README suites, the two Mercator matrices, Hyperlattice representation
+replay, Hypermesh point hierarchy and host binding fixtures passed. The
+initial driver expected 11 executables. Verified all 22 target paths
+and result summaries independently after that count assertion failed.
+The Hypermesh all-feature all-target check passed after removing the
+fixture. Full CI was waived.
+
+The nightly workspace check completed with four dependency diagnostics
+for the documentation and Wasm macros and Hypercurve comparative
+benchmarks. All four have source uses. It also warned about recursion
+while proving `Send` in `crates/hypercurve/tests/curve_carrier_traits.rs`,
+`crates/hypercurve/tests/work_budget.rs`,
+`crates/hypercurve/tests/polynomial_map_sharing.rs` and
+`crates/hyperdrc/tests/native_aggregation.rs`. Reproduced the Hypercurve
+warnings without defaults, with SVG and with all features. Erasing one
+shared endpoint type in a disposable checkout left another proof path
+through the Bézier similarity data. Rejected that experiment and kept
+the default recursion limit and existing trait checks intact.
+
+Local evidence branch `rustdoc-targets-20261226` at
+`f0eebcd3b64aec4b3f5f82a9958a9af3fd3ff428` retains
+`docs/evidence/2026-12-26-targets`
+(110 files, 2,080,479 bytes, digest `5672976bd8c20a0a247c7a77dd5f7ee6d0acc8ea27f7d6f4104dc6c9c7679251`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
-inventory. Extend the [library checks](#generated-equality-checks-across-all-library-targets-26-december-2026)
-to non-library targets beyond the Hypercurve, HyperBREP and HyperBREP I/O
-host builds above. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
+inventory. Extend the [workspace checks](#workspace-test-registrations-and-non-library-rustdoc-26-december-2026)
+to independent workspaces, including Comparisons, Hypervoxel, tools,
+demos and fuzz harnesses. Check other feature sets and cross targets.
+Resolve the nightly dependency and trait diagnostics while preserving
+the default recursion tests. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
 investigate how to verify build provenance when external types
 render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.
@@ -66772,7 +66911,7 @@ entry points and their handling of startup, projection and context loss.
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
-additional platforms and non-library targets. Inspect generated and function-local
+additional platforms and independently built targets. Inspect generated and function-local
 items that these builds omit. Review every
 remaining tracked file before claiming completion. Commit and push documentation
 batches after focused checks under the owner's session-specific waiver.

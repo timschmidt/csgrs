@@ -1,11 +1,12 @@
 """Exercise the expanded test inventory. Run with RUSTUP_TOOLCHAIN=nightly."""
 
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-from check_rustdoc_tests import test_coverage
+from check_rustdoc_tests import libtest_names, test_coverage
 
 
 class IntegrationSummaries(unittest.TestCase):
@@ -81,7 +82,10 @@ second"] fn multiline() {}
                 ["rustc", "--edition=2024", "--test", "-", "-o", binary],
                 input=source, capture_output=True, text=True, check=True,
             )
-            cls.listing = subprocess.check_output([binary, "--list"], text=True)
+            cls.text_listing = subprocess.check_output([binary, "--list"], text=True)
+            cls.listing = subprocess.check_output(
+                [binary, "--list", "-Z", "unstable-options", "--format=json"], text=True,
+            )
 
     def test_only_attached_prose_counts(self):
         """Keep separate module identities and count ignored tests too."""
@@ -119,14 +123,82 @@ second"] fn multiline() {}
             with self.subTest(alternate=alternate), self.assertRaisesRegex(ValueError, "missing::sample"):
                 test_coverage(broken, test_list=self.listing)
 
+    def test_swapped_targets(self):
+        """Identical qualified names in different targets cannot vouch for each other's docs."""
+        with tempfile.TemporaryDirectory() as directory:
+            sources = [Path(directory) / package / "readme.rs" for package in ("first", "second")]
+            for source in sources:
+                source.parent.mkdir()
+                source.write_text("/// Exercise the documented command.\n#[test] fn quickstart() {}\n")
+            binary = Path(directory) / "readme"
+            subprocess.run(["rustc", "--test", sources[0], "-o", binary], check=True)
+            listing = subprocess.check_output(
+                [binary, "--list", "-Z", "unstable-options", "--format=json"], text=True,
+            )
+            for source in sources:
+                expansion = subprocess.check_output(
+                    ["rustc", "--test", "-Zunpretty=expanded", source], text=True,
+                )
+                if source == sources[0]:
+                    self.assertEqual(test_coverage(expansion, test_list=listing),
+                                     [("quickstart", str(source), 2, True)])
+                else:
+                    with self.assertRaisesRegex(ValueError, "quickstart"):
+                        test_coverage(expansion, test_list=listing)
+
+    def test_registration_identity(self):
+        """Reject shifted spans and swapped ignore flags even when all counts agree."""
+        rows = list(map(json.loads, self.listing.splitlines()))
+
+        def check(events):
+            """Serialize complete discovery records as libtest does."""
+            test_coverage(self.expansion, test_list="\n".join(map(json.dumps, events)))
+
+        first = rows[1]
+        for field in ("start_line", "start_col", "end_line", "end_col"):
+            for value in (first[field] + 1, True, None):
+                changed = [rows[0], dict(first, **{field: value}), *rows[2:]]
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    check(changed)
+        swapped = [dict(row, ignore=not row["ignore"]) if row.get("name") in ("blank", "ignored")
+                   else row for row in rows]
+        with self.assertRaisesRegex(ValueError, "ignored"):
+            check(swapped)
+
+    def test_escaped_path(self):
+        """Compare the decoded filename, including quotes and literal backslashes."""
+        path = 'a "quoted" directory\\readme.rs'
+        escaped = json.dumps(path)
+        rows = test_coverage(self.expansion.replace('"<anon>"', escaped),
+                             test_list=self.listing.replace('"<anon>"', escaped))
+        self.assertEqual({source for _, source, _, _ in rows}, {path})
+
+    def test_incomplete_discovery(self):
+        """Require one nonempty test suite and exact totals, including ignored tests."""
+        rows = list(map(json.loads, self.listing.splitlines()))
+        filtered = [rows[0], rows[1], dict(rows[-1], tests=1, total=1, ignored=int(rows[1]["ignore"]))]
+        invalid = [[], filtered, rows[1:], rows[:-1], rows * 2, rows[:1] + rows[2:]]
+        for change in (dict(type="bench"), dict(event="started"), dict(ignore=0)):
+            invalid.append([rows[0], rows[1] | change, *rows[2:]])
+        for change in (dict(event="discovery"), dict(tests=8), dict(benchmarks=1),
+                       dict(ignored=0), dict(total=8), dict(ignored=True)):
+            invalid.append([*rows[:-1], rows[-1] | change])
+        for broken in invalid:
+            with self.subTest(length=len(broken)), self.assertRaises(ValueError):
+                test_coverage(self.expansion, test_list="\n".join(map(json.dumps, broken)))
+        duplicate = "\n".join(map(json.dumps, rows)).replace('"name":', '"name":"first","name":', 1)
+        for broken in (duplicate, self.text_listing, self.listing + "[]", "null"):
+            with self.assertRaises(ValueError):
+                test_coverage(self.expansion, test_list=broken)
+
     def test_incomplete_test_list(self):
-        """Reject filtered, truncated, concatenated and miscounted executable listings."""
-        for listing in ("", "blank: test\n\n1 test, 0 benchmarks\n",
-                        self.listing.split("\n\n")[0], self.listing * 2,
-                        self.listing.replace("9 tests", "8 tests"),
-                        self.listing.replace("ignored: test", "ignored: benchmark")):
+        """Keep stable WASI name inventories strict about framing and totals."""
+        for listing in ("",
+                        self.text_listing.split("\n\n")[0], self.text_listing * 2,
+                        self.text_listing.replace("9 tests", "8 tests"),
+                        self.text_listing.replace("ignored: test", "ignored: benchmark")):
             with self.subTest(listing=listing), self.assertRaises(ValueError):
-                test_coverage(self.expansion, test_list=listing)
+                libtest_names(listing)
 
 
 if __name__ == "__main__":
