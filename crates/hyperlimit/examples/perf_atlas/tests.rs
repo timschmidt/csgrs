@@ -77,12 +77,17 @@ fn completed_batches_count_each_qualification() {
     assert_eq!(empty.shape().unwrap(), perf_atlas::Shape::default());
 }
 
-/// Zero has a native reciprocal error. A nonzero ratio retains the scalar output and certainty.
+/// Distinguish certified zero, strict refusal and terminal zero in the
+/// diagnostic. Only a successful inverse has a scalar output shape.
 #[test]
 fn reciprocal_reports_domain_and_scalar_shape() {
     for policy in [STRICT, APPROX] {
         let failed = measured_reciprocal(&Real::zero(), policy);
-        assert_eq!(failed.reason().as_deref(), Some("DivideByZero"));
+        assert!(!failed.succeeded());
+        assert_eq!(
+            failed.reason().as_deref(),
+            Some("DivideByZero (Exact at Structural)")
+        );
         assert_eq!(failed.shape(), None);
         let ok = measured_reciprocal(&Real::from(4), policy);
         assert!(ok.succeeded());
@@ -92,6 +97,16 @@ fn reciprocal_reports_domain_and_scalar_shape() {
         };
         assert_eq!(value.exact_rational(), Rational::fraction(1, 4).ok());
         assert_eq!(ok.shape(), reals_shape([value]));
+    }
+    let zero = angle_addition_zero();
+    for (policy, reason) in [
+        (STRICT, "RealRefinement at Undecided"),
+        (APPROX, "DivideByZero (Approximate at Refined)"),
+    ] {
+        let refused = measured_reciprocal(&zero, policy);
+        assert!(!refused.succeeded());
+        assert_eq!(refused.reason().as_deref(), Some(reason));
+        assert_eq!(refused.shape(), None);
     }
 }
 

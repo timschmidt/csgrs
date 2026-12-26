@@ -990,16 +990,16 @@ fn bench_nd_symbolic_scale(c: &mut Criterion) {
 ///
 /// Fixed coplanar/noncoplanar triangles, a segment crossing z=0, and a six-point
 /// cloud drive degeneracy, plane events, triangle relations, projected parameters,
-/// and support-DOP rows. The report_replay triangle rows construct reports and
-/// score relations; they do not call source replay validators. The projected segment
-/// ratio uses a midpoint, but the projected line row collapses both vertical segment
-/// endpoints to the same XY point, so it exercises an absent ratio rather than a
-/// transverse projected crossing.
+/// and support-DOP rows. Require the expected geometry and replay each
+/// triangle report against its inputs under strict policy. The triangle/plane
+/// and coplanar reports and segment event have no local certainty field.
+/// Projected ratios require a certified midpoint and a transverse one-third
+/// crossing. A separate row requires certified refusal on XY collapse.
 ///
 /// Each support-DOP row requires certified construction and the expected
 /// certified box or plane relation. The two report rows also require certified
 /// local replay before returning the retained count. Only the noncoplanar triangle pair is
-/// sampled for dispatch here. Inputs are otherwise prepared outside timing.
+/// sampled for dispatch here, before validation. Inputs are prepared outside timing.
 fn bench_hypermesh_port_helpers(c: &mut Criterion) {
     let mut group = c.benchmark_group("hypermesh_port_helpers");
     let points = vec![
@@ -1049,13 +1049,12 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
                 black_box(&points[2]),
                 APPROX,
             );
-            black_box(match result.value() {
-                Some(TriangleDegeneracy::NonDegenerate) => 1_i64,
-                Some(TriangleDegeneracy::Degenerate) => 0,
-                None => -1,
-            })
+            let relation = receipt::certified(result);
+            assert_eq!(relation, TriangleDegeneracy::NonDegenerate);
+            black_box(relation)
         });
     });
+    let half = rational_real(1, 2);
     group.bench_function("segment_plane/determinant_ratio", |bench| {
         bench.iter(|| {
             let event = intersect_segment_with_oriented_plane(
@@ -1066,14 +1065,12 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
                 black_box(&segment_end),
                 APPROX,
             );
-            black_box(match event.relation {
-                SegmentPlaneRelation::ProperCrossing => 3_i64,
-                SegmentPlaneRelation::EndpointOnPlane => 2,
-                SegmentPlaneRelation::Coplanar => 1,
-                SegmentPlaneRelation::Disjoint => 0,
-                SegmentPlaneRelation::Unknown => -1,
-                SegmentPlaneRelation::ConstructionFailed => -2,
-            })
+            assert_eq!(event.relation, SegmentPlaneRelation::ProperCrossing);
+            assert_eq!(event.point.as_ref(), Some(&points[0]));
+            assert_eq!(event.parameter.as_ref(), Some(&half));
+            let ratio = event.parameter_ratio.as_ref().unwrap();
+            assert_eq!(&ratio.numerator + &ratio.numerator, ratio.denominator);
+            black_box(event)
         });
     });
     group.bench_function("triangle_plane/report_replay", |bench| {
@@ -1091,81 +1088,111 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
                 ],
                 APPROX,
             );
-            black_box((report.relation, report.vertex_sides))
+            assert_eq!(report.relation, hyperlimit::TrianglePlaneRelation::Coplanar);
+            report
+                .validate_against_sources(
+                    &points,
+                    [0, 1, 2],
+                    [3, 4, 5],
+                    hyperlimit::PredicatePolicy::STRICT,
+                )
+                .unwrap();
+            black_box(report)
         });
     });
     group.bench_function("coplanar_triangles/projected_overlap", |bench| {
         bench.iter(|| {
             let classification =
                 classify_coplanar_triangles(black_box(&points), [0, 1, 2], [3, 4, 5], APPROX);
-            black_box(match classification.relation {
-                CoplanarTriangleRelation::Disjoint => 0_i64,
-                CoplanarTriangleRelation::Touching => 1,
-                CoplanarTriangleRelation::Overlapping => 2,
-                CoplanarTriangleRelation::Unknown => -1,
-            })
-        });
-    });
-    group.bench_function("triangle_triangle3/report_replay", |bench| {
-        bench.iter(|| {
-            let classification = classify_triangle_triangle3(
-                black_box(&points[0]),
-                black_box(&points[1]),
-                black_box(&points[2]),
-                black_box(&points[3]),
-                black_box(&points[4]),
-                black_box(&points[5]),
-                APPROX,
+            assert_eq!(
+                classification.relation,
+                CoplanarTriangleRelation::Overlapping
             );
-            black_box(match classification.value().map(|report| report.relation) {
-                Some(TriangleTriangleIntersection::Degenerate) => -2_i64,
-                Some(TriangleTriangleIntersection::Disjoint) => 0,
-                Some(TriangleTriangleIntersection::BoundaryTouch) => 1,
-                Some(TriangleTriangleIntersection::NonCoplanarIntersection) => 2,
-                Some(TriangleTriangleIntersection::CoplanarDisjoint) => 3,
-                Some(TriangleTriangleIntersection::CoplanarTouching) => 4,
-                Some(TriangleTriangleIntersection::CoplanarOverlapping) => 5,
-                None => -1,
-            })
+            classification
+                .validate_against_sources(
+                    &points,
+                    [0, 1, 2],
+                    [3, 4, 5],
+                    hyperlimit::PredicatePolicy::STRICT,
+                )
+                .unwrap();
+            black_box(classification)
         });
     });
-    group.bench_function("triangle_triangle3/noncoplanar_report_replay", |bench| {
-        bench.iter(|| {
-            let classification = classify_triangle_triangle3(
-                black_box(&noncoplanar_left[0]),
-                black_box(&noncoplanar_left[1]),
-                black_box(&noncoplanar_left[2]),
-                black_box(&noncoplanar_right[0]),
-                black_box(&noncoplanar_right[1]),
-                black_box(&noncoplanar_right[2]),
-                APPROX,
-            );
-            black_box(match classification.value().map(|report| report.relation) {
-                Some(TriangleTriangleIntersection::NonCoplanarIntersection) => 1_i64,
-                Some(_) => 0,
-                None => -1,
-            })
+    for (name, left, right, expected) in [
+        (
+            "triangle_triangle3/report_replay",
+            [&points[0], &points[1], &points[2]],
+            [&points[3], &points[4], &points[5]],
+            TriangleTriangleIntersection::CoplanarOverlapping,
+        ),
+        (
+            "triangle_triangle3/noncoplanar_report_replay",
+            noncoplanar_left.each_ref(),
+            noncoplanar_right.each_ref(),
+            TriangleTriangleIntersection::NonCoplanarIntersection,
+        ),
+    ] {
+        group.bench_function(name, |bench| {
+            bench.iter(|| {
+                let report = receipt::certified(classify_triangle_triangle3(
+                    black_box(left[0]),
+                    black_box(left[1]),
+                    black_box(left[2]),
+                    black_box(right[0]),
+                    black_box(right[1]),
+                    black_box(right[2]),
+                    APPROX,
+                ));
+                assert_eq!(report.relation, expected);
+                report
+                    .validate_against_triangles(left, right, hyperlimit::PredicatePolicy::STRICT)
+                    .unwrap();
+                black_box(report)
+            });
         });
-    });
+    }
     group.bench_function("projected_parameters/exact_ratio", |bench| {
         let midpoint = rational_point3(2, 1, 0, 1, 0, 1);
+        let first = rational_point3(2, 1, -1, 1, 4, 1);
+        let last = rational_point3(2, 1, 2, 1, 7, 1);
+        let third = rational_real(1, 3);
         bench.iter(|| {
-            let segment_t = projected_segment_parameter3(
+            let segment_t = receipt::certified(projected_segment_parameter3(
                 black_box(&midpoint),
                 black_box(&points[0]),
                 black_box(&points[1]),
                 CoplanarProjection::Xy,
                 APPROX,
-            );
-            let line_t = projected_line_parameter3(
+            ))
+            .unwrap();
+            let line_t = receipt::certified(projected_line_parameter3(
+                black_box(&first),
+                black_box(&last),
+                black_box(&points[0]),
+                black_box(&points[1]),
+                CoplanarProjection::Xy,
+                APPROX,
+            ))
+            .unwrap();
+            assert_eq!(segment_t, half);
+            assert_eq!(line_t, third);
+            black_box((segment_t, line_t))
+        });
+    });
+    group.bench_function("projected_parameters/collapsed_xy", |bench| {
+        bench.iter(|| {
+            let error = receipt::certified(projected_line_parameter3(
                 black_box(&segment_start),
                 black_box(&segment_end),
                 black_box(&points[0]),
                 black_box(&points[1]),
                 CoplanarProjection::Xy,
                 APPROX,
-            );
-            black_box((segment_t, line_t))
+            ))
+            .unwrap_err();
+            assert_eq!(error, hyperreal::Problem::DivideByZero);
+            black_box(error)
         });
     });
     group.bench_function("support_dop3/build_and_aabb_project", |bench| {

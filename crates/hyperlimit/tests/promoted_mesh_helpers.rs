@@ -8,9 +8,8 @@
 use hyperlimit::{
     CoplanarProjection, PlaneSide, Point2, Point3, SupportDopAxis3, SupportDopValidationError,
     TriangleLocation, TrianglePlaneRelation, WitnessedSupportDop3, ccw_projected_turn_less,
-    classify_point_projected_triangle3, classify_triangle_against_oriented_plane,
-    intersect_segment_with_projected_line3, midpoint3, projected_polygon_area2_abs_value,
-    projected_vector3,
+    classify_point_projected_triangle3, classify_triangle_against_oriented_plane, midpoint3,
+    point_at_projected_line_crossing3, projected_polygon_area2_abs_value, projected_vector3,
 };
 use hyperreal::{Rational, Real};
 
@@ -164,14 +163,14 @@ fn projected_planar_helpers_cover_area_turns_and_intersections() {
         Some(TriangleLocation::Inside)
     );
 
-    let intersection = intersect_segment_with_projected_line3(
+    let intersection = certified(point_at_projected_line_crossing3(
         &p3(0, 0, 0),
         &p3(4, 0, 0),
         &p3(2, -1, 0),
         &p3(2, 1, 0),
         CoplanarProjection::Xy,
         APPROX,
-    )
+    ))
     .unwrap();
     assert_eq!(intersection, p3(2, 0, 0));
 
@@ -179,4 +178,107 @@ fn projected_planar_helpers_cover_area_turns_and_intersections() {
         ccw_projected_turn_less(&p2(1, 0), &p2(0, 1), &p2(0, -1), APPROX),
         Some(true)
     );
+}
+
+/// The old benchmark used a vertical segment whose XY image is one point.
+/// Check its refusal independently from an asymmetric crossing with a skew
+/// spatial support, then verify the first-axis and fallback midpoint paths.
+#[test]
+fn projected_ratios_separate_collapse_from_a_unique_crossing() {
+    use hyperlimit::{PredicatePolicy, projected_line_parameter3, projected_segment_parameter3};
+    #[cfg(feature = "dispatch-trace")]
+    use hyperreal::dispatch_trace as trace;
+
+    let a = p3(0, 0, 0);
+    let b = p3(4, 0, 0);
+    let u = p3(2, -1, 4);
+    let v = p3(2, 2, 7);
+    let xy = CoplanarProjection::Xy;
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let check = || {
+            assert_eq!(
+                certified(projected_line_parameter3(
+                    &p3(0, 0, -1),
+                    &p3(0, 0, 1),
+                    &a,
+                    &b,
+                    xy,
+                    policy
+                )),
+                Err(hyperreal::Problem::DivideByZero)
+            );
+            assert_eq!(
+                certified(projected_line_parameter3(&u, &v, &a, &b, xy, policy)),
+                Ok(q(1, 3))
+            );
+            assert_eq!(
+                certified(point_at_projected_line_crossing3(
+                    &u, &v, &a, &b, xy, policy
+                )),
+                Ok(p3(2, 0, 5))
+            );
+            assert_eq!(
+                certified(projected_segment_parameter3(
+                    &p3(2, 0, 0),
+                    &a,
+                    &b,
+                    xy,
+                    policy
+                )),
+                Ok(q(1, 2))
+            );
+            assert_eq!(
+                certified(projected_segment_parameter3(
+                    &p3(0, 2, 0),
+                    &a,
+                    &p3(0, 4, 0),
+                    xy,
+                    policy
+                )),
+                Ok(q(1, 2))
+            );
+        };
+        #[cfg(feature = "dispatch-trace")]
+        {
+            trace::reset();
+            trace::with_recording(check);
+            let counts = trace::take_trace();
+            assert_eq!(
+                counts.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                6
+            );
+            assert_eq!(
+                counts.operation_count("hyperlimit", "resolve_real_sign_direct"),
+                6
+            );
+            assert_eq!(
+                counts.path_count("real", "inverse_ref", "prechecked-one"),
+                4
+            );
+        }
+        #[cfg(not(feature = "dispatch-trace"))]
+        check();
+
+        // Reversing the first support sends t to 1-t. Both endpoints
+        // below have positive y, so the last construction extrapolates.
+        assert_eq!(
+            certified(projected_line_parameter3(&v, &u, &a, &b, xy, policy)),
+            Ok(q(2, 3))
+        );
+        let w = p3(2, 3, 8);
+        assert_eq!(
+            certified(projected_line_parameter3(&v, &w, &a, &b, xy, policy)),
+            Ok(r(-2))
+        );
+        assert_eq!(
+            certified(point_at_projected_line_crossing3(
+                &v, &w, &a, &b, xy, policy
+            )),
+            Ok(p3(2, 0, 5))
+        );
+    }
 }

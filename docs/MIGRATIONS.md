@@ -16,6 +16,19 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Hyperlimit division and projected crossings (2026-12-26)
+
+Match `PredicateOutcome` before the scalar `Result` from `reciprocal_real`,
+`segment_parameter_from_axis`, `projected_segment_parameter3` and
+`projected_line_parameter3`. A decided error now retains certainty and
+stage. An approximate `DivideByZero` leaves exact zero unproved. Handle
+`Unknown` separately, including its refinement need.
+
+Replace `intersect_segment_with_projected_line3` with
+`point_at_projected_line_crossing3` and use the same outcome handling.
+This construction can extrapolate along the first support. Establish
+segment membership and spatial incidence separately when required.
+
 ## Hyperlimit support buffers (2026-12-26)
 
 Use `witnessed.to_support_dop3()?` and handle `std::collections::TryReserveError`.

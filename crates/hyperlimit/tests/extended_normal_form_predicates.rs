@@ -127,7 +127,7 @@ fn minimum_pi_exponent_policy_reciprocals_remain_exact_operands() {
     }
     for value in [base.clone(), base * Real::from(2).sqrt().unwrap()] {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let inverse = decided(hyperlimit::reciprocal_real(&value, policy).unwrap());
+            let inverse = decided(hyperlimit::reciprocal_real(&value, policy)).unwrap();
             assert_eq!(
                 decided(compare_reals(&(&value * inverse), &Real::one(), policy)),
                 Ordering::Equal

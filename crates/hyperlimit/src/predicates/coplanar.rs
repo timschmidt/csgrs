@@ -6,7 +6,8 @@
 //! triangles already lie in one plane and selects a projection from the left
 //! triangle before running 2D edge and vertex predicates.
 //!
-//! The coplanar report and several `Option`-returning construction helpers
+//! Projected ratios and their spatial lift carry the denominator receipt.
+//! The coplanar report and some `Option`-returning helpers
 //! discard certainty, escalation, and unresolved reasons. Their labels can
 //! therefore reflect policy-authorized approximation. Local validation and
 //! source replay do not restore those receipts or prove 3D coplanarity.
@@ -16,12 +17,13 @@
 use crate::classify::{SegmentIntersection, TriangleLocation};
 use crate::geometry::{Point2, Point3};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, Sign};
+use crate::predicates::decision::{DecisionTrace, decided};
 use crate::predicates::orient::orient2d_with_policy;
 use crate::predicates::ring::ring_area_sign_by;
 use crate::predicates::segment::classify_segment_intersection_with_policy;
 use crate::predicates::segment_plane::segment_parameter_from_axis_with_policy;
 use crate::predicates::triangle::classify_point_triangle_with_policy;
-use hyperreal::Real;
+use hyperreal::{Problem, Real};
 
 /// Coordinate plane selected by dropping one coordinate without rounding.
 ///
@@ -688,21 +690,20 @@ pub fn classify_point_projected_triangle3_with_policy(
     classify_point_triangle_with_policy(&a, &b, &c, &query, policy)
 }
 
-/// Interpolate the original 3D segment at its projected line-intersection ratio.
+/// Evaluate the first spatial support at the crossing of two projected lines.
 ///
-/// No unit-interval bound or incidence with the original 3D line is checked:
-/// projected lines may intersect even when their 3D supports are skew. Callers
-/// must establish the intended crossing and projection preconditions separately.
-/// `None` inherits the parameter helper's merged error/unknown outcomes, and
-/// successful division certainty is not retained.
-pub fn intersect_segment_with_projected_line3_with_policy(
+/// Uses [`crate::projected_line_parameter3`] and forwards its denominator
+/// receipt, scalar failure or unresolved decision. The dropped coordinate is
+/// interpolated on the first support. The result can lie outside the segment
+/// or off the second spatial line, even for a certified projected crossing.
+pub fn point_at_projected_line_crossing3_with_policy(
     segment_start: &Point3,
     segment_end: &Point3,
     line_start: &Point3,
     line_end: &Point3,
     projection: CoplanarProjection,
     policy: PredicatePolicy,
-) -> Option<Point3> {
+) -> PredicateOutcome<Result<Point3, Problem>> {
     let parameter = projected_line_parameter3_with_policy(
         segment_start,
         segment_end,
@@ -710,12 +711,10 @@ pub fn intersect_segment_with_projected_line3_with_policy(
         line_end,
         projection,
         policy,
-    )?;
-    Some(interpolate_projected_point3(
-        segment_start,
-        segment_end,
-        &parameter,
-    ))
+    );
+    crate::resolve::map_outcome(parameter, |result| {
+        result.map(|t| weighted_point3(segment_start, segment_end, &t))
+    })
 }
 
 /// Return the exact signed 2D orientation determinant.
@@ -731,32 +730,57 @@ pub fn orient2d_value(a: &Point2, b: &Point2, c: &Point2) -> Real {
 
 /// Recover an affine parameter from the first usable projected coordinate.
 ///
-/// Try projected x, then projected y on any `None` (including an unresolved
-/// comparison or division error). Successful receipts and failure reasons are
-/// discarded. The helper checks neither agreement between coordinates nor
-/// incidence, a unit-interval bound, or membership in the original 3D segment.
-/// Those conditions require separate evidence before consuming the parameter.
+/// Try the first projected coordinate, then the second only if the first
+/// supplies no quotient. A usable axis suffices even if the other was
+/// unresolved. Decided attempts contribute their weakest certainty and
+/// highest stage, including a terminal refusal on the first axis.
+///
+/// With no usable axis, retain a scalar error other than division by zero
+/// in axis order, then the first unresolved sign. Only two decided zero
+/// denominators yield `Problem::DivideByZero`. An approximate refusal
+/// does not prove collapse. The caller must establish collinearity and any
+/// required parameter bounds separately, including agreement of the axes.
 pub fn projected_segment_parameter3_with_policy(
     point: &Point3,
     start: &Point3,
     end: &Point3,
     projection: CoplanarProjection,
     policy: PredicatePolicy,
-) -> Option<Real> {
+) -> PredicateOutcome<Result<Real, Problem>> {
     let point = project_point3(point, projection);
     let start = project_point3(start, projection);
     let end = project_point3(end, projection);
-    segment_parameter_from_axis_with_policy(&point.x, &start.x, &end.x, policy)
-        .or_else(|| segment_parameter_from_axis_with_policy(&point.y, &start.y, &end.y, policy))
+    let mut trace = DecisionTrace::default();
+    let first = decided(
+        segment_parameter_from_axis_with_policy(&point.x, &start.x, &end.x, policy),
+        &mut trace,
+    );
+    if let Ok(Ok(t)) = first {
+        return PredicateOutcome::decided(Ok(t), trace.certainty, trace.stage);
+    }
+    let second = decided(
+        segment_parameter_from_axis_with_policy(&point.y, &start.y, &end.y, policy),
+        &mut trace,
+    );
+    let result = match (first, second) {
+        (_, Ok(Ok(t))) => Ok(t),
+        (Ok(Err(e)), _) if e != Problem::DivideByZero => Err(e),
+        (_, Ok(Err(e))) if e != Problem::DivideByZero => Err(e),
+        (Err(unknown), _) | (_, Err(unknown)) => return unknown.into_outcome(),
+        _ => Err(Problem::DivideByZero),
+    };
+    PredicateOutcome::decided(result, trace.certainty, trace.stage)
 }
 
 /// Construct `d0 / (d0 - d1)` from projected line-orientation determinants.
 ///
 /// `d0` and `d1` evaluate the projected segment endpoints against the projected
-/// supporting line. Division errors and unresolved outcomes collapse to `None`;
-/// a successful receipt is discarded. No unit-interval bound, nondegenerate
-/// line, or 3D crossing is independently validated. Callers must establish the
-/// intended topology before consuming this construction ratio.
+/// supporting line. The parameter runs from zero at `segment_start` to one
+/// at `segment_end` and can extrapolate. A certified zero denominator rules
+/// out a unique projected crossing, including parallel, coincident and
+/// collapsed inputs. An approximate zero only refuses this quotient.
+/// [`crate::reciprocal_real`] supplies the receipt or unresolved request.
+/// No segment bounds or spatial incidence are tested.
 pub fn projected_line_parameter3_with_policy(
     segment_start: &Point3,
     segment_end: &Point3,
@@ -764,7 +788,7 @@ pub fn projected_line_parameter3_with_policy(
     line_end: &Point3,
     projection: CoplanarProjection,
     policy: PredicatePolicy,
-) -> Option<Real> {
+) -> PredicateOutcome<Result<Real, Problem>> {
     let a = project_point3(line_start, projection);
     let b = project_point3(line_end, projection);
     let p0 = project_point3(segment_start, projection);
@@ -773,14 +797,12 @@ pub fn projected_line_parameter3_with_policy(
     let d1 = orient2d_value(&a, &b, &p1);
     let denominator = d0.clone() - &d1;
     crate::predicates::order::divide_real_with_policy(&d0, &denominator, policy)
-        .ok()?
-        .value()
 }
 
-/// Evaluate `(1 - t) * start + t * end` in all original 3D coordinates.
-///
-/// Despite the name, this performs no projection and allows extrapolation.
-fn interpolate_projected_point3(start: &Point3, end: &Point3, t: &Real) -> Point3 {
+/// Evaluate `(1 - t) * start + t * end` on all original coordinates.
+/// Keep the two weighted terms in this order, including for extrapolation,
+/// to preserve the expression supplied to downstream predicates.
+fn weighted_point3(start: &Point3, end: &Point3, t: &Real) -> Point3 {
     let one_minus_t = Real::from(1) - t;
     Point3::new(
         start.x.clone() * &one_minus_t + end.x.clone() * t,
@@ -1207,7 +1229,7 @@ mod tests {
                 CoplanarProjection::Xy,
                 APPROX
             ),
-            Some(half.clone())
+            PredicateOutcome::decided(Ok(half.clone()), Certainty::Exact, Escalation::Structural)
         );
 
         let crossing = crate::projected_line_parameter3(
@@ -1218,7 +1240,10 @@ mod tests {
             CoplanarProjection::Xy,
             APPROX,
         );
-        assert_eq!(crossing, Some(half));
+        assert_eq!(
+            crossing,
+            PredicateOutcome::decided(Ok(half), Certainty::Exact, Escalation::Structural)
+        );
     }
 
     /// Check plane choices, coordinate order, and valid Unknown report shapes.
@@ -1351,7 +1376,11 @@ mod tests {
                 CoplanarProjection::Xy,
                 APPROX,
             ),
-            Some((Real::from(1) / Real::from(2)).unwrap())
+            PredicateOutcome::decided(
+                Ok((Real::from(1) / Real::from(2)).unwrap()),
+                Certainty::Exact,
+                Escalation::Structural
+            )
         );
         assert_eq!(
             projected_segment_parameter3_with_policy(
@@ -1361,7 +1390,11 @@ mod tests {
                 CoplanarProjection::Xy,
                 APPROX,
             ),
-            None
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                Certainty::Exact,
+                Escalation::Structural
+            )
         );
         assert_eq!(
             projected_line_parameter3_with_policy(
@@ -1372,10 +1405,14 @@ mod tests {
                 CoplanarProjection::Xy,
                 APPROX,
             ),
-            None
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                Certainty::Exact,
+                Escalation::Structural
+            )
         );
         assert_eq!(
-            intersect_segment_with_projected_line3_with_policy(
+            point_at_projected_line_crossing3_with_policy(
                 &p3(0, 0, 0),
                 &p3(4, 0, 0),
                 &p3(0, 1, 0),
@@ -1383,7 +1420,11 @@ mod tests {
                 CoplanarProjection::Xy,
                 APPROX,
             ),
-            None
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                Certainty::Exact,
+                Escalation::Structural
+            )
         );
 
         let half = (Real::from(1) / Real::from(2)).unwrap();
@@ -1398,12 +1439,14 @@ mod tests {
             CoplanarProjection::Xy,
             PredicatePolicy::STRICT,
         )
+        .value()
+        .expect("strict decision")
         .expect("the exact-normal projected denominator should construct a parameter");
         assert_eq!(
             parameter.exact_rational_normal_form(),
             half.exact_rational()
         );
-        let crossing = intersect_segment_with_projected_line3_with_policy(
+        let crossing = point_at_projected_line_crossing3_with_policy(
             &segment_start,
             &segment_end,
             &p3(0, 0, 0),
@@ -1411,6 +1454,8 @@ mod tests {
             CoplanarProjection::Xy,
             PredicatePolicy::STRICT,
         )
+        .value()
+        .expect("strict decision")
         .expect("the certified parameter should construct the projected crossing");
         assert_eq!(
             crate::compare_reals(&crossing.y, &Real::zero(), PredicatePolicy::STRICT).value(),
@@ -1427,7 +1472,7 @@ mod tests {
                 CoplanarProjection::Xy,
                 PredicatePolicy::STRICT,
             ),
-            None
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
     }
 

@@ -40,45 +40,36 @@ pub fn classify_real_sign_with_policy(
 /// decision instead of asking `Real` division to repeat the same potentially
 /// expensive refinement for every coordinate.
 ///
-/// Unknown becomes `Ok(Unknown)` without constructing an inverse. A decided
-/// nonzero sign permits the scalar's assuming-nonzero constructor and preserves
-/// its receipt on success; any scalar construction error propagates.
-///
-/// A decided Zero returns `Problem::DivideByZero` even when the sign is
-/// Approximate. The error has no certainty receipt, so it alone does not prove
-/// mathematical zero under a terminal-permitting policy.
+/// An unresolved sign returns [`PredicateOutcome::Unknown`] without inversion.
+/// A decided sign qualifies the entire scalar result, including failures.
+/// Zero yields `Problem::DivideByZero`. With [`Certainty::Approximate`] this
+/// records a terminal refusal and leaves mathematical zero unproved. A nonzero
+/// sign permits inversion without a second sign query. Scalar errors propagate
+/// with that same decision receipt.
 pub fn reciprocal_real_with_policy(
     value: &Real,
     policy: PredicatePolicy,
-) -> Result<PredicateOutcome<Real>, Problem> {
-    match classify_real_sign_with_policy(value, policy) {
-        PredicateOutcome::Decided {
-            value: Sign::Zero, ..
-        } => Err(Problem::DivideByZero),
-        PredicateOutcome::Decided {
-            certainty, stage, ..
-        } => Ok(PredicateOutcome::decided(
-            value.inverse_ref_assuming_nonzero()?,
-            certainty,
-            stage,
-        )),
-        PredicateOutcome::Unknown { needed, stage } => Ok(PredicateOutcome::unknown(needed, stage)),
-    }
+) -> PredicateOutcome<Result<Real, Problem>> {
+    map_outcome(
+        classify_real_sign_with_policy(value, policy),
+        |sign| match sign {
+            Sign::Zero => Err(Problem::DivideByZero),
+            Sign::Negative | Sign::Positive => value.inverse_ref_assuming_nonzero(),
+        },
+    )
 }
 
-/// Multiplies by a policy-approved reciprocal, preserving its outcome receipt.
-///
-/// Unknown and scalar errors propagate. Even a zero numerator requires the
-/// denominator decision; this helper does not cancel an undefined quotient.
+/// Multiply only after a successful inverse, retaining the denominator receipt
+/// on either scalar result. Even a zero numerator requires a denominator decision.
 pub(crate) fn divide_real_with_policy(
     numerator: &Real,
     denominator: &Real,
     policy: PredicatePolicy,
-) -> Result<PredicateOutcome<Real>, Problem> {
-    Ok(map_outcome(
-        reciprocal_real_with_policy(denominator, policy)?,
-        |reciprocal| numerator * reciprocal,
-    ))
+) -> PredicateOutcome<Result<Real, Problem>> {
+    map_outcome(
+        reciprocal_real_with_policy(denominator, policy),
+        |inverse| inverse.map(|value| numerator * value),
+    )
 }
 
 /// Decides two signs, batching structurally rational inputs before scalar cascades.
@@ -1050,22 +1041,26 @@ mod tests {
     #[test]
     fn reciprocal_reuses_the_policy_nonzero_decision() {
         let reciprocal = crate::reciprocal_real(&real(2), APPROX)
-            .expect("two is nonzero")
             .value()
-            .expect("the reciprocal is decided");
+            .expect("the reciprocal is decided")
+            .expect("two is nonzero");
         assert_eq!(
             crate::compare_reals(&(real(2) * reciprocal), &real(1), APPROX).value(),
             Some(Ordering::Equal)
         );
         assert_eq!(
             crate::reciprocal_real(&real(0), APPROX),
-            Err(Problem::DivideByZero)
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                Certainty::Exact,
+                Escalation::Structural
+            )
         );
 
         let undecidable = terminally_unresolved_zero();
         assert!(matches!(
             reciprocal_real_with_policy(&undecidable, PredicatePolicy::STRICT),
-            Ok(PredicateOutcome::Unknown { .. })
+            PredicateOutcome::Unknown { .. }
         ));
     }
 }

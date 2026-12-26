@@ -93,6 +93,15 @@ enum Staged<T> {
         /// Highest stage used for that decision.
         stage: Escalation,
     },
+    /// The denominator decision refused division or scalar inversion failed.
+    InverseError {
+        /// Scalar failure supplied with the decision.
+        error: hyperreal::Problem,
+        /// Distinguishes terminal refusal from certified zero.
+        certainty: Certainty,
+        /// Stage that decided the denominator sign.
+        stage: Escalation,
+    },
     /// Scalar construction failed before it could return a predicate outcome.
     ScalarError(
         /// Native scalar failure, such as division by zero.
@@ -165,6 +174,11 @@ impl<T> Outcome for Staged<T> {
                 stage,
             } => Some(format!("{reason} ({certainty:?} at {stage:?})")),
             Self::Missed(reason) => Some((*reason).to_owned()),
+            Self::InverseError {
+                error,
+                certainty,
+                stage,
+            } => Some(format!("{error:?} ({certainty:?} at {stage:?})")),
             Self::ScalarError(error) => Some(format!("{error:?}")),
             _ => None,
         }
@@ -174,7 +188,7 @@ impl<T> Outcome for Staged<T> {
     fn shape(&self) -> Option<perf_atlas::Shape> {
         let stage = match self {
             Self::Predicate(outcome) => outcome_stage(outcome),
-            Self::Unexpected { stage, .. } => *stage,
+            Self::Unexpected { stage, .. } | Self::InverseError { stage, .. } => *stage,
             _ => return None,
         };
         Some(perf_atlas::Shape {
@@ -282,8 +296,23 @@ fn batch(outcomes: Vec<PredicateOutcome<hyperlimit::Sign>>) -> Batch {
 /// Preserve both refusal layers while measuring the successful reciprocal's stored scalar size.
 fn measured_reciprocal(x: &Real, policy: PredicatePolicy) -> Shaped<Staged<Real>> {
     let result = match reciprocal_real(x, policy) {
-        Ok(outcome) => outcome.staged(),
-        Err(error) => Staged::ScalarError(error),
+        PredicateOutcome::Decided {
+            value: Ok(value),
+            certainty,
+            stage,
+        } => PredicateOutcome::decided(value, certainty, stage).staged(),
+        PredicateOutcome::Decided {
+            value: Err(error),
+            certainty,
+            stage,
+        } => Staged::InverseError {
+            error,
+            certainty,
+            stage,
+        },
+        PredicateOutcome::Unknown { needed, stage } => {
+            PredicateOutcome::unknown(needed, stage).staged()
+        }
     };
     Shaped::new(result, |result| match result {
         Staged::Predicate(PredicateOutcome::Decided { value, .. }) => reals_shape([value]),

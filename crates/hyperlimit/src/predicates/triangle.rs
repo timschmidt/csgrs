@@ -1580,9 +1580,9 @@ fn validate_ray_parameter_ratio(
     policy: PredicatePolicy,
 ) -> Result<(), RayTriangleValidationError> {
     let quotient = divide_real_with_policy(&ratio.numerator, &ratio.denominator, policy)
-        .map_err(|_| RayTriangleValidationError::InvalidParameterRatio)?
         .value()
-        .ok_or(RayTriangleValidationError::InvalidParameterRatio)?;
+        .ok_or(RayTriangleValidationError::InvalidParameterRatio)?
+        .map_err(|_| RayTriangleValidationError::InvalidParameterRatio)?;
     match compare_reals_with_policy(&quotient, parameter, policy) {
         PredicateOutcome::Decided {
             value: Ordering::Equal,

@@ -619,15 +619,15 @@ pub use predicates::coplanar::classify_triangle3_degeneracy_with_policy as class
 /// Combines supplied contact labels with overlap taking priority over touch.
 ///
 pub use predicates::coplanar::derive_coplanar_triangle_relation;
-/// Interpolates in space at a projected crossing without enforcing segment bounds.
-///
-pub use predicates::coplanar::intersect_segment_with_projected_line3_with_policy as intersect_segment_with_projected_line3;
 /// Averages spatial coordinates using an exact rational half.
 ///
 pub use predicates::coplanar::midpoint3;
 /// Constructs the signed planar determinant before any sign decision.
 ///
 pub use predicates::coplanar::orient2d_value;
+/// Interpolates in space at a projected crossing without enforcing segment bounds.
+///
+pub use predicates::coplanar::point_at_projected_line_crossing3_with_policy as point_at_projected_line_crossing3;
 /// Drops one coordinate while retaining the other two exactly.
 ///
 pub use predicates::coplanar::project_point3;
@@ -811,7 +811,7 @@ pub use predicates::order::real_max_with_policy as real_max;
 /// Borrows the lesser value, choosing the left reference on a decided tie.
 ///
 pub use predicates::order::real_min_with_policy as real_min;
-/// Requires a nonzero decision before division and retains its qualification.
+/// Retains the denominator decision on both a reciprocal and a scalar refusal.
 ///
 pub use predicates::order::reciprocal_real_with_policy as reciprocal_real;
 /// Summarizes cyclic edge structure alongside area and turn information.
@@ -949,7 +949,7 @@ pub use predicates::segment_plane::intersect_segment_with_plane_with_policy as i
 /// Computes the signed linear expression without dividing by the normal length.
 ///
 pub use predicates::segment_plane::point_plane_value;
-/// Uses one coordinate to recover a parameter, merging failure and uncertainty.
+/// Recovers a single-axis ratio with its denominator decision or unresolved request.
 ///
 pub use predicates::segment_plane::segment_parameter_from_axis_with_policy as segment_parameter_from_axis;
 /// Records a ray's plane candidate even when it misses the finite triangle.

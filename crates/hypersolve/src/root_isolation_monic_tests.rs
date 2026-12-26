@@ -44,7 +44,7 @@ fn monic_normalization_preserves_lower_coefficients_and_certified_unit() {
         Real::from(2).sqrt().unwrap(),
         crate::test_support::exact_normal_positive(),
     ] {
-        let inverse = reciprocal_real(&leading, policy).unwrap().value().unwrap();
+        let inverse = reciprocal_real(&leading, policy).value().unwrap().unwrap();
         for degree in [1, 2, 3, 7, 8, 16, 31, 32, 64] {
             let mut coefficients: Vec<_> = (0..degree)
                 .map(|i| match i % 4 {

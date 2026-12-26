@@ -6,7 +6,8 @@
 //! the plane evaluations, while lower-level entry points trust supplied values
 //! and sides without checking their relation to the geometry.
 //!
-//! Coordinate expressions remain exact, but these APIs discard predicate and
+//! The independent axis parameter retains its denominator receipt. Segment/plane
+//! events retain exact coordinate expressions but discard predicate and
 //! division certainty/stages. Events therefore do not distinguish certified
 //! from approximate-terminal decisions, or preserve unresolved hints. Validation
 //! checks metadata and selected scalar relations; source replay compares whole
@@ -16,7 +17,7 @@
 use crate::classify::PlaneSide;
 use crate::geometry::{Plane3, Point3};
 use crate::oriented_plane3_evidence;
-use crate::predicate::PredicatePolicy;
+use crate::predicate::{PredicateOutcome, PredicatePolicy};
 use crate::predicates::order::{compare_reals_with_policy, divide_real_with_policy};
 use crate::predicates::orient::orient3d_with_policy;
 use hyperreal::{Problem, Real};
@@ -226,10 +227,10 @@ impl SegmentPlaneIntersection {
                 let Some(ratio) = self.parameter_ratio.as_ref() else {
                     return Err(SegmentPlaneValidationError::MissingProperCrossingRatio);
                 };
-                let Some(ratio_parameter) =
-                    divide_real_with_policy(&ratio.numerator, &ratio.denominator, policy)
-                        .ok()
-                        .and_then(crate::PredicateOutcome::value)
+                let PredicateOutcome::Decided {
+                    value: Ok(ratio_parameter),
+                    ..
+                } = divide_real_with_policy(&ratio.numerator, &ratio.denominator, policy)
                 else {
                     return Err(SegmentPlaneValidationError::ProperCrossingRatioMismatch);
                 };
@@ -439,13 +440,14 @@ pub fn construct_segment_plane_crossing_from_values_with_policy(
 ) -> Result<(Real, SegmentPlaneParameterRatio, Point3), SegmentPlaneConstructionFailure> {
     let denominator = d0.clone() - d1;
     let t = match divide_real_with_policy(d0, &denominator, policy) {
-        Ok(outcome) => outcome
-            .value()
-            .ok_or(SegmentPlaneConstructionFailure::ParameterDivisionFailed)?,
-        Err(Problem::DivideByZero) => {
+        PredicateOutcome::Decided { value: Ok(t), .. } => t,
+        PredicateOutcome::Decided {
+            value: Err(Problem::DivideByZero),
+            ..
+        } => {
             return Err(SegmentPlaneConstructionFailure::ZeroDenominator);
         }
-        Err(_) => return Err(SegmentPlaneConstructionFailure::ParameterDivisionFailed),
+        _ => return Err(SegmentPlaneConstructionFailure::ParameterDivisionFailed),
     };
     let point = interpolate_point3(p0, p1, &t);
     let ratio = SegmentPlaneParameterRatio {
@@ -479,8 +481,10 @@ pub fn point_plane_value(plane: &Plane3, point: &Point3) -> Real {
 
 /// Return a segment parameter from one nonconstant coordinate axis.
 ///
-/// Forms `(point-start)/(end-start)` under the policy. None merges scalar errors
-/// and unresolved denominator decisions; Some discards the division receipt.
+/// Forms `(point-start)/(end-start)`. The denominator decision qualifies the
+/// quotient or scalar error as in [`crate::reciprocal_real`]. An unresolved
+/// sign retains its refinement need and stage without attempting division.
+/// A terminal zero can refuse a nonconstant axis under approximation.
 /// No `[0,1]` bound or consistency with other coordinates is tested, so this
 /// scalar parameter alone does not prove incidence with a 3D segment.
 pub fn segment_parameter_from_axis_with_policy(
@@ -488,11 +492,9 @@ pub fn segment_parameter_from_axis_with_policy(
     start: &Real,
     end: &Real,
     policy: PredicatePolicy,
-) -> Option<Real> {
+) -> PredicateOutcome<Result<Real, Problem>> {
     let denominator = end.clone() - start;
     divide_real_with_policy(&(point.clone() - start), &denominator, policy)
-        .ok()?
-        .value()
 }
 
 /// Maps a decided comparison with zero to Below/On/Above, discarding its receipt.
@@ -1049,7 +1051,7 @@ mod tests {
 
     #[test]
     /// Checks constant-axis failure, rational and symbolic midpoint parameters,
-    /// and an unresolved tiny denominator whose error/Unknown becomes None.
+    /// and both policy outcomes for a positive denominator too small to resolve.
     fn segment_parameter_rejects_constant_axes_and_solves_nonconstant_axes() {
         assert_eq!(
             crate::segment_parameter_from_axis(
@@ -1058,7 +1060,11 @@ mod tests {
                 &Real::from(1),
                 APPROX,
             ),
-            None
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                crate::Certainty::Exact,
+                crate::Escalation::Structural
+            )
         );
         assert_eq!(
             crate::segment_parameter_from_axis(
@@ -1067,7 +1073,11 @@ mod tests {
                 &Real::from(3),
                 APPROX,
             ),
-            Some((Real::from(1) / &Real::from(2)).unwrap())
+            PredicateOutcome::decided(
+                Ok((Real::from(1) / &Real::from(2)).unwrap()),
+                crate::Certainty::Exact,
+                crate::Escalation::Structural
+            )
         );
 
         let half = (Real::from(1) / Real::from(2)).unwrap();
@@ -1079,6 +1089,8 @@ mod tests {
             &denominator,
             PredicatePolicy::STRICT,
         )
+        .value()
+        .expect("strict decision")
         .expect("policy-certified denominator should construct a parameter");
         assert_eq!(
             parameter.exact_rational_normal_form(),
@@ -1096,7 +1108,26 @@ mod tests {
                 &unsupported,
                 PredicatePolicy::STRICT,
             ),
-            None
+            PredicateOutcome::unknown(
+                crate::RefinementNeed::RealRefinement,
+                crate::Escalation::Undecided
+            )
+        );
+
+        // Strict monotonicity of exp makes this denominator positive.
+        // The terminal enclosure still straddles zero at 512 bits.
+        assert_eq!(
+            crate::segment_parameter_from_axis(
+                &(&unsupported * &half),
+                &Real::zero(),
+                &unsupported,
+                APPROX,
+            ),
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                crate::Certainty::Approximate,
+                crate::Escalation::Refined,
+            )
         );
     }
 }

@@ -286,10 +286,11 @@ impl TriangleMesh {
 }
 
 /// Return the affine parameter from the first vertex to the second. The caller
-/// has classified their heights on opposite sides of the slicing plane. Keep a
-/// successful direct reciprocal and its receipt. If its sign is unresolved or
-/// the scalar zero check declines the inverse, the opposite heights establish
-/// a nonzero sum of like-signed displacements in plane-relative coordinates.
+/// has classified their heights on opposite sides of the slicing plane.
+/// Consume the direct reciprocal receipt only when using its value. An
+/// unresolved sign or a zero refusal supplies no evidence for the alternative
+/// construction. The independently classified displacements establish that
+/// the plane-relative sum is nonzero and carry their own qualification.
 fn crossing_parameter(
     decisions: &DecisionContext,
     vertices: [usize; 2],
@@ -298,13 +299,18 @@ fn crossing_parameter(
     plane: &Real,
 ) -> HypermeshResult<Real> {
     let error = |source| HypermeshError::SectionEdgeScalar { vertices, source };
-    let direct = match hyperlimit::reciprocal_real(&(second - first), decisions.policy()) {
-        Ok(outcome) => decisions.probe(outcome),
-        Err(hyperreal::Problem::DivideByZero | hyperreal::Problem::UnknownZero) => None,
-        Err(source) => return Err(error(source)),
-    };
-    if let Some(reciprocal) = direct {
-        return Ok((plane - first) * reciprocal);
+    match hyperlimit::reciprocal_real(&(second - first), decisions.policy()) {
+        hyperlimit::PredicateOutcome::Unknown { .. }
+        | hyperlimit::PredicateOutcome::Decided {
+            value: Err(hyperreal::Problem::DivideByZero | hyperreal::Problem::UnknownZero),
+            ..
+        } => {}
+        direct => {
+            let reciprocal = decisions
+                .decide(direct, "section edge reciprocal")?
+                .map_err(error)?;
+            return Ok((plane - first) * reciprocal);
+        }
     }
     // Subtract the plane in the same operand order used for classification.
     let from_first = -(first - plane);

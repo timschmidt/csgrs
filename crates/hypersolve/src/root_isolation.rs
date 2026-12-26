@@ -3696,9 +3696,9 @@ fn divide_trimmed(
     }
     let divisor_degree = divisor.len() - 1;
     let divisor_leading_inverse = reciprocal_real(&divisor[divisor_degree], policy)
-        .map_err(|_| SturmError::Undecided)?
         .value()
-        .ok_or(SturmError::Undecided)?;
+        .ok_or(SturmError::Undecided)?
+        .map_err(|_| SturmError::Undecided)?;
     while remainder.len() >= divisor.len()
         && !trimmed_polynomial_is_zero(&remainder, policy).ok_or(SturmError::Undecided)?
     {
@@ -3749,9 +3749,9 @@ impl CertifiedPolynomialDivisor {
             return Err(UncertaintyReason::Unsupported);
         }
         let leading_inverse = reciprocal_real(&coefficients[coefficients.len() - 1], policy)
-            .map_err(UncertaintyReason::from_real_division)?
             .value()
-            .ok_or(UncertaintyReason::RealSign)?;
+            .ok_or(UncertaintyReason::RealSign)?
+            .map_err(UncertaintyReason::from_real_division)?;
         Ok(Self {
             coefficients,
             leading_inverse,
@@ -3897,7 +3897,7 @@ pub(crate) fn monic_normalize(polynomial: Vec<Real>, policy: PredicatePolicy) ->
         });
     }
     let leading = polynomial.last()?.clone();
-    let inverse = reciprocal_real(&leading, policy).ok()?.value()?;
+    let inverse = reciprocal_real(&leading, policy).value()?.ok()?;
     let degree = polynomial.len() - 1;
     let mut normalized = polynomial
         .into_iter()

@@ -64579,6 +64579,114 @@ Local evidence branch `rustdoc-slab-20261226` at
 `docs/evidence/2026-12-26-slab`
 (107 files, 692,074 bytes, digest `47fc30af2c2c285a0a3dfafc7f1f54e57a37aaf36610e01f4d961fa3708de5f7`).
 
+## Projected division receipts (26 December 2026)
+
+### Failure and scope
+
+At `4a0af0337`, requiring a line parameter in the exact-ratio benchmark
+failed. Both ends of the vertical segment projected to the XY origin
+and the direction determinant vanished. The same optional result also
+represented a strict unresolved sign. At the scalar boundary an exact
+zero and an approximate terminal zero both returned the same unqualified
+error. These findings concern P6, P8–P10 and P35–P37.
+
+Keep the sign receipt on the scalar result in
+`crates/hyperlimit/src/predicates/order.rs`. A terminal zero may refuse
+a positive denominator. Preserve a strict unresolved need and stage
+without inverting. Propagate that distinction through the axis helper in
+`crates/hyperlimit/src/predicates/segment_plane.rs` and projected ratios
+and spatial evaluation in `crates/hyperlimit/src/predicates/coplanar.rs`.
+The first projected coordinate takes priority. The second can supply
+the ratio after an unresolved attempt. A decided first refusal contributes
+its qualification. A constant axis alone cannot prove both are constant.
+
+The spatial point uses the original weighted terms on the first support.
+It can extrapolate or miss the second spatial line. Updated the exports
+in `crates/hyperlimit/src/lib.rs`, the caller guide in
+`crates/hyperlimit/README.md` and the direct migration in
+`docs/MIGRATIONS.md`. There is no alias for the previous point operation.
+
+### Consumers and regression tests
+
+In `crates/hypermesh/src/section.rs` an initial edit joined the refusal
+of the direct reciprocal to the independent offset-from-plane proof.
+That downgraded a certified crossing at π ± e·2^-1536. The slicer now
+consumes the reciprocal receipt only for a successful inverse. The
+unchanged test requires the certified midpoint, both endpoint orders,
+source identities and wire under both policies.
+
+Checked the strict reciprocal paths in
+`crates/hypersolve/src/root_isolation.rs` and
+`crates/hypersolve/src/curve_resultant.rs` including monic reduction,
+leading coefficient reuse and the fallback after ordinary inversion.
+The solver still restricts those proofs to certified decisions. Updated
+`crates/hypersolve/src/root_isolation_monic_tests.rs` and
+`crates/hyperlimit/tests/extended_normal_form_predicates.rs`.
+The halfspace candidates in `crates/hyperlimit/src/predicates/halfspace.rs`
+remain inside their composite policy. The ratio validator in
+`crates/hyperlimit/src/predicates/triangle.rs` still maps failed checks
+to a single validation error. Segment/plane events still discard local
+qualification. This migration does not certify those event reports.
+
+`crates/hyperlimit/tests/promoted_mesh_helpers.rs` retains the original
+collapse, a skew crossing with t = 1/3, reversal, extrapolation to −2
+and both coordinate paths. Both policies retain the parent counts of
+six structural signs and four prechecked inversions for the five-call
+control. `crates/hyperlimit/tests/composite_policy.rs` exercises strict,
+approximate and strict replay of an angle-addition zero. The axis unit
+test keeps the positive difference of exponentials separated by a
+10^-2000 input increment. It requires strict uncertainty and a qualified
+terminal refusal. The explicit scalar error and its stage also reach
+`crates/hyperlimit/examples/perf_atlas.rs` and
+`crates/hyperlimit/examples/perf_atlas/tests.rs`.
+
+In `crates/hyperlimit/benches/predicates.rs` all eleven helper cases
+checked their expected geometry, including strict source replay for
+the triangle reports. The corrected two-ratio and collapsed rows took
+1.494 µs and 977 ns respectively in one 40-sample release run.
+The previous exact-ratio row failed its stated workload. See
+[feature tradeoffs](feature-tradeoffs.md#projected-division-receipts-26-december-2026)
+for the allocation and development size records. No speedup is claimed.
+`crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` requires
+certified ratios. Both fuzz targets built and passed Clippy and private
+documentation checks. Ran 64 fixed predicate inputs without mutation.
+
+### Verification scope
+
+Passed 459 Hyperlimit tests including doctests with all features,
+34 focused tests without defaults, 40 release tests, three WASI
+test-target checks and all-target Clippy. Also passed 58 filtered
+Hypermesh tests and 249 Hypersolve tests, downstream library Clippy
+and no-default library checks. Expanded tests matched 336 Hyperlimit
+library, example and integration functions plus 326 Hypermesh and 722
+Hypersolve library functions. Expansion checks documentation presence.
+They do not execute the whole downstream suites.
+
+Public and private library Rustdoc passed with warnings denied under
+both feature configurations, including field and static link checks.
+Checked the rendered result types and domain restrictions on all five
+operations. Replaced two literal bracketed references in builds without
+dependency pages. Private inventories had only derived member gaps.
+The raw rendered checks still lack direct prose for compiler equality
+assertions. Hyperlimit had 78 in each configuration, Hypermesh 33 and
+Hypersolve 202 with all features and 197 without defaults. The atlas
+had two. Supplemental notes and indexes were generated and verified
+separately. Also checked private fixture, example and benchmark pages.
+
+Formatting and scanner tests passed. The 17 Rust files had 1,569/1,575
+literal declarations, with six module declarations using inner docs.
+The tracked scan had 1,251/1,251 block-local and 100,440/102,205 parsed
+declarations with identical residual names and counts. Added 18 body
+reviews to `interval-inventory.tsv` alongside the 552 earlier records.
+The patches replayed to all 22 pre-ledger hashes. These are focused
+reviews of division and its callers. Full CI was waived and stack-wide
+coverage remains open.
+
+Local evidence branch `rustdoc-projection-20261226` at
+`96e5050de8dc2c04246953660c349858e6e12d7d` retains
+`docs/evidence/2026-12-26-projection`
+(127 files, 895,946 bytes, digest `ed0e7096c7f3aed60888187b71e2fd8d657382783652819b8917f13ed1fbbd33`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65040,8 +65148,10 @@ into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.
 Follow [directional support buffers](#directional-support-buffers-26-december-2026)
 into the scalar copies and the feasibility solver behind plane reports.
-Recheck the box prefix capacity and the cost of early separation. Review
-the projected line benchmark's collapsed XY endpoints separately.
+Recheck the box prefix capacity and the cost of early separation. Follow
+[projected division receipts](#projected-division-receipts-26-december-2026)
+into segment/plane and triangle reports. Check the projected turn
+ordering and absolute area helpers for discarded decisions.
 
 Follow [borrowed contour splits and pre-release APIs](#borrowed-contour-splits-and-pre-release-apis-26-december-2026)
 through support allocation on line and arc reconstruction in

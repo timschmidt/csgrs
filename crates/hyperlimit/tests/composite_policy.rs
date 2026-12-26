@@ -757,3 +757,70 @@ fn direct_parity_replay_keeps_the_terminal_receipt() {
         }
     ));
 }
+
+/// Preserve an undecided sign through scalar division, both projected axes
+/// and spatial evaluation. Terminal refusal carries its own qualification,
+/// including when the second coordinate supplies a usable ratio.
+#[test]
+fn projected_division_distinguishes_terminal_zero_from_a_proof() {
+    use hyperlimit::{
+        CoplanarProjection::Xy, Escalation, RefinementNeed, point_at_projected_line_crossing3,
+        projected_line_parameter3, projected_segment_parameter3, reciprocal_real,
+        segment_parameter_from_axis,
+    };
+    use hyperreal::Problem;
+
+    let z = terminal_zero();
+    let a = point(0, 0, 0.into());
+    let b = point(1, 0, 0.into());
+    let x = Point3::new(z.clone(), 0.into(), 0.into());
+    let y = Point3::new(0.into(), z.clone(), 0.into());
+    let usable = Point3::new(z.clone(), 2.into(), 0.into());
+    let strict = PredicatePolicy::STRICT;
+    let approximate = PredicatePolicy::APPROXIMATE_512;
+    for policy in [strict, approximate, strict] {
+        let expected = if policy == strict {
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+        } else {
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                Certainty::Approximate,
+                Escalation::Refined,
+            )
+        };
+        for outcome in [
+            reciprocal_real(&z, policy),
+            segment_parameter_from_axis(&a.x, &a.x, &z, policy),
+            projected_segment_parameter3(&a, &a, &x, Xy, policy),
+            projected_segment_parameter3(&a, &a, &y, Xy, policy),
+            projected_line_parameter3(&a, &y, &a, &b, Xy, policy),
+        ] {
+            assert_eq!(outcome, expected);
+        }
+        let spatial = point_at_projected_line_crossing3(&a, &y, &a, &b, Xy, policy);
+        if policy == strict {
+            assert_eq!(
+                spatial,
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+        } else {
+            assert_eq!(
+                spatial,
+                PredicateOutcome::decided(
+                    Err(Problem::DivideByZero),
+                    Certainty::Approximate,
+                    Escalation::Refined
+                )
+            );
+        }
+        let (certainty, stage) = if policy == strict {
+            (Certainty::Exact, Escalation::Structural)
+        } else {
+            (Certainty::Approximate, Escalation::Refined)
+        };
+        assert_eq!(
+            projected_segment_parameter3(&usable, &a, &usable, Xy, policy),
+            PredicateOutcome::decided(Ok(Real::one()), certainty, stage)
+        );
+    }
+}

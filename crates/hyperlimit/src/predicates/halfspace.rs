@@ -849,15 +849,20 @@ fn point_satisfies_halfspaces(
 fn closest_point_on_plane(plane: &Plane3, policy: PredicatePolicy) -> CandidateConstruction {
     let norm2 = dot(&plane.normal, &plane.normal);
     let reciprocal = match reciprocal_real_with_policy(&norm2, policy) {
-        Err(hyperreal::Problem::DivideByZero) => return CandidateConstruction::Skip,
-        Err(_) => {
+        PredicateOutcome::Decided {
+            value: Err(hyperreal::Problem::DivideByZero),
+            ..
+        } => return CandidateConstruction::Skip,
+        PredicateOutcome::Decided { value: Err(_), .. } => {
             return CandidateConstruction::Unknown {
                 needed: RefinementNeed::Unsupported,
                 stage: Escalation::Undecided,
             };
         }
-        Ok(PredicateOutcome::Decided { value, .. }) => value,
-        Ok(PredicateOutcome::Unknown { needed, stage }) => {
+        PredicateOutcome::Decided {
+            value: Ok(value), ..
+        } => value,
+        PredicateOutcome::Unknown { needed, stage } => {
             return CandidateConstruction::Unknown { needed, stage };
         }
     };
@@ -883,15 +888,20 @@ fn closest_point_on_plane_pair(
     let c = dot(&second.normal, &second.normal);
     let det = sub(&mul(&a, &c), &mul(&b, &b));
     let reciprocal = match reciprocal_real_with_policy(&det, policy) {
-        Err(hyperreal::Problem::DivideByZero) => return CandidateConstruction::Skip,
-        Err(_) => {
+        PredicateOutcome::Decided {
+            value: Err(hyperreal::Problem::DivideByZero),
+            ..
+        } => return CandidateConstruction::Skip,
+        PredicateOutcome::Decided { value: Err(_), .. } => {
             return CandidateConstruction::Unknown {
                 needed: RefinementNeed::Unsupported,
                 stage: Escalation::Undecided,
             };
         }
-        Ok(PredicateOutcome::Decided { value, .. }) => value,
-        Ok(PredicateOutcome::Unknown { needed, stage }) => {
+        PredicateOutcome::Decided {
+            value: Ok(value), ..
+        } => value,
+        PredicateOutcome::Unknown { needed, stage } => {
             return CandidateConstruction::Unknown { needed, stage };
         }
     };
@@ -936,19 +946,23 @@ fn affine_point_with_policy(
     }
 
     match reciprocal_real_with_policy(&point.w, policy) {
-        Err(hyperreal::Problem::DivideByZero) => CandidateConstruction::Skip,
-        Err(_) => CandidateConstruction::Unknown {
+        PredicateOutcome::Decided {
+            value: Err(hyperreal::Problem::DivideByZero),
+            ..
+        } => CandidateConstruction::Skip,
+        PredicateOutcome::Decided { value: Err(_), .. } => CandidateConstruction::Unknown {
             needed: RefinementNeed::Unsupported,
             stage: Escalation::Undecided,
         },
-        Ok(PredicateOutcome::Decided {
-            value: reciprocal, ..
-        }) => CandidateConstruction::Point(Point3::new(
+        PredicateOutcome::Decided {
+            value: Ok(reciprocal),
+            ..
+        } => CandidateConstruction::Point(Point3::new(
             mul(&point.x, &reciprocal),
             mul(&point.y, &reciprocal),
             mul(&point.z, &reciprocal),
         )),
-        Ok(PredicateOutcome::Unknown { needed, stage }) => match point.to_affine_point() {
+        PredicateOutcome::Unknown { needed, stage } => match point.to_affine_point() {
             Ok(point) => CandidateConstruction::Point(point),
             Err(hyperreal::Problem::DivideByZero) => CandidateConstruction::Skip,
             Err(_) => CandidateConstruction::Unknown { needed, stage },

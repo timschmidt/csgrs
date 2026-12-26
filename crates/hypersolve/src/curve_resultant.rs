@@ -4697,8 +4697,8 @@ fn strict_reciprocal(value: &Real) -> Option<Real> {
 /// propagating an unresolved or invalid denominator.
 fn strict_reciprocal_after_inverse_failure(value: &Real) -> Option<Real> {
     hyperlimit::reciprocal_real(value, hyperlimit::PredicatePolicy::STRICT)
-        .ok()?
-        .value()
+        .value()?
+        .ok()
 }
 
 /// Try stored rational zero, certified sign refinement, then rational normal form. False

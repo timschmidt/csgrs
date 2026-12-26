@@ -206,6 +206,18 @@ Construct `Plane3` with its public `normal: Point3` and `offset: Real` fields.
 | Homogeneous incidence | `classify_homogeneous_point_plane` |
 | Segment/plane construction | `intersect_segment_with_plane`, `intersect_segment_with_oriented_plane`, `intersect_segment_with_plane_values` |
 | Validate/reconstruct crossings | `construct_segment_plane_crossing_from_values`, `interpolate_point3`, `point_plane_value`, `segment_parameter_from_axis` |
+| Project a crossing | `projected_segment_parameter3`, `projected_line_parameter3`, `point_at_projected_line_crossing3` |
+
+These projected helpers, `segment_parameter_from_axis` and `reciprocal_real`
+return `PredicateOutcome<Result<T, hyperreal::Problem>>`. Match the outer
+decision first. An unresolved sign carries a refinement request. A decided
+sign qualifies the value or error. In particular, an approximate
+`DivideByZero` can occur for a small positive denominator.
+
+The segment parameter uses one projected coordinate. Check collinearity
+and bounds separately. The line parameter and point use the projected
+intersection of two supporting lines. The point lies on the first spatial
+support and may lie outside its segment or off the second spatial line.
 
 Reports expose `validate` and `validate_against_sources`/`*_triangles` methods
 so retained decisions can be checked against their source geometry.

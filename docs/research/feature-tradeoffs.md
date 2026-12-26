@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Projected division receipts (26 December 2026)
+
+Keep [the denominator decision](rustdoc-audit.md#projected-division-receipts-26-december-2026)
+on scalar errors and projected constructions. A terminal refusal can
+occur for a strictly positive denominator. Compare the same rational
+values against `4a0af0337` on x86-64 Linux. The parent could verify the
+successful reciprocal receipt. Only the new version can verify it on
+the returned projected ratios and spatial point.
+
+Under each policy, three release windows of 64 calls each agreed across
+versions. The reciprocal, second-axis fallback and line ratio recorded
+zero allocation requests. The first strict spatial window retained
+456 bytes after a single warmup. It requested 38,240 bytes in 514
+allocations and peaked at 1,048 bytes above its initial live balance.
+All subsequent spatial windows requested 37,888 bytes in 512 allocations,
+peaked at 592 bytes and returned to their starting balance. The counters
+exclude allocator overhead and provide no bound for symbolic inputs.
+
+The development probe grew by 6,256 file bytes. The predicate benchmark
+grew by 49,064 bytes with additional assertions, a collapse row and
+source replay. No shipped size or comparative timing claim follows.
+Recheck the spatial expression and decision costs when the adjacent
+plane-event API carries its own receipts.
+
 ### Directional support buffers (26 December 2026)
 
 Keep the [checked Hyperlimit reservations](rustdoc-audit.md#directional-support-buffers-26-december-2026).

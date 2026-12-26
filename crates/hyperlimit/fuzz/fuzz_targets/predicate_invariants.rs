@@ -593,26 +593,28 @@ fn predicate_invariants(input: Input) {
 
     let exact_half = (Real::from(1) / &Real::from(2)).expect("half is rational");
     assert_eq!(
-        projected_segment_parameter3(
+        certified(projected_segment_parameter3(
             &Point3::new(2.into(), 0.into(), 0.into()),
             &Point3::new(0.into(), 0.into(), 0.into()),
             &Point3::new(4.into(), 0.into(), 0.into()),
             CoplanarProjection::Xy,
             APPROX
-        ),
-        Some(exact_half.clone()),
+        ))
+        .unwrap(),
+        exact_half.clone(),
         "projected segment parameter should preserve exact affine ratios"
     );
     assert_eq!(
-        projected_line_parameter3(
+        certified(projected_line_parameter3(
             &Point3::new(0.into(), (-2).into(), 0.into()),
             &Point3::new(0.into(), 2.into(), 0.into()),
             &Point3::new((-1).into(), 0.into(), 0.into()),
             &Point3::new(1.into(), 0.into(), 0.into()),
             CoplanarProjection::Xy,
             APPROX
-        ),
-        Some(exact_half),
+        ))
+        .unwrap(),
+        exact_half,
         "projected line crossing parameter should preserve determinant ratios"
     );
 
