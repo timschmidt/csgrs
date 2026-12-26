@@ -73,10 +73,6 @@ impl PolynomialPairCorrespondence2 {
 fn branch(curve: &Curve2) -> &PolynomialCurveBranch2 {
     curve.polynomial_branch().expect("selected polynomial pair")
 }
-/// Constant denominator for pulling back a polynomial as a rational form.
-fn one() -> BivariatePolynomial {
-    BivariatePolynomial::new(vec![vec![Real::one()]])
-}
 /// Use the unit similarity for a branch stored in world coordinates.
 fn identity() -> Similarity2 {
     Similarity2::try_from_real_affine(1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into())
@@ -87,10 +83,9 @@ fn pullback(
     polynomial: &BivariatePolynomial,
     map: &Similarity2,
 ) -> ExactCurveResult<BivariatePolynomial> {
-    crate::RationalMap2::from_similarity(map)
-        .pullback(polynomial, &one())
-        .map(|(numerator, _)| numerator)
-        .ok_or_else(|| blocked(UncertaintyReason::Unsupported))
+    let map = decided(crate::RationalMap2::from_similarity(map))?;
+    let weight = decided(crate::storage::first_variable(&[Real::one()]))?;
+    decided(map.pullback(polynomial, &weight)).map(|(numerator, _)| numerator)
 }
 /// Insert a cut in exact parameter order, merging only proved equal values.
 fn insert(

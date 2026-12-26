@@ -757,9 +757,9 @@ mod axis_factor_tests {
         let mut crossing: Option<hypercurve::CurvePoint2> = None;
         for curve in &zeros.curves {
             let branch = curve.polynomial_branch().unwrap();
-            assert!(branch.certifies_polynomial_identity(&equation));
-            let vertical = branch.certifies_polynomial_identity(&cubic);
-            let horizontal = branch.certifies_polynomial_identity(&horizontal);
+            assert!(branch.certify_polynomial_identity(&equation).is_decided());
+            let vertical = branch.certify_polynomial_identity(&cubic).is_decided();
+            let horizontal = branch.certify_polynomial_identity(&horizontal).is_decided();
             assert_ne!(vertical, horizontal);
             factors[usize::from(horizontal)] += 1;
             let mut crossing_ends = 0;

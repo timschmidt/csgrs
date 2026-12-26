@@ -108,7 +108,8 @@ fn whole_maps_restrict_reverse_transform_and_replay_without_chart_loss() {
             !mapped
                 .polynomial_branch()
                 .unwrap()
-                .has_same_parameterization(source.polynomial_branch().unwrap())
+                .certify_same_parameterization(source.polynomial_branch().unwrap())
+                .is_decided()
         );
         for curve in [
             mapped.clone(),
@@ -127,7 +128,8 @@ fn whole_maps_restrict_reverse_transform_and_replay_without_chart_loss() {
                 curve
                     .polynomial_branch()
                     .unwrap()
-                    .has_same_parameterization(mapped.polynomial_branch().unwrap())
+                    .certify_same_parameterization(mapped.polynomial_branch().unwrap())
+                    .is_decided()
             );
             assert_eq!(
                 curve
@@ -249,7 +251,8 @@ fn whole_image_identity_uses_the_retained_equation_and_rejects_perturbation() {
         let agrees = |a: &crate::Curve2, b: &crate::Curve2| {
             a.polynomial_branch()
                 .unwrap()
-                .has_same_parameterization(b.polynomial_branch().unwrap())
+                .certify_same_parameterization(b.polynomial_branch().unwrap())
+                .is_decided()
         };
         assert!(agrees(&a, &b));
         assert!(!agrees(&a, &c));
@@ -271,7 +274,8 @@ fn whole_image_identity_uses_the_retained_equation_and_rejects_perturbation() {
         !set.curves()[0]
             .polynomial_branch()
             .unwrap()
-            .has_same_parameterization(set.curves()[1].polynomial_branch().unwrap(),)
+            .certify_same_parameterization(set.curves()[1].polynomial_branch().unwrap(),)
+            .is_decided()
     );
 }
 

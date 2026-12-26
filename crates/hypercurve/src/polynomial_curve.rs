@@ -575,118 +575,131 @@ impl PolynomialCurveBranch2 {
         &self.maps
     }
 
-    /// A sufficient whole-source parameterization certificate. Restrictions
-    /// and traversal flags do not change the source-coordinate evaluation map;
-    /// callers must separately check their requested parameter domains.
-    /// Equal definitions take the cheap path. Otherwise, exact divisibility by
-    /// the checked geometric equation proves equality of both rational images.
-    /// Failure to obtain that sufficient certificate returns false; it does
-    /// not prove distinct images. Composition has no additional total-work or
-    /// coefficient-size bound.
+    /// Legacy proof query. A negative answer includes refused proof storage and work.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use certify_same_parameterization to preserve resource failures"
+    )]
     pub fn has_same_parameterization(&self, other: &Self) -> bool {
-        if self.slab != other.slab
-            || self.root != other.root
-            || !(self.shares_source(other) || self.source == other.source)
-        {
-            return false;
-        }
-        if self.maps == other.maps && self.transform == other.transform {
-            return true;
-        }
-        use hypersolve::bivariate_arithmetic::{bivariate_multiply, bivariate_subtract};
-        for axis in 0..2 {
-            let (Some((a, b)), Some((c, d))) =
-                (self.coordinate_form(axis), other.coordinate_form(axis))
-            else {
-                return false;
-            };
-            let residual =
-                bivariate_subtract(&bivariate_multiply(&a, &d), &bivariate_multiply(&c, &b));
-            // Every original denominator was certified over the whole source
-            // box at construction. Cross multiplication therefore preserves
-            // the domain, including removable factors retained by each map.
-            if hypersolve::divide_bivariate_polynomial_exact(
-                &residual,
-                self.topology().graph_equation(),
-            )
-            .is_none()
-            {
-                return false;
-            }
-        }
-        true
+        self.certify_same_parameterization(other).is_decided()
     }
 
-    /// Sufficient exact proof that this branch's entire image satisfies an equation.
+    /// Certify that two branches evaluate the same source parameter to
+    /// the same image point on their shared chart. The slab, ordered root
+    /// and topology must agree. The caller checks the active ranges and
+    /// traversal separately. Equal retained maps take the structural path.
     ///
-    /// Pulls the equation through the retained maps and similarity, then checks
-    /// divisibility by the graph support. Original denominator guards remain
-    /// authoritative. `false` means no certificate was obtained; it does not
-    /// prove nonincidence. This does not add a total-work or coefficient bound.
+    /// Otherwise cross multiply each coordinate, preserving the original
+    /// weight guards certified at construction. Divisibility by the graph
+    /// equation is sufficient. Different source charts give `Unsupported`
+    /// and failed divisibility gives `Predicate`. Neither proves that the
+    /// images differ. Refused rows and exhausted work remain explicit.
+    pub fn certify_same_parameterization(&self, other: &Self) -> Classification<()> {
+        crate::policy::classify_with_work(|| {
+            if self.slab != other.slab
+                || self.root != other.root
+                || !(self.shares_source(other) || self.source == other.source)
+            {
+                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            }
+            if self.same_image_maps(other) {
+                return Classification::Decided(());
+            }
+            for axis in 0..2 {
+                let (a, b) = decided!(self.coordinate_form(axis));
+                let (c, d) = decided!(other.coordinate_form(axis));
+                let residual = a
+                    .product(&d)
+                    .and_then(|left| left.difference(&c.product(&b)?));
+                let Ok(residual) = residual else {
+                    return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                };
+                decided!(residual.certify_multiple_of(self.topology().graph_equation()));
+            }
+            Classification::Decided(())
+        })
+    }
+
+    /// Legacy identity query. A negative answer includes refused proof storage and work.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use certify_polynomial_identity to preserve resource failures"
+    )]
     pub fn certifies_polynomial_identity(
         &self,
         equation: &hypersolve::BivariatePolynomial,
     ) -> bool {
-        if self.transform.is_none() && self.maps.is_empty() {
-            return hypersolve::divide_bivariate_polynomial_exact(
-                equation,
-                self.topology().graph_equation(),
-            )
-            .is_some();
-        }
-        use hypersolve::bivariate_arithmetic::{
-            bivariate_active_total_degree, bivariate_homogeneous_compose, bivariate_multiply,
-        };
-        let (Some((nx, wx)), Some((ny, wy)), Some(degree)) = (
-            self.coordinate_form(0),
-            self.coordinate_form(1),
-            bivariate_active_total_degree(equation),
-        ) else {
-            return false;
-        };
-        let Some(pulled) = bivariate_homogeneous_compose(
-            equation,
-            &bivariate_multiply(&nx, &wy),
-            &bivariate_multiply(&ny, &wx),
-            &bivariate_multiply(&wx, &wy),
-            degree,
-        ) else {
-            return false;
-        };
-        hypersolve::divide_bivariate_polynomial_exact(&pulled, self.topology().graph_equation())
-            .is_some()
+        self.certify_polynomial_identity(equation).is_decided()
     }
 
-    /// Return a numerator and denominator for the horizontal or vertical image
-    /// coordinate in source variables, when the retained maps can be pulled back.
-    fn coordinate_form(&self, axis: usize) -> Option<CoordinateForm> {
-        use hypersolve::BivariatePolynomial;
+    /// Certify that the equation vanishes on this entire image. Pull
+    /// the equation through the retained maps and similarity, then prove
+    /// divisibility by the graph support. Each original pole exclusion
+    /// still applies, even when the pulled equation vanishes identically.
+    ///
+    /// A failed divisibility proof gives `Predicate`. The equation may
+    /// still vanish on the selected branch alone. Refused coefficient
+    /// grids give `StorageUnavailable` and denied work gives `BudgetExhausted`.
+    /// No additional total-work or scalar allocation bound is imposed.
+    pub fn certify_polynomial_identity(
+        &self,
+        equation: &hypersolve::BivariatePolynomial,
+    ) -> Classification<()> {
+        crate::policy::classify_with_work(|| {
+            let support = self.topology().graph_equation();
+            if self.is_source_image() {
+                return equation.certify_multiple_of(support);
+            }
+            let (nx, wx) = decided!(self.coordinate_form(0));
+            let (ny, wy) = decided!(self.coordinate_form(1));
+            let Some(degree) =
+                hypersolve::bivariate_arithmetic::bivariate_active_total_degree(equation)
+            else {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            };
+            let common = || -> Result<_, std::collections::TryReserveError> {
+                Ok([nx.product(&wy)?, ny.product(&wx)?, wx.product(&wy)?])
+            };
+            let Ok([x, y, w]) = common() else {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            };
+            decided!(equation.compose_homogeneous(&x, &y, &w, degree)).certify_multiple_of(support)
+        })
+    }
+
+    /// Pull the horizontal (axis zero) or vertical coordinate back to
+    /// source variables. Even the initial unit-weight chart is fallible.
+    fn coordinate_form(&self, axis: usize) -> Classification<CoordinateForm> {
+        use storage::bivariate_rows;
         let numerator = if axis == 0 {
-            vec![Vec::new(), vec![Real::one()]]
+            decided!(bivariate_rows([&[][..], &[Real::one()]].into_iter()))
         } else {
-            vec![vec![Real::zero(), Real::one()]]
+            decided!(bivariate_rows(
+                [&[Real::zero(), Real::one()][..]].into_iter()
+            ))
         };
         self.pullback_form(
-            BivariatePolynomial::new(numerator),
-            BivariatePolynomial::new(vec![vec![Real::one()]]),
+            numerator,
+            decided!(bivariate_rows([&[Real::one()][..]].into_iter())),
         )
     }
 
-    /// Substitute the final similarity and then the rational maps in reverse order to
-    /// express an image query on the source chart. A failed composition returns no form.
+    /// Substitute the final similarity, then the rational maps newest
+    /// first. Stop on the first refusal before consuming an older map.
     fn pullback_form(
         &self,
         numerator: hypersolve::BivariatePolynomial,
         denominator: hypersolve::BivariatePolynomial,
-    ) -> Option<CoordinateForm> {
+    ) -> Classification<CoordinateForm> {
         let mut pair = (numerator, denominator);
         if let Some(transform) = &self.transform {
-            pair = crate::RationalMap2::from_similarity(transform).pullback(&pair.0, &pair.1)?;
+            let map = decided!(crate::RationalMap2::from_similarity(transform));
+            pair = decided!(map.pullback(&pair.0, &pair.1));
         }
         for map in self.maps.iter().rev() {
-            pair = map.pullback(&pair.0, &pair.1)?;
+            pair = decided!(map.pullback(&pair.0, &pair.1));
         }
-        Some(pair)
+        Classification::Decided(pair)
     }
 
     /// Whether two branches retain the same topology allocation.
@@ -814,17 +827,7 @@ impl PolynomialCurveBranch2 {
     /// Compose the rational affine quotients, certify their determinant, then
     /// carry its sign through the final similarity using its certified orientation.
     fn oriented_affine_view(&self) -> Classification<([Real; 6], bool)> {
-        let then = |first: [Real; 6], [a2, b2, d2, e2, x2, y2]: [Real; 6]| {
-            let [a1, b1, d1, e1, x1, y1] = first;
-            [
-                &a2 * &a1 + &b2 * &d1,
-                &a2 * &b1 + &b2 * &e1,
-                &d2 * &a1 + &e2 * &d1,
-                &d2 * &b1 + &e2 * &e1,
-                &a2 * &x1 + &b2 * &y1 + x2,
-                &d2 * &x1 + &e2 * &y1 + y2,
-            ]
-        };
+        use crate::transform::compose_affine as then;
         let mut image = [
             Real::one(),
             Real::zero(),
@@ -912,7 +915,7 @@ impl PolynomialCurveBranch2 {
             };
             let source_line =
                 crate::LineSeg2::try_new(pull(line.start()), pull(line.end())).map_err(invalid)?;
-            let map = crate::RationalMap2::from_affine(&inverse);
+            let map = decided(crate::RationalMap2::from_affine(&inverse))?;
             return self
                 .pulled_source_line_sections(
                     &source_line,
@@ -954,18 +957,8 @@ impl PolynomialCurveBranch2 {
             vec![dy.clone()],
         ]);
         let one = hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]);
-        let mut pulled = (line_form, decided(storage::copy_bivariate(&one))?);
-        if let Some(transform) = &self.transform {
-            pulled = crate::RationalMap2::from_similarity(transform)
-                .pullback(&pulled.0, &pulled.1)
-                .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        }
-        for map in self.maps.iter().rev() {
-            pulled = map
-                .pullback(&pulled.0, &pulled.1)
-                .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        }
-        let (pullback, denominator) = pulled;
+        let (pullback, denominator) =
+            decided(self.pullback_form(line_form, decided(storage::copy_bivariate(&one))?))?;
         let source_branch = self.source_branch(policy)?;
         let source_curve = Curve2::from_polynomial_branch(source_branch.clone());
         let cross_at = |point: &CurvePoint2| -> ExactCurveResult<Option<RealSign>> {
@@ -1222,7 +1215,9 @@ impl PolynomialCurveBranch2 {
     /// Refused division rows block the other axis and further fallback.
     pub(crate) fn has_injective_parameter_coordinate(&self) -> Classification<bool> {
         for axis in 0..2 {
-            let Some((numerator, denominator)) = self.coordinate_form(axis) else {
+            let Some((numerator, denominator)) =
+                decided!(optional_predicate(self.coordinate_form(axis)))
+            else {
                 continue;
             };
             let Some(quotient) =
@@ -1878,13 +1873,13 @@ impl PolynomialCurveBranch2 {
         axis: usize,
         map: Option<&crate::RationalMap2>,
     ) -> ExactCurveResult<Option<CoordinateForm>> {
-        Ok(match map {
+        decided(optional_predicate(match map {
             None => self.coordinate_form(axis),
             Some(map) => self.pullback_form(
                 decided(storage::copy_bivariate(&map.numerators()[axis]))?,
                 decided(storage::copy_bivariate(map.denominator()))?,
             ),
-        })
+        }))
     }
 
     // A rational coordinate with zero tangent derivative on this connected
@@ -2351,7 +2346,7 @@ impl PolynomialCurveBranch2 {
         if let Some(transform) = &self.transform {
             branch
                 .maps
-                .push(crate::RationalMap2::from_similarity(transform));
+                .push(decided(crate::RationalMap2::from_similarity(transform))?);
         }
         branch.maps.push(decided(map.copy_definition())?);
         branch.endpoints = [
@@ -2693,7 +2688,9 @@ mod policy_tests {
     #[test]
     fn rational_image_and_box_proofs_observe_refusal() {
         use crate::test_support::{after_denial, point as p};
-        let map = crate::RationalMap2::from_affine(&[-1, 0, 0, 2, 3, 1].map(Real::from));
+        let map = crate::test_support::decided(crate::RationalMap2::from_affine(
+            &[-1, 0, 0, 2, 3, 1].map(Real::from),
+        ));
         let domain = Aabb2::new_unchecked(p(0, 0), p(2, 3));
         let point = CurvePoint2::from(p(2, 3));
         let check = || {
@@ -2748,7 +2745,9 @@ mod policy_tests {
         let import = || PolynomialCurveSet2::from_topology(topology.clone(), Default::default());
         let set = import().unwrap();
         let branch = &set.curves()[0];
-        let map = crate::RationalMap2::from_affine(&[-1, 0, 0, 2, 3, 1].map(Real::from));
+        let map = crate::test_support::decided(crate::RationalMap2::from_affine(
+            &[-1, 0, 0, 2, 3, 1].map(Real::from),
+        ));
         after_denial(|| {
             let refused = |err| {
                 matches!(err,Some(ExactCurveError::Blocked(b))

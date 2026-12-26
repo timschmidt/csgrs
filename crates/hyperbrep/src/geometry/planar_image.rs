@@ -255,8 +255,7 @@ impl PlanarCurve3 {
             let b = b.source_restriction().map_or(b, |(source, _, _)| source);
             Ok(a == b
                 || a.has_same_point_ordered_line_support_chart(b)?
-                || matches!((a.polynomial_branch(), b.polynomial_branch()),
-                    (Some(a), Some(b)) if a.has_same_parameterization(b))
+                || same_polynomial_chart(a, b)?
                 || matches!((a.analytic_parallel(), b.analytic_parallel()),
                 (Some(a), Some(b)) if a.parallel() == b.parallel()))
         };
@@ -682,6 +681,16 @@ pub(super) fn branch_source_point(
     }
 }
 
+/// Test a shared parameterization after removing source restrictions.
+/// The caller checks the requested range and traversal. A failed
+/// polynomial proof allows another chart only if resources remain.
+pub(super) fn same_polynomial_chart(a: &Curve2, b: &Curve2) -> GeometryResult<bool> {
+    let (Some(a), Some(b)) = (a.polynomial_branch(), b.polynomial_branch()) else {
+        return Ok(false);
+    };
+    Ok(optional_chart(a.certify_same_parameterization(b))?.is_some())
+}
+
 /// An unavailable chart permits another representation. Refused storage
 /// or work must reach the spatial caller before a fallback is attempted.
 pub(super) fn optional_chart<T>(
@@ -786,7 +795,12 @@ fn certified_branch_refusals() {
     let circle = || super::tensor_graph::circular_arc_of(curve);
     let denied = with_budget(WorkBudget::ZERO, || {
         consume(WorkKind::RootRefinement, 1).unwrap_err();
-        for result in [graph().err(), circle().err()] {
+        for result in [
+            graph().err(),
+            circle().err(),
+            same_polynomial_chart(curve, curve).err(),
+            optional_chart(branch.certify_polynomial_identity(&equation)).err(),
+        ] {
             assert_eq!(
                 result,
                 Some(GeometryError::PlanarClassificationUnresolved(
@@ -796,6 +810,11 @@ fn certified_branch_refusals() {
         }
     });
     assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert!(same_polynomial_chart(curve, curve).unwrap());
+    assert_eq!(
+        optional_chart(branch.certify_polynomial_identity(&equation)),
+        Ok(Some(()))
+    );
     assert!(graph().unwrap().is_some());
     assert!(circle().unwrap().is_none());
     let recover = || certified_branch_point(&selected, branch);

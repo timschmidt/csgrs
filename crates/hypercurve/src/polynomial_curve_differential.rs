@@ -195,12 +195,8 @@ impl PolynomialCurveBranch2 {
             // image may still exist, but requires a separate branch-limit proof.
             return Err(blocked(UncertaintyReason::Unsupported));
         }
-        let (nx, wx) = self
-            .coordinate_form(0)
-            .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        let (ny, wy) = self
-            .coordinate_form(1)
-            .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
+        let (nx, wx) = decided(self.coordinate_form(0))?;
+        let (ny, wy) = decided(self.coordinate_form(1))?;
         let mut x = CoordinateJet::first(nx, wx, &d).map_err(row_failure)?;
         let mut y = CoordinateJet::first(ny, wy, &d).map_err(row_failure)?;
         let delta_fy = d.delta(&d.fy).map_err(row_failure)?;
@@ -257,12 +253,8 @@ impl PolynomialCurveBranch2 {
             fy_order
         };
         let sign = Real::from(if orientation.is_lt() { -1 } else { 1 });
-        let (nx, wx) = self
-            .coordinate_form(0)
-            .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        let (ny, wy) = self
-            .coordinate_form(1)
-            .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
+        let (nx, wx) = decided(self.coordinate_form(0))?;
+        let (ny, wy) = decided(self.coordinate_form(1))?;
         let (nx, wx) = d.direction(&nx, &wx).map_err(row_failure)?;
         let (ny, wy) = d.direction(&ny, &wy).map_err(row_failure)?;
         let vector = vector(&point, (&scale(nx, &sign), &wx), (&scale(ny, &sign), &wy))?;

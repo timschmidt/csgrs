@@ -119,11 +119,46 @@ pub(crate) fn copy<T: Clone>(values: &[T]) -> Classification<Vec<T>> {
 pub(crate) fn copy_bivariate(
     polynomial: &hypersolve::BivariatePolynomial,
 ) -> Classification<hypersolve::BivariatePolynomial> {
-    let mut rows = decided!(workspace(polynomial.coefficients.len()));
-    for row in &polynomial.coefficients {
-        rows.push(decided!(copy(row)));
+    bivariate_rows(polynomial.coefficients.iter().map(Vec::as_slice))
+}
+
+/// Copy a power basis in ascending row order. Reserve each ragged row
+/// separately so even a refused one-coefficient weight stops the query.
+pub(crate) fn bivariate_rows<'a>(
+    coefficients: impl ExactSizeIterator<Item = &'a [hyperreal::Real]>,
+) -> Classification<hypersolve::BivariatePolynomial> {
+    let mut rows = decided!(workspace(coefficients.len()));
+    for row in coefficients {
+        decided!(push(&mut rows, decided!(copy(row))));
     }
     Classification::Decided(hypersolve::BivariatePolynomial::new(rows))
+}
+
+/// Embed a single-variable power basis as the first variable of
+/// a bivariate grid, preserving every stored coefficient.
+pub(crate) fn first_variable(
+    coefficients: &[hyperreal::Real],
+) -> Classification<hypersolve::BivariatePolynomial> {
+    bivariate_rows(coefficients.iter().map(std::slice::from_ref))
+}
+
+/// Substitute three first-variable grids at a common degree and recover
+/// the resulting column. Reject a residual second variable unless all
+/// its positive powers are known zeros. Poll work before publication.
+pub(crate) fn compose_column(
+    polynomial: &hypersolve::BivariatePolynomial,
+    [x, y, w]: [&hypersolve::BivariatePolynomial; 3],
+    degree: usize,
+) -> Classification<Vec<hyperreal::Real>> {
+    let image = decided!(polynomial.compose_homogeneous(x, y, w, degree));
+    let mut coefficients = decided!(workspace(image.coefficients.len()));
+    for row in image.coefficients {
+        if row.iter().skip(1).any(|c| !c.definitely_zero()) {
+            return Classification::Uncertain(crate::UncertaintyReason::Unsupported);
+        }
+        coefficients.push(row.into_iter().next().unwrap_or_else(hyperreal::Real::zero));
+    }
+    crate::policy::decided_after_work(coefficients)
 }
 
 /// A single pending interruption for a test of fallible storage.

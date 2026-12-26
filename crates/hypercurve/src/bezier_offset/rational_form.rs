@@ -813,13 +813,8 @@ fn derived_circle_point_form(
     Ok(crate::RationalMap2::new(coordinates, common_denominator)
         .pullback(numerator, denominator)
         .map(|(numerator, denominator)| {
-            Classification::Decided(Some(PointFormSource2::new(
-                x.source,
-                numerator,
-                denominator,
-            )))
-        })
-        .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)))
+            Some(PointFormSource2::new(x.source, numerator, denominator))
+        }))
 }
 
 /// Pulls a query into its original coordinate field. The public form retains
@@ -855,10 +850,8 @@ impl PointSignScope<'_> {
                 {
                     return Ok(Classification::Uncertain(reason));
                 }
-                let Some((numerator, denominator)) = image.map.pullback(numerator, denominator)
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let (numerator, denominator) =
+                    decided!(image.map.pullback(numerator, denominator), Ok);
                 self.form_source(&image.source, &numerator, &denominator)
             }
             CurvePointData2::Polynomial(point) => Ok(point.source_query(numerator, denominator)),
@@ -1093,9 +1086,7 @@ impl<'a> PointSignScope<'a> {
                 {
                     return Ok(Classification::Uncertain(reason));
                 }
-                let Some((numerator, denominator)) = image.map.pullback(polynomial, &one) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let (numerator, denominator) = decided!(image.map.pullback(polynomial, &one), Ok);
                 self.rational_sign(&image.source, &numerator, &denominator)
             }
             CurvePointData2::Exact(point) => Ok(real_sign(
@@ -1209,10 +1200,8 @@ impl PointSignScope<'_> {
                 {
                     return Ok(Classification::Uncertain(reason));
                 }
-                let Some((numerator, denominator)) = image.map.pullback(numerator, denominator)
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let (numerator, denominator) =
+                    decided!(image.map.pullback(numerator, denominator), Ok);
                 self.rational_form_parameter(&image.source, &numerator, &denominator)
             }
             CurvePointData2::Exact(point) => Ok(Classification::Decided(

@@ -17,12 +17,10 @@ impl PolynomialCurveBranch2 {
         map: &crate::RationalMap2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Option<Vec<CurveParameter2>>> {
-        let (guard, weight) = self
-            .pullback_form(
-                decided(storage::copy_bivariate(map.denominator()))?,
-                hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]),
-            )
-            .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
+        let (guard, weight) = decided(self.pullback_form(
+            decided(storage::copy_bivariate(map.denominator()))?,
+            decided(storage::first_variable(&[Real::one()]))?,
+        ))?;
         let equation = self.topology().geometric_equation();
         let common = bivariate_polynomial_gcd(equation, &guard, self.topology().config()).map_err(
             |error| {

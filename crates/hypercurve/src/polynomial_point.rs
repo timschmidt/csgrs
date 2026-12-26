@@ -303,9 +303,7 @@ impl PolynomialPoint2 {
             if fixed(n) && fixed(d) {
                 break;
             }
-            let Some(pair) = map.pullback(n, d) else {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
-            };
+            let pair = decided!(map.pullback(n, d));
             mapped = Some(pair);
         }
         Classification::Decided(match mapped {
@@ -542,8 +540,9 @@ mod tests {
             (one.clone(), x.clone()),
             (x.clone(), one.clone()),
         ] {
-            let through_step = step.pullback(&n, &d).unwrap();
-            let expected = project.pullback(&through_step.0, &through_step.1).unwrap();
+            let through_step = crate::test_support::decided(step.pullback(&n, &d));
+            let expected =
+                crate::test_support::decided(project.pullback(&through_step.0, &through_step.1));
             assert_eq!(point.pullback(&n, &d), Classification::Decided(expected));
         }
         // The translated abscissa is zero. Even x/x is undefined here.

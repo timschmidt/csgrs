@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- [Polynomial identity certificates](docs/MIGRATIONS.md#polynomial-identity-certificates-2026-12-26)
+  distinguish a declined proof from refused storage and exhausted work.
+  HyperBREP now propagates resource failures when matching polynomial charts.
+
 - Hypercurve [guarded rational charts](docs/MIGRATIONS.md#guarded-rational-charts-2026-12-26)
   can certify repeated affine images with nonconstant weights. HyperBREP
   now propagates refused chart proofs during planar lifts and tensor sections.

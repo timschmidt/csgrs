@@ -140,20 +140,11 @@ fn mapped_coordinate(
     degree: usize,
     family: CurveFamily2,
 ) -> ExactCurveResult<Vec<Real>> {
-    hypersolve::bivariate_arithmetic::bivariate_homogeneous_compose(polynomial, x, y, w, degree)
-        .ok_or_else(|| {
-            ExactCurveError::blocked(
-                CurveOperation2::Intersection,
-                family,
-                UncertaintyReason::StorageUnavailable,
-            )
-        })
-        .map(|p| {
-            p.coefficients
-                .into_iter()
-                .map(|row| row.into_iter().next().unwrap_or_else(Real::zero))
-                .collect()
-        })
+    ExactCurveError::decided_for(
+        CurveOperation2::Intersection,
+        family,
+        crate::storage::compose_column(polynomial, [x, y, w], degree),
+    )
 }
 
 /// Isolate candidates from one coordinate and replay them against both coordinates on the original range.
@@ -171,38 +162,38 @@ fn parameters_with_map(
     let mapped = map
         .map(|map| {
             use hypersolve::bivariate_arithmetic::bivariate_active_total_degree;
-            // The common degree below is sufficient for every coordinate. A
-            // failed checked composition therefore reaches a platform storage or
-            // allocation limit, rather than a missing geometric algorithm.
             let polynomials = [
                 &map.numerators()[0],
                 &map.numerators()[1],
                 map.denominator(),
             ];
-            let degree = polynomials
-                .iter()
-                .map(|p| {
-                    bivariate_active_total_degree(p).ok_or_else(|| {
-                        ExactCurveError::blocked(
-                            CurveOperation2::Intersection,
-                            family,
-                            UncertaintyReason::StorageUnavailable,
-                        )
-                    })
-                })
-                .collect::<ExactCurveResult<Vec<_>>>()?
-                .into_iter()
-                .max()
-                .unwrap_or(0);
-            let univariate = |values: &[Real]| {
-                BivariatePolynomial::new(values.iter().cloned().map(|value| vec![value]).collect())
+            let mut degree = 0;
+            for p in polynomials {
+                let active = bivariate_active_total_degree(p).ok_or_else(|| {
+                    ExactCurveError::blocked(
+                        CurveOperation2::Intersection,
+                        family,
+                        UncertaintyReason::StorageUnavailable,
+                    )
+                })?;
+                degree = degree.max(active);
+            }
+            let lift = |values| {
+                ExactCurveError::decided_for(
+                    CurveOperation2::Intersection,
+                    family,
+                    crate::storage::first_variable(values),
+                )
             };
-            let [x, y, w] =
-                [&basis.x_numerator, &basis.y_numerator, &basis.weight].map(|v| univariate(v));
-            polynomials
-                .map(|p| mapped_coordinate(p, [&x, &y, &w], degree, family))
-                .into_iter()
-                .collect::<ExactCurveResult<Vec<_>>>()
+            let x = lift(&basis.x_numerator)?;
+            let y = lift(&basis.y_numerator)?;
+            let w = lift(&basis.weight)?;
+            let compose = |p| mapped_coordinate(p, [&x, &y, &w], degree, family);
+            Ok::<_, ExactCurveError>([
+                compose(polynomials[0])?,
+                compose(polynomials[1])?,
+                compose(polynomials[2])?,
+            ])
         })
         .transpose()?;
     let (coordinates, weight) = match &mapped {
@@ -423,5 +414,24 @@ mod tests {
         let result = attempt.result.unwrap();
         assert!(matches!(result, Err(ExactCurveError::Blocked(blocker))
             if blocker.reason() == UncertaintyReason::StorageUnavailable));
+    }
+
+    /// Substituting x=t keeps 1+t⁶. Refusing its final column must not
+    /// return an empty preimage or discard a surviving second variable.
+    #[test]
+    fn mapped_column_retry() {
+        use crate::test_support::{bivariate, decided};
+        let x = decided(crate::storage::first_variable(&[0.into(), 1.into()]));
+        let one = bivariate(&[&[1]]);
+        let f = bivariate(&[&[1], &[], &[], &[], &[], &[], &[1]]);
+        let map = || mapped_coordinate(&f, [&x, &one, &one], 6, CurveFamily2::RationalBezier);
+        assert!(
+            matches!(crate::storage::with_refused_workspace(7,0,map),Err(ExactCurveError::Blocked(blocker)) if blocker.reason()==UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(map().unwrap(), [1, 0, 0, 0, 0, 0, 1].map(Real::from));
+        let y = bivariate(&[&[0, 1]]);
+        assert!(
+            matches!(mapped_coordinate(&x,[&y,&one,&one],1,CurveFamily2::RationalBezier), Err(ExactCurveError::Blocked(blocker)) if blocker.reason()==UncertaintyReason::Unsupported)
+        );
     }
 }

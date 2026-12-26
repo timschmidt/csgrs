@@ -116,7 +116,7 @@ impl GraphWriter {
         if let Some((_, index)) = self.query_parameters.get(&key) {
             return Ok(*index);
         }
-        let form = query.query();
+        let form = checked_storage(query.checked_query())?;
         let source = self.point(&form.source)?;
         let depth = next_depth(self.point_depths[source as usize], self.max_point_depth)?;
         let index = self.begin(QUERY_PARAMETER)?;

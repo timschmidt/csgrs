@@ -848,7 +848,9 @@ fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
         .iter()
         .position(|curve| {
             curve.polynomial_branch().is_some_and(|branch| {
-                branch.has_same_parameterization(original[0].polynomial_branch().unwrap())
+                branch
+                    .certify_same_parameterization(original[0].polynomial_branch().unwrap())
+                    .is_decided()
             })
         })
         .unwrap();
@@ -871,7 +873,8 @@ fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
         curves[3]
             .polynomial_branch()
             .unwrap()
-            .has_same_parameterization(original[2].polynomial_branch().unwrap())
+            .certify_same_parameterization(original[2].polynomial_branch().unwrap())
+            .is_decided()
     );
     assert!(
         curves[3]
@@ -994,7 +997,8 @@ fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
             retained[0].curves()[index]
                 .polynomial_branch()
                 .unwrap()
-                .has_same_parameterization(original[index].polynomial_branch().unwrap())
+                .certify_same_parameterization(original[index].polynomial_branch().unwrap())
+                .is_decided()
         );
     }
     assert!(
@@ -1308,7 +1312,10 @@ fn elliptic_cap_chamfer_retains_both_supports_and_the_vertical_setback() {
         .position(|curve| {
             curve.polynomial_branch().is_some_and(|branch| {
                 branch
-                    .has_same_parameterization(original[0].curves()[0].polynomial_branch().unwrap())
+                    .certify_same_parameterization(
+                        original[0].curves()[0].polynomial_branch().unwrap(),
+                    )
+                    .is_decided()
             })
         })
         .unwrap();
@@ -1317,7 +1324,8 @@ fn elliptic_cap_chamfer_retains_both_supports_and_the_vertical_setback() {
         upper
             .polynomial_branch()
             .unwrap()
-            .has_same_parameterization(original[0].curves()[2].polynomial_branch().unwrap())
+            .certify_same_parameterization(original[0].curves()[2].polynomial_branch().unwrap())
+            .is_decided()
     );
     assert_eq!(chord.family(), CurveFamily2::Line);
     assert_eq!(vertical.family(), CurveFamily2::Line);
@@ -1482,7 +1490,8 @@ fn algebraic_corner_chamfer_preserves_the_region_through_reconstruction_and_bool
         upper
             .polynomial_branch()
             .unwrap()
-            .has_same_parameterization(original_upper.polynomial_branch().unwrap())
+            .certify_same_parameterization(original_upper.polynomial_branch().unwrap())
+            .is_decided()
     );
     assert_eq!(
         upper
@@ -1615,7 +1624,8 @@ fn algebraic_corner_chamfer_preserves_the_region_through_reconstruction_and_bool
         branch
             .polynomial_branch()
             .unwrap()
-            .has_same_parameterization(lower.polynomial_branch().unwrap())
+            .certify_same_parameterization(lower.polynomial_branch().unwrap())
+            .is_decided()
     );
     assert_eq!(
         branch

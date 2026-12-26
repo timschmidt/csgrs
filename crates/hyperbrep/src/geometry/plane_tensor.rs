@@ -450,7 +450,9 @@ impl Surface {
             return Ok(false);
         };
         let (equation, map) = pullback(plane, tensor)?;
-        if !branch.certifies_polynomial_identity(&equation) {
+        if super::planar_image::optional_chart(branch.certify_polynomial_identity(&equation))?
+            .is_none()
+        {
             return Ok(false);
         }
         let actual = PlanarCurve3 {
@@ -554,7 +556,9 @@ impl Surface {
             }
             _ => return Ok(false),
         };
-        if !branch.certifies_polynomial_identity(&equation) {
+        if super::planar_image::optional_chart(branch.certify_polynomial_identity(&equation))?
+            .is_none()
+        {
             return Ok(false);
         }
         let source = pcurve.rational_image(&map)?;
@@ -894,7 +898,8 @@ mod chart_domain_tests {
         assert!(
             uv.polynomial_branch()
                 .unwrap()
-                .certifies_polynomial_identity(&flat)
+                .certify_polynomial_identity(&flat)
+                .is_decided()
         );
         let actual = lift_projected_section(&plane, &uv.rational_image(&map).unwrap()).unwrap();
         for t in [Real::zero(), Real::one()] {

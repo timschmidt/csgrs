@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial identity certificates (26 December 2026)
+
+Keep the [checked queries](../MIGRATIONS.md#polynomial-identity-certificates-2026-12-26).
+A refused grid could abort the parent or give the same Boolean
+as a failed divisibility proof. The [audit](rustdoc-audit.md#polynomial-identity-certificates-26-december-2026)
+records the regressions and remaining limits.
+
+The release comparison with `fbe2d9b2f` uses F = y − x⁶ on [−1,1]
+and the image (x, y + F). Times are median microseconds per five
+warm calls including drop over 30 alternating process pairs on CPU
+13 during other builds. Requests and cumulative bytes are for the
+third warm call under either policy.
+
+| Query | STRICT | APPROXIMATE_512 | Requests | Bytes requested |
+| --- | ---: | ---: | ---: | ---: |
+| F on source | 5.62 → 4.59 | 5.02 → 4.08 | 8 → 6 | 912 → 624 |
+| Same parameterization | 109.70 → 117.27 | 109.88 → 117.35 | 200 → 196 | 14,088 → 13,728 |
+| F on image | 2661.44 → 2686.24 | 2653.13 → 2670.04 | 407 → 405 | 56,088 → 55,800 |
+| F + 1 on image | 2655.10 → 2678.00 | 2666.45 → 2674.82 | 413 → 411 | 56,304 → 56,016 |
+
+All eight Boolean projections and certainty receipts matched. Avoiding
+the unused quotient removed one rational addition assignment and one
+zero construction per case, with a second zero saved for the two-axis
+comparison. Temporary rational counts fell by the corresponding zero
+counts. All other recorded paths matched. The development probe lost
+28,892 text bytes. These measurements cover the identity changes
+before the separate selected-query and column checks. They establish
+no general speed, peak-memory or shipped-size bound. Revisit the cost
+of checked coordinate copies in the two-axis comparison at release.
+
 ### Guarded rational charts (26 December 2026)
 
 Keep the checked chart queries, Jacobian rows and guarded affine

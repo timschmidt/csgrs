@@ -430,7 +430,7 @@ impl CurveParameterLineage2 {
         {
             let first = affine_coefficients(&prior.edit);
             let second = affine_coefficients(&edit);
-            edit = ParallelFidelityEdit2::Affine(compose_affine(&first, &second));
+            edit = ParallelFidelityEdit2::Affine(crate::transform::compose_affine(first, second));
             parent = prior.parent.clone();
         }
         let identity = match &edit {
@@ -542,52 +542,4 @@ fn affine_coefficients(edit: &ParallelFidelityEdit2) -> [Real; 6] {
         ParallelFidelityEdit2::Affine(c) => c.clone(),
         _ => unreachable!("an image map"),
     }
-}
-
-#[cfg(feature = "svg")]
-/// Substitute the first affine map into the second, using degree-one
-/// polynomials with unit denominators. Missing coefficients represent zero.
-fn compose_affine(first: &[Real; 6], second: &[Real; 6]) -> [Real; 6] {
-    use hypersolve::BivariatePolynomial;
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    let source = crate::RationalMap2::new(
-        [
-            BivariatePolynomial::new(vec![
-                vec![first[4].clone(), first[1].clone()],
-                vec![first[0].clone()],
-            ]),
-            BivariatePolynomial::new(vec![
-                vec![first[5].clone(), first[3].clone()],
-                vec![first[2].clone()],
-            ]),
-        ],
-        one.clone(),
-    );
-    let coordinate = |a: usize, b: usize, t: usize| {
-        let polynomial = BivariatePolynomial::new(vec![
-            vec![second[t].clone(), second[b].clone()],
-            vec![second[a].clone()],
-        ]);
-        source
-            .pullback(&polynomial, &one)
-            .expect("degree-one polynomial composition with unit denominators")
-            .0
-    };
-    let x = coordinate(0, 1, 4);
-    let y = coordinate(2, 3, 5);
-    let c = |p: &BivariatePolynomial, i: usize, j: usize| {
-        p.coefficients
-            .get(i)
-            .and_then(|r| r.get(j))
-            .cloned()
-            .unwrap_or_else(Real::zero)
-    };
-    [
-        c(&x, 1, 0),
-        c(&x, 0, 1),
-        c(&y, 1, 0),
-        c(&y, 0, 1),
-        c(&x, 0, 0),
-        c(&y, 0, 0),
-    ]
 }

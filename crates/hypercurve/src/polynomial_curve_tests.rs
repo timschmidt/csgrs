@@ -228,7 +228,9 @@ fn constant_tangent_rows() {
 fn image_list() {
     let set = PolynomialCurveSet2::from_topology(graph(), Default::default()).unwrap();
     let curve = &set.curves()[0];
-    let map = crate::RationalMap2::from_affine(&[-1, 0, 0, 2, 3, 1].map(Real::from));
+    let map = crate::test_support::decided(crate::RationalMap2::from_affine(
+        &[-1, 0, 0, 2, 3, 1].map(Real::from),
+    ));
     storage_failure(
         refuse::<crate::RationalMap2, _>(1, 0, || curve.rational_image(&map)),
         CurveOperation2::Evaluation,
@@ -267,7 +269,9 @@ fn section_dispatch() {
     let branch = curve.polynomial_branch().unwrap();
     let polynomial = [0, 0, 0, 0, -1, 0, 1].map(Real::from).to_vec();
     let map = constant();
-    let affine = crate::RationalMap2::from_affine(&[-1, 0, 0, 2, 3, 1].map(Real::from));
+    let affine = crate::test_support::decided(crate::RationalMap2::from_affine(
+        &[-1, 0, 0, 2, 3, 1].map(Real::from),
+    ));
     for policy in [
         hyperlimit::PredicatePolicy::STRICT,
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
@@ -286,6 +290,50 @@ fn section_dispatch() {
             assert_eq!(trace.path_count("real", "constructor", "one"), ones);
             assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
         };
+        let displaced = curve.rational_image(&displaced_graph()).unwrap();
+        let other = displaced.polynomial_branch().unwrap();
+        let equation = branch.topology().geometric_equation();
+        let wrong = bivariate(&[&[1, 1], &[], &[], &[], &[], &[], &[-1]]);
+        check(
+            &|| assert!(branch.certify_polynomial_identity(equation).is_decided()),
+            2,
+            0,
+            2,
+        );
+        check(
+            &|| assert!(branch.certify_same_parameterization(other).is_decided()),
+            107,
+            20,
+            77,
+        );
+        check(
+            &|| assert!(other.certify_polynomial_identity(equation).is_decided()),
+            6179,
+            19,
+            6339,
+        );
+        check(
+            &|| {
+                assert_eq!(
+                    other.certify_polynomial_identity(&wrong),
+                    Classification::Uncertain(UncertaintyReason::Predicate)
+                )
+            },
+            6179,
+            19,
+            6341,
+        );
+        let a = [2, 1, 0, 1, 3, -2].map(Real::from);
+        let b = [-1, 0, 1, 2, 5, 7].map(Real::from);
+        let ab = [-2, -1, 2, 3, 2, 6].map(Real::from);
+        let ba = [-1, 2, 1, 2, 20, 5].map(Real::from);
+        check(
+            &|| assert_eq!(crate::transform::compose_affine(a.clone(), b.clone()), ab),
+            0,
+            0,
+            12,
+        );
+        assert_eq!(crate::transform::compose_affine(b, a), ba);
         let mirror = reflection();
         let domain = crate::Aabb2::new_unchecked(point(0, -1), point(1, 2));
         let image = curve.rational_image(&mirror).unwrap();
@@ -557,4 +605,152 @@ fn punctured_constant() {
             }
         }
     }
+}
+
+/// The displacement in y is exactly the defining equation.
+fn displaced_graph() -> crate::RationalMap2 {
+    crate::RationalMap2::new(
+        [
+            bivariate(&[&[], &[1]]),
+            bivariate(&[&[0, 2], &[], &[], &[], &[], &[], &[-1]]),
+        ],
+        bivariate(&[&[1]]),
+    )
+}
+
+/// On y = x⁶ the vertical displacement vanishes identically.
+/// Reject an independent unit shift and keep every storage or work
+/// refusal distinct from both a negative proof and structural equality.
+#[test]
+fn graph_identities() {
+    let set = PolynomialCurveSet2::from_topology(graph(), Default::default()).unwrap();
+    let curve = &set.curves()[0];
+    let branch = curve.polynomial_branch().unwrap();
+    let image = curve.rational_image(&displaced_graph()).unwrap();
+    let other = image.polynomial_branch().unwrap();
+    let f = branch.topology().geometric_equation();
+    let source = || branch.certify_polynomial_identity(f);
+    let same = || branch.certify_same_parameterization(other);
+    let mapped = || other.certify_polynomial_identity(f);
+    let wrong = bivariate(&[&[1, 1], &[], &[], &[], &[], &[], &[-1]]);
+    let shifted = || other.certify_polynomial_identity(&wrong);
+    let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    let check = |prove: &dyn Fn() -> Classification<()>, count| {
+        for skip in 0..count {
+            assert_eq!(refuse::<Vec<Real>, _>(7, skip, prove), refused);
+        }
+        assert_eq!(prove(), Classification::Decided(()));
+    };
+    check(&source, 2);
+    check(&same, 12);
+    check(&mapped, 21);
+    assert_eq!(refuse::<Vec<Real>, _>(2, 0, same), refused);
+    assert_eq!(refuse::<Vec<Real>, _>(5, 0, mapped), refused);
+    // The x⁵ table and each three-coefficient row of y² have
+    // identical layouts on some hosts. On WASI they are distinct.
+    use std::alloc::Layout;
+    let collision = Layout::new::<[Vec<Real>; 6]>() == Layout::new::<[Real; 3]>();
+    assert_eq!(refuse::<Vec<Real>, _>(6, 0, mapped), refused);
+    for row in 0..2 {
+        assert_eq!(
+            refuse::<Real, _>(3, row + usize::from(collision), mapped),
+            refused
+        );
+    }
+    crate::test_support::after_denial(|| {
+        for result in [
+            source(),
+            same(),
+            mapped(),
+            shifted(),
+            branch.certify_same_parameterization(branch),
+        ] {
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        }
+    });
+    assert_eq!(
+        shifted(),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+    assert_eq!(same(), Classification::Decided(()));
+    assert_eq!(mapped(), Classification::Decided(()));
+    let reversed = image.reversed().unwrap();
+    assert_eq!(
+        branch.certify_same_parameterization(reversed.polynomial_branch().unwrap()),
+        Classification::Decided(())
+    );
+    let twice = image.rational_image(&displaced_graph()).unwrap();
+    let again = twice.polynomial_branch().unwrap();
+    assert_eq!(
+        branch.certify_same_parameterization(again),
+        Classification::Decided(())
+    );
+    assert_eq!(
+        again.certify_polynomial_identity(f),
+        Classification::Decided(())
+    );
+    let half = crate::test_support::ratio(1, 2);
+    assert_same_point(
+        &twice.point_at(&half.clone().into()).unwrap(),
+        &crate::Point2::new(half, crate::test_support::ratio(1, 64)).into(),
+        &CurveContext::STRICT,
+    );
+}
+
+/// Select (1 + x⁶)/4 at x=0 so the reversed recipe is (3 − x⁶)/4.
+#[test]
+fn complement_recipe() {
+    use crate::bezier_offset::PointFormSource2;
+    use crate::selected_query_scalar::SelectedQueryScalar2;
+    let top = bivariate(&[&[1], &[], &[], &[], &[], &[], &[1]]);
+    let bottom = bivariate(&[&[4]]);
+    let form = PointFormSource2::new(point(0, 1).into(), top, bottom.clone());
+    let query =
+        crate::test_support::decided_ok(SelectedQueryScalar2::replay(form, &CurveContext::STRICT));
+    let reversed = query.unit_complement();
+    let build = || reversed.checked_query();
+    assert!(matches!(
+        refuse::<Vec<Real>, _>(7, 0, build),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    let value = crate::test_support::decided(build());
+    assert_eq!(value.denominator, bottom);
+    assert_eq!(
+        value.numerator,
+        bivariate(&[&[3], &[0], &[0], &[0], &[0], &[0], &[-1]])
+    );
+    let affine = || reversed.affine_image_unbounded(&4.into(), &0.into(), &CurveContext::STRICT);
+    let projective = || {
+        reversed.projective_image_unbounded(
+            &[0.into(), 1.into()],
+            &[1.into(), 1.into()],
+            &CurveContext::STRICT,
+        )
+    };
+    let image = |map: &dyn Fn() -> crate::CurveResult<Classification<SelectedQueryScalar2>>,
+                 count| {
+        for skip in 0..count {
+            assert!(matches!(
+                refuse::<Vec<Real>, _>(7, skip, map).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        crate::test_support::decided(crate::test_support::decided_ok(map()).checked_query())
+    };
+    let scaled = image(&affine, 2);
+    assert_eq!(
+        scaled.numerator,
+        bivariate(&[&[12], &[0], &[0], &[0], &[0], &[0], &[-4]])
+    );
+    assert_eq!(scaled.denominator, bottom);
+    // N/(D+N) retains D in both grids so original poles remain excluded.
+    let ratio = image(&projective, 6);
+    assert_eq!(ratio.numerator, scaled.numerator);
+    assert_eq!(
+        ratio.denominator,
+        bivariate(&[&[28], &[0], &[0], &[0], &[0], &[0], &[-4]])
+    );
 }

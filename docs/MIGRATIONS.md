@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Polynomial identity certificates (2026-12-26)
+
+Hypercurve and Hypersolve 0.4.0 keep the following adapters for one
+release. The Boolean adapters return `false` on any declined proof.
+The substitution adapter returns `None` on any failure.
+
+| Replace | With | Meaning of `Classification::Decided` |
+| --- | --- | --- |
+| `branch.certifies_polynomial_identity(f)` | `branch.certify_polynomial_identity(f)` | The equation vanishes on the entire image |
+| `a.has_same_parameterization(b)` | `a.certify_same_parameterization(b)` | Equal image points at equal parameters on the shared source chart |
+| `bivariate_homogeneous_compose(f, x, y, w, d)` | `f.compose_homogeneous(x, y, w, d)` | The polynomial obtained by clearing the weight to degree `d` |
+
+For either branch proof, match `Decided(())` and propagate any
+`Uncertain(reason)` for which `reason.is_resource_failure()` holds.
+HyperBREP preserves these failures as
+`GeometryError::PlanarClassificationUnresolved(reason)`. A
+`Predicate` decline can mean that divisibility on the whole support
+failed even though the selected arc satisfies the equation. Different
+source charts give `Unsupported`. In either case, equality remains
+open. Check trims and traversal separately before reusing a chart.
+
+For substitution, use a common degree covering all nonzero terms.
+An unproved zero above that degree also gives `Unsupported`.
+Keep every original pole exclusion even if the resulting polynomial
+vanishes there. Retry the original inputs after restoring storage or
+work. Clearing a denominator alone never extends a parameter domain.
+
 ## Guarded rational charts (2026-12-26)
 
 Hypercurve 0.4.0 deprecates two `PolynomialCurveBranch2` queries for

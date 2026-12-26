@@ -12,6 +12,21 @@ use crate::{
     ExactCurveResult, LineSeg2, Point2, Segment2,
 };
 
+/// Apply the first affine chart and then the second in row order
+/// `[a,b,d,e,x,y]`. Translation enters only the constant column.
+/// This identity also holds for singular matrices.
+pub(crate) fn compose_affine(first: [Real; 6], [a2, b2, d2, e2, x2, y2]: [Real; 6]) -> [Real; 6] {
+    let [a1, b1, d1, e1, x1, y1] = first;
+    [
+        &a2 * &a1 + &b2 * &d1,
+        &a2 * &b1 + &b2 * &e1,
+        &d2 * &a1 + &e2 * &d1,
+        &d2 * &b1 + &e2 * &e1,
+        &a2 * &x1 + &b2 * &y1 + x2,
+        &d2 * &x1 + &e2 * &y1 + y2,
+    ]
+}
+
 /// Invert an affine map in row order `[a, b, d, e, x, y]`, including its translation.
 /// Return no inverse if division by the determinant fails.
 pub(crate) fn inverse_affine([a, b, d, e, x, y]: [Real; 6]) -> Option<[Real; 6]> {

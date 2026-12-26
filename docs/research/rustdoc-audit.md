@@ -61156,6 +61156,136 @@ Local evidence branch `rustdoc-rational-guards-20261226` at
 `docs/evidence/2026-12-26-rational-guards`
 (214 files, 1,517,031 bytes, digest `d8533a0c0026b6b0ca9a01cec6bbc93c7b247b95bd6ee8b20eedf9b6f266d516`).
 
+## Polynomial identity certificates (26 December 2026)
+
+**Scope.** Started at `fbe2d9b2f49189b6a3552f0d091750826e638bca`.
+P6, P9–P11, P14–P15, P17–P20 and P35–P37 govern identity
+proofs, shared parameters, replay and interruption. Read two
+Hypercurve files in full.
+
+- `crates/hypercurve/src/storage.rs`
+  (`2cc51942a4e966d7c23fd9124cac413129a61ecbba8203f065e9a284fd101f85`).
+  A checked reservation covers collection slots. Copies keep explicit
+  zeros, empty rows and pole factors. Shared slices need a trusted
+  exact iterator. The test hook intercepts one length on the current
+  thread. Cancellation still needs a work check before publication.
+  Column recovery now rejects a remaining second variable unless
+  every higher coefficient is known zero.
+- `crates/hypercurve/src/selected_query_scalar.rs`
+  (`17c8ad43b2dca7193e074c324c1dfc7aeccca3103605424b2b7597434cb9f0fc`).
+  A quotient shares a point and field enclosure. A reversal toggles
+  the orientation and sends [a,b] to [1−b,1−a]. Refinement restores
+  that orientation. Comparison joins the fields. A singleton permits
+  direct promotion. Derivatives act on the original rational source
+  before evaluation in the selected field. Checked recipes now carry
+  refused differences, linear combinations, guard products and
+  derivative coefficient copies through to their callers.
+
+**Related passages.** Rechecked homogeneous substitution in
+`crates/hypersolve/src/bivariate_arithmetic.rs` and its storage
+test. Traced both coordinate charts, active degrees, common weights
+and proof outcomes through the changed Hypercurve branch, point,
+derivative, Bézier, pair, map, inverse and component paths. Checked
+the shared affine formula in `transform.rs`, the receipt path in
+`curve_fidelity.rs`, the SVG query writer and the changed tests.
+In HyperBREP followed the calls from planar and tensor chart matching
+and implicit and plane sections. The replay hashes identify all
+changed files. These passage reviews supplement earlier records.
+
+**Parent witnesses.** Fourteen existing tests passed. On the graph
+F = y − x⁶ = 0 for −1 ≤ x ≤ 1, the map (x, y + F) fixes each
+parameter. Source identity, identical parameterization and mapped
+identity all returned true even after a denied refinement. Refusing
+either seven-row division operand could instead give false. Other
+refusals aborted at coordinate construction, power tables, products
+and sums. The checked reversal of (1 + x⁶)/4 at (0,1) also aborted
+on a refused 168-byte numerator table.
+
+**Repairs and regressions.** The [migration](../MIGRATIONS.md#polynomial-identity-certificates-2026-12-26)
+covers both Boolean adapters and the optional solver substitution.
+The checked method clears a common degree, retains each original
+pole exclusion at the caller and polls work before and after the
+calculation. Whole-support divisibility is sufficient. A decline
+leaves the selected branch open to another proof. A resource
+refusal stops spatial fallback.
+
+- `homogeneous_storage` denies seven requests, two unrepresentable
+  lengths and cancelled work, then recovers 1 + t⁶ coefficient by
+  coefficient. The circle fixture checks insufficient degree.
+  `mapped_column_retry` refuses the recovered column and rejects a
+  residual second variable.
+- `graph_identities` denies 2, 12 and 21 seven-entry requests in
+  the three proofs. It also checks shorter tables and coefficient
+  rows whose layouts coincide on the host and differ on WASI.
+  F + 1 declines. Reversal and a second map preserve the identity
+  and the exact point (1/2,1/64). On a spatial parabola
+  `certified_branch_refusals` checks the resource reason and retry.
+- `complement_recipe` recovers (3 − x⁶)/4 and checks both guarded
+  images. `point_query_map_refusal` refuses both tables, both rows
+  and the writer map entry before a fresh replay of 1/4 and 3/4.
+  The receipt composer uses the six affine coefficients directly.
+  `section_dispatch` checks two noncommuting maps, multiplication
+  counts and the four identity paths under both policies.
+
+**Cost and limits.** The [release comparison](feature-tradeoffs.md#polynomial-identity-certificates-26-december-2026)
+records eight matching outcomes and receipts, the exact reduction
+in scalar work from omitting the quotient and the slower two-axis
+comparison. The measurements cover the identity paths only. Scalar
+internals, shared owners, infallible inspection and general resource
+closure remain outside these storage guarantees.
+
+**Inventory.** The literal count rose from 100,223/101,984 to
+100,237/101,998. All 1,250 block locals had literal documentation.
+The same 1,758 module references reached 1,451 documented files,
+alongside three README inclusions. The 29 changed Rust sources
+had 1,167 literal entries and 18 documented module references.
+Two interval scans agreed on 18 candidates in these files. All 440
+reviewed rows survived and all 13 inventory tests passed.
+
+**Rustdoc.** All-feature private link checks covered 2,366
+Hypersolve, 4,085 Hypercurve and 1,747 HyperBREP pages. The joint
+build without defaults covered 2,207, 3,921 and 1,696 respectively.
+HyperBREP requests Hypercurve SVG support. Public checks covered
+1,100 Hypersolve and 606 Hypercurve pages. Verified 34 rendered
+passages and five expanded test descriptions.
+
+| Private test build | Pages | Local fields | Documented tests | Derived methods | Missing raw Eq descriptions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hypersolve | 2,464 | 2,280 | 722 | 1,710 | 202 |
+| tensor_sign_storage | 68 | 11 | 133 | 15 | 3 |
+| Hypercurve | 4,788 | 3,464 | 3,140 | 1,784 | 110 |
+| HyperBREP | 1,796 | 1,654 | 758 | 868 | 61 |
+
+The only raw derived HTML omissions were
+`core::cmp::Eq::assert_fields_are_eq`. Verified all four annotated
+companions separately. Checked 43 pages and all 41 expanded tests
+across the affected Hypercurve and root SVG integration targets.
+These inventories do not establish repository-wide semantic review.
+
+**Behavior.** Hypersolve passed 722 unit, 133 storage and 21 doc
+tests. The storage target also passed in release and on 32-bit WASI.
+Hypercurve passed 76 selected unit, 134 integration and 12 doc tests.
+The 44-test focused rerun includes the corrected SVG refusal case.
+The broader release run passed 305 integration tests in 29 targets.
+After the selected-query and column changes, 139 release tests
+passed in 11 affected targets. All six selected capability witnesses
+passed, covering shared sections, nonlinear overlap, guarded
+algebraic composition, boundary and chamfer similarities and affine
+fidelity. HyperBREP passed 23 selected unit, 94 integration and nine
+doc tests. Hyperpath passed 109 downstream cases. All three root
+SVG tests passed. The joint no-default runs passed 120 solver,
+37 curve and one spatial case. WASI passed 38 curve cases and the
+spatial refusal test. Checked workspace formatting, patch replay,
+warnings-denied Clippy for both consumer libraries and tests and the
+root SVG target, all-feature library checks for csgrs, Hyperpath and
+HyperBREP and the Hypersolve and Hypercurve fuzz binaries. The owner
+waived the full workflow matrix.
+
+Local evidence branch `rustdoc-polynomial-identities-20261226` at
+`3d61b1063ce1e8610e73aba855057bdf3047459d` retains
+`docs/evidence/2026-12-26-polynomial-identities`
+(221 files, 1,596,697 bytes, digest `f0558b0066e2a77b1f1fa374da54e3a49b9e0c10cfc070ee76440d31cd21b2b1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61581,19 +61711,19 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow complemented numerator subtraction into solver arithmetic,
-infallible recipe inspection and the native SVG graph writer.
+Check the remaining infallible recipe inspection, shared owners
+and spatial persistence of selected queries in
+`crates/hypercurve/src/selected_query_scalar.rs` and HyperBREP.
 Follow [polynomial sections and vertical events](#polynomial-sections-and-vertical-events-26-december-2026)
 into the exchanged chart transpose, shared point owners, reversed
 image copies and map lists during native reload. Exercise isolated
 point growth and exchanged arc insertion under direct refusal.
 Follow [constant query checks](#mapped-polynomial-point-bounds-22-december-2026)
 with nonconstant weights and repeated joint point queries. Check
-allocation refusal during homogeneous composition, coefficient
-cloning and creation of shared map nodes.
+allocation refusal during coefficient cloning and creation of
+shared map nodes.
 In `crates/hypercurve/src/curve_fidelity.rs`, examine shared receipt
-and edit allocation, the image transform list and the degree-one
-pullback used to compose affine maps.
+and edit allocation and the image transform list.
 In `crates/hypercurve/src/curve_fillet.rs`,
 check the bounded source regularity proof before accepting a selected
 center constraint.
@@ -61616,8 +61746,8 @@ Investigate the slower cold
 64-control evaluation and the 7,000 requests matching the point
 layout per containment query on the 64-disk chain.
 Check infallible growth and degree arithmetic in
-`crates/hypersolve/src/bivariate_arithmetic.rs`, especially power
-tables, homogeneous composition and the cleared lift.
+`crates/hypersolve/src/bivariate_arithmetic.rs`, especially ordinary
+polynomial powers, unweighted composition and the cleared lift.
 Trace optional circle center and normal projections in
 `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
 and the analytic pair in the chord tangent comparison.
@@ -61651,13 +61781,10 @@ into sign caches, recursive expression copies, positive scaling and
 higher extension inverses. Follow [component division and interpolation](#component-division-and-interpolation-26-december-2026)
 into the raw trivariate and quadrivariate sample tensors, axis
 factor division and the scalar cofactor matrix in `curve_resultant.rs`.
-Follow [guarded rational charts](#guarded-rational-charts-26-december-2026)
-into optional divisibility for parametrization equality and
-polynomial identity in `crates/hypercurve/src/polynomial_curve.rs`
-and the spatial consumers of those two Boolean queries. Check
-homogeneous composition, joint point proof copies and remaining
-mapped chord and pair products. Measure repeated affine proofs
-across long image sequences and the puncture census.
+Follow [polynomial identity certificates](#polynomial-identity-certificates-26-december-2026)
+into joint point proof copies and remaining mapped chord and
+pair products. Measure repeated affine proofs across long image
+sequences, two-axis coordinate copies and the puncture census.
 Check the integer sequence fallback in `root_sign.rs` and storage
 in the two sample specializations before the coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers

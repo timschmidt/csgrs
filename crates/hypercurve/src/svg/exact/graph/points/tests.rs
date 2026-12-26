@@ -102,11 +102,15 @@ fn point_query_map_refusal() {
     let query = decided_ok(SelectedQueryScalar2::replay(form, &CurveContext::STRICT));
     let complement = CurveParameter2::from_polynomial_query(query.unit_complement());
     let parameter = CurveParameter2::from_polynomial_query(query);
-    let mut graph = prepared();
-    refused(storage::with_refused_workspace(1, 0, || {
-        graph.scalar_parameter(&parameter)
-    }));
-    assert!(graph.query_parameters.is_empty());
+    // Each grid has one row. The numerator stores two coefficients,
+    // the denominator one. The last request inserts the query map entry.
+    for (len, skip) in [(1, 0), (2, 0), (1, 1), (1, 2), (1, 3)] {
+        let mut graph = prepared();
+        refused(storage::with_refused_workspace(len, skip, || {
+            graph.scalar_parameter(&parameter)
+        }));
+        assert!(graph.query_parameters.is_empty());
+    }
     let mut graph = prepared();
     graph.writer.write_len(3).unwrap();
     assert_eq!(graph.scalar_parameter(&parameter).unwrap(), 1);

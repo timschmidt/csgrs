@@ -1751,17 +1751,16 @@ impl RationalBezierAlgebraicPointImage2 {
         denominator: &hypersolve::BivariatePolynomial,
         policy: &CurveContext,
     ) -> CurveResult<Classification<crate::bezier_offset::PointFormSource2>> {
-        use hypersolve::BivariatePolynomial;
+        use crate::storage::first_variable;
         let evaluator = decided!(self.predicate_evaluator(policy)?, Ok);
-        let lift =
-            |p: &[Real]| BivariatePolynomial::new(p.iter().map(|c| vec![c.clone()]).collect());
         let map = crate::RationalMap2::new(
-            [lift(evaluator.x_numerator), lift(evaluator.y_numerator)],
-            lift(evaluator.denominator),
+            [
+                decided!(first_variable(evaluator.x_numerator), Ok),
+                decided!(first_variable(evaluator.y_numerator), Ok),
+            ],
+            decided!(first_variable(evaluator.denominator), Ok),
         );
-        let Some((numerator, denominator)) = map.pullback(numerator, denominator) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (numerator, denominator) = decided!(map.pullback(numerator, denominator), Ok);
         let source = match &evaluator.parameter {
             BezierParameter2::Exact(value) => {
                 crate::Point2::new(value.clone(), Real::zero()).into()

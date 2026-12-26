@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `BivariatePolynomial::compose_homogeneous` to distinguish insufficient
+  degree, refused power tables or coefficient grids, and interrupted work.
+  The optional `bivariate_homogeneous_compose` is deprecated for one release.
 - Use `BivariatePolynomial::exact_quotient` to distinguish a declined
   divisibility proof from unavailable storage or exhausted work.
   The new `sum`, `difference`, `product` and `partial_derivative` methods

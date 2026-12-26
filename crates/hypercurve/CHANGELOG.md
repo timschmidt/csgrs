@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `PolynomialCurveBranch2::certify_polynomial_identity` and
+  `certify_same_parameterization` to preserve a refused proof. The two
+  Boolean queries are deprecated for one release.
+- Checked rational substitutions, reversed point queries and their affine,
+  projective and native SVG consumers report refused coefficient grids.
+  Retrying uses the original denominator exclusions.
 - Use `PolynomialCurveBranch2::certify_affine_view` and
   `certify_similarity_view` to distinguish resource failures from an
   unavailable chart. The old optional queries are deprecated for one release.

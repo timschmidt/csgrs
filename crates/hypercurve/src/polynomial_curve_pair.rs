@@ -273,7 +273,7 @@ fn shared_chart(
         return Ok(None);
     };
     Ok(Some(SharedChart::Affine(
-        crate::RationalMap2::from_affine(&inverse),
+        decided(crate::RationalMap2::from_affine(&inverse))?,
         reverses,
     )))
 }
@@ -410,23 +410,19 @@ fn cross_chart_candidates(
         return Ok(None);
     };
     // T_other^-1 after T_own, in the `[a, b, d, e, x, y]` affine convention.
-    let [a1, b1, d1, e1, x1, y1] = &view;
-    let [a2, b2, d2, e2, x2, y2] = &inverse;
-    let composed = [
-        a2 * a1 + b2 * d1,
-        a2 * b1 + b2 * e1,
-        d2 * a1 + e2 * d1,
-        d2 * b1 + e2 * e1,
-        a2 * x1 + b2 * y1 + x2,
-        d2 * x1 + e2 * y1 + y2,
-    ];
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    let Some((transported, _)) = crate::RationalMap2::from_affine(&composed)
-        .pullback(other.topology().geometric_equation(), &one)
+    let composed = crate::transform::compose_affine(view, inverse);
+    let one = decided(crate::storage::first_variable(&[Real::one()]))?;
+    let map = decided(crate::RationalMap2::from_affine(&composed))?;
+    let Some((transported, _)) = decided(crate::policy::optional_predicate(
+        map.pullback(other.topology().geometric_equation(), &one),
+    ))?
     else {
         return Ok(None);
     };
-    let candidates = resultant(&[own.topology().geometric_equation().clone(), transported])?;
+    let own_equation = decided(crate::storage::copy_bivariate(
+        own.topology().geometric_equation(),
+    ))?;
+    let candidates = resultant(&[own_equation, transported])?;
     if polynomial_is_zero(&candidates, policy)? {
         // A common component keeps the existing dispatch.
         return Ok(None);

@@ -877,9 +877,15 @@ fn polynomial_zero_proofs_follow_retained_rational_maps_and_similarity() {
     let wrong = polynomial(&[&[1, 0, -1], &[2]]);
     for image in [image.clone(), image.reversed().unwrap()] {
         let branch = image.polynomial_branch().unwrap();
-        assert!(branch.certifies_polynomial_identity(&relation));
-        assert!(!branch.certifies_polynomial_identity(&wrong));
-        assert!(!branch.certifies_polynomial_identity(&polynomial(&[&[0, 1], &[], &[-1]])));
+        assert!(branch.certify_polynomial_identity(&relation).is_decided());
+        assert_eq!(
+            branch.certify_polynomial_identity(&wrong),
+            hypercurve::Classification::Uncertain(hypercurve::UncertaintyReason::Predicate)
+        );
+        assert_eq!(
+            branch.certify_polynomial_identity(&polynomial(&[&[0, 1], &[], &[-1]])),
+            hypercurve::Classification::Uncertain(hypercurve::UncertaintyReason::Predicate)
+        );
     }
     // A nonconstant guarded denominator must be included in the pullback.
     let map = RationalMap2::new(
@@ -892,7 +898,8 @@ fn polynomial_zero_proofs_follow_retained_rational_maps_and_similarity() {
         image
             .polynomial_branch()
             .unwrap()
-            .certifies_polynomial_identity(&polynomial(&[&[0, 1], &[0, -1], &[-3]]))
+            .certify_polynomial_identity(&polynomial(&[&[0, 1], &[0, -1], &[-3]]))
+            .is_decided()
     );
 }
 

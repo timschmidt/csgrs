@@ -152,7 +152,8 @@ fn svg_adapter_retains_vertical_sources_for_further_operations() {
         curve
             .polynomial_branch()
             .unwrap()
-            .certifies_polynomial_identity(&equation)
+            .certify_polynomial_identity(&equation)
+            .is_decided()
     );
     let bottom = Point2::from_values(0, -1).into();
     let middle = Point2::from_values(0, 0).into();

@@ -5444,3 +5444,44 @@ fn determinant_row_component() {
 /// Refuse exact component, topology and interpolation rows and check fresh retries.
 #[path = "tensor_sign_storage/components.rs"]
 mod components;
+
+/// The six-degree substitution needs three seven-entry power tables,
+/// x⁶ and three further seven-row grids for the final term and sum.
+/// Each refusal must discard the constant already accumulated.
+#[test]
+fn homogeneous_storage() {
+    use hypersolve::BivariatePolynomial;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let mut rows = vec![vec![]; 7];
+    rows[0] = ints(&[1]);
+    rows[6] = ints(&[1]);
+    let f = BivariatePolynomial::new(rows);
+    let x = BivariatePolynomial::new(vec![ints(&[0]), ints(&[1])]);
+    let one = BivariatePolynomial::new(vec![ints(&[1])]);
+    let image = || f.compose_homogeneous(&x, &one, &one, 6);
+    let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    for skip in 0..7 {
+        assert_eq!(refuse_matching_row::<Vec<Real>, _>(7, skip, image), refused);
+    }
+    for degree in [usize::MAX - 1, usize::MAX] {
+        assert_eq!(f.compose_homogeneous(&x, &one, &one, degree), refused);
+    }
+    let token = CancellationToken::new();
+    token.cancel();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert_eq!(
+            image(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let mut expected = vec![ints(&[0]); 7];
+    expected[0] = ints(&[1]);
+    expected[6] = ints(&[1]);
+    assert_eq!(
+        image(),
+        Classification::Decided(BivariatePolynomial::new(expected))
+    );
+}

@@ -5,8 +5,8 @@ use std::cmp::Ordering;
 use hyperreal::RealSign;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{
-    bivariate_active_total_degree, bivariate_homogeneous_compose, bivariate_parameter_derivative,
-    polynomial_add, polynomial_derivative, polynomial_multiply, polynomial_subtract,
+    bivariate_active_total_degree, bivariate_parameter_derivative, polynomial_add,
+    polynomial_derivative, polynomial_multiply, polynomial_subtract,
 };
 
 use super::*;
@@ -93,28 +93,12 @@ fn compose(
     w: &[Real],
     degree: usize,
 ) -> ExactCurveResult<Vec<Real>> {
-    let univariate = |coefficients: &[Real]| {
-        BivariatePolynomial::new(
-            coefficients
-                .iter()
-                .cloned()
-                .map(|value| vec![value])
-                .collect(),
-        )
-    };
-    let substituted = bivariate_homogeneous_compose(
+    let lift = |coefficients| decided(Ok(crate::storage::first_variable(coefficients)));
+    decided(Ok(crate::storage::compose_column(
         polynomial,
-        &univariate(x),
-        &univariate(y),
-        &univariate(w),
+        [&lift(x)?, &lift(y)?, &lift(w)?],
         degree,
-    )
-    .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-    Ok(substituted
-        .coefficients
-        .into_iter()
-        .map(|row| row.into_iter().next().unwrap_or_else(Real::zero))
-        .collect())
+    )))
 }
 
 /// Pullback of a graph equation and its regular tangent tests to a rational parameter.

@@ -1,8 +1,6 @@
 //! Rational plane images keep the joint source and the original pole guards.
 
-use hypersolve::bivariate_arithmetic::{
-    bivariate_active_total_degree, bivariate_homogeneous_compose, bivariate_scale,
-};
+use hypersolve::bivariate_arithmetic::{bivariate_active_total_degree, bivariate_scale};
 use hypersolve::{BivariatePolynomial, CurveResultantParameter, RealInterval};
 
 use crate::{
@@ -142,48 +140,49 @@ impl RationalMap2 {
         Classification::Decided([a, b, d, e, x, y])
     }
 
-    /// The affine map `(a u + b v + x, d u + e v + y)` with unit weight.
-    pub(crate) fn from_affine([a, b, d, e, x, y]: &[Real; 6]) -> Self {
-        Self::new(
-            [
-                BivariatePolynomial::new(vec![vec![x.clone(), b.clone()], vec![a.clone()]]),
-                BivariatePolynomial::new(vec![vec![y.clone(), e.clone()], vec![d.clone()]]),
-            ],
-            BivariatePolynomial::new(vec![vec![Real::one()]]),
-        )
+    /// Build (au + bv + x, du + ev + y) with unit weight. Refuse
+    /// storage before returning any partially assembled definition.
+    pub(crate) fn from_affine([a, b, d, e, x, y]: &[Real; 6]) -> Classification<Self> {
+        use crate::storage::bivariate_rows;
+        let coordinate = |a: &Real, b: &Real, t: &Real| {
+            bivariate_rows([&[t.clone(), b.clone()][..], std::slice::from_ref(a)].into_iter())
+        };
+        Classification::Decided(Self::new(
+            [decided!(coordinate(a, b, x)), decided!(coordinate(d, e, y))],
+            decided!(bivariate_rows([&[Real::one()][..]].into_iter())),
+        ))
     }
 
-    /// Encode the six coefficients of a certified similarity with a unit denominator.
-    pub(crate) fn from_similarity(map: &Similarity2) -> Self {
-        let (a, b, c, d, x, y) = map.affine_components();
-        Self::new(
-            [
-                BivariatePolynomial::new(vec![vec![x.clone(), b.clone()], vec![a.clone()]]),
-                BivariatePolynomial::new(vec![vec![y.clone(), d.clone()], vec![c.clone()]]),
-            ],
-            BivariatePolynomial::new(vec![vec![Real::one()]]),
-        )
+    /// Retain a certified similarity in a checked unit-weight chart.
+    pub(crate) fn from_similarity(map: &Similarity2) -> Classification<Self> {
+        let (a, b, d, e, x, y) = map.affine_components();
+        Self::from_affine(&[a, b, d, e, x, y].map(Clone::clone))
     }
 
-    /// Substitute the map's homogeneous coordinates into a quotient using one common
-    /// clearing degree. Return no pullback if the polynomial degree or composition fails.
+    /// Substitute both parts of a quotient using the larger active total
+    /// degree. This preserves their relative scale. A refused power,
+    /// product or accumulation row stops both substitutions. The caller
+    /// retains the original denominator and point or box certificate.
     pub(crate) fn pullback(
         &self,
         numerator: &BivariatePolynomial,
         denominator: &BivariatePolynomial,
-    ) -> Option<(BivariatePolynomial, BivariatePolynomial)> {
-        let degree = bivariate_active_total_degree(numerator)?
-            .max(bivariate_active_total_degree(denominator)?);
-        let compose = |p| {
-            bivariate_homogeneous_compose(
-                p,
+    ) -> Classification<(BivariatePolynomial, BivariatePolynomial)> {
+        let (Some(n), Some(d)) = (
+            bivariate_active_total_degree(numerator),
+            bivariate_active_total_degree(denominator),
+        ) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        let compose = |p: &BivariatePolynomial| {
+            p.compose_homogeneous(
                 &self.numerators[0],
                 &self.numerators[1],
                 &self.denominator,
-                degree,
+                n.max(d),
             )
         };
-        Some((compose(numerator)?, compose(denominator)?))
+        Classification::Decided((decided!(compose(numerator)), decided!(compose(denominator))))
     }
 
     /// A conservative image enclosure, after proving the denominator nonzero
@@ -461,7 +460,13 @@ impl CurvePoint2 {
             CurvePointData2::Similarity(image) => {
                 let (source, transform) = image.strict_definition().ok_or_else(blocked)?;
                 source
-                    .rational_image_with_policy(&RationalMap2::from_similarity(transform), policy)?
+                    .rational_image_with_policy(
+                        &ExactCurveError::decided(
+                            CurveOperation2::Construction,
+                            RationalMap2::from_similarity(transform),
+                        )?,
+                        policy,
+                    )?
                     .rational_image_with_policy(map, policy)
             }
             CurvePointData2::Endpoint(endpoint) => {

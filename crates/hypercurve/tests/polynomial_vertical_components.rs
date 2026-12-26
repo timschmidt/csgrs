@@ -106,19 +106,22 @@ fn mixed_axes_keep_both_charts_and_defining_powers() {
                 .unwrap()
                 .is_eq()
         );
-        assert!(branch.certifies_polynomial_identity(&equation));
+        assert!(branch.certify_polynomial_identity(&equation).is_decided());
         let axis = if vertical {
             polynomial(&[&[], &[1]])
         } else {
             polynomial(&[&[0, 1]])
         };
-        assert!(branch.certifies_polynomial_identity(&axis));
+        assert!(branch.certify_polynomial_identity(&axis).is_decided());
         let other = if vertical {
             polynomial(&[&[0, 1]])
         } else {
             polynomial(&[&[], &[1]])
         };
-        assert!(!branch.certifies_polynomial_identity(&other));
+        assert_eq!(
+            branch.certify_polynomial_identity(&other),
+            hypercurve::Classification::Uncertain(hypercurve::UncertaintyReason::Predicate)
+        );
     }
 }
 
@@ -329,7 +332,11 @@ fn check_rectangle(region: &hypercurve::CurveRegion2) {
     // including after cold replay; membership samples alone are insufficient.
     for curve in original[0].curves() {
         if let Some(branch) = curve.polynomial_branch() {
-            assert!(branch.certifies_polynomial_identity(&polynomial(&[&[-1], &[], &[1]])));
+            assert!(
+                branch
+                    .certify_polynomial_identity(&polynomial(&[&[-1], &[], &[1]]))
+                    .is_decided()
+            );
         }
     }
     for (x, y, expected) in [
@@ -415,7 +422,7 @@ fn exchanged_charts_replay_cold_and_compose() {
             let relation = polynomial(&[&[241, 85, 10, 10, 5, 1]]);
             // Use the retained chart instead of materializing alpha's image.
             let branch = curve.polynomial_branch().unwrap();
-            assert!(branch.certifies_polynomial_identity(&relation));
+            assert!(branch.certify_polynomial_identity(&relation).is_decided());
             assert!(
                 point
                     .rational_form(relation, polynomial(&[&[1]]))
@@ -424,7 +431,10 @@ fn exchanged_charts_replay_cold_and_compose() {
                     .unwrap()
                     .is_eq()
             );
-            assert!(!branch.certifies_polynomial_identity(&polynomial(&[&[-1, 2]])));
+            assert_eq!(
+                branch.certify_polynomial_identity(&polynomial(&[&[-1, 2]])),
+                hypercurve::Classification::Uncertain(hypercurve::UncertaintyReason::Predicate)
+            );
         }
         let (left, right) = curve.split_at(Real::zero().into()).unwrap();
         assert!(left.end().coincides_with(&right.start()).unwrap());
@@ -530,7 +540,7 @@ fn singular_contacts_boundary_columns_and_close_roots_keep_complete_native_sets(
         assert!(curves.isolated_points().is_empty());
         for curve in curves.curves() {
             let branch = curve.polynomial_branch().unwrap();
-            assert!(branch.certifies_polynomial_identity(&equation));
+            assert!(branch.certify_polynomial_identity(&equation).is_decided());
             for point in [curve.start(), curve.end()] {
                 assert!(
                     point

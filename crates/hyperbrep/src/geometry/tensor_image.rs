@@ -410,12 +410,10 @@ impl TensorCurve3 {
             .source
             .source_restriction()
             .map_or(&other.source, |(source, _, _)| source);
-        let same = |a: &Curve2, b: &Curve2| {
-            a == b
-                || matches!((a.polynomial_branch(),b.polynomial_branch()),
-                (Some(a),Some(b)) if a.has_same_parameterization(b))
+        let same = |a: &Curve2, b: &Curve2| -> GeometryResult<bool> {
+            Ok(a == b || super::planar_image::same_polynomial_chart(a, b)?)
         };
-        if self.surface.has_same_tensor_definition(&other.surface)? && same(a, b) {
+        if self.surface.has_same_tensor_definition(&other.surface)? && same(a, b)? {
             return Ok(true);
         }
         if !self
@@ -435,7 +433,7 @@ impl TensorCurve3 {
             Real::zero(),
         )?;
         let aligned = b.transform_similarity(&reflection)?;
-        Ok(same(a, &aligned))
+        same(a, &aligned)
     }
 }
 

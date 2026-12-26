@@ -5,7 +5,7 @@ use crate::selected_field::{self as field, Enclosure, Value};
 use crate::selected_scalar::SelectedScalar2;
 use crate::storage::copy_bivariate;
 use crate::{Classification, CurveContext, CurveResult, Real, UncertaintyReason};
-use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
+use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
 use hypersolve::{BivariatePolynomial, RealInterval};
 use std::{cmp::Ordering, sync::Arc};
 
@@ -38,6 +38,11 @@ impl PartialEq for SelectedQueryScalar2 {
     fn eq(&self, other: &Self) -> bool {
         self.complement == other.complement && Arc::ptr_eq(&self.source, &other.source)
     }
+}
+
+/// Stop field-image construction if any row of the retained recipe was refused.
+fn refused_grid(_: std::collections::TryReserveError) -> field::FieldError<crate::CurveError> {
+    field::FieldError::Uncertain(UncertaintyReason::StorageUnavailable)
 }
 
 impl SelectedQueryScalar2 {
@@ -107,7 +112,9 @@ impl SelectedQueryScalar2 {
             return self.source.checked_copy();
         }
         let denominator = decided!(copy_bivariate(&self.source.denominator));
-        let numerator = bivariate_subtract(&denominator, &self.source.numerator);
+        let Ok(numerator) = denominator.difference(&self.source.numerator) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
         Classification::Decided(PointFormSource2::new(
             self.source.source.clone(),
             numerator,
@@ -200,10 +207,12 @@ impl SelectedQueryScalar2 {
             let query = field::decided(self.checked_query())?;
             // An affine chart introduces no new pole: (s*N + o*D)/D.
             // Keep D even for a constant image, without squaring its guard.
-            let numerator = bivariate_add(
-                &bivariate_scale(query.numerator, scale),
-                &bivariate_scale(field::decided(copy_bivariate(&query.denominator))?, offset),
-            );
+            let numerator = bivariate_scale(query.numerator, scale)
+                .sum(&bivariate_scale(
+                    field::decided(copy_bivariate(&query.denominator))?,
+                    offset,
+                ))
+                .map_err(refused_grid)?;
             let source = PointFormSource2::new(query.source, numerator, query.denominator);
             Self::new(source, image, policy)
         })
@@ -225,26 +234,24 @@ impl SelectedQueryScalar2 {
             let query = field::decided(self.checked_query())?;
             // Use the owned grids for the second linear form and borrow
             // the original guard, which also applies to a complement.
-            let top = bivariate_add(
-                &bivariate_scale(
-                    field::decided(copy_bivariate(&query.denominator))?,
-                    &numerator[0],
-                ),
-                &bivariate_scale(
-                    field::decided(copy_bivariate(&query.numerator))?,
-                    &numerator[1],
-                ),
-            );
+            let top = bivariate_scale(
+                field::decided(copy_bivariate(&query.denominator))?,
+                &numerator[0],
+            )
+            .sum(&bivariate_scale(
+                field::decided(copy_bivariate(&query.numerator))?,
+                &numerator[1],
+            ))
+            .map_err(refused_grid)?;
             let guard = &self.source.denominator;
-            let top = hypersolve::bivariate_arithmetic::bivariate_multiply(&top, guard);
-            let bottom = bivariate_add(
-                &bivariate_scale(query.denominator, &denominator[0]),
-                &bivariate_scale(query.numerator, &denominator[1]),
-            );
+            let top = top.product(guard).map_err(refused_grid)?;
+            let bottom = bivariate_scale(query.denominator, &denominator[0])
+                .sum(&bivariate_scale(query.numerator, &denominator[1]))
+                .map_err(refused_grid)?;
             let source = PointFormSource2::new(
                 query.source,
                 top,
-                hypersolve::bivariate_arithmetic::bivariate_multiply(&bottom, guard),
+                bottom.product(guard).map_err(refused_grid)?,
             );
             Self::new(source, image, policy)
         })
@@ -310,15 +317,17 @@ impl SelectedQueryScalar2 {
             |values| Ok(Classification::Decided(values)),
             |image| {
                 factor = &factor * chart_scale;
-                let scale = |coefficients: &[Real]| {
-                    coefficients
-                        .iter()
-                        .map(|value| value * &factor)
-                        .collect::<Vec<_>>()
+                let scale = |coefficients: &[Real]| -> crate::ExactCurveResult<Vec<Real>> {
+                    let mut scaled = crate::ExactCurveError::decided(
+                        crate::CurveOperation2::Evaluation,
+                        crate::storage::workspace(coefficients.len()),
+                    )?;
+                    scaled.extend(coefficients.iter().map(|value| value * &factor));
+                    Ok(scaled)
                 };
                 self.rational_image(
-                    &scale(&image.dx_numerator),
-                    &scale(&image.dy_numerator),
+                    &scale(&image.dx_numerator)?,
+                    &scale(&image.dy_numerator)?,
                     &image.denominator,
                     policy,
                 )
@@ -342,40 +351,40 @@ impl SelectedQueryScalar2 {
             crate::CurveFamily2::RationalBezier,
             self.checked_query(),
         )?;
-        let chart = crate::RationalMap2::new(
-            [
-                query.numerator,
-                BivariatePolynomial::new(vec![vec![Real::zero()]]),
-            ],
-            query.denominator,
-        );
-        let pullback = |coefficients: &[Real]| {
-            chart.pullback(
-                &BivariatePolynomial::new(coefficients.iter().map(|c| vec![c.clone()]).collect()),
-                &BivariatePolynomial::new(denominator.iter().map(|c| vec![c.clone()]).collect()),
+        let operation = crate::CurveOperation2::Evaluation;
+        let family = crate::CurveFamily2::RationalBezier;
+        let lift = |values: &[Real]| {
+            crate::ExactCurveError::decided_for(
+                operation,
+                family,
+                crate::storage::first_variable(values),
             )
         };
-        let Some((x, xw)) = pullback(x_numerator) else {
-            return Err(crate::ExactCurveError::blocked(
-                crate::CurveOperation2::Evaluation,
-                crate::CurveFamily2::RationalBezier,
-                UncertaintyReason::Unsupported,
-            ));
+        let chart =
+            crate::RationalMap2::new([query.numerator, lift(&[Real::zero()])?], query.denominator);
+        let weight = lift(denominator)?;
+        let pullback = |coefficients| {
+            crate::ExactCurveError::decided_for(
+                operation,
+                family,
+                chart.pullback(&lift(coefficients)?, &weight),
+            )
         };
-        let Some((y, yw)) = pullback(y_numerator) else {
-            return Err(crate::ExactCurveError::blocked(
-                crate::CurveOperation2::Evaluation,
-                crate::CurveFamily2::RationalBezier,
-                UncertaintyReason::Unsupported,
-            ));
+        let (x, xw) = pullback(x_numerator)?;
+        let (y, yw) = pullback(y_numerator)?;
+        let guarded = |a: &BivariatePolynomial, b: &BivariatePolynomial| {
+            a.product(b)
+                .and_then(|p| p.product(chart.denominator()))
+                .map_err(|_| {
+                    crate::ExactCurveError::blocked(
+                        operation,
+                        family,
+                        UncertaintyReason::StorageUnavailable,
+                    )
+                })
         };
-        use hypersolve::bivariate_arithmetic::bivariate_multiply as mul;
-        let guard = chart.denominator();
         query.source.rational_image_with_policy(
-            &crate::RationalMap2::new(
-                [mul(&mul(&x, &yw), guard), mul(&mul(&y, &xw), guard)],
-                mul(&mul(&xw, &yw), guard),
-            ),
+            &crate::RationalMap2::new([guarded(&x, &yw)?, guarded(&y, &xw)?], guarded(&xw, &yw)?),
             policy,
         )
     }

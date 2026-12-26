@@ -6,6 +6,7 @@
 //! coefficient structure. Factor checks can require certified zero or nonzero
 //! decisions, and exact division can decline a quotient.
 
+use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_resultant::zero_grid;
 use crate::integer_interpolation::reserved_row;
 use hyperreal::{Real, ZeroKnowledge};
@@ -39,13 +40,12 @@ pub fn bivariate_compose(
     result
 }
 
-/// Returns `w^degree * polynomial(x/w, y/w)` as a polynomial.
-///
-/// The maps share one pair of source variables. `None` means the supplied
-/// homogenizing degree is too small or its power table length cannot be represented or reserved. This
-/// arithmetic operation proves neither that `w` is nonzero nor injectivity;
-/// callers must retain and check the original denominator guards. Degree is
-/// a storage dimension, not a bound on coefficient size or total work.
+/// Legacy homogeneous substitution. Absence combines insufficient degree,
+/// refused storage and exhausted work. Preserve the original weight guard.
+#[deprecated(
+    since = "0.4.0",
+    note = "use BivariatePolynomial::compose_homogeneous to distinguish storage refusal from insufficient degree"
+)]
 pub fn bivariate_homogeneous_compose(
     polynomial: &BivariatePolynomial,
     x: &BivariatePolynomial,
@@ -53,33 +53,60 @@ pub fn bivariate_homogeneous_compose(
     w: &BivariatePolynomial,
     degree: usize,
 ) -> Option<BivariatePolynomial> {
-    let powers = |value: &BivariatePolynomial| {
-        let mut powers = Vec::new();
-        powers.try_reserve_exact(degree.checked_add(1)?).ok()?;
-        powers.push(BivariatePolynomial::new(vec![vec![Real::one()]]));
-        for i in 0..degree {
-            powers.push(bivariate_multiply(&powers[i], value));
-        }
-        Some(powers)
-    };
-    let xs = powers(x)?;
-    let ys = powers(y)?;
-    let ws = powers(w)?;
+    match polynomial.compose_homogeneous(x, y, w, degree) {
+        Classification::Decided(image) => Some(image),
+        Classification::Uncertain(_) => None,
+    }
+}
+
+/// Reserve every power from zero through the requested degree. The
+/// caller has checked that the table length is representable and positive.
+/// Each power keeps the original storage shape, including padding.
+fn homogeneous_powers(
+    value: &BivariatePolynomial,
+    count: usize,
+) -> Result<Vec<BivariatePolynomial>, TryReserveError> {
+    let mut powers = reserved_row(count)?;
+    let mut grid = reserved_row(1)?;
+    let mut row = reserved_row(1)?;
+    row.push(Real::one());
+    grid.push(row);
+    powers.push(BivariatePolynomial::new(grid));
+    for i in 1..count {
+        powers.push(powers[i - 1].product(value)?);
+    }
+    Ok(powers)
+}
+
+/// Apply the homogeneous substitution in ascending source power order.
+/// After checking i+j ≤ degree, both indices and the remaining weight
+/// exponent are inside the three power tables. A missing exponent
+/// declines the degree without publishing any earlier terms.
+fn homogeneous_terms(
+    polynomial: &BivariatePolynomial,
+    [x, y, w]: [&BivariatePolynomial; 3],
+    count: usize,
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
+    let xs = homogeneous_powers(x, count)?;
+    let ys = homogeneous_powers(y, count)?;
+    let ws = homogeneous_powers(w, count)?;
     let mut result = BivariatePolynomial::new(Vec::new());
     for (i, row) in polynomial.coefficients.iter().enumerate() {
         for (j, coefficient) in row.iter().enumerate() {
             if coefficient.definitely_zero() {
                 continue;
             }
-            let k = degree.checked_sub(i.checked_add(j)?)?;
-            let term = bivariate_scale(
-                bivariate_multiply(&bivariate_multiply(xs.get(i)?, ys.get(j)?), &ws[k]),
-                coefficient,
-            );
-            result = bivariate_add(&result, &term);
+            let Some(k) = i
+                .checked_add(j)
+                .and_then(|power| (count - 1).checked_sub(power))
+            else {
+                return Ok(None);
+            };
+            let term = bivariate_scale(xs[i].product(&ys[j])?.product(&ws[k])?, coefficient);
+            result = result.sum(&term)?;
         }
     }
-    Some(result)
+    Ok(Some(result))
 }
 
 /// Substitutes `first = numerator(s) / denominator(s)`, retaining the second variable.
@@ -481,6 +508,40 @@ fn product_into(
 }
 
 impl BivariatePolynomial {
+    /// Compute `w^degree * self(x/w, y/w)` as a polynomial in the two
+    /// shared source variables. The cleared polynomial is defined at
+    /// zeros of `w`. The original rational map still excludes those
+    /// points. This arithmetic supplies no injectivity certificate.
+    ///
+    /// A term of total degree above `degree` that is not known to vanish
+    /// gives `Unsupported`. An unrepresentable or refused power table,
+    /// product or sum gives `StorageUnavailable`. The work scope is
+    /// checked before construction and publication. The degree alone
+    /// bounds neither scalar allocations nor total work.
+    pub fn compose_homogeneous(
+        &self,
+        x: &Self,
+        y: &Self,
+        w: &Self,
+        degree: usize,
+    ) -> Classification<Self> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        let Some(count) = degree.checked_add(1) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        let image = homogeneous_terms(self, [x, y, w], count);
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        match image {
+            Ok(Some(value)) => Classification::Decided(value),
+            Ok(None) => Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(_) => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+        }
+    }
+
     /// Add exact coefficients with zero extension to the joint rectangle.
     /// A refused table or row stops construction. Scalar allocations are separate.
     pub fn sum(&self, other: &Self) -> Result<Self, TryReserveError> {
@@ -1165,12 +1226,17 @@ mod tests {
         let x = BivariatePolynomial::new(vec![vec![r(0)], vec![r(1)]]);
         let y = BivariatePolynomial::new(vec![vec![r(0), r(1)]]);
         let w = BivariatePolynomial::new(vec![vec![r(1)], vec![r(1)]]);
-        let image = bivariate_homogeneous_compose(&circle, &x, &y, &w, 2).unwrap();
+        let Classification::Decided(image) = circle.compose_homogeneous(&x, &y, &w, 2) else {
+            panic!("degree two covers the circle")
+        };
         // u^2+v^2-(1+u)^2 = v^2-1-2u, including at w=0.
         for (u, v) in [(-3, 2), (-1, 7), (0, 0), (1, 2), (2, -3)] {
             assert_eq!(evaluate(&image, &r(u), &r(v)), r(v * v - 1 - 2 * u));
         }
-        assert!(bivariate_homogeneous_compose(&circle, &x, &y, &w, 1).is_none());
+        assert_eq!(
+            circle.compose_homogeneous(&x, &y, &w, 1),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
         assert_eq!(
             bivariate_active_total_degree(&BivariatePolynomial::new(vec![vec![r(0); 7]; 9])),
             Some(0)
