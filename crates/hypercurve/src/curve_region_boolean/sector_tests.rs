@@ -1,4 +1,5 @@
-//! Exercise the departure order of two lobes touching at their common origin.
+//! Check winding selection for tangent lobes and simple line loops,
+//! including insufficient storage and interruption before publication.
 
 use super::*;
 use crate::test_support::{certified, point as p};
@@ -113,5 +114,135 @@ fn tangent_lobes_need_curvature_before_winding() {
                 ))
             )
         });
+    }
+}
+
+/// A certified simple loop still needs action and successor storage, and
+/// selecting by winding also needs two independent side slots per edge.
+#[test]
+fn square_selection_storage_and_retry() {
+    let region = super::certified_successor_tests::square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let topology = context.build_split_topology().unwrap();
+        for side in [None, Some(true)] {
+            let select = || context.regularized_fragment_actions(&topology, side);
+            let blocked =
+                |reason| ExactCurveError::blocked_unattributed(CurveOperation2::Boolean, reason);
+            // Simple selection reserves the action table, four rows
+            // and successors. General selection also builds incidence,
+            // offsets, sources, overlap data and the direct action copy.
+            let requests: &[(usize, usize)] = if side.is_some() {
+                &[(4, 2), (1, 4)]
+            } else {
+                // Each graph needs adjacency, windings and validity.
+                &[(4, 11), (8, 6)]
+            };
+            for &(len, count) in requests {
+                for skip in 0..count {
+                    assert_eq!(
+                        crate::storage::with_refused_workspace(len, skip, select).unwrap_err(),
+                        blocked(UncertaintyReason::StorageUnavailable),
+                        "side {side:?}, length {len}, row {skip}"
+                    );
+                }
+            }
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    select().unwrap_err(),
+                    blocked(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            if side.is_some() {
+                // Interrupt the final reservation, after all action rows exist.
+                let token = crate::CancellationToken::new();
+                let attempt = crate::evaluate_with_cancellable_budget(
+                    policy.predicate_policy(),
+                    crate::WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        let result =
+                            crate::storage::interrupt_workspace(4, 1, Some(token.clone()), select);
+                        assert_eq!(
+                            result.unwrap_err(),
+                            blocked(UncertaintyReason::BudgetExhausted)
+                        );
+                    },
+                );
+                assert_eq!(
+                    attempt.result.unwrap_err().kind(),
+                    crate::WorkKind::Cancellation
+                );
+            }
+            let result = select().unwrap();
+            assert_eq!(result.actions, [[RegionFragmentAction::Keep]; 4]);
+            assert_eq!(result.successor_edge_ids, [NO_REGULARIZED_EDGE; 4]);
+        }
+    }
+}
+
+/// Test address limits with synthetic counts, without creating an
+/// oversized allocation. The last representable pair has distinct sides.
+#[test]
+fn regularization_index_limits() {
+    use super::regularization::regularization_counts;
+    let half = usize::MAX / 2;
+    let refused = ExactCurveError::blocked_unattributed(
+        CurveOperation2::Boolean,
+        UncertaintyReason::StorageUnavailable,
+    );
+    assert_eq!(regularization_counts([].into_iter()), Ok((0, 0)));
+    assert_eq!(
+        regularization_counts([half - 1, 0, 1].into_iter()),
+        Ok((half, usize::MAX - 1))
+    );
+    for lengths in [[half, 1], [usize::MAX, 1]] {
+        assert_eq!(
+            regularization_counts(lengths.into_iter()).unwrap_err(),
+            refused
+        );
+    }
+    let region = super::certified_successor_tests::square_region(0, 0, 2, 2);
+    let policy = CurveContext::STRICT;
+    let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+    let mut topology = context.build_split_topology().unwrap();
+    topology.split_fragments[0][0].start_topology_vertex = Some(usize::MAX);
+    assert_eq!(
+        context
+            .regularized_fragment_actions(&topology, None)
+            .unwrap_err(),
+        refused
+    );
+}
+
+/// The four open sides need one geometric seed in the general graph.
+/// The certified simple-loop shortcut needs no predicate dispatch.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn square_selection_trace() {
+    use hyperreal::dispatch_trace as trace;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = super::certified_successor_tests::square_region(0, 0, 2, 2);
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let topology = context.build_split_topology().unwrap();
+        for side in [Some(true), None] {
+            trace::reset();
+            let selection =
+                trace::with_recording(|| context.regularized_fragment_actions(&topology, side))
+                    .unwrap();
+            let counts = trace::take_trace();
+            if side.is_some() {
+                assert!(counts.dispatch.is_empty());
+            }
+            assert_eq!(selection.actions, [[RegionFragmentAction::Keep]; 4]);
+            assert_eq!(
+                counts.path_count(
+                    "hypercurve",
+                    "regularization-fragment-side",
+                    "single-boundary-winding-jump"
+                ),
+                u64::from(side.is_none())
+            );
+        }
     }
 }

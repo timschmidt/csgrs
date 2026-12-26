@@ -59768,13 +59768,76 @@ Local evidence branch `rustdoc-line-fit-20261226` at
 `docs/evidence/2026-12-26-line-fit`
 (50 files, 160,150 bytes, digest `81e993344820e8b41bc10193197aebbfed1b0e4855b6262191acaffecb5d2622`).
 
+## Boolean winding tables and publication (26 December 2026)
+
+**Witness.** On `421d36acf` a denied work scope still returned four
+forward actions and four absent successors for a counterclockwise
+square with a known left interior. Neither that shortcut nor the
+general classifier reached an injected refusal of its first four-slot
+action or eight-slot face table respectively. P4, P6, P14–15, P17–20
+and P35–37 apply.
+
+**Selection.** Check the split sum and doubled side count before
+allocation. For edge e smaller than that sum, the left and right
+indices 2e and 2e+1 are distinct and in range. Sector links express
+equations between nodes and never identify them. Computing these
+indices directly removes the redundant face table and an unreachable
+same-index case. Each graph retains its own contradiction handling.
+A geometric seed lends its dense loop counts to both graphs. The
+coincident group's first edge still fixes orientation and its
+member list retains breadth-first order.
+
+A refused slot in the selection tables or an unaddressable count
+blocks the Boolean operation with `StorageUnavailable`. Check work
+on entry and before publication on both paths. The tests cover
+overflow without allocating a huge arrangement, refusal across
+six face tables, cancellation on the shortcut's last reservation,
+and retry with the same topology. Under both policies the square
+retained all actions, successor IDs and dispatch counts. The
+shortcut used no recorded predicate and the general classifier
+took one single-boundary winding jump.
+
+**Review.** Read all of
+`crates/hypercurve/src/curve_region_boolean/sector_tests.rs`.
+Reviewed selection and its new helpers in
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`,
+the seed, graph, sector and reconstruction callers and winding
+tests in `crates/hypercurve/src/curve_region_boolean.rs`. Sparse
+winding copies, propagation queues and staged map growth still
+have infallible allocation sites. No total memory bound or
+performance comparison follows from these checks.
+
+**Checks.** Passed 337 distinct all-feature unit cases, 17 default
+cases, 66 Hypercurve integration cases, 16 HyperBREP face chart cases
+and 13 doctests. Workspace formatting, stable all-target Clippy for
+both crates, WASI test compilation, warning-denied public and private
+Rustdoc and ten inventory tests passed. The two existing manifest
+warnings and three nightly test trait-depth warnings remain.
+Full workflow checks were waived.
+
+The Hypercurve inventory found documentation on 13,025 declarations
+and 14,135 with test helpers. Matched 3,250 documented registrations
+to the executable. Verified detection of missing documentation and
+missing test sources. Checked 2,321 private and 671 public rendered
+derived methods and links across 6,884 Hypercurve and HyperBREP pages.
+
+Local evidence branch `rustdoc-winding-20261226` at
+`9a8d8fcb28bc5eb272aff44b3b79e7001d71dba5` retains
+`docs/evidence/2026-12-26-winding`
+(53 files, 216,367 bytes, digest `6a6d0c2cfe621435634cd81554fc9bd35b62f8cfe2831c7cf88ec0802dea8dd6`).
+
 ## Next work
 
-Follow [the strict line fits](#strict-line-fits-in-boolean-reconstruction-26-december-2026)
-into edge offsets, edge sources, and the winding and face arrays
-in `curve_region_boolean/regularization.rs`. Check edge count and
-twice-edge count arithmetic before allocating. Exercise cold line
-fits on tied rays with an unresolved geometric certificate.
+Follow [Boolean winding tables](#boolean-winding-tables-and-publication-26-december-2026)
+through sparse propagation in `crates/hypercurve/src/curve_region_boolean.rs`.
+Check dense seed conversion, sparse copies and insertion, staged
+map and queue growth and contradiction cleanup. Exercise refusal
+before publication, a contradictory component next to an independent
+component, and same-context retry. Check the exterior ray's
+coarse bounds, chord creation, intersection and contact comparisons
+for resource refusals treated as unusable geometry. Follow split
+actions into the reconstruction vectors. Exercise cold line fits
+on tied rays with an unresolved geometric certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
 through the remaining vectors and endpoint append for linear Bézier,
 rational and circle pairs in `curve_region_boolean/pair_kernels.rs`,

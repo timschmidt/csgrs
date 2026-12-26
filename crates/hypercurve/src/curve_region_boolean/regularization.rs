@@ -15,7 +15,87 @@ use super::*;
 use crate::bezier_region::add_ray_winding;
 use hypersolve::BivariatePolynomial;
 
+/// An unaddressable index space is a storage failure even with unlimited work.
+fn index_overflow() -> ExactCurveError {
+    ExactCurveError::blocked_unattributed(
+        CurveOperation2::Boolean,
+        UncertaintyReason::StorageUnavailable,
+    )
+}
+
+/// Count flattened splits and their two oriented sides before reserving
+/// either table. For every edge `e`, both `2*e` and `2*e+1` then fit.
+pub(super) fn regularization_counts(
+    mut lengths: impl Iterator<Item = usize>,
+) -> ExactCurveResult<(usize, usize)> {
+    let edges = lengths
+        .try_fold(0usize, usize::checked_add)
+        .ok_or_else(index_overflow)?;
+    Ok((edges, edges.checked_mul(2).ok_or_else(index_overflow)?))
+}
+
+/// Reserve all slots before repeating a scalar, absent value or empty row.
+/// The initial value must clone without allocating.
+fn filled<T: Clone>(len: usize, value: T) -> ExactCurveResult<Vec<T>> {
+    let mut slots = boolean_workspace(len)?;
+    slots.resize(len, value);
+    Ok(slots)
+}
+
+/// Append an arrangement entry whose total count depends on local incidence.
+/// A refused growth discards the in-progress selection at the caller.
+fn append<T>(row: &mut Vec<T>, value: T) -> ExactCurveResult<()> {
+    ExactCurveError::decided(CurveOperation2::Boolean, crate::storage::push(row, value))
+}
+
+/// Reserve a complete run of equal-winding sector links before copying it.
+fn append_links(links: &mut Vec<(usize, usize)>, pairs: &[(usize, usize)]) -> ExactCurveResult<()> {
+    ExactCurveError::decided(
+        CurveOperation2::Boolean,
+        crate::storage::reserve_for_append(links, pairs.len()),
+    )?;
+    links.extend_from_slice(pairs);
+    Ok(())
+}
+
+/// Record each equation in both directions, preserving discovery order.
+/// Crossing from right to left adds the jump. A sector link adds zero.
+fn link_faces(
+    graph: &mut [Vec<RegularizedFaceAdjacency>],
+    from: usize,
+    to: usize,
+    jump: usize,
+    direction: i8,
+) -> ExactCurveResult<()> {
+    append(
+        &mut graph[from],
+        RegularizedFaceAdjacency {
+            face: to,
+            jump,
+            direction,
+        },
+    )?;
+    append(
+        &mut graph[to],
+        RegularizedFaceAdjacency {
+            face: from,
+            jump,
+            direction: -direction,
+        },
+    )
+}
+
 impl CurveRegionSplitTopology {
+    /// Allocate one slot per split in carrier order, including empty rows.
+    /// The initial value is a flag or an absent decision with no owned storage.
+    fn split_rows<T: Clone>(&self, value: T) -> ExactCurveResult<Vec<Vec<T>>> {
+        let mut rows = boolean_workspace(self.split_fragments.len())?;
+        for splits in &self.split_fragments {
+            rows.push(filled(splits.len(), value.clone())?);
+        }
+        Ok(rows)
+    }
+
     /// Rank the supplied splits for geometric probing, starting with
     /// certified segments. The edge table visits carriers and their splits
     /// in ascending order. Sorting the whole tuple preserves that order
@@ -25,10 +105,7 @@ impl CurveRegionSplitTopology {
         &self,
         edge_sources: &[(usize, usize)],
     ) -> ExactCurveResult<Vec<(u8, usize, usize)>> {
-        let mut work = ExactCurveError::decided(
-            CurveOperation2::Boolean,
-            crate::storage::workspace(edge_sources.len()),
-        )?;
+        let mut work = boolean_workspace(edge_sources.len())?;
         for &(carrier, split) in edge_sources {
             let fragment = &self.split_fragments[carrier][split].fragment;
             let rank = match fragment {
@@ -64,40 +141,42 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// cannot supply that proof. Unresolved splits block publication and
     /// inconsistent orientations are topology errors. Successor IDs refer
     /// to the flattened source splits, including slots for discarded edges.
+    /// A count overflow or refused arrangement table blocks the whole
+    /// selection. Check the work scope even for a known simple-loop side.
     pub(super) fn regularized_fragment_actions(
         &self,
         topology: &CurveRegionSplitTopology,
         simple_loop_filled_side: Option<bool>,
     ) -> ExactCurveResult<RegularizedFragmentSelection> {
+        Self::check_reconstruction_work()?;
+        let (edge_count, face_count) =
+            regularization_counts(topology.split_fragments.iter().map(Vec::len))?;
         if let Some(filled_side_is_left) = simple_loop_filled_side {
             let action = if filled_side_is_left {
                 RegionFragmentAction::Keep
             } else {
                 RegionFragmentAction::KeepReversed
             };
-            let actions = topology
-                .split_fragments
-                .iter()
-                .map(|splits| vec![action; splits.len()])
-                .collect::<Vec<_>>();
-            let successor_edge_ids = topology.split_fragments.iter().map(Vec::len).sum::<usize>();
+            let actions = topology.split_rows(action)?;
+            let successor_edge_ids = filled(edge_count, NO_REGULARIZED_EDGE)?;
+            Self::check_reconstruction_work()?;
             return Ok(RegularizedFragmentSelection {
                 actions,
-                successor_edge_ids: vec![NO_REGULARIZED_EDGE; successor_edge_ids],
+                successor_edge_ids,
             });
         }
 
-        let mut actions = topology
+        let mut actions = topology.split_rows(None)?;
+        let mut blockers = topology.split_rows(None)?;
+        let vertex_count = topology
             .split_fragments
             .iter()
-            .map(|splits| vec![None; splits.len()])
-            .collect::<Vec<_>>();
-        let mut blockers = topology
-            .split_fragments
-            .iter()
-            .map(|splits| vec![None; splits.len()])
-            .collect::<Vec<_>>();
-        let mut incidents = Vec::<Vec<(usize, usize, bool)>>::new();
+            .flatten()
+            .flat_map(|split| [split.start_topology_vertex, split.end_topology_vertex])
+            .flatten()
+            .max()
+            .map_or(Ok(0), |last| last.checked_add(1).ok_or_else(index_overflow))?;
+        let mut incidents = filled(vertex_count, Vec::new())?;
         for (carrier_index, splits) in topology.split_fragments.iter().enumerate() {
             for (split_index, split) in splits.iter().enumerate() {
                 for (vertex, is_start) in [
@@ -107,10 +186,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     let Some(vertex) = vertex else {
                         continue;
                     };
-                    if incidents.len() <= vertex {
-                        incidents.resize_with(vertex + 1, Vec::new);
-                    }
-                    incidents[vertex].push((carrier_index, split_index, is_start));
+                    append(
+                        &mut incidents[vertex],
+                        (carrier_index, split_index, is_start),
+                    )?;
                 }
             }
         }
@@ -140,24 +219,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     })
         };
 
-        let mut edge_offsets = Vec::with_capacity(topology.split_fragments.len());
-        let mut edge_count = 0_usize;
-        for splits in &topology.split_fragments {
-            edge_offsets.push(edge_count);
-            edge_count = edge_count.saturating_add(splits.len());
-        }
-        let mut edge_sources = vec![(0_usize, 0_usize); edge_count];
+        let mut edge_offsets = boolean_workspace(topology.split_fragments.len())?;
+        let mut edge_sources = boolean_workspace(edge_count)?;
         for (carrier_index, splits) in topology.split_fragments.iter().enumerate() {
-            for split_index in 0..splits.len() {
-                edge_sources[edge_offsets[carrier_index] + split_index] =
-                    (carrier_index, split_index);
-            }
+            edge_offsets.push(edge_sources.len());
+            edge_sources.extend((0..splits.len()).map(|split_index| (carrier_index, split_index)));
         }
-        let edge_index = |carrier_index: usize, split_index: usize| {
-            edge_offsets[carrier_index].saturating_add(split_index)
-        };
-        let left_face = |edge: usize| edge.saturating_mul(2);
-        let right_face = |edge: usize| edge.saturating_mul(2).saturating_add(1);
+        let edge_index =
+            |carrier_index: usize, split_index: usize| edge_offsets[carrier_index] + split_index;
+        let left_face = |edge: usize| 2 * edge;
+        let right_face = |edge: usize| 2 * edge + 1;
         let mut vertex_sector_links = Vec::new();
         let mut winding_sector_links = Vec::new();
         let mut transverse_winding_sector_links = Vec::new();
@@ -177,10 +248,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         &mut vertex_sector_links,
                         vertex,
                         &vertex_sectors.winding_links,
-                    );
+                    )?;
                 }
-                winding_sector_links.extend_from_slice(&vertex_sectors.winding_links);
-                transverse_winding_sector_links.extend(vertex_sectors.winding_links);
+                append_links(&mut winding_sector_links, &vertex_sectors.winding_links)?;
+                append_links(
+                    &mut transverse_winding_sector_links,
+                    &vertex_sectors.winding_links,
+                )?;
             }
             if incident.len() != 2
                 || topology
@@ -205,8 +279,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
             }
             let incoming = edge_index(incoming.0, incoming.1);
             let outgoing = edge_index(outgoing.0, outgoing.1);
-            winding_sector_links.push((left_face(incoming), left_face(outgoing)));
-            winding_sector_links.push((right_face(incoming), right_face(outgoing)));
+            append(
+                &mut winding_sector_links,
+                (left_face(incoming), left_face(outgoing)),
+            )?;
+            append(
+                &mut winding_sector_links,
+                (right_face(incoming), right_face(outgoing)),
+            )?;
         }
 
         let overlap_orientation_between_edges =
@@ -319,10 +399,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             &mut vertex_sector_links,
                             vertex,
                             &vertex_sectors.winding_links,
-                        );
+                        )?;
                     }
-                    winding_sector_links.extend_from_slice(&vertex_sectors.winding_links);
-                    transverse_winding_sector_links.extend(vertex_sectors.winding_links);
+                    append_links(&mut winding_sector_links, &vertex_sectors.winding_links)?;
+                    append_links(
+                        &mut transverse_winding_sector_links,
+                        &vertex_sectors.winding_links,
+                    )?;
                 }
                 continue;
             }
@@ -367,7 +450,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         &mut vertex_sector_links,
                         vertex,
                         &sector_pairs,
-                    );
+                    )?;
                     continue;
                 }
                 if overlap_orientation_between_edges(first_in, second_out)? == Some(true) {
@@ -388,7 +471,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         &mut vertex_sector_links,
                         vertex,
                         &sector_pairs,
-                    );
+                    )?;
                     continue;
                 }
                 let sector_pairs = if cross_is_positive {
@@ -406,9 +489,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         (right_face(first_in), right_face(second_out)),
                     ]
                 };
-                record_regularized_vertex_sectors(&mut vertex_sector_links, vertex, &sector_pairs);
-                winding_sector_links.extend(sector_pairs);
-                transverse_winding_sector_links.extend(sector_pairs);
+                record_regularized_vertex_sectors(&mut vertex_sector_links, vertex, &sector_pairs)?;
+                append_links(&mut winding_sector_links, &sector_pairs)?;
+                append_links(&mut transverse_winding_sector_links, &sector_pairs)?;
                 continue;
             }
             let (Some(mut same_direction), Some(mut side)) = (
@@ -452,20 +535,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 ],
                 (_, LineSide::On) => continue,
             };
-            record_regularized_vertex_sectors(&mut vertex_sector_links, vertex, &sector_pairs);
-            winding_sector_links.extend(sector_pairs);
+            record_regularized_vertex_sectors(&mut vertex_sector_links, vertex, &sector_pairs)?;
+            append_links(&mut winding_sector_links, &sector_pairs)?;
         }
 
-        let mut edge_overlapped = topology
-            .split_fragments
-            .iter()
-            .map(|splits| vec![false; splits.len()])
-            .collect::<Vec<_>>();
-        let mut edge_owns_overlap = topology
-            .split_fragments
-            .iter()
-            .map(|splits| vec![true; splits.len()])
-            .collect::<Vec<_>>();
+        let mut edge_overlapped = topology.split_rows(false)?;
+        let mut edge_owns_overlap = topology.split_rows(true)?;
         for (carrier_index, splits) in topology.split_fragments.iter().enumerate() {
             for (split_index, split) in splits.iter().enumerate() {
                 let range = split.fragment.curve_region_parameter_range();
@@ -514,7 +589,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             }
         }
 
-        let mut overlap_links = vec![Vec::<(usize, bool)>::new(); edge_count];
+        let mut overlap_links = filled(edge_count, Vec::<(usize, bool)>::new())?;
         for overlap in &topology.overlaps {
             let collect_edges = |carrier_index: usize,
                                  second: bool,
@@ -538,7 +613,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         )?,
                     };
                     if contains {
-                        edges.push(edge_index(carrier_index, split_index));
+                        append(&mut edges, edge_index(carrier_index, split_index))?;
                     }
                 }
                 Ok(edges)
@@ -553,7 +628,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 ^ first_carrier.reversed
                 ^ second_carrier.reversed;
 
-            let mut pairs = Vec::new();
+            let mut pairs = boolean_workspace(first_edges.len().min(second_edges.len()))?;
             if first_edges.len() == second_edges.len() {
                 for (index, &first_edge) in first_edges.iter().enumerate() {
                     let second_index = if reversed {
@@ -564,7 +639,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     pairs.push((first_edge, second_edges[second_index], reversed));
                 }
             } else {
-                let mut used = vec![false; second_edges.len()];
+                let mut used = filled(second_edges.len(), false)?;
                 for &first_edge in &first_edges {
                     let (first_carrier_index, first_split_index) = edge_sources[first_edge];
                     let first_split =
@@ -605,8 +680,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
             }
 
             for (first_edge, second_edge, reversed) in pairs {
-                overlap_links[first_edge].push((second_edge, reversed));
-                overlap_links[second_edge].push((first_edge, reversed));
+                append(&mut overlap_links[first_edge], (second_edge, reversed))?;
+                append(&mut overlap_links[second_edge], (first_edge, reversed))?;
             }
         }
 
@@ -614,39 +689,31 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // can touch itself at a point while carrying different winding values
         // in those sectors, so retain one node per oriented edge side and use
         // explicit zero-jump links for the certified local adjacencies.
-        let face_roots = topology
-            .split_fragments
-            .iter()
-            .enumerate()
-            .map(|(carrier_index, splits)| {
-                splits
-                    .iter()
-                    .enumerate()
-                    .map(|(split_index, _)| {
-                        let edge = edge_index(carrier_index, split_index);
-                        [left_face(edge), right_face(edge)]
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-
-        let mut face_adjacency = vec![Vec::new(); edge_count.saturating_mul(2)];
-        let mut transverse_face_adjacency = vec![Vec::new(); edge_count.saturating_mul(2)];
+        // Links never identify nodes. The checked side indices of one
+        // split are distinct even if an equation cycle later contradicts
+        // a seed. The two validity masks track those contradictions.
+        let faces = |carrier, split| {
+            let edge = edge_index(carrier, split);
+            [left_face(edge), right_face(edge)]
+        };
+        let mut face_adjacency = filled(face_count, Vec::new())?;
+        let mut transverse_face_adjacency = filled(face_count, Vec::new())?;
         let mut winding_jumps = Vec::new();
-        let mut edge_overlap_grouped = vec![false; edge_count];
-        let mut overlap_orientation = vec![None; edge_count];
-        let mut invalid_face_roots = vec![false; edge_count.saturating_mul(2)];
+        let mut edge_overlap_grouped = filled(edge_count, false)?;
+        let mut overlap_orientation = filled(edge_count, None)?;
         for edge in 0..edge_count {
             if overlap_links[edge].is_empty() || overlap_orientation[edge].is_some() {
                 continue;
             }
             overlap_orientation[edge] = Some(false);
-            let mut queue = std::collections::VecDeque::from([edge]);
+            // Members double as the breadth-first queue. Each oriented
+            // edge is appended only on its first visit.
             let mut members = Vec::new();
-            while let Some(member) = queue.pop_front() {
-                let orientation =
-                    overlap_orientation[member].expect("queued overlap member has an orientation");
-                members.push((member, orientation));
+            append(&mut members, (edge, false))?;
+            let mut cursor = 0;
+            while cursor < members.len() {
+                let (member, orientation) = members[cursor];
+                cursor += 1;
                 edge_overlap_grouped[member] = true;
                 for &(neighbor, reversed) in &overlap_links[member] {
                     let neighbor_orientation = orientation ^ reversed;
@@ -662,12 +729,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         Some(_) => {}
                         None => {
                             overlap_orientation[neighbor] = Some(neighbor_orientation);
-                            queue.push_back(neighbor);
+                            append(&mut members, (neighbor, neighbor_orientation))?;
                         }
                     }
                 }
             }
-            let mut components = vec![0_i32; self.data.first.boundary_loops().len()];
+            let mut components = filled(self.data.first.boundary_loops().len(), 0_i32)?;
             for &(member, reversed) in &members {
                 let carrier_index = edge_sources[member].0;
                 let loop_index = self.data.carriers[carrier_index].loop_index;
@@ -682,13 +749,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 *component = add_ray_winding(*component, if reversed { -1 } else { 1 })
                     .map_err(|cause| self.invalid(carrier_index, cause))?;
             }
-            let components = components
-                .into_iter()
-                .enumerate()
-                .filter_map(|(loop_index, delta)| (delta != 0).then_some((loop_index, delta)))
-                .collect::<Vec<_>>()
-                .into_boxed_slice();
-            if components.is_empty() {
+            let mut nonzero = Vec::new();
+            for (index, delta) in components.into_iter().enumerate() {
+                if delta != 0 {
+                    append(&mut nonzero, (index, delta))?;
+                }
+            }
+            let jump = winding_jumps.len();
+            let direction = if nonzero.is_empty() {
                 for &(member, _) in &members {
                     let (carrier_index, split_index) = edge_sources[member];
                     actions[carrier_index][split_index] = Some(RegionFragmentAction::Discard);
@@ -697,152 +765,65 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 // winding, so its two sides carry equal winding vectors. Link
                 // them exactly; otherwise every shared internal edge splits the
                 // face equations and asks for another geometric seed.
-                let [left, right] =
-                    face_roots[edge_sources[members[0].0].0][edge_sources[members[0].0].1];
-                if left != right {
-                    let jump = winding_jumps.len();
-                    winding_jumps.push(RegularizedWindingJump::Zero);
-                    face_adjacency[right].push(RegularizedFaceAdjacency {
-                        face: left,
-                        jump,
-                        direction: 0,
-                    });
-                    face_adjacency[left].push(RegularizedFaceAdjacency {
-                        face: right,
-                        jump,
-                        direction: 0,
-                    });
-                }
-                continue;
-            }
-            let reference = members[0].0;
-            let [left, right] = face_roots[edge_sources[reference].0][edge_sources[reference].1];
-            if left == right {
-                // A contact-sector union may conservatively collapse both
-                // sides of a same-image span at a multi-branch endpoint. A
-                // nonzero aggregate winding jump cannot be a self-loop. Mark
-                // only this connected face component unusable; disjoint exact
-                // sector equations remain authoritative.
-                invalid_face_roots[left] = true;
-                continue;
-            }
-            let jump = winding_jumps.len();
-            winding_jumps.push(RegularizedWindingJump::Aggregate(components));
-            face_adjacency[right].push(RegularizedFaceAdjacency {
-                face: left,
+                append(&mut winding_jumps, RegularizedWindingJump::Zero)?;
+                0
+            } else {
+                append(
+                    &mut winding_jumps,
+                    RegularizedWindingJump::Aggregate(nonzero),
+                )?;
+                1
+            };
+            link_faces(
+                &mut face_adjacency,
+                right_face(edge),
+                left_face(edge),
                 jump,
-                direction: 1,
-            });
-            face_adjacency[left].push(RegularizedFaceAdjacency {
-                face: right,
-                jump,
-                direction: -1,
-            });
+                direction,
+            )?;
         }
-        for (carrier_index, roots) in face_roots.iter().enumerate() {
+        for (edge, &(carrier_index, split_index)) in edge_sources.iter().enumerate() {
+            // Only the aggregate above can supply an overlap jump.
+            // Unpaired spans still need independent side evidence.
+            if edge_overlapped[carrier_index][split_index] {
+                continue;
+            }
+            debug_assert!(!edge_overlap_grouped[edge]);
             let loop_index = self.data.carriers[carrier_index].loop_index;
-            for (split_index, &[left, right]) in roots.iter().enumerate() {
-                // Only the aggregate above can supply an overlap jump.
-                // Unpaired spans still need independent side evidence.
-                let edge = edge_index(carrier_index, split_index);
-                if edge_overlapped[carrier_index][split_index] {
-                    continue;
-                }
-                if left == right {
-                    // Contact-sector unions can conservatively collapse the
-                    // two local sides of a neighboring non-overlap edge as
-                    // well as an overlap edge. Quarantine that component and
-                    // leave its per-fragment geometric classifier authoritative.
-                    invalid_face_roots[left] = true;
-                    continue;
-                }
-                debug_assert!(!edge_overlap_grouped[edge]);
-                let jump = winding_jumps.len();
-                winding_jumps.push(RegularizedWindingJump::Single(loop_index));
-                face_adjacency[right].push(RegularizedFaceAdjacency {
-                    face: left,
-                    jump,
-                    direction: 1,
-                });
-                face_adjacency[left].push(RegularizedFaceAdjacency {
-                    face: right,
-                    jump,
-                    direction: -1,
-                });
-                transverse_face_adjacency[right].push(RegularizedFaceAdjacency {
-                    face: left,
-                    jump,
-                    direction: 1,
-                });
-                transverse_face_adjacency[left].push(RegularizedFaceAdjacency {
-                    face: right,
-                    jump,
-                    direction: -1,
-                });
+            let jump = winding_jumps.len();
+            append(
+                &mut winding_jumps,
+                RegularizedWindingJump::Single(loop_index),
+            )?;
+            for graph in [&mut face_adjacency, &mut transverse_face_adjacency] {
+                link_faces(graph, right_face(edge), left_face(edge), jump, 1)?;
             }
         }
         if !winding_sector_links.is_empty() || !transverse_winding_sector_links.is_empty() {
             let zero = winding_jumps.len();
-            winding_jumps.push(RegularizedWindingJump::Zero);
+            append(&mut winding_jumps, RegularizedWindingJump::Zero)?;
             for (first, second) in winding_sector_links {
-                face_adjacency[first].push(RegularizedFaceAdjacency {
-                    face: second,
-                    jump: zero,
-                    direction: 0,
-                });
-                face_adjacency[second].push(RegularizedFaceAdjacency {
-                    face: first,
-                    jump: zero,
-                    direction: 0,
-                });
+                link_faces(&mut face_adjacency, first, second, zero, 0)?;
             }
             for (first, second) in transverse_winding_sector_links {
-                transverse_face_adjacency[first].push(RegularizedFaceAdjacency {
-                    face: second,
-                    jump: zero,
-                    direction: 0,
-                });
-                transverse_face_adjacency[second].push(RegularizedFaceAdjacency {
-                    face: first,
-                    jump: zero,
-                    direction: 0,
-                });
-            }
-        }
-        // A root can be found invalid after another edge has already added an
-        // equation to it. Remove both directions of every such equation while
-        // preserving independent exact face components.
-        for face in 0..face_adjacency.len() {
-            if invalid_face_roots[face] {
-                face_adjacency[face].clear();
-            } else {
-                face_adjacency[face]
-                    .retain(|edge| !invalid_face_roots.get(edge.face).copied().unwrap_or(true));
+                link_faces(&mut transverse_face_adjacency, first, second, zero, 0)?;
             }
         }
         // Keep direct overlap and geometric classifications separate from
         // actions inferred through sparse face equations. If later exact
         // evidence disproves an equation component, inference is rebuilt from
         // these authoritative actions instead of retaining stale decisions.
-        let mut authoritative_actions = actions.clone();
-        let mut face_windings = vec![None; edge_count.saturating_mul(2)];
-        let mut transverse_face_windings = vec![None; edge_count.saturating_mul(2)];
-        let mut face_equation_faces_valid = invalid_face_roots
-            .iter()
-            .map(|invalid| !invalid)
-            .collect::<Vec<_>>();
-        let mut transverse_face_equation_faces_valid = vec![true; edge_count.saturating_mul(2)];
+        let mut authoritative_actions = topology.split_rows(None)?;
+        authoritative_actions.clone_from(&actions);
+        let mut face_windings = filled(face_count, None)?;
+        let mut transverse_face_windings = filled(face_count, None)?;
+        let mut face_equation_faces_valid = filled(face_count, true)?;
+        let mut transverse_face_equation_faces_valid = filled(face_count, true)?;
         let action_from_windings = |carrier_index: usize,
                                     split_index: usize,
-                                    windings: &[Option<LoopWindings>],
-                                    reject_invalid_roots: bool|
+                                    windings: &[Option<LoopWindings>]|
          -> ExactCurveResult<Option<RegionFragmentAction>> {
-            let [left_face, right_face] = face_roots[carrier_index][split_index];
-            if reject_invalid_roots
-                && (invalid_face_roots[left_face] || invalid_face_roots[right_face])
-            {
-                return Ok(None);
-            }
+            let [left_face, right_face] = faces(carrier_index, split_index);
             let (Some(left), Some(right)) =
                 (windings[left_face].as_ref(), windings[right_face].as_ref())
             else {
@@ -878,15 +859,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 // below, which rebuild derived actions if a later seed
                 // disables a contradictory component; a geometric ray probe
                 // here would only rediscover the same face action.
-                if action_from_windings(
-                    carrier_index,
-                    split_index,
-                    &transverse_face_windings,
-                    false,
-                )?
-                .is_some()
-                    || action_from_windings(carrier_index, split_index, &face_windings, true)?
-                        .is_some()
+                if action_from_windings(carrier_index, split_index, &transverse_face_windings)?
+                    .is_some()
+                    || action_from_windings(carrier_index, split_index, &face_windings)?.is_some()
                 {
                     continue;
                 }
@@ -900,13 +875,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         actions[carrier_index][split_index] = Some(decision.action);
                         authoritative_actions[carrier_index][split_index] = Some(decision.action);
                         let [left, right] = decision.side_windings;
-                        let roots = face_roots[carrier_index][split_index];
+                        let roots = faces(carrier_index, split_index);
                         seed_regularized_face_windings(
                             &mut transverse_face_windings,
                             &mut transverse_face_equation_faces_valid,
                             &transverse_face_adjacency,
                             &winding_jumps,
-                            [(roots[0], left.clone()), (roots[1], right.clone())],
+                            [(roots[0], &left), (roots[1], &right)],
                         )
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
                         seed_regularized_face_windings(
@@ -914,9 +889,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             &mut face_equation_faces_valid,
                             &face_adjacency,
                             &winding_jumps,
-                            [(roots[0], left), (roots[1], right)]
-                                .into_iter()
-                                .filter(|(face, _)| !invalid_face_roots[*face]),
+                            [(roots[0], &left), (roots[1], &right)],
                         )
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
                     }
@@ -938,16 +911,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .all(|(carrier_index, splits)| {
                     splits.iter().enumerate().all(|(split_index, _)| {
                         actions[carrier_index][split_index].is_some() || {
-                            let [left, right] = face_roots[carrier_index][split_index];
-                            !invalid_face_roots[left]
-                                && !invalid_face_roots[right]
-                                && face_windings[left].is_some()
-                                && face_windings[right].is_some()
+                            let [left, right] = faces(carrier_index, split_index);
+                            face_windings[left].is_some() && face_windings[right].is_some()
                         }
                     })
                 });
         if !exact_local_seeds_cover_arrangement {
-            let mut retained_bounds = Vec::with_capacity(self.data.carriers.len());
+            let mut retained_bounds = boolean_workspace(self.data.carriers.len())?;
             for carrier in &self.data.carriers {
                 let cached = carrier.coarse_bounds(&self.data.policy);
                 let bounds = match cached {
@@ -1044,7 +1014,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 }
                 let half = (Real::one() / Real::from(2_u8))
                     .map_err(|cause| self.invalid(0, cause.into()))?;
-                let targets = topology
+                let mut targets = Vec::new();
+                for target in topology
                     .split_fragments
                     .iter()
                     .flat_map(|splits| splits.iter())
@@ -1059,7 +1030,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         | BezierSplitFragment2::SelectedFiber(_)
                         | BezierSplitFragment2::AlgebraicCuspSemicircle(_) => None,
                     })
-                    .collect::<Vec<_>>();
+                {
+                    append(&mut targets, target)?;
+                }
                 'probe: for target in targets {
                     let Some((negative, positive, certified)) = &exterior_coordinates else {
                         break;
@@ -1108,7 +1081,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             Ok(evidence) if evidence.overlaps().is_empty() => evidence,
                             Ok(_) | Err(_) => continue,
                         };
-                        let mut contacts = evidence.contacts().iter().collect::<Vec<_>>();
+                        let mut contacts = boolean_workspace(evidence.contacts().len())?;
+                        contacts.extend(evidence.contacts());
                         let mut ordered = true;
                         for index in 1..contacts.len() {
                             let mut cursor = index;
@@ -1262,15 +1236,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 continue;
                             };
                             cross_is_positive ^= self.data.carriers[carrier_index].reversed;
-                            let roots = face_roots[carrier_index][split_index];
+                            let roots = faces(carrier_index, split_index);
                             let exterior_face = if cross_is_positive {
                                 roots[0]
                             } else {
                                 roots[1]
                             };
-                            if invalid_face_roots[exterior_face] {
-                                continue;
-                            }
                             seed_regularized_face_windings(
                                 &mut face_windings,
                                 &mut face_equation_faces_valid,
@@ -1278,7 +1249,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 &winding_jumps,
                                 [(
                                     exterior_face,
-                                    vec![0; self.data.first.boundary_loops().len()],
+                                    &filled(self.data.first.boundary_loops().len(), 0)?,
                                 )],
                             )
                             .map_err(|cause| self.invalid(carrier_index, cause))?;
@@ -1294,8 +1265,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                          transverse_face_windings: &[Option<LoopWindings>],
                                          _blockers: &[Vec<Option<ExactCurveError>>]|
          -> ExactCurveResult<()> {
-            for (derived_carrier_index, roots) in face_roots.iter().enumerate() {
-                for derived_split_index in 0..roots.len() {
+            for (derived_carrier_index, splits) in topology.split_fragments.iter().enumerate() {
+                for derived_split_index in 0..splits.len() {
                     if actions[derived_carrier_index][derived_split_index].is_some() {
                         continue;
                     }
@@ -1310,13 +1281,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         derived_carrier_index,
                         derived_split_index,
                         transverse_face_windings,
-                        false,
                     )?;
                     let Some(derived) = derived.or(action_from_windings(
                         derived_carrier_index,
                         derived_split_index,
                         face_windings,
-                        true,
                     )?) else {
                         continue;
                     };
@@ -1433,12 +1402,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         carrier_index,
                         split_index,
                         &transverse_face_windings,
-                        false,
                     )? {
                         Some(action) => Some(action),
-                        None => {
-                            action_from_windings(carrier_index, split_index, &face_windings, true)?
-                        }
+                        None => action_from_windings(carrier_index, split_index, &face_windings)?,
                     };
                     if let Some(action) = derived {
                         actions[carrier_index][split_index] = Some(action);
@@ -1457,13 +1423,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         authoritative_actions[carrier_index][split_index] = Some(decision.action);
                         blockers[carrier_index][split_index] = None;
                         let [left, right] = decision.side_windings;
-                        let roots = face_roots[carrier_index][split_index];
+                        let roots = faces(carrier_index, split_index);
                         let transverse_changed = seed_regularized_face_windings(
                             &mut transverse_face_windings,
                             &mut transverse_face_equation_faces_valid,
                             &transverse_face_adjacency,
                             &winding_jumps,
-                            [(roots[0], left.clone()), (roots[1], right.clone())],
+                            [(roots[0], &left), (roots[1], &right)],
                         )
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
                         let face_changed = seed_regularized_face_windings(
@@ -1471,9 +1437,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             &mut face_equation_faces_valid,
                             &face_adjacency,
                             &winding_jumps,
-                            [(roots[0], left), (roots[1], right)]
-                                .into_iter()
-                                .filter(|(face, _)| !invalid_face_roots[*face]),
+                            [(roots[0], &left), (roots[1], &right)],
                         )
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
                         if transverse_changed || face_changed {
@@ -1516,13 +1480,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )?;
         propagate_authored_actions(&mut actions, &blockers)?;
 
-        let mut decided = Vec::with_capacity(actions.len());
+        let mut decided = boolean_workspace(actions.len())?;
         for (carrier_index, carrier_actions) in actions.into_iter().enumerate() {
-            let mut carrier_decided = Vec::with_capacity(carrier_actions.len());
+            let mut carrier_decided = boolean_workspace(carrier_actions.len())?;
             for (split_index, action) in carrier_actions.into_iter().enumerate() {
                 let Some(action) = action else {
                     let error = blockers[carrier_index][split_index]
-                        .clone()
+                        .take()
                         .unwrap_or_else(|| {
                             self.blocked(carrier_index, UncertaintyReason::Predicate)
                         });
@@ -1532,7 +1496,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             }
             decided.push(carrier_decided);
         }
-        let mut successor_edge_ids = vec![NO_REGULARIZED_EDGE; edge_count];
+        let mut successor_edge_ids = filled(edge_count, NO_REGULARIZED_EDGE)?;
         let oriented_sector_edge = |vertex: usize, sector: usize| {
             let edge = sector / 2;
             let &(carrier_index, split_index) = edge_sources.get(edge)?;
@@ -1591,6 +1555,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 _ => successor_edge_ids[incoming] = AMBIGUOUS_REGULARIZED_EDGE,
             }
         }
+        Self::check_reconstruction_work()?;
         Ok(RegularizedFragmentSelection {
             actions: decided,
             successor_edge_ids,

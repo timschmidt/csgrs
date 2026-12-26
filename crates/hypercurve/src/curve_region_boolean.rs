@@ -797,12 +797,18 @@ impl RegularizedFragmentDecision {
 
 /// Associate the two edge sides bounding each local sector with its vertex.
 /// These links can constrain traversal even when winding must be seeded separately.
+/// Refuse the run before appending any links if its slots are unavailable.
 fn record_regularized_vertex_sectors(
     vertex_sector_links: &mut Vec<(usize, usize, usize)>,
     vertex: usize,
     pairs: &[(usize, usize)],
-) {
+) -> ExactCurveResult<()> {
+    ExactCurveError::decided(
+        CurveOperation2::Boolean,
+        crate::storage::reserve_for_append(vertex_sector_links, pairs.len()),
+    )?;
     vertex_sector_links.extend(pairs.iter().map(|&(first, second)| (vertex, first, second)));
+    Ok(())
 }
 
 /// Orders two co-directed rays leaving one vertex by exact signed curvature
@@ -1118,7 +1124,7 @@ enum RegularizedWindingJump {
     /// Cross all coincident traversals together.
     Aggregate(
         /// Nonzero (loop index, signed multiplicity) pairs relative to the group's reference edge.
-        Box<[(usize, i32)]>,
+        Vec<(usize, i32)>,
     ),
 }
 
@@ -1272,7 +1278,7 @@ fn propagate_regularized_face_windings(
                 RegularizedWindingJump::Zero => {}
                 RegularizedWindingJump::Single(loop_index) => apply(*loop_index, 1)?,
                 RegularizedWindingJump::Aggregate(components) => {
-                    for &(loop_index, delta) in components.as_ref() {
+                    for &(loop_index, delta) in components {
                         apply(loop_index, delta)?;
                     }
                 }
@@ -1300,17 +1306,16 @@ fn propagate_regularized_face_windings(
 /// component and clearing its old windings. Return whether any component
 /// was disabled so callers can rebuild derived actions. Arithmetic and
 /// storage errors propagate instead of being treated as contradictions.
-fn seed_regularized_face_windings(
+/// Borrow one exterior seed or both sides of a geometric decision. Each
+/// graph can consume the same dense input without copying its loop slots.
+fn seed_regularized_face_windings<const N: usize>(
     face_windings: &mut [Option<LoopWindings>],
     equation_faces_valid: &mut [bool],
     adjacency: &[Vec<RegularizedFaceAdjacency>],
     jumps: &[RegularizedWindingJump],
-    seeds: impl IntoIterator<Item = (usize, Vec<i32>)>,
+    seeds: [(usize, &[i32]); N],
 ) -> Result<bool, CurveError> {
-    let seeds = seeds
-        .into_iter()
-        .map(|(face, windings)| (face, LoopWindings::from_dense(&windings)))
-        .collect::<Vec<_>>();
+    let seeds = seeds.map(|(face, windings)| (face, LoopWindings::from_dense(windings)));
     let mut disabled_component = false;
     while let Some(conflicting_face) = propagate_regularized_face_windings(
         face_windings,
@@ -1428,10 +1433,10 @@ mod regularized_face_winding_tests {
     #[test]
     fn aggregate_winding_reverses_the_minimum_jump_exactly() {
         let (adjacency, _) = one_boundary_adjacency();
-        let jumps = [RegularizedWindingJump::Aggregate(Box::new([
+        let jumps = [RegularizedWindingJump::Aggregate(vec![
             (0, i32::MIN),
             (1, 1),
-        ]))];
+        ])];
         for (left, right) in [(i32::MIN, 0), (-1, i32::MAX)] {
             let expected = sparse(vec![Some(vec![left, 0]), Some(vec![right, -1])]);
             for seed in 0..2 {
@@ -1443,7 +1448,7 @@ mod regularized_face_winding_tests {
                         &mut valid,
                         &adjacency,
                         &jumps,
-                        [(seed, expected[seed].as_ref().unwrap().to_dense())],
+                        [(seed, &expected[seed].as_ref().unwrap().to_dense())],
                     )
                     .unwrap()
                 );
@@ -1458,7 +1463,7 @@ mod regularized_face_winding_tests {
     #[test]
     fn aggregate_winding_overflow_leaves_the_component_retryable() {
         let (adjacency, _) = one_boundary_adjacency();
-        let jumps = [RegularizedWindingJump::Aggregate(Box::new([(0, i32::MIN)]))];
+        let jumps = [RegularizedWindingJump::Aggregate(vec![(0, i32::MIN)])];
         let mut faces = vec![None, None];
         let mut valid = [true; 2];
         for (seed, value) in [(0, 0), (1, -1)] {
@@ -1468,7 +1473,7 @@ mod regularized_face_winding_tests {
                     &mut valid,
                     &adjacency,
                     &jumps,
-                    [(seed, vec![value])],
+                    [(seed, &[value])],
                 ),
                 Err(super::CurveError::Topology(message)) if message.contains("overflow")
             ));
@@ -1481,7 +1486,7 @@ mod regularized_face_winding_tests {
                 &mut valid,
                 &adjacency,
                 &jumps,
-                [(1, vec![0])],
+                [(1, &[0])],
             )
             .unwrap()
         );
@@ -1523,7 +1528,7 @@ mod regularized_face_winding_tests {
                 &mut valid,
                 &adjacency,
                 &jumps,
-                [(0, vec![0])],
+                [(0, &[0])],
             )
             .unwrap()
         );
@@ -1555,7 +1560,7 @@ mod regularized_face_winding_tests {
                 &mut valid,
                 &adjacency,
                 &jumps,
-                [(0, vec![0]), (3, vec![3])],
+                [(0, &[0]), (3, &[3])],
             )
             .unwrap()
         );
