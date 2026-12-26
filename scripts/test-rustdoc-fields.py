@@ -705,6 +705,8 @@ class DerivedMethodTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unresolved type"):
             derived_methods(self.report)
 
+    tuple_field = '<span id="variant.Known.field.0" class="section-header"><code>0: usize</code></span>'
+
     def eq_reference_fixture(self):
         """Supply an enum with one tuple field and a fieldless variant."""
 
@@ -730,8 +732,8 @@ class DerivedMethodTests(unittest.TestCase):
         html = html.replace(">eq<", ">assert_fields_are_eq<").replace(
             'id="method.eq"', 'id="method.assert_fields_are_eq-2"')
         html = html.replace("Equality <code>==</code>. ", "")
-        return ('<section id="variant.Known" class="variant"></section>'
-                '<span id="variant.Known.field.0" class="section-header"></span>'
+        return ('<section id="variant.Known" class="variant"><h3>Known(usize)</h3></section>'
+                + self.tuple_field +
                 '<section id="variant.Other" class="variant"></section>' + html)
 
     def test_eq_note_requires_the_compiler_receiver_and_unit_result(self):
@@ -842,7 +844,7 @@ class DerivedMethodTests(unittest.TestCase):
             inventory.write_text(json.dumps(self.report))
             with self.assertRaisesRegex(ValueError, "field anchors"):
                 reference([inventory], root)
-            page.write_text(html.replace('<span id="variant.Known.field.0" class="section-header"></span>', ""))
+            page.write_text(html.replace(self.tuple_field, "").replace('Known(usize)', 'Known'))
             self.assertIn("no fields", reference([inventory], root))
             self.assertEqual(len(check_pages(derived_methods(self.report), root / "geometry")), 1)
             index["3"]["attrs"] = []
@@ -860,7 +862,7 @@ class DerivedMethodTests(unittest.TestCase):
             page.parent.mkdir(parents=True)
             inventory = root / "private.json"
             inventory.write_text(json.dumps(self.report))
-            plain = html.replace('<span id="variant.Known.field.0" class="section-header"></span>', "")
+            plain = html.replace(self.tuple_field, "").replace('Known(usize)', 'Known')
             page.write_text(plain)
             notes = reference([inventory], root)
             self.assertIn("#method.assert_fields_are_eq-2", notes)
@@ -932,41 +934,127 @@ class DerivedMethodTests(unittest.TestCase):
             index["11"]["name"] = "occurrence"
             inventory.write_text(json.dumps(self.report))
             page = page.with_name("struct.Root.html")
-            page.write_text('<span id="structfield.occurrence"></span>' + html[html.index("<details"):])
+            page.write_text('<span id="structfield.occurrence"><code>occurrence: usize</code></span>'
+                            + html[html.index("<details"):])
             self.assertIn("`occurrence`", reference([inventory], root))
+            good = page.read_text()
+            for stale in (good.replace("usize", "isize"), good.replace("<code>occurrence: usize</code>", "")):
+                page.write_text(stale)
+                with self.assertRaisesRegex(ValueError, "field"):
+                    reference([inventory], root)
+            page.write_text(good)
             index["11"]["name"] = "mismatched"
             inventory.write_text(json.dumps(self.report))
             with self.assertRaisesRegex(ValueError, "field"):
                 reference([inventory], root)
 
-    def test_tuple_without_field_anchors_needs_complete_arity(self):
-        """Undocumented tuple fields appear only in the variant's type list."""
-        html = self.eq_reference_fixture()
-        html = html.replace('<span id="variant.Known.field.0" class="section-header"></span>', '')
+    def test_named_variant_field_requires_matching_type_link(self):
+        """Identical leaf names do not identify a type across modules."""
+        html = self.eq_reference_fixture().replace("Known(usize)", "Known")
         index = self.report["index"]
-        index["9"]["inner"]["variant"]["kind"]["tuple"].append(12)
-        index["12"] = dict(index["11"], name="1")
+        index["9"]["inner"]["variant"]["kind"] = {"struct": {"fields": [11], "has_stripped_fields": False}}
+        index["11"]["name"] = "payload"
+        index["11"]["inner"]["struct_field"] = {
+            "resolved_path": {"id": 14, "path": "left::Slot", "args": None}}
+        self.report["paths"]["14"] = {"crate_id": 0, "kind": "struct", "path": ["geometry", "left", "Slot"]}
+        html = html.replace("Known.field.0", "Known.field.payload").replace(
+            "0: usize", 'payload: <a title="struct geometry::left::Slot">Slot</a>')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "html"
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root.parent / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            page.write_text(html)
+            self.assertIn("`Known.payload`", reference([inventory], root))
+            output = root.parent / "output"
+            for stale in (html.replace("::left::", "::right::"), html.replace(">Slot<", ">Other<"),
+                          html.replace("payload: ", "old: "), html.replace("title=", "data-title=")):
+                page.write_text(stale)
+                with self.assertRaisesRegex(ValueError, "field"):
+                    reference([inventory], root, annotated_root=output)
+                self.assertFalse(output.exists())
+
+    def test_projected_field_checks_trait_and_local_reexport(self):
+        """A projection can mix an inlined type and an unlinked external trait."""
+        html = self.eq_reference_fixture().replace(self.tuple_field, "")
+        index = self.report["index"]
+        index["1"]["inner"] = {"module": {"items": [15]}}
+        index["15"] = {"crate_id": 0, "attrs": [], "inner": {"use": {"name": "Flags", "id": 13, "is_glob": False}}}
+        self.report["external_crates"] = {"1": {"html_root_url": None}}
+        self.report["paths"]["13"] = {"crate_id": 1, "kind": "struct", "path": ["flags", "Flags"]}
+        self.report["paths"]["14"] = {"crate_id": 1, "kind": "trait", "path": ["flags", "PublicFlags"]}
+        index["11"]["inner"]["struct_field"] = {"qualified_path": {
+            "self_type": {"resolved_path": {"id": 13, "path": "Flags", "args": None}},
+            "trait": {"id": 14, "path": "flags::PublicFlags", "args": None},
+            "name": "Internal", "args": None}}
+        html = html.replace("Known(usize)", 'Known(&lt;<a title="struct geometry::Flags">Flags</a>'
+                            ' as PublicFlags&gt;::Internal)')
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             page = root / "geometry/root/enum.Root.html"
             page.parent.mkdir(parents=True)
             inventory = root / "private.json"
             inventory.write_text(json.dumps(self.report))
-            for types in ["(u8, u16), fn(usize, usize) -&gt; (u32, u32)",
-                          "Result&lt;u8, <a>usize</a>&gt;, [u8; 2]",
-                          "u8", "u8, u8, u8", "u8, Vec&lt;u8"]:
-                with self.subTest(types=types):
-                    heading = f'<h3 class="code-header">Known({types})</h3>'
-                    page.write_text(html.replace("</section>", heading + "</section>", 1))
-                    if types.startswith(("(", "Result")):
-                        self.assertIn("`Known.0`, `Known.1`", reference([inventory], root))
-                    else:
-                        with self.assertRaisesRegex(ValueError, "field"):
-                            reference([inventory], root)
+            page.write_text(html)
+            self.assertIn("`Known.0`", reference([inventory], root))
+            for stale in (html.replace("Internal", "External"), html.replace("PublicFlags", "Other"),
+                          html.replace("geometry::Flags", "outside::Flags"),
+                          html.replace("PublicFlags", '<a title="trait other::PublicFlags">PublicFlags</a>')):
+                page.write_text(stale)
+                with self.assertRaisesRegex(ValueError, "field"):
+                    reference([inventory], root)
+            page.write_text(html)
+            index["11"]["inner"]["struct_field"] = {"unknown": {}}
+            inventory.write_text(json.dumps(self.report))
+            with self.assertRaisesRegex(ValueError, "unsupported field"):
+                reference([inventory], root)
+
+    def test_tuple_without_field_anchors_needs_complete_arity(self):
+        """Undocumented tuple fields appear only in the variant's type list."""
+        html = self.eq_reference_fixture()
+        html = html.replace(self.tuple_field, '')
+        index = self.report["index"]
+        index["9"]["inner"]["variant"]["kind"]["tuple"].append(12)
+        index["12"] = dict(index["11"], name="1")
+        pair = {"tuple": [{"primitive": "u8"}, {"primitive": "u16"}]}
+        pointer = {"function_pointer": {
+            "sig": {"inputs": [["_", {"primitive": "usize"}]] * 2,
+                    "output": {"tuple": [{"primitive": "u32"}] * 2}, "is_c_variadic": False},
+            "generic_params": [],
+            "header": {"is_const": False, "is_unsafe": False, "is_async": False, "abi": "Rust"},
+        }}
+        self.report["paths"]["13"] = {"crate_id": 1, "kind": "enum", "path": ["core", "result", "Result"]}
+        result = {"resolved_path": {"id": 13, "path": "Result", "args": {"angle_bracketed": {
+            "args": [{"type": {"primitive": p}} for p in ("u8", "usize")], "constraints": []}}}}
+        array = {"array": {"type": {"primitive": "u8"}, "len": "2"}}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            for types, fields in [
+                ("(u8, u16), fn(usize, usize) -&gt; (u32, u32)", (pair, pointer)),
+                ('<a title="enum core::result::Result">Result</a>&lt;u8, <a>usize</a>&gt;, [u8; 2]', (result, array)),
+            ]:
+                for key, field in zip(("11", "12"), fields):
+                    index[key]["inner"] = {"struct_field": field}
+                inventory.write_text(json.dumps(self.report))
+                good = html.replace("<h3>Known(usize)</h3>", f'<h3 class="code-header">Known({types})</h3>')
+                page.write_text(good)
+                self.assertIn("`Known.0`, `Known.1`", reference([inventory], root))
+                for stale in ("u8", "u8, u8, u8", "u8, Vec&lt;u8", types.replace("usize", "isize"),
+                              types.replace("u16", "u32").replace("; 2", "; 3")):
+                    with self.subTest(stale=stale), self.assertRaisesRegex(ValueError, "field"):
+                        page.write_text(good.replace(types, stale))
+                        reference([inventory], root)
 
     def test_tuple_anchors_do_not_excuse_a_stale_heading(self):
         """Every rendered tuple position must agree with the JSON even when anchors exist."""
         html = self.eq_reference_fixture()
+        self.report["index"]["11"]["inner"]["struct_field"] = {
+            "tuple": [{"primitive": "u8"}, {"primitive": "u16"}]}
+        html = html.replace("0: usize", "0: (u8, u16)")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             page = root / "geometry/root/enum.Root.html"
@@ -974,10 +1062,10 @@ class DerivedMethodTests(unittest.TestCase):
             inventory = root / "private.json"
             inventory.write_text(json.dumps(self.report))
             for signature in ["Known((u8, u16))", "Known(u8, u16)", "Known()", "Known",
-                              "Other(u8)", "Known(u8, Vec&lt;u8)"]:
+                              "Other(u8)", "Known(u8, Vec&lt;u8)", "Known((u8, i16))"]:
                 with self.subTest(signature=signature):
                     heading = f'<h3 class="code-header">{signature}</h3>'
-                    page.write_text(html.replace("</section>", heading + "</section>", 1))
+                    page.write_text(html.replace("<h3>Known(usize)</h3>", heading))
                     if signature == "Known((u8, u16))":
                         self.assertIn("`Known.0`", reference([inventory], root))
                     else:
@@ -1091,7 +1179,9 @@ class DerivedMethodTests(unittest.TestCase):
             page = crate / "enum.Heap.html"
             good = page.read_text()
             for broken in (good.replace("Heap", "Other"), good.replace("Known.field.0", "Known.field.1"),
-                           good.replace("trait.Eq", "trait.Other")):
+                           good.replace("trait.Eq", "trait.Other"),
+                           good.replace("Known(usize)", "Known(isize)"),
+                           good.replace("0: usize", "0: isize")):
                 with self.subTest(broken=broken), self.assertRaises(ValueError):
                     page.write_text(broken)
                     reference([inventory], root, exports=True)
@@ -1139,7 +1229,7 @@ class DerivedMethodTests(unittest.TestCase):
         """A tuple position needs a real field declaration from the inventory."""
         owner = {"inner": {"struct": {"kind": {"tuple": [4]}}}}
         index = {"4": {"name": "0", "inner": {"struct_field": {"primitive": "u32"}}}}
-        self.assertEqual(eq_fields(index, owner), ["0"])
+        self.assertEqual(eq_fields(index, owner), [("0", {"primitive": "u32"})])
         index["4"]["inner"] = {"function": {}}
         with self.assertRaisesRegex(ValueError, "field"):
             eq_fields(index, owner)

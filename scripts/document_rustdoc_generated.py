@@ -12,6 +12,9 @@ The input pages stay unchanged. Supplementary notes supply no coverage to
 check_rustdoc_derived.py. Run that checker separately for all raw gaps.
 Use a fresh HTML tree. Local Eq assertions on unlisted defining pages or,
 with --exports, extra owner copies indicate mismatched inputs.
+For equality assertions, compare the rendered field signatures and type
+titles with JSON. Unlinked external types expose only their printed names.
+A matching page cannot establish the identity of the entire build.
 """
 
 import argparse
@@ -59,7 +62,9 @@ def fields(index, shape):
         item = index.get(str(key))
         if not item or "struct_field" not in item["inner"] or not item.get("name"):
             raise ValueError(f"invalid field reference {key}")
-        result.append(item["name"])
+        if "tuple" in shape and item["name"] != str(len(result)):
+            raise ValueError(f"invalid tuple field position for {key}")
+        result.append((item["name"], item["inner"]["struct_field"]))
     return result
 
 
@@ -74,8 +79,8 @@ def eq_fields(index, owner):
     result = []
     for key in data["variants"]:
         variant = index[str(key)]
-        for field in fields(index, variant["inner"]["variant"]["kind"]):
-            result.append(variant["name"] + "." + field)
+        for field, ty in fields(index, variant["inner"]["variant"]["kind"]):
+            result.append((variant["name"] + "." + field, ty))
     return result
 
 
@@ -92,72 +97,168 @@ def check_eq_assertion(title, member):
         raise ValueError(f"{title} changed Eq field assertion")
 
 
-def tuple_arity(payload):
-    """Count top-level types in Rustdoc's tuple payload, excluding nested commas."""
-    closing = {"(": ")", "[": "]", "<": ">", "{": "}"}
-    stack = []
-    count = 0
-    start = 0
-    for i, char in enumerate(payload):
-        if char in closing:
-            stack.append(closing[char])
-        elif char == ">" and i and payload[i - 1] == "-":
-            continue
-        elif char in ")]>}":
-            if not stack or stack.pop() != char:
-                raise ValueError("unbalanced tuple field type")
-        elif char == "," and not stack:
-            if not payload[start:i].strip():
-                raise ValueError("empty tuple field type")
-            start = i + 1
-            count += 1
-    if stack:
-        raise ValueError("incomplete tuple field type")
-    return count + bool(payload[start:].strip())
+def field_titles(report):
+    """Resolve type links using the defining path and direct crate-root exports.
+
+    Dependencies without a documentation URL may appear as unlinked text in
+    --no-deps builds. An inlined export can instead link to this crate's copy.
+    """
+    index = report["index"]
+    root = index[str(report["root"])]
+    exports = defaultdict(set)
+    for key in root.get("inner", {}).get("module", {}).get("items", []):
+        use = index[str(key)]["inner"].get("use")
+        if use and not use["is_glob"]:
+            exports[str(use["id"])].add(root["name"] + "::" + use["name"])
+
+    def titles(key):
+        """Return permitted titles, including None for an unlinked dependency."""
+        target = report["paths"].get(key)
+        if not target:
+            raise ValueError(f"unresolved field type {key}")
+        kind = "type" if target["kind"] == "type_alias" else target["kind"]
+        names = {"::".join(target["path"])}
+        dependency = report.get("external_crates", {}).get(str(target["crate_id"]))
+        if dependency:
+            names.update(exports.get(key, ()))
+        choices = {kind + " " + name for name in names}
+        if dependency and not dependency["html_root_url"] and key not in exports:
+            choices.add(None)
+        return choices
+
+    return titles
 
 
-def check_field_anchors(title, names, variants, parser):
-    """Check the complete field list even if a rename preserved the derive line.
+def field_type(ty, titles, links):
+    """Render the reviewed Rustdoc JSON types and collect resolved titles in display order.
 
-    Verify empty variants even when the same enum has payloads elsewhere.
+    Rustdoc shortens paths in signatures. The link title identifies the defining
+    item even when two modules export types with the same final component.
+    Reject new forms until their rendered spelling has been checked.
+    """
+    def render(child):
+        """Append nested link expectations in the same order as the text."""
+        return field_type(child, titles, links)
+
+    if len(ty) != 1:
+        raise ValueError(f"invalid field type {ty}")
+    kind, value = next(iter(ty.items()))
+    if kind in ("primitive", "generic"):
+        return value
+    if kind == "tuple":
+        return "(" + ", ".join(map(render, value)) + (",)" if len(value) == 1 else ")")
+    if kind == "slice":
+        return "[" + render(value) + "]"
+    if kind == "array":
+        return f"[{render(value['type'])}; {value['len']}]"
+    if kind == "raw_pointer":
+        return ("*mut " if value["is_mutable"] else "*const ") + render(value["type"])
+    if kind == "borrowed_ref":
+        lifetime = value["lifetime"] + " " if value["lifetime"] else ""
+        return "&" + lifetime + ("mut " if value["is_mutable"] else "") + render(value["type"])
+    if kind == "function_pointer":
+        sig = value["sig"]
+        if (not value["generic_params"] and not sig["is_c_variadic"]
+                and value["header"] == {"abi": "Rust", "is_const": False, "is_unsafe": False, "is_async": False}):
+            inputs = ", ".join(render(t) for _, t in sig["inputs"])
+            return f"fn({inputs})" + (" -> " + render(sig["output"]) if sig["output"] else "")
+    if kind == "qualified_path" and value["trait"] and value["args"] is None:
+        owner = render(value["self_type"])
+        trait = render({"resolved_path": value["trait"]})
+        return f"<{owner} as {trait}>::{value['name']}"
+    if kind == "resolved_path":
+        links.append(titles(str(value["id"])))
+        name = value["path"].split("::")[-1]
+        if value["args"] is None:
+            return name
+        args = value["args"].get("angle_bracketed")
+        if args and not args["constraints"]:
+            params = []
+            for arg in args["args"]:
+                if "type" in arg:
+                    params.append(render(arg["type"]))
+                elif "lifetime" in arg:
+                    params.append(arg["lifetime"])
+                elif "const" in arg and (arg["const"]["is_literal"] or arg["const"]["expr"].isidentifier()):
+                    params.append(arg["const"]["expr"])
+                else:
+                    raise ValueError(f"unsupported field argument {arg}")
+            return name + ("<" + ", ".join(params) + ">" if params else "")
+    raise ValueError(f"unsupported field type {ty}")
+
+
+def check_field_signature(title, actual, text, links):
+    """Ignore spacing between tokens while preserving identifiers and type order."""
+    def tokens(signature):
+        """Keep adjacent words distinct even when punctuation is unspaced."""
+        return re.findall(r"\w+|\S", signature)
+
+    if actual and tokens(actual[0]) == tokens(text):
+        rendered = iter(actual[1])
+        link = next(rendered, None)
+        for choices in links:
+            if link in choices:
+                link = next(rendered, None)
+            elif None not in choices:
+                break
+        else:
+            if link is None:
+                return
+    raise ValueError(f"{title} field anchors require {(text, links)}, found {actual}")
+
+
+def check_field_anchors(title, fields, variants, parser, titles):
+    """Check every field and empty variant on this copy of the owner page.
+
     Rustdoc omits all field anchors for a tuple variant without field prose.
-    Check the positional field count against the heading in both cases.
+    Require the complete tuple heading in either case, plus every individual
+    field signature if any are present.
     """
     expected_variants = Counter("variant." + name for name in variants)
     actual_variants = {k: n for k, n in parser.ids.items() if re.fullmatch(r"variant\.[^.]+", k)}
     if actual_variants != expected_variants or any(n != 1 for n in expected_variants.values()):
         raise ValueError(f"{title} variant anchors disagree with the inventory")
-    expected = Counter(
-        "variant." + name.replace(".", ".field.") if "." in name else "structfield." + name
-        for name in names
-    )
+    expected = {}
+    tuples = defaultdict(list)
+    for name, ty in fields:
+        variant, _, label = name.rpartition(".")
+        key = f"variant.{variant}.field.{label}" if variant else "structfield." + label
+        if key in expected:
+            raise ValueError(f"{title} duplicate field {key}")
+        links = []
+        text = field_type(ty, titles, links)
+        expected[key] = (f"{label}: {text}", links)
+        if variant and label.isdigit():
+            tuples[variant].append((text, links))
+
     actual = {key: count for key, count in parser.ids.items()
               if key.startswith("structfield.") or re.fullmatch(r"variant\.[^.]+\.field\.[^.]+", key)}
     for variant, heading in parser.variants.items():
+        if heading[0].startswith(variant + "(") and variant not in tuples:
+            check_field_signature(title, heading, variant + "()", [])
+    for variant, slots in tuples.items():
+        text = variant + "(" + ", ".join(t for t, _ in slots) + ")"
+        links = [link for _, targets in slots for link in targets]
+        check_field_signature(title, parser.variants.get(variant), text, links)
         prefix = f"variant.{variant}.field."
-        anchors = {key for key in actual if key.startswith(prefix)}
-        if heading.startswith(variant + "("):
-            if not heading.endswith(")") or parser.ids["variant." + variant] != 1:
-                raise ValueError(f"{title} ambiguous tuple field list for {variant}")
-            arity = tuple_arity(heading[len(variant) + 1:-1])
-            positions = {prefix + str(slot) for slot in range(arity)}
-            if anchors and anchors != positions:
-                raise ValueError(f"{title} tuple field anchors disagree with the heading for {variant}")
-            if not anchors:
-                actual.update(dict.fromkeys(positions, 1))
-        elif any(key[len(prefix):].isdigit() for key in anchors):
-            raise ValueError(f"{title} positional fields require a tuple heading for {variant}")
-    if any(count != 1 for count in expected.values()) or actual != expected:
+        if not any(key.startswith(prefix) for key in actual):
+            for i in range(len(slots)):
+                del expected[prefix + str(i)]
+    if actual != dict.fromkeys(expected, 1):
         raise ValueError(f"{title} field anchors disagree with the inventory")
+    for key, (text, links) in expected.items():
+        check_field_signature(title, parser.fields.get(key), text, links)
 
 
 class NoteLocations(MemberDocs):
-    """Remember where Rustdoc ends each trait signature, before any prose."""
+    """Collect field signatures and locate the end of each generated trait member."""
 
     def __init__(self, *, associated_types):
         """Collect positions separately for methods and associated types."""
         super().__init__(associated_types=associated_types)
         self.locations = {}
+        self.fields = {}
+        self.field = None
         self.variants = {}
         self.variant = None
         self.payload = None
@@ -165,14 +266,22 @@ class NoteLocations(MemberDocs):
     def handle_starttag(self, tag, attrs):
         """Follow a variant's heading independently of the links in its types."""
         super().handle_starttag(tag, attrs)
-        if tag == "aside" and "generated-member-note" in dict(attrs).get("class", "").split():
+        attrs = dict(attrs)
+        if tag == "aside" and "generated-member-note" in attrs.get("class", "").split():
             raise ValueError("owner page already annotated")
         if tag == "section":
-            anchor = dict(attrs).get("id", "")
+            anchor = attrs.get("id", "")
             if anchor.startswith("variant."):
                 self.variant = anchor.removeprefix("variant.")
-        elif self.variant and tag == "h3":
+        elif tag == "span":
+            anchor = attrs.get("id", "")
+            if anchor.startswith("structfield.") or re.fullmatch(r"variant\.[^.]+\.field\.[^.]+", anchor):
+                self.field = anchor
+        elif (self.variant and tag == "h3") or (self.field and tag == "code"):
             self.payload = []
+            self.links = []
+        elif self.payload is not None and tag == "a" and "title" in attrs:
+            self.links.append(attrs["title"])
 
     def handle_data(self, data):
         """Collect decoded Rust types, including text split by links."""
@@ -182,9 +291,14 @@ class NoteLocations(MemberDocs):
 
     def handle_endtag(self, tag):
         """A toggle wraps the signature in a summary. Other sections stand alone."""
-        if tag == "h3" and self.payload is not None:
-            self.variants[self.variant] = "".join(self.payload).strip()
+        if self.payload is not None and tag in ("h3", "code"):
+            signatures, key = (self.variants, self.variant) if tag == "h3" else (self.fields, self.field)
+            if not key or key in signatures:
+                raise ValueError(f"ambiguous field signature for {key}")
+            signatures[key] = ("".join(self.payload).strip(), self.links)
             self.payload = None
+        if tag == "span":
+            self.field = None
         if tag == "section":
             self.variant = None
         if tag == "section" and self.signature and self.anchor:
@@ -362,6 +476,7 @@ def crate_notes(report, root, annotations, *, exports):
     if not (root / crate).resolve().is_relative_to(root.resolve()):
         raise ValueError(f"crate outside documentation tree {crate}")
     rows = defaultdict(dict)
+    titles = field_titles(report)
     for kind in ("function", "assoc_type"):
         pages = defaultdict(list)
         for page, key, owner, member in derived_definitions(report, kind):
@@ -399,9 +514,11 @@ def crate_notes(report, root, annotations, *, exports):
                     raise ValueError(f"{title} duplicate {trait}::{name}")
                 if (trait, name) in EQ_CHECKS:
                     check_eq_assertion(title, member)
-                    names = eq_fields(index, index[owner])
+                    payload = eq_fields(index, index[owner])
                     variants = index[owner]["inner"].get("enum", {}).get("variants", [])
-                    check_field_anchors(title, names, (index[str(v)]["name"] for v in variants), parser)
+                    check_field_anchors(title, payload, (index[str(v)]["name"] for v in variants),
+                                        parser, titles)
+                    names = [name for name, _ in payload]
                     if names:
                         note = "Requires `Eq` for the types of " + ", ".join(f"`{n}`" for n in names) + "."
                     else:

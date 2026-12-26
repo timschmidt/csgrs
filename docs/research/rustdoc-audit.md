@@ -65732,14 +65732,73 @@ Local evidence on `rustdoc-reload-20261226` at
 manifest digest
 `4ab6310830f2964867086751fb8f6a522cb5ad3dd3b47ffd002a2185fd369eaf`.
 
+## Field types in generated equality notes (26 December 2026)
+
+**Reproduction.** At `9a31475bb9f976d4ccea40b719f48d428dcfc6b4`,
+a field could change from `usize` to `isize` while the derive line,
+field name and tuple arity stayed fixed. The companion published
+all 16 mismatched combinations of the two builds across defining and
+export views on Rust 1.88.0, 1.95.0, 1.98.1 and nightly. It also
+accepted 36 separate single-field changes across those compilers.
+In 12 cases only the inline enum page was stale.
+
+**Review.** Under P35–P37, followed the Eq inventory, rendered
+signatures, export copies and publication checks in
+`scripts/document_rustdoc_generated.py` and the affected fixtures in
+`scripts/test-rustdoc-fields.py`. The field inventory now retains the
+type of every position. Check the field label and type tokens in
+each rendered field signature. Compare the entire tuple heading even
+when Rustdoc emits field anchors. When there are none, the heading
+must account for every tuple position in order. Resolved names use
+link titles from the defining path or a direct dependency re-export
+with the same item ID. Unsupported type forms stop publication.
+
+**Evidence.** All 16 matched build pairs and all 36 matched variants
+passed. All 52 mismatches failed before publication. Nightly
+`8006091eb` built private HTML and JSON with hidden items and Rustdoc
+warnings denied. Verified 98 distinct report files against their
+hashes. Counts of fields and definitions exclude inlined copies.
+The last column includes them. Every generated index and annotated
+copy passed verification.
+
+| Libraries and features | Fields | Local Eq assertions | Rendered Eq assertions |
+| --- | ---: | ---: | ---: |
+| 26 workspace, no defaults | 3,032 | 744 | 745 |
+| 26 workspace, defaults | 3,057 | 751 | 752 |
+| 26 workspace, all | 4,721 | 1,004 | 1,005 |
+| 20 independent, all | 548 | 90 | 90 |
+
+The all-feature workspace Markdown and all 25,772 files from the
+parent's annotated copy matched byte for byte. The companion still
+includes 96 binding notes. All 59 field tests passed on Rust 1.95.0
+and nightly, along with six expanded-test checks, 17 scope tests,
+13 archive tests and ten property ledger tests. An external
+`alumina-runtime` deprecation warning remains. Full CI was waived.
+
+**Limits.** In a build without dependency docs, an external path
+without an HTML root or local export can render as plain text.
+The all-feature reports contained 226 resolved type positions
+eligible for this fallback. Matching text cannot distinguish
+unlinked namesakes or changes behind a type alias. These checks
+establish agreement of the reviewed signatures. They do not
+authenticate a build or supply direct prose. The 90 independent
+equality gaps and 19 other Voxelis gaps remain in the raw reports.
+No Rust API changed.
+
+Local evidence branch `rustdoc-payload-20261226` at
+`7a662bac11a1788b65e3f8afd2018072607c3de8` retains
+`docs/evidence/2026-12-26-payload`
+(74 files, 361,656 bytes, digest `a9818cacea563aa38a4d8e797cd66b80825d307054269237687c0c3b7a2f9b44`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory. Extend the [library checks](#generated-equality-checks-across-all-library-targets-26-december-2026)
 to non-library targets beyond the Hypercurve, HyperBREP and HyperBREP I/O
-host builds above. Compare rendered payload types when field names alone
-cannot distinguish builds.
+host builds above. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
+investigate how to verify build provenance when external types
+render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.
 Measure [native replay](#native-sweep-replay-and-source-tables-26-december-2026)
 on cuboids as the remaining vertex, pcurve, use-count and topology
