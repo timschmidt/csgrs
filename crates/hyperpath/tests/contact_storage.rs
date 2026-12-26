@@ -1375,3 +1375,69 @@ fn algebraic_shuffled_visits() {
         check(run, if cfg!(debug_assertions) { 1033 } else { 1021 }, 93, 8);
     }
 }
+
+/// Reject the 3×3 integer multiplication matrix for x = 3t² on
+/// 2t³ = 1. The refusal must reach the line scheduler. Retry must
+/// isolate the positive solution of 4x³ = 27 on the same branch.
+#[test]
+fn contact_solver_matrix() {
+    let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
+    let one = r(1).exact_rational_ref().unwrap().to_big_integer().unwrap();
+    let matrix = Layout::for_value(&[(); 9].map(|_| one.clone()));
+    for policy in POLICIES {
+        let lines = [line(policy)(0, 1, 3, 1)];
+        let run = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
+        assert_eq!(
+            refuse(matrix, run).unwrap_err(),
+            LineCubicBezierArrangementError::ContactFailure(
+                BezierContactFailure::StorageUnavailable
+            )
+        );
+        let retry = run().unwrap();
+        assert_eq!(retry.algebraic_breakpoints.len(), 1);
+        let visit = &retry.algebraic_breakpoints[0];
+        let x = &visit
+            .point_image
+            .x
+            .representation
+            .as_ref()
+            .unwrap()
+            .interval;
+        let residual = |z: &hyperreal::Real| r(4) * z * z * z - r(27);
+        assert_eq!(x.distinct_root_count, 1);
+        assert!(r(0) < x.lower && x.upper < r(3));
+        assert!(residual(&x.lower) < r(0) && residual(&x.upper) > r(0));
+    }
+}
+
+/// The support clip has two inverse equations. Refusing analysis
+/// of the first must leave neither a partial overlap nor a spurious
+/// disjoint report. Both middle roots must still split the retry's spans.
+#[test]
+fn contact_solver_analysis() {
+    let curves = [CubicBezier::new(p(0, 0), p(1, 0), p(7, 0), p(8, 0))];
+    for policy in POLICIES {
+        let lines = [line(policy)(2, 0, 6, 0)];
+        let run = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
+        assert_eq!(
+            refuse(Layout::new::<hypersolve::ConstraintFacts>(), run).unwrap_err(),
+            LineCubicBezierArrangementError::ContactFailure(
+                BezierContactFailure::StorageUnavailable
+            )
+        );
+        let retry = run().unwrap();
+        let boundaries = &retry.support_overlaps[0].overlap.inverse_boundary_roots;
+        assert_eq!(boundaries.len(), 2);
+        for (boundary, value) in boundaries.iter().zip([2, 6]) {
+            assert_eq!(boundary.value, r(value));
+            assert_eq!(boundary.roots.len(), 3);
+            let bracket = &boundary.roots[1].parameter.interval;
+            assert!(r(0) < bracket.lower && bracket.upper < r(1));
+        }
+        assert_eq!(
+            retry.algebraic_overlap_breakpoint_sequences[0].breakpoints,
+            [1, 4]
+        );
+        assert_eq!(retry.algebraic_overlap_source_spans.len(), 6);
+    }
+}

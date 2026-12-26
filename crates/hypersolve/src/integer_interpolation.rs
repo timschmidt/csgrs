@@ -34,10 +34,6 @@ pub(crate) fn primitive_integer_polynomial(polynomial: &[Real]) -> Option<Vec<Re
 
 /// Return the positive-leading primitive GCD over the rationals, using modular images followed by
 /// a signed pseudo-remainder fallback. Two zero inputs give one zero coefficient.
-pub(crate) fn primitive_integer_polynomial_gcd(left: &[Real], right: &[Real]) -> Option<Vec<Real>> {
-    primitive_gcd_rows(left, right).ok().flatten()
-}
-
 /// Clear two rational rows, keeping storage failure separate from a field
 /// coefficient. Only an inconclusive modular image permits the exact
 /// pseudo-remainder fallback. Empty input represents the zero polynomial.
@@ -1304,7 +1300,7 @@ mod tests {
         ];
 
         assert_eq!(
-            primitive_integer_polynomial_gcd(&left, &right),
+            primitive_gcd_rows(&left, &right).unwrap(),
             Some(vec![real(-2), real(1)])
         );
     }
@@ -1354,7 +1350,7 @@ mod tests {
         right[0] = real(3);
         right[127] = real(128);
         assert_eq!(
-            primitive_integer_polynomial_gcd(&left, &right),
+            primitive_gcd_rows(&left, &right).unwrap(),
             Some(vec![Real::one()])
         );
     }
@@ -1380,7 +1376,7 @@ mod tests {
         let left = [real(-6), real(1), real(1)];
         let right = [real(-2), real(1), real(-2), real(1)];
         assert_eq!(
-            primitive_integer_polynomial_gcd(&left, &right),
+            primitive_gcd_rows(&left, &right).unwrap(),
             Some(shared.to_vec())
         );
     }
@@ -1602,7 +1598,7 @@ mod tests {
             let expected = as_reals(factor);
 
             prop_assert_eq!(
-                primitive_integer_polynomial_gcd(&as_reals(left), &as_reals(right)),
+                primitive_gcd_rows(&as_reals(left), &as_reals(right)).unwrap(),
                 Some(expected),
             );
         }

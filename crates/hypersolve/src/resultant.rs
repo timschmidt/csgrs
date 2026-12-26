@@ -12,12 +12,13 @@
 use hyperreal::{CertifiedRealSign, Rational, Real, RealSign, ZeroKnowledge};
 use num::Integer;
 use num::{BigInt, One, Zero};
+use std::collections::TryReserveError;
 
 use crate::bareiss::{
     BareissDeterminantReport, BareissError, determinant_bareiss,
     determinant_integer_polynomial_matrix,
 };
-use crate::integer_interpolation::primitive_integer_polynomial;
+use crate::integer_interpolation::{real_row, reserved_row, sturm_primitive_row};
 use crate::policy_division::strict_exact_zero_for_storage;
 
 /// Failure mode for exact univariate resultant construction.
@@ -350,38 +351,28 @@ pub(crate) fn resultant_exact_rational_polynomials_value(
 /// and differs from the Sylvester resultant only by a source-leading-
 /// coefficient power that is constant across `y`. Clearing all entries of the
 /// two multiplication matrices with one shared scale keeps the determinant
-/// polynomial integral and preserves its roots.
+/// polynomial integral and preserves its roots. Only `Ok(None)` permits
+/// an arithmetic fallback. A refused row or matrix stops the image proof.
+/// Individual integer magnitudes and determinant arithmetic still allocate
+/// separately.
 pub(crate) fn quotient_ring_resultant_polynomial(
     source: &[Real],
     numerator: &[Real],
     denominator: &[Real],
-) -> Result<Option<Vec<Real>>, std::collections::TryReserveError> {
-    quotient_ring_integer_norm(source, numerator, denominator)
-        .map(crate::integer_interpolation::real_row)
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    if source.len() < 2 || numerator.is_empty() || denominator.is_empty() {
+        return Ok(None);
+    }
+    let degree = source.len() - 1;
+    let relation_degree = numerator.len().max(denominator.len()) - 1;
+    let Some([top, bottom]) =
+        pseudo_quotient_multiplication_matrices(source, numerator, denominator, relation_degree)?
+    else {
+        return Ok(None);
+    };
+    determinant_linear_polynomial_matrix(&top, &bottom, degree)?
+        .map(real_row)
         .transpose()
-}
-
-/// Compute the integer norm before allocating its scalar output. A
-/// missing determinant permits interpolation. A refused output row
-/// must reach the caller without requesting a second determinant.
-fn quotient_ring_integer_norm(
-    source: &[Real],
-    numerator: &[Real],
-    denominator: &[Real],
-) -> Option<Vec<BigInt>> {
-    let degree = source.len().checked_sub(1)?;
-    if degree == 0 || numerator.is_empty() || denominator.is_empty() {
-        return None;
-    }
-    let matrix_entries = degree.checked_mul(degree)?;
-    let relation_degree = numerator.len().max(denominator.len()).checked_sub(1)?;
-    let (numerator_entries, denominator_entries) =
-        pseudo_quotient_multiplication_matrices(source, numerator, denominator, relation_degree)?;
-    if numerator_entries.len() != matrix_entries || denominator_entries.len() != matrix_entries {
-        return None;
-    }
-
-    determinant_linear_polynomial_matrix(&numerator_entries, &denominator_entries, degree)
 }
 
 /// Coefficient convention required by the consumer of a quotient-ring norm.
@@ -399,65 +390,72 @@ pub(crate) enum FiberNormScale {
 /// determinant of multiplication by that fiber in the source quotient ring,
 /// with the coefficient convention selected by `scale`. Matrix dimension is `deg(source)`; the fiber
 /// degree affects only polynomial-entry multiplication, not determinant size.
+/// A declined specialization returns `Ok(None)`. Failure to reserve a
+/// coefficient table or multiplication matrix is terminal for this attempt.
 pub(crate) fn quotient_ring_fiber_resultant_polynomial(
     source: &[Real],
     fiber_coefficients: &[Vec<Real>],
     max_source_degree: usize,
     scale: FiberNormScale,
-) -> Option<Vec<Real>> {
-    let degree = source.len().checked_sub(1)?;
-    // Keep the selected algebraic degree within the caller's work budget.
-    // Rational fields share fraction-free integer polynomial elimination;
-    // arbitrary exact coefficients retain the division-free subset fallback.
-    if degree == 0 || degree > max_source_degree || fiber_coefficients.is_empty() {
-        return None;
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    if source.len() < 2 || source.len() - 1 > max_source_degree || fiber_coefficients.is_empty() {
+        return Ok(None);
     }
-    let Some(rational_coefficients) = source
+    let degree = source.len() - 1;
+    let mut rationals = reserved_row(
+        fiber_coefficients
+            .iter()
+            .fold(source.len(), |n, row| n.saturating_add(row.len())),
+    )?;
+    for value in source.iter().chain(fiber_coefficients.iter().flatten()) {
+        let Some(rational) = value.exact_rational_ref() else {
+            return quotient_ring_fiber_resultant_polynomial_real(
+                source,
+                fiber_coefficients,
+                degree,
+            );
+        };
+        rationals.push(rational);
+    }
+    let mut integers = Vec::new();
+    Rational::write_primitive_bigint_ratio(&rationals, &mut integers)?;
+    drop(rationals);
+    let (source, coefficients) = integers.split_at(source.len());
+    let leading = &source[degree];
+    if leading.is_zero() {
+        return Ok(None);
+    }
+    let relation_degree = fiber_coefficients
         .iter()
-        .chain(fiber_coefficients.iter().flatten())
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()
-    else {
-        return quotient_ring_fiber_resultant_polynomial_real(source, fiber_coefficients, degree);
-    };
-    let mut integers = Rational::primitive_bigint_ratio(&rational_coefficients).into_iter();
-    let source = integers.by_ref().take(source.len()).collect::<Vec<_>>();
-    if source.len() != degree + 1 || source.last().is_none_or(BigInt::is_zero) {
-        return None;
-    }
-    let mut relations = Vec::with_capacity(fiber_coefficients.len());
-    for coefficients in fiber_coefficients {
-        let mut relation = integers
-            .by_ref()
-            .take(coefficients.len())
-            .collect::<Vec<_>>();
-        if relation.is_empty() {
-            relation.push(BigInt::zero());
-        }
-        relations.push(relation);
-    }
-    if integers.next().is_some() {
-        return None;
-    }
-    let relation_degree = relations
-        .iter()
-        .map(|relation| relation.len().saturating_sub(1))
-        .max()?;
-    let matrix_entries = degree.checked_mul(degree)?;
-    let mut polynomial_entries = vec![Vec::<BigInt>::new(); matrix_entries];
-    for (fiber_power, relation) in relations.iter().enumerate() {
-        let matrix = pseudo_quotient_multiplication_matrix(&source, relation, relation_degree)?;
-        if matrix.len() != matrix_entries {
-            return None;
-        }
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(1);
+    let mut polynomial_entries = polynomial_matrix(degree, fiber_coefficients.len())?;
+    let mut rest = coefficients;
+    for row in fiber_coefficients {
+        let (relation, tail) = rest.split_at(row.len());
+        rest = tail;
+        // Empty coefficient rows denote the constant zero relation.
+        let zero = BigInt::zero();
+        let relation = if relation.is_empty() {
+            std::slice::from_ref(&zero)
+        } else {
+            relation
+        };
+        let Some(matrix) =
+            pseudo_quotient_multiplication_matrix(source, relation, relation_degree)?
+        else {
+            return Ok(None);
+        };
         for (entry, coefficient) in polynomial_entries.iter_mut().zip(matrix) {
-            if entry.len() <= fiber_power {
-                entry.resize(fiber_power + 1, BigInt::zero());
-            }
-            entry[fiber_power] = coefficient;
+            entry.push(coefficient);
         }
     }
-    let mut polynomial = determinant_integer_polynomial_matrix(&polynomial_entries, degree)?;
+    let Some(mut polynomial) = determinant_integer_polynomial_matrix(polynomial_entries, degree)
+    else {
+        return Ok(None);
+    };
     while polynomial.len() > 1 && polynomial.last().is_some_and(BigInt::is_zero) {
         polynomial.pop();
     }
@@ -465,94 +463,96 @@ pub(crate) fn quotient_ring_fiber_resultant_polynomial(
         // Clearing denominators jointly sends the monic leading coefficient to L
         // and multiplies each relation by L. Pseudo-reduction multiplies every
         // matrix column by another L^relation_degree. Undo both in the determinant.
-        let leading = source.last()?.magnitude();
+        let leading = leading.magnitude();
         if leading.is_one() {
-            return Some(
-                polynomial
-                    .into_iter()
-                    .map(Rational::from_bigint)
-                    .map(Real::from)
-                    .collect(),
-            );
+            return real_row(polynomial).map(Some);
         }
         let column_scale = num::pow(leading.clone(), relation_degree) * leading;
         let denominator = num::pow(column_scale, degree);
-        return polynomial
-            .into_iter()
-            .map(|coefficient| {
-                Rational::from_bigint_fraction(coefficient, denominator.clone())
-                    .ok()
-                    .map(Real::from)
-            })
-            .collect();
+        let mut output = reserved_row(polynomial.len())?;
+        for coefficient in polynomial {
+            let Ok(value) = Rational::from_bigint_fraction(coefficient, denominator.clone()) else {
+                return Ok(None);
+            };
+            output.push(Real::from(value));
+        }
+        return Ok(Some(output));
     }
-    let polynomial = polynomial
-        .into_iter()
-        .map(Rational::from_bigint)
-        .map(Real::from)
-        .collect::<Vec<_>>();
-    primitive_integer_polynomial(&polynomial)
+    sturm_primitive_row(&real_row(polynomial)?)
 }
 
-/// Exact-`Real` counterpart of the primitive-integer quotient-ring norm.
-///
-/// The pseudo-reduction and subset determinant use only addition,
-/// subtraction, and multiplication. They therefore remain exact over the
-/// full canonical scalar and need neither coefficient-field division nor a
-/// primitive-element construction. The integer path above remains the hot
-/// representation for rational inputs.
+/// Reserve every row-major matrix entry and its ascending coefficient
+/// slots before filling any column. Saturating a square that exceeds
+/// usize forces the nonempty Vec layout to fail reservation.
+fn polynomial_matrix<T>(degree: usize, width: usize) -> Result<Vec<Vec<T>>, TryReserveError> {
+    let entries = degree.saturating_mul(degree);
+    let mut matrix = reserved_row(entries)?;
+    for _ in 0..entries {
+        matrix.push(reserved_row(width)?);
+    }
+    Ok(matrix)
+}
+
+/// Use the same pseudo-reduction for nonrational exact coefficients.
+/// The division-free determinant needs no field inversion. An invalid
+/// leading coefficient or missing determinant leaves this path undecided.
 fn quotient_ring_fiber_resultant_polynomial_real(
     source: &[Real],
     fiber_coefficients: &[Vec<Real>],
     degree: usize,
-) -> Option<Vec<Real>> {
-    if source.len() != degree + 1
-        || source
-            .last()
-            .is_none_or(|coefficient| coefficient.zero_status() == ZeroKnowledge::Zero)
-    {
-        return None;
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    if source.len() != degree + 1 || source[degree].zero_status() == ZeroKnowledge::Zero {
+        return Ok(None);
     }
     let relation_degree = fiber_coefficients
         .iter()
-        .map(|relation| relation.len().saturating_sub(1))
-        .max()?;
-    let matrix_entries = degree.checked_mul(degree)?;
-    let mut polynomial_entries = vec![Vec::<Real>::new(); matrix_entries];
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(1);
+    let mut polynomial_entries = polynomial_matrix(degree, fiber_coefficients.len())?;
     for (fiber_power, relation) in fiber_coefficients.iter().enumerate() {
-        let matrix = pseudo_quotient_multiplication_matrix_real(source, relation, relation_degree)?;
-        if matrix.len() != matrix_entries {
-            return None;
-        }
+        let Some(matrix) =
+            pseudo_quotient_multiplication_matrix_real(source, relation, relation_degree)?
+        else {
+            return Ok(None);
+        };
         for (entry, coefficient) in polynomial_entries.iter_mut().zip(matrix) {
-            if entry.len() <= fiber_power {
-                entry.resize(fiber_power + 1, Real::zero());
-            }
+            // Preserve the zero initialization used in the coefficient scan.
+            entry.resize(fiber_power + 1, Real::zero());
             entry[fiber_power] = coefficient;
         }
     }
-    let mut polynomial = determinant_polynomial_matrix_real(&polynomial_entries, degree)?;
+    let Some(mut polynomial) = determinant_polynomial_matrix_real(&polynomial_entries, degree)?
+    else {
+        return Ok(None);
+    };
     while polynomial.len() > 1 && polynomial.last().is_some_and(strict_exact_zero_for_storage) {
         polynomial.pop();
     }
-    Some(polynomial)
+    Ok(Some(polynomial))
 }
 
 /// Compute a division-free determinant over real-coefficient polynomials. Each subset of
 /// columns indexes the signed partial determinant for that many rows. State count grows as
-/// two to the matrix dimension.
+/// two to the matrix dimension. A dimension too wide for a subset mask
+/// declines the algorithm. A refused state table or partial is an error.
 fn determinant_polynomial_matrix_real(
     entries: &[Vec<Real>],
     dimension: usize,
-) -> Option<Vec<Real>> {
-    if entries.len() != dimension.checked_mul(dimension)? {
-        return None;
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    if dimension.checked_mul(dimension) != Some(entries.len()) || dimension >= usize::BITS as usize
+    {
+        return Ok(None);
     }
-    let state_count = 1usize.checked_shl(u32::try_from(dimension).ok()?)?;
-    let mut partials = vec![None; state_count];
-    partials[0] = Some(vec![Real::one()]);
+    let state_count = 1usize << dimension;
+    let mut partials = reserved_row(state_count)?;
+    partials.resize_with(state_count, || None);
+    let mut unit = reserved_row(1)?;
+    unit.push(Real::one());
+    partials[0] = Some(unit);
     for mask in 0..state_count {
-        let row = usize::try_from(mask.count_ones()).ok()?;
+        let row = mask.count_ones() as usize;
         if row == dimension {
             continue;
         }
@@ -560,7 +560,7 @@ fn determinant_polynomial_matrix_real(
             continue;
         };
         for column in 0..dimension {
-            let column_bit = 1usize.checked_shl(u32::try_from(column).ok()?)?;
+            let column_bit = 1usize << column;
             if mask & column_bit != 0 {
                 continue;
             }
@@ -573,9 +573,10 @@ fn determinant_polynomial_matrix_real(
             }
             let sign_is_negative = (mask >> (column + 1)).count_ones() % 2 != 0;
             let next_mask = mask | column_bit;
-            let next_length = partial.len().checked_add(entry.len())?.checked_sub(1)?;
-            let next = partials[next_mask].get_or_insert_with(|| vec![Real::zero(); next_length]);
+            let next_length = partial.len().saturating_add(entry.len() - 1);
+            let next = partials[next_mask].get_or_insert_with(Vec::new);
             if next.len() < next_length {
+                next.try_reserve_exact(next_length - next.len())?;
                 next.resize(next_length, Real::zero());
             }
             for (left_power, left) in partial.iter().enumerate() {
@@ -596,7 +597,12 @@ fn determinant_polynomial_matrix_real(
             }
         }
     }
-    partials.pop()?.or_else(|| Some(vec![Real::zero()]))
+    if let Some(result) = partials.pop().flatten() {
+        return Ok(Some(result));
+    }
+    let mut zero = reserved_row(1)?;
+    zero.push(Real::zero());
+    Ok(Some(zero))
 }
 
 /// Build row-major entries c−x·l from the paired integer arrays, requiring a full square
@@ -605,17 +611,22 @@ fn determinant_linear_polynomial_matrix(
     constants: &[BigInt],
     negative_linear_coefficients: &[BigInt],
     dimension: usize,
-) -> Option<Vec<BigInt>> {
-    let entries = dimension.checked_mul(dimension)?;
-    if constants.len() != entries || negative_linear_coefficients.len() != entries {
-        return None;
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    if dimension.checked_mul(dimension) != Some(constants.len())
+        || constants.len() != negative_linear_coefficients.len()
+    {
+        return Ok(None);
     }
-    let matrix = constants
-        .iter()
+    let mut matrix = polynomial_matrix(dimension, 2)?;
+    for ((entry, constant), linear) in matrix
+        .iter_mut()
+        .zip(constants)
         .zip(negative_linear_coefficients)
-        .map(|(constant, linear)| vec![constant.clone(), -linear])
-        .collect::<Vec<_>>();
-    determinant_integer_polynomial_matrix(&matrix, dimension)
+    {
+        entry.push(constant.clone());
+        entry.push(-linear);
+    }
+    Ok(determinant_integer_polynomial_matrix(matrix, dimension))
 }
 
 /// Ring authority for the one shared Bezout coefficient construction.
@@ -684,8 +695,9 @@ fn quotient_ring_resultant_samples(
     let degree = source.len().checked_sub(1)?;
     let matrix_entries = degree.checked_mul(degree)?;
     let relation_degree = numerator.len().max(denominator.len()).checked_sub(1)?;
-    let (numerator_entries, denominator_entries) =
-        pseudo_quotient_multiplication_matrices(source, numerator, denominator, relation_degree)?;
+    let [numerator_entries, denominator_entries] =
+        pseudo_quotient_multiplication_matrices(source, numerator, denominator, relation_degree)
+            .unwrap()?;
     let mut samples = Vec::with_capacity(degree + 1);
     let mut matrix = vec![BigInt::zero(); matrix_entries];
     for sample in 0..=degree {
@@ -767,23 +779,42 @@ fn pseudo_quotient_multiplication_matrices(
     first_relation: &[Real],
     second_relation: &[Real],
     relation_degree: usize,
-) -> Option<(Vec<BigInt>, Vec<BigInt>)> {
-    let source = source
-        .iter()
-        .map(|value| value.exact_rational_ref()?.to_big_integer())
-        .collect::<Option<Vec<_>>>()?;
-    let first_relation = first_relation
-        .iter()
-        .map(|value| value.exact_rational_ref()?.to_big_integer())
-        .collect::<Option<Vec<_>>>()?;
-    let second_relation = second_relation
-        .iter()
-        .map(|value| value.exact_rational_ref()?.to_big_integer())
-        .collect::<Option<Vec<_>>>()?;
-    Some((
-        pseudo_quotient_multiplication_matrix(&source, &first_relation, relation_degree)?,
-        pseudo_quotient_multiplication_matrix(&source, &second_relation, relation_degree)?,
-    ))
+) -> Result<Option<[Vec<BigInt>; 2]>, TryReserveError> {
+    let Some(source) = integer_coefficients(source)? else {
+        return Ok(None);
+    };
+    let Some(first) = integer_coefficients(first_relation)? else {
+        return Ok(None);
+    };
+    let Some(second) = integer_coefficients(second_relation)? else {
+        return Ok(None);
+    };
+    let Some(left) = pseudo_quotient_multiplication_matrix(&source, &first, relation_degree)?
+    else {
+        return Ok(None);
+    };
+    let Some(right) = pseudo_quotient_multiplication_matrix(&source, &second, relation_degree)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some([left, right]))
+}
+
+/// Copy only stored integral values, preserving signs, padding and the
+/// shared relation scale. Clearing each relation independently would
+/// change the roots of the image polynomial.
+fn integer_coefficients(row: &[Real]) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    let mut output = reserved_row(row.len())?;
+    for value in row {
+        let Some(integer) = value
+            .exact_rational_ref()
+            .and_then(Rational::to_big_integer)
+        else {
+            return Ok(None);
+        };
+        output.push(integer);
+    }
+    Ok(Some(output))
 }
 
 /// For each source-basis power, pseudo-reduce its product with the relation into a matrix
@@ -793,14 +824,21 @@ fn pseudo_quotient_multiplication_matrix(
     source: &[BigInt],
     relation: &[BigInt],
     relation_degree: usize,
-) -> Option<Vec<BigInt>> {
-    let degree = source.len().checked_sub(1)?;
-    let leading = source.last()?;
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    let Some((leading, lower)) = source.split_last() else {
+        return Ok(None);
+    };
+    let degree = lower.len();
+    if relation.len().saturating_sub(1) > relation_degree {
+        return Ok(None);
+    }
     if leading.is_zero() {
-        return None;
+        return Ok(None);
     }
 
-    let mut matrix = vec![BigInt::zero(); degree.checked_mul(degree)?];
+    let entries = degree.saturating_mul(degree);
+    let mut matrix = reserved_row(entries)?;
+    matrix.resize(entries, BigInt::zero());
     if relation.len() == 1 {
         let mut diagonal = relation[0].clone();
         for _ in 0..relation_degree {
@@ -809,11 +847,12 @@ fn pseudo_quotient_multiplication_matrix(
         for index in 0..degree {
             matrix[index * degree + index] = diagonal.clone();
         }
-        return Some(matrix);
+        return Ok(Some(matrix));
     }
 
-    let product_len = degree.checked_add(relation_degree)?;
-    let mut product = vec![BigInt::zero(); product_len];
+    let product_len = degree.saturating_add(relation_degree);
+    let mut product = reserved_row(product_len)?;
+    product.resize(product_len, BigInt::zero());
     for column in 0..degree {
         for (power, coefficient) in relation.iter().enumerate() {
             product[column + power] = coefficient.clone();
@@ -821,7 +860,7 @@ fn pseudo_quotient_multiplication_matrix(
         for power in (degree..product_len).rev() {
             // Stop a cancelled or exhausted scope between elimination steps.
             if crate::work_budget::exhaustion().is_some() {
-                return None;
+                return Ok(None);
             }
             let eliminand = product[power].clone();
             let shift = power - degree;
@@ -843,14 +882,14 @@ fn pseudo_quotient_multiplication_matrix(
                 .max()
                 .unwrap_or(0);
             if crate::work_budget::observe_coefficient_bits(bits).is_err() {
-                return None;
+                return Ok(None);
             }
         }
         for row in 0..degree {
             matrix[row * degree + column] = std::mem::take(&mut product[row]);
         }
     }
-    Some(matrix)
+    Ok(Some(matrix))
 }
 
 /// Build multiplication columns in the exact real coefficient ring using the same padded
@@ -860,14 +899,21 @@ fn pseudo_quotient_multiplication_matrix_real(
     source: &[Real],
     relation: &[Real],
     relation_degree: usize,
-) -> Option<Vec<Real>> {
-    let degree = source.len().checked_sub(1)?;
-    let leading = source.last()?;
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    let Some((leading, lower)) = source.split_last() else {
+        return Ok(None);
+    };
+    let degree = lower.len();
+    if relation.len().saturating_sub(1) > relation_degree {
+        return Ok(None);
+    }
     if leading.zero_status() == ZeroKnowledge::Zero {
-        return None;
+        return Ok(None);
     }
 
-    let mut matrix = vec![Real::zero(); degree.checked_mul(degree)?];
+    let entries = degree.saturating_mul(degree);
+    let mut matrix = reserved_row(entries)?;
+    matrix.resize(entries, Real::zero());
     if relation.len() == 1 {
         let mut diagonal = relation[0].clone();
         for _ in 0..relation_degree {
@@ -876,11 +922,12 @@ fn pseudo_quotient_multiplication_matrix_real(
         for index in 0..degree {
             matrix[index * degree + index] = diagonal.clone();
         }
-        return Some(matrix);
+        return Ok(Some(matrix));
     }
 
-    let product_len = degree.checked_add(relation_degree)?;
-    let mut product = vec![Real::zero(); product_len];
+    let product_len = degree.saturating_add(relation_degree);
+    let mut product = reserved_row(product_len)?;
+    product.resize(product_len, Real::zero());
     for column in 0..degree {
         for (power, coefficient) in relation.iter().enumerate() {
             product[column + power] = coefficient.clone();
@@ -888,7 +935,7 @@ fn pseudo_quotient_multiplication_matrix_real(
         for power in (degree..product_len).rev() {
             // Stop a cancelled or exhausted scope between elimination steps.
             if crate::work_budget::exhaustion().is_some() {
-                return None;
+                return Ok(None);
             }
             let eliminand = product[power].clone();
             let shift = power - degree;
@@ -909,7 +956,7 @@ fn pseudo_quotient_multiplication_matrix_real(
             matrix[row * degree + column] = std::mem::replace(&mut product[row], Real::zero());
         }
     }
-    Some(matrix)
+    Ok(Some(matrix))
 }
 
 /// Builds an exact fraction-free pseudo-remainder chain.
@@ -1617,7 +1664,7 @@ mod tests {
         let relation = [BigInt::from(3)];
 
         assert_eq!(
-            pseudo_quotient_multiplication_matrix(&source, &relation, 2),
+            pseudo_quotient_multiplication_matrix(&source, &relation, 2).unwrap(),
             Some(vec![
                 BigInt::from(12),
                 BigInt::zero(),

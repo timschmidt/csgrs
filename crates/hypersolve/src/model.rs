@@ -175,6 +175,8 @@ impl Problem {
     ///
     /// Borrows the source and builds structural facts, Jacobian sparsity and available
     /// polynomial forms. Reuse this analysis when replaying multiple candidate bindings.
+    /// This method uses ordinary allocating collections. To recover from a
+    /// refused analysis table, use `ProblemAnalysis::try_from(&problem)`.
     #[inline]
     pub fn analyze(&self) -> ProblemAnalysis<'_> {
         ProblemAnalysis::new(self)

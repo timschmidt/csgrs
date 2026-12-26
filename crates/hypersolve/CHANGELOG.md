@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `ProblemAnalysis::try_from(&problem)` to recover from a refused
+  analysis table, dependency row or label copy. `Problem::analyze`
+  keeps its allocating behavior.
+- Images, fiber projections and tensor elimination now report refused
+  quotient matrices through their existing storage outcomes. Two-root
+  signs propagate checked proof storage failures before fallback.
+
 - Prepared rational maps retain completed stages across calls. Retry
   the same map after `StorageUnavailable` during reduction, scaling,
   derivative construction or image selection. Affine, Möbius, square

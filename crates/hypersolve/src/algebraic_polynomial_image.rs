@@ -64,8 +64,9 @@ pub enum AlgebraicRootPolynomialImageStatus {
     /// A source coefficient, bound, point witness or map coefficient has no
     /// stored rational payload required by this resultant implementation.
     UnsupportedScalarRepresentation,
-    /// A checked map, normalization, derivative or isolation row could
-    /// not be reserved. No represented root was published.
+    /// A checked map, normalization, quotient matrix, derivative or
+    /// isolation row could not be reserved. A refused norm cannot
+    /// trigger interpolation. No represented root was published.
     StorageUnavailable,
 }
 

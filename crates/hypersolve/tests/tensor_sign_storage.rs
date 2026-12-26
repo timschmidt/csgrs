@@ -3875,3 +3875,313 @@ fn map_storage_dispatch() {
         check(18, 14);
     }
 }
+
+/// Refuse the analysis tables in construction order. The two columns
+/// sharing z must both survive, including on an inactive source row.
+/// Checking the original model again must recover every coefficient form.
+#[test]
+fn analysis_storage_retry() {
+    use hypersolve::{
+        AffineResidual, Constraint, ConstraintFacts, Expr, Problem, ProblemAnalysis,
+        QuadraticResidual, UnivariateQuadraticResidual,
+    };
+    let mut problem = Problem::default();
+    let id = problem.add_variable("z", Real::one());
+    problem.add_variable("alias", Real::one());
+    problem.variables[1].symbol = id.into();
+    let z = Expr::symbol(id.into(), "z");
+    for power in 1..=3 {
+        problem.add_constraint(Constraint::equality(
+            "z".repeat(157),
+            z.clone().powi(power) - Expr::int(2),
+        ));
+    }
+    problem.constraints[2].active = false;
+    let run = || ProblemAnalysis::try_from(&problem);
+    let reference = problem.analyze();
+    for failed in [
+        refuse_row::<ConstraintFacts, _>(3, run),
+        refuse_row::<Vec<bool>, _>(3, run),
+        refuse_row::<Option<AffineResidual>, _>(3, run),
+        refuse_row::<Option<UnivariateQuadraticResidual>, _>(3, run),
+        refuse_row::<Option<QuadraticResidual>, _>(3, run),
+        refuse_row::<u8, _>(157, run),
+    ] {
+        assert!(failed.is_err());
+        let retry = run().unwrap();
+        assert_eq!(retry.facts(), reference.facts());
+        assert_eq!(retry.facts().active_constraint_count, 2);
+        assert_eq!(retry.constraints(), reference.constraints());
+        assert_eq!(retry.constraints()[2].dependent_columns, [0, 1]);
+        assert_eq!(
+            retry.jacobian_sparsity(),
+            [vec![true, true], vec![true, true], vec![true, true]]
+        );
+        assert_eq!(retry.affine_residuals(), reference.affine_residuals());
+        assert_eq!(retry.quadratic_residuals(), reference.quadratic_residuals());
+        assert_eq!(
+            retry.univariate_quadratic_residuals(),
+            reference.univariate_quadratic_residuals()
+        );
+    }
+}
+
+/// Squaring ∛2 gives the positive root of y³−4. Both multiplication
+/// matrices and the determinant table must reject a refusal before
+/// sampling or publishing a different root.
+#[test]
+fn quotient_storage_map() {
+    use hypersolve::{
+        AlgebraicRootPolynomialImageStatus as Status, transform_algebraic_root_polynomial_image,
+    };
+    let root = support::cbrt2();
+    let map = ints(&[0, 0, 1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || transform_algebraic_root_polynomial_image(&root, &map, policy);
+        for failed in [
+            refuse_row::<num::BigInt, _>(9, run),
+            refuse_matching_row::<num::BigInt, _>(9, 1, run),
+            refuse_row::<Vec<num::BigInt>, _>(9, run),
+        ] {
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert!(failed.representation.is_none());
+            assert_eq!(failed.image_coefficients, map);
+            let retry = run();
+            assert_eq!(retry.status, Status::Transformed);
+            support::assert_selects_root_of(
+                retry.representation.as_ref().unwrap(),
+                &support::cbrt(4),
+                &[-4, 0, 0, 1],
+            );
+        }
+        #[cfg(feature = "dispatch-trace")]
+        check_quotient_dispatch(run, 2, 6, 0);
+    }
+}
+
+/// Eliminate x³−2 from y−ax. The signed monic norm is y³−2a³.
+/// Both the integral and exact radical paths must return a storage
+/// failure before tensor grid interpolation, and retain scale on retry.
+#[test]
+fn quotient_storage_tensor() {
+    use hypersolve::{
+        DenseTensorPolynomial, TensorConstraintResultantStatus as Status,
+        resultant_tensor_polynomial_univariate_constraint,
+    };
+    let constraint = ints(&[-2, 0, 0, 1]);
+    for (scale, constant) in [
+        (Real::one(), Real::from(-2)),
+        (support::sqrt(2), Real::from(-4) * support::sqrt(2)),
+    ] {
+        let relation = DenseTensorPolynomial::try_new(
+            vec![2, 2],
+            vec![Real::zero(), Real::one(), -scale.clone(), Real::zero()],
+        )
+        .unwrap();
+        let run =
+            || resultant_tensor_polynomial_univariate_constraint(&relation, &constraint, 0, -64);
+        let failures = if scale == Real::one() {
+            [
+                refuse_row::<num::BigInt, _>(9, run),
+                refuse_row::<Vec<num::BigInt>, _>(9, run),
+            ]
+        } else {
+            [
+                refuse_row::<Real, _>(9, run),
+                // Refuse normalization independently of the matrix.
+                refuse_row::<Real, _>(4, run),
+            ]
+        };
+        for failed in failures {
+            assert_eq!(failed.status, Status::AllocationFailed);
+            assert!(failed.resultant.is_none());
+            assert!(failed.resultant_error.is_none());
+            let retry = run();
+            assert_eq!(retry.status, Status::Constructed);
+            assert_eq!(
+                retry.resultant.unwrap().coefficients(),
+                [constant.clone(), Real::zero(), Real::zero(), Real::one()]
+            );
+        }
+        #[cfg(feature = "dispatch-trace")]
+        if scale == Real::one() {
+            check_quotient_dispatch(run, 1, 0, 0);
+        } else {
+            check_quotient_dispatch(run, 0, 66, 7);
+        }
+    }
+}
+
+/// The radical norm of y−√2x over x⁵ = 2 has 32 subset states.
+/// Use degree five because the cubic subset table can share a layout
+/// with the four normalized constraint coefficients. Check the full
+/// signed norm on retry, including the factor (√2)⁵ = 4√2.
+#[test]
+fn quotient_storage_subsets() {
+    use hypersolve::{
+        DenseTensorPolynomial, TensorConstraintResultantStatus as Status,
+        resultant_tensor_polynomial_univariate_constraint,
+    };
+    let constraint = ints(&[-2, 0, 0, 0, 0, 1]);
+    let relation = DenseTensorPolynomial::try_new(
+        vec![2, 2],
+        vec![Real::zero(), Real::one(), -support::sqrt(2), Real::zero()],
+    )
+    .unwrap();
+    let run = || resultant_tensor_polynomial_univariate_constraint(&relation, &constraint, 0, -64);
+    let failed = refuse_row::<Option<Vec<Real>>, _>(32, run);
+    assert_eq!(failed.status, Status::AllocationFailed);
+    assert!(failed.resultant.is_none());
+    assert!(failed.resultant_error.is_none());
+    let retry = run();
+    assert_eq!(retry.status, Status::Constructed);
+    let mut expected = ints(&[0, 0, 0, 0, 0, 1]);
+    expected[0] = Real::from(-8) * support::sqrt(2);
+    assert_eq!(retry.resultant.unwrap().coefficients(), expected);
+}
+
+/// A missing quotient matrix must not leave the caller with a
+/// projected polynomial. Retry y−x at x³ = 2 with the original root.
+#[test]
+fn quotient_storage_fiber() {
+    use hypersolve::{
+        AlgebraicFiberProjectionStatus as Status, BivariatePolynomial, CurveResultantParameter,
+        project_bivariate_fiber_at_algebraic_parameter,
+    };
+    let root = support::cbrt2();
+    let relation = BivariatePolynomial::new(vec![ints(&[0, -1]), ints(&[1])]);
+    let run = || {
+        project_bivariate_fiber_at_algebraic_parameter(
+            &relation,
+            CurveResultantParameter::Second,
+            &root,
+            3,
+        )
+    };
+    for failed in [
+        refuse_row::<num::BigInt, _>(9, run),
+        refuse_row::<Vec<num::BigInt>, _>(9, run),
+    ] {
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.coefficients.is_empty());
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(retry.coefficients, ints(&[-2, 0, 0, 1]));
+    }
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(run, 2, 3, 0);
+}
+
+/// Independently selected roots x = y = ∛2 make y−x exactly zero.
+/// A refused norm in the strict local proof must stop before the
+/// global image or any terminal sign. Retry the same isolators.
+#[test]
+fn quotient_storage_two_roots() {
+    use hypersolve::{DenseTensorPolynomial, represented_root::dense_tuple_sign_by_refinement};
+    let roots = [support::cbrt2(), support::cbrt2()];
+    let coefficients = ints(&[0, 1, -1, 0]);
+    let polynomial = DenseTensorPolynomial::try_new(vec![2, 2], coefficients.clone()).unwrap();
+    let lifted = DenseTensorPolynomial::try_new(vec![2, 2, 1], coefficients).unwrap();
+    let context = Context::strict();
+    let run = || dense_tuple_sign_by_refinement(&polynomial, &lifted, &roots, &context);
+    for failed in [
+        refuse_row::<num::BigInt, _>(9, run),
+        refuse_row::<Vec<num::BigInt>, _>(9, run),
+    ] {
+        assert_eq!(
+            failed,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(run(), Classification::Decided(RealSign::Zero));
+    }
+}
+
+/// With u = x and z = u at x³ = 2 the first norm gives z−x.
+/// Refusing the global norm must preserve that local relation and
+/// leave the global coefficients empty until a successful retry.
+#[test]
+fn quotient_storage_retained_image() {
+    use hypersolve::{
+        AlgebraicFiberPolynomialImageProjectionConfig as Config,
+        AlgebraicFiberPolynomialImageProjectionStatus as Status, BivariatePolynomial,
+        CurveResultantParameter::{First, Second},
+        project_algebraic_fiber_polynomial_image,
+    };
+    let root = support::cbrt2();
+    let relation = BivariatePolynomial::new(vec![ints(&[0, 1]), ints(&[-1])]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            project_algebraic_fiber_polynomial_image(
+                &relation,
+                First,
+                &relation,
+                Second,
+                &root,
+                Config {
+                    max_fiber_degree: 1,
+                    max_retained_degree: 3,
+                    max_image_degree_bound: 1,
+                },
+                policy,
+            )
+        };
+        let failed = refuse_row::<num::BigInt, _>(9, run);
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.coefficients.is_empty());
+        assert_eq!(failed.retained_relation.as_ref(), Some(&relation));
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(retry.retained_relation, failed.retained_relation);
+        assert_eq!(retry.coefficients, ints(&[-2, 0, 0, 1]));
+    }
+}
+
+/// The checked analysis must retain the three coefficient scans and
+/// the same scalar constructions as ordinary analysis of zᵏ−2.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn analysis_storage_dispatch() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{Constraint, Expr, Problem, ProblemAnalysis};
+    let mut problem = Problem::default();
+    let id = problem.add_variable("z", Real::zero());
+    let z = Expr::symbol(id.into(), "z");
+    for k in 1..=3 {
+        problem.add_constraint(Constraint::equality(
+            "row",
+            z.clone().powi(k) - Expr::int(2),
+        ));
+    }
+    for checked in [false, true] {
+        dispatch_trace::reset();
+        let analysis = dispatch_trace::with_recording(|| {
+            if checked {
+                ProblemAnalysis::try_from(&problem).unwrap()
+            } else {
+                problem.analyze()
+            }
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(analysis.facts().polynomial_active_rows, 3);
+        assert_eq!(trace.path_count("real", "exact_set_facts", "scan"), 3);
+        assert_eq!(trace.path_count("real", "constructor", "zero"), 10);
+        assert_eq!(trace.path_count("real", "constructor", "one"), 5);
+    }
+}
+
+/// Count primitive rational scaling and scalar construction after a
+/// retry. The division-free radical determinant uses a different route.
+#[cfg(feature = "dispatch-trace")]
+fn check_quotient_dispatch<T>(run: impl FnOnce() -> T, scales: u64, zeros: u64, ones: u64) {
+    use hyperreal::dispatch_trace;
+    dispatch_trace::reset();
+    let _report = dispatch_trace::with_recording(run);
+    let trace = dispatch_trace::take_trace();
+    assert_eq!(
+        trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+        scales
+    );
+    assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
+    assert_eq!(trace.path_count("real", "constructor", "one"), ones);
+    assert_eq!(trace.correlation_summary().approximation_events, 0);
+}

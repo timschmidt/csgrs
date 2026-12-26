@@ -14,6 +14,64 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypersolve analysis and norm storage (25 December 2026)
+
+Keep recoverable analysis tables and quotient matrices. Reuse
+the integer determinant input and borrow jointly scaled rows.
+The [regressions](rustdoc-audit.md#hypersolve-analysis-and-norm-storage-25-december-2026)
+check both allocation refusal and exact retry. Report and dispatch
+trace text matched `db7bc010b` within each profile for all 18 inputs.
+
+Times in µs compare medians of 24 alternating release pairs on
+CPU 13. Each measurement includes three calls and destruction of
+their results. Heap columns give candidate minus parent per call
+on the constructing thread through return. Retained bytes did
+not change. Each policy had three heap samples.
+
+Hyperpath times use thread CPU time. Some schedules return
+unresolved contacts.
+
+| Input | STRICT | APPROXIMATE_512 | Calls | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single support crossing | 593.7 → 593.7 | 578.8 → 568.5 | -32 | -1,936 | 0 |
+| Shuffled horizontal cuts | 1,518.5 → 1,509.9 | 1,515.5 → 1,494.6 | -64 | -3,872 | 0 |
+| Cubic inverse visits | 2,118.1 → 2,143.6 | 2,030.3 → 2,050.8 | 0 | 0 | 0 |
+| Reversed cubic clip | 2,028.9 → 2,049.1 | 2,023.4 → 2,053.1 | 0 | 0 | 0 |
+| Two directed cubic clips | 3,942.3 → 3,973.4 | 3,877.7 → 3,929.9 | 0 | 0 | 0 |
+| Retracing conic | 736.4 → 731.2 | 728.8 → 726.8 | 0 | 0 | 0 |
+| Reversed conic clip | 730.9 → 727.5 | 728.4 → 727.1 | 0 | 0 | 0 |
+| Conic with shared line endpoint | 1,295.6 → 1,296.9 | 1,293.9 → 1,290.7 | 0 | 0 | 0 |
+| Cubic through mixed scheduler | 2,315.4 → 2,339.4 | 2,318.1 → 2,336.3 | 0 | 0 | 0 |
+| Conic through mixed scheduler | 1,073.2 → 1,067.0 | 1,073.6 → 1,065.9 | 0 | 0 | 0 |
+
+Hypersolve times use elapsed time. Both loops use the same
+policy-independent calls for tensor elimination, fiber projection
+and allocating analysis. Only the polynomial image, rational
+image and sign controls select a policy or mode.
+
+| Input | STRICT | APPROXIMATE_512 | Calls | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Square of ∛2 | 45.2 → 42.8 | 38.3 → 35.7 | -16 | -968 | -840 |
+| x²/(1+x) at ∛2 | 158.0 → 149.0 | 146.7 → 140.5 | -19 | -960 | −864 to −736 |
+| Integral tensor | 31.4 → 22.7 | 30.4 → 21.2 | -21 | -1,752 | -1,784 |
+| Radical tensor | 32.0 → 30.4 | 30.1 → 28.9 | -1 | -896 | -800 |
+| Integral fiber | 28.1 → 23.0 | 28.2 → 22.5 | -21 | -1,728 | -1,752 |
+| Radical fiber | 24.9 → 24.1 | 24.7 → 23.9 | -1 | -904 | -808 |
+| Allocating analysis | 17.8 → 17.7 | 17.2 → 16.8 | 0 | 0 | 0 |
+| Two-root sign | 217.9 → 219.8 | 206.9 → 208.3 | 0 | 0 | 0 |
+
+Of the 20 Hyperpath CPU medians, 10 rose. Of the 16 Hypersolve
+elapsed medians, 2 rose. The archive includes individual samples
+and separate Hyperpath wall times. These small shared-host runs
+establish no general speed change. The Hyperpath development
+probe gained 184 bytes of text and 208 of data and lost 400 of
+BSS. The solver probe lost 16,900 bytes of text and gained 208
+of data and 320 of BSS. Shipped sizes were unmeasured.
+
+Recheck the slower inputs on a quiet host. Follow allocations
+inside polynomial products and determinant pivots before extending
+the storage guarantee to these operations.
+
 ### Hyperpath algebraic sequence storage (25 December 2026)
 
 Keep typed reservation failures for cubic and conic visit reports.

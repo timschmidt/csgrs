@@ -36,7 +36,7 @@ use crate::classification::UncertaintyReason;
 use crate::curve_resultant::{BivariatePolynomial, CurveResultantParameter};
 use crate::integer_interpolation::{
     rational_polynomial_inverse_modulo, rational_polynomial_product_modulo,
-    rational_polynomial_remainder_modulo,
+    rational_polynomial_remainder_modulo, reserved_row,
 };
 use crate::ordered_field_roots::{
     OrderedFieldPolynomialContext, OrderedFieldRootIsolationConfig,
@@ -665,7 +665,9 @@ pub enum AlgebraicFiberPolynomialImageProjectionStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
-    /// A proof row or transport cache entry could not be reserved.
+    /// A proof row, transport cache entry or quotient matrix could
+    /// not be reserved. A completed local relation can remain available
+    /// when global elimination fails.
     StorageUnavailable,
 }
 
@@ -743,7 +745,7 @@ pub enum AlgebraicFiberProjectionStatus {
     Undecided,
     /// The enclosing operation declined this algebraic projection.
     BudgetExhausted,
-    /// A checked proof or tensor row could not be reserved. No
+    /// A proof row, tensor row or quotient matrix could not be reserved. No
     /// coefficients are published. The original inputs remain reusable.
     StorageUnavailable,
 }
@@ -1619,18 +1621,18 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
 /// The division-free Sturm-Tarski chain of the other root's own equation then
 /// signs it on that root's isolating interval, including an exact zero,
 /// without building a global tensor image. `None` leaves the decision to the
-/// caller's other proofs: invalid or point evidence, or an undecided field
-/// sign.
+/// caller's other proofs. A denied work scope or refused proof storage
+/// must reach the caller before it tries a global tensor image.
 pub(crate) fn dense_sign_at_two_selected_roots(
     polynomial: &crate::tensor_resultant::DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
-) -> Option<Ordering> {
+) -> Result<Option<Ordering>, AlgebraicFieldError> {
     let [first, second] = sources else {
-        return None;
+        return Ok(None);
     };
     let dimensions = polynomial.dimensions();
     if dimensions.len() != 2 {
-        return None;
+        return Ok(None);
     }
     let (field_axis, root_axis) =
         if first.polynomial_coefficients.len() <= second.polynomial_coefficients.len() {
@@ -1639,30 +1641,36 @@ pub(crate) fn dense_sign_at_two_selected_roots(
             (1, 0)
         };
     let variable = &sources[root_axis];
-    let mut field = LocalAlgebraicField::new(&sources[field_axis], PredicatePolicy::STRICT).ok()?;
-    let mut predicate = Vec::with_capacity(dimensions[root_axis]);
+    let mut field = LocalAlgebraicField::new(&sources[field_axis], PredicatePolicy::STRICT)?;
+    let mut predicate =
+        reserved_row(dimensions[root_axis]).map_err(|_| AlgebraicFieldError::StorageUnavailable)?;
     for power in 0..dimensions[root_axis] {
-        let numerator = (0..dimensions[field_axis])
-            .map(|field_power| {
-                let mut exponents = [0_usize; 2];
-                exponents[field_axis] = field_power;
-                exponents[root_axis] = power;
-                polynomial
-                    .coefficient(&exponents)
-                    .cloned()
-                    .unwrap_or_else(Real::zero)
-            })
-            .collect();
-        predicate.push(LocalFieldElement::from_polynomial(numerator, &field).ok()?);
+        let mut numerator = reserved_row(dimensions[field_axis])
+            .map_err(|_| AlgebraicFieldError::StorageUnavailable)?;
+        numerator.extend((0..dimensions[field_axis]).map(|field_power| {
+            let mut exponents = [0_usize; 2];
+            exponents[field_axis] = field_power;
+            exponents[root_axis] = power;
+            polynomial
+                .coefficient(&exponents)
+                .cloned()
+                .unwrap_or_else(Real::zero)
+        }));
+        predicate.push(LocalFieldElement::from_polynomial(numerator, &field)?);
     }
-    let defining = variable
-        .polynomial_coefficients
-        .iter()
-        .map(|coefficient| LocalFieldElement::from_polynomial(vec![coefficient.clone()], &field))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    if let Some(sign) = predicate_sign_by_isolation(&predicate, variable, &mut field) {
-        return Some(sign);
+    let mut defining = reserved_row(variable.polynomial_coefficients.len())
+        .map_err(|_| AlgebraicFieldError::StorageUnavailable)?;
+    for coefficient in &variable.polynomial_coefficients {
+        let mut constant = reserved_row(1).map_err(|_| AlgebraicFieldError::StorageUnavailable)?;
+        constant.push(coefficient.clone());
+        defining.push(LocalFieldElement::from_polynomial(constant, &field)?);
+    }
+    match predicate_sign_by_isolation(&predicate, variable, &mut field) {
+        Ok(sign) => return Ok(Some(sign)),
+        Err(error @ (LocalFieldError::StorageUnavailable | LocalFieldError::BudgetExhausted)) => {
+            return Err(error.into());
+        }
+        Err(_) => {}
     }
     let mut context = LocalFieldContext { field: &mut field };
     crate::root_sign::ordered_field_sign_at_selected_root(
@@ -1671,27 +1679,27 @@ pub(crate) fn dense_sign_at_two_selected_roots(
         &variable.interval,
         &mut context,
     )
-    .ok()
-    .flatten()
+    .map_err(Into::into)
 }
 
 /// Bisection rounds spent separating a selected root from the predicate's
 /// own roots before the Sturm-Tarski chain of its defining polynomial.
 const TWO_ROOT_ISOLATION_BISECTIONS: usize = 64;
 
+/// Rational common factor with the formal derivative, retaining
+/// multiplicities beyond the first. Preserve a refused coefficient row
+/// so the caller stops before changing the sign algorithm.
+fn repeated_factor(polynomial: &[Real]) -> Result<Vec<Real>, LocalFieldError> {
+    let derivative = crate::root_isolation::derivative_row(polynomial)?;
+    crate::integer_interpolation::primitive_gcd_rows(polynomial, &derivative)?
+        .ok_or(LocalFieldError::Undecided)
+}
+
 /// Whether a rational polynomial is square-free with exactly one real root.
-/// `None` means a coefficient or count was not exactly decided.
-fn modulus_has_single_real_root(modulus: &[Real]) -> Option<bool> {
-    let derivative = modulus
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(power, coefficient)| coefficient * Real::from(power as u64))
-        .collect::<Vec<_>>();
-    if crate::integer_interpolation::primitive_integer_polynomial_gcd(modulus, &derivative)?.len()
-        > 1
-    {
-        return Some(false);
+/// Keep storage refusal distinct from an unavailable rational coefficient.
+fn modulus_has_single_real_root(modulus: &[Real]) -> Result<bool, LocalFieldError> {
+    if repeated_factor(modulus)?.len() > 1 {
+        return Ok(false);
     }
     // Cauchy's bound encloses every real root strictly.
     let magnitude = |value: &hyperreal::Rational| {
@@ -1701,40 +1709,50 @@ fn modulus_has_single_real_root(modulus: &[Real]) -> Option<bool> {
             value.clone()
         }
     };
-    let leading = magnitude(modulus.last()?.exact_rational_ref()?);
+    let leading = magnitude(
+        modulus
+            .last()
+            .and_then(Real::exact_rational_ref)
+            .ok_or(LocalFieldError::Undecided)?,
+    );
     if leading == hyperreal::Rational::zero() {
-        return None;
+        return Err(LocalFieldError::Undecided);
     }
     let mut bound = hyperreal::Rational::zero();
     for coefficient in &modulus[..modulus.len() - 1] {
-        let ratio = magnitude(coefficient.exact_rational_ref()?) / leading.clone();
+        let ratio = magnitude(
+            coefficient
+                .exact_rational_ref()
+                .ok_or(LocalFieldError::Undecided)?,
+        ) / leading.clone();
         if ratio > bound {
             bound = ratio;
         }
     }
     let bound = Real::new(bound + hyperreal::Rational::one());
-    let sturm =
-        crate::root_isolation::UnivariateSturmSequence::new(modulus, PredicatePolicy::STRICT)?;
-    Some(sturm.count_distinct_roots(&-&bound, &bound, PredicatePolicy::STRICT)? == 1)
+    let sturm = crate::root_isolation::UnivariateSturmSequence::from_coefficients(
+        modulus,
+        PredicatePolicy::STRICT,
+    )?;
+    Ok(sturm.root_count(&-&bound, &bound, PredicatePolicy::STRICT)? == 1)
 }
 
 /// Whether every root of a rational polynomial in `(lower, upper]` is
-/// simple. `None` means the exact GCD or count was undecided.
-fn polynomial_root_is_simple(polynomial: &[Real], lower: &Real, upper: &Real) -> Option<bool> {
-    let derivative = polynomial
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(power, coefficient)| coefficient * Real::from(power as u64))
-        .collect::<Vec<_>>();
-    let repeated =
-        crate::integer_interpolation::primitive_integer_polynomial_gcd(polynomial, &derivative)?;
+/// simple. A refused GCD or Sturm row interrupts the selected-root proof.
+fn polynomial_root_is_simple(
+    polynomial: &[Real],
+    lower: &Real,
+    upper: &Real,
+) -> Result<bool, LocalFieldError> {
+    let repeated = repeated_factor(polynomial)?;
     if repeated.len() <= 1 {
-        return Some(true);
+        return Ok(true);
     }
-    let sturm =
-        crate::root_isolation::UnivariateSturmSequence::new(&repeated, PredicatePolicy::STRICT)?;
-    Some(sturm.count_distinct_roots(lower, upper, PredicatePolicy::STRICT)? == 0)
+    let sturm = crate::root_isolation::UnivariateSturmSequence::from_coefficients(
+        &repeated,
+        PredicatePolicy::STRICT,
+    )?;
+    Ok(sturm.root_count(lower, upper, PredicatePolicy::STRICT)? == 0)
 }
 
 /// Whether `predicate` vanishes at the defining polynomial's only root in the
@@ -1746,89 +1764,95 @@ fn polynomial_root_is_simple(polynomial: &[Real], lower: &Real, upper: &Real) ->
 /// or by a rational GCD having no root in the bracket, proves a nonzero
 /// value without field arithmetic. Otherwise the usually
 /// small common factor replaces the defining polynomial in a local-field GCD
-/// with the predicate, which decides the selected sheet. `None` means a step
-/// was undecided.
+/// with the predicate, which decides the selected sheet. A refused
+/// norm, GCD or count table must stop the proof.
 fn predicate_vanishes_at_isolated_root(
     predicate: &[LocalFieldElement],
     variable: &AlgebraicRootRepresentation,
     lower: &Real,
     upper: &Real,
     field: &mut LocalAlgebraicField,
-) -> Option<bool> {
-    let fiber = predicate
-        .iter()
-        .map(|coefficient| {
-            coefficient
-                .denominator
-                .is_none()
-                .then(|| coefficient.numerator.clone())
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let source = field.modulus().to_vec();
+) -> Result<bool, LocalFieldError> {
+    let mut fiber = reserved_row(predicate.len())?;
+    for coefficient in predicate {
+        if coefficient.denominator.is_some() {
+            return Err(LocalFieldError::UnsupportedCoefficient);
+        }
+        fiber.push(crate::root_isolation::copy_row(&coefficient.numerator)?);
+    }
+    let source = crate::root_isolation::copy_row(field.modulus())?;
     // The modulus and the predicate, as polynomials in the field generator,
     // share no root over Q(x0) exactly when the predicate is nonzero on every
     // conjugate sheet at x0. Modular resultants certify that cheaply even
     // when the predicate's rational coefficients are very wide.
     let generator_degree = fiber.iter().map(Vec::len).max().unwrap_or(0);
-    let by_generator = (0..generator_degree)
-        .map(|power| {
+    let mut by_generator = reserved_row(generator_degree)?;
+    for power in 0..generator_degree {
+        let mut row = reserved_row(fiber.len())?;
+        row.extend(
             fiber
                 .iter()
-                .map(|coefficient| coefficient.get(power).cloned().unwrap_or_else(Real::zero))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let modulus = source
-        .iter()
-        .map(|coefficient| vec![coefficient.clone()])
-        .collect::<Vec<_>>();
+                .map(|coefficient| coefficient.get(power).cloned().unwrap_or_else(Real::zero)),
+        );
+        by_generator.push(row);
+    }
+    let mut modulus = reserved_row(source.len())?;
+    for coefficient in &source {
+        modulus.push(crate::root_isolation::copy_row(std::slice::from_ref(
+            coefficient,
+        ))?);
+    }
     if crate::modular_gcd::algebraic_extension_polynomials_certainly_coprime(
         &modulus,
         &by_generator,
         &variable.polynomial_coefficients,
     ) {
-        return Some(false);
+        return Ok(false);
     }
     let norm = crate::resultant::quotient_ring_fiber_resultant_polynomial(
         &source,
         &fiber,
         source.len(),
         FiberNormScale::RootPolynomial,
-    )?;
+    )?
+    .ok_or(LocalFieldError::Undecided)?;
     if norm
         .iter()
         .all(|coefficient| coefficient.zero_status() == ZeroKnowledge::Zero)
     {
-        return None;
+        return Err(LocalFieldError::Undecided);
     }
-    let common = crate::integer_interpolation::primitive_integer_polynomial_gcd(
-        &variable.polynomial_coefficients,
-        &norm,
-    )?;
+    let common =
+        crate::integer_interpolation::primitive_gcd_rows(&variable.polynomial_coefficients, &norm)?
+            .ok_or(LocalFieldError::Undecided)?;
     if common.len() <= 1 {
-        return Some(false);
+        return Ok(false);
     }
-    let sturm =
-        crate::root_isolation::UnivariateSturmSequence::new(&common, PredicatePolicy::STRICT)?;
-    if sturm.count_distinct_roots(lower, upper, PredicatePolicy::STRICT)? == 0 {
-        return Some(false);
+    let sturm = crate::root_isolation::UnivariateSturmSequence::from_coefficients(
+        &common,
+        PredicatePolicy::STRICT,
+    )?;
+    if sturm.root_count(lower, upper, PredicatePolicy::STRICT)? == 0 {
+        return Ok(false);
     }
     // The norm is c * prod_i P(beta_i, x) over the conjugates of the field
     // generator. When the generator is the modulus' only real root and the
     // real x0 is a simple norm root, exactly one conjugate pairs with x0: a
     // non-real one would bring its complex conjugate and a double root.
     if modulus_has_single_real_root(&source)? && polynomial_root_is_simple(&norm, lower, upper)? {
-        return Some(true);
+        return Ok(true);
     }
-    let common = common
-        .into_iter()
-        .map(|coefficient| LocalFieldElement::from_polynomial(vec![coefficient], field))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let divisor =
-        local_polynomial_greatest_common_divisor(common, predicate.to_vec(), field).ok()?;
+    let mut lifted = reserved_row(common.len())?;
+    for coefficient in common {
+        let mut row = reserved_row(1)?;
+        row.push(coefficient);
+        lifted.push(LocalFieldElement::from_polynomial(row, field)?);
+    }
+    let mut candidate = reserved_row(predicate.len())?;
+    candidate.extend_from_slice(predicate);
+    let divisor = local_polynomial_greatest_common_divisor(lifted, candidate, field)?;
     if divisor.len() <= 1 {
-        return Some(false);
+        return Ok(false);
     }
     match count_local_polynomial_roots(
         divisor,
@@ -1836,12 +1860,10 @@ fn predicate_vanishes_at_isolated_root(
         upper,
         FiberIntervalEndpoints::IncludeRoots,
         field,
-    )
-    .ok()?
-    {
-        LocalRootCountOutcome::Counted { count, .. } => Some(count != 0),
+    )? {
+        LocalRootCountOutcome::Counted { count, .. } => Ok(count != 0),
         LocalRootCountOutcome::IdenticallyZeroFiber
-        | LocalRootCountOutcome::EndpointRoot { .. } => None,
+        | LocalRootCountOutcome::EndpointRoot { .. } => Err(LocalFieldError::Undecided),
     }
 }
 
@@ -1853,23 +1875,23 @@ fn predicate_vanishes_at_isolated_root(
 /// root's isolator is bisected by exact rational signs of its defining
 /// polynomial while de Casteljau subdivision follows the predicate's
 /// Bernstein controls on the bracket. Controls sharing one strict sign prove
-/// that sign throughout the bracket, hence at the root. `None` leaves an
+/// that sign throughout the bracket, hence at the root. An undecided result leaves an
 /// exact zero, a root without a rational sign change, or an unseparated
-/// bracket to the complete chain.
+/// bracket to the complete chain. A resource refusal stops both routes.
 fn predicate_sign_by_isolation(
     predicate: &[LocalFieldElement],
     variable: &AlgebraicRootRepresentation,
     field: &mut LocalAlgebraicField,
-) -> Option<Ordering> {
+) -> Result<Ordering, LocalFieldError> {
     use crate::ordered_field_roots::{
         bernstein_common_strict_sign, midpoint_subdivide, power_to_bernstein_on_interval,
     };
     let interval = &variable.interval;
     if let Some(root) = &interval.exact_root {
-        return local_polynomial_sign_at(predicate, root, field).ok();
+        return local_polynomial_sign_at(predicate, root, field);
     }
     if interval.distinct_root_count != 1 || predicate.is_empty() {
-        return None;
+        return Err(LocalFieldError::Undecided);
     }
     let defining_sign = |point: &Real| -> Option<Ordering> {
         let value = Real::eval_poly(&variable.polynomial_coefficients, point);
@@ -1879,10 +1901,10 @@ fn predicate_sign_by_isolation(
     };
     let mut lower = interval.lower.clone();
     let mut upper = interval.upper.clone();
-    let lower_sign = defining_sign(&lower)?;
-    let upper_sign = defining_sign(&upper)?;
+    let lower_sign = defining_sign(&lower).ok_or(LocalFieldError::Undecided)?;
+    let upper_sign = defining_sign(&upper).ok_or(LocalFieldError::Undecided)?;
     if lower_sign == Ordering::Equal || upper_sign == Ordering::Equal || lower_sign == upper_sign {
-        return None;
+        return Err(LocalFieldError::Undecided);
     }
     // These predicates often vanish at the root, where no bracket can
     // separate them. The selected root is the defining polynomial's only
@@ -1890,25 +1912,24 @@ fn predicate_sign_by_isolation(
     // zero; one without proves a nonzero value that halving must separate.
     // The test is cheap next to a Bernstein basis change over wide
     // coefficients on a narrow bracket, so it runs first.
-    match predicate_vanishes_at_isolated_root(predicate, variable, &lower, &upper, field) {
-        Some(true) => return Some(Ordering::Equal),
-        Some(false) => {}
-        None => return None,
+    if predicate_vanishes_at_isolated_root(predicate, variable, &lower, &upper, field)? {
+        return Ok(Ordering::Equal);
     }
     let mut context = LocalFieldContext { field };
-    let mut controls =
-        power_to_bernstein_on_interval(predicate, &lower, &upper, &mut context).ok()??;
+    let mut controls = power_to_bernstein_on_interval(predicate, &lower, &upper, &mut context)?
+        .ok_or(LocalFieldError::Undecided)?;
     for _ in 0..TWO_ROOT_ISOLATION_BISECTIONS {
-        if let Some(sign) = bernstein_common_strict_sign(&controls, &mut context).ok()? {
-            return Some(sign);
+        if let Some(sign) = bernstein_common_strict_sign(&controls, &mut context)? {
+            return Ok(sign);
         }
-        crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).ok()?;
+        crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
+            .map_err(|_| LocalFieldError::BudgetExhausted)?;
         let midpoint = Real::average_pair(&lower, &upper);
-        let midpoint_sign = defining_sign(&midpoint)?;
+        let midpoint_sign = defining_sign(&midpoint).ok_or(LocalFieldError::Undecided)?;
         if midpoint_sign == Ordering::Equal {
-            return local_polynomial_sign_at(predicate, &midpoint, context.field).ok();
+            return local_polynomial_sign_at(predicate, &midpoint, context.field);
         }
-        let (left, right) = midpoint_subdivide(controls, &mut context).ok()?;
+        let (left, right) = midpoint_subdivide(controls, &mut context)?;
         if midpoint_sign == lower_sign {
             lower = midpoint;
             controls = right;
@@ -1917,7 +1938,7 @@ fn predicate_sign_by_isolation(
             controls = left;
         }
     }
-    None
+    Err(LocalFieldError::Undecided)
 }
 
 /// Isolate a local-field polynomial by exact Bernstein subdivision.
@@ -2686,7 +2707,7 @@ fn project_algebraic_fiber_polynomial_image_internal(
     );
     let retained_relation = local_image_retained_relation(primitive_image);
     match coefficients {
-        Some(coefficients) => AlgebraicFiberPolynomialImageProjectionReport {
+        Ok(Some(coefficients)) => AlgebraicFiberPolynomialImageProjectionReport {
             status: AlgebraicFiberPolynomialImageProjectionStatus::Constructed,
             coefficients: normalize_projective_image_polynomial(coefficients),
             retained_relation: Some(retained_relation),
@@ -2695,8 +2716,12 @@ fn project_algebraic_fiber_polynomial_image_internal(
             image_degree_bound,
             certainty: field.certainty,
         },
-        None => AlgebraicFiberPolynomialImageProjectionReport {
-            status: AlgebraicFiberPolynomialImageProjectionStatus::Undecided,
+        failure => AlgebraicFiberPolynomialImageProjectionReport {
+            status: if failure.is_err() {
+                AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable
+            } else {
+                AlgebraicFiberPolynomialImageProjectionStatus::Undecided
+            },
             coefficients: Vec::new(),
             retained_relation: Some(retained_relation),
             identically_zero_fiber_factor,
@@ -3621,12 +3646,16 @@ pub fn project_bivariate_fiber_at_algebraic_parameter(
         };
     }
     match coefficients {
-        Some(coefficients) => AlgebraicFiberProjectionReport {
+        Ok(Some(coefficients)) => AlgebraicFiberProjectionReport {
             status: AlgebraicFiberProjectionStatus::Constructed,
             coefficients,
         },
-        None => AlgebraicFiberProjectionReport {
-            status: AlgebraicFiberProjectionStatus::Undecided,
+        failure => AlgebraicFiberProjectionReport {
+            status: if failure.is_err() {
+                AlgebraicFiberProjectionStatus::StorageUnavailable
+            } else {
+                AlgebraicFiberProjectionStatus::Undecided
+            },
             coefficients: Vec::new(),
         },
     }
@@ -3870,6 +3899,24 @@ enum LocalFieldError {
     BudgetExhausted,
     /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
+}
+
+impl From<std::collections::TryReserveError> for LocalFieldError {
+    /// A refused polynomial or matrix row stops the current proof.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
+impl From<SturmError> for LocalFieldError {
+    /// Preserve a refused proof table. Other failed counts leave the
+    /// local sign open to the complete chain.
+    fn from(error: SturmError) -> Self {
+        match error {
+            SturmError::StorageUnavailable => Self::StorageUnavailable,
+            _ => Self::Undecided,
+        }
+    }
 }
 
 /// Read a certified sign or request further separation for a zero-containing interval. Preserve invalid evidence and undecided point signs.
@@ -4912,20 +4959,14 @@ fn replay_local_algebraic_field_selection(
         )
         .value()
         .map(|sign| sign == Ordering::Equal),
-        Ordering::Less => Some(
-            crate::root_isolation::prove_one_owned_root(
-                &root.polynomial_coefficients,
-                &root.interval.lower,
-                &root.interval.upper,
-                PredicatePolicy::STRICT,
-                false,
-                true,
-            )
-            .map_err(|error| match error {
-                SturmError::StorageUnavailable => LocalFieldError::StorageUnavailable,
-                _ => LocalFieldError::Undecided,
-            })?,
-        ),
+        Ordering::Less => Some(crate::root_isolation::prove_one_owned_root(
+            &root.polynomial_coefficients,
+            &root.interval.lower,
+            &root.interval.upper,
+            PredicatePolicy::STRICT,
+            false,
+            true,
+        )?),
         Ordering::Greater => Some(false),
     };
     match valid {

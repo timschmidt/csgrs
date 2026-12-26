@@ -9,7 +9,8 @@ use hyperreal::{Rational, Real};
 use hypersolve::{
     AlgebraicRootComparisonStatus, AlgebraicRootRefinementComparisonConfig,
     AlgebraicRootRepresentation, AlgebraicRootRepresentationStatus, IsolatedRootRefinementStatus,
-    ProblemAnalysis, RootIsolationConfig, compare_algebraic_root_representations_by_difference,
+    Problem, ProblemAnalysis, RootIsolationConfig,
+    compare_algebraic_root_representations_by_difference,
     refine_isolated_univariate_polynomial_interval, represent_univariate_algebraic_roots,
     validate_algebraic_root_representation,
 };
@@ -28,16 +29,18 @@ fn check_work() -> Result<(), BezierContactFailure> {
 }
 
 /// Isolate one line equation. Recover each rational parameter before
-/// mapping that visit, preserving solver order. A refused selection
-/// or boundary comparison aborts the list. Empty evidence alone still
+/// mapping that visit, preserving solver order. A refused analysis table,
+/// selection or boundary comparison aborts the list. Empty evidence alone still
 /// cannot certify exclusion.
 pub(super) fn contact_roots<T>(
-    analysis: &ProblemAnalysis<'_>,
+    problem: &Problem,
     policy: PredicatePolicy,
     mut visit: impl FnMut(AlgebraicRootRepresentation) -> Result<T, BezierContactFailure>,
 ) -> Result<Vec<T>, BezierContactFailure> {
+    let analysis =
+        ProblemAnalysis::try_from(problem).map_err(|_| BezierContactFailure::StorageUnavailable)?;
     let reports = represent_univariate_algebraic_roots(
-        analysis,
+        &analysis,
         RootIsolationConfig {
             policy,
             max_interval_width: Some((Real::one() / Real::from(1024)).expect("nonzero width")),

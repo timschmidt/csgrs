@@ -1988,8 +1988,9 @@ pub fn represented_policy_sign(
 /// budget exhaustion before a terminal sign can be consumed. An
 /// `APPROXIMATE_512` operation stops at 512 refinement steps, where it either
 /// consumes the approximate terminal or, inside a strict pass, reports the
-/// sign as undecided for the outer replay. A refused image comparison
-/// stops before further refinement or a terminal sign.
+/// sign as undecided for the outer replay. A refused two-root proof
+/// table or image comparison stops before further refinement, a global
+/// image fallback or a terminal sign.
 pub fn dense_tuple_sign_by_refinement(
     polynomial: &DenseTensorPolynomial,
     value: &DenseTensorPolynomial,
@@ -2058,12 +2059,22 @@ pub fn dense_tuple_sign_by_refinement(
             if crate::work_budget::exhaustion().is_some() {
                 return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
             }
-            if let Some(sign) = sign {
-                return Classification::Decided(match sign {
-                    Ordering::Less => RealSign::Negative,
-                    Ordering::Equal => RealSign::Zero,
-                    Ordering::Greater => RealSign::Positive,
-                });
+            use crate::algebraic_fiber::AlgebraicFieldError;
+            match sign {
+                Ok(Some(sign)) => {
+                    return Classification::Decided(match sign {
+                        Ordering::Less => RealSign::Negative,
+                        Ordering::Equal => RealSign::Zero,
+                        Ordering::Greater => RealSign::Positive,
+                    });
+                }
+                Err(AlgebraicFieldError::StorageUnavailable) => {
+                    return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                }
+                Err(AlgebraicFieldError::BudgetExhausted) => {
+                    return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+                }
+                Ok(None) | Err(_) => {}
             }
         }
         if !policy.selects_approximate_512() {

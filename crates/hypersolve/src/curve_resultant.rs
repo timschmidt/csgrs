@@ -2542,7 +2542,7 @@ fn determinant_polynomial_matrix(matrix: &[Vec<Real>], dimension: usize) -> Opti
         debug_assert!(normalized.next().is_none());
     }
     Some(
-        determinant_integer_polynomial_matrix(&integers, dimension)?
+        determinant_integer_polynomial_matrix(integers, dimension)?
             .into_iter()
             .map(|coefficient| Real::new(Rational::from_bigint(coefficient) * &determinant_scale))
             .collect(),

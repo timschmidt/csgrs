@@ -15,8 +15,8 @@ use hyperlimit::{
 use hyperreal::Real;
 use hypersolve::{
     AlgebraicRootPolynomialImageReport, AlgebraicRootPolynomialImageStatus,
-    AlgebraicRootRepresentation, AlgebraicRootRepresentationStatus, Constraint, Expr, Problem,
-    RootIsolationConfig, represent_univariate_algebraic_roots,
+    AlgebraicRootRepresentation, AlgebraicRootRepresentationStatus, Constraint, Expr,
+    ProblemAnalysis, RootIsolationConfig, represent_univariate_algebraic_roots,
     transform_algebraic_root_polynomial_image,
 };
 
@@ -2740,6 +2740,7 @@ fn algebraic_cubic_ray_crossing(
 /// Collect isolated parameters of the ray equation. Coincidence and unresolved isolation
 /// cannot supply a finite crossing list. A nonzero constant supplies an empty
 /// list. A solver denial can leave an incomplete isolation report.
+/// A refused equation or analysis table blocks the optional ray proof.
 /// Check the active work receipt before using any roots.
 fn isolate_cubic_ray_roots(
     polynomial: (Real, Real, Real, Real),
@@ -2747,7 +2748,8 @@ fn isolate_cubic_ray_roots(
 ) -> Result<Vec<AlgebraicRootRepresentation>, CurveArrangementLoopRoleBlocker> {
     use CurveArrangementLoopRoleBlocker::{StorageUnavailable, UnsupportedCubicRay};
     let (d, b, c, a) = polynomial;
-    let mut problem = Problem::default();
+    let mut problem =
+        crate::bezier_arrangement::contact_problem().map_err(|_| StorageUnavailable)?;
     let parameter = problem.add_variable("cubic_ray_parameter", Real::zero());
     let t = Expr::symbol(parameter.into(), "cubic_ray_parameter");
     let residual = Expr::real(d)
@@ -2755,7 +2757,7 @@ fn isolate_cubic_ray_roots(
         + Expr::real(b) * t.clone().powi(2)
         + Expr::real(a) * t.powi(3);
     problem.add_constraint(Constraint::equality("cubic ray root", residual));
-    let analysis = problem.analyze();
+    let analysis = ProblemAnalysis::try_from(&problem).map_err(|_| StorageUnavailable)?;
     let reports = represent_univariate_algebraic_roots(
         &analysis,
         RootIsolationConfig {

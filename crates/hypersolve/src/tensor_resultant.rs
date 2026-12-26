@@ -891,7 +891,7 @@ pub enum TensorConstraintResultantStatus {
     InvalidConstraint,
     /// Retained tensor dimensions overflowed the host index type.
     DimensionOverflow,
-    /// A required dense tensor allocation could not be reserved.
+    /// A required dense tensor or quotient matrix could not be reserved.
     AllocationFailed,
     /// One sampled exact univariate resultant failed.
     ResultantError,
@@ -928,7 +928,7 @@ pub struct TensorConstraintResultantReport {
 /// eliminated axis, use the two coefficient fibers directly. The compact
 /// output shape is checked before convolution. An extent product outside
 /// `usize` gives [`TensorConstraintResultantStatus::DimensionOverflow`].
-/// A refused fiber or product row gives [`TensorConstraintResultantStatus::AllocationFailed`].
+/// A refused fiber, quotient matrix or product row gives [`TensorConstraintResultantStatus::AllocationFailed`].
 /// Scalar internals, diagnostics and the general interpolation path can
 /// still allocate independently.
 /// A work budget charges one promotion before constraint normalization or
@@ -1161,12 +1161,16 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             }
             fiber_coefficients.push(fiber);
         }
-        if let Some(coefficients) = quotient_ring_fiber_resultant_polynomial(
+        let coefficients = match quotient_ring_fiber_resultant_polynomial(
             &constraint,
             &fiber_coefficients,
             8,
             FiberNormScale::MonicResultant,
         ) {
+            Ok(result) => result,
+            Err(_) => return unavailable(),
+        };
+        if let Some(coefficients) = coefficients {
             let degree = coefficients.len().saturating_sub(1);
             let resultant = DenseTensorPolynomial::try_new(vec![coefficients.len()], coefficients)
                 .expect("a direct univariate quotient-ring norm has a valid dense shape");

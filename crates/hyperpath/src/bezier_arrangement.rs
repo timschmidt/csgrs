@@ -117,7 +117,7 @@ pub struct LineQuadraticBezierIntersectionReport {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BezierContactFailure {
     /// A checked reservation for the one-variable equation, boundary
-    /// rows, proof or selected visits failed. Expression nodes, names
+    /// rows, analysis tables, proof or selected visits failed. Expression nodes, names
     /// and scalar internals can still allocate separately.
     StorageUnavailable,
     /// The active solver scope denied work. Its receipt distinguishes
@@ -128,7 +128,7 @@ pub enum BezierContactFailure {
 /// Reserve the one binding and one residual shared by cubic support
 /// and inverse-boundary problems before constructing the expression.
 /// Either refused table makes this contact unavailable for scheduling.
-fn contact_problem() -> Result<Problem, BezierContactFailure> {
+pub(crate) fn contact_problem() -> Result<Problem, BezierContactFailure> {
     Ok(Problem {
         variables: arrangement_buffer(1).map_err(|_| BezierContactFailure::StorageUnavailable)?,
         constraints: arrangement_buffer(1).map_err(|_| BezierContactFailure::StorageUnavailable)?,
@@ -1856,9 +1856,8 @@ fn true_cubic_algebraic_support_report_from_polynomial(
         + Expr::real(b) * t.clone().powi(2)
         + Expr::real(a) * t.powi(3);
     problem.add_constraint(Constraint::equality("line cubic support root", residual));
-    let analysis = problem.analyze();
     let mut class = LineCubicBezierIntersectionClass::Unknown;
-    let roots = contact_roots(&analysis, policy, |root| {
+    let roots = contact_roots(&problem, policy, |root| {
         let point_image = point_image(curve, segment, &root, policy)?;
         if class == LineCubicBezierIntersectionClass::Unknown
             && let Err(reason) = BezierContactFailure::check_image(&point_image.x)
@@ -3072,8 +3071,7 @@ fn represent_cubic_varying_roots(
         "cubic inverse boundary root",
         residual,
     ));
-    let analysis = problem.analyze();
-    contact_roots(&analysis, policy, |root| {
+    contact_roots(&problem, policy, |root| {
         Ok(LineCubicBezierAlgebraicInverseRoot {
             parameter_domain: classify_algebraic_root_unit_domain(&root, policy)?,
             parameter: root,
@@ -3514,8 +3512,7 @@ fn represent_rational_quadratic_inverse_roots(
         "line rational quadratic inverse root",
         residual,
     ));
-    let analysis = problem.analyze();
-    contact_roots(&analysis, policy, |root| {
+    contact_roots(&problem, policy, |root| {
         Ok(LineRationalQuadraticBezierAlgebraicInverseRoot {
             parameter_domain: classify_rational_quadratic_inverse_root_domain(&root, policy)?,
             parameter: root,

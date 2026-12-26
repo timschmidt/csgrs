@@ -60031,6 +60031,94 @@ Local evidence branch `rustdoc-hyperpath-sequences-20261225` at
 `docs/evidence/2026-12-25-hyperpath-sequences`
 (120 files, 1,451,378 bytes, digest `3ce992a30173992ae6bb1b2291be0732a18f8bc7815a974c3219fae4778903e8`).
 
+## Hypersolve analysis and norm storage (25 December 2026)
+
+**Scope.** P4–P6, P8–P11, P15, P19–P20 and P36 govern these
+finite solver tables and their consumers. Followed the two open
+[contact probes](#hyperpath-algebraic-sequence-storage-25-december-2026)
+through Hyperpath's `bezier_arrangement.rs`, `bezier_arrangement/roots.rs`
+and the cubic ray in `curve_cell.rs`. Checked the selected paths in
+Hypersolve's `model.rs`, `analysis.rs`, `algebraic_polynomial_image.rs`,
+`algebraic_rational_image.rs`, `algebraic_fiber.rs`, `represented_root.rs`,
+`tensor_resultant.rs`, `resultant.rs`, `integer_interpolation.rs`,
+`bareiss.rs` and `curve_resultant.rs`. Reviewed the changed fiber
+tests and the refusal and retry cases in `tests/tensor_sign_storage.rs`
+and Hyperpath's `tests/contact_storage.rs`. This review covers the
+affected paths. The whole-file and configuration review remains open.
+
+**Reproduction and decision.** On `db7bc010b` refusing the first
+288-byte integer multiplication matrix while mapping x = 3t² at
+2t³ = 1 aborted the process. The cubic inverse clip at [2, 6]
+aborted on its 96-byte constraint facts table. Replayed both
+isolated probes with backtraces. Both now reach the scheduler as
+`ContactFailure(StorageUnavailable)`. The permanent tests use
+type layouts. Under both policies the retry isolates the positive
+root of 4x³ = 27 or recovers six inverse candidates, the two
+interior visits and six source spans.
+
+`ProblemAnalysis::try_from(&problem)` checks five table allocations,
+dependency columns, sparsity rows and copied labels. The allocating
+model method shares the scan. Both include inactive rows and preserve
+duplicate bindings. Required contacts stop on refusal. An optional
+cubic ray records a loop role blocker. See the
+[migration](../MIGRATIONS.md#hypersolve-analysis-and-norm-storage-2026-12-25)
+and both crate change histories.
+
+A quotient specialization can decline before interpolation. A
+refused matrix, product row or determinant state table stops the
+attempt. Integer elimination consumes the disposable matrix. Keep
+joint coefficient scaling through pseudo-reduction and restore
+the signed determinant for monic tensor elimination. A root carrier
+can instead discard nonzero scalar content. The local two-root
+sign path now distinguishes a failed reservation or exhausted
+budget from an undecided proof before trying a global image.
+
+**Evidence.** Traced 17 refused reservations in six solver tests,
+including a strict equality proof for two independently selected
+cube roots of two and a global image failure that retains z−x.
+The cubic radical fixture shares a storage layout with constraint
+normalization on this host. A separate degree-five fixture reaches
+the 32-state determinant table and verifies y⁵−8√2 on retry.
+Additional tests check analysis retry, row contents and dispatch.
+Reports and traces for 18 inputs matched the parent within both
+profiles and policy loops. Ten Hyperpath CPU medians and two solver
+elapsed medians rose. See the [measurements](feature-tradeoffs.md#hypersolve-analysis-and-norm-storage-25-december-2026).
+Both revisions passed 54 Criterion validations, completed 16 atlas
+points and agreed on four fiber benchmark component totals.
+
+Literal docs rose from 100,058 of 101,819 to 100,085 of 101,846
+parsed declarations. The 17 changed Rust files have 2,218 literal
+entries and 12 documented module targets. All 1,249 block-local
+declarations have literal docs. The same 1,758 out-of-line modules
+resolve to 1,451 files with inner docs, plus three README inclusions.
+Two interval scans agreed on 378 candidates and preserved 439
+reviews. All 13 interval inventory tests passed.
+
+Checked 208 rendered passages and 36 expanded descriptions. Verified
+expanded docs for 717 Hypersolve library tests and 96 tensor storage
+tests, 21 Hyperpath library tests and 571 tests across four Hyperpath
+integration targets. Checked 2,279 and 1,239 local library fields
+respectively. Private and hidden links passed. Annotated companions
+cover 1,710 solver, 1,243 path and 15 tensor test derived methods.
+Raw private Rustdoc still lacks prose on 202, 144 and three compiler
+Eq witnesses respectively.
+
+Hypersolve passed 2,139 debug tests with 95 tensor storage cases.
+The final tensor target passed all 96, including the added quintic.
+Selected solver targets passed 119 release, 107 default-feature
+and 114 WASI tests. All 21 solver doctests passed. Hyperpath passed
+718 debug, 718 release, eight doctests, 564 selected tests without
+defaults and 594 selected WASI tests. Formatting, all-feature
+all-target Clippy for both crates, 69 solver and 22 path fuzz
+binary checks and all-feature library checks for Hyperpath,
+Hypercurve, HyperBREP and csgrs passed. The owner waived the full
+workflow matrix.
+
+Local evidence branch `rustdoc-solver-scratch-20261225` at
+`6508dfff9df25cf1c315d80c092614f4ac4fec1c` retains
+`docs/evidence/2026-12-25-solver-scratch`
+(186 files, 1,578,457 bytes, digest `d272e32d12c9cfad3e69abaa951ec47588f57b4d1bb4ee47ed6a7225e9df221f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -60044,19 +60132,18 @@ calls and the frame identification and translation proofs. Check
 remaining optional order, equality and parameter proofs, including
 multivariate parameter relations and recursive field matching.
 Review general resultant grid sizing, interpolation scratch and
-canonicalization after the quadratic path. Check shared multiplication
-matrix construction, integer determinants and interpolation below the
-rational map and polynomial norm output. Review storage for retained
+canonicalization after the quadratic path. Follow [norm storage](#hypersolve-analysis-and-norm-storage-25-december-2026)
+into integer magnitudes, Bareiss pivots, polynomial products, exact
+division, Sturm and GCD internals, retained relation transposition
+and interpolation scratch. The checked tables provide no total
+allocation or work bound. Review storage for retained
 map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
 Review Hyperpath coordinate maps that lack a supported scalar
 representation even when a native source witness is available.
-Reproduce the 288-byte refusal in
-`pseudo_quotient_multiplication_matrix` on the cubic support crossing
-and the 96-byte refusal in `ProblemAnalysis::new` on the cubic
-inverse case. See the sseq and iorder backtraces in the algebraic
-sequence record. Check root coefficient and image copies, expression
-nodes, names and solver analysis allocations.
+Check root coefficient and image copies, expression nodes, names,
+structural dependency sets and coefficient extraction during analysis.
+Exercise allocation refusal inside the optional cubic ray directly.
 Check stable sorting scratch and repeated comparisons at line vertices
 and in mixed breakpoint order. Review mixed
 extrema rows, ray polynomial temporaries, conic integration and

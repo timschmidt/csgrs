@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Cubic support and inverse contacts now report refused solver analysis
+tables and image matrices as storage failures. The cubic ray test keeps
+a refused analysis as a blocker on the optional loop classification.
+
 Handle the new `StorageUnavailable` error when assembling native
 line, Bézier and arc splits, mixed separation records and cell
 graphs. A failed required reservation stops the arrangement.

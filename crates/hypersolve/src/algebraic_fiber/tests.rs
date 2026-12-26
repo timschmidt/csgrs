@@ -110,7 +110,7 @@ fn two_selected_roots_prove_a_zero_on_the_single_real_sheet() {
         crate::tensor_resultant::DenseTensorPolynomial::try_new(vec![2, 2], coefficients).unwrap()
     };
     let check = |polynomial: crate::tensor_resultant::DenseTensorPolynomial| {
-        dense_sign_at_two_selected_roots(&polynomial, &sources)
+        dense_sign_at_two_selected_roots(&polynomial, &sources).unwrap()
     };
     assert_eq!(
         check(tensor(&[((0, 1), 1), ((1, 0), -1)])),
@@ -153,7 +153,7 @@ fn two_selected_roots_sign_zero_and_nonzero_values_exactly() {
         crate::tensor_resultant::DenseTensorPolynomial::try_new(vec![3, 3], coefficients).unwrap()
     };
     let check = |polynomial: crate::tensor_resultant::DenseTensorPolynomial| {
-        dense_sign_at_two_selected_roots(&polynomial, &sources)
+        dense_sign_at_two_selected_roots(&polynomial, &sources).unwrap()
     };
     // (sqrt2 * sqrt3)^2 - 6 = 0.
     assert_eq!(

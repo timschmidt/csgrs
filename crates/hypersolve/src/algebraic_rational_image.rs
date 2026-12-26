@@ -101,8 +101,9 @@ pub enum AlgebraicRootRationalImageStatus {
     /// A required component image encountered exact scalar data outside its
     /// rational-storage domain. Its nested report identifies the component.
     UnsupportedScalarRepresentation,
-    /// A checked domain, map, image, quotient or report row could not be
-    /// reserved. A refused selection cannot trigger quotient fallback.
+    /// A checked domain, map, image, quotient matrix or report row
+    /// could not be reserved. A refused norm cannot trigger interpolation.
+    /// A refused selection cannot trigger quotient fallback.
     StorageUnavailable,
 }
 

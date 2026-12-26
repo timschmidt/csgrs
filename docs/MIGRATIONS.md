@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve analysis and norm storage (2026-12-25)
+
+Call `ProblemAnalysis::try_from(&problem)` in Hypersolve 0.4.0 to
+handle a refused analysis table or label copy. It returns
+`TryReserveError` and leaves the problem available for retry.
+`problem.analyze()` keeps its allocating behavior. Both forms
+include inactive constraints and every matching variable column.
+Expression traversal and scalar arithmetic can still allocate.
+
+Check existing storage outcomes when computing polynomial and
+rational images, projecting a fiber or deciding a two-root sign.
+A refused quotient matrix stops the attempt before interpolation
+or another sign method. Tensor elimination reports
+`TensorConstraintResultantStatus::AllocationFailed`. A completed
+local fiber relation may survive a failed global projection.
+Check the projection status before reading its coefficients.
+
+Hyperpath 0.3.0 uses checked analysis for cubic support, cubic
+and rational quadratic inverse boundaries and cubic rays. A required
+contact reports `BezierContactFailure::StorageUnavailable`. For an
+optional ray proof, inspect the loop role blocker separately.
+
 ## Hyperpath subdivision and cell storage (2026-12-25)
 
 Hyperpath 0.3.0 adds `StorageUnavailable` to the following error

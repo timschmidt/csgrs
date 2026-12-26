@@ -1641,14 +1641,15 @@ fn map_dense_replay_error(error: crate::residual_replay::DenseResidualReplayErro
     }
 }
 
-/// Fraction-free determinant over `Z[t]`, with quadratic matrix storage.
+/// Fraction-free determinant over `Z[t]`, consuming the caller's
+/// disposable matrix so elimination needs no duplicate entry table.
 /// Each flat row-major entry stores coefficients in ascending powers. A
 /// shape mismatch, failed exact polynomial operation or observed resource
 /// denial returns None. The empty determinant is one and a missing pivot
 /// gives zero. Polls before shortcuts and between updates, and observes
 /// the largest coefficient bit length of each computed quotient.
 pub(crate) fn determinant_integer_polynomial_matrix(
-    entries: &[Vec<BigInt>],
+    mut matrix: Vec<Vec<BigInt>>,
     dimension: usize,
 ) -> Option<Vec<BigInt>> {
     /// Remove high zero coefficients. The internal empty vector denotes the zero polynomial.
@@ -1674,7 +1675,7 @@ pub(crate) fn determinant_integer_polynomial_matrix(
         Some(result)
     }
 
-    if entries.len() != dimension.checked_mul(dimension)?
+    if matrix.len() != dimension.checked_mul(dimension)?
         || crate::work_budget::exhaustion().is_some()
     {
         return None;
@@ -1682,7 +1683,6 @@ pub(crate) fn determinant_integer_polynomial_matrix(
     if dimension == 0 {
         return Some(vec![BigInt::one()]);
     }
-    let mut matrix = entries.to_vec();
     matrix.iter_mut().for_each(trim);
     let mut previous_pivot = vec![BigInt::one()];
     let mut negate = false;
@@ -2628,14 +2628,18 @@ mod tests {
         ];
         let expected = vec![-(&big * &big), BigInt::zero(), BigInt::one()];
         let denied = with_coefficient_bit_limit(64, || {
-            assert_eq!(determinant_integer_polynomial_matrix(&entries, 2), None);
+            assert_eq!(
+                determinant_integer_polynomial_matrix(entries.clone(), 2),
+                None
+            );
         });
         assert_eq!(
             denied.result.unwrap_err().kind(),
             WorkKind::CoefficientGrowth
         );
-        let allowed =
-            with_coefficient_bit_limit(128, || determinant_integer_polynomial_matrix(&entries, 2));
+        let allowed = with_coefficient_bit_limit(128, || {
+            determinant_integer_polynomial_matrix(entries.clone(), 2)
+        });
         assert_eq!(allowed.result.unwrap(), Some(expected));
     }
 
@@ -2651,7 +2655,7 @@ mod tests {
         ] {
             let denied = with_budget(WorkBudget::ZERO, || {
                 assert!(consume(WorkKind::RootRefinement, 1).is_err());
-                assert!(determinant_integer_polynomial_matrix(&entries, n).is_none());
+                assert!(determinant_integer_polynomial_matrix(entries.clone(), n).is_none());
             });
             assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
             let expected = if n == 2 {
@@ -2660,7 +2664,7 @@ mod tests {
                 BigInt::one()
             };
             assert_eq!(
-                determinant_integer_polynomial_matrix(&entries, n),
+                determinant_integer_polynomial_matrix(entries.clone(), n),
                 Some(vec![expected])
             );
         }
@@ -2687,20 +2691,26 @@ mod tests {
         ];
         let expected = int(&[0, -2, 0, 1]);
         assert_eq!(
-            determinant_integer_polynomial_matrix(&entries, 3),
+            determinant_integer_polynomial_matrix(entries.clone(), 3),
             Some(expected.clone())
         );
         let token = CancellationToken::new();
         token.cancel();
         // The determinant itself reports unavailability, never a zero value.
         let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
-            assert_eq!(determinant_integer_polynomial_matrix(&entries, 3), None);
+            assert_eq!(
+                determinant_integer_polynomial_matrix(entries.clone(), 3),
+                None
+            );
         });
         assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
         // An exhausted scope stops too, before charging any new unit.
         let exhausted = with_budget(WorkBudget::ZERO, || {
             assert!(crate::work_budget::consume(WorkKind::RootRefinement, 1).is_err());
-            assert_eq!(determinant_integer_polynomial_matrix(&entries, 3), None);
+            assert_eq!(
+                determinant_integer_polynomial_matrix(entries.clone(), 3),
+                None
+            );
         });
         assert_eq!(
             exhausted.result.unwrap_err().kind(),
@@ -2708,7 +2718,7 @@ mod tests {
         );
         let fresh =
             with_cancellable_budget(WorkBudget::UNLIMITED, &CancellationToken::new(), || {
-                determinant_integer_polynomial_matrix(&entries, 3)
+                determinant_integer_polynomial_matrix(entries.clone(), 3)
             });
         assert_eq!(fresh.result.unwrap(), Some(expected));
     }

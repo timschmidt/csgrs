@@ -4,6 +4,9 @@
 //! contributes to the aggregate counts. Building the dense Boolean sparsity map uses one
 //! entry per constraint and variable pair.
 
+use std::collections::TryReserveError;
+use std::convert::Infallible;
+
 use crate::affine::AffineResidual;
 use crate::eval::{EvalError, EvaluationContext, ResidualEvaluation, positive_part};
 use crate::model::{ConstraintKind, Problem};
@@ -127,6 +130,10 @@ impl ProblemFacts {
 }
 
 /// Borrowed analysis view of a [`Problem`].
+///
+/// Use `ProblemAnalysis::try_from(&problem)` to handle unavailable
+/// table storage. [`Problem::analyze`] uses ordinary infallible
+/// collection allocation for the same facts and coefficient forms.
 #[derive(Clone, Debug)]
 pub struct ProblemAnalysis<'a> {
     /// Borrowed model that fixes the source expressions and variable-column order.
@@ -145,10 +152,85 @@ pub struct ProblemAnalysis<'a> {
     jacobian_sparsity: Vec<Vec<bool>>,
 }
 
+/// Share the analysis pass across the original allocating API and
+/// the checked conversion. Only table growth and label copies differ.
+trait AnalysisStorage: Sized {
+    /// Allocate an empty table for a known row count.
+    fn table<T>(count: usize) -> Result<Vec<T>, Self>;
+    /// Add one matching column, including duplicate symbol bindings.
+    fn column(columns: &mut Vec<usize>, index: usize) -> Result<(), Self>;
+    /// Own a diagnostic label independently of the source row.
+    fn label(name: &str) -> Result<String, Self>;
+}
+
+impl AnalysisStorage for Infallible {
+    /// Use the original collection allocation contract.
+    fn table<T>(count: usize) -> Result<Vec<T>, Self> {
+        Ok(Vec::with_capacity(count))
+    }
+
+    /// Grow only when a dependency occurs.
+    fn column(columns: &mut Vec<usize>, index: usize) -> Result<(), Self> {
+        columns.push(index);
+        Ok(())
+    }
+
+    /// Preserve the original constraint name.
+    fn label(name: &str) -> Result<String, Self> {
+        Ok(name.to_owned())
+    }
+}
+
+impl AnalysisStorage for TryReserveError {
+    /// Reject a layout overflow or allocation refusal before writing the table.
+    fn table<T>(count: usize) -> Result<Vec<T>, Self> {
+        crate::integer_interpolation::reserved_row(count)
+    }
+
+    /// The dependency count need not equal the number of matching columns.
+    /// Reserve for each occurrence before inserting it.
+    fn column(columns: &mut Vec<usize>, index: usize) -> Result<(), Self> {
+        columns.try_reserve(1)?;
+        columns.push(index);
+        Ok(())
+    }
+
+    /// Reserve the UTF-8 byte count before copying the name.
+    fn label(name: &str) -> Result<String, Self> {
+        let mut label = String::new();
+        label.try_reserve_exact(name.len())?;
+        label.push_str(name);
+        Ok(label)
+    }
+}
+
+/// Build the same rows as [`Problem::analyze`] with recoverable table reservations.
+impl<'a> TryFrom<&'a Problem> for ProblemAnalysis<'a> {
+    /// Capacity overflow or allocator refusal while preparing analysis storage.
+    type Error = TryReserveError;
+
+    /// Analyze every constraint in source order, including inactive rows.
+    /// A failed reservation for a result table, dependency columns, a
+    /// sparsity row or a copied label returns no partial analysis. The
+    /// borrowed problem can be retried. Expression traversal, coefficient
+    /// extraction and scalar internals can still allocate independently.
+    fn try_from(problem: &'a Problem) -> Result<Self, Self::Error> {
+        Self::collect(problem)
+    }
+}
+
 impl<'a> ProblemAnalysis<'a> {
-    /// Visit each source row, collect syntactic dependencies and try the coefficient extractors selected by its degree.
+    /// Compatibility path for callers using the allocating model method.
     pub(crate) fn new(problem: &'a Problem) -> Self {
-        let mut constraints = Vec::with_capacity(problem.constraints.len());
+        let Ok(analysis) = Self::collect::<Infallible>(problem);
+        analysis
+    }
+
+    /// Visit each source row, collect syntactic dependencies and try the
+    /// coefficient extractors selected by its degree. Abandon private
+    /// rows on the first storage error.
+    fn collect<E: AnalysisStorage>(problem: &'a Problem) -> Result<Self, E> {
+        let mut constraints = E::table(problem.constraints.len())?;
         let mut active_constraint_count = 0_usize;
         let mut affine_active_rows = 0_usize;
         let mut affine_form_active_rows = 0_usize;
@@ -160,16 +242,16 @@ impl<'a> ProblemAnalysis<'a> {
         let mut known_nonzero_constant_active_rows = 0_usize;
         let mut unknown_sign_constant_active_rows = 0_usize;
         let mut structural_jacobian_nonzeros = 0_usize;
-        let mut jacobian_sparsity = Vec::with_capacity(problem.constraints.len());
-        let mut affine_residuals = Vec::with_capacity(problem.constraints.len());
-        let mut univariate_quadratic_residuals = Vec::with_capacity(problem.constraints.len());
-        let mut quadratic_residuals = Vec::with_capacity(problem.constraints.len());
+        let mut jacobian_sparsity = E::table(problem.constraints.len())?;
+        let mut affine_residuals = E::table(problem.constraints.len())?;
+        let mut univariate_quadratic_residuals = E::table(problem.constraints.len())?;
+        let mut quadratic_residuals = E::table(problem.constraints.len())?;
 
         for constraint in &problem.constraints {
             let residual = constraint.residual.structural_facts();
             let residual_constant_sign = residual_constant_sign(&constraint.residual, &residual);
-            let dependent_columns = dependent_columns(problem, &residual);
-            let row_sparsity = row_sparsity(problem.variables.len(), &dependent_columns);
+            let dependent_columns = dependent_columns::<E>(problem, &residual)?;
+            let row_sparsity = row_sparsity::<E>(problem.variables.len(), &dependent_columns)?;
             let affine_residual = (residual.degree == ExprDegree::Polynomial(1)
                 || residual.degree == ExprDegree::Constant)
                 .then(|| AffineResidual::from_expr(&constraint.residual, problem))
@@ -221,7 +303,7 @@ impl<'a> ProblemAnalysis<'a> {
             }
 
             constraints.push(ConstraintFacts {
-                name: constraint.name.clone(),
+                name: E::label(&constraint.name)?,
                 kind: constraint.kind,
                 active: constraint.active,
                 residual,
@@ -250,7 +332,7 @@ impl<'a> ProblemAnalysis<'a> {
             structural_jacobian_nonzeros,
         };
 
-        Self {
+        Ok(Self {
             problem,
             constraints,
             affine_residuals,
@@ -258,7 +340,7 @@ impl<'a> ProblemAnalysis<'a> {
             quadratic_residuals,
             facts,
             jacobian_sparsity,
-        }
+        })
     }
 
     /// Returns the borrowed source problem.
@@ -393,23 +475,30 @@ fn residual_constant_sign(expression: &Expr, facts: &ExprFacts) -> Option<RealSi
 }
 
 /// Collect matching model columns in increasing index order, including distinct columns with the same symbol ID.
-fn dependent_columns(problem: &Problem, facts: &ExprFacts) -> Vec<usize> {
+fn dependent_columns<E: AnalysisStorage>(
+    problem: &Problem,
+    facts: &ExprFacts,
+) -> Result<Vec<usize>, E> {
     let mut columns = Vec::new();
     for (column, variable) in problem.variables.iter().enumerate() {
         if facts.dependencies.contains(&variable.symbol) {
-            columns.push(column);
+            E::column(&mut columns, column)?;
         }
     }
-    columns
+    Ok(columns)
 }
 
 /// Mark the supplied valid column indices in a dense Boolean row of the model width.
-fn row_sparsity(variable_count: usize, dependent_columns: &[usize]) -> Vec<bool> {
-    let mut row = vec![false; variable_count];
+fn row_sparsity<E: AnalysisStorage>(
+    variable_count: usize,
+    dependent_columns: &[usize],
+) -> Result<Vec<bool>, E> {
+    let mut row = E::table(variable_count)?;
+    row.resize(variable_count, false);
     for &column in dependent_columns {
         row[column] = true;
     }
-    row
+    Ok(row)
 }
 
 /// Returns whether an expression dependency set contains a symbol.
