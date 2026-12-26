@@ -3961,7 +3961,7 @@ fn constructions(atlas: &mut Atlas) {
 
     atlas.operation(
         "constructions",
-        "construct_line_intersection_point",
+        "intersect_supporting_lines2",
         "coordinate bits",
         "Exact intersection point of two generic 2D lines through points with about b-bit coordinates.",
     );

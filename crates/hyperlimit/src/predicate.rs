@@ -408,8 +408,7 @@ impl core::fmt::Display for PredicateRefinement {
 }
 
 /// Expose the outstanding request as the cause of a required decision failure.
-#[cfg(feature = "std")]
-impl std::error::Error for PredicateRefinement {}
+impl core::error::Error for PredicateRefinement {}
 
 /// Predicate escalation policy shared with downstream geometry algorithms.
 ///

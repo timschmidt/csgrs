@@ -593,9 +593,10 @@ active-set projections, affine conversion of three-plane intersections, and
 ray/triangle crossings construct one reciprocal with
 `inverse_ref_assuming_nonzero` instead of asking ordinary `Real` division to
 repeat its bounded zero proof. The 2D line constructor exposes the same route
-through `construct_line_intersection_point_with_policy`; the original API
-remains a strict-policy wrapper. HyperTri passes its evaluator policy through
-that boundary.
+through `intersect_supporting_lines2`. Hypertri and Hypermesh pass their
+decision policy and consume the construction outcome. Hyperpath requires
+certified decisions for arrangements. The performance atlas records the
+outcome under the constructor's name.
 
 Regressions use a positive expression equal to `2^-3000` whose structural zero
 status and ordinary inverse remain undecided, while the strict exact-normal

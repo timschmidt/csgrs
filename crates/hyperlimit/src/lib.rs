@@ -24,7 +24,8 @@
 //! The fixed refinement precision is not a total work, memory or cancellation
 //! budget, and Unknown is not a proof of mathematical undecidability.
 //!
-//! The default `std` feature supplies standard-error integration. `parallel`
+//! [`PredicateRefinement`] implements [`core::error::Error`] in every build.
+//! The default `std` feature adds error integration for [`error::PredicateError`]. `parallel`
 //! enables Rayon batch entry points, `dispatch-trace` enables shared scalar and
 //! predicate instrumentation, and `serde` supports [`PredicateRefinement`] and
 //! forwards serialization to the scalar and lattice dependencies.
@@ -897,12 +898,6 @@ pub use predicates::segment::classify_segment_intersection_with_policy_and_facts
 /// Handles collapsed and parallel segments as well as skew spatial lines.
 ///
 pub use predicates::segment::classify_segment3_intersection_with_policy as classify_segment3_intersection;
-/// Uses strict policy to seek an optional intersection of two infinite lines.
-///
-pub use predicates::segment::construct_line_intersection_point;
-/// Returns only a point when successful, merging unresolved and absent intersections.
-///
-pub use predicates::segment::construct_line_intersection_point_with_policy;
 /// Distinguishes a unique planar line crossing from no unique point and uncertainty.
 ///
 pub use predicates::segment::intersect_supporting_lines2;

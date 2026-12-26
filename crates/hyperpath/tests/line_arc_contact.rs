@@ -105,7 +105,36 @@ fn point_segments_have_consistent_membership_on_both_intersection_paths() {
 
 include!("../../hypersolve/tests/support/hidden_positive.rs");
 
-/// Two horizontal segments separated by exactly 2^-2048 must never share a graph edge.
+/// Reversing the second copy preserves its own traversal. Both schedulers
+/// orient the common interval along the first input and retain both sources.
+#[test]
+fn reversed_identical_lines_retain_both_traversals() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let lines = [
+            LinePathSegment::new(p(3, 4), p(0, 0), policy).unwrap(),
+            LinePathSegment::new(p(0, 0), p(3, 4), policy).unwrap(),
+        ];
+        let report = hyperpath::arrange_line_segments(&lines, policy).unwrap();
+        let mixed = arrange_line_segments_with_explicit_arcs(&lines, &[], policy).unwrap();
+        assert_eq!(report.events.len(), 1);
+        let event = &report.events[0];
+        assert_eq!((event.first, event.second), (0, 1));
+        assert_eq!(event.class, hyperlimit::SegmentIntersection::Identical);
+        assert_eq!(event.point, None);
+        assert_eq!(event.overlap.as_ref(), Some(&lines[0]));
+        assert_eq!(report.cell_graph.edges.len(), 1);
+        assert_eq!(report.cell_graph.edges[0].fragments, [0, 1]);
+        assert_eq!(report.fragments.len(), 2);
+        for (fragment, line) in report.fragments.iter().zip(&lines) {
+            assert_eq!(&fragment.segment, line);
+        }
+        assert_eq!(mixed.line_pair_events, report.events);
+        assert_eq!(mixed.line_fragments, report.fragments);
+    }
+}
+
+/// Both schedulers must return the refinement request before merging
+/// horizontal segments separated by exactly 2^-2048 into a single edge.
 #[test]
 fn qualified_coordinate_equality_cannot_merge_distinct_line_fragments() {
     let h = hidden_positive();
@@ -118,13 +147,22 @@ fn qualified_coordinate_equality_cannot_merge_distinct_line_fragments() {
     let lower = LinePathSegment::new(p(0, 0), p(2, 0), PredicatePolicy::STRICT).unwrap();
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
         let lines = [lower.clone(), upper.clone()];
+        let refinement = hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        };
         let expected = hyperpath::LineArrangementError::UndecidableLinePair {
             first: 0,
             second: 1,
+            refinement,
         };
+        let actual = hyperpath::arrange_line_segments(&lines, policy).unwrap_err();
+        assert_eq!(actual, expected);
         assert_eq!(
-            hyperpath::arrange_line_segments(&lines, policy).unwrap_err(),
-            expected
+            std::error::Error::source(&actual)
+                .unwrap()
+                .downcast_ref::<hyperlimit::PredicateRefinement>(),
+            Some(&refinement)
         );
         assert_eq!(
             arrange_line_segments_with_explicit_arcs(&lines, &[], policy).unwrap_err(),

@@ -1,16 +1,20 @@
 //! Fixed degeneracy, exact-construction, and transformation regressions.
 //!
 //! Finite floats enter as their exact binary values; later point arithmetic uses
-//! `Real`. Predicate assertions use APPROXIMATE_512 and extract values without
+//! `Real`. Line constructions require strict certified outcomes. Other predicate
+//! assertions use APPROXIMATE_512 and extract values without
 //! inspecting certainty or stage. Explicit rational-coordinate assertions check
 //! selected construction outputs separately. Replay here is repeated geometric
 //! construction in one process, not serialization.
 
+#[path = "support/certified.rs"]
+mod receipt;
 use hyperlimit::{
-    LineSide, Plane3, PlaneSide, Point2, Point3, PredicateOutcome, Sign, classify_point_line,
-    classify_point_oriented_plane, classify_point_plane, compare_reals,
-    construct_line_intersection_point, incircle2, insphere3, orient2, orient3,
+    LineSide, Plane3, PlaneSide, Point2, Point3, PredicateOutcome, PredicatePolicy, Sign,
+    classify_point_line, classify_point_oriented_plane, classify_point_plane, compare_reals,
+    incircle2, insphere3, intersect_supporting_lines2, orient2, orient3,
 };
+use receipt::certified;
 
 /// Policy used by these fixtures; permits an approximate terminal without requiring it.
 const APPROX: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
@@ -280,12 +284,18 @@ fn exactcore_algebraic_perpendicular_bisectors_concur_but_perturbation_does_not(
     let (g1a, g1b) = perpendicular_bisector(&a, &b);
     let (g2a, g2b) = perpendicular_bisector(&a, &c);
     let (g3a, g3b) = perpendicular_bisector(&b, &c);
-    let p1 = construct_line_intersection_point(&g1a, &g1b, &g2a, &g2b)
-        .expect("the first two bisectors are not parallel");
-    let p2 = construct_line_intersection_point(&g2a, &g2b, &g3a, &g3b)
-        .expect("the second and third bisectors are not parallel");
-    let p3 = construct_line_intersection_point(&g3a, &g3b, &g1a, &g1b)
-        .expect("the third and first bisectors are not parallel");
+    let p1 = certified(
+        intersect_supporting_lines2(&g1a, &g1b, &g2a, &g2b, PredicatePolicy::STRICT).unwrap(),
+    )
+    .expect("the first two bisectors are not parallel");
+    let p2 = certified(
+        intersect_supporting_lines2(&g2a, &g2b, &g3a, &g3b, PredicatePolicy::STRICT).unwrap(),
+    )
+    .expect("the second and third bisectors are not parallel");
+    let p3 = certified(
+        intersect_supporting_lines2(&g3a, &g3b, &g1a, &g1b, PredicatePolicy::STRICT).unwrap(),
+    )
+    .expect("the third and first bisectors are not parallel");
 
     for point in [&p2, &p3] {
         assert_eq!(
@@ -301,8 +311,17 @@ fn exactcore_algebraic_perpendicular_bisectors_concur_but_perturbation_does_not(
     let epsilon = Real::from(hyperreal::Rational::fraction(1, 123_456_789).unwrap());
     let perturbed_c = Point2::new(c.x.clone(), &c.y + epsilon);
     let (perturbed_g3a, perturbed_g3b) = perpendicular_bisector(&b, &perturbed_c);
-    let perturbed = construct_line_intersection_point(&perturbed_g3a, &perturbed_g3b, &g1a, &g1b)
-        .expect("the perturbed bisector and first bisector are not parallel");
+    let perturbed = certified(
+        intersect_supporting_lines2(
+            &perturbed_g3a,
+            &perturbed_g3b,
+            &g1a,
+            &g1b,
+            PredicatePolicy::STRICT,
+        )
+        .unwrap(),
+    )
+    .expect("the perturbed bisector and first bisector are not parallel");
     assert_eq!(
         decided(compare_reals(&p1.x, &perturbed.x, APPROX)),
         Ordering::Greater
@@ -327,12 +346,15 @@ fn pappus_intersection_triple_is_exactly_collinear() {
     let f = p2(4.0, 1.0);
     let g = p2(7.0, 1.0);
 
-    let p = construct_line_intersection_point(&a, &f, &e, &b)
-        .expect("AF and EB have a unique intersection");
-    let q = construct_line_intersection_point(&a, &g, &e, &c)
-        .expect("AG and EC have a unique intersection");
-    let s = construct_line_intersection_point(&b, &g, &f, &c)
-        .expect("BG and FC have a unique intersection");
+    let p =
+        certified(intersect_supporting_lines2(&a, &f, &e, &b, PredicatePolicy::STRICT).unwrap())
+            .expect("AF and EB have a unique intersection");
+    let q =
+        certified(intersect_supporting_lines2(&a, &g, &e, &c, PredicatePolicy::STRICT).unwrap())
+            .expect("AG and EC have a unique intersection");
+    let s =
+        certified(intersect_supporting_lines2(&b, &g, &f, &c, PredicatePolicy::STRICT).unwrap())
+            .expect("BG and FC have a unique intersection");
 
     let fraction = |numerator, denominator| {
         Real::from(hyperreal::Rational::fraction(numerator, denominator).unwrap())
@@ -382,11 +404,15 @@ fn affine_pentagon_inner_outer_replay_stays_exact_for_five_rounds() {
     let mut outer = original.clone();
     for _ in 0..5 {
         let inner: [Point2; 5] = std::array::from_fn(|index| {
-            construct_line_intersection_point(
-                &outer[index],
-                &outer[(index + 2) % 5],
-                &outer[(index + 1) % 5],
-                &outer[(index + 4) % 5],
+            certified(
+                intersect_supporting_lines2(
+                    &outer[index],
+                    &outer[(index + 2) % 5],
+                    &outer[(index + 1) % 5],
+                    &outer[(index + 4) % 5],
+                    PredicatePolicy::STRICT,
+                )
+                .unwrap(),
             )
             .expect("pentagon diagonals have a unique intersection")
         });
@@ -394,11 +420,15 @@ fn affine_pentagon_inner_outer_replay_stays_exact_for_five_rounds() {
             point.x.exact_rational().is_some() && point.y.exact_rational().is_some()
         }));
         outer = std::array::from_fn(|index| {
-            construct_line_intersection_point(
-                &inner[index],
-                &inner[(index + 1) % 5],
-                &inner[(index + 3) % 5],
-                &inner[(index + 4) % 5],
+            certified(
+                intersect_supporting_lines2(
+                    &inner[index],
+                    &inner[(index + 1) % 5],
+                    &inner[(index + 3) % 5],
+                    &inner[(index + 4) % 5],
+                    PredicatePolicy::STRICT,
+                )
+                .unwrap(),
             )
             .expect("nonadjacent pentagon edges have a unique intersection")
         });

@@ -13,7 +13,7 @@ use hyperlimit::{
     CircleLineRelation, CircleSegmentRelation, LineSide, Point2, PointSegmentLocation,
     PredicatePolicy, SegmentIntersection, Sign, classify_circle_line2, classify_circle_segment2,
     classify_point_line, classify_point_segment, classify_segment_intersection,
-    construct_line_intersection_point, incircle2 as hyper_incircle2, orient2, orient2d_value,
+    incircle2 as hyper_incircle2, intersect_supporting_lines2, orient2, orient2d_value,
     point_on_segment,
 };
 use hyperreal::Real;
@@ -223,7 +223,14 @@ fn line_relations_and_exact_intersection_construction_match() {
         assert_eq!(line2_relation(4, &coordinates), i32::from(coincident));
 
         let core_point = line2_intersection(coordinates);
-        let hyper_point = construct_line_intersection_point(&a, &b, &c, &d);
+        let hyperlimit::PredicateOutcome::Decided {
+            value: hyper_point,
+            certainty: hyperlimit::Certainty::Exact | hyperlimit::Certainty::Filtered,
+            ..
+        } = intersect_supporting_lines2(&a, &b, &c, &d, POLICY).unwrap()
+        else {
+            panic!("integer line construction must certify")
+        };
         assert_eq!(core_point.is_some(), hyper_point.is_some());
         if let (Some(core), Some(hyper)) = (core_point, hyper_point) {
             assert_close(

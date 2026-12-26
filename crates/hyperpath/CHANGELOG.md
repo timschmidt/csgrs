@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Read the contact class once from each line or line/arc event.
+Line pair errors distinguish an outstanding refinement request, a scalar
+failure and a missing witness for a decided contact. See the
+[arrangement migration](../../docs/MIGRATIONS.md#supporting-line-construction-and-arrangement-events-2026-12-26).
+
 Cubic support and inverse contacts now report refused solver analysis
 tables and image matrices as storage failures. The cubic ray test keeps
 a refused analysis as a blocker on the optional loop classification.

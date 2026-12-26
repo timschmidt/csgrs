@@ -16,6 +16,42 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Supporting-line construction and arrangement events (2026-12-26)
+
+Replace `proper_segment_intersection_point`,
+`construct_line_intersection_point` and its `_with_policy` form with
+`hyperlimit::intersect_supporting_lines2(a, b, c, d, policy)`. Use
+`PredicatePolicy::STRICT` for the former strict call. If the crossing
+must lie inside both segments, first require a certified
+`SegmentIntersection::Proper` from `classify_segment_intersection`.
+The constructor works on infinite lines.
+
+Propagate scalar errors and retain the request and stage on
+`PredicateOutcome::Unknown`. On a decision, keep the certainty with
+the value. A point can lie beyond either endpoint. A decided `None`
+means the determinant compared equal to zero under the selected policy.
+Only a certified zero establishes that there is no unique intersection.
+
+In Hyperpath, read `LineArrangementEvent::class` directly as
+`hyperlimit::SegmentIntersection`. Remove reads of `segment_intersection`
+and replace `LineArrangementEventClass::ProperCrossing` with
+`SegmentIntersection::Proper`. The other decided variants keep their
+names. For mixed contacts, read `LineArcArrangementEvent::class` in
+place of `line_arc_intersection`. Both schedulers reject unresolved
+pairs before publishing events. Remove event matches on `Unknown`.
+
+Handle `LineArrangementError::UndecidableLinePair` with its new
+`refinement` field, `LineIntersectionScalar` with its arithmetic
+source and `MissingLineWitness` with the decided relation that required
+a point or interval. Remove matches on the unused `ParameterDivision`.
+The refinement and arithmetic failures are accessible via `Error::source`.
+
+Hypermesh now records the supporting-line decision when splitting
+projected face constraints. Handle `Scalar` and `PredicateUndecided`
+at this step. An approximate zero has no outstanding refinement
+request. A certified zero after a proper crossing still reports
+`SurfaceArrangementFailed`.
+
 ## Hypercircuit board receipts (2026-12-26)
 
 Call `BoardOutline::boundary_geometry` and the board methods

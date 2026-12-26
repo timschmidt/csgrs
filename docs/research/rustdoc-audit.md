@@ -62991,6 +62991,105 @@ Local evidence branch `rustdoc-board-boundary-20261226` at
 `docs/evidence/2026-12-26-board-boundary`
 (106 files, 493,539 bytes, digest `95271fac85f6f4a2355084d4f6e1bd5f33ac0227c97095bdcdf8accc09f6d4df`).
 
+## Supporting-line construction and arrangement events (26 December 2026)
+
+On `2bf378d8462d85fe465ff4a944359e4ba40586dd`, reviewed the
+supporting-line solve and its callers under P6, P8, P9, P19, P21 and
+P30. The input is two planar endpoint pairs, including collapsed,
+parallel, coincident, symbolic and reversed inputs. The segment
+classifier owns finite membership. A unique point on both infinite
+lines can lie outside either segment.
+
+The former optional projections returned the same absence for a
+strict unresolved symbolic zero and a qualified 512-bit equality.
+The strict retry still needed real refinement. Removed both projections
+and their exports in `crates/hyperlimit/src/predicates/segment.rs` and
+`crates/hyperlimit/src/lib.rs`. Checked dyadic, rational and general
+construction, the reciprocal fallback, certainty and stage retention,
+and the error source in `crates/hyperlimit/src/predicate.rs`.
+`PredicateRefinement` works as a cause without Hyperlimit's std feature.
+The measurement in `crates/hyperlimit/examples/perf_atlas.rs` already
+consumed the decision. Updated its label. Reviewed the strict fixture
+changes in `crates/hyperlimit/tests/adversarial_degeneracies.rs`
+and the shared check in `crates/hyperlimit/tests/support/certified.rs`.
+
+In `crates/hyperpath/src/arrangement.rs`, reviewed both public line
+schedulers, event types, pair classification, breakpoint insertion,
+shared points, overlap orientation and error conversion. Two segments
+separated by 2^-2048 previously yielded only the pair indices. The
+classification and supporting-line paths now preserve refinement.
+Scalar failure and a missing witness for a decided contact have
+separate errors. Pure and mixed schedules use certified-only policy.
+The line relation is the segment classifier's value. Clipping and
+rejection of collapsed inputs limit the mixed class to four cases.
+Reviewed the exports in `crates/hyperpath/src/lib.rs` and changed
+consumers in `crates/hyperpath/tests/line_arc_contact.rs`,
+`crates/hyperpath/tests/path_primitives.rs`,
+`crates/hyperpath/benches/path_predicates/lines.rs` and
+`crates/hyperpath/fuzz/fuzz_targets/line_arrangement.rs`.
+Reversed identical segments yield one edge and two source traversals.
+
+In `crates/hypermesh/src/surface_arrangement.rs`, traced projected
+straddles through construction and site reuse. The decision context
+now consumes the denominator receipt before lifting the point.
+A direct construction test supplies parallel and unresolved controls
+that a successful straddle normally excludes. It checks the diagnosed
+contradiction, strict request, qualified zero and strict retry.
+Checked the corresponding existing evaluator in
+`crates/hypertri/src/cdt_insert.rs`. Reviewed comparison call sites in
+`crates/comparisons/src/planar_benchmark.rs` and
+`crates/comparisons/tests/geometry_2d.rs`. Updated the comparison
+inventory and [caller migration](../MIGRATIONS.md#supporting-line-construction-and-arrangement-events-2026-12-26).
+This review covers the named paths and edits within larger files.
+
+The rational path crossing and three-face mesh traces matched their
+parent controls byte for byte. Tests pin one dyadic construction in
+the path case and two across the mesh policy loop. An initial test
+incorrectly expected zero filter activity. Both mesh traces contained
+119 certified affine rational floating filters. The regression checks
+that count and the certified result separately. These fixtures do
+not establish a timing, binary size or total work bound.
+
+Host checks passed 287 Hyperlimit library, ten adversarial, 15 atlas,
+15 line/arc, ten path primitive, three arrangement unit, 87 surface
+arrangement, 37 mesh Boolean and policy, 28 Hypertri insertion, 60
+csgrs and 14 board receipt tests. Also passed 13 doctests and two
+Criterion checks. The selected no-default tests passed 43 on the
+host and 54 with dispatch tracing under WASI. The standalone all-feature
+comparison run passed 34 library and 11 geometry tests. Three existing
+oracle discrepancies remained ignored. All 85 oracle inputs matched
+the archived hashes. Formatting, owning and comparison all-target
+Clippy, two fuzz target checks and patch replay passed. Full CI,
+fuzz campaigns and release benchmarking were outside this run.
+
+Separate automated checks built public, private and hidden-item
+documentation for Hyperlimit, Hyperpath and Hypermesh with all
+features and without defaults. The inventories counted 7,699 and
+7,674 authored items respectively, plus 355 in the all-feature
+private comparison build. No authored gaps, field failures or broken
+local links were reported in these checks. JSON and ordinary pages
+differ on compiler-generated members. Hidden equality checks were
+absent from the ordinary pages. Matched hidden builds verified
+supplementary explanations for 255 distinct checks per feature
+configuration and two in comparisons. Those companion pages do not
+supply inline prose to ordinary Rustdoc. The 22 Hyperpath fuzz
+binaries passed the manifest check. Seven expanded test targets
+matched all 1,121 listed tests to documentation.
+
+The syntax scan counted 1,250 documented block-local declarations.
+Of 102,104 parsed declarations, 100,339 had direct literal docs.
+The remaining 1,762 module references resolved to 1,455 documented
+files, plus three README inclusions. The only new indirect reference
+was the shared certification helper. Refreshed candidate locations,
+kept the 525 existing interval reviews and added six scoped reviews.
+The scanner and interval suites passed 11 and 13 tests. These counts
+do not establish a repository-wide semantic review.
+
+Local evidence branch `rustdoc-supporting-lines-20261226` at
+`e91266f82eced87ed9c61b862473806cb5d79c00` retains
+`docs/evidence/2026-12-26-supporting-lines`
+(121 files, 773,595 bytes, digest `e864be27740ad9d2ba0526dd328588f426af593e38396ee4f7a8be3d8bbe219a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63425,10 +63524,12 @@ through single and paired searches. Check the difference between
 tangency to an inset and native equality at positive clearance.
 Check resource propagation in placement and the storage of contour
 and cutout lists. Revisit the scalar and join comparisons that still
-combine unresolved causes. Check supporting-line projections in
-`crates/hyperlimit/src/predicates/segment.rs` and the consumers in
-`crates/hyperpath/src/arrangement.rs`,
-`crates/hypermesh/src/surface_arrangement.rs` and comparisons.
+combine unresolved causes. Follow [supporting-line construction and arrangement events](#supporting-line-construction-and-arrangement-events-26-december-2026)
+through the remaining incidence, equality, graph ordering and arc
+failures in `crates/hyperpath/src/arrangement.rs`. Check which
+refinement requests survive the next split and graph construction.
+Check later lifted-site matching and plane predicates in
+`crates/hypermesh/src/surface_arrangement.rs`.
 Follow Sturm projections and infallible analysis into their callers
 from `crates/hypersolve/src/root_isolation.rs` and
 `crates/hypersolve/src/analysis.rs`. Check matrix reciprocal aliases in

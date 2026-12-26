@@ -7,7 +7,7 @@ use crate::certified;
 use hyperlimit::{
     CircleLineRelation, CircleSegmentRelation, Point2, PredicateOutcome, PredicatePolicy, Sign,
     classify_circle_line2, classify_circle_segment2, classify_real_sign,
-    construct_line_intersection_point,
+    intersect_supporting_lines2,
 };
 use hyperreal::{Real, RealSign};
 use hypertri::{
@@ -27,7 +27,10 @@ pub fn intersection() -> impl Fn() -> Point2 {
     let c = point(3, 17);
     let d = point(19, -7);
     move || {
-        let hit = construct_line_intersection_point(&a, &b, &c, &d).unwrap();
+        let hit = certified(
+            intersect_supporting_lines2(&a, &b, &c, &d, PredicatePolicy::STRICT).unwrap(),
+        )
+        .expect("fixture has a unique intersection");
         assert_eq!(hit, b);
         hit
     }

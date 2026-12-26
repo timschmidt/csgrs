@@ -122,10 +122,11 @@
   `CoplanarTriangleClassification`, `RayTriangleIntersectionReport` and
   `SegmentPlaneIntersection` no longer have a `predicates` field or the
   `all_proof_producing`/`projection_proof_producing` methods.
-- `proper_segment_intersection_point` is replaced by
-  `construct_line_intersection_point`, which only constructs the intersection
-  of the supporting lines and returns `Option<Point2>`. Classify the segments
-  with `classify_segment_intersection` first.
+- Call `intersect_supporting_lines2` with an explicit policy. The
+  [supporting-line migration](../../docs/MIGRATIONS.md#supporting-line-construction-and-arrangement-events-2026-12-26)
+  explains how to distinguish a zero determinant, an unresolved comparison
+  and a scalar error. `PredicateRefinement` implements `core::error::Error`
+  even when the `std` feature is disabled.
 - `Real`, `Point2`, `Point3` and the other re-exported types come from
   Hyperreal 0.14 and Hyperlattice 0.7.
 

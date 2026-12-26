@@ -4,10 +4,9 @@
 //! for an axis crossing with a known intersection. The fixed square must
 //! have four edges and a bounded face of doubled signed area 32.
 
-use hyperlimit::PredicatePolicy;
+use hyperlimit::{PredicatePolicy, SegmentIntersection};
 use hyperpath::{
-    LineArrangementCellFaceClass, LineArrangementError, LineArrangementEventClass, LinePathSegment,
-    arrange_line_segments,
+    LineArrangementCellFaceClass, LineArrangementError, LinePathSegment, arrange_line_segments,
 };
 use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
@@ -86,10 +85,7 @@ fuzz_target!(|data: &[u8]| {
         .expect("strict fuzz segment");
     let report = arrange_line_segments(&[horizontal, vertical], PredicatePolicy::STRICT).unwrap();
 
-    assert_eq!(
-        report.events[0].class,
-        LineArrangementEventClass::ProperCrossing
-    );
+    assert_eq!(report.events[0].class, SegmentIntersection::Proper);
     assert_eq!(report.events[0].point.as_ref().unwrap(), &p(x, y));
     assert_eq!(report.fragments.len(), 4);
     assert!(report.cell_graph.faces.is_empty());

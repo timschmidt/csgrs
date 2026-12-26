@@ -360,39 +360,6 @@ pub fn point_on_segment_with_policy_and_facts(
     }
 }
 
-/// Construct a supporting-line intersection using STRICT policy.
-///
-/// Uses the policy-bearing constructor's exact rational paths or the expression
-/// `a + t*(b-a)`, where `t = cross(c-a,d-c) / cross(b-a,d-c)`. Parameters need not
-/// lie in `[0, 1]`; segment membership requires a separate incidence/classification
-/// check. None combines parallel/coincident/degenerate lines with scalar quotient
-/// failure or unresolved nonzeroness; it is not a typed no-solution proof. No
-/// certainty receipt or explicit intersection-incidence record is returned.
-pub fn construct_line_intersection_point(
-    a: &Point2,
-    b: &Point2,
-    c: &Point2,
-    d: &Point2,
-) -> Option<Point2> {
-    construct_line_intersection_point_with_policy(a, b, c, d, PredicatePolicy::STRICT)
-}
-
-/// Project [`intersect_supporting_lines2`] to its optional point. This
-/// compatibility entry point discards the decision receipt and maps an
-/// unresolved determinant or scalar error to `None`.
-pub fn construct_line_intersection_point_with_policy(
-    a: &Point2,
-    b: &Point2,
-    c: &Point2,
-    d: &Point2,
-    policy: PredicatePolicy,
-) -> Option<Point2> {
-    intersect_supporting_lines2(a, b, c, d, policy)
-        .ok()?
-        .value()
-        .flatten()
-}
-
 /// Construct the unique intersection of the two infinite planar supporting lines.
 /// A decided `Some` contains the point and the local evidence for its construction.
 /// A decided `None` means the direction determinant compared equal to zero under
@@ -1615,20 +1582,25 @@ mod tests {
     /// Check a rational crossing, parallel rejection, and supporting-line crossing outside a segment.
     #[test]
     fn line_intersection_point_constructs_exact_crossing() {
-        assert_eq!(
-            crate::construct_line_intersection_point(&p2(0, 0), &p2(4, 4), &p2(0, 4), &p2(4, 0)),
-            Some(p2(2, 2))
-        );
-        assert_eq!(
-            crate::construct_line_intersection_point(&p2(0, 0), &p2(4, 0), &p2(4, 1), &p2(6, 1)),
-            None
-        );
-        // Construction is deliberately independent of closed-segment
-        // topology: these disjoint segments have intersecting supporting lines.
-        assert_eq!(
-            crate::construct_line_intersection_point(&p2(0, 0), &p2(1, 0), &p2(2, -1), &p2(2, 1)),
-            Some(p2(2, 0))
-        );
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            for (a, b, c, d, expected) in [
+                (p2(0, 0), p2(4, 4), p2(0, 4), p2(4, 0), Some(p2(2, 2))),
+                (p2(0, 0), p2(4, 0), p2(4, 1), p2(6, 1), None),
+                // These segments are disjoint. The supporting lines meet beyond b.
+                (p2(0, 0), p2(1, 0), p2(2, -1), p2(2, 1), Some(p2(2, 0))),
+            ] {
+                let outcome = intersect_supporting_lines2(&a, &b, &c, &d, policy).unwrap();
+                let PredicateOutcome::Decided {
+                    value,
+                    certainty: Certainty::Exact | Certainty::Filtered,
+                    ..
+                } = outcome
+                else {
+                    panic!("expected a certified construction, got {outcome:?}")
+                };
+                assert_eq!(value, expected);
+            }
+        }
     }
 
     /// Construct one small dyadic point and one nondyadic rational point under
@@ -1677,7 +1649,7 @@ mod tests {
     }
 
     /// Exact lack of a unique meet, unresolved parallelism, and a qualified
-    /// zero are distinct outcomes even when all optional projections are empty.
+    /// zero carry distinct evidence through a strict retry.
     #[test]
     fn supporting_line_denominator_receipts_survive_policy_replay() {
         let a = p2(0, 0);
@@ -1690,9 +1662,9 @@ mod tests {
                 crossing,
                 PredicateOutcome::decided(Some(p2(2, 0)), Certainty::Exact, Escalation::Exact)
             );
-            for d in [p2(1, 1), c.clone()] {
+            for (start, end) in [(&c, &p2(1, 1)), (&c, &c), (&b, &a)] {
                 assert!(matches!(
-                    intersect_supporting_lines2(&a, &b, &c, &d, policy).unwrap(),
+                    intersect_supporting_lines2(&a, &b, start, end, policy).unwrap(),
                     PredicateOutcome::Decided {
                         value: None,
                         certainty: Certainty::Exact | Certainty::Filtered,
@@ -1722,8 +1694,8 @@ mod tests {
 
     /// Check symbolic positive-extent construction and strict rejection of an unresolved zero extent.
     ///
-    /// Both strict constructor entrypoints must produce the expected x and zero y;
-    /// the classification control checks a Proper value. No dispatch count is asserted.
+    /// Both policies must certify the expected x and zero y. The classification
+    /// control checks a proper crossing before construction.
     #[test]
     fn line_intersection_point_reuses_policy_nonzero_determinant() {
         let extent = exact_normal_positive();
@@ -1739,11 +1711,16 @@ mod tests {
             Some(SegmentIntersection::Proper)
         );
 
-        for point in [
-            construct_line_intersection_point_with_policy(&a, &b, &c, &d, PredicatePolicy::STRICT),
-            construct_line_intersection_point(&a, &b, &c, &d),
-        ] {
-            let point = point.expect("the certified determinant should construct the crossing");
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let outcome = intersect_supporting_lines2(&a, &b, &c, &d, policy).unwrap();
+            let PredicateOutcome::Decided {
+                value: Some(point),
+                certainty: Certainty::Exact | Certainty::Filtered,
+                ..
+            } = outcome
+            else {
+                panic!("the certified determinant should construct the crossing, got {outcome:?}")
+            };
             assert_eq!(
                 compare_reals_with_policy(&point.x, &crossing_x, PredicatePolicy::STRICT).value(),
                 Some(Ordering::Equal)
@@ -1753,16 +1730,20 @@ mod tests {
 
         let unresolved_extent = terminal_zero();
         let unresolved_x = unresolved_extent.clone() * &half;
-        assert!(
-            construct_line_intersection_point_with_policy(
+        assert!(matches!(
+            intersect_supporting_lines2(
                 &Point2::new(Real::zero(), Real::zero()),
                 &Point2::new(unresolved_extent, Real::zero()),
                 &Point2::new(unresolved_x.clone(), Real::from(-1)),
                 &Point2::new(unresolved_x, Real::from(1)),
                 PredicatePolicy::STRICT,
             )
-            .is_none()
-        );
+            .unwrap(),
+            PredicateOutcome::Unknown {
+                needed: RefinementNeed::RealRefinement,
+                stage: Escalation::Undecided
+            }
+        ));
     }
 
     /// A retained tiny parameter must remain an exact downstream operand. Rebuild
@@ -1842,11 +1823,22 @@ mod tests {
             .is_none()
         );
         assert_eq!(
-            construct_line_intersection_point(&first_start, &first_end, &second_start, &second_end,),
-            Some(Point2::new(
-                (&extent_real / &Real::from(2)).unwrap(),
-                (&extent_minus_one_real / &Real::from(2)).unwrap(),
-            ))
+            intersect_supporting_lines2(
+                &first_start,
+                &first_end,
+                &second_start,
+                &second_end,
+                PredicatePolicy::STRICT
+            )
+            .unwrap(),
+            PredicateOutcome::decided(
+                Some(Point2::new(
+                    (&extent_real / &Real::from(2)).unwrap(),
+                    (&extent_minus_one_real / &Real::from(2)).unwrap(),
+                )),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
     }
 
@@ -1864,8 +1856,14 @@ mod tests {
         let c = Point2::new(zero.clone(), two_thirds.clone());
         let d = Point2::new(two_thirds, zero);
 
-        let point = construct_line_intersection_point(&a, &b, &c, &d)
-            .expect("nonparallel exact lines have an exact intersection");
+        let PredicateOutcome::Decided {
+            value: Some(point),
+            certainty: Certainty::Exact,
+            ..
+        } = intersect_supporting_lines2(&a, &b, &c, &d, PredicatePolicy::STRICT).unwrap()
+        else {
+            panic!("nonparallel exact lines have an exact intersection")
+        };
         assert_eq!(point.x, one_third);
         assert_eq!(point.y, one_third);
     }
@@ -2609,13 +2607,21 @@ mod tests {
     #[test]
     fn line_constructor_and_parameter_helpers_cover_general_real_and_bounds() {
         let pi = Real::pi();
-        let intersection = construct_line_intersection_point(
+        let PredicateOutcome::Decided {
+            value: Some(intersection),
+            certainty: Certainty::Exact | Certainty::Filtered,
+            ..
+        } = intersect_supporting_lines2(
             &Point2::new(pi.clone(), real(0)),
             &Point2::new(pi.clone(), real(2)),
             &Point2::new(real(0), real(1)),
             &Point2::new(&pi * &Real::from(2), real(1)),
+            PredicatePolicy::STRICT,
         )
-        .expect("nonparallel symbolic supporting lines intersect");
+        .unwrap()
+        else {
+            panic!("nonparallel symbolic supporting lines intersect")
+        };
         assert_eq!(intersection, Point2::new(pi, real(1)));
 
         let mut trace = DecisionTrace::default();

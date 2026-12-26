@@ -85,8 +85,8 @@ pub use arrangement::{
     LineArcArrangementEventClass, LineArcArrangementReport, LineArrangementBreakpoint,
     LineArrangementCellEdge, LineArrangementCellFace, LineArrangementCellFaceClass,
     LineArrangementCellGraph, LineArrangementCellVertex, LineArrangementError,
-    LineArrangementEvent, LineArrangementEventClass, LineArrangementFacts, LineArrangementFragment,
-    LineArrangementHalfEdge, LineArrangementReport, arrange_explicit_arcs, arrange_line_segments,
+    LineArrangementEvent, LineArrangementFacts, LineArrangementFragment, LineArrangementHalfEdge,
+    LineArrangementReport, arrange_explicit_arcs, arrange_line_segments,
     arrange_line_segments_with_explicit_arcs,
 };
 /// Validated unit parameters drive evaluation of polynomial spans and normalized

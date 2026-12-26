@@ -15,9 +15,9 @@
 use std::cmp::Ordering;
 
 use hyperlimit::{
-    Point2, PredicatePolicy, SegmentIntersection, classify_point_segment,
-    classify_segment_intersection_with_facts, compare_reals, construct_line_intersection_point,
-    point2_equal,
+    Point2, PredicateOutcome, PredicatePolicy, PredicateRefinement, SegmentIntersection,
+    classify_point_segment, classify_segment_intersection_with_facts, compare_reals,
+    intersect_supporting_lines2, point2_equal,
 };
 use hyperreal::{Real, RealExactSetFacts};
 
@@ -32,23 +32,6 @@ use crate::curve_cell::{
     push_arrangement_entry, retain_sources,
 };
 use crate::segment::LinePathSegment;
-
-/// Topological event class for a pair of retained line segments.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LineArrangementEventClass {
-    /// The segments are certified disjoint.
-    Disjoint,
-    /// The segments cross at one point interior to both closed segments.
-    ProperCrossing,
-    /// The common set is a single endpoint or one endpoint on the other segment.
-    EndpointTouch,
-    /// The common set is a positive-length collinear interval.
-    CollinearOverlap,
-    /// The retained closed segments have the same endpoint set.
-    Identical,
-    /// The predicate policy could not certify the relation.
-    Unknown,
-}
 
 /// Errors that prevent line arrangement cleanup from producing trusted splits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,12 +50,32 @@ pub enum LineArrangementError {
         /// Index in the arc slice.
         arc: usize,
     },
-    /// A pair of lines has no certified event or required split witness.
+    /// A segment relation or the crossing determinant needs further proof.
     UndecidableLinePair {
         /// First input index.
         first: usize,
         /// Second input index.
         second: usize,
+        /// Outstanding Hyperlimit request and the stage that issued it.
+        refinement: PredicateRefinement,
+    },
+    /// A unique crossing could not be constructed because scalar arithmetic failed.
+    LineIntersectionScalar {
+        /// First input index.
+        first: usize,
+        /// Second input index.
+        second: usize,
+        /// Original failure during construction of the supporting-line point.
+        source: hyperreal::Problem,
+    },
+    /// A decided contact lacks its required point or two distinct overlap ends.
+    MissingLineWitness {
+        /// First input index.
+        first: usize,
+        /// Second input index.
+        second: usize,
+        /// The segment relation that required the missing witness.
+        intersection: SegmentIntersection,
     },
     /// The source arc used approximate evidence for endpoint incidence or full-turn selection.
     UncertifiedArc {
@@ -94,8 +97,6 @@ pub enum LineArrangementError {
         /// Index of the input segment.
         segment: usize,
     },
-    /// Reserved division failure for parameter construction. The current line chart stores a numerator and denominator.
-    ParameterDivision,
     /// Exact comparison of retained split parameters was undecidable.
     UndecidableParameterOrder {
         /// Index of the input segment.
@@ -134,6 +135,72 @@ pub enum LineArrangementError {
     /// visits, events, fragments or the cell graph. Includes layout overflow.
     /// Retry the original inputs with more storage.
     StorageUnavailable,
+}
+
+impl std::fmt::Display for LineArrangementError {
+    /// Identify the affected input pair or graph entity and any originating diagnostic.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UndecidableLinePair {
+                first,
+                second,
+                refinement,
+            } => write!(f, "line pair {first}, {second}: {refinement}"),
+            Self::LineIntersectionScalar {
+                first,
+                second,
+                source,
+            } => write!(f, "line crossing {first}, {second}: {source}"),
+            Self::MissingLineWitness {
+                first,
+                second,
+                intersection,
+            } => write!(
+                f,
+                "line pair {first}, {second} lacks a witness for {intersection:?}"
+            ),
+            Self::UndecidableArcPair { first, second } => {
+                write!(f, "undecided contact between arcs {first} and {second}")
+            }
+            Self::UndecidableLineArc { line, arc } => {
+                write!(f, "undecided contact between line {line} and arc {arc}")
+            }
+            Self::UncertifiedArc { arc } => write!(f, "uncertified source arc {arc}"),
+            Self::DegenerateSegment { segment } => write!(f, "degenerate segment {segment}"),
+            Self::UndecidableSegmentIncidence { segment } => {
+                write!(f, "undecided incidence on segment {segment}")
+            }
+            Self::SplitPointOffSegment { segment } => {
+                write!(f, "split point lies off segment {segment}")
+            }
+            Self::UndecidableParameterOrder { segment } => {
+                write!(f, "undecided split order on segment {segment}")
+            }
+            Self::UndecidablePointEquality => f.write_str("undecided split point equality"),
+            Self::UndecidableArcIncidence { arc } => write!(f, "undecided incidence on arc {arc}"),
+            Self::SplitPointOffArc { arc } => write!(f, "split point lies off arc {arc}"),
+            Self::UndecidableArcOrder { arc } => write!(f, "undecided split order on arc {arc}"),
+            Self::UndecidableCellOrder { vertex } => {
+                write!(f, "undecided angular order at vertex {vertex}")
+            }
+            Self::UndecidableCellArea { edge } => {
+                write!(f, "undecided area of face at edge {edge}")
+            }
+            Self::ArcFragmentConstruction => f.write_str("could not reconstruct an arc fragment"),
+            Self::StorageUnavailable => f.write_str("arrangement storage unavailable"),
+        }
+    }
+}
+
+impl std::error::Error for LineArrangementError {
+    /// Expose an unresolved line-pair predicate or a crossing's arithmetic failure.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::UndecidableLinePair { refinement, .. } => Some(refinement),
+            Self::LineIntersectionScalar { source, .. } => Some(source),
+            _ => None,
+        }
+    }
 }
 
 /// Errors that prevent explicit-arc arrangement cleanup from producing trusted splits.
@@ -196,8 +263,6 @@ pub enum LineArcArrangementEventClass {
     OneTransversePoint,
     /// Both transverse roots lie on the segment and arc.
     Secant,
-    /// Unresolved contact. A graph builder returns an indexed error before emitting this event.
-    Unknown,
 }
 
 /// Scalar representation counts, including repeated coordinates.
@@ -335,10 +400,9 @@ pub struct LineArrangementEvent {
     pub first: usize,
     /// Second input segment index.
     pub second: usize,
-    /// Exact topological class.
-    pub class: LineArrangementEventClass,
-    /// Raw segment classifier value when available.
-    pub segment_intersection: Option<SegmentIntersection>,
+    /// Certified relation of the two closed segments. A proper crossing
+    /// additionally requires a unique supporting-line witness.
+    pub class: SegmentIntersection,
     /// Single-point witness for proper crossings and endpoint touches.
     pub point: Option<Point2>,
     /// Positive-length overlap in the direction of the first input,
@@ -355,8 +419,6 @@ pub struct LineArcArrangementEvent {
     pub arc: usize,
     /// Certified line/arc event class.
     pub class: LineArcArrangementEventClass,
-    /// Result of the supporting-line solve after clipping against both operands.
-    pub line_arc_intersection: Option<LineExplicitArcIntersectionClass>,
     /// Certified intersection points in line construction order.
     pub points: Vec<Point2>,
 }
@@ -493,7 +555,9 @@ pub struct ExplicitArcSetArrangementReport {
 /// # Errors
 ///
 /// A proved zero length, failed incidence or unresolved pair, ordering,
-/// equality or area decision stops the arrangement. A refused reservation
+/// equality or area decision stops the arrangement. A line-pair classification
+/// or determinant refusal retains the kernel request. A failed scalar operation
+/// or missing witness has its own diagnostic. A refused reservation
 /// for sources, events, splits or graph lists returns
 /// [`LineArrangementError::StorageUnavailable`] without a partial report.
 /// This does not bound total memory or cover stable sort scratch, scalar
@@ -691,9 +755,6 @@ fn line_pair_events(
         for second in first + 1..segments.len() {
             let event =
                 classify_line_arrangement_event(first, second, segments, breakpoints, policy)?;
-            if event.class == LineArrangementEventClass::Unknown {
-                return Err(LineArrangementError::UndecidableLinePair { first, second });
-            }
             push_arrangement_entry(&mut events, event).map_err(line_error_from_curve_cell_error)?;
         }
     }
@@ -816,7 +877,6 @@ fn classify_line_arc_arrangement_event(
         line: line_index,
         arc: arc_index,
         class,
-        line_arc_intersection: Some(report.class),
         points: report.points,
     })
 }
@@ -893,7 +953,10 @@ fn arc_error_from_curve_cell_error(
     }
 }
 
-/// Replay one pair of line sources. Proper crossings construct a point, while touches and overlaps reuse shared endpoints.
+/// Require a classification under the caller's certified-only policy.
+/// Keep unresolved decisions out of the event list and preserve the first
+/// refinement request. Only proper crossings construct a new point.
+/// Touches and overlaps reuse shared endpoints.
 fn classify_line_arrangement_event(
     first: usize,
     second: usize,
@@ -903,7 +966,12 @@ fn classify_line_arrangement_event(
 ) -> Result<LineArrangementEvent, LineArrangementError> {
     let a = &segments[first];
     let b = &segments[second];
-    let Some(intersection) = classify_segment_intersection_with_facts(
+    let undecided = |needed, stage| LineArrangementError::UndecidableLinePair {
+        first,
+        second,
+        refinement: PredicateRefinement { needed, stage },
+    };
+    let intersection = match classify_segment_intersection_with_facts(
         a.start(),
         a.end(),
         b.start(),
@@ -911,109 +979,64 @@ fn classify_line_arrangement_event(
         a.facts().segment,
         b.facts().segment,
         policy,
-    )
-    .value() else {
-        return Ok(LineArrangementEvent {
-            first,
-            second,
-            class: LineArrangementEventClass::Unknown,
-            segment_intersection: None,
-            point: None,
-            overlap: None,
-        });
+    ) {
+        PredicateOutcome::Decided { value, .. } => value,
+        PredicateOutcome::Unknown { needed, stage } => return Err(undecided(needed, stage)),
     };
-
-    match intersection {
-        SegmentIntersection::Disjoint => Ok(LineArrangementEvent {
-            first,
-            second,
-            class: LineArrangementEventClass::Disjoint,
-            segment_intersection: Some(intersection),
-            point: None,
-            overlap: None,
-        }),
+    let missing = LineArrangementError::MissingLineWitness {
+        first,
+        second,
+        intersection,
+    };
+    let (point, overlap) = match intersection {
+        SegmentIntersection::Disjoint => (None, None),
         SegmentIntersection::Proper => {
-            let Some(point) =
-                construct_line_intersection_point(a.start(), a.end(), b.start(), b.end())
-            else {
-                return Ok(LineArrangementEvent {
-                    first,
-                    second,
-                    class: LineArrangementEventClass::Unknown,
-                    segment_intersection: Some(intersection),
-                    point: None,
-                    overlap: None,
-                });
+            let outcome =
+                intersect_supporting_lines2(a.start(), a.end(), b.start(), b.end(), policy)
+                    .map_err(|source| LineArrangementError::LineIntersectionScalar {
+                        first,
+                        second,
+                        source,
+                    })?;
+            let point = match outcome {
+                PredicateOutcome::Decided { value, .. } => value.ok_or(missing)?,
+                PredicateOutcome::Unknown { needed, stage } => {
+                    return Err(undecided(needed, stage));
+                }
             };
             add_breakpoint(breakpoints, first, a, point.clone(), policy)?;
             add_breakpoint(breakpoints, second, b, point.clone(), policy)?;
-            Ok(LineArrangementEvent {
-                first,
-                second,
-                class: LineArrangementEventClass::ProperCrossing,
-                segment_intersection: Some(intersection),
-                point: Some(point),
-                overlap: None,
-            })
+            (Some(point), None)
         }
         SegmentIntersection::EndpointTouch => {
-            let Some(point) = collect_shared_points(segments, first, second, policy)?
+            let point = collect_shared_points(segments, first, second, policy)?
                 .into_iter()
                 .next()
-            else {
-                return Ok(LineArrangementEvent {
-                    first,
-                    second,
-                    class: LineArrangementEventClass::Unknown,
-                    segment_intersection: Some(intersection),
-                    point: None,
-                    overlap: None,
-                });
-            };
+                .ok_or(missing)?;
             add_breakpoint(breakpoints, first, a, point.clone(), policy)?;
             add_breakpoint(breakpoints, second, b, point.clone(), policy)?;
-            Ok(LineArrangementEvent {
-                first,
-                second,
-                class: LineArrangementEventClass::EndpointTouch,
-                segment_intersection: Some(intersection),
-                point: Some(point),
-                overlap: None,
-            })
+            (Some(point), None)
         }
         SegmentIntersection::CollinearOverlap | SegmentIntersection::Identical => {
             let shared_points = collect_shared_points(segments, first, second, policy)?;
-            let Some((start, end)) = overlap_endpoints(shared_points, first, a, policy)? else {
-                return Ok(LineArrangementEvent {
-                    first,
-                    second,
-                    class: LineArrangementEventClass::Unknown,
-                    segment_intersection: Some(intersection),
-                    point: None,
-                    overlap: None,
-                });
-            };
+            let (start, end) =
+                overlap_endpoints(shared_points, first, a, policy)?.ok_or(missing)?;
             add_breakpoint(breakpoints, first, a, start.clone(), policy)?;
             add_breakpoint(breakpoints, first, a, end.clone(), policy)?;
             add_breakpoint(breakpoints, second, b, start.clone(), policy)?;
             add_breakpoint(breakpoints, second, b, end.clone(), policy)?;
-            Ok(LineArrangementEvent {
-                first,
-                second,
-                class: if intersection == SegmentIntersection::Identical {
-                    LineArrangementEventClass::Identical
-                } else {
-                    LineArrangementEventClass::CollinearOverlap
-                },
-                segment_intersection: Some(intersection),
-                point: None,
-                overlap: Some(
-                    LinePathSegment::new(start, end, policy)
-                        .map_err(|_| LineArrangementError::UndecidablePointEquality)?,
-                ),
-            })
+            let overlap = LinePathSegment::new(start, end, policy)
+                .map_err(|_| LineArrangementError::UndecidablePointEquality)?;
+            (None, Some(overlap))
         }
-    }
+    };
+    Ok(LineArrangementEvent {
+        first,
+        second,
+        class: intersection,
+        point,
+        overlap,
+    })
 }
 
 /// Reserve one row per input. Check endpoint certification before

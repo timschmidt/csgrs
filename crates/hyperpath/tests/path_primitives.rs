@@ -61,9 +61,8 @@ use hyperpath::{
     ExplicitCircleRelationClass, ExplicitCircularArc, FeedPathElement, HigherOrderBezier,
     HigherOrderBezierError, InfillGraphError, JerkLimitedFeedTimeReport, JerkRampPhaseProposal,
     JerkRampSpanProposal, LineArcArrangementEventClass, LineArrangementCellFaceClass,
-    LineArrangementError, LineArrangementEventClass, LineCubicAlgebraicPointDomain,
-    LineCubicAlgebraicRootDomain, LineCubicBezierAlgebraicBreakpointDomain,
-    LineCubicBezierAlgebraicBreakpointOrderClass,
+    LineArrangementError, LineCubicAlgebraicPointDomain, LineCubicAlgebraicRootDomain,
+    LineCubicBezierAlgebraicBreakpointDomain, LineCubicBezierAlgebraicBreakpointOrderClass,
     LineCubicBezierAlgebraicBreakpointSequenceBlocker,
     LineCubicBezierAlgebraicBreakpointSequenceClass,
     LineCubicBezierAlgebraicBreakpointSequenceSource,
@@ -440,19 +439,13 @@ fn line_arrangement_splits_crossings_touches_and_overlaps() {
     .unwrap();
 
     assert_eq!(report.events.len(), 6);
-    assert_eq!(
-        report.events[0].class,
-        LineArrangementEventClass::ProperCrossing
-    );
+    assert_eq!(report.events[0].class, SegmentIntersection::Proper);
     assert_eq!(report.events[0].point.as_ref().unwrap(), &p(5, 0));
-    assert_eq!(
-        report.events[1].class,
-        LineArrangementEventClass::EndpointTouch
-    );
+    assert_eq!(report.events[1].class, SegmentIntersection::EndpointTouch);
     assert_eq!(report.events[1].point.as_ref().unwrap(), &p(10, 0));
     assert_eq!(
         report.events[2].class,
-        LineArrangementEventClass::CollinearOverlap
+        SegmentIntersection::CollinearOverlap
     );
     assert_eq!(report.events[2].overlap.as_ref().unwrap().start(), &p(3, 0));
     assert_eq!(report.events[2].overlap.as_ref().unwrap().end(), &p(8, 0));
@@ -570,20 +563,36 @@ fn line_arrangement_rejects_degenerate_segment() {
 /// ratio 20/40 and both pairs of fragments.
 #[test]
 fn line_arrangement_handles_rational_proper_crossing() {
+    #[cfg(feature = "dispatch-trace")]
+    let _recording = {
+        hyperreal::dispatch_trace::reset();
+        hyperreal::dispatch_trace::recording_scope()
+    };
+
     let shallow = strict_segment!(p(0, 0), p(6, 2));
     let steep = strict_segment!(p(0, 2), p(6, 0));
 
     let report = arrange_line_segments(&[shallow, steep], PredicatePolicy::STRICT).unwrap();
 
-    assert_eq!(
-        report.events[0].class,
-        LineArrangementEventClass::ProperCrossing
-    );
+    assert_eq!(report.events[0].class, SegmentIntersection::Proper);
     assert_eq!(report.events[0].point.as_ref().unwrap(), &p(3, 1));
     assert_eq!(report.breakpoints[0][1].point, p(3, 1));
     assert_eq!(report.breakpoints[0][1].parameter_numerator, r(20));
     assert_eq!(report.breakpoints[0][1].parameter_denominator, r(40));
     assert_eq!(report.fragments.len(), 4);
+    #[cfg(feature = "dispatch-trace")]
+    {
+        let trace = hyperreal::dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count(
+                "hyperlimit",
+                "line-intersection-point",
+                "exact-dyadic-stack"
+            ),
+            1
+        );
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
+    }
 }
 
 /// Split a full circle at the two diameter contacts and the north tangent. Check the three
@@ -15744,7 +15753,7 @@ proptest! {
 
         let report = arrange_line_segments(&[horizontal, vertical], PredicatePolicy::STRICT).unwrap();
 
-        prop_assert_eq!(report.events[0].class, LineArrangementEventClass::ProperCrossing);
+        prop_assert_eq!(report.events[0].class, SegmentIntersection::Proper);
         prop_assert_eq!(report.events[0].point.as_ref().unwrap(), &p(x, y));
         prop_assert_eq!(report.breakpoints[0].len(), 3);
         prop_assert_eq!(report.breakpoints[1].len(), 3);
@@ -15770,7 +15779,7 @@ proptest! {
 
         let report = arrange_line_segments(&[first, second], PredicatePolicy::STRICT).unwrap();
 
-        prop_assert_eq!(report.events[0].class, LineArrangementEventClass::CollinearOverlap);
+        prop_assert_eq!(report.events[0].class, SegmentIntersection::CollinearOverlap);
         let overlap = report.events[0].overlap.as_ref().unwrap();
         let left = p(a + offset, 7);
         let right = p(a + len_a.min(offset + len_b), 7);

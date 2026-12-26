@@ -3963,16 +3963,7 @@ fn corefine_face(
             let point_id = if let Some(point) = arena.retained_point(&identity) {
                 point
             } else {
-                let intersection = hyperlimit::construct_line_intersection_point(
-                    left_points[0],
-                    left_points[1],
-                    right_points[0],
-                    right_points[1],
-                )
-                .ok_or(HypermeshError::SurfaceArrangementFailed {
-                    reason: "proper face constraints have no intersection point",
-                })?;
-                let planar = hypertri::ExactPoint::new(intersection.x, intersection.y);
+                let planar = face_crossing_point(decisions, left_points, right_points)?;
                 let point = lift_planar_point(&planar, support, projection_axis, axes)?;
                 if classify_point_decision(decisions, &point, support)? != Classification::On {
                     return Err(HypermeshError::SurfaceArrangementFailed {
@@ -4292,6 +4283,42 @@ fn projected_line_queries_at(
             })
     };
     Ok([query(indices[0])?, query(indices[1])?])
+}
+
+/// Construct the projected site after the face constraints straddle each other.
+/// Preserve arithmetic failures and consume the denominator decision before
+/// lifting the point. Only certified parallelism contradicts a proper crossing.
+/// A terminal zero cannot establish that inconsistency.
+fn face_crossing_point(
+    decisions: &DecisionContext,
+    [a, b]: [&hypertri::ExactPoint; 2],
+    [c, d]: [&hypertri::ExactPoint; 2],
+) -> HypermeshResult<hypertri::ExactPoint> {
+    let outcome = hyperlimit::intersect_supporting_lines2(a, b, c, d, decisions.policy()).map_err(
+        |source| HypermeshError::Scalar {
+            operation: "projected face constraint intersection",
+            source,
+        },
+    )?;
+    let qualified = matches!(
+        outcome,
+        hyperlimit::PredicateOutcome::Decided {
+            certainty: hyperlimit::Certainty::Approximate,
+            ..
+        }
+    );
+    decisions
+        .decide(outcome, "projected face constraint intersection")?
+        .ok_or(if qualified {
+            HypermeshError::PredicateUndecided {
+                predicate: "proper face crossing with an approximately zero line determinant",
+                refinement: None,
+            }
+        } else {
+            HypermeshError::SurfaceArrangementFailed {
+                reason: "proper face constraints have no intersection point",
+            }
+        })
 }
 
 /// Require strict opposite orientations on both supporting lines. Test the right endpoints
@@ -6158,6 +6185,55 @@ mod tests {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
         crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
+    }
+
+    /// Exercise the construction boundary directly. The classifier normally
+    /// excludes parallel pairs. A missing proof here must still differ from
+    /// a contradiction, even on a warm strict retry after an approximate call.
+    #[test]
+    fn face_crossing_retains_the_denominator_decision() {
+        use hyperlimit::{Escalation, PredicatePolicy, PredicateRefinement, RefinementNeed};
+        let point = |x: i32, y: i32| hypertri::ExactPoint::new(x.into(), y.into());
+        let a = point(0, 0);
+        let b = point(1, 0);
+        let unresolved = hypertri::ExactPoint::new(Real::one(), terminally_unresolved_zero());
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            let decisions = DecisionContext::new(&MeshContext::new(policy));
+            assert!(matches!(
+                face_crossing_point(&decisions, [&a, &b], [&point(0, 1), &point(1, 1)]),
+                Err(HypermeshError::SurfaceArrangementFailed {
+                    reason: "proper face constraints have no intersection point"
+                })
+            ));
+            assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+            let result = face_crossing_point(&decisions, [&a, &b], [&b, &unresolved]);
+            if policy == PredicatePolicy::STRICT {
+                assert_eq!(
+                    result,
+                    Err(HypermeshError::PredicateUndecided {
+                        predicate: "projected face constraint intersection",
+                        refinement: Some(PredicateRefinement {
+                            needed: RefinementNeed::RealRefinement,
+                            stage: Escalation::Undecided
+                        }),
+                    })
+                );
+                assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+            } else {
+                assert_eq!(
+                    result,
+                    Err(HypermeshError::PredicateUndecided {
+                        predicate: "proper face crossing with an approximately zero line determinant",
+                        refinement: None,
+                    })
+                );
+                assert_eq!(decisions.certainty(), MeshCertainty::Approximate512Consumed);
+            }
+        }
     }
 
     /// An unresolved component cannot justify a zero normal. Optional
@@ -8676,6 +8752,12 @@ mod tests {
     /// arena ID and preserve their split constraints.
     #[test]
     fn crossing_face_constraints_share_one_triple_point() {
+        #[cfg(feature = "dispatch-trace")]
+        let _recording = {
+            hyperreal::dispatch_trace::reset();
+            hyperreal::dispatch_trace::recording_scope()
+        };
+
         let polygons = vec![
             triangle([p(0, 0, 0), p(20, 0, 0), p(0, 20, 0)], 0, 0, [0, 1, 2]),
             triangle([p(5, -2, -2), p(5, 20, -2), p(5, -2, 2)], 1, 1, [0, 1, 2]),
@@ -8706,6 +8788,26 @@ mod tests {
                 assert_constraints_are_edges(&surface, face);
             }
             assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        }
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let trace = hyperreal::dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "line-intersection-point",
+                    "exact-dyadic-stack"
+                ),
+                2
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hypermesh",
+                    "classify-point",
+                    "affine-rational-floating-filter"
+                ),
+                119
+            );
         }
     }
 

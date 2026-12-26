@@ -5,12 +5,11 @@ use criterion::black_box;
 use hyperlimit::PredicatePolicy;
 use hyperpath::{
     ArcDirection, CubicBezier, ExplicitCircularArc, LineArrangementCellFaceClass,
-    LineArrangementEventClass, RationalQuadraticBezier, TangentAlignment, TangentJoinClass,
-    TangentSpan, arrange_explicit_arcs, arrange_line_segments,
-    arrange_line_segments_with_explicit_arcs, certify_g1_chain, certify_g1_join_candidate,
-    certify_tangent_alignment_candidate, classify_tangent_alignment, classify_tangent_chain,
-    classify_tangent_join, g1_join_problem, oriented_tangent_alignment_problem,
-    tangent_alignment_problem,
+    RationalQuadraticBezier, TangentAlignment, TangentJoinClass, TangentSpan,
+    arrange_explicit_arcs, arrange_line_segments, arrange_line_segments_with_explicit_arcs,
+    certify_g1_chain, certify_g1_join_candidate, certify_tangent_alignment_candidate,
+    classify_tangent_alignment, classify_tangent_chain, classify_tangent_join, g1_join_problem,
+    oriented_tangent_alignment_problem, tangent_alignment_problem,
 };
 
 /// Check closed contacts, positive-area faces and oriented joins. A square
@@ -95,14 +94,14 @@ pub(super) fn register(c: &mut impl Cases) {
         "line_arrangement_exact_cleanup",
         || arrange_line_segments(&line_arrangement_segments, PredicatePolicy::STRICT),
         |v| {
-            use LineArrangementEventClass::*;
+            use hyperlimit::SegmentIntersection::*;
             assert_eq!(
                 v.events.iter().map(|event| event.class).collect::<Vec<_>>(),
                 [
-                    ProperCrossing,
+                    Proper,
                     CollinearOverlap,
                     EndpointTouch,
-                    ProperCrossing,
+                    Proper,
                     Disjoint,
                     Disjoint
                 ]

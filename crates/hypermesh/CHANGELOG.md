@@ -2,6 +2,10 @@
 
 ## [0.1.0] - Unreleased
 
+- Preserve the decision and scalar errors when constructing a crossing
+  of projected face constraints. A determinant judged zero by an
+  approximate terminal now stops the split as `PredicateUndecided`.
+
 - Recognize shared rational scales between original triangle normals
   for exact zero and π dihedral angles after checked normalization.
 - Validate all source indices before subdivision. Check output size

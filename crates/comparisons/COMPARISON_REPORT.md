@@ -339,7 +339,7 @@ checks in the feature suites.
 | `signed-area-2d` | matched | `area`/`area2` | `orient2d_value` | Both use doubled signed triangle area and agree exactly |
 | `between-2d` | matched | strict `between(a,b,c)` | `classify_point_segment` | The middle point must lie in the open segment. The current fixture distinguishes the argument order. |
 | `line-relations-2d` | divergent | member orientation, incidence, parallel/coincident and axis predicates | point/line and vector classifiers | Incidence and ordinary relations agree; exactCore member orientation is reversed and coincident lines report disjoint intersection dimension |
-| `line-intersection-2d` | matched | `Line2d::intersection` | `construct_line_intersection_point` | Unique intersection witnesses agree; coincident topology is isolated in the divergent row |
+| `line-intersection-2d` | matched | `Line2d::intersection` | `intersect_supporting_lines2` | Unique intersection witnesses agree; coincident topology is isolated in the divergent row |
 | `segment-relations-2d` | matched | containment, parallel/coincident and line/segment intersections | point/segment and segment/segment classifiers | Crossings, endpoint touches, overlaps, disjoint cases and degenerate contacts agree |
 | `incircle-2d` | matched | `incircle` | `incircle2` | Inside/outside/boundary signs agree for both triangle windings |
 | `circle-line-segment-2d` | divergent | circle/line distance and segment-boundary relation | `classify_circle_line2`, `classify_circle_segment2` | The native line metric merges secancy and tangency. An ignored regression records the clamping. Segment penetration alone gives no boundary count. |
