@@ -236,24 +236,31 @@ impl PolynomialPoint2 {
         Ok(points)
     }
 
-    /// Expose one replay step: the latest map and a shared prefix point, or the
-    /// unmapped equation and selector or original joint recipe.
-    pub(crate) fn definition(&self) -> crate::CurvePointDefinition2 {
+    /// Export only the latest map and its shared prefix, or the original
+    /// joint recipe or fiber. Preserve ragged coefficient rows and propagate
+    /// a refused grid before publishing a replay step.
+    pub(crate) fn definition(&self) -> ExactCurveResult<crate::CurvePointDefinition2> {
         if let Some(map) = &self.maps {
             let mut source = self.clone();
             source.maps = map.parent.clone();
-            return crate::CurvePointDefinition2::RationalImage {
-                source: CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(source))),
-                map: map.map.clone(),
-            };
+            return Ok(crate::CurvePointDefinition2::RationalImage {
+                source: CurvePoint2(CurvePointData2::Polynomial(Arc::new(source))),
+                map: ExactCurveError::decided(
+                    CurveOperation2::Evaluation,
+                    map.map.copy_definition(),
+                )?,
+            });
         }
         match &self.authority {
             PolynomialPointAuthority2::Fiber { base, fiber } => {
-                crate::CurvePointDefinition2::PolynomialFiber {
-                    equation: fiber.defining_fiber().0.clone(),
+                Ok(crate::CurvePointDefinition2::PolynomialFiber {
+                    equation: ExactCurveError::decided(
+                        CurveOperation2::Evaluation,
+                        crate::storage::copy_bivariate(fiber.defining_fiber().0),
+                    )?,
                     parameter: base.clone().into(),
                     root: fiber.root().clone(),
-                }
+                })
             }
             PolynomialPointAuthority2::Queries(queries) => queries.definition(),
         }

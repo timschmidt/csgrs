@@ -29,9 +29,53 @@ impl PartialEq for JointQueries2 {
 }
 
 impl JointQueries2 {
-    /// Clone the replay recipe while retaining the shared sources on which it depends.
-    pub(super) fn definition(&self) -> crate::CurvePointDefinition2 {
-        self.definition.clone()
+    /// Copy one joint recipe without evaluating its sources or discarding
+    /// guards on zero coefficients. A refused list, grid or row drops all
+    /// earlier copies and leaves this selected field intact.
+    pub(super) fn definition(&self) -> ExactCurveResult<crate::CurvePointDefinition2> {
+        use crate::CurvePointDefinition2 as Definition;
+        let copy = |grid| {
+            ExactCurveError::decided(
+                CurveOperation2::Evaluation,
+                crate::storage::copy_bivariate(grid),
+            )
+        };
+        Ok(match &self.definition {
+            Definition::RationalQueryPair {
+                sources,
+                numerators,
+                denominators,
+            } => Definition::RationalQueryPair {
+                sources: sources.clone(),
+                numerators: [copy(&numerators[0])?, copy(&numerators[1])?],
+                denominators: [copy(&denominators[0])?, copy(&denominators[1])?],
+            },
+            Definition::PolynomialFiber {
+                equation,
+                parameter,
+                root,
+            } => Definition::PolynomialFiber {
+                equation: copy(equation)?,
+                parameter: parameter.clone(),
+                root: root.clone(),
+            },
+            Definition::SelectedPolynomialRoot { coefficients, root } => {
+                Definition::SelectedPolynomialRoot {
+                    coefficients: ExactCurveError::decided(
+                        CurveOperation2::Evaluation,
+                        crate::storage::collect_exact(
+                            coefficients
+                                .iter()
+                                .map(crate::CurvePointRationalForm2::try_clone),
+                        )?,
+                    )?,
+                    root: root.clone(),
+                }
+            }
+            _ => unreachable!(
+                "joint values originate only from query pairs, fibers and selected roots"
+            ),
+        })
     }
 }
 
@@ -53,6 +97,9 @@ impl PolynomialPoint2 {
 
     /// Evaluate both guarded rational queries under strict decisions, join their fields,
     /// and retain each original source and denominator for replay.
+    /// Copy into checked, exact-length grids so an imported query cannot
+    /// retain excess capacity from its input buffers.
+    #[inline(never)]
     pub(crate) fn from_queries(
         sources: [PointFormSource2; 2],
         policy: &CurveContext,
@@ -63,10 +110,12 @@ impl PolynomialPoint2 {
             let first = crate::bezier_offset::selected_field_query(&sources[0], policy)?;
             let second = crate::bezier_offset::selected_field_query(&sources[1], policy)?;
             let values = field::joined(&first, &second, policy)?;
+            let x = field::decided(sources[0].checked_copy())?;
+            let y = field::decided(sources[1].checked_copy())?;
             let definition = crate::CurvePointDefinition2::RationalQueryPair {
-                sources: sources.each_ref().map(|query| query.source.clone()),
-                numerators: sources.each_ref().map(|query| query.numerator.clone()),
-                denominators: sources.each_ref().map(|query| query.denominator.clone()),
+                sources: [x.source, y.source],
+                numerators: [x.numerator, y.numerator],
+                denominators: [x.denominator, y.denominator],
             };
             Ok(Self::from_joint_values(definition, values))
         })
@@ -151,4 +200,47 @@ impl PolynomialPoint2 {
         });
         result.unwrap_or(Classification::Uncertain(UncertaintyReason::Predicate))
     }
+}
+
+/// Retain coefficient values without keeping input padding capacity.
+/// A shallow move here can retain the JSON reader's spare slots for
+/// every numerator and denominator in a long-lived selected point.
+#[test]
+fn joint_query_storage_excludes_spare_slots() {
+    use crate::CurvePointDefinition2::RationalQueryPair;
+    use crate::test_support::{bivariate as p, cube_root_half_point};
+    let source = cube_root_half_point();
+    let padded = |mut grid: BivariatePolynomial| {
+        grid.coefficients.reserve(128);
+        grid.coefficients[0].reserve(128);
+        grid
+    };
+    let point = RationalQueryPair {
+        sources: [source.clone(), source],
+        numerators: [padded(p(&[&[0, 1]])), padded(p(&[&[0, 1]]))],
+        denominators: [padded(p(&[&[1]])), padded(p(&[&[1]]))],
+    }
+    .into_point()
+    .unwrap();
+    let CurvePointData2::Polynomial(point) = point.0 else {
+        panic!("joint point required");
+    };
+    let PolynomialPointAuthority2::Queries(queries) = &point.authority else {
+        panic!("query authority required");
+    };
+    let RationalQueryPair {
+        numerators,
+        denominators,
+        ..
+    } = &queries.definition
+    else {
+        panic!("joint query pair required");
+    };
+    for grid in numerators.iter().chain(denominators) {
+        assert_eq!(grid.coefficients.len(), 1);
+        assert!(grid.coefficients.capacity() < 128);
+        assert!(grid.coefficients[0].capacity() < 128);
+    }
+    assert_eq!(*numerators, [p(&[&[0, 1]]), p(&[&[0, 1]])]);
+    assert_eq!(*denominators, [p(&[&[1]]), p(&[&[1]])]);
 }

@@ -325,8 +325,9 @@ impl ArenaModel {
     /// build error. Spatial control rows, weights and knots also use
     /// checked reservations, as do planar homogeneous controls and NURBS
     /// knots in native spans, restrictions, analytic parallels and selected
-    /// points. Separate costs include fidelity definitions, rational maps,
-    /// boxes, scalar internals and JSON allocations.
+    /// points. Branch map grids use checked copies. Owned point definitions
+    /// transfer their coefficient rows directly. Separate costs include
+    /// fidelity definitions, boxes, scalar internals and JSON allocations.
     pub fn to_raw(&self) -> Result<ImportedModel, PersistenceError> {
         crate::context::strict(|| {
             let mut graph = GraphEncoder::new(self)?;

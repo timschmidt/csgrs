@@ -136,10 +136,15 @@ impl Model {
     /// and their indices, selected root coefficients and polynomial branch
     /// equations. Planar span and restriction records check homogeneous
     /// controls and NURBS knots. Analytic parallels and selected points
-    /// also check their rational Bézier controls. The model remains usable
-    /// for retry.
+    /// also check their rational Bézier controls. Polynomial branches check
+    /// the map list and each numerator and denominator grid.
     ///
-    /// Fidelity definitions, rational maps, scalar internals, boxes, JSON
+    /// Selected point definitions transfer their coefficient buffers into
+    /// the archive. A refusal while Hypercurve prepares a definition retains
+    /// its planar storage blocker through the build error. The model remains
+    /// available for retry.
+    ///
+    /// Fidelity definitions, scalar internals, boxes, JSON
     /// keys and serialization have separate allocation costs. This operation
     /// does not enforce a total memory limit.
     pub fn to_raw(&self) -> Result<RawModel, PersistenceError> {

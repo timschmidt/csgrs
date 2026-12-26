@@ -73,6 +73,48 @@ fn refused_planar_export_preserves_the_spline() {
     }
 }
 
+/// The fiber y³ = 2 requires one copy of its four-coefficient row
+/// in the owned definition. Export must reuse it and preserve the
+/// original planar failure when that first reservation is refused.
+#[test]
+fn fiber_equation_moves_into_the_archive() {
+    use hyperbrep::{BuildError, GeometryError, ModelBuilder, Pcurve};
+    use hypercurve::{Curve2, CurvePointDefinition2, ExactCurveError, Point2, UncertaintyReason};
+    use std::alloc::Layout;
+    let source = CurvePointDefinition2::PolynomialFiber {
+        equation: hypersolve::BivariatePolynomial::new(vec![
+            [0, 0, 0, 1].map(Real::from).to_vec(),
+            vec![(-1).into()],
+        ]),
+        parameter: Real::from(2).into(),
+        root: hypersolve::IsolatedRootInterval {
+            lower: 1.into(),
+            upper: 2.into(),
+            exact_root: None,
+            distinct_root_count: 1,
+        },
+    }
+    .into_point()
+    .unwrap();
+    let mut builder = ModelBuilder::new();
+    let curve = Curve2::try_line(source.clone(), Point2::from_values(3, 1).into()).unwrap();
+    builder.pcurve(Pcurve::new(curve)).unwrap();
+    let model = builder.finish().unwrap();
+    let layout = Some(Layout::array::<Real>(4).unwrap());
+    let failure = test_allocation::refuse(layout, 0, || model.to_raw());
+    assert!(
+        matches!(failure, Err(PersistenceError::Build(BuildError::Geometry(
+        GeometryError::PlanarCurve(ExactCurveError::Blocked(blocker))
+    ))) if blocker.reason() == UncertaintyReason::StorageUnavailable)
+    );
+    let (raw, second) = test_allocation::try_refuse(layout, 1, || model.to_raw());
+    assert_eq!(second, None);
+    let loaded = raw.unwrap().validate().unwrap();
+    let point = loaded.pcurves().next().unwrap().geometry().curve().start();
+    assert!(point.coincides_with(&source).unwrap());
+    assert_eq!(loaded.to_json().unwrap(), model.to_json().unwrap());
+}
+
 /// Refuse storage for the cuboid's eight vertex flags during public
 /// export. The original model must still yield the exact solid on retry.
 #[test]

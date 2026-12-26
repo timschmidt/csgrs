@@ -166,10 +166,12 @@ impl CurvePoint2 {
     /// Export the retained construction and its selectors for strict replay.
     /// Algebraic coordinates keep their common parameter. A point with no
     /// supported definition or with incompatible construction evidence can
-    /// return a blocker. If a retained rational expression cannot copy its
-    /// coefficient lists, evaluation reports `StorageUnavailable`. A retry
-    /// can use the original point. [`CurvePointDefinition2::into_point`] checks the
-    /// guards and selectors when reconstructing the point.
+    /// return a blocker. A refused coefficient list or row in a rational
+    /// expression, map, polynomial fiber, query pair or selected polynomial
+    /// root reports [`UncertaintyReason::StorageUnavailable`]. The original
+    /// point remains available for retry. This check excludes scalar internals
+    /// and shared point owners. [`CurvePointDefinition2::into_point`] checks
+    /// the guards and selectors when reconstructing the point.
     pub fn definition(&self) -> ExactCurveResult<CurvePointDefinition2> {
         let blocked = || {
             let family = match &self.0 {
@@ -195,7 +197,7 @@ impl CurvePoint2 {
         };
         match &self.0 {
             CurvePointData2::Exact(point) => Ok(CurvePointDefinition2::Coordinates(point.clone())),
-            CurvePointData2::Polynomial(point) => Ok(point.definition()),
+            CurvePointData2::Polynomial(point) => point.definition(),
             CurvePointData2::RationalImage(point) => {
                 ExactCurveError::decided(
                     CurveOperation2::Evaluation,
@@ -205,7 +207,10 @@ impl CurvePoint2 {
                 )?;
                 Ok(CurvePointDefinition2::RationalImage {
                     source: point.source.clone(),
-                    map: point.map.clone(),
+                    map: ExactCurveError::decided(
+                        CurveOperation2::Evaluation,
+                        point.map.copy_definition(),
+                    )?,
                 })
             }
             CurvePointData2::Algebraic(point) => {
@@ -551,6 +556,109 @@ fn replay_source(
 mod tests {
     //! Retained point replay, including unavailable definitions and memo storage.
     use super::*;
+
+    /// Refuse a definition buffer without altering the original point.
+    /// Retrying must recover the selected coordinates and their relation.
+    fn refuse_definition(point: &CurvePoint2, count: usize, skip: usize) {
+        let error = crate::storage::with_refused_workspace(count, skip, || point.definition());
+        assert!(matches!(error, Err(ExactCurveError::Blocked(b))
+            if b.reason() == UncertaintyReason::StorageUnavailable));
+        let restored = point.definition().unwrap().into_point().unwrap();
+        assert!(restored.coincides_with(point).unwrap());
+    }
+
+    /// The ordinate solves y³ = 1/2. Preserve the original fiber and both
+    /// guards in the joint point (y, y) even when their sources coincide.
+    #[test]
+    fn fiber_and_query_definition_storage() {
+        use crate::test_support::{bivariate as p, cube_root_half_point};
+        let source = cube_root_half_point();
+        for count in [2, 4, 1] {
+            refuse_definition(&source, count, 0);
+        }
+        let point = CurvePointDefinition2::RationalQueryPair {
+            sources: [source.clone(), source],
+            numerators: [p(&[&[0, 1]]), p(&[&[0, 1]])],
+            denominators: [p(&[&[1]]), p(&[&[1]])],
+        }
+        .into_point()
+        .unwrap();
+        for skip in 0..6 {
+            refuse_definition(&point, 1, skip);
+        }
+        for skip in 0..2 {
+            refuse_definition(&point, 2, skip);
+        }
+        let CurvePointDefinition2::RationalQueryPair {
+            numerators,
+            denominators,
+            ..
+        } = point.definition().unwrap()
+        else {
+            panic!("joint point required")
+        };
+        assert_eq!(numerators, [p(&[&[0, 1]]), p(&[&[0, 1]])]);
+        assert_eq!(denominators, [p(&[&[1]]), p(&[&[1]])]);
+    }
+
+    /// Preserve the ragged rows and common guard of a translated fiber.
+    #[test]
+    fn mapped_definition_storage() {
+        use crate::test_support::{bivariate as p, cube_root_half_point};
+        let source = cube_root_half_point();
+        let map = crate::RationalMap2::new([p(&[&[1], &[1]]), p(&[&[0, 1]])], p(&[&[1]]));
+        let point = source.rational_image(&map).unwrap();
+        for skip in 0..5 {
+            refuse_definition(&point, 1, skip);
+        }
+        for skip in 0..2 {
+            refuse_definition(&point, 2, skip);
+        }
+        let CurvePointDefinition2::RationalImage {
+            source: original,
+            map: retained,
+        } = point.definition().unwrap()
+        else {
+            panic!("map required")
+        };
+        assert_eq!(map, retained);
+        assert!(source.coincides_with(&original).unwrap());
+    }
+
+    /// Select the positive sixth root of 1/2. Require room for every
+    /// coefficient query, including the zero linear term and its guard.
+    #[test]
+    fn selected_root_definition_storage() {
+        use crate::test_support::{bivariate as p, cube_root_half_point};
+        let source = cube_root_half_point();
+        let coefficients = [p(&[&[0, -1]]), p(&[&[0]]), p(&[&[1]])]
+            .into_iter()
+            .map(|q| source.rational_form(q, p(&[&[1]])).unwrap())
+            .collect();
+        let point = CurvePointDefinition2::SelectedPolynomialRoot {
+            coefficients,
+            root: hypersolve::IsolatedRootInterval {
+                lower: 0.into(),
+                upper: 1.into(),
+                exact_root: None,
+                distinct_root_count: 1,
+            },
+        }
+        .into_point()
+        .unwrap();
+        refuse_definition(&point, 3, 0);
+        for skip in 0..11 {
+            refuse_definition(&point, 1, skip);
+        }
+        let CurvePointDefinition2::SelectedPolynomialRoot { coefficients, .. } =
+            point.definition().unwrap()
+        else {
+            panic!("coefficient queries required")
+        };
+        assert_eq!(coefficients.len(), 3);
+        assert_eq!(coefficients[1].numerator(), &p(&[&[0]]));
+        assert_eq!(coefficients[1].denominator(), &p(&[&[1]]));
+    }
 
     /// Deny the copy of each polynomial in (7−2t, 3+t²)/1. A later
     /// replay must preserve both coordinates and the same positive root.

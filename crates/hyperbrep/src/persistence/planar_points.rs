@@ -18,13 +18,26 @@ pub(super) struct RawRationalMap {
 }
 
 impl RawRationalMap {
-    /// Copy the three original coefficient tables into the archive.
-    pub(super) fn from_map(map: &hypercurve::RationalMap2) -> Self {
+    /// Copy a borrowed branch map, checking each grid and row before
+    /// cloning its entries. Preserve padding and the original pole guard.
+    pub(super) fn copy_map(map: &hypercurve::RationalMap2) -> crate::GeometryResult<Self> {
+        use crate::geometry::copy_net;
+        let [x, y] = map.numerators();
+        Ok(Self {
+            numerators: [copy_net(&x.coefficients)?, copy_net(&y.coefficients)?],
+            denominator: copy_net(&map.denominator().coefficients)?,
+        })
+    }
+
+    /// Transfer the coefficient buffers of an owned point definition.
+    fn from_map(map: hypercurve::RationalMap2) -> Self {
+        let (numerators, denominator) = map.into_parts();
         Self {
-            numerators: map.numerators().clone().map(|p| p.coefficients),
-            denominator: map.denominator().coefficients.clone(),
+            numerators: numerators.map(|p| p.coefficients),
+            denominator: denominator.coefficients,
         }
     }
+
     /// Rebuild the map for evaluation and pole checking on its decoded source.
     pub(super) fn into_map(self) -> hypercurve::RationalMap2 {
         hypercurve::RationalMap2::new(
@@ -152,7 +165,9 @@ impl GraphEncoder {
     }
 
     /// Reuse a previously encoded point or emit its dependencies before its recipe.
-    /// The caller provides stack growth for recursive point traversal.
+    /// Move owned coefficient rows directly into the archive. Definition
+    /// failures retain the planar operation and cause. The caller provides
+    /// stack growth for recursive point traversal.
     fn planar_point_unbounded(
         &mut self,
         point: &hypercurve::CurvePoint2,
@@ -172,60 +187,65 @@ impl GraphEncoder {
         // frame per dependency level, exhausting small stacks well inside the
         // archive's logical depth limit.
         let definition = point.definition().map_err(GeometryError::from)?;
-        let index = match &definition {
-            CurvePointDefinition2::RationalImage { source, map } => {
+        let index = match definition {
+            CurvePointDefinition2::RationalImage { ref source, map } => {
                 self.encode_rational_image(source, map)?
             }
             CurvePointDefinition2::RationalQueryPair {
-                sources,
+                ref sources,
                 numerators,
                 denominators,
             } => self.encode_rational_query_pair(sources, numerators, denominators)?,
-            CurvePointDefinition2::SelectedPolynomialRoot { coefficients, root } => {
-                self.encode_selected_polynomial_root(coefficients, root)?
-            }
+            CurvePointDefinition2::SelectedPolynomialRoot {
+                ref coefficients,
+                ref root,
+            } => self.encode_selected_polynomial_root(coefficients, root)?,
             CurvePointDefinition2::PolynomialFiber {
                 equation,
-                parameter,
-                root,
+                ref parameter,
+                ref root,
             } => self.encode_polynomial_fiber(equation, parameter, root)?,
-            CurvePointDefinition2::Coordinates(point) => {
+            CurvePointDefinition2::Coordinates(ref point) => {
                 self.planar_selection(RawPlanarPoint::Coordinates(curve_point_array(point)))?
             }
-            CurvePointDefinition2::Rational { source, parameter } => {
-                self.encode_rational(source, parameter)?
-            }
+            CurvePointDefinition2::Rational {
+                ref source,
+                ref parameter,
+            } => self.encode_rational(source, parameter)?,
             CurvePointDefinition2::RationalExpression {
-                parameter,
+                ref parameter,
                 x_numerator,
                 y_numerator,
                 denominator,
             } => {
                 self.encode_rational_expression(parameter, x_numerator, y_numerator, denominator)?
             }
-            CurvePointDefinition2::Parallel { source, parameter } => {
-                self.encode_parallel(source, parameter)?
-            }
-            CurvePointDefinition2::Similarity { source, transform } => {
-                self.encode_similarity(source, transform)?
-            }
-            CurvePointDefinition2::SupportingLineIntersection { first, second } => {
-                self.encode_supporting_line_intersection(first, second)?
-            }
+            CurvePointDefinition2::Parallel {
+                ref source,
+                ref parameter,
+            } => self.encode_parallel(source, parameter)?,
+            CurvePointDefinition2::Similarity {
+                ref source,
+                ref transform,
+            } => self.encode_similarity(source, transform)?,
+            CurvePointDefinition2::SupportingLineIntersection {
+                ref first,
+                ref second,
+            } => self.encode_supporting_line_intersection(first, second)?,
             CurvePointDefinition2::ChordDisplacement {
-                source,
+                ref source,
                 origin,
                 at_end,
-                distance,
-                translation,
+                ref distance,
+                ref translation,
                 left_normal,
             } => self.encode_chord_displacement(
                 source,
                 origin.as_ref(),
-                *at_end,
+                at_end,
                 distance,
                 translation,
-                *left_normal,
+                left_normal,
             )?,
         };
         push_geometry(&mut self.planar_points, (point.clone(), index))?;
@@ -242,7 +262,7 @@ impl GraphEncoder {
     fn encode_rational_image(
         &mut self,
         source: &hypercurve::CurvePoint2,
-        map: &hypercurve::RationalMap2,
+        map: hypercurve::RationalMap2,
     ) -> Result<usize, PersistenceError> {
         let raw = RawPlanarPoint::RationalImage {
             source: Box::new(self.planar_point(source)?),
@@ -256,16 +276,16 @@ impl GraphEncoder {
     fn encode_rational_query_pair(
         &mut self,
         sources: &[hypercurve::CurvePoint2; 2],
-        numerators: &[hypersolve::BivariatePolynomial; 2],
-        denominators: &[hypersolve::BivariatePolynomial; 2],
+        numerators: [hypersolve::BivariatePolynomial; 2],
+        denominators: [hypersolve::BivariatePolynomial; 2],
     ) -> Result<usize, PersistenceError> {
         let raw = RawPlanarPoint::RationalQueryPair {
             sources: Box::new([
                 self.planar_point(&sources[0])?,
                 self.planar_point(&sources[1])?,
             ]),
-            numerators: numerators.clone().map(|p| p.coefficients),
-            denominators: denominators.clone().map(|p| p.coefficients),
+            numerators: numerators.map(|p| p.coefficients),
+            denominators: denominators.map(|p| p.coefficients),
         };
         self.planar_selection(raw)
     }
@@ -294,12 +314,12 @@ impl GraphEncoder {
     #[inline(never)]
     fn encode_polynomial_fiber(
         &mut self,
-        equation: &hypersolve::BivariatePolynomial,
+        equation: hypersolve::BivariatePolynomial,
         parameter: &hypercurve::CurveParameter2,
         root: &hypersolve::IsolatedRootInterval,
     ) -> Result<usize, PersistenceError> {
         let raw = RawPlanarPoint::PolynomialFiber {
-            equation: equation.coefficients.clone(),
+            equation: equation.coefficients,
             parameter: self.curve_parameter(parameter)?,
             interval: [root.lower.clone(), root.upper.clone()],
             exact_root: root.exact_root.clone(),
@@ -322,20 +342,21 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
-    /// Store both power-basis numerators, the denominator and their common parameter.
+    /// Register the common parameter before moving both power-basis numerators
+    /// and the unmodified denominator into the graph.
     #[inline(never)]
     fn encode_rational_expression(
         &mut self,
         parameter: &hypercurve::BezierParameter2,
-        x_numerator: &[Real],
-        y_numerator: &[Real],
-        denominator: &[Real],
+        x_numerator: Vec<Real>,
+        y_numerator: Vec<Real>,
+        denominator: Vec<Real>,
     ) -> Result<usize, PersistenceError> {
         let raw = RawPlanarPoint::RationalExpression {
             parameter: self.curve_parameter(&parameter.clone().into())?,
-            x_numerator: x_numerator.to_vec(),
-            y_numerator: y_numerator.to_vec(),
-            denominator: denominator.to_vec(),
+            x_numerator,
+            y_numerator,
+            denominator,
         };
         self.planar_selection(raw)
     }

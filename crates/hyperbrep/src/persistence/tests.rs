@@ -545,7 +545,7 @@ fn format_envelope_rejects_old_versions_before_decoding_their_schema() {
 
 /// Require the archive encoder to discard its partial record on a denied
 /// allocation and retain the exact numeric cause through the build error.
-fn refuse_archive_array<T>(model: &ArenaModel, count: usize, skip: usize) {
+pub(super) fn refuse_archive_array<T>(model: &ArenaModel, count: usize, skip: usize) {
     let error = crate::reservation::with_refused_layout::<T, _>(Some(count), skip, || {
         model.to_raw().unwrap_err()
     });
@@ -563,7 +563,12 @@ fn refuse_archive_array<T>(model: &ArenaModel, count: usize, skip: usize) {
 /// full line edge compares both bounds and builds four of each.
 /// Selected parallel images can also inspect zero scales during export.
 #[cfg(feature = "dispatch-trace")]
-fn check_archive_dispatch(model: &ArenaModel, comparisons: u64, constants: u64, zero_scales: u64) {
+pub(super) fn check_archive_dispatch(
+    model: &ArenaModel,
+    comparisons: u64,
+    constants: u64,
+    zero_scales: u64,
+) {
     use hyperreal::dispatch_trace as trace;
     for policy in [
         hypercurve::PredicatePolicy::STRICT,

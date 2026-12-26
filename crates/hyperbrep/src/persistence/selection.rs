@@ -801,6 +801,47 @@ mod tests {
         encoder.pcurve(curve).unwrap();
         assert_eq!(encoder.raw.polynomial_sources.len(), 1);
         source_retry::<RawPolynomialSource, hypercurve::PolynomialCurveSet2>(curve);
+        // Map (x, 1/2) to (x, 1/2 + x²). Both numerator grids
+        // have empty rows, and the denominator still needs a guard.
+        let grid = |rows: &[&[i32]]| {
+            hypersolve::BivariatePolynomial::new(
+                rows.iter()
+                    .map(|row| row.iter().copied().map(Real::from).collect())
+                    .collect(),
+            )
+        };
+        let map = hypercurve::RationalMap2::new(
+            [grid(&[&[], &[1]]), grid(&[&[0, 1], &[], &[1]])],
+            grid(&[&[1]]),
+        );
+        let image = curve.rational_image(&map).unwrap();
+        let mut builder = ArenaModelBuilder::new();
+        let id = builder.pcurve(Pcurve::new(image)).unwrap();
+        let model = builder.finish().unwrap();
+        use super::super::{planar_points::RawRationalMap, tests as archive};
+        archive::refuse_archive_array::<RawRationalMap>(&model, 1, 0);
+        for (length, skip) in [(2, 0), (3, 0), (1, 1)] {
+            archive::refuse_archive_array::<Vec<Real>>(&model, length, skip);
+        }
+        for (length, skip) in [(1, 0), (2, 1), (1, 1), (1, 2)] {
+            archive::refuse_archive_array::<Real>(&model, length, skip);
+        }
+        #[cfg(feature = "dispatch-trace")]
+        archive::check_archive_dispatch(&model, 0, 0, 0);
+        let json = model.to_json().unwrap();
+        let reloaded = model.to_raw().unwrap().validate().unwrap();
+        let image = reloaded.pcurve(id).unwrap().curve();
+        assert_eq!(image.polynomial_branch().unwrap().rational_maps(), &[map]);
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let end = CurvePoint2::new(Real::one(), Real::one() + &half);
+        assert!(
+            image
+                .start()
+                .coincides_with(&CurvePoint2::new(Real::zero(), half).into())
+                .unwrap()
+        );
+        assert!(image.end().coincides_with(&end.into()).unwrap());
+        assert_eq!(reloaded.to_json().unwrap(), json);
     }
 
     /// Refuse the coefficient row before a root can be interned.

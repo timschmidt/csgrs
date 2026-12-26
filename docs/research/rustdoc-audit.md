@@ -65953,6 +65953,108 @@ Local evidence branch `rustdoc-planar-20261226` at
 `docs/evidence/2026-12-26-planar`
 (424 files, 877,503 bytes, digest `d7675056c91b387c177da9c01ffa6156fe2c5c075005bc8fec02bdb36d2788ce`).
 
+## Selected point definitions and coefficient storage (26 December 2026)
+
+**Witnesses.** On `2b16cad2ddf4ac2f859cc08faf2edb73bd3facb0`,
+21 focused Hypercurve cases and 31 HyperBREP cases passed. Three new
+tests missed the expected row refusals in point definitions. An
+extended branch test published a raw archive with a map reservation
+refusal armed. These are failure handling and exact replay issues
+across Hypercurve and HyperBREP (P5, P6, P20, P30).
+
+**Source review.** Followed `CurvePoint2::definition` in Hypercurve
+`curve_point/definition.rs` through `polynomial_point.rs` and
+`polynomial_point/joint.rs`. Checked all joint constructors including
+`polynomial_point/selected_root.rs` and `polynomial_point/selected_fiber.rs`.
+The only joint recipes are a query pair, a fiber and a root with
+selected coefficients. Traced guard validation and copying through
+`curve_point/rational.rs`, `curve_point/rational_image.rs`,
+`bezier_offset/rational_form.rs`, `selected_field.rs`, `rational_map.rs`
+and `storage.rs`. Checked consumption in `svg/exact/graph/points.rs`
+and the optional inverse search in `polynomial_curve.rs`.
+
+Export checks the form list, ragged grids and nonempty rows,
+including zero coefficients with guards. Nested form copies can report
+construction as the blocked operation. Outer evaluation preserves the
+cause. The recipe retains the original operands, common denominator,
+source selections and order. Imported query pairs use checked copies
+after strict evaluation and joining. Moving them directly retained
+768 extra requested bytes on two replay fixtures. The regression
+supplies 128 spare slots and checks both values and retained capacity.
+
+Reviewed HyperBREP `ownership/mod.rs`, `persistence.rs` and the
+`planar_points.rs`, `polynomial.rs`, `selection.rs` and `tests.rs`
+paths under `persistence/`. Owned definitions give the encoder their
+buffers. `RationalMap2::into_parts` returns both numerators and the
+common denominator in constructor order. Borrowed branch maps use
+`collect_geometry` and `geometry/tensor.rs` net copies. A planar
+`StorageUnavailable` survives the build error. HyperBREP's own
+reservation failure reports numeric exhaustion. Neither publishes a
+partial archive. No wire format change was necessary.
+
+**Regression checks.** The unit square branch of `2y−1 = 0` maps to
+`y = 1/2 + x²`. The test refuses the list, all three grids and each
+nonempty row, then checks dispatch, exact endpoints, map equality
+and stable replay. The public `tests/archive_limits.rs` case refuses
+the four-term row of `y³ = 2`, checks the nested cause and proves
+successful retry needs no second such copy. Hypercurve tests check
+exact coincidence after retry for fibers, paired queries, selected
+roots and rational images.
+
+Eight parent and revised raw exports matched on both `STRICT` and
+`APPROXIMATE_512`, including validated replay, 18,191 bytes per policy
+and dispatch counts. The independent record checks use rational
+relations and expected source graphs, including two constructions
+of the positive sixth root. See the [measurements](feature-tradeoffs.md#selected-point-coefficient-storage-26-december-2026)
+for the separate definition and save costs.
+
+**Open fault.** Across 29 fresh-process injections, aborts fell from
+24 to three. The broad allocator probe still fails. Two aborts on
+the nonlinear image of `(7−2t, 3+t²)` at the positive root of
+`2t²−1` occur in the same solver candidate allocation during guard
+validation, once per public entry. A later refusal reaches a tensor
+clone. The padded 11-term numerator distinguishes actual map storage
+from these earlier 96-byte requests. Both its definition and export
+now return a typed refusal and a second export copy is absent.
+This leaves solver, scalar and shared-owner allocations outside the
+checked row guarantee.
+
+**Validation.** Nightly test inventories represented all 305
+Hypercurve and 171 HyperBREP source files and matched descriptions
+for 3,226 and 787 expanded library tests respectively. Field checks
+covered 3,450 and 1,655 library fields, then 3,466 and 1,657 test-view
+fields. Direct description gaps were confined to derived members,
+1,670 and 799 library, 1,673 and 803 test-view. Rendered method
+checks passed for 671 and 404 public, 2,321 and 1,203 private, and
+2,324 and 1,207 test-private methods. The public archive harness had
+8/8 test descriptions, 25/26 direct descriptions, one verified
+derived method and 16 pages with no broken links. These inventories
+do not establish line-by-line review of all sources.
+
+Before the final change to joint query capacity, 579 Hypercurve
+release cases in 51 binaries and 850 HyperBREP and I/O release cases
+in 114 binaries passed. The final patch passed 193 Hypercurve and
+45 HyperBREP release integration cases, 28 focused Hypercurve tests,
+787 HyperBREP and seven I/O library tests, 13 downstream doctests,
+13 feature cases and 151 WASI cases. Formatting, all-feature,
+all-target Clippy and stable private Rustdoc with link checks passed
+for the three crates. HyperBREP fuzz checks and downstream bare Wasm
+library checks passed. Full CI was waived.
+
+The final release library filter passed 674 Hypercurve cases. The
+one ignored analytic Boolean case passed in a separate invocation.
+All 12 Hypercurve release doctests passed.
+Both runs of `successive_operations` certified 200 ordered steps
+across 21 chains with paired edges. Per-step triangle, vertex,
+coordinate and graph summaries matched, as did allocator call counts
+(913,990,585 total per run). This build includes Hypercurve and
+excludes HyperBREP. The summaries alone cannot prove set equality.
+
+Local evidence branch `rustdoc-coefficients-20261226` at
+`7c64b1f5874796fc3314142a4d3a1ae3d87d0ee1` retains
+`docs/evidence/2026-12-26-coefficients`
+(521 files, 2,166,684 bytes, digest `71c129ee6d7fdb99a76a5a6e96fc76556b2286736f1dae1b4bff6a575410a587`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65963,14 +66065,15 @@ host builds above. For [field type comparisons](#field-types-in-generated-equali
 investigate how to verify build provenance when external types
 render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.
-Follow the [planar archive review](#planar-archive-controls-and-knots-26-december-2026)
-into coefficient copies in `RawRationalMap::from_map`,
-`encode_rational_query_pair`, `encode_polynomial_fiber` and
-`encode_rational_expression`. Separate the cost of obtaining the
-owned point definition from the cost of encoding it. Check whether
-moving its rows can avoid a second copy while retaining the original
-denominator and selector. Review shared geometry exports separately
-from direct sweep profiles.
+Follow the [point storage review](#selected-point-definitions-and-coefficient-storage-26-december-2026)
+through Hypersolve `algebraic_tensor_image.rs` low-degree witness
+candidates and `radical_expression.rs` tuple reduction. Reproduce
+`bt-0.log` and `bt-2.log` and check the successful fallback in
+`bt-1.log` separately. Trace errors through recursive quadratic
+values, guard validation and inverse search. Review the map clone in
+`RationalPointImage2::construct` and the wildcard definition matches
+in `nonlinear_point_parameters_in_map`. Review shared geometry exports
+separately from direct sweep profiles.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check

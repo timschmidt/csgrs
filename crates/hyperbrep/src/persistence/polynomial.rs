@@ -143,7 +143,9 @@ pub(super) struct RawPolynomialBranch {
 }
 
 impl GraphEncoder {
-    /// Intern the serialized source definition and store the branch selector, parameter range and image chain.
+    /// Intern the source definition before recording the branch selector,
+    /// range and ordered images. A refused map list, grid or coefficient
+    /// row drops the partial chain and propagates numeric exhaustion.
     pub(super) fn polynomial_branch(
         &mut self,
         curve: &Curve2,
@@ -164,11 +166,7 @@ impl GraphEncoder {
                 self.curve_parameter(range.end())?,
             ],
             reversed: branch.is_reversed(),
-            maps: branch
-                .rational_maps()
-                .iter()
-                .map(RawRationalMap::from_map)
-                .collect(),
+            maps: collect_geometry(branch.rational_maps().iter().map(RawRationalMap::copy_map))?,
             transform: branch.image_transform().map(|map| {
                 let (a, b, c, d, x, y) = map.affine_components();
                 [

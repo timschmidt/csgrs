@@ -14,6 +14,72 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected point coefficient storage (26 December 2026)
+
+**Keep for typed failure and retry.** The [coefficient audit](rustdoc-audit.md#selected-point-definitions-and-coefficient-storage-26-december-2026)
+reproduced 24 aborts on `2b16cad2d`. Three still occur in solver
+validation. Recheck the cost of the borrowed branch and topology
+rejection paths when extending storage checks. Do not retain excess
+capacity from imported query rows.
+
+On x86-64 Linux with Rust 1.95.0, optimized default features, raw
+export gave the following counts. The seven point fixtures save a
+chord to (3,1). Definition-only requests and bytes were unchanged.
+Requested peak and retained bytes for each save matched, and all raw
+outputs released their allocations on drop.
+
+| Fixture | Allocations | Cumulative requested bytes |
+| --- | ---: | ---: |
+| Cubic fiber | 17 → 14 | 5,676 → 5,388 |
+| Pair of cubic queries | 45 → 31 | 13,924 → 12,964 |
+| Translated pair | 63 → 42 | 17,380 → 16,084 |
+| Two expressions of one quadratic root | 20 → 17 | 6,996 → 6,708 |
+| Selected coefficient square root | 7,819 → 7,816 | 414,340 → 414,052 |
+| Nonlinear image | 226 → 215 | 22,780 → 22,084 |
+| Sixth root by fiber | 32 → 26 | 11,636 → 11,108 |
+| Mapped unit branch | 16 → 16 | 4,612 → 4,612 |
+
+**Memory exception.** Sixteen fresh process pairs per fixture ran
+one worker each. Both cold and repeated calls constructed the source,
+saved raw and JSON, decoded, validated and re-encoded, retaining all
+four objects until drop. The first implementation retained 768 extra
+requested bytes on the two paired cases. Checked copies at import
+removed that growth. The final workers showed no increase in allocation
+or reallocation counts, cumulative requests or requested peak,
+retained or residual bytes.
+
+`account.log` records incremental and cumulative positive charges and
+remaining bytes per fixture, pass and metric against `2b16cad2d` with
+no prior charges for this workload. Each cap is the smaller of 5% of
+its baseline maximum and 512 bytes for heap or 4,096 for stack. Zero
+allows no growth. Largest glibc usable increases were 208 bytes at
+peak, 96 retained and 32 after drop, leaving 304, 416 and 480 bytes
+respectively. Only the cubic fiber stack increased, from 26,984 to
+27,032 bytes, charging 48 of 1,349 bytes and leaving 1,301.
+
+Half of a 1 MiB heap allowance and half of the 2 MiB thread stack
+must remain free. Usable heap peaked at 242,280 bytes and stack at
+57,016. The byte watermark covers worker startup through return,
+excluding pthread teardown. No scan was censored. Unwritten stack
+space can escape detection. These fixture limits exclude concurrency,
+RSS and allocator metadata. Separate refusal and retry tests do not
+establish a memory bound for arbitrary input or solver recovery.
+
+Two series of six alternating pairs on logical CPU 12 of a shared
+Xeon E5-2680 v2 matched checksums. Each warmed raw timing covered
+500 exports excluding drop. Translated pair medians decreased 6.71%
+and 6.69%. The mapped branch took 4.89% and 5.19% longer. Across 23
+benchmark cases median changes ranged from −3.92% to +8.21% and
+−3.85% to +3.86%. Selected replay rose 8.21% then fell 0.03%.
+Topology rejection took 3.32% and 3.86% longer.
+
+Nightly Hypercurve and HyperBREP monomorphization estimates fell
+from 1,802,447 to 1,801,756 and 981,644 to 980,504. Instantiations
+fell by 22 and 91. Object text changed by −4,020 and −21,586 bytes,
+data by −2,288 and +24. Stable development section totals changed
+by +4,064 bytes for spline replay, −4,048 for archive limits and
++4,112 for selected archive. No shipped image was measured.
+
 ### Checked planar archive rows (26 December 2026)
 
 **Keep for failure handling.** The [planar archive audit](rustdoc-audit.md#planar-archive-controls-and-knots-26-december-2026)

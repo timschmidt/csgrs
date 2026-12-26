@@ -90,6 +90,13 @@ impl RationalMap2 {
         }
     }
 
+    /// Recover the two numerator grids and the original shared denominator
+    /// in constructor order, moving the coefficients without cancellation.
+    /// The recipient must still check the denominator at each source point.
+    pub fn into_parts(self) -> ([BivariatePolynomial; 2], BivariatePolynomial) {
+        (self.numerators, self.denominator)
+    }
+
     /// Both original coordinate numerators.
     pub const fn numerators(&self) -> &[BivariatePolynomial; 2] {
         &self.numerators
