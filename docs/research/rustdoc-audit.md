@@ -64146,6 +64146,126 @@ Local evidence branch `rustdoc-seam-20261226` at
 `docs/evidence/2026-12-26-seam`
 (122 files, 480,412 bytes, digest `f370500b271cbbe8391bf8a8d3314ba6746813594f2ecd0176ab092aa6a66131`).
 
+## Revolution wall storage (26 December 2026)
+
+Reviewed the path from profile conversion and angular validation
+through wall and cap emission in `src/curve/native.rs`. Followed
+the scalar adapters, the two exports in `src/wasm/curve_js.rs`,
+mesh validation in `crates/hypermesh/src/mesh.rs` and error transport
+in `src/errors.rs`. P1, P6, P8, P19, P30 and P35–P37 apply to
+the segmented mesh, its qualifications and explicit failures.
+An exact meridian does not imply an analytic surface of revolution.
+
+### Reproduction and repair
+
+On `278d6db80`, a side-two square touching the axis and a 360° turn
+aborted under isolated native allocation refusals. Backtraces located
+the 384-byte orientation buffer, 4,608-byte position growth and
+1,536-byte triangle growth at 13 intervals. At 17 intervals an axis
+vertex alone allocated 136 bytes for repeated indices. The initial
+104-byte probe at 13 intervals collided with constructing the angle
+in `Rational::from_parts_raw`. That allocation can still abort.
+The corrected probe constructed the angle before injection and
+checked the caller independently of the refusal.
+
+The modeling layer reserves the profile list, ring orientations and
+their input point buffers. A checked flat sign list follows material,
+holes and segment starts in decision order. Splitting checks material,
+hole and clip lists and reclassifies the resulting profiles. For a
+ring with A axis vertices, B other vertices, S angular samples and I
+intervals, the wall needs A + B × S positions and 2 × B × I faces.
+Each off-axis vertex contributes one triangle on each incident edge
+per interval. An axis vertex contributes one position and no triangle
+of its own. S equals I for full turns and I + 1 for partial turns.
+The caller checks count arithmetic and cumulative buffer requirements
+before emitting the ring. Two row starts suffice for a band. Reversing
+an edge leaves the storage traversal unchanged. The last edge returns
+to the first row. Caps retain separate triangulation and reservations.
+
+An unaddressable wall returns `CapacityOverflow` and a refused
+reservation returns `AllocationFailed` with the required element
+count. Growth can reserve spare capacity. A later point-interner
+refusal retains its native mesh source. Scalar storage, allocations
+inside contour conversion, shared mesh ownership, validation and
+regularizing unions still preclude a total memory or work guarantee.
+
+### Regression and comparison evidence
+
+The private count test covers overflow, all-axis rows and distinct
+sample and interval counts. `tests/storage_failures.rs` refuses the
+profile, radial, ring, point, position and face buffers in turn for
+both outputs and policies. Retrying the same 13-interval request
+recovers all 28 positions, 52 faces, certainty and construction
+evidence. A second witness checks the absence of the repeated 17-index
+allocation and the point-interner error and retry.
+
+In `tests/exact_profile_sweeps.rs`, both policies give ten exact
+positions and sixteen triangles for +360°/4 and −270°/3. The signed
+six-volumes are 96 and 72. The trace pins five direct sign resolutions,
+one rational comparison and 16 or 27 filtered orientations respectively.
+A separate comparison across 11 workloads per policy matched all
+157,765 bytes of rational coordinates, indices, certainty, construction
+evidence and dispatch snapshots against the parent. Cases include
+reversed holes, disjoint components, mixed-radius folding and splitting,
+triangulation, extrusion, sweep and twist. The
+[tradeoff ledger](feature-tradeoffs.md#revolution-wall-storage-26-december-2026)
+records request counts, release timing and sizes.
+
+Both long tests left open in the preceding entry passed in release
+with curve alone. The full-turn phase witness passed among 30 tests
+outside the matrix. The matrix ran all 576 rows in separate processes
+with the maintained case selector, covering 37,664 triangles, 61,010
+membership queries and 60,934 winding checks. These finite witnesses
+do not prove general set equality.
+
+Curve with tracing passed 67 library, 45 storage, eight mixed-profile,
+eight frame, six downstream and two adversarial extrusion tests plus
+the focused cardinal witness. Curve alone passed five focused tests
+and five doctests. All features passed 109 library, six adapter and
+six WASM wrapper tests and four selected integration cases. Clippy
+passed with warnings denied on the library and both edited Rust
+integration targets in all three configurations. Seven focused
+32-bit WASI tests passed.
+
+With Node limited to 1,024 WASM pages the parent trapped on a
+64-gon translated three units off axis at 16,384 intervals.
+`tests/wasm/reservation_failure.cjs` now verifies `resource_unavailable`
+for 1,048,576 positions and a certified retry at four intervals
+with 256 vertices and 512 faces for both outputs and policies.
+The generated Node and TypeScript binding suites passed.
+
+### Documentation and scope
+
+Public, private and hidden-item Rustdoc built with warnings denied.
+All-feature and curve-only JSON had 2,257/2,257 and 1,418/1,418
+documented non-derived items. Field and page link checks passed.
+Checked ten native declarations and both exports. Ordinary private
+pages omit the generated equality check on 66 and 61 pages. The
+annotated supplements verified all 42 and 37 distinct definitions.
+
+The first standalone sweep build rendered only its root because the
+feature was inactive. Rebuilt with explicit curve and tracing flags
+and required the `exact_solid` page. Sweep and storage JSON then had
+20/20 and 24/24 documented non-derived items. The storage JSON also
+flags generated `Request::clone`. Its derived page passed and expansion
+shows a value copy. Expanded all-feature test documentation matched
+109 library, 32 sweep and 46 storage tests against Cargo listings.
+
+Formatting, 11 scanner and 13 interval tests passed. The four changed
+Rust files had 330/331 literal declarations. The allocator module
+supplies inner docs. Tracked Rust had 1,251/1,251 block-local and
+100,424/102,189 parsed declarations with literal docs. The remaining
+diagnostics matched the parent by path, name and multiplicity.
+Four interval candidates moved and the count test added one. All 532
+review records survived. Patch replay matched eight pre-ledger files
+by SHA-256. The owner waived full CI. The stack-wide line review
+remains open.
+
+Local evidence branch `rustdoc-revolve-20261226` at
+`84023ea1cc1fd3b001b56a0c3965a20ad8815d97` retains
+`docs/evidence/2026-12-26-revolve`
+(170 files, 589,318 bytes, digest `e1b7f202974e293c529f9db48da1f596ad5978472e63b553543247d934eecfc5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64592,10 +64712,11 @@ from `crates/hypersolve/src/root_isolation.rs` and
 [symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
 through sign availability at the switching surface and cancellation
 between polls. Check regenerated chart parameter origins on B-rep
-replay, including sphere-pair edges. Follow [sweep and twist reservations](#sweep-and-twist-reservations-26-december-2026)
-into `revolve_profiles` in `src/curve/native.rs`. Check ring and radial
-tables, axis-index duplication, face growth and validation scratch.
-Review the remaining profile conversion and orientation allocations.
+replay, including sphere-pair edges. Follow [revolution wall storage](#revolution-wall-storage-26-december-2026)
+into shared allocation in `TriangleMesh::new`, inner contour copies
+during profile conversion and `Rational::from_parts_raw` when
+constructing an angle. Review the remaining validation and union
+scratch beyond point interning.
 Check the total twist parameter of `helical_involute_gear` in
 `src/solid.rs` and how callers interpret it. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)

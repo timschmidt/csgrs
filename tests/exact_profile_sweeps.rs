@@ -411,6 +411,53 @@ fn full_revolution_of_an_exact_ring_is_closed_without_caps() {
     }
 }
 
+/// Four cardinal meridians give the same vertices for a complete turn
+/// and a negative three-quarter turn. Only the latter needs caps. The
+/// diamond has area eight at height two, so their six-volumes are 96
+/// and 72. Each radius and the angle must be classified once.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn revolution_cardinal_rows_keep_signed_walls_caps_and_decision_counts() {
+    use hyperreal::dispatch_trace as trace;
+    let square = curve::square(2).unwrap();
+    for context in CONTEXTS {
+        for (angle, segments, volume, orientations) in [(360, 4, 96, 16), (-270, 3, 72, 27)] {
+            trace::reset();
+            let outcome = trace::with_recording(|| {
+                curve::revolve(&square, int(angle), segments, context)
+            });
+            let counts = trace::take_trace();
+            assert_eq!(
+                counts.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                5
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                1
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                orientations
+            );
+            assert_eq!(counts.layer_count("hyperlimit"), orientations + 6);
+            let (mesh, six) = exact_solid(outcome, "cardinal revolution");
+            assert_eq!(six, int(volume));
+            assert_eq!(mesh.positions.len(), 10);
+            assert_eq!(mesh.triangles.len(), 16);
+            assert!(mesh.has_paired_indexed_edges().unwrap());
+            for y in [0, 2] {
+                for (x, z) in [(0, 0), (2, 0), (0, 2), (-2, 0), (0, -2)] {
+                    assert!(contains_point(&mesh, &Point3::new(int(x), int(y), int(z))));
+                }
+            }
+        }
+    }
+}
+
 /// Partial and full turns reuse exactly one position per authored axis vertex.
 #[test]
 fn revolution_profile_touching_the_axis_collapses_axis_vertices() {

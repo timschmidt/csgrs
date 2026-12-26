@@ -205,39 +205,40 @@ fn translate_with(
 /// of its segment-start polygon, evaluated under the selected policy. This is
 /// the polygonal side-wall contract, not integration along arbitrary curved
 /// edges. Zero signed area is an error. Material precedes holes in the result.
+/// Reserve the output and each temporary point list before filling them.
+/// A refused reservation propagates without exposing a partial ring list.
 fn oriented_profile_rings<'a>(
     material: &'a Contour2,
     holes: &'a [Contour2],
     decisions: &GeometryDecisions,
 ) -> Result<Vec<(&'a Contour2, bool)>, ValidationError> {
-    std::iter::once((material, false))
-        .chain(holes.iter().map(|ring| (ring, true)))
-        .map(|(ring, is_hole)| {
-            let points = ring
-                .segments()
-                .iter()
-                .map(|segment| {
-                    hyperlimit::Point2::new(
-                        segment.start().x().clone(),
-                        segment.start().y().clone(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let reverse = match decisions.decide(
-                hyperlimit::ring_area_sign(&points, decisions.predicate_policy()),
-                "profile side-ring signed area",
-            )? {
-                hyperlimit::Sign::Positive => is_hole,
-                hyperlimit::Sign::Negative => !is_hole,
-                hyperlimit::Sign::Zero => {
-                    return Err(ValidationError::Geometry(
-                        "profile side ring has zero signed area".into(),
-                    ));
-                },
-            };
-            Ok((ring, reverse))
-        })
-        .collect()
+    let count = holes
+        .len()
+        .checked_add(1)
+        .ok_or(ValidationError::CapacityOverflow)?;
+    let mut rings = solid::reserved(count)?;
+    for (ring, is_hole) in
+        std::iter::once((material, false)).chain(holes.iter().map(|ring| (ring, true)))
+    {
+        let mut points = solid::reserved(ring.segments().len())?;
+        points.extend(ring.segments().iter().map(|segment| {
+            hyperlimit::Point2::new(segment.start().x().clone(), segment.start().y().clone())
+        }));
+        let reverse = match decisions.decide(
+            hyperlimit::ring_area_sign(&points, decisions.predicate_policy()),
+            "profile side-ring signed area",
+        )? {
+            hyperlimit::Sign::Positive => is_hole,
+            hyperlimit::Sign::Negative => !is_hole,
+            hyperlimit::Sign::Zero => {
+                return Err(ValidationError::Geometry(
+                    "profile side ring has zero signed area".into(),
+                ));
+            },
+        };
+        rings.push((ring, reverse));
+    }
+    Ok(rings)
 }
 
 /// Use each validated line's start as the shared vertex at its junction, as
@@ -2818,27 +2819,30 @@ pub const SAMPLED_PROFILE_CHORD_ERROR: f64 = 1.0e-3;
 /// come from finite projection and are promoted back to exact binary values.
 /// Material/hole ownership is retained, but sampling is a source-fidelity boundary.
 /// The caller attaches accumulated qualifications when publishing a mesh.
+/// Reserve the classified profile count up front. Failure drops local results
+/// without changing how individual contours are classified or sampled.
 fn try_modeling_profiles_with(
     input: &CurveRegion2,
     decisions: &GeometryDecisions,
 ) -> Result<Vec<(Contour2, Vec<Contour2>)>, ValidationError> {
     let options = FiniteProjectionOptions::try_new(SAMPLED_PROFILE_CHORD_ERROR)
         .expect("positive finite projection tolerance");
-    decisions
-        .exact_curve(|| input.boundary_profiles())?
-        .iter()
-        .map(|profile| {
-            if let Some(exact) = decisions.exact_curve(|| profile.linear_contours())? {
-                return Ok(exact);
-            }
+    let profiles = decisions.exact_curve(|| input.boundary_profiles())?;
+    let mut contours = solid::reserved(profiles.len())?;
+    for profile in &profiles {
+        let lines = if let Some(exact) = decisions.exact_curve(|| profile.linear_contours())? {
+            exact
+        } else {
             decisions.record_construction(
                 hypermesh::ConstructionEvidence::UNTRACKED
                     .with_sampling()
                     .with_coordinate_projection(),
             );
-            Ok(decisions.exact_curve(|| profile.sample_to_linear_contours(&options))?)
-        })
-        .collect()
+            decisions.exact_curve(|| profile.sample_to_linear_contours(&options))?
+        };
+        contours.push(lines);
+    }
+    Ok(contours)
 }
 
 /// Exports finite polygon-with-holes profiles for rendering and interchange.
@@ -3252,10 +3256,12 @@ fn emit_section_walls(
 /// strict reuse.
 /// For oversized angles, failure to expose a rational turn count through
 /// [`Real::exact_rational`] leaves integrality undecided. Partial sample-count
-/// overflow returns `InvalidArguments`. An unaddressable angular table returns
-/// [`ValidationError::CapacityOverflow`]. A refused table reservation returns
-/// [`ValidationError::AllocationFailed`] with the number of angle samples.
-/// This check does not bound total work or other allocations during construction.
+/// overflow returns `InvalidArguments`. An unaddressable angular table,
+/// profile buffer, sign list or wall buffer returns [`ValidationError::CapacityOverflow`].
+/// A refused reservation for these buffers returns [`ValidationError::AllocationFailed`]
+/// with the required element count. Wall vertices on the axis occupy one row
+/// each regardless of segment count. These checks do not bound total work,
+/// scalar storage, mesh validation or the cost of splitting and union.
 pub fn revolve(
     region: &CurveRegion2,
     angle_degrees: Real,
@@ -3283,7 +3289,7 @@ pub fn revolve(
 ///
 /// Regularization can retain point/edge contacts with a nonmanifold boundary;
 /// the output satisfies the native closed PWN contract rather than requiring a
-/// manifold boundary. Legacy [`revolve`] retains its swept-boundary semantics.
+/// manifold boundary. [`revolve`] retains its swept-boundary semantics.
 /// One-sided inputs use the same positions and triangles as `revolve`, with
 /// PWN validation; they do not incur a separate union. That validation checks
 /// nondegenerate faces and balanced geometric edge multiplicities, not a
@@ -3291,8 +3297,8 @@ pub fn revolve(
 /// is regularized by the arrangement (or the equivalent even full-turn fold).
 /// This operation adds no total-work, retained-byte or cancellation bound.
 ///
-/// The segment minimum and validation-before-empty behavior described by
-/// [`revolve`] also apply here.
+/// The segment minimum, checked reservations and validation before empty
+/// output described by [`revolve`] also apply here.
 pub fn revolve_solid(
     region: &CurveRegion2,
     angle_degrees: Real,
@@ -3329,12 +3335,13 @@ enum RevolutionOutput {
 ///
 /// Mixed signs use a planar fold only for even full-turn lattices. Otherwise,
 /// full turns and regularized partial turns split at the axis and union two
-/// meshes through the native arrangement. Legacy partial turns go directly to
+/// meshes through the native arrangement. Partial swept boundaries go directly to
 /// the one-sided emitter, which rejects crossing loops. The shared decisions
 /// collect profile conversion, predicate and nested operation qualifications
 /// before publishing the mesh. Empty input keeps the emitter's untracked
 /// history and the angle and topology decisions without reserving samples.
-/// The checked reservation covers only the angular table.
+/// Reserve angular samples before computing them. The profile and wall
+/// stages check their own buffers after this initial reservation.
 fn revolve_with_output(
     region: &CurveRegion2,
     angle_degrees: Real,
@@ -3412,32 +3419,29 @@ fn revolve_with_output(
     };
     let mut samples = solid::reserved(sample_count)?;
     for index in 0..sample_count {
-        let fraction = (Real::from(index as u64) / Real::from(segments as u64))?;
+        let fraction = exact_ratio(index, segments)?;
         let radians = (angle_degrees.clone() * Real::pi() * fraction / Real::from(180_u16))?;
         samples.push((radians.clone().sin(), radians.cos()));
     }
     let mut profiles = try_modeling_profiles_with(region, &decisions)?;
     let mut radii = profile_radial_signs(&profiles, &decisions)?;
-    let has_radial_sign = |radii: &[Vec<Vec<hyperreal::RealSign>>], sign| {
-        radii.iter().flatten().flatten().any(|radial| *radial == sign)
-    };
     if (full || output == RevolutionOutput::RegularizedSolid)
-        && has_radial_sign(&radii, hyperreal::RealSign::Negative)
-        && has_radial_sign(&radii, hyperreal::RealSign::Positive)
+        && radii.contains(&hyperreal::RealSign::Negative)
+        && radii.contains(&hyperreal::RealSign::Positive)
     {
+        drop(radii);
         if !(full && segments.is_multiple_of(2)) {
-            let halves = split_at_revolution_axis(profiles, &decisions)?;
-            let mut meshes = Vec::with_capacity(2);
-            for half in &halves {
+            let [positive, negative] = split_at_revolution_axis(profiles, &decisions)?;
+            let emit = |half: &CurveRegion2| {
                 let profiles = try_modeling_profiles_with(half, &decisions)?;
                 let radii = profile_radial_signs(&profiles, &decisions)?;
-                meshes.push(revolve_profiles(
-                    &profiles, &radii, &samples, full, sign, output, &decisions,
-                )?);
-            }
+                revolve_profiles(&profiles, &radii, &samples, full, sign, output, &decisions)
+            };
+            let positive = emit(&positive)?;
+            let negative = emit(&negative)?;
             let united = decisions.consume_geometry(solid::boolean_with_context(
-                &meshes[0],
-                &meshes[1],
+                &positive,
+                &negative,
                 hypermesh::BooleanOp::Union,
                 context,
             )?);
@@ -3480,16 +3484,77 @@ pub fn revolve_from(
     })
 }
 
+/// Count one ring's positions and side triangles before allocating either.
+///
+/// Each axis vertex contributes one position. Each other vertex contributes
+/// one position per sample and one triangle on each of its two incident
+/// edges per angular interval. A partial turn has one more sample than
+/// interval. Caps are triangulated separately. Count overflow fails before
+/// the caller checks cumulative buffer lengths and inline bytes.
+fn revolution_wall_counts(
+    axis: usize,
+    off_axis: usize,
+    samples: usize,
+    intervals: usize,
+) -> Result<(usize, usize), ValidationError> {
+    let positions = off_axis
+        .checked_mul(samples)
+        .and_then(|n| n.checked_add(axis))
+        .ok_or(ValidationError::CapacityOverflow)?;
+    let triangles = off_axis
+        .checked_mul(intervals)
+        .and_then(|n| n.checked_mul(2))
+        .ok_or(ValidationError::CapacityOverflow)?;
+    Ok((positions, triangles))
+}
+
+/// Join two adjacent revolution rows in traversal order along the a–c
+/// diagonal. Each endpoint supplies its first position and whether it lies
+/// on the axis. An axis endpoint contributes no triangle of its own.
+///
+/// The caller reserves the entire ring and supplies at least two intervals.
+/// Full turns wrap the sample index to zero. Partial turns use the last
+/// sample once and leave the cap edges exposed. Reverse flips face winding
+/// without changing which diagonal the band uses.
+fn emit_revolution_band(
+    triangles: &mut Vec<hypermesh::Triangle>,
+    [(start, start_axis), (end, end_axis)]: [(usize, bool); 2],
+    samples: usize,
+    intervals: usize,
+    reverse: bool,
+) {
+    let mut emit = |a, b, c| {
+        triangles.push(if reverse {
+            hypermesh::Triangle::new(c, b, a)
+        } else {
+            hypermesh::Triangle::new(a, b, c)
+        });
+    };
+    for slice in 0..intervals {
+        let next = (slice + 1) % samples;
+        let a = if start_axis { start } else { start + slice };
+        let c = if end_axis { end } else { end + next };
+        if !end_axis {
+            emit(a, end + slice, c);
+        }
+        if !start_axis {
+            emit(a, c, start + next);
+        }
+    }
+}
+
 /// Emits already classified, one-sided linear profiles on the authored lattice.
 ///
-/// The caller supplies matching profile/ring/vertex sign arrays, `(sin, cos)`
-/// samples in traversal order, a nonzero turn sign, and the validated minimum
-/// sample count. These lengths are not revalidated: outer zips can truncate and
-/// vertex/sample indexing can panic on mismatches. Material precedes its holes,
-/// which must lie on the same radial side. A ring containing both radial signs
-/// is rejected even for a full turn; splitting/folding belongs to the caller.
+/// Consume the flat sign list in profile, ring and segment order. The caller
+/// supplies signs for these exact profiles, `(sin, cos)` samples in traversal
+/// order, a nonzero turn sign and the validated minimum sample count.
+/// Material precedes its holes, which must lie on the same radial side.
+/// A ring containing both radial signs is rejected even for a full turn.
+/// Splitting and folding belong to the caller.
 ///
 /// Each input axis vertex owns one position shared across its angular row.
+/// Other rows occupy consecutive sample slots. The two adjacent row starts
+/// suffice to index each band, including the edge closing the ring.
 /// Walls use the fixed first-to-third quad diagonal and omit the triangle
 /// collapsed by an axis endpoint. Loop orientation, radial side and sweep sign
 /// determine outward winding. Partial turns add triangulated start/end caps;
@@ -3497,7 +3562,7 @@ pub fn revolve_from(
 /// construction qualifications follow [`validate_revolution_mesh`].
 fn revolve_profiles(
     profiles: &[(Contour2, Vec<Contour2>)],
-    radii: &[Vec<Vec<hyperreal::RealSign>>],
+    mut radii: &[hyperreal::RealSign],
     samples: &[(Real, Real)],
     full: bool,
     sign: hyperlimit::Sign,
@@ -3518,21 +3583,19 @@ fn revolve_profiles(
     };
     let mut positions = Vec::new();
     let mut triangles = Vec::new();
-    for ((material, holes), ring_radii) in profiles.iter().zip(radii) {
+    for (material, holes) in profiles {
         // The material loop comes first; its holes lie on the same side.
         let mut material_radial_positive = true;
-        for (index, ((ring, reverse_ring), radial)) in
+        for (index, (ring, reverse_ring)) in
             oriented_profile_rings(material, holes, decisions)?
                 .into_iter()
-                .zip(ring_radii)
                 .enumerate()
         {
-            let vertices = ring
-                .segments()
-                .iter()
-                .map(Segment2::start)
-                .collect::<Vec<_>>();
-            let on_axis = |index: usize| radial[index] == hyperreal::RealSign::Zero;
+            let (radial, remaining) =
+                radii.split_at_checked(ring.segments().len()).ok_or_else(|| {
+                    ValidationError::Geometry("missing revolution radius signs".into())
+                })?;
+            radii = remaining;
             let negative = radial.contains(&hyperreal::RealSign::Negative);
             let positive = radial.contains(&hyperreal::RealSign::Positive);
             if negative && positive {
@@ -3544,66 +3607,48 @@ fn revolve_profiles(
             // With material on the left of each edge, a positive turn of a
             // positive-radius edge sweeps its side wall outward.
             let reverse = (sign == hyperlimit::Sign::Positive) != positive;
-            let rows = vertices
+            let axis_count = radial
                 .iter()
-                .enumerate()
-                .map(|(index, vertex)| {
-                    if on_axis(index) {
-                        let index = positions.len();
-                        positions.push(Point3::new(
-                            Real::zero(),
-                            vertex.y().clone(),
-                            Real::zero(),
-                        ));
-                        vec![index; samples.len()]
-                    } else {
-                        samples
-                            .iter()
-                            .map(|sample| {
-                                positions.push(map(vertex, sample));
-                                positions.len() - 1
-                            })
-                            .collect()
-                    }
-                })
-                .collect::<Vec<_>>();
-            for index in 0..vertices.len() {
-                let mut edge = [index, (index + 1) % vertices.len()];
+                .filter(|&&r| r == hyperreal::RealSign::Zero)
+                .count();
+            let (points, faces) = revolution_wall_counts(
+                axis_count,
+                radial.len() - axis_count,
+                samples.len(),
+                segments,
+            )?;
+            solid::reserve_additional(&mut positions, points)?;
+            solid::reserve_additional(&mut triangles, faces)?;
+            let base = positions.len();
+            for (segment, &radius) in ring.segments().iter().zip(radial) {
+                let vertex = segment.start();
+                if radius == hyperreal::RealSign::Zero {
+                    positions.push(Point3::new(
+                        Real::zero(),
+                        vertex.y().clone(),
+                        Real::zero(),
+                    ));
+                } else {
+                    positions.extend(samples.iter().map(|sample| map(vertex, sample)));
+                }
+            }
+
+            // Advance in storage order even when reversing the edge for winding.
+            let mut first = base;
+            for index in 0..radial.len() {
+                let next = (index + 1) % radial.len();
+                let axis = radial[index] == hyperreal::RealSign::Zero;
+                let width = if axis { 1 } else { samples.len() };
+                let second = if next == 0 { base } else { first + width };
+                let mut edge = [
+                    (first, axis),
+                    (second, radial[next] == hyperreal::RealSign::Zero),
+                ];
+                first = second;
                 if reverse_ring {
                     edge.reverse();
                 }
-                let [start, end] = edge;
-                for slice in 0..segments {
-                    let next = if full {
-                        (slice + 1) % samples.len()
-                    } else {
-                        slice + 1
-                    };
-                    let a = rows[start][slice];
-                    let b = rows[end][slice];
-                    let c = rows[end][next];
-                    let d = rows[start][next];
-                    // Rotation maps an axis endpoint to the same point in both
-                    // adjacent slices. OpenSCAD-style rotate_extrude omits that
-                    // collapsed fan triangle while retaining its nondegenerate
-                    // neighbor.
-                    for (axis_endpoint, indices) in
-                        [(on_axis(end), [a, b, c]), (on_axis(start), [a, c, d])]
-                    {
-                        if axis_endpoint
-                            || indices[0] == indices[1]
-                            || indices[1] == indices[2]
-                            || indices[2] == indices[0]
-                        {
-                            continue;
-                        }
-                        triangles.push(if reverse {
-                            hypermesh::Triangle::new(indices[2], indices[1], indices[0])
-                        } else {
-                            hypermesh::Triangle::new(indices[0], indices[1], indices[2])
-                        });
-                    }
-                }
+                emit_revolution_band(&mut triangles, edge, samples.len(), segments, reverse);
             }
         }
         if !full {
@@ -3621,6 +3666,11 @@ fn revolve_profiles(
                 &|point, sample| Ok(map(point, &samples[sample])),
             )?;
         }
+    }
+    if !radii.is_empty() {
+        return Err(ValidationError::Geometry(
+            "unused revolution radius signs".into(),
+        ));
     }
     validate_revolution_mesh(
         TriangleMesh::new(positions, triangles),
@@ -3660,34 +3710,30 @@ fn validate_revolution_mesh(
     Ok(decisions.qualify_mesh(mesh))
 }
 
-/// Radial sign of every ring vertex, by profile and by ring in the order of
-/// [`oriented_profile_rings`]: material first, then holes.
+/// Classify each segment start once, ordered by profile, material then holes,
+/// and original segment order within each ring. Reserve one flat sign buffer.
+/// A failed decision or reservation publishes no partial list.
 ///
-/// Reads each segment's start X coordinate without reversing or changing the
-/// profiles. The consumer relies on linear segments, for which endpoint signs
-/// suffice to identify a crossing; this is not an interior-extrema test for
-/// general curves. All decisions use the supplied context and retain uncertainty.
+/// For linear segments the endpoint signs suffice to identify a crossing.
+/// This does not classify interior extrema of nonlinear curves.
 fn profile_radial_signs(
     profiles: &[(Contour2, Vec<Contour2>)],
     decisions: &GeometryDecisions,
-) -> Result<Vec<Vec<Vec<hyperreal::RealSign>>>, ValidationError> {
-    profiles
+) -> Result<Vec<hyperreal::RealSign>, ValidationError> {
+    let rings = profiles
         .iter()
-        .map(|(material, holes)| {
-            std::iter::once(material)
-                .chain(holes)
-                .map(|ring| {
-                    ring.segments()
-                        .iter()
-                        .map(|segment| {
-                            decisions
-                                .sign(segment.start().x(), "revolution profile radius sign")
-                        })
-                        .collect()
-                })
-                .collect()
-        })
-        .collect()
+        .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes));
+    let count = rings
+        .clone()
+        .try_fold(0usize, |n, ring| n.checked_add(ring.segments().len()))
+        .ok_or(ValidationError::CapacityOverflow)?;
+    let mut signs = solid::reserved(count)?;
+    for ring in rings {
+        for segment in ring.segments() {
+            signs.push(decisions.sign(segment.start().x(), "revolution profile radius sign")?);
+        }
+    }
+    Ok(signs)
 }
 
 /// The material a full turn sweeps: the part of the line `profiles` at
@@ -3729,17 +3775,24 @@ fn fold_across_revolution_axis(
 /// bounds. One unit of padding makes their other edges exterior; it is not an
 /// offset of the input. A region without bounds returns two empty regions.
 /// Axis-only remnants follow the native filled-region regularization contract.
+/// Check the temporary material, hole and clip contour reservations here.
+/// Contour construction and Boolean operations own their internal storage.
 fn split_at_revolution_axis(
     profiles: Vec<(Contour2, Vec<Contour2>)>,
     decisions: &GeometryDecisions,
 ) -> Result<[CurveRegion2; 2], ValidationError> {
-    let (materials, holes): (Vec<_>, Vec<_>) = profiles.into_iter().unzip();
-    let region = decisions.exact_curve(|| {
-        CurveRegion2::try_from_native_contours(
-            materials,
-            holes.into_iter().flatten().collect(),
-        )
-    })?;
+    let hole_count = profiles
+        .iter()
+        .try_fold(0usize, |n, (_, holes)| n.checked_add(holes.len()))
+        .ok_or(ValidationError::CapacityOverflow)?;
+    let mut materials = solid::reserved(profiles.len())?;
+    let mut holes = solid::reserved(hole_count)?;
+    for (outer, inner) in profiles {
+        materials.push(outer);
+        holes.extend(inner);
+    }
+    let region =
+        decisions.exact_curve(|| CurveRegion2::try_from_native_contours(materials, holes))?;
     let Some(bounds) = decisions.exact_curve(|| region.bounds())? else {
         return Ok([empty(), empty()]);
     };
@@ -3752,7 +3805,9 @@ fn split_at_revolution_axis(
             [to, high.clone()],
             [from, high.clone()],
         ])?;
-        Ok(CurveRegion2::try_from_native_material_contours(vec![ring])?)
+        let mut clip = solid::reserved(1)?;
+        clip.push(ring);
+        Ok(CurveRegion2::try_from_native_material_contours(clip)?)
     };
     decisions.exact_curve(|| -> Result<[CurveRegion2; 2], ValidationError> {
         let positive = half(Real::zero(), bounds.max_x().clone() + Real::one())?;
@@ -5797,6 +5852,29 @@ mod native_boundary_source_probe {
     use crate::errors::ValidationErrorKind;
     use hypermesh::Triangle;
     use std::error::Error;
+
+    /// Axis rows occupy one position and suppress exactly one triangle on
+    /// each incident band. Count overflow must fail before reserving a buffer.
+    #[test]
+    fn revolution_wall_counts_distinguish_samples_from_intervals() {
+        assert_eq!(revolution_wall_counts(2, 2, 13, 13), Ok((28, 52)));
+        assert_eq!(revolution_wall_counts(2, 2, 13, 12), Ok((28, 48)));
+        assert_eq!(
+            revolution_wall_counts(3, 0, usize::MAX, usize::MAX),
+            Ok((3, 0))
+        );
+        for args in [
+            (0, 2, usize::MAX, usize::MAX),
+            (1, 1, usize::MAX, usize::MAX),
+            (0, 1, usize::MAX, usize::MAX),
+        ] {
+            let (axis, off_axis, samples, intervals) = args;
+            assert_eq!(
+                revolution_wall_counts(axis, off_axis, samples, intervals),
+                Err(ValidationError::CapacityOverflow)
+            );
+        }
+    }
 
     /// A face that reuses one position twice must reach validation even when
     /// an empty triangle list would be allowed for this operation.

@@ -12,6 +12,9 @@ const { CurveRegionJs, GeometryCertaintyJs } = require(path.resolve(process.argv
 const samples = 2 ** 22;
 const empty = new CurveRegionJs();
 const square = CurveRegionJs.square(1);
+const polygon = CurveRegionJs.regularNgon(64, 1);
+const offAxis = polygon.translate(3, 0);
+polygon.free();
 try {
   for (const approximate of [false, true]) {
     // The five-scalar table has one row for each end of the first
@@ -49,6 +52,21 @@ try {
   }
   for (const operation of ["revolve", "revolveSolid"]) {
     for (const approximate of [false, true]) {
+      // The angles fit, but 64 off-axis vertices each need 16,384
+      // positions. Identify the failed buffer by its required row count.
+      const segments = 2 ** 14;
+      assert.throws(() => offAxis[operation](360, segments, approximate), error =>
+        error instanceof Error && error.name === "GeometryError"
+        && error.code === "resource_unavailable" && error.message.includes(String(64 * segments)));
+      const restored = offAxis[operation](360, 4, approximate);
+      assert.equal(restored.certainty, GeometryCertaintyJs.Certified);
+      const surface = restored.intoMesh();
+      try {
+        assert.equal(surface.vertexCount(), 256);
+        assert.equal(surface.triangleCount(), 512);
+      } finally {
+        surface.free();
+      }
       const blank = empty[operation](360, samples, approximate);
       assert.equal(blank.certainty, GeometryCertaintyJs.Certified);
       const mesh = blank.intoMesh();
@@ -78,7 +96,8 @@ try {
     }
   }
 } finally {
+  offAxis.free();
   square.free();
   empty.free();
 }
-console.log("WASM twist and angular table refusal and recovery passed");
+console.log("WASM twist, angular table and revolution wall refusal and recovery passed");

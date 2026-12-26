@@ -1650,6 +1650,93 @@ fn twist_section_storage_preserves_count_validation_and_retry() {
     }
 }
 
+/// A square with two axis vertices needs two single positions and two
+/// full rows. Each off-axis vertex contributes two triangles per interval.
+/// Refuse each modeling buffer separately, then retry the same input.
+#[cfg(feature = "curve")]
+#[test]
+fn revolution_profile_and_wall_refusals_preserve_count_and_retry() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use hypercurve::Contour2;
+    use hyperlattice::Point3;
+    use std::alloc::Layout;
+
+    let square = curve::square(2).unwrap();
+    let angle = Real::from(360);
+    let samples = Layout::array::<(Real, Real)>(13).unwrap();
+    let walls = Layout::array::<hypermesh::Triangle>(52).unwrap();
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for revolve in [curve::revolve, curve::revolve_solid] {
+            let run = || revolve(&square, angle.clone(), 13, policy);
+            let expected = run().unwrap();
+            assert_eq!(expected.certainty, GeometryCertainty::Certified);
+            assert_eq!(expected.value.positions.len(), 28);
+            assert_eq!(expected.value.triangles.len(), 52);
+            assert!(expected.value.has_paired_indexed_edges().unwrap());
+            for (layout, skip, elements) in [
+                (Layout::array::<(Contour2, Vec<Contour2>)>(1).unwrap(), 0, 1),
+                (Layout::array::<hyperreal::RealSign>(4).unwrap(), 0, 4),
+                (Layout::array::<(&Contour2, bool)>(1).unwrap(), 0, 1),
+                (Layout::array::<hyperlimit::Point2>(4).unwrap(), 0, 4),
+                (Layout::array::<Point3>(28).unwrap(), 0, 28),
+                // The angle table can have the same layout as the face buffer.
+                (walls, usize::from(samples == walls), 52),
+            ] {
+                let error = refuse(Some(layout), skip, run).unwrap_err();
+                assert_eq!(error, ValidationError::AllocationFailed { elements });
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+                let retry = run().unwrap();
+                assert_eq!(retry.certainty, expected.certainty);
+                assert_eq!(retry.value, expected.value);
+                assert_eq!(
+                    retry.value.construction_evidence(),
+                    expected.value.construction_evidence()
+                );
+            }
+        }
+    }
+}
+
+/// A complete turn previously allocated one index per sample even on
+/// the axis. Watch that specific layout and separately refuse the native
+/// position interner after the wall buffers have been populated.
+#[cfg(feature = "curve")]
+#[test]
+fn revolution_implicit_rows_keep_validation_errors_typed() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use std::alloc::Layout;
+
+    let square = curve::square(2).unwrap();
+    let angle = Real::from(360);
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let run = |segments| curve::revolve(&square, angle.clone(), segments, policy);
+        let row = Layout::array::<usize>(17).unwrap();
+        let (result, refused) = test_allocation::try_refuse(Some(row), 0, || run(17));
+        assert_eq!(refused, None);
+        let result = result.unwrap();
+        assert_eq!(result.certainty, GeometryCertainty::Certified);
+        assert_eq!(result.value.positions.len(), 36);
+        assert_eq!(result.value.triangles.len(), 68);
+
+        let index = Layout::array::<usize>(28).unwrap();
+        let error = refuse(Some(index), 0, || run(13)).unwrap_err();
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert!(
+            matches!(
+                error,
+                ValidationError::Mesh(hypermesh::HypermeshError::ReservationFailed {
+                    operation: "point interning",
+                    ..
+                })
+            ),
+            "{error:?}"
+        );
+        let retry = run(13).unwrap();
+        assert_eq!(retry.certainty, GeometryCertainty::Certified);
+        assert!(retry.value.has_paired_indexed_edges().unwrap());
+    }
+}
+
 /// Both angular lattices need sixteen pairs. Refuse just that table and
 /// retry the original profile, retaining its start vertex and closed surface.
 #[cfg(feature = "curve")]

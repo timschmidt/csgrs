@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Revolution wall storage (26 December 2026)
+
+Keep [checked ring reservations and implicit angular indices](rustdoc-audit.md#revolution-wall-storage-26-december-2026).
+The two adjacent row starts suffice even at an axis fan. Removing the
+per-vertex index buffers also removes a refusal point. The remaining
+wall buffers report their required element counts on allocation failure.
+
+The native release probe revolved a side-two square touching the axis
+and dropped each certified mesh. It counted allocation and reallocation
+requests after one warmup with `curve,dispatch-trace` enabled and trace
+recording off. The table compares medians against `278d6db80` over eight
+process pairs on CPU 6, alternating order. Each time is the per-call mean
+within a process, in microseconds. Request reductions agree under both
+policies. Bytes sum requested sizes, including reallocation targets.
+
+| Turn and intervals | Calls per batch | Fewer requests per call | Fewer bytes per call | STRICT µs before → after | APPROXIMATE_512 µs before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| +360°, 4 | 220 | 12 | 3,620 | 34.39 → 31.32 | 34.72 → 31.58 |
+| −270°, 3 | 140 | 11 | 3,140 | 47.40 → 44.48 | 48.09 → 45.04 |
+| +360°, 32 | 10 | 18 | 31,396 | 3,529.88 → 3,512.29 | 3,521.76 → 3,514.95 |
+
+The 32-interval ranges overlap. These observations on a shared host
+do not establish a general speedup or a bound on peak memory. The raw
+WASM image shrank by 3,778 bytes and the Node image by 3,723. The
+native release shared object shrank by 1,936 bytes and the development
+probe by 18,032. The intermediate Rust library archive grew by 69,982
+bytes including metadata. Recheck large mixed profiles and validation
+storage when changing downstream mesh ownership.
+
 ### Sweep and twist reservations (26 December 2026)
 
 Keep the [fallible reservations](rustdoc-audit.md#sweep-and-twist-reservations-26-december-2026)

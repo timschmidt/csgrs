@@ -628,6 +628,8 @@ counted_bindings! { CurveRegionJs;
     #[doc = "empty handling. Partial loops crossing the axis fail. The sampled result"]
     #[doc = "and its receipt do not imply an analytic or embedded solid; use `revolveSolid`"]
     #[doc = "for regularized partial material. A nonfinite angle throws `invalid_input`."]
+    #[doc = "Unaddressable wall buffers throw `resource_exhausted` and refused"]
+    #[doc = "reservations throw `resource_unavailable`. There is no total memory bound."]
     #[js_export(js_revolve, revolve)]
     pub fn revolve(
         &self,
@@ -649,6 +651,8 @@ counted_bindings! { CurveRegionJs;
     #[doc = "Admits axis-crossing profiles and resolves overlapping pieces through native"]
     #[doc = "arrangement. Shares `revolve`'s angle/count domain; closed-PWN output can"]
     #[doc = "have a nonmanifold boundary. A nonfinite angle throws `invalid_input`."]
+    #[doc = "Uses the same checked profile and wall buffers as `revolve`. Union and"]
+    #[doc = "validation can report further storage failures."]
     #[js_export(js_revolve_solid, revolveSolid)]
     pub fn revolve_solid(
         &self,
