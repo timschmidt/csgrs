@@ -59941,6 +59941,96 @@ Local evidence branch `rustdoc-hyperpath-families-20261225` at
 `docs/evidence/2026-12-25-hyperpath-families`
 (142 files, 1,335,399 bytes, digest `1e506b87f6501cc68e25676fef02294bb3a7d2369cbb7a1f141d29a928fc44ae`).
 
+## Hyperpath algebraic sequence storage (25 December 2026)
+
+**Scope and reproduction.** P4–P6, P8–P11, P15, P19–P20 and P36
+apply to finite line contacts with cubics and rational quadratics.
+Read the algebraic paths in
+`crates/hyperpath/src/mixed_cubic_arrangement.rs` and
+`mixed_conic_arrangement.rs` from contact reports and inverse
+equations through domain checks, promotions, orders, blockers, spans
+and envelopes. Checked the transfer of their tables into
+`mixed_curve_arrangement.rs`, the shared helpers in `curve_cell.rs`
+and the refusal and retry tests in `tests/contact_storage.rs`.
+
+On `8d59bf973`, eleven isolated allocation refusals aborted in
+Hyperpath. Backtraces confirmed three visit tables, two sequence
+lists, three span lists and three envelope lists. Three further
+probes reached earlier allocations with the same layout. Two
+aborted in Hypersolve, in the integer multiplication matrix and
+problem analysis. One returned a checked contact storage failure.
+
+**Decision.** Check report storage before publication, including the
+second copy of inverse equations and their root lists. Account for
+the whole inverse batch before cloning any visits. Preserve solver
+failures separately from the schedule's own `StorageUnavailable`.
+See the [migration](../MIGRATIONS.md#hyperpath-subdivision-and-cell-storage-2026-12-25).
+Coefficient and image clones, derivative root and extrema scratch,
+native stable sorting and solver internals still allocate separately.
+
+The pair builders emit unique index pairs in ascending lexicographic
+order. Binary search now finds a recorded comparison in logarithmic
+time per lookup. Reverse its direction for a descending query.
+Cubic inverse comparisons exclude out-of-domain candidates. Conic
+comparisons still include same-curve candidates before filtering.
+Conic line order still compares the exact endpoint parameters.
+Every pair in a group must have strict order before sorting. Otherwise
+keep discovery order and every blocker. The pair table can still
+grow quadratically.
+
+Keep the original visit indices when grouping sources. Iterate
+adjacent boundaries without copying the visit list. Include singleton
+end spans and omit all spans of a blocked sequence. Fold the right
+endpoint and stationary images into the left box in the original
+order. Both families now use one interval type. An undecided
+extremum can omit a box. Its absence does not renumber later spans.
+
+**Regressions.** Traced 26 native storage failures across both
+policies. WASI exposed a collision between the 96-byte support row
+and solver scratch. Count matching requests during the direct contact
+before refusing the subsequent copy. Retry checks cover an unpromoted
+cubic root, six inverse candidates with two in-domain visits and
+the four visits of x = 16t(1−t) to the two line endpoints. Preserve
+both ties on the line, both singleton spans on the conic and the
+interior maximum. Shuffled horizontal cuts on y = 8t³ check the
+promotion at one half and the order of all three visits. Private
+tests cover count overflow and sparse pair lookup in both directions.
+
+Ten controls under both policies matched the parent report and
+dispatch trace text within each profile. All requested fewer bytes.
+Two thread CPU medians rose and the development executable grew.
+See the [cost record](feature-tradeoffs.md#hyperpath-algebraic-sequence-storage-25-december-2026).
+Both revisions passed 54 Criterion validations and completed 16 atlas
+points. These controls include unresolved reports.
+
+**Coverage and checks.** Literal documentation rose from 100,051
+of 101,812 parsed declarations to 100,058 of 101,819. All 1,249
+block-local declarations have literal docs. The four changed Rust
+files contain 748 literal entries and two documented module targets.
+The same 1,758 module declarations resolve to 1,451 documented files
+with three additional README inclusions. Two interval scans agreed
+on 43 candidates after consolidating the point boxes. Preserved
+439 review rows and passed 13 inventory tests.
+
+Checked 176 rendered passages, 26 expanded descriptions and 1,239
+fields. Confirmed expanded descriptions for 21 library tests,
+22 storage tests, 14 line/arc contact tests, 85 Bézier cell tests
+and 448 path primitives. Private and hidden library link checks
+passed. Verified the annotated companion for 1,243 derived methods.
+The 144 raw compiler Eq witnesses still lack private method prose.
+
+Hyperpath passed 716 debug and 716 release tests, eight doctests,
+562 selected tests without defaults and 592 all-feature WASI tests.
+Formatting, all-feature all-target Hyperpath Clippy, checks for
+22 Hyperpath fuzz binaries and all-feature library checks for
+Hyperpath, Hypercurve, HyperBREP and csgrs passed. The owner waived
+the full workflow matrix.
+
+Local evidence branch `rustdoc-hyperpath-sequences-20261225` at
+`f6ab863a41bb3f95e79bfc7fdbcedb177efe3a0d` retains
+`docs/evidence/2026-12-25-hyperpath-sequences`
+(120 files, 1,451,378 bytes, digest `3ce992a30173992ae6bb1b2291be0732a18f8bc7815a974c3219fae4778903e8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59961,10 +60051,12 @@ map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
 Review Hyperpath coordinate maps that lack a supported scalar
 representation even when a native source witness is available.
-Follow the mixed cubic and conic schedulers through algebraic visit
-retention, promotion receipts, order tables, sequence groups, blockers,
-source spans and endpoint envelopes. Check nested copies of inverse
-equations, expression nodes, names and solver analysis allocations.
+Reproduce the 288-byte refusal in
+`pseudo_quotient_multiplication_matrix` on the cubic support crossing
+and the 96-byte refusal in `ProblemAnalysis::new` on the cubic
+inverse case. See the sseq and iorder backtraces in the algebraic
+sequence record. Check root coefficient and image copies, expression
+nodes, names and solver analysis allocations.
 Check stable sorting scratch and repeated comparisons at line vertices
 and in mixed breakpoint order. Review mixed
 extrema rows, ray polynomial temporaries, conic integration and

@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath algebraic sequence storage (25 December 2026)
+
+Keep typed reservation failures for cubic and conic visit reports.
+Group integer indices by source and find stored pair orders by
+binary search. Reserve the full inverse batch before cloning roots.
+The [refusal tests](rustdoc-audit.md#hyperpath-algebraic-sequence-storage-25-december-2026)
+exercise both contact and schedule storage. Report and dispatch trace
+text matched `8d59bf973` within each profile across both policies.
+Some schedules retain unresolved contacts.
+
+Each time is the median thread CPU time in µs for three arrangements,
+including result destruction, across 24 alternating release pairs
+on CPU 13. The allocation columns give changes per arrangement
+on the constructing thread through return. All three heap samples
+for each policy gave the same deltas.
+
+| Input | STRICT | APPROXIMATE_512 | Calls | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single support crossing | 599 → 593 | 580 → 578 | -9 | -4,216 | -48 |
+| Shuffled horizontal cuts | 1,541 → 1,518 | 1,516 → 1,516 | -23 | -15,128 | -2,144 |
+| Cubic inverse visits | 2,125 → 2,123 | 2,043 → 2,035 | -13 | -10,544 | -720 |
+| Reversed cubic clip | 2,045 → 2,040 | 2,059 → 2,026 | -13 | -10,544 | -720 |
+| Two directed cubic clips | 3,961 → 3,948 | 3,905 → 3,897 | -23 | -21,720 | -1,752 |
+| Retracing conic | 743 → 738 | 736 → 730 | -11 | -7,624 | -1,032 |
+| Reversed conic clip | 738 → 732 | 737 → 731 | -11 | -7,624 | -1,032 |
+| Conic with shared line endpoint | 1,302 → 1,303 | 1,301 → 1,295 | -3 | -4,064 | 0 |
+| Cubic through mixed scheduler | 2,336 → 2,327 | 2,341 → 2,325 | -13 | -10,544 | -720 |
+| Conic through mixed scheduler | 1,077 → 1,075 | 1,075 → 1,078 | -11 | -7,624 | -1,032 |
+
+Two of twenty thread CPU medians rose. The quick atlas used a
+single measurement for eight parent and six candidate points.
+All 16 points completed on both revisions. The archive preserves
+the timing distributions and the per-point sampling modes.
+
+The development probe gained 43,372 bytes of text, 64 bytes of
+data and 1,632 bytes of BSS. Shipped sizes were unmeasured.
+Keep the explicit failures and lower allocation traffic. Revisit
+elapsed time and retained capacity on larger, sparse source groups
+and on inputs with many undecided envelopes.
+
 ### Hyperpath mixed family storage (25 December 2026)
 
 Keep checked reservations for mixed line/Bézier visits, fragment

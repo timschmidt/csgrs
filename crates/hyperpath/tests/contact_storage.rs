@@ -1147,3 +1147,231 @@ fn family_support_storage() {
         assert!(report.algebraic_breakpoints.is_empty());
     }
 }
+
+/// Count matching requests within the direct predicate. On 32-bit
+/// targets the support table can have the layout of solver scratch.
+/// The scheduler makes its independent copy after that predicate.
+fn contact_requests<T>(layout: Layout, contact: impl FnOnce() -> T) -> usize {
+    ROW.set(Some((layout, usize::MAX)));
+    let _report = contact();
+    let (_, remaining) = ROW.take().unwrap();
+    let count = usize::MAX - remaining;
+    assert!(count > 0);
+    count
+}
+
+/// A single represented crossing needs a visit, four spans and four
+/// boxes even though the nonrational parameter cannot split the cubic.
+#[test]
+fn algebraic_support_storage() {
+    use hyperpath::{
+        LineCubicBezierAlgebraicBreakpoint as Visit, LineCubicBezierAlgebraicEndpointEnvelope,
+        LineCubicBezierAlgebraicSourceSpan,
+    };
+    let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
+    for policy in POLICIES {
+        let lines = [line(policy)(0, 1, 3, 1)];
+        let run = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
+        // Vec starts with one entry for elements larger than 1 KiB.
+        let first = if size_of::<Visit>() > 1024 { 1 } else { 4 };
+        for layout in [
+            Layout::array::<Visit>(first).unwrap(),
+            Layout::array::<LineCubicBezierAlgebraicSourceSpan>(4).unwrap(),
+            Layout::array::<LineCubicBezierAlgebraicEndpointEnvelope>(4).unwrap(),
+        ] {
+            assert_eq!(
+                refuse(layout, run).unwrap_err(),
+                LineCubicBezierArrangementError::StorageUnavailable
+            );
+            let report = run().unwrap();
+            assert_eq!(report.algebraic_breakpoints.len(), 1);
+            assert!(report.exact_algebraic_breakpoint_promotions.is_empty());
+            assert_eq!(report.algebraic_source_spans.len(), 4);
+            assert!(
+                report
+                    .algebraic_endpoint_envelopes
+                    .iter()
+                    .map(|e| e.span)
+                    .eq(0..4)
+            );
+        }
+    }
+}
+
+/// Two inverse cubics have three real roots each. Only the middle
+/// root of each equation lies on the source. Preserve the original
+/// indices through filtering, including on retry after a late failure.
+#[test]
+fn algebraic_inverse_storage() {
+    use hyperpath::{
+        LineCubicBezierAlgebraicOverlapBreakpoint,
+        LineCubicBezierAlgebraicOverlapBreakpointSequence,
+        LineCubicBezierAlgebraicOverlapEndpointEnvelope, LineCubicBezierAlgebraicOverlapSourceSpan,
+        LineCubicBezierInverseBoundaryRoots,
+    };
+    let curves = [CubicBezier::new(p(0, 0), p(1, 0), p(7, 0), p(8, 0))];
+    for policy in POLICIES {
+        let lines = [line(policy)(2, 0, 6, 0)];
+        let run = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
+        let boundaries = Layout::array::<LineCubicBezierInverseBoundaryRoots>(2).unwrap();
+        let skip = contact_requests(boundaries, || {
+            hyperpath::intersect_line_cubic_bezier(&lines[0], &curves[0], policy)
+        });
+        for (layout, skip) in [
+            (
+                Layout::array::<LineCubicBezierAlgebraicOverlapBreakpoint>(6).unwrap(),
+                0,
+            ),
+            // Pass the contact proof, then refuse its independent support copy.
+            (boundaries, skip),
+            (
+                Layout::array::<LineCubicBezierAlgebraicOverlapBreakpointSequence>(4).unwrap(),
+                0,
+            ),
+            (
+                Layout::array::<LineCubicBezierAlgebraicOverlapSourceSpan>(6).unwrap(),
+                0,
+            ),
+            (
+                Layout::array::<LineCubicBezierAlgebraicOverlapEndpointEnvelope>(6).unwrap(),
+                0,
+            ),
+        ] {
+            assert_eq!(
+                refuse_after(layout, skip, run).unwrap_err(),
+                LineCubicBezierArrangementError::StorageUnavailable
+            );
+            let report = run().unwrap();
+            assert_eq!(report.algebraic_overlap_breakpoints.len(), 6);
+            assert_eq!(report.algebraic_overlap_breakpoint_sequences.len(), 2);
+            for sequence in &report.algebraic_overlap_breakpoint_sequences {
+                assert_eq!(sequence.breakpoints, [1, 4]);
+                assert!(sequence.blockers.is_empty());
+            }
+            assert_eq!(report.algebraic_overlap_source_spans.len(), 6);
+            assert!(
+                report
+                    .algebraic_overlap_endpoint_envelopes
+                    .iter()
+                    .map(|e| e.span)
+                    .eq(0..6)
+            );
+        }
+    }
+}
+
+/// For x = 16t(1−t) the four visits are strictly ordered on the
+/// conic but tie in pairs on the segment. Retain both blockers, both
+/// singleton end spans and the interior maximum x = 4 after retry.
+#[test]
+fn algebraic_retrace_storage() {
+    use hyperpath::{
+        LineRationalQuadraticBezierAlgebraicBreakpoint,
+        LineRationalQuadraticBezierAlgebraicBreakpointSequence,
+        LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker::EqualOrder,
+        LineRationalQuadraticBezierAlgebraicEndpointEnvelope,
+        LineRationalQuadraticBezierAlgebraicSourceSpan,
+        LineRationalQuadraticBezierArrangementError,
+        LineRationalQuadraticBezierInverseBoundaryRoots, RationalQuadraticBezier,
+        arrange_line_segments_with_rational_quadratic_beziers,
+    };
+    for policy in POLICIES {
+        let lines = [line(policy)(0, 0, 3, 0)];
+        let curves =
+            [RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap()];
+        let run = || arrange_line_segments_with_rational_quadratic_beziers(&lines, &curves, policy);
+        let boundaries =
+            Layout::array::<LineRationalQuadraticBezierInverseBoundaryRoots>(2).unwrap();
+        let skip = contact_requests(boundaries, || {
+            hyperpath::intersect_line_rational_quadratic_bezier(&lines[0], &curves[0], policy)
+        });
+        for (layout, skip) in [
+            (
+                Layout::array::<LineRationalQuadraticBezierAlgebraicBreakpoint>(4).unwrap(),
+                0,
+            ),
+            (boundaries, skip),
+            (
+                Layout::array::<LineRationalQuadraticBezierAlgebraicBreakpointSequence>(4).unwrap(),
+                0,
+            ),
+            (
+                Layout::array::<LineRationalQuadraticBezierAlgebraicSourceSpan>(5).unwrap(),
+                0,
+            ),
+            (
+                Layout::array::<LineRationalQuadraticBezierAlgebraicEndpointEnvelope>(5).unwrap(),
+                0,
+            ),
+        ] {
+            assert_eq!(
+                refuse_after(layout, skip, run).unwrap_err(),
+                LineRationalQuadraticBezierArrangementError::StorageUnavailable
+            );
+            let report = run().unwrap();
+            let sequences = &report.algebraic_breakpoint_sequences;
+            assert_eq!(sequences.len(), 2);
+            assert_eq!(sequences[0].breakpoints, [0, 2, 3, 1]);
+            assert_eq!(sequences[1].breakpoints, [0, 1, 2, 3]);
+            assert_eq!(
+                sequences[1].blockers,
+                [
+                    EqualOrder { left: 0, right: 1 },
+                    EqualOrder { left: 2, right: 3 }
+                ]
+            );
+            let visits = [r(0), r(1), rq(1, 4), rq(3, 4)];
+            assert!(
+                report
+                    .exact_algebraic_breakpoint_promotions
+                    .iter()
+                    .map(|p| &p.parameter)
+                    .eq(&visits)
+            );
+            let spans = &report.algebraic_source_spans;
+            assert_eq!(spans.len(), 5);
+            assert_eq!(spans[0].parameter_upper, r(0));
+            assert_eq!(spans[4].parameter_lower, r(1));
+            assert!(
+                report
+                    .algebraic_endpoint_envelopes
+                    .iter()
+                    .map(|e| e.span)
+                    .eq(0..5)
+            );
+            assert_eq!(report.algebraic_endpoint_envelopes[2].x_upper, r(4));
+        }
+        #[cfg(feature = "dispatch-trace")]
+        check(|| run().unwrap(), 627, 129, 7);
+    }
+}
+
+/// A shuffled set of horizontal cuts orders 8t³ by height. Of the
+/// three roots, only the middle line in discovery order supplies an
+/// exact dyadic promotion. Source traversal follows increasing t.
+#[test]
+fn algebraic_shuffled_visits() {
+    let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 8))];
+    for policy in POLICIES {
+        let lines = [7, 1, 3].map(|h| line(policy)(0, h, 3, h));
+        let run = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+        let report = run();
+        assert_eq!(
+            report.algebraic_breakpoint_sequences[0].breakpoints,
+            [1, 2, 0]
+        );
+        assert!(
+            report
+                .algebraic_breakpoint_orders
+                .iter()
+                .map(|o| (o.left, o.right))
+                .eq([(0, 1), (0, 2), (1, 2)])
+        );
+        let promotions = &report.exact_algebraic_breakpoint_promotions;
+        assert_eq!(promotions.len(), 1);
+        assert_eq!(promotions[0].algebraic_breakpoint, 1);
+        assert_eq!(promotions[0].cubic_parameter, rq(1, 2));
+        #[cfg(feature = "dispatch-trace")]
+        check(run, if cfg!(debug_assertions) { 1033 } else { 1021 }, 93, 8);
+    }
+}

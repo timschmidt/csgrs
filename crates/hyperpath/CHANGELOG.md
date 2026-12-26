@@ -13,6 +13,11 @@ visits, events, fragments and retained sources. A quadratic overlap
 keeps storage failures separate from unresolved comparisons. Cubic
 and conic contact errors also cover solver table reservations.
 
+Cubic and rational quadratic schedules check storage for algebraic
+visits, order evidence, promotions, sequences, spans and envelopes.
+Lookups use the original visit indices. Ties still block sorting
+and the report retains both visits.
+
 Cubic ray tests now compare selected roots at overlapping bounds.
 Loop reports distinguish solver refusals from an unsuccessful search
 for an interior point. A lone bounded face can retain depth zero

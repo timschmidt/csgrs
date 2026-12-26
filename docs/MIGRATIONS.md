@@ -31,15 +31,24 @@ For cubic and conic contacts, reservation of the solver variable,
 constraint or inverse boundary rows can return
 `ContactFailure(BezierContactFailure::StorageUnavailable)`. This error
 also covers checked storage within the contact proof.
+
+The cubic and rational quadratic schedulers now report their own
+`StorageUnavailable` when they cannot retain inverse equation rows,
+algebraic visits, promotions, pair orders, sequences, blockers, spans
+or endpoint envelopes. A successful report can still contain a blocked
+sequence or omit a box when an extremum is undecided. Match boxes by
+their span index. An ordered sequence alone does not authorize a
+native split.
+
 An interior probe can leave `CurveArrangementLoopRoleBlocker::StorageUnavailable`
 on a retained face. Check the role before using its depth or point.
 
 A required reservation failure includes an unrepresentable byte layout.
 It supplies no partial arrangement. Do not drop cuts or infer disjointness.
 These checks impose no aggregate memory cap. Other allocations, including
-algebraic sequence and span records, stable sorting scratch, expression
-construction, predicate internals and scalar clones, can still fail
-outside this contract.
+coefficient and image clones, native stable sort scratch, extrema
+calculations, expression construction, predicate internals and scalar
+clones, can still fail outside this contract.
 
 ## Hyperpath cubic ray decisions (2026-12-25)
 

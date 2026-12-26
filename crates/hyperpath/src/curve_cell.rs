@@ -373,6 +373,96 @@ pub(crate) fn fragment_buffer<T, B>(rows: &[Vec<B>]) -> Result<Vec<T>, CurveArra
     arrangement_buffer(count)
 }
 
+/// Every inverse root becomes a visit, including excluded candidates.
+/// Check the sum across boundary equations and reserve the batch before
+/// cloning any roots. Preserve the existing entries if reservation fails.
+pub(crate) fn reserve_inverse_visits<T>(
+    visits: &mut Vec<T>,
+    mut counts: impl Iterator<Item = usize>,
+) -> Result<(), CurveArrangementCellError> {
+    let count = counts
+        .try_fold(0usize, usize::checked_add)
+        .ok_or(CurveArrangementCellError::StorageUnavailable)?;
+    visits
+        .try_reserve(count)
+        .map_err(|_| CurveArrangementCellError::StorageUnavailable)
+}
+
+/// Group selected visits first by curve, then by line, in input index order.
+/// Sort integer keys only. The original visit index breaks ties and remains
+/// the reference into the full report, including any excluded candidates.
+/// A refused index row or sequence aborts the schedule before publication.
+pub(crate) fn source_sequences<B, S, T>(
+    visits: &[B],
+    owners: impl Fn(&B) -> Option<(usize, usize)>,
+    curve: fn(usize) -> S,
+    line: fn(usize) -> S,
+    mut build: impl FnMut(S, Vec<usize>) -> Result<T, CurveArrangementCellError>,
+) -> Result<Vec<T>, CurveArrangementCellError> {
+    let mut entries = Vec::new();
+    for (index, visit) in visits.iter().enumerate() {
+        if let Some((curve, line)) = owners(visit) {
+            push_arrangement_entry(&mut entries, ([curve, line], index))?;
+        }
+    }
+    let mut sequences = Vec::new();
+    for (slot, source) in [curve, line].into_iter().enumerate() {
+        entries.sort_unstable_by_key(|&(owners, index)| (owners[slot], index));
+        for group in entries.chunk_by(|a, b| a.0[slot] == b.0[slot]) {
+            let mut indices = arrangement_buffer(group.len())?;
+            indices.extend(group.iter().map(|entry| entry.1));
+            let sequence = build(source(group[0].0[slot]), indices)?;
+            push_arrangement_entry(&mut sequences, sequence)?;
+        }
+    }
+    Ok(sequences)
+}
+
+/// Look up a pair without repeating geometric comparisons. The order
+/// builders emit at most one record per pair in lexicographic order with
+/// left < right, even when they omit unrelated or excluded pairs. The
+/// caller must reverse the stored relation for a descending query.
+pub(crate) fn recorded_pair<T>(
+    orders: &[T],
+    left: usize,
+    right: usize,
+    key: impl Fn(&T) -> (usize, usize),
+) -> Option<&T> {
+    let pair = (left.min(right), left.max(right));
+    let index = orders.binary_search_by_key(&pair, key).ok()?;
+    Some(&orders[index])
+}
+
+/// Reserve one more span than visits for each ordered source. Include
+/// endpoint visits even if the adjacent parameter interval has zero width.
+/// A count or layout overflow has the same outcome as a refused allocation.
+pub(crate) fn span_buffer<T>(
+    mut counts: impl Iterator<Item = usize>,
+) -> Result<Vec<T>, CurveArrangementCellError> {
+    let count = counts
+        .try_fold(0usize, |total, n| total.checked_add(n)?.checked_add(1))
+        .ok_or(CurveArrangementCellError::StorageUnavailable)?;
+    arrangement_buffer(count)
+}
+
+/// Yield adjacent boundaries from source start to end without copying
+/// the visit list. Each visit serves as the right then the left boundary.
+pub(crate) fn span_boundaries<B: Copy>(
+    visits: &[usize],
+    start: B,
+    visit: fn(usize) -> B,
+    end: B,
+) -> impl Iterator<Item = (B, B)> {
+    visits
+        .iter()
+        .copied()
+        .map(visit)
+        .chain([end])
+        .scan(start, |left, right| {
+            Some((std::mem::replace(left, right), right))
+        })
+}
+
 /// Compact sorted visits in place, keeping the first witness of each
 /// run. Compare the last survivor with the next visit in that order.
 /// The caller discards the private row on the first undecided comparison.
@@ -409,6 +499,46 @@ fn dedup_visit_order() {
         pair => panic!("unexpected comparison {pair:?}"),
     });
     assert_eq!(result, Err(2));
+}
+
+/// An overflow across equations or at the last source endpoint must
+/// fail before allocation and leave previously admitted visits intact.
+#[test]
+fn algebraic_table_counts() {
+    let mut row = vec![7usize];
+    assert_eq!(
+        reserve_inverse_visits(&mut row, [usize::MAX, 1].into_iter()),
+        Err(CurveArrangementCellError::StorageUnavailable)
+    );
+    assert_eq!(row, [7]);
+    assert_eq!(
+        span_buffer::<usize>([usize::MAX].into_iter()),
+        Err(CurveArrangementCellError::StorageUnavailable)
+    );
+    assert_eq!(
+        span_buffer::<usize>([usize::MAX - 2, 1].into_iter()),
+        Err(CurveArrangementCellError::StorageUnavailable)
+    );
+}
+
+/// Sparse order records omit unrelated pairs. Both query orientations
+/// must find the same row without scanning all preceding visit pairs.
+#[test]
+fn sparse_pair_lookup() {
+    let pairs: Vec<_> = (0..1024).map(|i| (i, i + 2)).collect();
+    for (left, right, expected) in [
+        (1023, 1025, pairs.last()),
+        (1025, 1023, pairs.last()),
+        (1024, 1023, None),
+    ] {
+        let reads = std::cell::Cell::new(0);
+        let result = recorded_pair(&pairs, left, right, |pair| {
+            reads.set(reads.get() + 1);
+            *pair
+        });
+        assert_eq!(result, expected);
+        assert!(reads.get() <= 12);
+    }
 }
 
 /// Even a representable entry count can overflow the byte layout.

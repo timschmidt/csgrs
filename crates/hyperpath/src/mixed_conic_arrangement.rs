@@ -6,7 +6,6 @@
 //! Callers supply any necessary line-line and conic-conic splits.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 
 use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
 use hyperreal::{Real, RealExactSetFacts};
@@ -17,14 +16,16 @@ use crate::bezier::RationalQuadraticBezier;
 use crate::bezier_arrangement::{
     BezierContactFailure, HomogeneousPoint2, LineRationalQuadraticBezierIntersection,
     LineRationalQuadraticBezierIntersectionClass, LineRationalQuadraticBezierIntersectionReport,
+    LineRationalQuadraticBezierInverseBoundaryRoots,
     LineRationalQuadraticBezierInverseBoundarySource, LineRationalQuadraticBezierInverseRootDomain,
     LineRationalQuadraticBezierSupportOverlap, compare_contact_roots, homogeneous_derivative_real,
     intersect_line_rational_quadratic_bezier,
 };
 use crate::curve_cell::{
-    CurveArrangementCellError, CurveArrangementCellGraph, WalkMode,
+    CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, arrangement_buffer,
     build_line_rational_quadratic_cell_graph, dedup_visits, endpoint_rows, fragment_buffer,
-    push_arrangement_entry, retain_sources,
+    push_arrangement_entry, recorded_pair, reserve_inverse_visits, retain_sources,
+    source_sequences, span_boundaries, span_buffer,
 };
 use crate::segment::{Axis, LinePathSegment};
 
@@ -63,8 +64,9 @@ pub enum LineRationalQuadraticBezierArrangementError {
         /// Edge index in the graph under construction.
         edge: usize,
     },
-    /// A required buffer for endpoints, events, native splits, retained
-    /// sources or the curved graph could not be reserved. Includes layout overflow.
+    /// A required buffer for endpoints, events, native splits, algebraic
+    /// evidence, retained sources or the curved graph could not be reserved.
+    /// Includes layout overflow.
     /// Retry the original inputs with more storage.
     StorageUnavailable,
 }
@@ -190,7 +192,7 @@ pub enum LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource {
 pub enum LineRationalQuadraticBezierAlgebraicBreakpointSequenceClass {
     /// Every same-source pair had certified strict order, so `breakpoints` is sorted.
     Ordered,
-    /// A pair was equal, missing, or undecidable; insertion order is retained.
+    /// A pair was equal, missing or undecidable. The group retains discovery order.
     Ambiguous,
 }
 
@@ -413,17 +415,21 @@ pub struct LineRationalQuadraticBezierArrangementReport {
 /// permissive policy. Inspect pair events and algebraic promotions to
 /// distinguish represented candidates from actual fragment boundaries.
 /// A known degenerate line, unresolved native split order, vertex
-/// equality or outgoing order can fail the schedule. Candidate order
-/// uses pairwise comparisons and stores a quadratic number of records
-/// in the worst case. Blocker lookup scans these records per pair.
+/// equality or outgoing order can fail the schedule.
 /// Denied solver work or unavailable checked storage for a contact
 /// aborts the schedule before it can publish incomplete evidence.
 ///
-/// A refused source, event, breakpoint, fragment or graph reservation
+/// Pairwise order evidence can occupy quadratic space. Each lookup
+/// in the recorded pairs uses binary search on visit indices. A tie
+/// or missing proof blocks spans for that source. An undecided extremum
+/// can withhold an envelope without invalidating its span.
+///
+/// Refusal of a source, event, breakpoint, promotion, order, sequence,
+/// blocker, span, envelope, fragment or graph table
 /// returns [`LineRationalQuadraticBezierArrangementError::StorageUnavailable`].
-/// The policy imposes no total memory bound. Algebraic evidence lists,
-/// stable sort scratch and allocations inside predicates and scalar
-/// clones remain separate.
+/// The policy imposes no total memory bound. This check excludes
+/// native stable sort scratch, extrema calculations and allocations
+/// inside predicates and individual root, image and scalar clones.
 pub fn arrange_line_segments_with_rational_quadratic_beziers(
     lines: &[LinePathSegment],
     curves: &[RationalQuadraticBezier],
@@ -468,18 +474,21 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
                 }
             }
             if let Some(overlap) = &intersection.support_overlap {
-                algebraic_breakpoints.extend(retained_algebraic_conic_breakpoints(
-                    line_index,
-                    curve_index,
-                    overlap,
-                ));
                 push_arrangement_entry(
                     &mut support_overlaps,
                     LineRationalQuadraticBezierSupportOverlapCandidate {
                         line: line_index,
                         curve: curve_index,
-                        overlap: overlap.clone(),
+                        overlap: retain_support_overlap(overlap)
+                            .map_err(line_rational_quadratic_error_from_curve_cell_error)?,
                     },
+                )
+                .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
+                retain_algebraic_conic_breakpoints(
+                    &mut algebraic_breakpoints,
+                    line_index,
+                    curve_index,
+                    overlap,
                 )
                 .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
             }
@@ -504,22 +513,24 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
     sort_and_dedup_line_breakpoints(&mut line_breakpoints, policy)?;
     sort_and_dedup_conic_breakpoints(&mut conic_breakpoints, policy)?;
     let algebraic_breakpoint_orders =
-        algebraic_conic_breakpoint_orders(&algebraic_breakpoints, policy)
-            .map_err(LineRationalQuadraticBezierArrangementError::ContactFailure)?;
+        algebraic_conic_breakpoint_orders(&algebraic_breakpoints, policy)?;
     let algebraic_breakpoint_sequences = algebraic_conic_breakpoint_sequences(
         &algebraic_breakpoints,
         &algebraic_breakpoint_orders,
         policy,
-    );
+    )
+    .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
     let algebraic_source_spans =
-        algebraic_conic_source_spans(&algebraic_breakpoints, &algebraic_breakpoint_sequences);
+        algebraic_conic_source_spans(&algebraic_breakpoints, &algebraic_breakpoint_sequences)
+            .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
     let algebraic_endpoint_envelopes = algebraic_conic_endpoint_envelopes(
         lines,
         curves,
         &algebraic_breakpoints,
         &algebraic_source_spans,
         policy,
-    );
+    )
+    .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
     let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
     let conic_fragments = build_conic_fragments(&conic_breakpoints, curves, policy)?;
     let walk_mode = if conic_events_allow_walks(&events) {
@@ -647,14 +658,41 @@ fn seed_conic_breakpoints(
     })
 }
 
+/// Copy the event's boundary and inverse-root rows into the support
+/// index, preserving empty equations and the solver's root order. The
+/// individual root clones still own their coefficient allocations.
+fn retain_support_overlap(
+    overlap: &LineRationalQuadraticBezierSupportOverlap,
+) -> Result<LineRationalQuadraticBezierSupportOverlap, CurveArrangementCellError> {
+    let mut inverse_boundary_roots = arrangement_buffer(overlap.inverse_boundary_roots.len())?;
+    for boundary in &overlap.inverse_boundary_roots {
+        inverse_boundary_roots.push(LineRationalQuadraticBezierInverseBoundaryRoots {
+            source: boundary.source,
+            value: boundary.value.clone(),
+            roots: retain_sources(&boundary.roots)?,
+        });
+    }
+    Ok(LineRationalQuadraticBezierSupportOverlap {
+        axis: overlap.axis,
+        fixed: overlap.fixed.clone(),
+        hodograph_numerator_controls: overlap.hodograph_numerator_controls.clone(),
+        monotonicity: overlap.monotonicity,
+        inverse_boundary_roots,
+    })
+}
+
 /// Attach every inverse root to the inducing endpoint, preserving boundary order and all
 /// domain outcomes for replay.
-fn retained_algebraic_conic_breakpoints(
+fn retain_algebraic_conic_breakpoints(
+    retained: &mut Vec<LineRationalQuadraticBezierAlgebraicBreakpoint>,
     line_index: usize,
     curve_index: usize,
     overlap: &LineRationalQuadraticBezierSupportOverlap,
-) -> Vec<LineRationalQuadraticBezierAlgebraicBreakpoint> {
-    let mut retained = Vec::new();
+) -> Result<(), CurveArrangementCellError> {
+    reserve_inverse_visits(
+        retained,
+        overlap.inverse_boundary_roots.iter().map(|b| b.roots.len()),
+    )?;
     for boundary in &overlap.inverse_boundary_roots {
         let point = point_from_axis(overlap.axis, overlap.fixed.clone(), boundary.value.clone());
         let line_parameter = match boundary.source {
@@ -675,7 +713,7 @@ fn retained_algebraic_conic_breakpoints(
             });
         }
     }
-    retained
+    Ok(())
 }
 
 /// Lift the curve decision to the pair. The inducing line endpoint is already in range.
@@ -730,14 +768,16 @@ fn promote_exact_algebraic_conic_breakpoints(
             breakpoint.point.clone(),
             policy,
         )?;
-        promotions.push(
+        push_arrangement_entry(
+            &mut promotions,
             LineRationalQuadraticBezierExactAlgebraicBreakpointPromotion {
                 algebraic_breakpoint: index,
                 curve: breakpoint.curve,
                 parameter,
                 point: breakpoint.point.clone(),
             },
-        );
+        )
+        .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
     }
     Ok(promotions)
 }
@@ -746,23 +786,31 @@ fn promote_exact_algebraic_conic_breakpoints(
 fn algebraic_conic_breakpoint_orders(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     policy: PredicatePolicy,
-) -> Result<Vec<LineRationalQuadraticBezierAlgebraicBreakpointOrder>, BezierContactFailure> {
+) -> Result<
+    Vec<LineRationalQuadraticBezierAlgebraicBreakpointOrder>,
+    LineRationalQuadraticBezierArrangementError,
+> {
     let mut orders = Vec::new();
     for left in 0..breakpoints.len() {
         for right in (left + 1)..breakpoints.len() {
             if breakpoints[left].curve != breakpoints[right].curve {
                 continue;
             }
-            orders.push(LineRationalQuadraticBezierAlgebraicBreakpointOrder {
-                curve: breakpoints[left].curve,
-                left,
-                right,
-                order: compare_algebraic_conic_parameters(
-                    &breakpoints[left].conic_parameter,
-                    &breakpoints[right].conic_parameter,
-                    policy,
-                )?,
-            });
+            push_arrangement_entry(
+                &mut orders,
+                LineRationalQuadraticBezierAlgebraicBreakpointOrder {
+                    curve: breakpoints[left].curve,
+                    left,
+                    right,
+                    order: compare_algebraic_conic_parameters(
+                        &breakpoints[left].conic_parameter,
+                        &breakpoints[right].conic_parameter,
+                        policy,
+                    )
+                    .map_err(LineRationalQuadraticBezierArrangementError::ContactFailure)?,
+                },
+            )
+            .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
         }
     }
     Ok(orders)
@@ -774,45 +822,26 @@ fn algebraic_conic_breakpoint_sequences(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     orders: &[LineRationalQuadraticBezierAlgebraicBreakpointOrder],
     policy: PredicatePolicy,
-) -> Vec<LineRationalQuadraticBezierAlgebraicBreakpointSequence> {
-    let mut curve_breakpoints: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut line_breakpoints: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (index, breakpoint) in breakpoints.iter().enumerate() {
-        if breakpoint.domain
-            != LineRationalQuadraticBezierAlgebraicBreakpointDomain::InsideLineAndCurve
-        {
-            continue;
-        }
-        curve_breakpoints
-            .entry(breakpoint.curve)
-            .or_default()
-            .push(index);
-        line_breakpoints
-            .entry(breakpoint.line)
-            .or_default()
-            .push(index);
-    }
-
-    let mut sequences = Vec::new();
-    for (curve, indices) in curve_breakpoints {
-        sequences.push(algebraic_conic_breakpoint_sequence_for_source(
-            LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Curve(curve),
-            indices,
-            breakpoints,
-            orders,
-            policy,
-        ));
-    }
-    for (line, indices) in line_breakpoints {
-        sequences.push(algebraic_conic_breakpoint_sequence_for_source(
-            LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Line(line),
-            indices,
-            breakpoints,
-            orders,
-            policy,
-        ));
-    }
-    sequences
+) -> Result<Vec<LineRationalQuadraticBezierAlgebraicBreakpointSequence>, CurveArrangementCellError>
+{
+    source_sequences(
+        breakpoints,
+        |b| {
+            (b.domain == LineRationalQuadraticBezierAlgebraicBreakpointDomain::InsideLineAndCurve)
+                .then_some((b.curve, b.line))
+        },
+        LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Curve,
+        LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Line,
+        |source, indices| {
+            algebraic_conic_breakpoint_sequence_for_source(
+                source,
+                indices,
+                breakpoints,
+                orders,
+                policy,
+            )
+        },
+    )
 }
 
 /// Collect every pair blocking strict order. Sort only after a clean preflight, assuming
@@ -823,45 +852,47 @@ fn algebraic_conic_breakpoint_sequence_for_source(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     orders: &[LineRationalQuadraticBezierAlgebraicBreakpointOrder],
     policy: PredicatePolicy,
-) -> LineRationalQuadraticBezierAlgebraicBreakpointSequence {
+) -> Result<LineRationalQuadraticBezierAlgebraicBreakpointSequence, CurveArrangementCellError> {
     let mut blockers = Vec::new();
     for left_index in 0..indices.len() {
         for right_index in (left_index + 1)..indices.len() {
             let left = indices[left_index];
             let right = indices[right_index];
-            match algebraic_conic_order_between(source, left, right, breakpoints, orders, policy) {
+            let blocker = match algebraic_conic_order_between(
+                source,
+                left,
+                right,
+                breakpoints,
+                orders,
+                policy,
+            ) {
                 Some(LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Before)
-                | Some(LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::After) => {}
+                | Some(LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::After) => continue,
                 Some(LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Equal) => {
-                    blockers.push(
-                        LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker::EqualOrder {
-                            left,
-                            right,
-                        },
-                    );
+                    LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker::EqualOrder {
+                        left,
+                        right,
+                    }
                 }
                 Some(LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Unknown) => {
-                    blockers.push(
-                        LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker::UnknownOrder {
-                            left,
-                            right,
-                        },
-                    );
+                    LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker::UnknownOrder {
+                        left,
+                        right,
+                    }
                 }
                 None => {
-                    blockers.push(
-                        LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker::MissingOrder {
-                            left,
-                            right,
-                        },
-                    );
+                    LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker::MissingOrder {
+                        left,
+                        right,
+                    }
                 }
-            }
+            };
+            push_arrangement_entry(&mut blockers, blocker)?;
         }
     }
 
     let class = if blockers.is_empty() {
-        indices.sort_by(|left, right| {
+        indices.sort_unstable_by(|left, right| {
             algebraic_conic_ordering_for_sort(source, *left, *right, breakpoints, orders, policy)
                 .expect("algebraic conic source order was certified before sorting")
         });
@@ -870,12 +901,12 @@ fn algebraic_conic_breakpoint_sequence_for_source(
         LineRationalQuadraticBezierAlgebraicBreakpointSequenceClass::Ambiguous
     };
 
-    LineRationalQuadraticBezierAlgebraicBreakpointSequence {
+    Ok(LineRationalQuadraticBezierAlgebraicBreakpointSequence {
         source,
         breakpoints: indices,
         class,
         blockers,
-    }
+    })
 }
 
 /// Compare preflighted indices, treating self-comparison as equal. Missing or unresolved
@@ -945,17 +976,13 @@ fn algebraic_conic_curve_order_between(
     right: usize,
     orders: &[LineRationalQuadraticBezierAlgebraicBreakpointOrder],
 ) -> Option<LineRationalQuadraticBezierAlgebraicBreakpointOrderClass> {
-    let direct = orders
-        .iter()
-        .find(|order| order.curve == curve && order.left == left && order.right == right)
-        .map(|order| order.order);
-    if direct.is_some() {
-        return direct;
-    }
-    orders
-        .iter()
-        .find(|order| order.curve == curve && order.left == right && order.right == left)
-        .map(|order| reverse_algebraic_conic_order(order.order))
+    let pair = recorded_pair(orders, left, right, |o| (o.left, o.right))?;
+    let order = (pair.curve == curve).then_some(pair.order)?;
+    Some(if left < right {
+        order
+    } else {
+        reverse_algebraic_conic_order(order)
+    })
 }
 
 /// Exchange strict directions and preserve equality and uncertainty.
@@ -983,44 +1010,39 @@ fn reverse_algebraic_conic_order(
 fn algebraic_conic_source_spans(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     sequences: &[LineRationalQuadraticBezierAlgebraicBreakpointSequence],
-) -> Vec<LineRationalQuadraticBezierAlgebraicSourceSpan> {
-    let mut spans = Vec::new();
-    for sequence in sequences {
-        if sequence.class != LineRationalQuadraticBezierAlgebraicBreakpointSequenceClass::Ordered {
-            continue;
-        }
-        let mut boundaries = Vec::with_capacity(sequence.breakpoints.len() + 2);
-        boundaries.push(LineRationalQuadraticBezierAlgebraicSourceSpanBoundary::SourceStart);
-        boundaries.extend(
-            sequence
-                .breakpoints
-                .iter()
-                .copied()
-                .map(LineRationalQuadraticBezierAlgebraicSourceSpanBoundary::Breakpoint),
-        );
-        boundaries.push(LineRationalQuadraticBezierAlgebraicSourceSpanBoundary::SourceEnd);
-
-        for pair in boundaries.windows(2) {
+) -> Result<Vec<LineRationalQuadraticBezierAlgebraicSourceSpan>, CurveArrangementCellError> {
+    use LineRationalQuadraticBezierAlgebraicSourceSpanBoundary as Boundary;
+    let ordered = sequences.iter().filter(|s| {
+        s.class == LineRationalQuadraticBezierAlgebraicBreakpointSequenceClass::Ordered
+    });
+    let mut spans = span_buffer(ordered.clone().map(|s| s.breakpoints.len()))?;
+    for sequence in ordered {
+        for (left, right) in span_boundaries(
+            &sequence.breakpoints,
+            Boundary::SourceStart,
+            Boundary::Breakpoint,
+            Boundary::SourceEnd,
+        ) {
             let Some((parameter_lower, _)) =
-                algebraic_conic_boundary_interval(sequence.source, pair[0], breakpoints)
+                algebraic_conic_boundary_interval(sequence.source, left, breakpoints)
             else {
                 continue;
             };
             let Some((_, parameter_upper)) =
-                algebraic_conic_boundary_interval(sequence.source, pair[1], breakpoints)
+                algebraic_conic_boundary_interval(sequence.source, right, breakpoints)
             else {
                 continue;
             };
             spans.push(LineRationalQuadraticBezierAlgebraicSourceSpan {
                 source: sequence.source,
-                left: pair[0],
-                right: pair[1],
+                left,
+                right,
                 parameter_lower,
                 parameter_upper,
             });
         }
     }
-    spans
+    Ok(spans)
 }
 
 /// Return singleton bounds for endpoints and line parameters, or the represented conic
@@ -1057,47 +1079,46 @@ fn algebraic_conic_endpoint_envelopes(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     spans: &[LineRationalQuadraticBezierAlgebraicSourceSpan],
     policy: PredicatePolicy,
-) -> Vec<LineRationalQuadraticBezierAlgebraicEndpointEnvelope> {
-    spans
-        .iter()
-        .enumerate()
-        .filter_map(|(span_index, span)| {
-            let left = algebraic_conic_boundary_point_interval(
-                span.source,
-                span.left,
-                lines,
-                curves,
-                breakpoints,
-            )?;
-            let right = algebraic_conic_boundary_point_interval(
-                span.source,
-                span.right,
-                lines,
-                curves,
-                breakpoints,
-            )?;
-            let mut points = vec![left, right];
-            if let LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Curve(
-                curve_index,
-            ) = span.source
-            {
-                points.extend(algebraic_conic_span_interior_extrema(
-                    curves.get(curve_index)?,
-                    span,
-                    policy,
-                )?);
-            }
-            let (x_lower, x_upper, y_lower, y_upper) =
-                certified_conic_point_interval_bounds(&points, policy)?;
-            Some(LineRationalQuadraticBezierAlgebraicEndpointEnvelope {
-                span: span_index,
-                x_lower,
-                x_upper,
-                y_lower,
-                y_upper,
-            })
+) -> Result<Vec<LineRationalQuadraticBezierAlgebraicEndpointEnvelope>, CurveArrangementCellError> {
+    let mut envelopes = arrangement_buffer(spans.len())?;
+    envelopes.extend(spans.iter().enumerate().filter_map(|(span_index, span)| {
+        let left = algebraic_conic_boundary_point_interval(
+            span.source,
+            span.left,
+            lines,
+            curves,
+            breakpoints,
+        )?;
+        let right = algebraic_conic_boundary_point_interval(
+            span.source,
+            span.right,
+            lines,
+            curves,
+            breakpoints,
+        )?;
+        let extrema = if let LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Curve(
+            curve_index,
+        ) = span.source
+        {
+            algebraic_conic_span_interior_extrema(curves.get(curve_index)?, span, policy)?
+        } else {
+            Vec::new()
+        };
+        let PointInterval {
+            x_lower,
+            x_upper,
+            y_lower,
+            y_upper,
+        } = left.enclose(&right, &extrema, policy)?;
+        Some(LineRationalQuadraticBezierAlgebraicEndpointEnvelope {
+            span: span_index,
+            x_lower,
+            x_upper,
+            y_lower,
+            y_upper,
         })
-        .collect()
+    }));
+    Ok(envelopes)
 }
 
 /// Project stationary points of both coordinates in the closed outer interval. An unknown
@@ -1106,7 +1127,7 @@ fn algebraic_conic_span_interior_extrema(
     curve: &RationalQuadraticBezier,
     span: &LineRationalQuadraticBezierAlgebraicSourceSpan,
     policy: PredicatePolicy,
-) -> Option<Vec<ConicPointInterval>> {
+) -> Option<Vec<PointInterval>> {
     // A retained algebraic span is an interval certificate, not a materialized
     // sub-conic. We therefore admit quotient-derivative extrema only when
     // exact comparison proves the derivative root is inside the retained
@@ -1133,52 +1154,82 @@ fn algebraic_conic_boundary_point_interval(
     lines: &[LinePathSegment],
     curves: &[RationalQuadraticBezier],
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
-) -> Option<ConicPointInterval> {
+) -> Option<PointInterval> {
     match boundary {
         LineRationalQuadraticBezierAlgebraicSourceSpanBoundary::SourceStart => match source {
             LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Line(line) => {
-                conic_point_exact_interval(lines.get(line)?.start())
+                Some(PointInterval::exact(lines.get(line)?.start()))
             }
             LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Curve(curve) => {
-                conic_point_exact_interval(curves.get(curve)?.start())
+                Some(PointInterval::exact(curves.get(curve)?.start()))
             }
         },
         LineRationalQuadraticBezierAlgebraicSourceSpanBoundary::SourceEnd => match source {
             LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Line(line) => {
-                conic_point_exact_interval(lines.get(line)?.end())
+                Some(PointInterval::exact(lines.get(line)?.end()))
             }
             LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Curve(curve) => {
-                conic_point_exact_interval(curves.get(curve)?.end())
+                Some(PointInterval::exact(curves.get(curve)?.end()))
             }
         },
         LineRationalQuadraticBezierAlgebraicSourceSpanBoundary::Breakpoint(index) => {
-            conic_point_exact_interval(&breakpoints.get(index)?.point)
+            Some(PointInterval::exact(&breakpoints.get(index)?.point))
         }
     }
 }
 
-/// Coordinate bounds for one endpoint or stationary value used to
-/// enclose a source span.
+/// Closed coordinate bounds for a cubic or conic boundary image or
+/// stationary point. A represented image can have nonzero extent.
 #[derive(Clone, Debug)]
-struct ConicPointInterval {
-    /// Least possible abscissa.
-    x_lower: Real,
-    /// Greatest possible abscissa.
-    x_upper: Real,
-    /// Least possible ordinate.
-    y_lower: Real,
-    /// Greatest possible ordinate.
-    y_upper: Real,
+pub(crate) struct PointInterval {
+    /// Lower bound on x.
+    pub(crate) x_lower: Real,
+    /// Upper bound on x.
+    pub(crate) x_upper: Real,
+    /// Lower bound on y.
+    pub(crate) y_lower: Real,
+    /// Upper bound on y.
+    pub(crate) y_upper: Real,
 }
 
-/// Use singleton coordinate bounds for an already available point.
-fn conic_point_exact_interval(point: &Point2) -> Option<ConicPointInterval> {
-    Some(ConicPointInterval {
-        x_lower: point.x.clone(),
-        x_upper: point.x.clone(),
-        y_lower: point.y.clone(),
-        y_upper: point.y.clone(),
-    })
+impl PointInterval {
+    /// Use singleton coordinate bounds for an already available point.
+    pub(crate) fn exact(point: &Point2) -> Self {
+        Self {
+            x_lower: point.x.clone(),
+            x_upper: point.x.clone(),
+            y_lower: point.y.clone(),
+            y_upper: point.y.clone(),
+        }
+    }
+
+    /// Extend the left endpoint box with the right endpoint, then the
+    /// stationary images in discovery order. Withhold the whole box on
+    /// an undecided comparison. No temporary point list is needed.
+    pub(crate) fn enclose(
+        mut self,
+        right: &Self,
+        extrema: &[Self],
+        policy: PredicatePolicy,
+    ) -> Option<Self> {
+        for point in std::iter::once(right).chain(extrema) {
+            (self.x_lower, self.x_upper) = certified_min_max(
+                &self.x_lower,
+                &self.x_upper,
+                &point.x_lower,
+                &point.x_upper,
+                policy,
+            )?;
+            (self.y_lower, self.y_upper) = certified_min_max(
+                &self.y_lower,
+                &self.y_upper,
+                &point.y_lower,
+                &point.y_upper,
+                policy,
+            )?;
+        }
+        Some(self)
+    }
 }
 
 /// Project the homogeneous evaluation only after proving a nonzero weight. Failed division
@@ -1187,43 +1238,21 @@ fn affine_conic_point_exact_interval(
     curve: &RationalQuadraticBezier,
     parameter: &Real,
     policy: PredicatePolicy,
-) -> Option<ConicPointInterval> {
+) -> Option<PointInterval> {
     let homogeneous = homogeneous_eval_real(curve, parameter);
     match compare_reals(&homogeneous.w, &Real::zero(), policy).value()? {
         Ordering::Equal => None,
         Ordering::Less | Ordering::Greater => {
             let x = (homogeneous.x / homogeneous.w.clone()).ok()?;
             let y = (homogeneous.y / homogeneous.w).ok()?;
-            conic_point_exact_interval(&Point2::new(x, y))
+            Some(PointInterval::exact(&Point2::new(x, y)))
         }
     }
 }
 
-/// Fold coordinate intervals into one box. Empty input or undecided comparisons yield no
-/// box.
-fn certified_conic_point_interval_bounds(
-    points: &[ConicPointInterval],
-    policy: PredicatePolicy,
-) -> Option<(Real, Real, Real, Real)> {
-    let first = points.first()?;
-    let mut x_lower = first.x_lower.clone();
-    let mut x_upper = first.x_upper.clone();
-    let mut y_lower = first.y_lower.clone();
-    let mut y_upper = first.y_upper.clone();
-    for point in points.iter().skip(1) {
-        let x = certified_min_max(&x_lower, &x_upper, &point.x_lower, &point.x_upper, policy)?;
-        x_lower = x.0;
-        x_upper = x.1;
-        let y = certified_min_max(&y_lower, &y_upper, &point.y_lower, &point.y_upper, policy)?;
-        y_lower = y.0;
-        y_upper = y.1;
-    }
-    Some((x_lower, x_upper, y_lower, y_upper))
-}
-
 /// Enclose two ordered intervals by the smaller lower and larger upper bound. A failed
 /// comparison withholds both bounds.
-pub(crate) fn certified_min_max(
+fn certified_min_max(
     left_lower: &Real,
     left_upper: &Real,
     right_lower: &Real,
