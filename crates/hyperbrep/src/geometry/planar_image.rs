@@ -84,7 +84,7 @@ impl Curve3 {
             )?,
             _ => return Err(GeometryError::UnsupportedSelectedEvaluation),
         };
-        Ok(curve.retaining_parameterization_of(self))
+        curve.retaining_parameterization_of(self)
     }
 
     /// Lifts an exact planar source through an injective affine plane frame.
@@ -145,10 +145,7 @@ impl Curve3 {
             image.source.point_at(start)?;
             image.source.point_at(end)?;
             let domain = image.spatial_domain()?;
-            Ok(Self::from_parts(
-                CurveGeometry3::PlanarImage(Box::new(image)),
-                domain,
-            ))
+            Self::from_parts(CurveGeometry3::PlanarImage(share_geometry(image)?), domain)
         })
     }
 

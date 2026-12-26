@@ -861,9 +861,9 @@ mod tests {
             Point2::from_values(3, 0),
         )
         .into();
-        let curve =
+        let mut curve =
             Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
-        let weak = Arc::downgrade(&curve.data);
+        let weak = curve.observe_lifetime();
         let point = curve.point_at(&parameters[0]).unwrap();
         drop(curve);
         assert!(weak.upgrade().is_some());
@@ -884,7 +884,7 @@ mod tests {
     /// Check that an x comparison prepares only the xy projection and that dropping the last point releases its curve.
     #[test]
     fn lazy_projected_points_keep_the_source_alive_without_an_ownership_cycle() {
-        let curve = Curve3::rational_bezier(
+        let mut curve = Curve3::rational_bezier(
             [-5, -7, -9, -11, -13, 145]
                 .map(|n| {
                     Point3::new(
@@ -902,9 +902,9 @@ mod tests {
         else {
             panic!("expected a selected root");
         };
+        let source = curve.observe_lifetime();
         let selected = curve.point_at(&parameters[0]).unwrap();
         assert!(selected.try_coordinates().is_none());
-        let source = Arc::downgrade(&curve.data);
         assert!(curve.data.projections.get().is_none());
         drop(curve);
         assert!(source.upgrade().is_some());

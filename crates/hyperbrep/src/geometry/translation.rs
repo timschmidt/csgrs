@@ -42,13 +42,13 @@ impl Curve3 {
             if let Some(point) = origin.try_coordinates() {
                 return Self::line(point.clone(), point.clone() + &displacement);
             }
-            Ok(Self::from_parts(
-                CurveGeometry3::Translation(Box::new(TranslationCurve3 {
+            Self::from_parts(
+                CurveGeometry3::Translation(share_geometry(TranslationCurve3 {
                     origin,
                     displacement,
-                })),
+                })?),
                 ParameterDomain::unit(),
-            ))
+            )
         })
     }
 

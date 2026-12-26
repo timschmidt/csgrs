@@ -574,7 +574,12 @@ fn selected_line_restriction_uses_the_current_certified_plane_charts() {
         .unwrap();
     let root = Parameter::from(selected());
     let range = ParameterRange::new(Real::zero().into(), root.clone()).unwrap();
-    let cut = trace.restrict_source(range.clone()).unwrap();
+    let restrict = || trace.restrict_source(range.clone());
+    assert_eq!(
+        crate::reservation::with_refused_reservation::<(), _>(0, restrict).err(),
+        Some(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
+    let cut = restrict().unwrap();
     assert!(cut.curve().shares_parameterization(trace.curve()));
     let endpoint = cut.curve().point_at(&root).unwrap();
     assert!(

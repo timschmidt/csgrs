@@ -65190,6 +65190,93 @@ whole call remain open. Local evidence branch
 retains `docs/evidence/2026-12-26-prism` (135 files, 697,527 bytes,
 digest `e6198912ef3e3d1a1961e234747791976562401b51cdcbd693730e4c87eb9c2c`).
 
+## Spatial curve ownership and parameter maps (26 December 2026)
+
+**Review.** On `9fc901667` checked construction, identity, bounds,
+exact reconstruction, reversal, splitting and trimming in
+`crates/hyperbrep/src/geometry.rs`. Reviewed
+`crates/hyperbrep/src/geometry/affine_image.rs`,
+`crates/hyperbrep/src/geometry/rotation.rs`,
+`crates/hyperbrep/src/geometry/translation.rs`,
+`crates/hyperbrep/src/geometry/axial_lines.rs` and
+`crates/hyperbrep/src/cache.rs` throughout. Followed image admission
+and restriction in `crates/hyperbrep/src/geometry/planar_image.rs`
+and `crates/hyperbrep/src/geometry/tensor_image.rs`, alias lifetime in
+`crates/hyperbrep/src/geometry/point.rs` and selected chart transfer
+in `crates/hyperbrep/src/geometry/selected_pcurves.rs`. Traced live
+source addresses in `crates/hyperbrep/src/persistence/selection.rs`
+and visit reuse in `crates/hyperbrep/src/boolean_kernel/revolution.rs`.
+These paths are partial reviews. P4–P6, P10, P15, P17–P20 and P35–P37
+apply to this change.
+
+**Failures and recovery.** The control split a full rotation at π
+and trimmed the same first half. Both ended at the antipode. Only
+the split preserved evidence of the source angle map. A proper
+rotation trim now transfers the witness after validating the domain.
+An affine image can therefore transfer the outer map when its
+restricted source preserves the original parameter values. Reversal
+and local reparameterization require fresh evidence. Membership still
+requires a separate domain check.
+
+Refused allocation aborted 27 separate release control processes for
+the ten curve families and a conic trim. These covered the definition,
+eager token and five retained evaluator types. Construction and
+replay now use checked shared owners. Clones share one definition,
+including its caches. Only a chart-preserving restriction needs a
+separate token, shared without retaining the parent. Concurrent
+first restrictions adopt the published token. A failed computation
+can reuse a concurrent success already visible on recheck. Otherwise
+failure leaves a cold source retryable. All 17 corresponding refusal
+probes on the revised allocation sequence returned typed exhaustion
+and recovered. Six further controls aborted on copied Bézier or
+NURBS controls, weights, reflected knots or affine box corners.
+All six revised probes returned exhaustion and recovered. Repeated
+the reversal comparison after warming scalar state before recording
+allocation positions. The first attempt mixed cold and warm counts.
+
+Reviewed the five new regressions and two-policy comparison helper in
+`crates/hyperbrep/src/geometry/tests/curve_storage.rs`. Tests cover
+constructor and replay refusal, same-image reconstruction with fresh
+identity, selected translation, independent rotation and affine
+expectations, second-half failure, retry, concurrent publication
+and release of parent storage. Extended the selected line restriction
+case through witness refusal and recovery in both plane charts.
+
+**Evidence.** The 20 constructor traces matched in `STRICT` and
+`APPROXIMATE_512`. Another 18 parent/current process pairs matched
+complete dispatch and rational statistics, certified outcomes and
+outputs across both policies. Four selected spline sheets retained
+60,891 exact archive bytes per policy through validation and replay.
+Other pairs checked reversed spans, composed bounds and orbit trims.
+See the [cost comparison](feature-tradeoffs.md#spatial-curve-ownership-and-parameter-maps-26-december-2026)
+for the two timing series and allocation measurements.
+
+Passed 769 all-feature library tests, nine doctests, 78 selected
+no-default tests and 77 WASI tests. The native concurrency case
+requires threads. All 66 requested release integration binaries
+passed, with 412 HyperBREP and 59 HyperBREP IO tests. Counted the
+fresh-process component replay once. Passed formatting, library and
+test Clippy, fuzz binary checks and Clippy, bare WebAssembly checks
+and private docs for both crates. Full CI was waived.
+
+The HyperBREP ordinary inventory reports 5,440 of 6,243 documented
+items and still exits with failure. All 803 omissions are derived
+trait members. The test inventory has 807 such omissions among
+6,534 items. Checked 1,654 ordinary and 1,656 test fields and
+rendered notes for 404 methods on 159 public pages and 1,207 methods
+on 502 private pages. The test JSON includes the new module and
+helper but omits individual test functions. The separate expanded
+checker matched 769 documented tests to the harness list. These
+results leave wider configuration and line review open.
+
+The checked requests exclude scalar work, retained point owners,
+projection caches and the copies made when producing archive data.
+Whole-call memory, work and cancellation remain open. Local evidence
+branch `rustdoc-curve3-20261226` at
+`3084e148100f4bae10281109bc39cd4577a06b65` retains
+`docs/evidence/2026-12-26-curve3` (236 files, 1,009,703 bytes,
+digest `89b849de6891b057ec772618d0c09fae27afd7efc6a980f2392d2ce8ae4e694e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65198,8 +65285,9 @@ inventory. Extend the [library checks](#generated-equality-checks-across-all-lib
 to non-library targets and compare rendered payload types when field
 names alone cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
-Trace allocations for `Curve3Data` and parameterization identity
-through construction, transforms and replay.
+Follow retained curve and surface point owners, rational point data
+and lazy native projections in `crates/hyperbrep/src/geometry/point.rs`.
+Check deep copies in `Curve3::exact_data` and archive encoding.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check

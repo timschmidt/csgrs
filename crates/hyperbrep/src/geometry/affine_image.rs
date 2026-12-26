@@ -47,10 +47,7 @@ impl Curve3 {
                 AffineCurve3 { source, transform }
             };
             let domain = image.source.domain().clone();
-            Ok(Self::from_parts(
-                CurveGeometry3::AffineImage(Box::new(image)),
-                domain,
-            ))
+            Self::from_parts(CurveGeometry3::AffineImage(share_geometry(image)?), domain)
         })
     }
 
@@ -88,7 +85,7 @@ impl AffineCurve3 {
     /// Enclose the transformed source box by the coordinate extrema of its eight images.
     pub(super) fn bounds(&self) -> GeometryResult<Aabb> {
         let bounds = self.source.bounds()?;
-        let mut corners = Vec::with_capacity(8);
+        let mut corners = reserved_geometry_buffer(8)?;
         for x in [&bounds.mins.x, &bounds.maxs.x] {
             for y in [&bounds.mins.y, &bounds.maxs.y] {
                 for z in [&bounds.mins.z, &bounds.maxs.z] {

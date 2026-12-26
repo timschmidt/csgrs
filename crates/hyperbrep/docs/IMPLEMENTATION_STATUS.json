@@ -6837,6 +6837,38 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#prism-reconstruction-and-shared-surfaces-26-december-2026",
       "limits": "The checked reservations do not bound whole-call work or memory. Curve owners, parameterization identity and scalar allocations require further review."
+    },
+    {
+      "id": "spatial-curve-ownership-and-parameter-maps",
+      "source_base_revision": "9fc901667",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Check shared spatial curve definitions and retained evaluators, reversal arrays and affine bounds. Publish one parameter witness on demand across certified restrictions, including direct rotation trims and their affine images.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "curve_owner_retry",
+        "rotation_trim_preserves_parameterization",
+        "split_and_reverse_retry",
+        "affine_bounds_retry",
+        "concurrent_chart_restrictions",
+        "selected_line_restriction_uses_the_current_certified_plane_charts",
+        "selected_planar_points_keep_sources_alive_without_cycles",
+        "lazy_projected_points_keep_the_source_alive_without_an_ownership_cycle"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#spatial-curve-ownership-and-parameter-maps-26-december-2026",
+      "limits": "No total bound on scalar work, peak storage or cancellation. Point images, projection caches and copies for archive encoding can still allocate separately."
     }
   ],
   "work_packages": [

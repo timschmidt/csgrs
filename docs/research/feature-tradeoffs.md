@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spatial curve ownership and parameter maps (26 December 2026)
+
+Keep the [fallible curve owners and lazy witnesses](rustdoc-audit.md#spatial-curve-ownership-and-parameter-maps-26-december-2026).
+They allow recovery from refused storage and keep visit evidence
+across rotation trims. With Rust 1.95.0 on x86-64 Linux, a `Curve3`
+handle shrank from 16 bytes to 8. Each of ten measured constructors
+made one fewer allocation. The shared definition request grew from
+1,032 bytes to 1,040. Eliminating the eager 16-byte witness saved
+eight bytes overall on native and affine curves. Four other retained
+evaluators used the remaining eight bytes, keeping total requests
+unchanged. Constructing and trimming a fresh circle requested 2,088
+bytes in three calls, down from 2,096 in four. Its first restriction
+installs an eight-byte witness shared by later restrictions.
+
+Compared six runs per revision on a Xeon E5-2680 v2. All 15 workloads
+retained their checksums and archive metadata. The first series
+overlapped other jobs and showed a marked timing shift within the
+parent runs. Repeated after those jobs finished, reversing the order.
+Median elapsed time rose 0.79–1.04% across seven spline replay cases.
+The 100 batches of eight replays rose from 1,523 to 1,536 ms.
+Prepared injectivity fell 1.86%. Seven point workloads ranged from
+5.03% faster for shared identity to 1.38% slower for a fresh line
+carrier. Development text grew by 2,256 bytes for spline replay and
+shrank by 4,140 bytes for retained points. Neither series measures
+peak heap, shipped size or general throughput.
+
 ### Prism reconstruction and shared surfaces (26 December 2026)
 
 Keep [checked prism dispatch and fallible surface construction](rustdoc-audit.md#prism-reconstruction-and-shared-surfaces-26-december-2026).

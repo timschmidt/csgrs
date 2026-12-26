@@ -11,7 +11,7 @@ use hyperlattice::{Aabb, Matrix4, Point2, Point3, Real, Vector2, Vector3};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::error::{GeometryError, GeometryResult};
-use crate::reservation::{copy_slice, reserved_geometry_buffer};
+use crate::reservation::{copy_slice, reserved_geometry_buffer, share_geometry};
 use crate::{Parameter, ParameterRange};
 
 mod affine_image;
@@ -524,12 +524,16 @@ impl Pcurve {
 /// [family](Self::kind) determines which exact operations apply. A planar
 /// or tensor image can retain selected endpoints without scalar coordinates.
 /// Use [point evaluation](Self::point_at) to keep that source evidence.
+///
+/// Constructors and exact replay report `GeometryError::Numeric(Problem::Exhausted)`
+/// if the curve definition or its retained evaluator cannot be allocated.
+/// Copies need no new owner. A first restriction that preserves the
+/// parameter map can also require a shared witness. Its allocation
+/// can be retried. These checks do not bound scalar or archive storage.
 #[derive(Clone, Debug)]
 pub struct Curve3 {
     /// Shared definition, domain and lazily initialized caches.
-    data: Arc<Curve3Data>,
-    /// Witness shared by restrictions that preserve the original parameter map.
-    parameterization_identity: Arc<()>,
+    data: triomphe::Arc<Curve3Data>,
 }
 
 /// Definition shared by curve handles. Reconstructed geometry starts with fresh caches.
@@ -539,6 +543,12 @@ struct Curve3Data {
     geometry: CurveGeometry3,
     /// Closed spatial chart, which may differ from the source chart.
     domain: ParameterRange,
+    /// Shared proof of the same parameter map, published on the first
+    /// chart-preserving restriction. Descendants need no parent pointer.
+    parameterization_identity: OnceLock<triomphe::Arc<()>>,
+    /// Observe the last alias dropping in tests without retaining this curve.
+    #[cfg(test)]
+    lifetime: Option<Arc<()>>,
     /// Conservative spatial enclosure initialized on the first successful bound.
     bounds: OnceLock<Aabb>,
     /// Lazy xy and xz projections for selected coordinate comparisons.
@@ -551,27 +561,27 @@ enum CurveGeometry3 {
     /// Invertible affine image on the unchanged source interval.
     AffineImage(
         /// Spatial source and the composed affine matrix.
-        Box<AffineCurve3>,
+        triomphe::Arc<AffineCurve3>,
     ),
     /// Orbit of a retained point through a signed angle.
     Rotation(
         /// Point, oriented axis, domain and angular map.
-        Box<RotationCurve3>,
+        triomphe::Arc<RotationCurve3>,
     ),
     /// Straight sweep retaining a point construction.
     Translation(
         /// Origin with its source evidence and the unit-interval displacement.
-        Box<TranslationCurve3>,
+        triomphe::Arc<TranslationCurve3>,
     ),
     /// Affine lift of a planar source, including its retained trims.
     PlanarImage(
         /// Planar curve, injective frame and parameter map.
-        Box<PlanarCurve3>,
+        triomphe::Arc<PlanarCurve3>,
     ),
     /// Surface image of a curve in a bounded UV chart.
     TensorImage(
         /// Patch, UV source and signed parameter map.
-        Box<TensorCurve3>,
+        triomphe::Arc<TensorCurve3>,
     ),
     /// Segment with represented endpoints and unit domain.
     Line(
@@ -775,15 +785,23 @@ type HomogeneousNurbsSplit = (
 );
 
 impl Curve3 {
+    /// Observe the lifetime of a newly constructed definition without
+    /// extending it. Install the token before creating any aliases.
+    #[cfg(test)]
+    fn observe_lifetime(&mut self) -> std::sync::Weak<()> {
+        let data = triomphe::Arc::get_mut(&mut self.data).unwrap();
+        Arc::downgrade(data.lifetime.insert(Arc::new(())))
+    }
+
     /// Recognize handles to one definition. Independent but equal curves can return false.
     pub(crate) fn shares_identity(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
     }
 
     /// Key the live definition in a local source table. The address can be reused
     /// after the last handle drops and has no meaning in a saved model.
     pub(crate) fn identity_address(&self) -> usize {
-        Arc::as_ptr(&self.data) as usize
+        triomphe::Arc::as_ptr(&self.data) as usize
     }
 
     /// Construct a segment from parameter zero to one. Equal endpoints
@@ -812,10 +830,10 @@ impl Curve3 {
                     return Err(GeometryError::PredicateUnresolved { needed, stage });
                 }
             }
-            Ok(Self::from_parts(
+            Self::from_parts(
                 CurveGeometry3::Line(Line3 { start, end }),
                 ParameterDomain::unit(),
-            ))
+            )
         })
     }
 
@@ -835,7 +853,7 @@ impl Curve3 {
             require_positive(&radius, GeometryError::InvalidRadius)?;
             validate_arc_axes(&x, &y)?;
             let domain = validate_arc_domain(start_angle, end_angle)?;
-            Ok(Self::from_parts(
+            Self::from_parts(
                 CurveGeometry3::CircleArc(EllipseArc3 {
                     center,
                     x,
@@ -846,7 +864,7 @@ impl Curve3 {
                     direction: 1,
                 }),
                 domain,
-            ))
+            )
         })
     }
 
@@ -868,7 +886,7 @@ impl Curve3 {
             require_positive(&y_radius, GeometryError::InvalidEllipseRadii)?;
             validate_arc_axes(&x, &y)?;
             let domain = validate_arc_domain(start_angle, end_angle)?;
-            Ok(Self::from_parts(
+            Self::from_parts(
                 CurveGeometry3::EllipseArc(EllipseArc3 {
                     center,
                     x,
@@ -879,7 +897,7 @@ impl Curve3 {
                     direction: 1,
                 }),
                 domain,
-            ))
+            )
         })
     }
 
@@ -895,7 +913,7 @@ impl Curve3 {
             validate_control_net(&control_points, &weights)?;
             validate_positive_weights(&weights)?;
             let constant_coordinates = certified_constant_coordinates(&control_points);
-            Ok(Self::from_parts(
+            Self::from_parts(
                 CurveGeometry3::RationalBezier(RationalBezier3 {
                     control_points,
                     weights,
@@ -903,7 +921,7 @@ impl Curve3 {
                     homogeneous_controls: OnceLock::new(),
                 }),
                 ParameterDomain::unit(),
-            ))
+            )
         })
     }
 
@@ -943,7 +961,7 @@ impl Curve3 {
             validate_clamped_knot_multiplicities(degree, &knots)?;
             let domain =
                 ParameterDomain::new(knots[degree].clone(), knots[control_points.len()].clone())?;
-            Ok(Self::from_parts(
+            Self::from_parts(
                 CurveGeometry3::Nurbs(NurbsCurve3 {
                     degree,
                     control_points,
@@ -952,37 +970,53 @@ impl Curve3 {
                     homogeneous_controls: OnceLock::new(),
                 }),
                 domain,
-            ))
+            )
         })
     }
 
-    /// Install a validated evaluator and matching chart with fresh cache and identity storage.
-    fn from_parts(geometry: CurveGeometry3, domain: impl Into<ParameterRange>) -> Self {
-        Self {
-            data: Arc::new(Curve3Data {
+    /// Publish a validated evaluator and chart with cold caches. A refused
+    /// owner drops the supplied geometry before any handle can escape.
+    fn from_parts(
+        geometry: CurveGeometry3,
+        domain: impl Into<ParameterRange>,
+    ) -> GeometryResult<Self> {
+        Ok(Self {
+            data: share_geometry(Curve3Data {
                 geometry,
                 domain: domain.into(),
+                parameterization_identity: OnceLock::new(),
+                #[cfg(test)]
+                lifetime: None,
                 bounds: OnceLock::new(),
                 projections: OnceLock::new(),
-            }),
-            parameterization_identity: Arc::new(()),
-        }
+            })?,
+        })
     }
 
-    /// Carry the source chart witness after a restriction proved to preserve parameter values.
-    fn retaining_parameterization_of(mut self, source: &Self) -> Self {
-        self.parameterization_identity = source.parameterization_identity.clone();
-        self
+    /// Attach the source's parameter witness to a fresh definition whose
+    /// map is proved unchanged. Concurrent restrictions adopt the same
+    /// published token. A failed first allocation leaves the source retryable.
+    fn retaining_parameterization_of(self, source: &Self) -> GeometryResult<Self> {
+        let witness =
+            crate::cache::get_or_try_init(&source.data.parameterization_identity, || {
+                share_geometry(())
+            })?;
+        self.data
+            .parameterization_identity
+            .set(witness.clone())
+            .expect("a new restriction has no previous parameter map witness");
+        Ok(self)
     }
 
-    /// A shared token proves an unchanged parameter law across copies and
-    /// chart-preserving restrictions. Independent tokens say nothing about
-    /// equality of the maps. The active intervals may differ.
+    /// Aliases share the parameter map even before any restriction.
+    /// Distinct definitions need a shared witness here. Its absence says
+    /// nothing about equality of the maps. Active intervals may differ.
     pub(crate) fn shares_parameterization(&self, other: &Self) -> bool {
-        Arc::ptr_eq(
-            &self.parameterization_identity,
-            &other.parameterization_identity,
-        )
+        self.shares_identity(other)
+            || matches!(
+                (self.data.parameterization_identity.get(), other.data.parameterization_identity.get()),
+                (Some(a), Some(b)) if triomphe::Arc::ptr_eq(a, b)
+            )
     }
 
     /// Sufficient proof that a point has at most one visit in the open
@@ -1182,6 +1216,8 @@ impl Curve3 {
     /// of their affine control points, so this bound never samples or converts
     /// to floating point. Only successful bounds are cached; unresolved
     /// comparisons can be retried after scalar evidence strengthens.
+    /// Refusal of the eight transformed corners of an affine source box
+    /// likewise leaves the image bounds cold for retry.
     pub fn bounds(&self) -> GeometryResult<Aabb> {
         crate::context::strict(|| {
             crate::cache::get_or_try_init(&self.data.bounds, || match &self.data.geometry {
@@ -1664,11 +1700,21 @@ impl Curve3 {
     /// Conics record the domain separately from phase so reversed trims replay exactly.
     pub(crate) fn exact_data(&self) -> Curve3ExactData {
         match &self.data.geometry {
-            CurveGeometry3::AffineImage(image) => Curve3ExactData::AffineImage(image.clone()),
-            CurveGeometry3::Rotation(rotation) => Curve3ExactData::Rotation(rotation.clone()),
-            CurveGeometry3::Translation(line) => Curve3ExactData::Translation(line.clone()),
-            CurveGeometry3::PlanarImage(image) => Curve3ExactData::PlanarImage(image.clone()),
-            CurveGeometry3::TensorImage(image) => Curve3ExactData::TensorImage(image.clone()),
+            CurveGeometry3::AffineImage(image) => {
+                Curve3ExactData::AffineImage(Box::new((**image).clone()))
+            }
+            CurveGeometry3::Rotation(rotation) => {
+                Curve3ExactData::Rotation(Box::new((**rotation).clone()))
+            }
+            CurveGeometry3::Translation(line) => {
+                Curve3ExactData::Translation(Box::new((**line).clone()))
+            }
+            CurveGeometry3::PlanarImage(image) => {
+                Curve3ExactData::PlanarImage(Box::new((**image).clone()))
+            }
+            CurveGeometry3::TensorImage(image) => {
+                Curve3ExactData::TensorImage(Box::new((**image).clone()))
+            }
             CurveGeometry3::Line(line) => Curve3ExactData::Line(Box::new(Line3ExactData {
                 start: line.start.clone(),
                 end: line.end.clone(),
@@ -1770,19 +1816,21 @@ impl Curve3 {
                     angle_at_start,
                     direction,
                 };
-                Ok(Self::from_parts(
+                Self::from_parts(
                     if circle {
                         CurveGeometry3::CircleArc(arc)
                     } else {
                         CurveGeometry3::EllipseArc(arc)
                     },
                     domain,
-                ))
+                )
             }
         }
     }
 
-    /// Returns the same geometric image with reversed parameter direction.
+    /// Reverse traversal on the same image. A fresh definition has its own
+    /// parameter map. Refusing a copied control, weight or reflected knot
+    /// array returns numeric exhaustion and leaves the source intact.
     pub fn reversed(&self) -> GeometryResult<Self> {
         crate::context::strict(|| match &self.data.geometry {
             CurveGeometry3::AffineImage(image) => {
@@ -1804,41 +1852,38 @@ impl Curve3 {
             }),
             CurveGeometry3::Line(line) => Self::line(line.end.clone(), line.start.clone()),
             CurveGeometry3::RationalBezier(curve) => {
-                let mut points = curve.control_points.clone();
-                let mut weights = curve.weights.clone();
+                let mut points = copy_slice(&curve.control_points)?;
+                let mut weights = copy_slice(&curve.weights)?;
                 points.reverse();
                 weights.reverse();
                 Self::rational_bezier(points, weights)
             }
             CurveGeometry3::Nurbs(curve) => {
-                let mut points = curve.control_points.clone();
-                let mut weights = curve.weights.clone();
+                let mut points = copy_slice(&curve.control_points)?;
+                let mut weights = copy_slice(&curve.weights)?;
                 points.reverse();
                 weights.reverse();
                 let domain_sum =
                     self.domain().represented_start()? + self.domain().represented_end()?;
-                let knots = curve
-                    .knots
-                    .iter()
-                    .rev()
-                    .map(|knot| &domain_sum - knot)
-                    .collect();
+                let knots = crate::reservation::geometry_table(
+                    curve.knots.iter().rev().map(|knot| &domain_sum - knot),
+                )?;
                 Self::nurbs(curve.degree, points, weights, knots)
             }
-            CurveGeometry3::CircleArc(arc) => Ok(Self::from_parts(
+            CurveGeometry3::CircleArc(arc) => Self::from_parts(
                 CurveGeometry3::CircleArc(reversed_ellipse_arc(
                     arc,
                     &self.domain().represented_domain()?,
                 )),
                 self.domain().clone(),
-            )),
-            CurveGeometry3::EllipseArc(arc) => Ok(Self::from_parts(
+            ),
+            CurveGeometry3::EllipseArc(arc) => Self::from_parts(
                 CurveGeometry3::EllipseArc(reversed_ellipse_arc(
                     arc,
                     &self.domain().represented_domain()?,
                 )),
                 self.domain().clone(),
-            )),
+            ),
         })
     }
 
@@ -1849,9 +1894,11 @@ impl Curve3 {
     /// have stored scalars. Otherwise both halves retain the source chart
     /// and the selected outer bounds. NURBS and conics keep native intervals.
     /// An exterior or boundary cut fails, as does an undecided comparison.
-    /// Refused Bézier or spline control, weight and knot buffers return
-    /// `Numeric(Exhausted)` without publishing either half. Scalar arithmetic
-    /// and curve construction can allocate separately.
+    /// Rotations keep the angular chart. Translations use local unit
+    /// intervals. Affine images follow their source. Refused curve owners,
+    /// parameter witnesses and Bézier or spline control, weight and knot
+    /// buffers return `Numeric(Exhausted)` without publishing either half.
+    /// Scalar arithmetic can allocate separately.
     pub fn split_at(&self, parameter: &Real) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
             if let CurveGeometry3::AffineImage(image) = &self.data.geometry {
@@ -1859,11 +1906,11 @@ impl Curve3 {
                 let wrap = |source: Self| -> GeometryResult<Self> {
                     let same = source.has_certified_same_parameterization(&image.source);
                     let curve = Self::affine_image(source, image.transform.clone())?;
-                    Ok(if same {
+                    if same {
                         curve.retaining_parameterization_of(self)
                     } else {
-                        curve
-                    })
+                        Ok(curve)
+                    }
                 };
                 return Ok((wrap(left)?, wrap(right)?));
             }
@@ -1895,10 +1942,10 @@ impl Curve3 {
                 CurveGeometry3::Rotation(rotation) => Ok((
                     rotation
                         .restricted(rotation.domain.start(), parameter)?
-                        .retaining_parameterization_of(self),
+                        .retaining_parameterization_of(self)?,
                     rotation
                         .restricted(parameter, rotation.domain.end())?
-                        .retaining_parameterization_of(self),
+                        .retaining_parameterization_of(self)?,
                 )),
                 CurveGeometry3::Translation(line) => Ok((
                     line.restricted(&Real::zero(), parameter)?,
@@ -1930,8 +1977,8 @@ impl Curve3 {
                 CurveGeometry3::Nurbs(curve) => {
                     let (left, right) = split_nurbs_curve(curve, parameter)?;
                     Ok((
-                        left.retaining_parameterization_of(self),
-                        right.retaining_parameterization_of(self),
+                        left.retaining_parameterization_of(self)?,
+                        right.retaining_parameterization_of(self)?,
                     ))
                 }
                 CurveGeometry3::CircleArc(arc) => {
@@ -1942,8 +1989,8 @@ impl Curve3 {
                         Curve3Kind::CircleArc,
                     )?;
                     Ok((
-                        left.retaining_parameterization_of(self),
-                        right.retaining_parameterization_of(self),
+                        left.retaining_parameterization_of(self)?,
+                        right.retaining_parameterization_of(self)?,
                     ))
                 }
                 CurveGeometry3::EllipseArc(arc) => {
@@ -1954,8 +2001,8 @@ impl Curve3 {
                         Curve3Kind::EllipseArc,
                     )?;
                     Ok((
-                        left.retaining_parameterization_of(self),
-                        right.retaining_parameterization_of(self),
+                        left.retaining_parameterization_of(self)?,
+                        right.retaining_parameterization_of(self)?,
                     ))
                 }
             }
@@ -1964,9 +2011,10 @@ impl Curve3 {
 
     /// Returns the exact image over a strictly ordered source-parameter range.
     ///
-    /// For a proper trim, lines, rational Béziers, planar images and tensor
-    /// images use a local unit interval. NURBS and conics retain the source
-    /// interval. A full represented domain keeps its original chart.
+    /// For a proper trim, lines, translations, rational Béziers, planar
+    /// images and tensor images use a local unit interval. NURBS, rotations
+    /// and conics retain the source interval. Affine images follow their
+    /// source. A full represented domain keeps its original chart.
     /// The requested bounds must be represented, but comparisons against
     /// selected source endpoints need no scalar conversion. Use
     /// [restrict_source](Self::restrict_source) to retain an image chart.
@@ -1992,13 +2040,15 @@ impl Curve3 {
                     let source = image.source.subcurve(start, end)?;
                     let same = source.has_certified_same_parameterization(&image.source);
                     let curve = Self::affine_image(source, image.transform.clone())?;
-                    Ok(if same {
+                    if same {
                         curve.retaining_parameterization_of(self)
                     } else {
-                        curve
-                    })
+                        Ok(curve)
+                    }
                 }
-                CurveGeometry3::Rotation(rotation) => rotation.restricted(start, end),
+                CurveGeometry3::Rotation(rotation) => rotation
+                    .restricted(start, end)?
+                    .retaining_parameterization_of(self),
                 CurveGeometry3::Translation(line) => line.restricted(start, end),
                 CurveGeometry3::PlanarImage(image) => image.restricted(start, end),
                 CurveGeometry3::TensorImage(image) => image.restricted(start, end),
@@ -2051,15 +2101,15 @@ impl Curve3 {
                         ),
                         ..arc.clone()
                     };
-                    Ok(Self::from_parts(
+                    Self::from_parts(
                         if matches!(self.data.geometry, CurveGeometry3::CircleArc(_)) {
                             CurveGeometry3::CircleArc(geometry)
                         } else {
                             CurveGeometry3::EllipseArc(geometry)
                         },
                         ParameterDomain::new(start.clone(), end.clone())?,
-                    )
-                    .retaining_parameterization_of(self))
+                    )?
+                    .retaining_parameterization_of(self)
                 }
             }
         })
@@ -10654,8 +10704,8 @@ fn split_ellipse_arc(
         }
     };
     Ok((
-        Curve3::from_parts(wrap(left_geometry), left_domain),
-        Curve3::from_parts(wrap(right_geometry), right_domain),
+        Curve3::from_parts(wrap(left_geometry), left_domain)?,
+        Curve3::from_parts(wrap(right_geometry), right_domain)?,
     ))
 }
 
@@ -11716,6 +11766,7 @@ mod tests {
     mod bilinear_storage;
     mod contact_storage;
     mod control_storage;
+    mod curve_storage;
     mod iso_storage;
 
     /// Deny a specific reservation and require the original numeric diagnosis.

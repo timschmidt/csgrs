@@ -95,10 +95,7 @@ impl Curve3 {
             image.source.point_at(start)?;
             image.source.point_at(end)?;
             let domain = image.spatial_domain()?;
-            Ok(Self::from_parts(
-                CurveGeometry3::TensorImage(Box::new(image)),
-                domain,
-            ))
+            Self::from_parts(CurveGeometry3::TensorImage(share_geometry(image)?), domain)
         })
     }
 

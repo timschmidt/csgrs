@@ -64,7 +64,7 @@ impl SurfaceIntersectionCurve {
             if lifted.is_none() {
                 lifted = Some(
                     Curve3::planar_image(projected.clone(), origin.clone(), u.clone(), v.clone())?
-                        .retaining_parameterization_of(&self.curve),
+                        .retaining_parameterization_of(&self.curve)?,
                 );
             }
             *chart = SurfaceIntersectionPcurve::retained_curve(projected)?;

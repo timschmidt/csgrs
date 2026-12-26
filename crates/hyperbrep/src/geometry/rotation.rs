@@ -117,10 +117,7 @@ impl Curve3 {
         if !separated {
             return Err(GeometryError::SingularSurfaceParameter);
         }
-        Ok(Self::from_parts(
-            CurveGeometry3::Rotation(Box::new(rotation)),
-            domain,
-        ))
+        Self::from_parts(CurveGeometry3::Rotation(share_geometry(rotation)?), domain)
     }
 }
 
