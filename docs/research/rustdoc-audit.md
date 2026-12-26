@@ -63405,6 +63405,109 @@ Local evidence branch `rustdoc-axis-frame-20261226` at
 `docs/evidence/2026-12-26-axis-frame`
 (134 files, 624,493 bytes, digest `8a0612b83ce81791a145c432cbee7820a46bda8580eceed116d7aaaba5266613`).
 
+## Symbolic frame orientation (26 December 2026)
+
+Parent `265885dea`. Revisited the checked basis and affected tests
+under P1, P3, P4, P6, P10, P19 and P35–P37. The missing witness was
+a changed placement after refining a coordinate on the same direction.
+The earlier rational projection rule does not apply to two or three
+symbolic coordinates.
+
+### Reproduction and repair
+
+For `(π, t, sin(1) − sin(1 + t))` with `t = 2^-1100`, the parent
+exhausted the first X projection and used Y. Finer evidence for the
+third coordinate made X available and reversed the sign of the first
+tangent's Z component. The corresponding child placement changed.
+A second probe returned a frame despite an asserted cancellation
+flag on an input coordinate.
+
+In `crates/hyperlattice/src/vector.rs`, the rational cases retain
+their previous choices. For other directions let `u` be the checked
+unit vector. If `x² > y² + z²`, then `|Y × u|² = u.x² + u.z² > 1/2`.
+Otherwise `|X × u|² = 1 − u.x² ≥ 1/2`. Equal or opposite X and
+Y or Z components preclude strict dominance. The next check squares
+certified intervals of the original coordinates, taking a zero lower
+bound across zero. Only disjoint strict dominance or a certified
+opposite inequality settles the preference there. Overlap sends
+`2 u.x² − 1` to bounded sign refinement. These proofs schedule exact
+candidates. Each still needs its own normalization. The original
+X preference on missing evidence carries no claim about that sign.
+An observed input cancellation at entry or before return gives
+`Problem::Cancelled`. Neither poll relies on an intermediate scalar
+retaining an attachment.
+
+In `crates/hyperlattice/tests/vector.rs`, kept the explicit failed X
+projection and checked both basis vectors across cyclic positions,
+mutation, ties, narrow offsets and refinement. The XY cases use two
+zero coordinates and the sign of Z to identify the unit tangent.
+Structural equality with literal ±Z failed even for the correct
+symbolic quotient. The test retains the mathematical orientation
+requirement. Added dispatch counts for both symbolic preferences
+and cancellation on each input lane followed by retry.
+
+In `tests/transform_failures.rs`, an explicitly oriented child makes
+the parent's first tangent observable. Rebuilt the three-sided
+frustum with primitive caching disabled after refinement and compared
+all positions and triangles. The parent failed the placement check.
+The final probe observed unchanged pairs across all 150 signed cases
+with a cloned input refined in another thread. On the parent 46
+pairs changed. In a separate 630-case sweep near the switch no
+first-tangent zero pattern changed. This latter check alone cannot
+establish equality of frames.
+
+### Consumers and remaining limits
+
+Reviewed the basis calls in `src/parts/attachment.rs`, `src/solid.rs`,
+`crates/hyperbrep/src/construction.rs`, `crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/boolean_kernel.rs` and
+`crates/hyperbrep/src/boolean_kernel/revolution.rs`. The sphere-pair
+builder uses the same pair for the intersection circle and both
+surface charts, reversing the second Y and polar axes. Full turns
+have no authored roll constraint there. Quarter-edge endpoints and
+parameter origins can still depend on the pair. No B-rep caller or
+persistence format changed. This is call-site review only.
+
+See [migration guidance](../MIGRATIONS.md#symbolic-frame-orientation-and-cancellation-2026-12-26)
+and [measured tradeoffs](feature-tradeoffs.md#symbolic-frame-orientation-26-december-2026).
+Orientation can change relative to the parent. A sign unresolved at
+the switch or a later candidate failure can still affect selection.
+The finite sweeps do not prove universal cache independence. The
+precision floors bound neither nested work nor storage. A flag set
+and cleared between polls can escape detection.
+
+### Verification
+
+All-feature and no-default Hyperlattice runs passed 136 and 133
+tests including doctests across vector, geometry, matrix and surface
+suites. WASI passed 37 including trace checks. The 126 selected
+Hyperbrep cases and 64 no-default csgrs tests passed. Affected Clippy
+runs and workspace formatting passed. Public, private and hidden
+Hyperlattice builds passed in both configurations. Verified local
+links and 1,499 and 1,474 non-derived JSON entries. Raw private pages
+still omit 43 compiler-generated equality checks per configuration.
+Verified their separate supplementary notes and rendered indexes.
+Expanded tests matched the 29 vector, eight surface and 18 transform
+test registrations. The integration roots also rendered with hidden
+and private items.
+
+The three changed Rust files had 240 of 241 literal declarations.
+The uncertainty module uses inner documentation. The repository scan
+found 1,250 documented block-local entries out of 1,250, and 100,363
+literal declarations out of 102,128. The 1,765 nonliteral entries
+matched the parent. Added a candidate and body review for the squared
+interval helper. Preserved all 531 prior reviews and passed thirteen
+inventory tests. Reapplied the evidence patches to a fresh parent
+export and verified the seven files preceding this entry and the
+evidence manifest.
+These are inventory checks separate from semantic review. The full
+workflow matrix was waived.
+
+Local evidence branch `rustdoc-symbolic-roll-20261226` at
+`94ecda3694ec859030bbd8a7d7bc90cad1cfac2f` retains
+`docs/evidence/2026-12-26-symbolic-roll`
+(138 files, 525,602 bytes, digest `08f525e5537262b07c6b13dc68a37decedb511bf630ed082a9568a7e35daae85`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63848,13 +63951,12 @@ Check later lifted-site matching and plane predicates in
 Follow Sturm projections and infallible analysis into their callers
 from `crates/hypersolve/src/root_isolation.rs` and
 `crates/hypersolve/src/analysis.rs`. Follow
-[axis frames and assembly failures](#axis-frames-and-assembly-failures-26-december-2026)
-through fallback roll for multiple symbolic coordinates in
-`crates/hyperlattice/src/vector.rs`. Check whether the B-rep caller
-needs an authored reference direction before normalizing its input.
-Review projection comparisons and glyph bounds in
-`src/parts/dimension.rs`. Review the
-trusted shape assumptions in named triangular quotients separately.
+[symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
+through sign availability at the switching surface and cancellation
+between polls. Check regenerated chart parameter origins on B-rep
+replay, including sphere-pair edges. Review projection comparisons
+and glyph bounds in `src/parts/dimension.rs` and the trusted shape
+assumptions in named triangular quotients in Hyperlattice.
 Check typed storage refusal for the witnessed slab and rollback rows in
 `crates/hyperlimit/src/predicates/dop.rs`.
 

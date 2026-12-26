@@ -2043,6 +2043,11 @@ impl Vector3 {
 
     /// Construct a right-handed perpendicular pair for this direction.
     ///
+    /// Check the original coordinates for an attached cancellation request
+    /// before and after construction. An observed request gives
+    /// [`Problem::Cancelled`], even if a derived value lost the attachment.
+    /// These checks cannot detect a flag set and cleared between polls.
+    ///
     /// First [normalize the direction](Self::normalize_checked). When exactly
     /// two input coordinates have rational storage and at least one of those
     /// is nonzero, cross the remaining positive coordinate axis with the
@@ -2050,19 +2055,50 @@ impl Vector3 {
     /// of refinement of the omitted coordinate. Normalize that tangent once.
     /// Its cross with the unit direction (direction first) is already unit.
     ///
-    /// Otherwise try positive X, Y, Z crossed with the unit direction, in
-    /// order. Skip zero, unresolved or precision-exhausted first tangents.
+    /// Fully rational inputs try positive X, Y, Z crossed with the unit
+    /// direction in order. Remaining directions prefer Y when the unit
+    /// X coordinate squared provably exceeds 1/2. Compare original
+    /// squared coordinates using structural ties and certified bounds
+    /// at precision −8, then, on overlap, try a unit-scale sign query
+    /// down to −16. Neither limit bounds child work or allocation.
+    /// Otherwise prefer X, including on an unresolved comparison. Try the
+    /// other axis next, then Z. A decided comparison gives the preferred
+    /// cross product squared length at least 1/2. The comparison only
+    /// schedules candidates. Each must pass checked normalization.
+    ///
+    /// Skip zero, unresolved or precision-exhausted first tangents.
     /// If all fail, report exhaustion if encountered, otherwise unknown zero.
-    /// For a unit direction and a perpendicular unit tangent, their cross
-    /// product has squared length one by Lagrange's identity. Keep this
-    /// construction directly for symbolic inputs. Fully rational inputs
-    /// retain the normalized second tangent. All other errors propagate.
-    /// Roll can depend on representation and, for fallback candidates, on
-    /// available sign evidence. Supply an explicit reference direction when
-    /// a particular roll matters.
+    /// For a perpendicular unit pair the squared cross length is one by
+    /// Lagrange's identity. Symbolic inputs keep this construction directly.
+    /// Fully rational inputs retain second normalization. Other errors
+    /// propagate. Roll may depend on representation, evidence near the
+    /// switching surface or a candidate failure. Supply an explicit
+    /// reference direction when a particular roll matters.
     pub fn orthonormal_basis_checked(&self) -> BlasResult<(Self, Self)> {
         crate::trace_dispatch!("hyperlattice_vector", "method", "orthonormal-basis-checked");
-        let axis = self.normalize_checked()?;
+        let cancelled = || {
+            self.0
+                .iter()
+                .filter_map(Real::abort_signal)
+                .any(|signal| signal.load(Ordering::Relaxed))
+        };
+        if cancelled() {
+            return Err(Problem::Cancelled);
+        }
+        let frame = self
+            .normalize_checked()
+            .and_then(|axis| self.complete_basis(axis));
+        if cancelled() {
+            return Err(Problem::Cancelled);
+        }
+        frame
+    }
+
+    /// Complete the checked unit direction of `self`. Inspect the original
+    /// storage for a rational projection before trying coordinate seeds
+    /// on the normalized direction. Only retry first-tangent failures that
+    /// another seed can resolve.
+    fn complete_basis(&self, axis: Self) -> BlasResult<(Self, Self)> {
         let rational = self.0.each_ref().map(Real::exact_rational_ref);
         let seed = match rational {
             [None, Some(y), Some(z)] if !y.is_zero() || !z.is_zero() => Some(Self::x()),
@@ -2075,12 +2111,17 @@ impl Vector3 {
             let second = axis.cross(&first);
             return Ok((first, second));
         }
+        let all_rational = rational.iter().all(Option::is_some);
+        let mut seeds = [Self::x(), Self::y(), Self::z()];
+        if !all_rational && self.prefers_y_seed(&axis) {
+            seeds.swap(0, 1);
+        }
         let mut refusal = Problem::UnknownZero;
-        for seed in unit_axes3() {
+        for seed in seeds {
             match seed.cross(&axis).normalize_checked() {
                 Ok(first) => {
                     let second = axis.cross(&first);
-                    let second = if rational.iter().all(Option::is_some) {
+                    let second = if all_rational {
                         second.normalize_checked()?
                     } else {
                         second
@@ -2093,6 +2134,36 @@ impl Vector3 {
             }
         }
         Err(refusal)
+    }
+
+    /// Prefer Y when x² exceeds y² + z². For a unit direction this
+    /// gives `|Y × axis|² ≥ x² > 1/2`, while the opposite inequality
+    /// gives `|X × axis|² ≥ 1/2`. Try the original coordinates before
+    /// introducing a square root and reciprocal into the comparison.
+    /// Compare on the unit scale if the coarse bounds overlap. Neither
+    /// precision floor bounds total work or reuse of finer cached facts.
+    fn prefers_y_seed(&self, axis: &Self) -> bool {
+        let [x, y, z] = &self.0;
+        if x == y || x == z || x.is_structural_negation_of(y) || x.is_structural_negation_of(z) {
+            return false;
+        }
+        let [Some([xl, xh]), Some([yl, yh]), Some([zl, zh])] =
+            self.0.each_ref().map(squared_coordinate_bounds)
+        else {
+            return false;
+        };
+        if xl > yh + zh {
+            return true;
+        }
+        if xh <= yl + zl {
+            return false;
+        }
+        let x = &axis.0[0];
+        let difference = (x * x) * Real::from(2) - Real::one();
+        matches!(
+            difference.refine_sign_until(-16),
+            Some(hyperreal::RealSign::Positive)
+        )
     }
 
     /// Return the unsigned angle in radians in the closed interval from zero to π.
@@ -2237,13 +2308,24 @@ impl Vector3 {
     }
 }
 
-/// Construct positive X, Y and Z unit vectors in that fixed seed order for checked orthonormal-basis selection.
-fn unit_axes3() -> [Vector3; 3] {
-    [
-        Vector3::new([Real::one(), Real::zero(), Real::zero()]),
-        Vector3::new([Real::zero(), Real::one(), Real::zero()]),
-        Vector3::new([Real::zero(), Real::zero(), Real::one()]),
-    ]
+/// Enclose a squared coordinate for frame selection. If the scalar
+/// interval straddles zero, the minimum is zero, even when neither
+/// endpoint vanishes. An interrupted enclosure gives no scheduling hint.
+fn squared_coordinate_bounds(value: &Real) -> Option<[crate::Rational; 2]> {
+    if let Some(q) = value.exact_rational_ref() {
+        let square = q * q;
+        return Some([square.clone(), square]);
+    }
+    let [lo, hi] = value.certified_rational_interval(-8)?;
+    let a = &lo * &lo;
+    let b = &hi * &hi;
+    Some(if !lo.is_negative() {
+        [a, b]
+    } else if !hi.is_positive() {
+        [b, a]
+    } else {
+        [crate::Rational::zero(), if a > b { a } else { b }]
+    })
 }
 
 impl Vector4 {

@@ -16,6 +16,22 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Symbolic frame orientation and cancellation (2026-12-26)
+
+Recheck placements with omitted up vectors, sampled ring positions
+and circle parameter origins if your model relies on automatic roll.
+`Vector3::orthonormal_basis_checked` keeps the rational paths described
+below. For other directions it tries positive Y first when it can
+prove that the squared X component exceeds the sum of the other two
+squares. It tries X first on ties and inconclusive comparisons.
+Every candidate still needs a checked nonzero projection. Give both
+attachment frames explicit nonparallel up vectors to specify roll.
+
+A cancellation signal observed on any input coordinate at entry or
+before return gives `Problem::Cancelled`. Clear the request before
+retrying. Both checks use the original input, including coordinates
+that disappear from the selected projection.
+
 ## Frame selection and assembly errors (2026-12-26)
 
 Use `AttachmentFrame::new(...)?` and place a child with

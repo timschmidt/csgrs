@@ -445,3 +445,42 @@ fn mixed_axis_solids_keep_the_rational_tangent() {
     let arrow = solid::arrow(Point3::origin(), axis, 4, false).unwrap();
     assert_eq!(arrow.positions[2].z, Real::zero());
 }
+
+/// A warmed symbolic sign must not rotate a previously assembled child or
+/// the first sample of a regenerated three-sided frustum. Disable primitive
+/// retention for the second build so the cached mesh cannot mask a change.
+#[test]
+fn symbolic_frame_refinement_keeps_assembly_and_ring_orientation() {
+    use solid::cache::{self, CachePolicy};
+    let tiny = Real::from(2).powi_i64(-1100).unwrap();
+    let delta = Real::one().sin() - (Real::one() + &tiny).sin();
+    let axis = Vector3::new([Real::pi(), tiny, delta]);
+    let child = mounting(Vector3::z(), Some(Vector3::y())).unwrap();
+    let parent = mounting(axis.clone(), None).unwrap();
+    let place = || {
+        child
+            .mate(&parent)
+            .unwrap()
+            .transform_direction3(&Vector3::x())
+    };
+    let ring = || {
+        solid::frustum_between(Point3::origin(), Point3::origin() + axis.clone(), 1, 1, 3)
+            .unwrap()
+    };
+    let tangent = place();
+    let cold = ring();
+    assert_eq!(tangent[1], Real::zero());
+    assert_eq!(
+        tangent[2].refine_sign_until(-64),
+        Some(hyperreal::RealSign::Negative)
+    );
+    assert_eq!(cold.positions[2], Point3::origin() + tangent.clone());
+    assert_eq!(
+        axis[2].refine_sign_until(-1400),
+        Some(hyperreal::RealSign::Negative)
+    );
+    assert!(place() == tangent);
+    let rebuilt = cache::with_policy(CachePolicy::DISABLED, ring);
+    assert!(cold.positions == rebuilt.positions);
+    assert_eq!(cold.triangles, rebuilt.triangles);
+}

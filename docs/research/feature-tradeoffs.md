@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Symbolic frame orientation (26 December 2026)
+
+Keep the [certified seed preference](rustdoc-audit.md#symbolic-frame-orientation-26-december-2026).
+It prevents a change in roll after refinement on the witnessed
+directions. Six alternating process pairs compared the same checked
+frame outputs on `265885dea` and the new implementation. Each process
+primed its inputs and checked both vectors on every call. Times are
+median milliseconds per batch on a shared host. The allocator counts
+include reallocations and exclude stack use and retained memory.
+
+| Direction | Pairs | Parent ms | Current ms | Parent calls | Current calls | Parent requested bytes | Current requested bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| X | 1,000 | 1.617 | 1.614 | 0 | 0 | 0 | 0 |
+| Z | 1,000 | 1.530 | 1.517 | 0 | 0 | 0 | 0 |
+| (0, 3, 4) | 1,000 | 2.809 | 2.868 | 11,000 | 11,000 | 328,000 | 328,000 |
+| Nearly X, leading π | 20 | 1.886 | 1.557 | 12,580 | 10,906 | 714,480 | 638,224 |
+| (e, π, 0) | 20 | 0.260 | 0.331 | 2,020 | 2,540 | 155,040 | 182,400 |
+| (π, π, 0) | 20 | 0.187 | 0.200 | 1,460 | 1,460 | 108,800 | 108,800 |
+
+The first design formed the normalized square unconditionally on
+these symbolic cases. It requested 259,200 bytes on (e, π, 0) and
+306,400 on the tie. Checking the original coordinates first reduced
+both. The ordinary symbolic case still costs more than on the parent.
+Release object text grew by 7,283 bytes and the linked development
+client gained 12,040 text bytes. These sizes do not measure shipped
+applications. Revisit the ordinary case and code size at phase close.
+The measurements support no general throughput claim.
+
 ### Axis frames and assembly failures (26 December 2026)
 
 Keep the [rational tangent and strict dimension checks](rustdoc-audit.md#axis-frames-and-assembly-failures-26-december-2026).

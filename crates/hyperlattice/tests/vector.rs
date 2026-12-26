@@ -770,7 +770,7 @@ fn mixed_basis_keeps_roll_after_refinement() {
     assert_eq!(axis.orthonormal_basis_checked().unwrap().0, first);
 
     // Replacing X with π leaves no two-coordinate rational projection.
-    // Exhausting one seed must still permit another exact construction.
+    // An exhausted X projection must still permit another exact construction.
     let symbolic = direction(Real::pi());
     let axis = symbolic.normalize_checked().unwrap();
     assert_eq!(
@@ -808,10 +808,10 @@ fn mixed_basis_orients_the_rational_projection() {
     }
 }
 
-/// A rejected X candidate leaves the Y candidate available, including
-/// when both small components lack a structural nonzero witness.
+/// The X candidate remains unresolved before frame selection. The Y
+/// projection is still available without requiring either small sign.
 #[test]
-fn basis_retries_an_unresolved_projection() {
+fn basis_avoids_an_unresolved_projection() {
     let axis = Vector3::new([r(1), unknown_zero(), unknown_zero()]);
     let normalized = axis.normalize_checked().unwrap();
     assert_eq!(
@@ -833,6 +833,8 @@ fn basis_dispatch_counts_guard_seed_selection() {
         (Vector3::x(), 3, 4),
         (Vector3::z(), 2, 3),
         (Vector3::new([r(3), r(4), unknown_zero()]), 2, 2),
+        (Vector3::new([Real::pi(), Real::e(), r(0)]), 2, 2),
+        (Vector3::new([Real::e(), Real::pi(), r(0)]), 2, 2),
     ] {
         dispatch_trace::reset();
         dispatch_trace::with_recording(|| axis.orthonormal_basis_checked()).unwrap();
@@ -847,5 +849,108 @@ fn basis_dispatch_counts_guard_seed_selection() {
                 expected
             );
         }
+    }
+}
+/// Preserve the same roll for nearly X-aligned named, rational and opaque
+/// leading terms, including when only the small terms gain a sign proof.
+#[test]
+fn symbolic_basis_survives_refinement_in_every_coordinate_order() {
+    for leading in [
+        Real::pi(),
+        r(1),
+        r(1).sin(),
+        Real::pi() - r(3),
+        r(1).cos() + r(1).sin(),
+    ] {
+        for shift in 0..3 {
+            for both_opaque in [false, true] {
+                let tiny = r(2).powi_i64(-1100).unwrap();
+                let delta = r(1).sin() - (r(1) + &tiny).sin();
+                let small = if both_opaque { unknown_zero() } else { tiny };
+                let mut coordinates = [leading.clone(), small, delta];
+                // Single symbolic directions have their own exact rational projection.
+                if !both_opaque && leading.exact_rational_ref().is_some() {
+                    continue;
+                }
+                coordinates.rotate_left(shift);
+                let axis = Vector3::new(coordinates);
+                let seed = if shift == 0 {
+                    Vector3::y()
+                } else {
+                    Vector3::x()
+                };
+                for warm in [false, true] {
+                    if warm {
+                        for value in &axis.0 {
+                            assert!(value.refine_sign_until(-1400).is_some());
+                        }
+                    }
+                    let (first, second) = axis.orthonormal_basis_checked().unwrap();
+                    let unit = axis.normalize_checked().unwrap();
+                    let expected = seed.cross(&unit).normalize_checked().unwrap();
+                    assert!(
+                        first == expected,
+                        "shift {shift}, warm {warm}, both opaque {both_opaque}"
+                    );
+                    assert!(second == unit.cross(&expected));
+                }
+            }
+        }
+    }
+}
+
+/// Select Y on strict X dominance even when X cross the direction is
+/// already provably nonzero. Mutating the dominant lane must reselect.
+/// The 2⁻¹² cases straddle the switch inside the coarse enclosures.
+#[test]
+fn symbolic_basis_uses_a_well_separated_projection() {
+    let mut axis = Vector3::new([Real::pi(), Real::e(), r(0)]);
+    // Each candidate is a unit vector perpendicular to the XY plane.
+    // Its two zero lanes and the sign of Z identify it uniquely, even
+    // when scalar storage does not reduce a quotient to literal ±1.
+    let check = |axis: &Vector3, sign| {
+        let u = axis.orthonormal_basis_checked().unwrap().0;
+        assert_eq!(u[0], r(0));
+        assert_eq!(u[1], r(0));
+        assert_eq!(u[2].refine_sign_until(-64), Some(sign));
+    };
+    check(&axis, hyperreal::RealSign::Negative);
+    axis.0.swap(0, 1);
+    check(&axis, hyperreal::RealSign::Positive);
+    axis[0] = Real::pi();
+    check(&axis, hyperreal::RealSign::Positive);
+    axis[0] = -Real::pi();
+    check(&axis, hyperreal::RealSign::Positive);
+    let step = frac(1, 4096);
+    axis[0] = Real::pi() + &step;
+    check(&axis, hyperreal::RealSign::Negative);
+    axis[0] = Real::pi() - &step;
+    check(&axis, hyperreal::RealSign::Positive);
+    axis[0] = -Real::pi() - step;
+    check(&axis, hyperreal::RealSign::Positive);
+    axis[1] = -Real::e();
+    check(&axis, hyperreal::RealSign::Positive);
+}
+
+/// Poll every original lane before normalization can discard a signal, and
+/// allow retry on the same inputs once cancellation is cleared.
+#[test]
+fn basis_does_not_publish_a_cancelled_frame() {
+    use std::sync::atomic::Ordering;
+    for index in 0..3 {
+        let mut axis = Vector3::new([Real::pi(), Real::e(), r(0)]);
+        let signal = abort_signal();
+        axis[index].abort(signal.clone());
+        signal.store(true, Ordering::Relaxed);
+        assert_eq!(
+            axis.orthonormal_basis_checked().err(),
+            Some(Problem::Cancelled)
+        );
+        signal.store(false, Ordering::Relaxed);
+        let first = axis.orthonormal_basis_checked().unwrap().0;
+        assert_eq!(
+            first[2].refine_sign_until(-64),
+            Some(hyperreal::RealSign::Negative)
+        );
     }
 }
