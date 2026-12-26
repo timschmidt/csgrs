@@ -65359,6 +65359,90 @@ Local evidence branch `rustdoc-point3-20261226` at
 `docs/evidence/2026-12-26-point3` (272 files, 1,158,790 bytes,
 digest `69cdc42b7c587ebe55fbd8c617ca86c41f41a51dc602d57fa2d6eaa1b0883302`).
 
+## Spatial parameter ownership and directed endpoints (26 December 2026)
+
+**Scope.** At `bf8b564e1` I read HyperBREP's `src/parameter.rs`, the
+parameter domain and pcurve sections of `src/geometry.rs` and the
+projection cache and coordinate comparisons in `src/geometry/point.rs`.
+I followed the planar parameter and restriction definitions into inverse
+visits, spatial curve evaluation, contact and topology consumers, selected
+parameter replay and STEP cone anchor selection. I checked the edited
+call sites, including the atlas midpoint queries. This records a review
+of those paths. Many of the surrounding algorithms still need line review.
+
+**Contract.** P4–P6, P8–P10, P15, P17–P20 and P35–P37 apply. Moving a
+scalar, Bézier parameter or planar parameter preserves its chart and
+selector. The old private conversion cloned the input and always
+returned success. Reading a stored endpoint also had no failure path.
+The [migration](../MIGRATIONS.md#hyperbrep-parameter-ownership-and-directed-endpoints-2026-12-26)
+removes these artificial branches. The borrowed view and consuming
+conversion keep point-ordered cuts intact. A scalar view is optional
+and belongs to its chart. A reversed pcurve can descend even though
+a trim range must increase. Range construction still checks the order.
+Collecting planar visits retains the original sequence and propagates
+lookup and allocation errors. Decoding checks the reference before
+moving the parameter. STEP still tries each candidate in traversal order.
+
+**Regressions.** The external API witness failed on the parent and
+passes after migration. In `geometry/selected_pcurves.rs`, a vertical
+chord at the unit root of `2t³ − 1` retains its point order after the
+original owner drops. A scalar comparison against it fails explicitly.
+Splitting the image `(t, t²)` at that root and reversing the first piece
+preserves the shared endpoint and its x coordinate. The test pins ten
+exact rational comparisons and eight structural sign decisions under
+both policies. A missing selected parameter at index two fails before
+valid projective replay. A zero budget leaves the later XZ projection
+cold. After retry, aliases borrow the same native XY point for X and Y.
+
+**Checks.** The 24 paired cases returned certified results and identical
+dispatch snapshots under both policies. Four materialized archives
+matched byte for byte (60,891 bytes per policy). Eight cases compare
+signed query results and twelve exercise existing contact, split,
+reversal and replay assertions. The latter compare success markers
+and traces, without an independent byte comparison of every intermediate.
+The paired cone case matched all 49,434 bytes of STEP and replay output
+including a separator. See the [cost record](feature-tradeoffs.md#spatial-parameters-and-cached-projections-26-december-2026)
+for measured limitations.
+
+Both crates passed all-feature host checks, Clippy across targets with
+warnings denied, private documentation, 773 and seven library tests,
+both atlas test harnesses and doctests. The 114 integration targets passed
+847 default release tests. Comparing harness listings exposed 34 more
+tests in 13 targets, including two empty default harnesses. All 34
+passed with all features in the host test profile.
+The smaller HyperBREP runs passed 121 no-default
+tests and 122 WASI tests. Both bare WASM libraries checked. HyperBREP
+fuzz binaries checked and linted. Four focused tests ran again on host
+and WASI after tightening the archive assertion. The owner waived the
+full workflow matrix for this session.
+
+**Documentation inventory.** All-feature private library inventories
+gave the following direct and rendered results. A derived method can
+inherit rendered trait documentation while lacking direct JSON text.
+The raw direct-item checks still fail on the listed derived members.
+
+| Library | Direct text | Derived gaps | Fields checked | Derived methods checked on private / public pages |
+| --- | ---: | ---: | ---: | ---: |
+| HyperBREP | 5,443 / 6,242 | 799 | 1,655 | 1,203 / 404 |
+| HyperBREP I/O | 938 / 1,074 | 136 | 378 | 220 / 104 |
+
+With test configuration the private inventories had 6,536 and 1,079
+items, including 803 and 136 direct derived gaps. All 1,207 and 220
+derived method checks passed. The expanded library harnesses matched
+773 and seven documented tests. Cargo supplied 114 integration roots,
+32 benches and 15 examples. Checked private JSON, fields and rendered
+documentation for all 161 roots, including shared fixtures at each use.
+The twelve direct derived gaps across six roots passed rendered checks.
+Expansion found documentation on 739 and 142 integration tests and
+seven tests in each atlas example. Counts are per compilation and may
+include shared code. These inventories leave semantic review and other
+configurations open.
+
+Local evidence branch `rustdoc-parameter-20261226` at
+`c18799ebb47ab2fcdecd133e535ae74c781ca725` retains
+`docs/evidence/2026-12-26-parameter` (839 files, 4,185,359 bytes,
+digest `e9dd510b57dd6920a6cd7f8129d4161c06a97d0c35f0a4b2d338baccf8d28bd8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65367,9 +65451,9 @@ inventory. Extend the [library checks](#generated-equality-checks-across-all-lib
 to non-library targets and compare rendered payload types when field
 names alone cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
-Replace the always-successful private `Parameter::from_curve` in
-`crates/hyperbrep/src/parameter.rs` with the existing owned conversion
-through its geometry, Boolean, topology and persistence callers.
+Trace whether complementary algebraic cusp parameters can escape
+Hypercurve corner construction into spatial comparisons. The scalar
+shortcut lacks the two-chart guard. No public witness has been found.
 Check deep copies in `Curve3::exact_data` and archive encoding.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign

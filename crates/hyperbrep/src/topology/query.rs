@@ -2243,7 +2243,7 @@ fn monotone_sweep_section(
                     RationalBezier2::try_new(projected, weights).map_err(GeometryError::from)?,
                 );
                 let profile_point = image
-                    .point_at(&contact.parameter.curve_parameter())
+                    .point_at(contact.parameter.curve_parameter())
                     .map_err(GeometryError::from)?;
                 return Ok(Some((lower_order, upper_order, profile_point)));
             }

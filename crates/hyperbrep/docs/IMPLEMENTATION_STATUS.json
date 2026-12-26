@@ -6899,6 +6899,36 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#selected-spatial-points-and-vectors-26-december-2026",
       "limits": "Measurements cover selected finite fixtures. Scalar storage, planar operations, archive copies, aggregate work and cancellation remain separate."
+    },
+    {
+      "id": "spatial-parameter-ownership",
+      "source_base_revision": "bf8b564e1",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Move exact parameters between planar and spatial charts. Borrow planar views and cached native point projections. Expose directed pcurve endpoints without an artificial error path. Validate selected indices and ordered restrictions at their consumers.",
+      "source": "../src/parameter.rs",
+      "regressions": [
+        "point_ordered_parameters_survive_spatial_conversion",
+        "directed_parameter_round_trip",
+        "coordinate_refusal_leaves_later_projections_cold",
+        "graph_replays_projective_images_and_interns_one_source_root"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#spatial-parameter-ownership-and-directed-endpoints-26-december-2026",
+      "limits": "Conversion does not prove membership, incidence or chart compatibility. Replay and evaluation still require valid selectors and supported consumers. Archive timing and I/O code size remain under review."
     }
   ],
   "work_packages": [

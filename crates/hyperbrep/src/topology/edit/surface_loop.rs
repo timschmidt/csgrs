@@ -515,15 +515,13 @@ pub(super) fn winding_on_grid(
             }
             let domain = curve.parameter_domain();
             for contact in crossing.contacts() {
-                let parameter = contact.first().parameter()?;
+                let parameter = Parameter::from(contact.first().parameter()?);
                 for end in [domain.start(), domain.end()] {
-                    if Parameter::from_curve(&parameter)?.compare(&Parameter::from_curve(end)?)?
-                        == Ordering::Equal
-                    {
+                    if parameter.compare(&Parameter::from(end.clone()))? == Ordering::Equal {
                         return Ok(None);
                     }
                 }
-                let derivatives = curve.derivatives_at(&parameter, 1)?;
+                let derivatives = curve.derivatives_at(parameter.curve_parameter(), 1)?;
                 let step = match derivatives[0].coordinate_sign(hypercurve::Axis2::Y)? {
                     hyperreal::RealSign::Positive => 1,
                     hyperreal::RealSign::Negative => -1,

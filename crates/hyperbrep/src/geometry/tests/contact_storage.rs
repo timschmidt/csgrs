@@ -281,8 +281,8 @@ fn contact_storage_disconnected() {
         for (x, y) in [(1, 1), (5, 9)] {
             // The spatial images normalize the three- and five-span
             // source domains to the unit interval.
-            let straight_mid = Parameter::from_real(q(x, 6));
-            let detour_mid = Parameter::from_real(q(y, 10));
+            let straight_mid = Parameter::from(q(x, 6));
+            let detour_mid = Parameter::from(q(y, 10));
             let (s, t) = if swapped {
                 (detour_mid, straight_mid)
             } else {

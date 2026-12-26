@@ -58,8 +58,8 @@ mod meshing;
 ///         ..
 ///     }
 /// ));
-/// let a = Parameter::from_real(left);
-/// let b = Parameter::from_real(right);
+/// let a = Parameter::from(left);
+/// let b = Parameter::from(right);
 /// assert_eq!(a.compare(&b)?, Ordering::Equal);
 /// # Ok::<(), hyperbrep::GeometryError>(())
 /// ```
@@ -93,7 +93,7 @@ fn check_test_predicate_policies(
             panic!("strict scalar comparison unexpectedly decided the angle identity");
         };
         assert_eq!(
-            Parameter::from_real(zero.clone()).compare(&Parameter::from_real(Real::zero())),
+            Parameter::from(zero.clone()).compare(&Parameter::from(Real::zero())),
             Err(GeometryError::PredicateUnresolved { needed, stage })
         );
         assert!(matches!(

@@ -722,7 +722,7 @@ fn axis_plane_sections_are_exact_iso_curves() {
         found[0].compare(&q(1, 2).into()).unwrap(),
         std::cmp::Ordering::Equal
     );
-    let middle = curve.point_at(&Parameter::from_real(q(1, 2))).unwrap();
+    let middle = curve.point_at(&Parameter::from(q(1, 2))).unwrap();
     assert!(middle.coincides_with(&midpoint.into()).unwrap());
     let split = model
         .faces()

@@ -870,9 +870,7 @@ mod quartic_tests {
         assert_eq!(roots.len(), expected);
         for (root, _) in roots {
             assert!(candidates.iter().any(|candidate| {
-                root.compare(&Parameter::from_real(candidate.clone()))
-                    .unwrap()
-                    == Ordering::Equal
+                root.compare(&Parameter::from(candidate.clone())).unwrap() == Ordering::Equal
             }));
         }
     }
@@ -911,7 +909,7 @@ mod quartic_tests {
         let selected = roots[0].0.clone();
         assert!(
             first_proved_equal(candidates, |candidate| {
-                selected.compare(&Parameter::from_real(candidate.clone()))
+                selected.compare(&Parameter::from(candidate.clone()))
             })
             .unwrap()
             .is_none()

@@ -114,7 +114,7 @@ impl ArenaModelBuilder {
                 Direction::Forward => [edge.domain.start(), edge.domain.end()],
                 Direction::Reversed => [edge.domain.end(), edge.domain.start()],
             };
-            for (index, (local, expected)) in [pcurve.domain_start()?, pcurve.domain_end()?]
+            for (index, (local, expected)) in [pcurve.start_parameter(), pcurve.end_parameter()]
                 .into_iter()
                 .zip(expected)
                 .enumerate()
@@ -230,7 +230,7 @@ impl ArenaModelBuilder {
             )
         );
 
-        let pcurve_parameters = [pcurve.domain_start()?, pcurve.domain_end()?];
+        let pcurve_parameters = [pcurve.start_parameter(), pcurve.end_parameter()];
         let expected_edge_parameters = match edge_use.direction {
             Direction::Forward => [edge.domain.start(), edge.domain.end()],
             Direction::Reversed => [edge.domain.end(), edge.domain.start()],

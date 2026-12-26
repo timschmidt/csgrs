@@ -16,6 +16,23 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## HyperBREP parameter ownership and directed endpoints (2026-12-26)
+
+Use `Parameter::from(value)` for a `Real`, `BezierParameter2` or
+`CurveParameter2`. This replaces `Parameter::from_real`. The conversion
+keeps the original chart and selection without checking a curve domain.
+
+`Parameter::curve_parameter()` now borrows the planar value. Pass that
+reference directly to Hypercurve queries. To take ownership, use
+`CurveParameter2::from(parameter)`, or clone the borrowed view if
+the spatial value must remain available.
+
+Replace `pcurve.domain_start()?` and `pcurve.domain_end()?` with
+`pcurve.start_parameter()` and `pcurve.end_parameter()`. Both return
+`Parameter` directly. They follow traversal, so the first can exceed
+the last after reversing a restriction. Keep error handling on point
+evaluation, parameter comparisons, chart maps and range construction.
+
 ## Coplanar triangle reports (2026-12-26)
 
 Match `choose_coplanar_projection` as a predicate outcome. A decided

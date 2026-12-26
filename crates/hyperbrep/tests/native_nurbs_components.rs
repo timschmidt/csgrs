@@ -455,10 +455,7 @@ fn mixed_native_inverse_retains_an_isolated_quintic_parameter() {
     );
     let expected = alpha.affine_image(&3.into(), &5.into()).unwrap();
     assert!(expected.try_real().is_none());
-    assert!(
-        c[2].contains_parameter(&expected.curve_parameter())
-            .unwrap()
-    );
+    assert!(c[2].contains_parameter(expected.curve_parameter()).unwrap());
     assert!(
         curve
             .point_at_component(&c[2], &expected)

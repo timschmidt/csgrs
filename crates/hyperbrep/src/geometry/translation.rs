@@ -220,10 +220,10 @@ mod tests {
         );
         let source =
             Curve3::line(Point3::origin(), Point3::new(1.into(), 0.into(), 0.into())).unwrap();
-        let origin = source.point_at(&Parameter::from_bezier(parameter)).unwrap();
+        let origin = source.point_at(&Parameter::from(parameter)).unwrap();
         let line = Curve3::translation(origin.clone(), Vector3::z()).unwrap();
         let half = (Real::one() / Real::from(2)).unwrap();
-        let midpoint = line.point_at(&Parameter::from_real(half.clone())).unwrap();
+        let midpoint = line.point_at(&Parameter::from(half.clone())).unwrap();
         for axis in [Axis::X, Axis::Y] {
             assert_eq!(
                 midpoint.compare_coordinate(&origin, axis).unwrap(),

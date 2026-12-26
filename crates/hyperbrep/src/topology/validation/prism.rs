@@ -188,11 +188,7 @@ impl ArenaModelBuilder {
                                                 )
                                             }
                                         };
-                                    let range = hypercurve::CurveParameterRange2::try_new(
-                                        edge.domain.start().curve_parameter(),
-                                        edge.domain.end().curve_parameter(),
-                                    )
-                                    .map_err(GeometryError::from)?;
+                                    let range = edge.domain.curve_range()?;
                                     let curve = source
                                         .restrict_source(range)
                                         .map_err(GeometryError::from)?;

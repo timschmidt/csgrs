@@ -961,7 +961,7 @@ mod tests {
                         .unwrap();
                         let valid = real_values_equal(&fraction, &Real::zero()).unwrap()
                             || (height == 0 && weight == 1);
-                        let middle = Parameter::from_real(half.clone());
+                        let middle = Parameter::from(half.clone());
                         let actual = surface
                             .point_at(&uv.point_at(&half.clone().into()).unwrap())
                             .unwrap();

@@ -73,7 +73,7 @@ fn sections(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve>
 
 /// Compare a retained parameter with an independently specified scalar by exact value.
 fn equal(parameter: &Parameter, expected: Real) -> bool {
-    parameter.compare(&Parameter::from_real(expected)).unwrap() == Ordering::Equal
+    parameter.compare(&Parameter::from(expected)).unwrap() == Ordering::Equal
 }
 
 /// Decode and validate a fresh model, then require byte-identical JSON on export.
@@ -312,7 +312,7 @@ fn axis_aligned_plane_cut_meets_the_branch_end_exactly() {
         assert_eq!(
             found[0]
                 .parameter
-                .compare(&Parameter::from_real(q(1, 2)))
+                .compare(&Parameter::from(q(1, 2)))
                 .unwrap(),
             Ordering::Equal
         );
@@ -429,7 +429,7 @@ fn tensor_image_meets_a_plane_through_crossing_axis_components() {
         assert!(points.iter().any(|contact| {
             contact
                 .parameter
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap()
                 == Ordering::Equal
                 && contact.point.coincides_with(&point.clone().into()).unwrap()

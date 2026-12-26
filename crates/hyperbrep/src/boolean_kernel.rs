@@ -1665,7 +1665,7 @@ fn atomize_edge(
                     &edge.domain().represented_domain()?,
                 )?;
                 for value in visits.values() {
-                    push_geometry(&mut lifted, crate::Parameter::from_real(value))?;
+                    push_geometry(&mut lifted, crate::Parameter::from(value))?;
                 }
             }
             lifted
@@ -1703,10 +1703,7 @@ fn append_edge_visits(
         CurveParameterLocation::Parameters(visits) => append_geometry(parameters, visits),
         CurveParameterLocation::EntireDomain => Err(GeometryError::UnsupportedIntersection),
         CurveParameterLocation::Components(components) => {
-            let clip = hypercurve::CurveParameterRange2::try_new(
-                domain.start().curve_parameter(),
-                domain.end().curve_parameter(),
-            )?;
+            let clip = domain.curve_range()?;
             for component in components {
                 let Some(hit) =
                     component.affine_image_restricted(&Real::one(), &Real::zero(), &clip)?
@@ -3938,8 +3935,8 @@ fn retained_curve_face_intervals(
                                 break;
                             };
                             let abscissa = certified.x().clone();
-                            if crate::Parameter::from_curve(parameter)?
-                                .compare(&crate::Parameter::from_real(abscissa.clone()))?
+                            if crate::Parameter::from(parameter.clone())
+                                .compare(&crate::Parameter::from(abscissa.clone()))?
                                 != Ordering::Equal
                             {
                                 break;
@@ -3953,15 +3950,12 @@ fn retained_curve_face_intervals(
                 },
             };
             let (pcurve_start, pcurve_end) = if let Some((start, end)) = represented {
-                (
-                    crate::Parameter::from_real(start),
-                    crate::Parameter::from_real(end),
-                )
+                (crate::Parameter::from(start), crate::Parameter::from(end))
             } else {
                 let range = fragment.parameter_range()?;
                 (
-                    crate::Parameter::from_curve(range.start())?,
-                    crate::Parameter::from_curve(range.end())?,
+                    crate::Parameter::from(range.start().clone()),
+                    crate::Parameter::from(range.end().clone()),
                 )
             };
             // Hypercurve's closed-set trim proves the complete retained
@@ -4066,7 +4060,7 @@ fn retained_spatial_parameter(
             }
         }
     }
-    carrier.spatial_parameter_at(&parameter.curve_parameter())
+    carrier.spatial_parameter_at(parameter.curve_parameter())
 }
 
 /// Recover source edge uses from the contact point in the face chart. Prepared planar
@@ -4175,7 +4169,7 @@ fn model_boundary_contacts(
                     let edge_parameter = match (canonical_surface, observed_parameter.try_real()) {
                         (Some(surface), Some(value)) => {
                             canonical_surface_edge_parameter(surface, &curve, value)?
-                                .map(crate::Parameter::from_real)
+                                .map(crate::Parameter::from)
                                 .unwrap_or(observed_parameter)
                         }
                         // The original boundary inverse and edge correspondence
@@ -4247,7 +4241,7 @@ fn canonical_isolated_edge_parameter(
         // The boundary mapper already supplied an exact represented value.
         // Reuse it only after equality with a retained contact is proved; the
         // absence of a stored scalar view is not proof that this view is wrong.
-        let observed_parameter = crate::Parameter::from_real(observed.clone());
+        let observed_parameter = crate::Parameter::from(observed.clone());
         let found = crate::geometry::any_proved(points.iter().map(|point| {
             point
                 .parameter
@@ -7635,7 +7629,7 @@ mod tests {
         let result = builder.finish().unwrap();
         let usage = result.edge_uses().next().unwrap().1;
         let edge = result.edge(usage.edge()).unwrap();
-        let parameter = crate::Parameter::from_real(half.clone());
+        let parameter = crate::Parameter::from(half.clone());
         let spatial = result
             .curve(edge.curve())
             .unwrap()
@@ -7777,7 +7771,7 @@ mod tests {
         .unwrap()
         .isolate_unit_interval_roots()
         .unwrap();
-        let alpha = crate::Parameter::from_curve(&roots[0].clone().into()).unwrap();
+        let alpha = crate::Parameter::from(roots[0].clone());
         let (model, _) = model.split_edge(edge, alpha.clone()).unwrap();
         let mut builder = ArenaModelBuilder::new();
         let copied = copy_selected_face(

@@ -64,8 +64,8 @@ impl SurfaceIntersectionPcurve {
         let curve_domain = curve.parameter_domain();
         Ok(Self {
             domain: ParameterRange::new(
-                Parameter::from_curve(curve_domain.start())?,
-                Parameter::from_curve(curve_domain.end())?,
+                Parameter::from(curve_domain.start().clone()),
+                Parameter::from(curve_domain.end().clone()),
             )?,
             source_scale: Real::one(),
             source_offset: Real::zero(),
@@ -177,7 +177,7 @@ impl SurfaceIntersectionPcurve {
                     Err(GeometryError::UnsupportedIntersection)
                 }
                 SurfaceIntersectionPcurveMapping::RetainedCurve { curve } => {
-                    Ok(curve.point_at(&source.curve_parameter())?)
+                    Ok(curve.point_at(source.curve_parameter())?)
                 }
                 SurfaceIntersectionPcurveMapping::PlaneProjection {
                     spatial,
@@ -194,11 +194,11 @@ impl SurfaceIntersectionPcurve {
                         let projected = image.materialize_plane_projection(origin, u, v)?;
                         let local =
                             source.affine_image(&image.source_scale, &image.source_offset)?;
-                        return Ok(projected.curve.point_at(&local.curve_parameter())?);
+                        return Ok(projected.curve.point_at(local.curve_parameter())?);
                     }
                     let projected = project_curve_to_plane_frame(spatial, origin, u, v)?
                         .ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
-                    Ok(projected.point_at(&source.curve_parameter())?)
+                    Ok(projected.point_at(source.curve_parameter())?)
                 }
                 SurfaceIntersectionPcurveMapping::LinearPlaneSection {
                     profile,
@@ -238,14 +238,13 @@ impl SurfaceIntersectionPcurve {
                             .affine_coefficients()
                             .ok_or(GeometryError::UnsupportedPcurveContour)?;
                         let inverse = (Real::one() / scale).map_err(GeometryError::Numeric)?;
-                        let local = source
-                            .affine_image(&inverse, &(-offset * &inverse))?
-                            .curve_parameter();
+                        let mapped = source.affine_image(&inverse, &(-offset * &inverse))?;
+                        let local = mapped.curve_parameter();
                         let domain = carrier.curve.parameter_domain();
                         if local.compare(domain.start())? != Ordering::Less
                             && local.compare(domain.end())? != Ordering::Greater
                         {
-                            return Ok(carrier.curve.point_at(&local)?);
+                            return Ok(carrier.curve.point_at(local)?);
                         }
                     }
                     Err(GeometryError::ParameterOutsideDomain)
@@ -507,10 +506,7 @@ impl SurfaceIntersectionPcurve {
         let range = self
             .domain
             .affine_image(&self.source_scale, &self.source_offset)?;
-        let range = hypercurve::CurveParameterRange2::try_new(
-            range.start().curve_parameter(),
-            range.end().curve_parameter(),
-        )?;
+        let range = range.curve_range()?;
         let curve = match &self.mapping {
             SurfaceIntersectionPcurveMapping::RetainedCurve { curve } => {
                 let domain = curve.parameter_domain();
@@ -746,7 +742,7 @@ impl MaterializedSurfacePcurve {
             }
             match &self.correspondence {
                 SurfacePcurveCorrespondence::Affine { scale, offset } => {
-                    Parameter::from_curve(parameter)?.affine_image(scale, offset)
+                    Parameter::from(parameter.clone()).affine_image(scale, offset)
                 }
                 SurfacePcurveCorrespondence::AngularSweep {
                     spatial_start,

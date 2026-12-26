@@ -187,8 +187,7 @@ fn intersect_projected(
     let mut points = Vec::new();
     let mut overlaps = Vec::new();
     for contact in intersection.contacts() {
-        let source = contact.first().parameter()?;
-        let parameter = Parameter::from_curve(&source)?;
+        let parameter = Parameter::from(contact.first().parameter()?);
         if !domain.contains(&parameter)? {
             continue;
         }
@@ -202,7 +201,7 @@ fn intersect_projected(
             }
             _ => classify_one_sided(
                 &projected,
-                &source,
+                parameter.curve_parameter(),
                 &profile,
                 &contact.second().parameter()?,
             )?,
@@ -213,33 +212,32 @@ fn intersect_projected(
             kind,
         });
     }
-    let mut append_range = |index,
-                            range: &hypercurve::CurveParameterRange2|
-     -> GeometryResult<()> {
-        let first = Parameter::from_curve(&projected.parameter_from_span(index, range.start())?)?;
-        let second = Parameter::from_curve(&projected.parameter_from_span(index, range.end())?)?;
-        let (mut start, mut end) = if first.compare(&second)? == Ordering::Greater {
-            (second, first)
-        } else {
-            (first, second)
+    let mut append_range =
+        |index, range: &hypercurve::CurveParameterRange2| -> GeometryResult<()> {
+            let first = Parameter::from(projected.parameter_from_span(index, range.start())?);
+            let second = Parameter::from(projected.parameter_from_span(index, range.end())?);
+            let (mut start, mut end) = if first.compare(&second)? == Ordering::Greater {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            if start.compare(domain.start())? == Ordering::Less {
+                start = domain.start().clone();
+            }
+            if end.compare(domain.end())? == Ordering::Greater {
+                end = domain.end().clone();
+            }
+            match start.compare(&end)? {
+                Ordering::Less => overlaps.push(ParameterRange::new(start, end)?),
+                Ordering::Equal => points.push(CurveSurfacePoint {
+                    point: curve.point_at(&start)?,
+                    parameter: start,
+                    kind: CurveSurfaceContactKind::Boundary,
+                }),
+                Ordering::Greater => {}
+            }
+            Ok(())
         };
-        if start.compare(domain.start())? == Ordering::Less {
-            start = domain.start().clone();
-        }
-        if end.compare(domain.end())? == Ordering::Greater {
-            end = domain.end().clone();
-        }
-        match start.compare(&end)? {
-            Ordering::Less => overlaps.push(ParameterRange::new(start, end)?),
-            Ordering::Equal => points.push(CurveSurfacePoint {
-                point: curve.point_at(&start)?,
-                parameter: start,
-                kind: CurveSurfaceContactKind::Boundary,
-            }),
-            Ordering::Greater => {}
-        }
-        Ok(())
-    };
     for overlap in intersection.overlaps() {
         if !overlap.includes_start() || !overlap.includes_end() {
             return Err(GeometryError::UnsupportedIntersection);

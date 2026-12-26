@@ -27,7 +27,7 @@ fn line(start: Point3, end: Point3) -> Curve3 {
 
 /// Require a strict comparison between a retained parameter and an independent exact value.
 fn equal(parameter: &Parameter, expected: Real) -> bool {
-    parameter.compare(&Parameter::from_real(expected)).unwrap() == Ordering::Equal
+    parameter.compare(&Parameter::from(expected)).unwrap() == Ordering::Equal
 }
 
 /// Extract isolated contacts and replay each parameter on both spatial curves.
@@ -494,14 +494,14 @@ fn rational_curve_pierces_a_planar_image_at_a_selected_parameter() {
     assert_eq!(
         found[0]
             .second
-            .compare(&Parameter::from_real(q(79, 100)))
+            .compare(&Parameter::from(q(79, 100)))
             .unwrap(),
         Ordering::Greater
     );
     assert_eq!(
         found[0]
             .second
-            .compare(&Parameter::from_real(q(80, 100)))
+            .compare(&Parameter::from(q(80, 100)))
             .unwrap(),
         Ordering::Less
     );
@@ -1050,7 +1050,7 @@ fn circles_meet_rational_curves_at_cube_root_contacts() {
         .expect("certified scalar parameter")
         .clone();
     assert!(equal(
-        &Parameter::from_real(&s * &s * &s),
+        &Parameter::from(&s * &s * &s),
         (Real::from(32) / Real::from(125)).unwrap()
     ));
     assert!(

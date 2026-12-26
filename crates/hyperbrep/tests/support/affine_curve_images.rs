@@ -163,9 +163,7 @@ pub fn affine_images_cover_native_and_retained_families() {
             + source.domain().end().try_real().unwrap())
             / Real::from(2))
         .unwrap();
-        let midpoint = image
-            .point_at(&Parameter::from_real(middle.clone()))
-            .unwrap();
+        let midpoint = image.point_at(&Parameter::from(middle.clone())).unwrap();
         let (left, right) = image.split_at(&middle).unwrap();
         assert!(
             left.point_at(left.domain().end())

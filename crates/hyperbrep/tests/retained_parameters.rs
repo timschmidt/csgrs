@@ -30,11 +30,11 @@ fn parameters(curve: &Curve3, query: &Point3) -> Vec<Parameter> {
 /// Independently certify both strict bounds on one selected parameter.
 fn assert_between(parameter: &Parameter, lower: Real, upper: Real) {
     assert_eq!(
-        parameter.compare(&Parameter::from_real(lower)).unwrap(),
+        parameter.compare(&Parameter::from(lower)).unwrap(),
         Ordering::Greater
     );
     assert_eq!(
-        parameter.compare(&Parameter::from_real(upper)).unwrap(),
+        parameter.compare(&Parameter::from(upper)).unwrap(),
         Ordering::Less
     );
 }
@@ -210,8 +210,8 @@ fn retained_inverse_queries_retry_after_a_denied_refinement() {
 #[test]
 fn parameter_comparison_rejects_ambient_approximate_equality() {
     let difference = tiny_positive_difference();
-    let first = Parameter::from_real(Real::one());
-    let second = Parameter::from_real(Real::one() + difference);
+    let first = Parameter::from(Real::one());
+    let second = Parameter::from(Real::one() + difference);
     assert!(matches!(
         first.compare(&second),
         Err(GeometryError::PredicateUnresolved { .. })
@@ -270,7 +270,7 @@ fn selected_spatial_line_inverses_keep_joint_fields_and_all_coordinates() {
         .collect();
     let selector = Curve3::rational_bezier(controls, vec![Real::one(); 6]).unwrap();
     let alpha = parameters(&selector, &Point3::origin())[0].clone();
-    let parameter = Parameter::from_real(Real::zero());
+    let parameter = Parameter::from(Real::zero());
     let source = Curve3::line(Point3::origin(), Point3::new(2.into(), 1.into(), 3.into())).unwrap();
     let alpha_point = source.point_at(&alpha).unwrap();
     assert!(alpha_point.try_coordinates().is_none());
@@ -493,7 +493,7 @@ fn circular_and_rotation_inverse_dispatch_keeps_exact_phase() {
     )
     .unwrap();
     let query = Point3::new(3.into(), 4.into(), 0.into());
-    let expected = Parameter::from_real(rational(4, 3).atan().unwrap());
+    let expected = Parameter::from(rational(4, 3).atan().unwrap());
     for policy in [
         hypercurve::PredicatePolicy::STRICT,
         hypercurve::PredicatePolicy::APPROXIMATE_512,
@@ -840,7 +840,7 @@ fn full_turn_inverse_keeps_both_parameter_pairs_at_a_transverse_crossing() {
 
     let start = Real::from(2).sqrt().unwrap();
     let end = &start + Real::tau();
-    let half = Parameter::from_real(rational(1, 2));
+    let half = Parameter::from(rational(1, 2));
     for curve in [
         Curve3::circle_arc(
             Point3::origin(),

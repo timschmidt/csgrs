@@ -96,7 +96,7 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
         assert_eq!(
             point
                 .parameter
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap(),
             Ordering::Equal
         );
@@ -107,11 +107,11 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
 /// Require that a selected parameter lies strictly between independently supplied bounds.
 fn assert_between(parameter: &Parameter, low: Real, high: Real) {
     assert_eq!(
-        parameter.compare(&Parameter::from_real(low)).unwrap(),
+        parameter.compare(&Parameter::from(low)).unwrap(),
         Ordering::Greater
     );
     assert_eq!(
-        parameter.compare(&Parameter::from_real(high)).unwrap(),
+        parameter.compare(&Parameter::from(high)).unwrap(),
         Ordering::Less
     );
 }
@@ -463,10 +463,7 @@ fn cubic_cylinder_contacts_are_selected_roots_that_split_and_replay() {
     for (point, expected) in points.iter().zip([q(1, 2) - &s, q(1, 2) + &s]) {
         assert_eq!(point.kind, Simple);
         assert_eq!(
-            point
-                .parameter
-                .compare(&Parameter::from_real(expected))
-                .unwrap(),
+            point.parameter.compare(&Parameter::from(expected)).unwrap(),
             Ordering::Equal
         );
     }

@@ -154,7 +154,7 @@ fn verify_bezier_locations(
         // One unit-chart span: local and authored parameters agree.
         let parameter = location.local_parameter();
         let incident = if point.try_coordinates().is_none() {
-            let selected = Parameter::from_curve(parameter)?;
+            let selected = Parameter::from(parameter.clone());
             // A complete planar inverse only proposes spatial candidates.
             // The original three-coordinate image validates each one.
             curve.point_at(&selected)?.coincides_with(point)?
@@ -200,14 +200,7 @@ fn verify_bezier_locations(
                 .coincides_with(&query.into())?
         };
         if incident {
-            push_geometry(
-                &mut parameters,
-                if let Some(native) = parameter.as_bezier_parameter() {
-                    Parameter::from_bezier(native.clone())
-                } else {
-                    Parameter::from_curve(parameter)?
-                },
-            )?;
+            push_geometry(&mut parameters, Parameter::from(parameter.clone()))?;
         }
     }
     if parameters.is_empty() {
@@ -309,7 +302,7 @@ pub(super) fn locate_nurbs_parameters(
             for parameter in &parameters {
                 if range.contains(parameter)? {
                     append(hypercurve::CurveParameterSet2::Single(
-                        parameter.affine_image(&inverse, &offset)?.curve_parameter(),
+                        parameter.affine_image(&inverse, &offset)?.into(),
                     ))?;
                 }
             }
@@ -509,8 +502,8 @@ fn ellipse_arc_parameters_at_point(
 fn angular_visits(parameters: AngularLifts) -> GeometryResult<CurveParameterLocation> {
     let visits = match parameters {
         AngularLifts::Empty => return Ok(CurveParameterLocation::None),
-        AngularLifts::Single(value) => geometry_vec([Parameter::from_real(value)])?,
-        AngularLifts::Seam(pair) => geometry_vec(pair.map(Parameter::from_real))?,
+        AngularLifts::Single(value) => geometry_vec([Parameter::from(value)])?,
+        AngularLifts::Seam(pair) => geometry_vec(pair.map(Parameter::from))?,
     };
     Ok(CurveParameterLocation::Parameters(visits))
 }

@@ -119,7 +119,7 @@ impl TensorCurve3 {
                     if vanishes(uv, &pullbacks[others[0]])? && vanishes(uv, &pullbacks[others[1]])?
                     {
                         push(
-                            Parameter::from_curve(&contact.first().parameter()?)?
+                            Parameter::from(contact.first().parameter()?)
                                 .affine_image(&inverse, &offset)?,
                         )?;
                     }
@@ -139,7 +139,7 @@ impl TensorCurve3 {
                         hypercurve::CurvePointLocations2::Locations(locations) => {
                             for location in locations {
                                 push(
-                                    Parameter::from_curve(&location.parameter()?)?
+                                    Parameter::from(location.parameter()?)
                                         .affine_image(&inverse, &offset)?,
                                 )?;
                             }
@@ -221,8 +221,8 @@ impl TensorCurve3 {
             };
             let mut found: Vec<Parameter> = Vec::new();
             for location in locations {
-                let parameter = Parameter::from_curve(&location.parameter()?)?
-                    .affine_image(&inverse, &offset)?;
+                let parameter =
+                    Parameter::from(location.parameter()?).affine_image(&inverse, &offset)?;
                 if !curve.domain().contains(&parameter)?
                     || !curve.point_at(&parameter)?.coincides_with(point)?
                 {

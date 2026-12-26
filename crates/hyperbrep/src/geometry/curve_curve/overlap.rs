@@ -181,11 +181,12 @@ impl CurveCurveOverlap {
                     } else {
                         (&charts[1], &charts[0])
                     };
-                    let local = src.inverse(value)?.curve_parameter();
+                    let mapped = src.inverse(value)?;
+                    let local = mapped.curve_parameter();
                     let paired = if forward {
-                        component.second_parameter(&local)?
+                        component.second_parameter(local)?
                     } else {
-                        component.first_parameter(&local)?
+                        component.first_parameter(local)?
                     }
                     .ok_or(GeometryError::UnsupportedIntersection)?;
                     dst.apply(&paired.into())?

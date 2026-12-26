@@ -7,15 +7,20 @@ use hyperlimit::{PredicateOutcome, compare_reals};
 
 use crate::{GeometryError, GeometryResult, Real};
 
-/// An exact authored value or a certified selected algebraic parameter.
+/// An exact scalar, selected field value or point-ordered curve parameter.
+///
+/// Use [`From`] to move a [`Real`], [`BezierParameter2`] or [`CurveParameter2`]
+/// into a spatial query. This preserves the definition and its chart.
+/// Conversion alone proves neither domain membership nor incidence.
 ///
 /// Spatial inverse queries retain the selected root even when it has no
 /// stored [`Real`] representation. Root arithmetic, comparison and chart
 /// transport reuse Hypercurve and Hypersolve's existing authority. This type
 /// does not introduce another coefficient scalar.
 ///
-/// Mathematical comparison is fallible; structural inequality is not proof
-/// that two parameters differ. Use [`Self::compare`] for exact ordering.
+/// Mathematical comparison can fail for incompatible charts or when a
+/// predicate remains undecided. Different definitions can be equal.
+/// Use [`Self::compare`] for exact ordering.
 /// [`crate::Curve3::point_at`] retains selected images for lines and rational
 /// curves. Topology trim ranges and exact edge subdivision also preserve these
 /// parameters. Native coefficient subdivision, angular conic evaluation and
@@ -28,17 +33,10 @@ pub struct Parameter {
 }
 
 impl Parameter {
-    /// Retains an authored exact scalar without conversion.
-    pub fn from_real(value: Real) -> Self {
-        Self {
-            value: value.into(),
-        }
-    }
-
     /// Borrows a stored scalar, without reconstructing or approximating a root.
     ///
-    /// `None` means this view is unavailable, not that the parameter is invalid
-    /// or inexact.
+    /// `None` leaves the original selected value intact. A stored scalar
+    /// belongs to its chart and carries no proof of incidence on another curve.
     pub fn try_real(&self) -> Option<&Real> {
         self.value.scalar()
     }
@@ -63,32 +61,19 @@ impl Parameter {
         })
     }
 
-    /// Wrap a represented or isolated Bézier parameter without changing its basis.
-    pub(crate) fn from_bezier(value: BezierParameter2) -> Self {
-        Self {
-            value: value.into(),
-        }
-    }
-
-    /// Borrow and clone a retained planar parameter. This conversion currently always succeeds.
-    pub(crate) fn from_curve(value: &hypercurve::CurveParameter2) -> GeometryResult<Self> {
-        Ok(Self {
-            value: value.clone(),
-        })
-    }
-
-    /// Returns the retained Hypercurve parameter for consuming materialized
-    /// pcurves and constructing joint parameter images. This preserves the
-    /// original exact source; it does not reconstruct scalar coordinates or
-    /// certify membership in a different curve's domain.
-    pub fn curve_parameter(&self) -> hypercurve::CurveParameter2 {
-        self.value.clone()
+    /// Borrow the original Hypercurve chart, including its selected field
+    /// or point-order evidence. This does not establish membership in a
+    /// particular curve domain. Use `CurveParameter2::from(parameter)`
+    /// to transfer ownership when the spatial value is no longer needed.
+    pub const fn curve_parameter(&self) -> &CurveParameter2 {
+        &self.value
     }
 
     /// Returns `scale * self + offset` in the same selected source field.
     ///
-    /// This transports exact parameters between curve charts, including
-    /// reversal, without reconstructing or rounding independent coordinates.
+    /// Scalar charts transport selected fields without rounding. Point-ordered
+    /// charts accept identity. A chord also supports negation about zero,
+    /// which reverses its order. Other unavailable maps propagate a planar error.
     /// The result is not a domain-membership or incidence certificate.
     pub fn affine_image(&self, scale: &Real, offset: &Real) -> GeometryResult<Self> {
         crate::context::strict(|| {
@@ -102,7 +87,21 @@ impl Parameter {
 impl From<Real> for Parameter {
     /// Move the authored scalar into the retained parameter.
     fn from(value: Real) -> Self {
-        Self::from_real(value)
+        Self::from(CurveParameter2::from(value))
+    }
+}
+
+impl From<BezierParameter2> for Parameter {
+    /// Retain the scalar or isolated root without changing its parameter basis.
+    fn from(value: BezierParameter2) -> Self {
+        Self::from(CurveParameter2::from(value))
+    }
+}
+
+impl From<Parameter> for CurveParameter2 {
+    /// Recover the original chart and selector without rebuilding or evaluating them.
+    fn from(parameter: Parameter) -> Self {
+        parameter.value
     }
 }
 
@@ -163,7 +162,7 @@ impl ParameterRange {
 
     /// Check a represented scalar against the retained endpoints under strict ordering.
     pub(crate) fn contains_real(&self, parameter: &Real) -> GeometryResult<bool> {
-        self.contains(&Parameter::from_real(parameter.clone()))
+        self.contains(&Parameter::from(parameter.clone()))
     }
 
     /// Map both endpoints, restore increasing order for a reversed chart, and reject a collapsed range.
@@ -174,6 +173,16 @@ impl ParameterRange {
             std::mem::swap(&mut start, &mut end);
         }
         Self::new(start, end)
+    }
+
+    /// Request a closed interval in the planar chart. Hypercurve checks
+    /// the order of the original endpoints under the active policy and
+    /// propagates any chart or predicate failure.
+    pub(crate) fn curve_range(&self) -> GeometryResult<hypercurve::CurveParameterRange2> {
+        Ok(hypercurve::CurveParameterRange2::try_new(
+            self.start.value.clone(),
+            self.end.value.clone(),
+        )?)
     }
 
     /// Borrows both endpoints when stored scalar views are available.

@@ -161,9 +161,9 @@ fn recover_radial_turn(
             root_candidates::exact_root_candidates(&residual)?,
         )?;
     }
-    let selected = Parameter::from_bezier(hypercurve::BezierParameter2::Algebraic(root));
+    let selected = Parameter::from(hypercurve::BezierParameter2::Algebraic(root));
     root_candidates::first_proved_equal(candidates, |value| {
-        selected.compare(&Parameter::from_real(value.clone()))
+        selected.compare(&Parameter::from(value.clone()))
     })?
     .ok_or(GeometryError::UnrepresentableParameter)
 }
@@ -239,9 +239,9 @@ impl Surface {
                     return Ok(None);
                 };
                 for span in spans {
-                    if Parameter::from_real(&span.start + &span.length).compare(range.start())?
+                    if Parameter::from(&span.start + &span.length).compare(range.start())?
                         != Ordering::Greater
-                        || Parameter::from_real(span.start.clone()).compare(range.end())?
+                        || Parameter::from(span.start.clone()).compare(range.end())?
                             != Ordering::Less
                     {
                         continue;
@@ -256,7 +256,7 @@ impl Surface {
                         return Ok(None);
                     };
                     for cut in radial.axis_monotone_parameters(hypercurve::Axis2::X)? {
-                        if !range.contains(&span.global(Parameter::from_bezier(cut.clone()))?)? {
+                        if !range.contains(&span.global(Parameter::from(cut.clone()))?)? {
                             continue;
                         }
                         let local = match cut {
@@ -328,8 +328,8 @@ fn intersect_spans(
     for span in curve_spans {
         let local_unit = || -> GeometryResult<ParameterRange> {
             ParameterRange::new(
-                span.global(Parameter::from_real(Real::zero()))?,
-                span.global(Parameter::from_real(Real::one()))?,
+                span.global(Parameter::from(Real::zero()))?,
+                span.global(Parameter::from(Real::one()))?,
             )
         };
         let image = match image(&span.controls, surface)? {
@@ -358,7 +358,7 @@ fn intersect_spans(
             crate::error::require_complete_intersection(&intersection)?;
             for contact in intersection.contacts() {
                 let local = contact.first().parameter()?;
-                let parameter = span.global(Parameter::from_curve(&local)?)?;
+                let parameter = span.global(Parameter::from(local.clone()))?;
                 if !domain.contains(&parameter)? {
                     continue;
                 }
@@ -385,12 +385,12 @@ fn intersect_spans(
             // to the promoted span and are mapped back through the image.
             let mut append_range =
                 |index, range: &hypercurve::CurveParameterRange2| -> GeometryResult<()> {
-                    let first = span.global(Parameter::from_curve(
-                        &image.parameter_from_span(index, range.start())?,
-                    )?)?;
-                    let second = span.global(Parameter::from_curve(
-                        &image.parameter_from_span(index, range.end())?,
-                    )?)?;
+                    let first = span.global(Parameter::from(
+                        image.parameter_from_span(index, range.start())?,
+                    ))?;
+                    let second = span.global(Parameter::from(
+                        image.parameter_from_span(index, range.end())?,
+                    ))?;
                     let (start, end) = if first.compare(&second)? == Ordering::Greater {
                         (second, first)
                     } else {

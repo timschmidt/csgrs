@@ -372,8 +372,8 @@ fn section_tiled_by_boundary(
     trace: &Curve2,
 ) -> Result<bool, BuildError> {
     let increasing = |range: &hypercurve::CurveParameterRange2| {
-        let a = crate::Parameter::from_curve(range.start())?;
-        let b = crate::Parameter::from_curve(range.end())?;
+        let a = crate::Parameter::from(range.start().clone());
+        let b = crate::Parameter::from(range.end().clone());
         Ok::<_, GeometryError>(if a.compare(&b)?.is_gt() {
             (b, a)
         } else {
@@ -397,12 +397,11 @@ fn covers_whole_domain(
     curve: &hypercurve::Curve2,
 ) -> Result<bool, BuildError> {
     let domain = curve.parameter_domain();
-    let parameter = |value: &hypercurve::CurveParameter2| crate::Parameter::from_curve(value);
     let (start, end, lower, upper) = (
-        parameter(range.start())?,
-        parameter(range.end())?,
-        parameter(domain.start())?,
-        parameter(domain.end())?,
+        crate::Parameter::from(range.start().clone()),
+        crate::Parameter::from(range.end().clone()),
+        crate::Parameter::from(domain.start().clone()),
+        crate::Parameter::from(domain.end().clone()),
     );
     let equal = |a: &crate::Parameter, b: &crate::Parameter| -> Result<bool, BuildError> {
         Ok(a.compare(b)? == std::cmp::Ordering::Equal)

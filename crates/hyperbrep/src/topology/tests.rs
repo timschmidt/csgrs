@@ -184,7 +184,7 @@ fn angular_sweep_correspondence_certifies_a_complete_planar_circle() {
     let (model, uses) = planar_circle_model();
     let half = (Real::one() / r(2)).unwrap();
     let first_parameter = model
-        .edge_parameter_at(uses[0], &crate::Parameter::from_real(half.clone()))
+        .edge_parameter_at(uses[0], &crate::Parameter::from(half.clone()))
         .unwrap();
     let first_use = model.edge_use(uses[0]).unwrap();
     let edge = model.edge(first_use.edge()).unwrap();
@@ -197,7 +197,7 @@ fn angular_sweep_correspondence_certifies_a_complete_planar_circle() {
     let surface_parameter = model
         .pcurve(first_use.pcurve())
         .unwrap()
-        .point_at(&crate::Parameter::from_real(half.clone()))
+        .point_at(&crate::Parameter::from(half.clone()))
         .unwrap();
     let from_face = model
         .surface(face.surface())
@@ -224,7 +224,7 @@ fn angular_sweep_correspondence_certifies_a_complete_planar_circle() {
         .unwrap();
     assert_eq!(
         decoded
-            .edge_parameter_at(uses[0], &crate::Parameter::from_real(half))
+            .edge_parameter_at(uses[0], &crate::Parameter::from(half))
             .unwrap()
             .compare(&first_parameter)
             .unwrap(),

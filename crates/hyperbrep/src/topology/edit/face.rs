@@ -164,7 +164,7 @@ impl ArenaModel {
                     .ok_or(GeometryError::UnrepresentableParameter)?;
                 if edge
                     .domain
-                    .contains(&crate::Parameter::from_real(parameter.clone()))?
+                    .contains(&crate::Parameter::from(parameter.clone()))?
                     && decided_model_order(compare_reals(
                         &parameter,
                         (edge.domain.start())

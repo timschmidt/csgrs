@@ -1258,7 +1258,7 @@ fn main() {
     )
     .expect("benchmark oblique plane");
     let midpoint = (Real::one() / Real::from(2)).expect("exact benchmark midpoint");
-    let midpoint_parameter = hyperbrep::Parameter::from_real(midpoint.clone());
+    let midpoint_parameter = hyperbrep::Parameter::from(midpoint.clone());
     let started = Instant::now();
     let mut checksum = 0_usize;
     for _ in 0..SPLINE_ITERATIONS {

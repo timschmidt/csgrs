@@ -25,7 +25,7 @@ fn control_storage_publication() {
             CurveGeometry3::Nurbs(c) => &c.homogeneous_controls,
             _ => unreachable!(),
         };
-        let mid = Parameter::from_real(if spline { r(4) } else { q(1, 2) });
+        let mid = Parameter::from(if spline { r(4) } else { q(1, 2) });
         let run = || curve.point_at(&mid);
         exhausted::<HomogeneousPoint3, _>(0, run);
         assert!(cache.get().is_none());
@@ -44,7 +44,7 @@ fn control_storage_publication() {
 fn control_storage_derivative() {
     for spline in [false, true] {
         let curve = profile(spline);
-        let mid = Parameter::from_real(if spline { r(4) } else { q(1, 2) });
+        let mid = Parameter::from(if spline { r(4) } else { q(1, 2) });
         curve.point_at(&mid).unwrap();
         let run = || curve.derivative_at(&mid, 3);
         if spline {
@@ -287,7 +287,7 @@ fn control_storage_dispatch() {
                     let curve = profile(spline);
                     let (surface, mid) = patch(spline);
                     let uv = retained_uv(&mid);
-                    let t = Parameter::from_real(mid.x.clone());
+                    let t = Parameter::from(mid.x.clone());
                     for _ in 0..2 {
                         dispatch_trace::reset();
                         dispatch_trace::with_recording(|| match operation {
@@ -322,8 +322,8 @@ fn control_storage_line_projection() {
     let line = Curve3::line(p(2, 0, -2), p(2, 6, -2)).unwrap();
     for spline in [false, true] {
         let curve = profile(spline);
-        let mid = Parameter::from_real(if spline { r(4) } else { q(1, 2) });
-        let along = Parameter::from_real(q(2, 3));
+        let mid = Parameter::from(if spline { r(4) } else { q(1, 2) });
+        let along = Parameter::from(q(2, 3));
         for (a, b, t, s) in [(&line, &curve, &along, &mid), (&curve, &line, &mid, &along)] {
             let run = || a.intersect_curve(b);
             for i in 0..2 {
@@ -510,10 +510,10 @@ fn crossing_net(quadratic: bool) -> Curve3 {
 fn control_storage_pair_projection() {
     for spline in [false, true] {
         let curve = profile(spline);
-        let mid = Parameter::from_real(if spline { r(4) } else { q(1, 2) });
+        let mid = Parameter::from(if spline { r(4) } else { q(1, 2) });
         for quadratic in [false, true] {
             let other = crossing_net(quadratic);
-            let along = Parameter::from_real(if quadratic { r(1) } else { q(2, 3) });
+            let along = Parameter::from(if quadratic { r(1) } else { q(2, 3) });
             for (a, b, t, s) in [
                 (&other, &curve, &along, &mid),
                 (&curve, &other, &mid, &along),

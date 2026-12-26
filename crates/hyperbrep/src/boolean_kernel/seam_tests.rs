@@ -950,7 +950,7 @@ fn selected_abscissa(scale: i32) -> crate::Parameter {
     .isolate_unit_interval_roots()
     .unwrap();
     assert_eq!(roots.len(), 1);
-    crate::Parameter::from_curve(&roots[0].clone().into()).unwrap()
+    crate::Parameter::from(roots[0].clone())
 }
 
 /// Only an inconclusive duplicate test permits the reverse orientation
@@ -1340,7 +1340,7 @@ fn stitch_visit_storage_retry() {
 fn ordered_cut_storage_retry() {
     use crate::reservation::with_refused_reservation;
     for new in [1, 3] {
-        let mut cuts = vec![crate::Parameter::from_real(2.into())];
+        let mut cuts = vec![crate::Parameter::from(Real::from(2))];
         let insert = |cuts: &mut Vec<_>| insert_descending_parameter(cuts, Real::from(new).into());
         assert_eq!(
             with_refused_reservation::<crate::Parameter, _>(0, || insert(&mut cuts)),
@@ -1514,7 +1514,7 @@ pub(crate) fn retraced_patch() -> (ArenaModel, FaceId, crate::EdgeId, [crate::Pa
         crate::construction::extrusion_patch(profile, Vector3::z(), 0.into(), 1.into()).unwrap();
     let edge = model.edges().next().unwrap().0;
     let visits = [(1, 2), (5, 4)]
-        .map(|(n, d)| crate::Parameter::from_real((Real::from(n) / Real::from(d)).unwrap()));
+        .map(|(n, d)| crate::Parameter::from((Real::from(n) / Real::from(d)).unwrap()));
     let curve = model.curve(model.edge(edge).unwrap().curve()).unwrap();
     for visit in &visits {
         assert!(

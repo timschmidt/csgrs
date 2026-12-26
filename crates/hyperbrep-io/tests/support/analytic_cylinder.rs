@@ -297,7 +297,7 @@ pub fn parameters() {
             .uses()
             .map(|use_| {
                 use_.pcurve()
-                    .point_at(&use_.pcurve().domain_start().unwrap())
+                    .point_at(&use_.pcurve().start_parameter())
                     .unwrap()
                     .coordinates()
                     .unwrap()

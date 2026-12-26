@@ -740,6 +740,8 @@ impl GeometricPoint3 {
 ```
 
 The sketch records the design proposal. In the implemented API,
+`Parameter::from` accepts a scalar, a Bézier parameter or an exact planar
+parameter. `curve_parameter()` borrows its original chart and selection.
 [`Parameter::compare`](../src/parameter.rs) takes the other parameter
 and uses strict predicates. Use `OperationContext::evaluate` around a batch
 to share instrumented solver work. [`GeometricPoint3::bounds`](../src/geometry/point.rs)

@@ -304,7 +304,7 @@ pub(super) fn roots(
                 crate::reservation::push_geometry(
                     &mut roots,
                     (
-                        Parameter::from_curve(&selected)?,
+                        Parameter::from(selected),
                         derivative[0].coordinate_sign(Axis2::X)?,
                     ),
                 )?;

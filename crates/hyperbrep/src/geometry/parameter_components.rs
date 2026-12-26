@@ -16,7 +16,7 @@ impl Curve3 {
     ) -> GeometryResult<GeometricPoint3> {
         crate::context::strict(|| {
             if !self.domain().contains(parameter)?
-                || !component.contains_parameter(&parameter.curve_parameter())?
+                || !component.contains_parameter(parameter.curve_parameter())?
             {
                 return Err(GeometryError::ParameterOutsideDomain);
             }
@@ -86,7 +86,7 @@ fn source_component_point(
         .affine_image_restricted(scale, offset, source.parameter_domain())?
         .ok_or(GeometryError::ParameterOutsideDomain)?;
     let parameter = parameter.affine_image(scale, offset)?;
-    Ok(source.point_at_component(&component, &parameter.curve_parameter())?)
+    Ok(source.point_at_component(&component, parameter.curve_parameter())?)
 }
 
 impl CurveParameterLocation {
@@ -100,10 +100,7 @@ impl CurveParameterLocation {
             Self::EntireDomain => Ok(true),
             Self::Parameters(visits) => any_proved(visits.iter().map(|v| range.contains(v))),
             Self::Components(components) => {
-                let clip = hypercurve::CurveParameterRange2::try_new(
-                    range.start().curve_parameter(),
-                    range.end().curve_parameter(),
-                )?;
+                let clip = range.curve_range()?;
                 any_proved(components.iter().map(|component| {
                     Ok(component
                         .affine_image_restricted(&Real::one(), &Real::zero(), &clip)?
@@ -129,7 +126,7 @@ impl CurveParameterLocation {
                     .map(|p| p.compare(parameter).map(|order| order.is_eq())),
             ),
             Self::Components(components) => any_proved(components.iter().map(|c| {
-                c.contains_parameter(&parameter.curve_parameter())
+                c.contains_parameter(parameter.curve_parameter())
                     .map_err(GeometryError::from)
             })),
         })
@@ -146,10 +143,7 @@ pub(super) fn spatial_components(
     offset: &Real,
     domain: &ParameterRange,
 ) -> GeometryResult<CurveParameterLocation> {
-    let range = hypercurve::CurveParameterRange2::try_new(
-        domain.start().curve_parameter(),
-        domain.end().curve_parameter(),
-    )?;
+    let range = domain.curve_range()?;
     let mut mapped = reserved_geometry_buffer(components.len())?;
     for component in components {
         if let Some(component) = component.affine_image_restricted(scale, offset, &range)? {

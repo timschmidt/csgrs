@@ -235,7 +235,7 @@ pub fn selected_profile_domains_retain_endpoints_and_projection() {
         curve
             .domain()
             .start()
-            .compare(&pcurve.domain_start().unwrap())
+            .compare(&pcurve.start_parameter())
             .unwrap(),
         Ordering::Equal
     );
@@ -243,7 +243,7 @@ pub fn selected_profile_domains_retain_endpoints_and_projection() {
         curve
             .domain()
             .end()
-            .compare(&pcurve.domain_end().unwrap())
+            .compare(&pcurve.end_parameter())
             .unwrap(),
         Ordering::Equal
     );

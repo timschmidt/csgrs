@@ -108,7 +108,7 @@ pub(super) fn intersect_line_tensor(
             tensor::copy_pullback(&along)?,
             tensor::copy_pullback(&denominator)?,
         )?;
-        let parameter = Parameter::from_curve(&form.parameter()?)?;
+        let parameter = Parameter::from(form.parameter()?);
         if domain.contains(&parameter)? {
             crate::reservation::push_geometry(
                 &mut points,

@@ -72,9 +72,7 @@ fn public_evaluation_retains_selected_images_and_authored_coordinate_views() {
             Ordering::Less
         );
     }
-    let authored = curve
-        .point_at(&Parameter::from_real(rational(1, 2)))
-        .unwrap();
+    let authored = curve.point_at(&Parameter::from(rational(1, 2))).unwrap();
     assert_eq!(
         authored.try_coordinates(),
         Some(&Point3::new(Real::from(2), rational(7, 2), Real::from(5)))
@@ -262,7 +260,7 @@ fn selected_domain_errors_and_unsupported_angular_evaluation_remain_distinct() {
     );
     assert_eq!(
         circle
-            .point_at(&Parameter::from_real(Real::zero()))
+            .point_at(&Parameter::from(Real::zero()))
             .unwrap()
             .try_coordinates(),
         Some(&point(1, 0, 0))

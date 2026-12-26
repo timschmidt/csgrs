@@ -20,12 +20,11 @@ impl GeometricPoint3 {
             }
             if let Some((image, uv)) = self.rational_surface_source() {
                 let form = image.linear_form(uv, direction)?;
-                return Parameter::from_curve(&form.parameter()?)?
-                    .affine_image(&Real::one(), offset);
+                return Parameter::from(form.parameter()?).affine_image(&Real::one(), offset);
             }
             if let Some(frame) = self.planar_source() {
-                return Parameter::from_curve(
-                    &frame
+                return Ok(Parameter::from(
+                    frame
                         .point
                         .affine_form(
                             direction.dot(frame.u),
@@ -33,7 +32,7 @@ impl GeometricPoint3 {
                             direction.dot(&Vector3::from(frame.origin.clone())) + offset,
                         )
                         .parameter()?,
-                );
+                ));
             }
             let PointData3::CurveImage(image) = &self.data else {
                 return Err(GeometryError::UnsupportedSelectedEvaluation);
@@ -44,12 +43,12 @@ impl GeometricPoint3 {
                     Real::zero(),
                 )
             })?;
-            Parameter::from_curve(
-                &curve
-                    .point_at(&image.parameter.curve_parameter())?
+            Ok(Parameter::from(
+                curve
+                    .point_at(image.parameter.curve_parameter())?
                     .affine_form(Real::one(), Real::zero(), Real::zero())
                     .parameter()?,
-            )
+            ))
         })
     }
 
@@ -128,7 +127,7 @@ impl GeometricPoint3 {
                         dual[1].dot(&point) + &constants[1],
                     )
                 })?
-                .point_at(&image.parameter.curve_parameter())
+                .point_at(image.parameter.curve_parameter())
                 .map_err(GeometryError::from)
         })
     }
@@ -306,7 +305,7 @@ mod tests {
         .unwrap()
         .isolate_unit_interval_roots()
         .unwrap();
-        let alpha = Parameter::from_curve(&roots[0].clone().into()).unwrap();
+        let alpha = Parameter::from(roots[0].clone());
         let start = alpha.affine_image(&half, &Real::zero()).unwrap();
         let range = crate::ParameterRange::new(start.clone(), half.clone().into()).unwrap();
         for target in [target.clone(), target.reversed().unwrap()] {
@@ -315,7 +314,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let mapped = range.affine_image(&scale, &offset).unwrap();
-            for parameter in [&start, &Parameter::from_real(half.clone())] {
+            for parameter in [&start, &Parameter::from(half.clone())] {
                 let transported = parameter.affine_image(&scale, &offset).unwrap();
                 assert!(mapped.contains(&transported).unwrap());
                 assert!(
@@ -454,7 +453,7 @@ mod image_map_tests {
         .unwrap()
         .isolate_unit_interval_roots()
         .unwrap();
-        let alpha = Parameter::from_curve(&roots[0].clone().into()).unwrap();
+        let alpha = Parameter::from(roots[0].clone());
         let range = crate::ParameterRange::new(alpha.clone(), Real::one().into()).unwrap();
         let a = first.restrict_source(range.clone()).unwrap();
         let b = target.restrict_source(range).unwrap();
@@ -520,7 +519,7 @@ mod image_map_tests {
         else {
             panic!("one interior line parameter");
         };
-        let midpoint = Parameter::from_curve(&locations[0].parameter().unwrap()).unwrap();
+        let midpoint = Parameter::from(locations[0].parameter().unwrap());
         let planar =
             Curve3::planar_image(uv.clone(), Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
         let tensor = Surface::rational_bezier(

@@ -188,7 +188,7 @@ impl GeometricVector3 {
                     )
                 })?;
                 let mut derivatives =
-                    projected.derivatives_at(&image.parameter.curve_parameter(), image.order)?;
+                    projected.derivatives_at(image.parameter.curve_parameter(), image.order)?;
                 Ok(derivatives
                     .pop()
                     .expect("positive derivative order")
@@ -307,7 +307,7 @@ impl GeometricVector3 {
         for axis in [Axis::X, Axis::Z] {
             curve
                 .projection(axis)?
-                .derivatives_at(&parameter.curve_parameter(), order)?;
+                .derivatives_at(parameter.curve_parameter(), order)?;
         }
         Ok(Self {
             data: VectorData3::NativeDerivative(share_geometry(NativeDerivative3 {

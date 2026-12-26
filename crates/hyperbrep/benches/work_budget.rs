@@ -54,7 +54,7 @@ fn main() {
     .unwrap();
     let half = rational(1, 2);
     let middle = Point3::new(half.clone(), half.clone(), half.clone());
-    let half_parameter = hyperbrep::Parameter::from_real(half.clone());
+    let half_parameter = hyperbrep::Parameter::from(half.clone());
     let line_query = || {
         let point = black_box(&line)
             .point_at(black_box(&half_parameter))

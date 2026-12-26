@@ -122,13 +122,11 @@ fn chain(section: &SurfaceIntersectionCurve, surfaces: [&Surface; 2], base: &Par
         let (scale, offset) = pcurve.correspondence().affine_coefficients().unwrap();
         // spatial = scale*pcurve + offset, including negative reversal scales.
         let inverse = (Real::one() / scale).unwrap();
-        let local = at
-            .affine_image(&inverse, &(-offset * &inverse))
-            .unwrap()
-            .curve_parameter();
-        let uv = pcurve.curve().point_at(&local).unwrap();
+        let mapped = at.affine_image(&inverse, &(-offset * &inverse)).unwrap();
+        let local = mapped.curve_parameter();
+        let uv = pcurve.curve().point_at(local).unwrap();
         assert!(uv.coincides_with(&expected_uv).unwrap());
-        let velocity = pcurve.curve().derivative_at(&local).unwrap();
+        let velocity = pcurve.curve().derivative_at(local).unwrap();
         let partials = surface.partials_at(&uv).unwrap();
         let chart = Matrix4::from_row_major([
             inverse.clone(),
@@ -729,7 +727,7 @@ pub fn nonsmooth_knot_ownership_and_reflected_surface_normals() {
             })
             .collect(),
     );
-    let parameter = selected_parameter().curve_parameter();
+    let parameter = hypercurve::CurveParameter2::from(selected_parameter());
     let gap = (Real::one() / Real::from(1_000_000_000_000u64)).unwrap();
     for (u, slope) in [
         (2.into(), Real::one()),

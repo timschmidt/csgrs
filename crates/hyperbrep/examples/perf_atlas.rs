@@ -1105,7 +1105,7 @@ fn edits(atlas: &mut Atlas, vertices: &[f64]) {
                 let (a, b) = edge.domain().try_real_endpoints().expect("real domain");
                 let middle = ((a.clone() + b.clone()) / int(2)).expect("midpoint");
                 Shaped::new(
-                    edge.split(Parameter::from_real(middle))
+                    edge.split(Parameter::from(middle))
                         .map(|split| split.into_model()),
                     revision_shape,
                 )
@@ -1385,7 +1385,7 @@ fn line_pair(
     let contacts = a.intersect_curve(b).map_err(|e| format!("{e:?}"))?;
     let matches = match &contacts {
         CurveCurveIntersection::Points(p) if crossing && p.len() == 1 => {
-            let half = Parameter::from_real(q(1, 2));
+            let half = Parameter::from(q(1, 2));
             let fault = |err| format!("midpoint incidence: {err:?}");
             p[0].first.compare(&half).map_err(fault)?.is_eq()
                 && p[0].second.compare(&half).map_err(fault)?.is_eq()

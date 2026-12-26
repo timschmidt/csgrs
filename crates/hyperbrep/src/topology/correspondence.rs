@@ -120,11 +120,13 @@ impl ParameterCorrespondence {
                 hypercurve::Axis2::X => (scale.clone(), Real::zero()),
                 hypercurve::Axis2::Y => (Real::zero(), scale.clone()),
             };
-            return Parameter::from_curve(&point.affine_form(a, b, offset.clone()).parameter()?);
+            return Ok(Parameter::from(
+                point.affine_form(a, b, offset.clone()).parameter()?,
+            ));
         }
         if let Self::Affine { scale, offset } = self {
             if let Some(value) = pcurve_parameter.try_real() {
-                return Ok(Parameter::from_real(scale * value + offset));
+                return Ok(Parameter::from(scale * value + offset));
             }
             return pcurve_parameter.affine_image(scale, offset);
         }
@@ -132,10 +134,10 @@ impl ParameterCorrespondence {
             Direction::Forward => (edge_domain.start(), edge_domain.end()),
             Direction::Reversed => (edge_domain.end(), edge_domain.start()),
         };
-        if pcurve_parameter.compare(&pcurve.domain_start()?)? == std::cmp::Ordering::Equal {
+        if pcurve_parameter.compare(&pcurve.start_parameter())? == std::cmp::Ordering::Equal {
             return Ok(directed_start.clone());
         }
-        if pcurve_parameter.compare(&pcurve.domain_end()?)? == std::cmp::Ordering::Equal {
+        if pcurve_parameter.compare(&pcurve.end_parameter())? == std::cmp::Ordering::Equal {
             return Ok(directed_end.clone());
         }
         let arc = pcurve
@@ -158,7 +160,7 @@ impl ParameterCorrespondence {
         let end = directed_end
             .try_real()
             .ok_or(GeometryError::UnrepresentableParameter)?;
-        Ok(Parameter::from_real(start + &((end - start) * fraction)))
+        Ok(Parameter::from(start + &((end - start) * fraction)))
     }
 
     /// Invert the relation on the edge trim. For a coordinate relation,
@@ -217,7 +219,7 @@ impl ParameterCorrespondence {
             };
             return match pcurve.curve().point_locations(&point)? {
                 hypercurve::CurvePointLocations2::Locations(locations) if locations.len() == 1 => {
-                    Parameter::from_curve(&locations[0].parameter()?)
+                    Ok(Parameter::from(locations[0].parameter()?))
                 }
                 _ => Err(GeometryError::ParameterOutsideDomain),
             };
@@ -225,7 +227,7 @@ impl ParameterCorrespondence {
         if let Self::Affine { scale, offset } = self {
             if let Some(value) = edge_parameter.try_real() {
                 return ((value - offset) / scale)
-                    .map(Parameter::from_real)
+                    .map(Parameter::from)
                     .map_err(GeometryError::Numeric);
             }
             let inverse = (Real::one() / scale).map_err(GeometryError::Numeric)?;
@@ -236,10 +238,10 @@ impl ParameterCorrespondence {
             Direction::Reversed => (edge_domain.end(), edge_domain.start()),
         };
         if edge_parameter.compare(directed_start)? == std::cmp::Ordering::Equal {
-            return pcurve.domain_start();
+            return Ok(pcurve.start_parameter());
         }
         if edge_parameter.compare(directed_end)? == std::cmp::Ordering::Equal {
-            return pcurve.domain_end();
+            return Ok(pcurve.end_parameter());
         }
         let arc = pcurve
             .circular_arc()

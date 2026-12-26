@@ -173,8 +173,8 @@ impl TensorCurve3 {
         let inverse = (Real::one() / &self.source_scale).map_err(GeometryError::Numeric)?;
         let offset = -&self.source_offset * &inverse;
         let source = self.source.parameter_domain();
-        let mut start = Parameter::from_curve(source.start())?.affine_image(&inverse, &offset)?;
-        let mut end = Parameter::from_curve(source.end())?.affine_image(&inverse, &offset)?;
+        let mut start = Parameter::from(source.start().clone()).affine_image(&inverse, &offset)?;
+        let mut end = Parameter::from(source.end().clone()).affine_image(&inverse, &offset)?;
         if start.compare(&end)? == Ordering::Greater {
             std::mem::swap(&mut start, &mut end);
         }
@@ -216,7 +216,7 @@ impl TensorCurve3 {
             return self.point_at(value);
         }
         let mapped = s.affine_image(&self.source_scale, &self.source_offset)?;
-        let selected = self.source.point_at(&mapped.curve_parameter())?;
+        let selected = self.source.point_at(mapped.curve_parameter())?;
         let uv = self
             .certified_scalar_uv(&selected)?
             .ok_or(GeometryError::UnrepresentableParameter)?;
@@ -261,7 +261,7 @@ impl TensorCurve3 {
                 Err(error) => return Err(error),
             }
         }
-        let uv = self.source.point_at(&mapped.curve_parameter())?;
+        let uv = self.source.point_at(mapped.curve_parameter())?;
         self.surface.point_at(&uv)
     }
 
@@ -280,7 +280,7 @@ impl TensorCurve3 {
             .try_real()
             .ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
         let uv = represented_curve_point(&self.source, value)?;
-        let tangent = self.source.derivatives_at(&mapped.curve_parameter(), 1)?;
+        let tangent = self.source.derivatives_at(mapped.curve_parameter(), 1)?;
         let (du, dv) = tangent[0]
             .represented_coordinates()
             .ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
@@ -341,11 +341,7 @@ impl TensorCurve3 {
         {
             self.source.clone()
         } else {
-            self.source
-                .restrict_source(hypercurve::CurveParameterRange2::try_new(
-                    source_range.start().curve_parameter(),
-                    source_range.end().curve_parameter(),
-                )?)?
+            self.source.restrict_source(source_range.curve_range()?)?
         };
         Ok(Self {
             source,

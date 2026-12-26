@@ -106,7 +106,7 @@ fn sections(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve>
 /// Evaluate at a represented parameter and compare the resulting spatial point by exact incidence.
 fn coincides(curve: &Curve3, parameter: Real, expected: Point3) -> bool {
     curve
-        .point_at(&Parameter::from_real(parameter))
+        .point_at(&Parameter::from(parameter))
         .unwrap()
         .coincides_with(&expected.into())
         .unwrap()
@@ -118,7 +118,7 @@ fn coincides(curve: &Curve3, parameter: Real, expected: Point3) -> bool {
 /// symmetric fixtures below, s = 1/2 is the midline of either axis, so the
 /// complete point set must equal one of two independently derived sets.
 fn assert_midline(branches: &[SurfaceIntersectionCurve], candidates: [&[Point3]; 2]) {
-    let half = Parameter::from_real(q(1, 2));
+    let half = Parameter::from(q(1, 2));
     let points = branches
         .iter()
         .filter(|section| section.curve().domain().contains(&half).unwrap())
@@ -147,7 +147,7 @@ fn assert_midline(branches: &[SurfaceIntersectionCurve], candidates: [&[Point3];
 
 /// Compare a retained parameter with an independently specified scalar by exact value.
 fn equal(parameter: &Parameter, expected: Real) -> bool {
-    parameter.compare(&Parameter::from_real(expected)).unwrap() == Ordering::Equal
+    parameter.compare(&Parameter::from(expected)).unwrap() == Ordering::Equal
 }
 
 /// Decode and validate a fresh model, then require byte-identical JSON on export.
@@ -360,7 +360,7 @@ fn represented_trim_inside_selected_tensor_branch_keeps_both_chart_states() {
             (Real::one(), q(1, 2), pi(0, 1, 1)),
         ] {
             assert!(coincides(branch.curve(), t.clone(), expected.clone()));
-            let parameter = Parameter::from_real(t.clone());
+            let parameter = Parameter::from(t.clone());
             assert!(matches!(
                 branch.first_pcurve().point_at(&parameter),
                 Err(GeometryError::UnsupportedIntersection)
@@ -398,7 +398,7 @@ fn generated_branch_splits_reverses_transforms_and_replays() {
         .edges()
         .next()
         .unwrap()
-        .split(Parameter::from_real(q(3, 10)))
+        .split(Parameter::from(q(3, 10)))
         .unwrap();
     let expected = p(q(-4, 5), q(3, 5), (root(41) / Real::from(5)).unwrap());
     assert!(

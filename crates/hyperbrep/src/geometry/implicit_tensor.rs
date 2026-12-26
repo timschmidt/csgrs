@@ -477,11 +477,11 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
                     for contact in crossing.contacts() {
                         push_geometry(
                             &mut cuts[first][a],
-                            Parameter::from_curve(&contact.first().parameter()?)?,
+                            Parameter::from(contact.first().parameter()?),
                         )?;
                         push_geometry(
                             &mut cuts[second][b],
-                            Parameter::from_curve(&contact.second().parameter()?)?,
+                            Parameter::from(contact.second().parameter()?),
                         )?;
                     }
                 }
@@ -495,8 +495,8 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
     };
     for (index, part) in zeros.into_iter().enumerate() {
         for (curve, mut parameters) in part.curves.into_iter().zip(cuts[index].drain(..)) {
-            let start = Parameter::from_curve(curve.parameter_domain().start())?;
-            let end = Parameter::from_curve(curve.parameter_domain().end())?;
+            let start = Parameter::from(curve.parameter_domain().start().clone());
+            let end = Parameter::from(curve.parameter_domain().end().clone());
             // Strictly interior cuts, ordered and without repeats.
             let mut interior: Vec<Parameter> = Vec::new();
             for parameter in parameters.drain(..) {
@@ -531,7 +531,7 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
             }
             let mut lower = start;
             for upper in interior.into_iter().chain([end]) {
-                let piece = curve.subcurve(lower.curve_parameter(), upper.curve_parameter())?;
+                let piece = curve.subcurve(lower.into(), upper.curve_parameter().clone())?;
                 push_geometry(&mut result.curves, piece)?;
                 lower = upper;
             }

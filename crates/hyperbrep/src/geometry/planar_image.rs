@@ -351,8 +351,8 @@ impl PlanarCurve3 {
         let inverse = (Real::one() / &self.source_scale).map_err(GeometryError::Numeric)?;
         let offset = -&self.source_offset * &inverse;
         let source = self.source.parameter_domain();
-        let mut start = Parameter::from_curve(source.start())?.affine_image(&inverse, &offset)?;
-        let mut end = Parameter::from_curve(source.end())?.affine_image(&inverse, &offset)?;
+        let mut start = Parameter::from(source.start().clone()).affine_image(&inverse, &offset)?;
+        let mut end = Parameter::from(source.end().clone()).affine_image(&inverse, &offset)?;
         if start.compare(&end)? == Ordering::Greater {
             std::mem::swap(&mut start, &mut end);
         }
@@ -388,7 +388,7 @@ impl PlanarCurve3 {
             }
         }
         let mapped = s.affine_image(&self.source_scale, &self.source_offset)?;
-        let selected = self.source.point_at(&mapped.curve_parameter())?;
+        let selected = self.source.point_at(mapped.curve_parameter())?;
         if let Some(coordinates) = selected.coordinates() {
             return Ok(self.lift(coordinates));
         }
@@ -470,7 +470,7 @@ impl PlanarCurve3 {
         let mapped = s.affine_image(&self.source_scale, &self.source_offset)?;
         let mut derivatives = self
             .source
-            .derivatives_at(&mapped.curve_parameter(), order)?;
+            .derivatives_at(mapped.curve_parameter(), order)?;
         let mut power = Real::one();
         for _ in 0..order {
             power *= &self.source_scale;
@@ -572,11 +572,7 @@ impl PlanarCurve3 {
         {
             self.source.clone()
         } else {
-            self.source
-                .restrict_source(hypercurve::CurveParameterRange2::try_new(
-                    source_range.start().curve_parameter(),
-                    source_range.end().curve_parameter(),
-                )?)?
+            self.source.restrict_source(source_range.curve_range()?)?
         };
         Ok(Self {
             source,
@@ -619,7 +615,7 @@ impl PlanarCurve3 {
         let mut result = Vec::with_capacity(locations.len());
         for location in locations {
             let parameter =
-                Parameter::from_curve(&location.parameter()?)?.affine_image(&inverse, &offset)?;
+                Parameter::from(location.parameter()?).affine_image(&inverse, &offset)?;
             if domain.contains(&parameter)? {
                 result.push(parameter);
             }

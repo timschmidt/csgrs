@@ -58,8 +58,8 @@ fn replay(model: &Model) -> Model {
 /// Recognize the directed chart segment from (0,0) to (1,0) by its family and endpoint coordinates.
 fn is_unit_segment(pcurve: PcurveRef<'_>) -> bool {
     let curve = pcurve.geometry();
-    let start = curve.point_at(&curve.domain_start().unwrap()).unwrap();
-    let end = curve.point_at(&curve.domain_end().unwrap()).unwrap();
+    let start = curve.point_at(&curve.start_parameter()).unwrap();
+    let end = curve.point_at(&curve.end_parameter()).unwrap();
     curve.kind() == hypercurve::CurveFamily2::Line
         && start.coordinates() == Some(&hypercurve::Point2::new(0.into(), 0.into()))
         && end.coordinates() == Some(&hypercurve::Point2::new(1.into(), 0.into()))

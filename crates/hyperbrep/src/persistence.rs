@@ -1897,8 +1897,8 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
                     })?;
             let [start, end] = range;
             let range = hypercurve::CurveParameterRange2::try_new(
-                graph.parameter(start)?.curve_parameter(),
-                graph.parameter(end)?.curve_parameter(),
+                graph.curve_parameter(start)?,
+                graph.curve_parameter(end)?,
             )
             .map_err(GeometryError::from)?;
             let curve = source.restrict_source(range).map_err(GeometryError::from)?;

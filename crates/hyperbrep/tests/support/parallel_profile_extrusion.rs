@@ -576,7 +576,7 @@ pub fn planar_image_limits_and_typed_frontiers_recover() {
         .unwrap(),
     )
     .unwrap();
-    let selected_parameter = Pcurve::new(source.clone()).domain_end().unwrap();
+    let selected_parameter = Pcurve::new(source.clone()).end_parameter();
     // Selected spatial evaluation is now a required exact success; the
     // constructor's selected-domain capability below is checked separately.
     let point = image.point_at(&selected_parameter).unwrap();

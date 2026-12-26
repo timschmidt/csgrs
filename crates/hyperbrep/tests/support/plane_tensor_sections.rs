@@ -293,7 +293,7 @@ pub fn full_loops_and_nonlinear_weighted_images() {
             );
             let range = ParameterRange::new(
                 section.curve().domain().start().clone(),
-                Parameter::from_real(q(1, 2)),
+                Parameter::from(q(1, 2)),
             )
             .unwrap();
             let restricted = section.restrict_source(range).unwrap();
@@ -306,13 +306,10 @@ pub fn full_loops_and_nonlinear_weighted_images() {
                     if weighted { "weighted" } else { "plain" }
                 ),
             );
-            let middle = section
-                .curve()
-                .point_at(&Parameter::from_real(q(1, 2)))
-                .unwrap();
+            let middle = section.curve().point_at(&Parameter::from(q(1, 2))).unwrap();
             let uv = section
                 .second_pcurve()
-                .point_at(&Parameter::from_real(q(1, 2)))
+                .point_at(&Parameter::from(q(1, 2)))
                 .unwrap();
             assert_eq!(
                 uv.affine_form(1.into(), 0.into(), 0.into())
@@ -522,7 +519,7 @@ pub fn image_refusal_budget_and_recovery() {
                     .unwrap()
             );
         }
-        let middle = Parameter::from_real(q(1, 2));
+        let middle = Parameter::from(q(1, 2));
         let uv = section.second_pcurve().point_at(&middle).unwrap();
         assert!(
             !section
@@ -614,12 +611,7 @@ pub fn disconnected_mixed_and_near_coincident_sections() {
     assert_eq!(sections.len(), 2);
     let points = sections
         .iter()
-        .map(|section| {
-            section
-                .curve()
-                .point_at(&Parameter::from_real(q(1, 2)))
-                .unwrap()
-        })
+        .map(|section| section.curve().point_at(&Parameter::from(q(1, 2))).unwrap())
         .collect::<Vec<_>>();
     assert!(!points[0].coincides_with(&points[1]).unwrap());
     for (point, expected) in points.iter().zip([q(1, 2) - &epsilon, q(1, 2) + &epsilon]) {
@@ -834,7 +826,7 @@ pub fn empty_contained_boundary_and_solver_frontier() {
     }
     assert!(
         curve
-            .point_at(&Parameter::from_real(q(1, 2)))
+            .point_at(&Parameter::from(q(1, 2)))
             .unwrap()
             .coincides_with(&Point3::new(q(1, 2), q(1, 2), 0.into()).into())
             .unwrap()

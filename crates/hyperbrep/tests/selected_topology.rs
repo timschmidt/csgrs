@@ -51,7 +51,7 @@ fn check_correspondences(model: &Model) {
                 Direction::Reversed => [edge.domain().end(), edge.domain().start()],
             };
             for ((local, spatial), expected_point) in
-                [pcurve.domain_start().unwrap(), pcurve.domain_end().unwrap()]
+                [pcurve.start_parameter(), pcurve.end_parameter()]
                     .into_iter()
                     .zip(endpoints)
                     .zip([pcurve.curve().start(), pcurve.curve().end()])
@@ -440,35 +440,33 @@ fn selected_rational_pcurve_reversal_keeps_source_parameters_and_endpoint_images
     let reversed = first.reversed().unwrap();
     assert_eq!(
         first
-            .domain_start()
-            .unwrap()
-            .compare(&reversed.domain_end().unwrap())
+            .start_parameter()
+            .compare(&reversed.end_parameter())
             .unwrap(),
         Ordering::Equal
     );
     assert_eq!(
         first
-            .domain_end()
-            .unwrap()
-            .compare(&reversed.domain_start().unwrap())
+            .end_parameter()
+            .compare(&reversed.start_parameter())
             .unwrap(),
         Ordering::Equal
     );
     assert!(
         reversed
-            .point_at(&reversed.domain_start().unwrap())
+            .point_at(&reversed.start_parameter())
             .unwrap()
             .coincides_with(&first.curve().end())
             .unwrap()
     );
     assert!(
         reversed
-            .point_at(&reversed.domain_end().unwrap())
+            .point_at(&reversed.end_parameter())
             .unwrap()
             .coincides_with(&first.curve().start())
             .unwrap()
     );
-    assert!(reversed.domain_start().unwrap().try_real().is_none());
+    assert!(reversed.start_parameter().try_real().is_none());
 }
 
 #[test]

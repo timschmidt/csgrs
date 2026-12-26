@@ -14,6 +14,49 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spatial parameters and cached projections (26 December 2026)
+
+**Keep.** The [parameter audit](rustdoc-audit.md#spatial-parameter-ownership-and-directed-endpoints-26-december-2026)
+covers the API and exact comparison witnesses against `bf8b564e1`.
+Borrow native projections on read. Build authored projections on demand.
+Fetch each STEP endpoint only when its candidate is reached.
+
+The first implementation copied each cached projection. Warm comparison
+of 1,000 independent weighted images took 1.393 ms against 1.278 ms in
+an 18-sample repeat. With borrowing, a fresh paired repeat gave 1.247 ms
+against 1.320 ms. Archive cases in that repeat were 1.04–2.73% slower
+and affine round trips were 1.83% slower. The six-sample
+serial run showed 4.08% faster weighted comparisons, archive rows
+0.73–2.18% slower and a 3.52% increase on the 13 µs prepared
+injectivity row. Serial retained-parameter rows ranged from −0.59% to
++0.10%. These shared-host samples do not establish a general speedup.
+Checksums and archive metadata matched. The 200 certified
+`successive_operations` rows matched on geometry and reported allocator
+columns. That target's dependency tree excludes HyperBREP.
+Six cone exchange samples per build gave a median of 3.533 s against
+3.604 s with the same certified receipt. The measured workload made
+180 fewer allocation requests and requested 11,520 fewer bytes.
+
+Across three fresh processes per fixture, requested heap peaks matched
+at 25,624 bytes for selected affine evaluation, 35,736 for reversal,
+132,293 for a selected edge split and 409,791 for split and replay.
+Request counts and requested live bytes before and after drop matched
+on both passes. Maximum usable heap in replay rose by 16 bytes to
+421,096. Maximum observed worker stack fell from 39,000 to 38,984 bytes
+on a 2 MiB stack. These measurements omit allocator internals and do
+not bound process memory or arbitrary chains.
+
+Nightly monomorphization estimates changed by −2,411 in HyperBREP and
++663 in I/O. Release library object text changed by −40,514 and +876
+bytes respectively. The eager STEP endpoint pair cost an additional
+1,636 I/O text bytes in the trial. Development binary section totals
+fell by 16,404, 4,092, 4,084, 4,104, 16,364 and 36,848 bytes for
+spline replay, retained points, retained parameters, selected topology,
+selected archives and cone exchange. Rust source grew by 73 lines,
+including tests and documentation. No shipped image was measured.
+Recheck archive timings and the I/O increase with linked consumers at
+phase close.
+
 ### Selected spatial points and vectors (26 December 2026)
 
 Keep [checked image and vector allocation](rustdoc-audit.md#selected-spatial-points-and-vectors-26-december-2026).

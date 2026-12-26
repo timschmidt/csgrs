@@ -96,7 +96,7 @@ fn intersect(
     let inverse = (Real::one() / &image.source_scale).map_err(GeometryError::Numeric)?;
     let offset = -&image.source_offset * &inverse;
     let spatial = |source: &hypercurve::CurveParameter2| -> GeometryResult<Parameter> {
-        Parameter::from_curve(source)?.affine_image(&inverse, &offset)
+        Parameter::from(source.clone()).affine_image(&inverse, &offset)
     };
     let source = &image.source;
     let gradient = std::cell::LazyCell::new(|| {
@@ -300,7 +300,7 @@ fn finish_contacts(
             if left == right {
                 continue;
             }
-            let knot = Parameter::from_real(pair[0].parameter_range().1.clone())
+            let knot = Parameter::from(pair[0].parameter_range().1.clone())
                 .affine_image(&inverse, &offset)?;
             for range in &overlaps {
                 if range.contains(&knot)?
@@ -342,8 +342,8 @@ fn finish_contacts(
         }
         for ends in cuts.windows(2) {
             let interval = hypercurve::CurveParameterRange2::try_new(
-                ends[0].curve_parameter(),
-                ends[1].curve_parameter(),
+                ends[0].curve_parameter().clone(),
+                ends[1].curve_parameter().clone(),
             )?;
             let sample = interval.interior_scalar()?;
             if curve

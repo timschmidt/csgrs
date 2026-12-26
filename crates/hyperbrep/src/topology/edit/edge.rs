@@ -172,7 +172,7 @@ impl ArenaModel {
                     let pcurve_parameter = pcurve_parameter
                         .try_real()
                         .and_then(Real::exact_rational_normal_form)
-                        .map(|value| Parameter::from_real(Real::new(value)))
+                        .map(|value| Parameter::from(Real::new(value)))
                         .unwrap_or(pcurve_parameter);
                     pcurve.split_at(&pcurve_parameter)?
                 }
@@ -326,7 +326,7 @@ mod retained_contact_tests {
             hypercurve::BezierParameterInterval::try_new(0.into(), 1.into()).unwrap(),
         )
         .unwrap();
-        let parameter = Parameter::from_bezier(hypercurve::BezierParameter2::Algebraic(selected));
+        let parameter = Parameter::from(hypercurve::BezierParameter2::Algebraic(selected));
         assert!(parameter.try_real().is_none());
         let edge_id = EdgeId::from_index(0).unwrap();
         let edge = model.edge(edge_id).unwrap();
@@ -489,7 +489,7 @@ fn edge_split_shared_pcurve() {
         .unwrap()
         .validate()
         .unwrap();
-    let half = Parameter::from_real((Real::one() / Real::from(2)).unwrap());
+    let half = Parameter::from((Real::one() / Real::from(2)).unwrap());
     let (result, split) = model.split_edge(edge, half).unwrap();
     assert_eq!(result.counts().pcurves, model.counts().pcurves + 3);
     assert_eq!(split.edge_uses[0].0, usage);

@@ -92,7 +92,7 @@ fn reversed_parameter(curve: &Curve3, reversed: &Curve3, parameter: &Parameter) 
 fn check_circle(curve: &Curve3, scale: i32) {
     let frame = curve.planar_geometry().unwrap();
     let parameter =
-        Parameter::from_real(((q(3, 5) - frame.source_offset) / frame.source_scale).unwrap());
+        Parameter::from(((q(3, 5) - frame.source_offset) / frame.source_scale).unwrap());
     for order in 1..=3 {
         let vector = curve.derivative_at(&parameter, order).unwrap();
         assert!(

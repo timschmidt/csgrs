@@ -316,7 +316,7 @@ fn projected_selected_planar_images_keep_the_source_chart() {
     // is a selected cubic root. The unit midpoint maps to (1/2, 1/4).
     let trace = SurfaceIntersectionCurve::new(spatial, retained(), mapping.clone());
     let inner = trace.subcurve(&q(1, 3), &q(2, 3)).unwrap();
-    let mid = Parameter::from_real(q(1, 2));
+    let mid = Parameter::from(q(1, 2));
     assert!(
         inner
             .curve()
@@ -393,7 +393,7 @@ fn projected_selected_planar_images_keep_the_source_chart() {
 /// Distinguish a missing operand chart from an unavailable selected angular evaluation and keep both endpoint visits.
 #[test]
 fn unavailable_and_selected_angular_images_remain_typed() {
-    let parameter = Parameter::from_curve(&selected()).unwrap();
+    let parameter = Parameter::from(selected());
     assert!(matches!(
         SurfaceIntersectionPcurve::unsupported(ParameterRange::unit()).point_at(&parameter),
         Err(GeometryError::UnsupportedIntersection)
@@ -485,7 +485,7 @@ fn selected_linear_sections_use_all_native_spans_and_axis_charts() {
                 } else {
                     (mapping.clone(), source.clone())
                 };
-                let parameter = Parameter::from_curve(&parameter).unwrap();
+                let parameter = Parameter::from(parameter);
                 assert!(
                     current
                         .point_at(&parameter)
@@ -535,7 +535,7 @@ fn face_classification_consumes_retained_pcurve_images() {
         Vector3::y(),
     )
     .unwrap();
-    let parameter = Parameter::from_curve(&selected()).unwrap();
+    let parameter = Parameter::from(selected());
     for (constant, expected) in [
         (q(1, 2), hypercurve::ContourPointLocation::Inside),
         (Real::zero(), hypercurve::ContourPointLocation::Boundary),
@@ -604,4 +604,127 @@ fn selected_line_restriction_uses_the_current_certified_plane_charts() {
         unproved.restrict_source(range),
         Err(GeometryError::UnsupportedSelectedEvaluation)
     ));
+}
+
+/// The vertical chord through the selected cube root has geometric
+/// parameters. Its directed cuts survive moves into and out of HyperBREP.
+/// Evaluation and comparison still need a compatible chart.
+#[test]
+fn point_ordered_parameters_survive_spatial_conversion() {
+    let t = selected();
+    let at = |y: Real| {
+        t.affine_point(Real::one(), Real::zero(), Real::zero(), y)
+            .unwrap()
+    };
+    let chord = Pcurve::new(Curve2::try_line(at(0.into()), at(1.into())).unwrap());
+    let start: Parameter = chord.start_parameter();
+    let end: Parameter = chord.end_parameter();
+    assert!(start.try_real().is_none() && end.try_real().is_none());
+    assert!(start.curve_parameter().is_algebraic_chord());
+    assert!(std::ptr::eq(
+        start.curve_parameter(),
+        start.curve_parameter()
+    ));
+    assert_eq!(start.compare(&end), Ok(Ordering::Less));
+    assert!(matches!(
+        start.compare(&Parameter::from(Real::zero())),
+        Err(GeometryError::PlanarCurve(_))
+    ));
+    let cut = CurveParameter2::from(start);
+    drop(chord);
+    let (source, point) = cut.point_ordered_line_definition().unwrap();
+    assert!(point.coincides_with(&at(0.into())).unwrap());
+    let reloaded = Pcurve::new(source);
+    let start = Parameter::from(cut);
+    assert!(
+        reloaded
+            .point_at(&start)
+            .unwrap()
+            .coincides_with(&point)
+            .unwrap()
+    );
+    assert!(
+        reloaded
+            .point_at(&end)
+            .unwrap()
+            .coincides_with(&at(1.into()))
+            .unwrap()
+    );
+}
+
+/// A selected Bézier root remains the same cut through a split and
+/// reversal. Directed endpoints may descend while the range increases.
+#[test]
+fn directed_parameter_round_trip() {
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let check = || {
+            hypercurve::evaluate_under(policy, || {
+                let cut = selected();
+                let input = Parameter::from(cut.as_bezier_parameter().unwrap().clone());
+                let pcurve = Pcurve::new(
+                    QuadraticBezier2::new(
+                        CurvePoint2::from_values(0, 0),
+                        CurvePoint2::new(q(1, 2), 0.into()),
+                        CurvePoint2::from_values(1, 1),
+                    )
+                    .into(),
+                );
+                let (first, second) = pcurve.split_at(&input).unwrap();
+                let reversed = first.reversed().unwrap();
+                let start = reversed.start_parameter();
+                let end = reversed.end_parameter();
+                assert_eq!(start.compare(&end), Ok(Ordering::Greater));
+                assert_eq!(
+                    start.compare(&second.start_parameter()),
+                    Ok(Ordering::Equal)
+                );
+                assert_eq!(end.try_real(), Some(&Real::zero()));
+                assert!(start.try_real().is_none());
+                assert!(matches!(
+                    ParameterRange::new(start.clone(), end.clone()),
+                    Err(GeometryError::InvalidParameterDomain)
+                ));
+                let range = ParameterRange::new(end, start).unwrap();
+                let mapped = range.curve_range().unwrap();
+                assert_eq!(mapped.end().compare(&cut).unwrap(), Ordering::Equal);
+                let point = reversed.point_at(range.end()).unwrap();
+                assert_eq!(
+                    point
+                        .affine_form(1.into(), 0.into(), 0.into())
+                        .parameter()
+                        .unwrap()
+                        .compare(&cut)
+                        .unwrap(),
+                    Ordering::Equal
+                );
+            })
+        };
+        #[cfg(feature = "dispatch-trace")]
+        {
+            hyperreal::dispatch_trace::reset();
+            assert!(
+                hyperreal::dispatch_trace::with_recording(check)
+                    .certified()
+                    .is_some()
+            );
+            let trace = hyperreal::dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                10
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                8
+            );
+        }
+        #[cfg(not(feature = "dispatch-trace"))]
+        assert!(check().certified().is_some());
+    }
 }

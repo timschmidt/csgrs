@@ -120,7 +120,7 @@ pub fn nonlinear_parallel_pcurve_replays_exactly() {
         ] {
             assert!(
                 pcurve
-                    .point_at(&Parameter::from_real(t))
+                    .point_at(&Parameter::from(t))
                     .unwrap()
                     .coincides_with(&expected.into())
                     .unwrap()
@@ -234,17 +234,11 @@ pub fn selected_parallel_ranges_survive_replay_and_subdivision() {
         same_definition(expected, restored.geometry().curve());
         let point = restored
             .geometry()
-            .point_at(&restored.geometry().domain_end().unwrap())
+            .point_at(&restored.geometry().end_parameter())
             .unwrap();
         assert!(point.coincides_with(&expected.end()).unwrap());
     }
-    let split_parameter = rebuilt
-        .pcurves()
-        .next()
-        .unwrap()
-        .geometry()
-        .domain_end()
-        .unwrap();
+    let split_parameter = rebuilt.pcurves().next().unwrap().geometry().end_parameter();
     assert!(split_parameter.try_real().is_none());
     for reversed in [false, true] {
         let complete = Pcurve::new(span(
@@ -303,7 +297,7 @@ pub fn parallel_cusp_endpoints_remain_selected_on_replay() {
     for (original, restored) in curves.iter().zip(&pcurves) {
         same_definition(original, restored.curve());
     }
-    assert!(pcurves[0].domain_end().unwrap().try_real().is_none());
+    assert!(pcurves[0].end_parameter().try_real().is_none());
     assert!(
         pcurves[0]
             .curve()

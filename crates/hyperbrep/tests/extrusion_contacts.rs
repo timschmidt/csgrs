@@ -70,7 +70,7 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
         assert_eq!(
             point
                 .parameter
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap(),
             Ordering::Equal
         );
@@ -175,14 +175,11 @@ fn coplanar_line_overlaps_the_swept_segment_range() {
         panic!("one coincident range required");
     };
     assert_eq!(
-        range
-            .start()
-            .compare(&Parameter::from_real(q(1, 3)))
-            .unwrap(),
+        range.start().compare(&Parameter::from(q(1, 3))).unwrap(),
         Ordering::Equal
     );
     assert_eq!(
-        range.end().compare(&Parameter::from_real(q(2, 3))).unwrap(),
+        range.end().compare(&Parameter::from(q(2, 3))).unwrap(),
         Ordering::Equal
     );
 }
@@ -212,7 +209,7 @@ fn cubic_contact_is_a_selected_root_that_splits_and_replays() {
     assert_eq!(
         points[0]
             .parameter
-            .compare(&Parameter::from_real(q(1, 2) + s))
+            .compare(&Parameter::from(q(1, 2) + s))
             .unwrap(),
         Ordering::Equal
     );
@@ -286,14 +283,11 @@ fn nurbs_curves_and_profiles_keep_authored_knot_parameters() {
         panic!("one coincident range required");
     };
     assert_eq!(
-        range
-            .start()
-            .compare(&Parameter::from_real(q(1, 4)))
-            .unwrap(),
+        range.start().compare(&Parameter::from(q(1, 4))).unwrap(),
         Ordering::Equal
     );
     assert_eq!(
-        range.end().compare(&Parameter::from_real(q(3, 4))).unwrap(),
+        range.end().compare(&Parameter::from(q(3, 4))).unwrap(),
         Ordering::Equal
     );
 }

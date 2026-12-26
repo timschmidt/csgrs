@@ -381,7 +381,7 @@ fn retained_contact_owners() {
         let point = curve.point_at(&parameter).unwrap();
         SurfaceIntersectionBoundaryContact::new(curve.clone(), parameter, None, uv, point)
     };
-    let half = Parameter::from_real((Real::one() / Real::from(2)).unwrap());
+    let half = Parameter::from((Real::one() / Real::from(2)).unwrap());
     let first = contact(uses[0], half.clone());
     let second = contact(uses[1], half.clone());
     let start = contact(uses[0], edge(uses[0]).domain().start().clone());

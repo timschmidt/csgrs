@@ -65,15 +65,15 @@ impl ArenaModelBuilder {
                 return Ok(None);
             }
             let coordinate = |point: hypercurve::CurvePoint2, x: bool| {
-                let parameter = point
+                point
                     .affine_form(
                         Real::from(i32::from(x)),
                         Real::from(i32::from(!x)),
                         Real::zero(),
                     )
                     .parameter()
-                    .map_err(GeometryError::from)?;
-                Parameter::from_curve(&parameter)
+                    .map(Parameter::from)
+                    .map_err(GeometryError::from)
             };
             let u0 = coordinate(curve.start(), true)?;
             let u1 = coordinate(curve.end(), true)?;

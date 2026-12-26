@@ -307,6 +307,17 @@ pub(crate) fn native_span_parameter_range(
     ))
 }
 
+/// Lift every isolated planar visit in its original order. Recovering
+/// the authored parameter can fail on a span chart. Neither that failure
+/// nor a refused list allocation may publish a partial set of visits.
+fn visit_parameters(locations: Vec<hypercurve::CurveLocation2>) -> GeometryResult<Vec<Parameter>> {
+    crate::reservation::collect_geometry(
+        locations
+            .into_iter()
+            .map(|location| Ok(Parameter::from(location.parameter()?))),
+    )
+}
+
 /// Immutable exact face-local parameter-space curve.
 ///
 /// Hypercurve owns the planar curve implementation; HyperBREP binds it to an
@@ -334,16 +345,18 @@ impl Pcurve {
         self.curve.family()
     }
 
-    /// Clone the first parameter in traversal order, preserving a selected endpoint.
-    /// A reversed restriction can start above its [last parameter](Self::domain_end).
-    pub fn domain_start(&self) -> GeometryResult<Parameter> {
-        Parameter::from_curve(self.curve.parameter_endpoints().0)
+    /// First parameter in traversal order, including a selected endpoint.
+    /// A reversed source restriction can start above its [last parameter](Self::end_parameter).
+    /// Reading the chart requires no point evaluation or scalar conversion.
+    pub fn start_parameter(&self) -> Parameter {
+        self.curve.parameter_endpoints().0.clone().into()
     }
 
-    /// Clone the last parameter in traversal order, preserving a selected endpoint.
-    /// This can be the lower bound of the retained source interval.
-    pub fn domain_end(&self) -> GeometryResult<Parameter> {
-        Parameter::from_curve(self.curve.parameter_endpoints().1)
+    /// Last parameter in traversal order. A reversed source restriction
+    /// ends at the lower bound. The endpoint retains its original chart
+    /// even when [`Parameter::try_real`] has no stored scalar to borrow.
+    pub fn end_parameter(&self) -> Parameter {
+        self.curve.parameter_endpoints().1.clone().into()
     }
 
     /// Borrow the first scalar in traversal order or reject a selected-only endpoint for contour use.
@@ -372,7 +385,7 @@ impl Pcurve {
     /// UV point may retain a selected source without scalar coordinates.
     /// Planar domain and evaluation failures retain their Hypercurve cause.
     pub fn point_at(&self, parameter: &Parameter) -> GeometryResult<hypercurve::CurvePoint2> {
-        crate::context::strict(|| Ok(self.curve.point_at(&parameter.curve_parameter())?))
+        crate::context::strict(|| Ok(self.curve.point_at(parameter.curve_parameter())?))
     }
 
     /// Evaluate a scalar parameter for a consumer that needs two represented UV coordinates.
@@ -391,7 +404,7 @@ impl Pcurve {
     /// A failed split returns the underlying planar error.
     pub fn split_at(&self, parameter: &Parameter) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
-            let (first, second) = self.curve.split_at(parameter.curve_parameter())?;
+            let (first, second) = self.curve.split_at(parameter.curve_parameter().clone())?;
             Ok((Self::new(first), Self::new(second)))
         })
     }
@@ -467,11 +480,7 @@ impl Pcurve {
             }
             match self.curve.point_locations(point)? {
                 hypercurve::CurvePointLocations2::Locations(locations) => {
-                    crate::reservation::collect_geometry(
-                        locations
-                            .iter()
-                            .map(|location| Parameter::from_curve(&location.parameter()?)),
-                    )
+                    visit_parameters(locations)
                 }
                 hypercurve::CurvePointLocations2::EntireCurve
                 | hypercurve::CurvePointLocations2::Components(_) => {
@@ -1407,7 +1416,7 @@ impl Curve3 {
             }
             match &self.data.geometry {
                 CurveGeometry3::AffineImage(image) => image
-                    .point_at(&Parameter::from_real(parameter.clone()))?
+                    .point_at(&Parameter::from(parameter.clone()))?
                     .try_coordinates()
                     .cloned()
                     .ok_or(GeometryError::UnrepresentablePoint),
@@ -1596,7 +1605,7 @@ impl Curve3 {
             {
                 let mapped = parameter.affine_image(&image.source_scale, &image.source_offset)?;
                 GeometricVector3::from_planar(
-                    branch.tangent_direction_at(&mapped.curve_parameter())?,
+                    branch.tangent_direction_at(mapped.curve_parameter())?,
                     image.u.clone() * &image.source_scale,
                     image.v.clone() * &image.source_scale,
                 )?
@@ -1921,7 +1930,7 @@ impl Curve3 {
                     CurveGeometry3::PlanarImage(_) | CurveGeometry3::TensorImage(_)
                 )
             {
-                let parameter = Parameter::from_real(parameter.clone());
+                let parameter = Parameter::from(parameter.clone());
                 if !self.domain().contains(&parameter)? {
                     return Err(GeometryError::ParameterOutsideDomain);
                 }
@@ -2022,8 +2031,8 @@ impl Curve3 {
     pub fn subcurve(&self, start: &Real, end: &Real) -> GeometryResult<Self> {
         crate::context::strict(|| {
             let domain = self.domain();
-            let first = Parameter::from_real(start.clone());
-            let last = Parameter::from_real(end.clone());
+            let first = Parameter::from(start.clone());
+            let last = Parameter::from(end.clone());
             if decided_order(compare_reals(start, end, crate::STRICT_PREDICATES))? != Ordering::Less
                 || first.compare(domain.start())? == Ordering::Less
                 || last.compare(domain.end())? == Ordering::Greater
@@ -3480,12 +3489,11 @@ impl SurfaceIntersectionCurve {
                 end,
                 &curve.domain().represented_domain()?,
             )?;
-            let retain_start = Parameter::from_real(start.clone())
+            let retain_start = Parameter::from(start.clone())
                 .compare(self.curve.domain().start())?
                 == Ordering::Equal;
-            let retain_end = Parameter::from_real(end.clone())
-                .compare(self.curve.domain().end())?
-                == Ordering::Equal;
+            let retain_end =
+                Parameter::from(end.clone()).compare(self.curve.domain().end())? == Ordering::Equal;
             Ok(Self {
                 curve,
                 first_pcurve,
@@ -3554,8 +3562,8 @@ fn orient_affine_surface_pcurve(
     target: &ParameterRange,
 ) -> GeometryResult<MaterializedSurfacePcurve> {
     let (first, last) = curve.parameter_endpoints();
-    let mapped_first = Parameter::from_curve(first)?.affine_image(&scale, &offset)?;
-    let mapped_last = Parameter::from_curve(last)?.affine_image(&scale, &offset)?;
+    let mapped_first = Parameter::from(first.clone()).affine_image(&scale, &offset)?;
+    let mapped_last = Parameter::from(last.clone()).affine_image(&scale, &offset)?;
     if mapped_first.compare(target.end())? == Ordering::Equal
         && mapped_last.compare(target.start())? == Ordering::Equal
     {
@@ -12046,7 +12054,7 @@ mod tests {
                 .unwrap();
             assert_eq!(local.len(), 1);
             let spatial_parameter = carrier
-                .spatial_parameter_at(&local[0].curve_parameter())
+                .spatial_parameter_at(local[0].curve_parameter())
                 .unwrap()
                 .try_real()
                 .unwrap()
@@ -12486,15 +12494,14 @@ mod tests {
         // the endpoint. A surrounding approximation policy must not admit it.
         let parameter = Real::one() + (first - second);
         let strict_error = curve
-            .point_at(&crate::Parameter::from_real(parameter.clone()))
+            .point_at(&crate::Parameter::from(parameter.clone()))
             .unwrap_err();
         assert!(matches!(
             strict_error,
             GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(_))
         ));
-        let attempted = hypercurve::provisional(|| {
-            curve.point_at(&crate::Parameter::from_real(parameter.clone()))
-        });
+        let attempted =
+            hypercurve::provisional(|| curve.point_at(&crate::Parameter::from(parameter.clone())));
         assert_eq!(attempted.certainty(), hypercurve::CurveCertainty::Certified);
         assert_eq!(attempted.into_unverified().unwrap_err(), strict_error);
 
@@ -12503,7 +12510,7 @@ mod tests {
         let restored = hypercurve::provisional(|| {
             assert_eq!(
                 curve
-                    .point_at(&crate::Parameter::from_real(parameter.clone()))
+                    .point_at(&crate::Parameter::from(parameter.clone()))
                     .unwrap_err(),
                 strict_error
             );
@@ -12519,7 +12526,7 @@ mod tests {
         // become authority for the next BREP query either.
         let preview = hypercurve::CurvePreviewOptions::try_approximate_512(1e-6, 0.0).unwrap();
         let previewed = hypercurve::provisional(|| {
-            preview.evaluate(|| curve.point_at(&crate::Parameter::from_real(parameter.clone())))
+            preview.evaluate(|| curve.point_at(&crate::Parameter::from(parameter.clone())))
         });
         assert_eq!(previewed.certainty(), hypercurve::CurveCertainty::Certified);
         assert_eq!(previewed.into_unverified().unwrap_err(), strict_error);
@@ -12743,7 +12750,7 @@ mod tests {
         assert_eq!(parameters.len(), 1);
         assert_eq!(
             parameters[0]
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap(),
             Ordering::Equal
         );
@@ -12830,9 +12837,7 @@ mod tests {
         };
         assert_eq!(parameters.len(), 1);
         assert_eq!(
-            parameters[0]
-                .compare(&Parameter::from_real(q(1, 2)))
-                .unwrap(),
+            parameters[0].compare(&Parameter::from(q(1, 2))).unwrap(),
             Ordering::Equal
         );
         assert!(matches!(
@@ -12860,13 +12865,11 @@ mod tests {
         assert_eq!(parameters.len(), 1);
         assert!(parameters[0].try_real().is_none());
         assert_eq!(
-            parameters[0]
-                .compare(&Parameter::from_real(q(1, 2)))
-                .unwrap(),
+            parameters[0].compare(&Parameter::from(q(1, 2))).unwrap(),
             Ordering::Greater
         );
         assert_eq!(
-            parameters[0].compare(&Parameter::from_real(r(1))).unwrap(),
+            parameters[0].compare(&Parameter::from(r(1))).unwrap(),
             Ordering::Less
         );
 
@@ -12894,7 +12897,7 @@ mod tests {
         };
         assert_eq!(
             parameters[0]
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap(),
             Ordering::Equal
         );
@@ -12915,7 +12918,7 @@ mod tests {
         assert_eq!(parameters.len(), 1);
         assert_eq!(
             parameters[0]
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap(),
             Ordering::Equal
         );

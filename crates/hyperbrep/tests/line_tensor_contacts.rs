@@ -95,7 +95,7 @@ fn assert_contacts(
         assert_eq!(
             point
                 .parameter
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap(),
             Ordering::Equal
         );

@@ -63,7 +63,7 @@ fn selected_line_visit_storage_retry() {
     )
     .unwrap();
     let roots = polynomial.isolate_unit_interval_roots().unwrap();
-    let parameter = Parameter::from_curve(&roots[0].clone().into()).unwrap();
+    let parameter = Parameter::from(roots[0].clone());
     let curve = Curve3::line(x(0), x(2)).unwrap();
     let point = curve.point_at(&parameter).unwrap();
     assert!(point.try_coordinates().is_none());

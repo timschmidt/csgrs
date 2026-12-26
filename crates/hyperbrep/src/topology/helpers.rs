@@ -1541,8 +1541,8 @@ pub(super) fn split_parameter_correspondence(
                 let offset = edge_start - &scale * local_start;
                 return ParameterCorrespondence::affine(scale, offset);
             }
-            let pcurve_start = pcurve.domain_start()?;
-            let pcurve_end = pcurve.domain_end()?;
+            let pcurve_start = pcurve.start_parameter();
+            let pcurve_end = pcurve.end_parameter();
             if pcurve_start
                 .affine_image(scale, offset)?
                 .compare(edge_start)?

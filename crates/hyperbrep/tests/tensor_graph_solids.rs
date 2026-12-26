@@ -1880,7 +1880,7 @@ fn nonlinear_cap_line_trims_keep_selected_endpoints_and_replay() {
                     let uv = frame
                         .source
                         .point_at(
-                            &end.affine_image(frame.source_scale, frame.source_offset)
+                            end.affine_image(frame.source_scale, frame.source_offset)
                                 .unwrap()
                                 .curve_parameter(),
                         )

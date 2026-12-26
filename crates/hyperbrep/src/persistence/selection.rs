@@ -171,7 +171,7 @@ impl GraphEncoder {
         &mut self,
         parameter: &Parameter,
     ) -> Result<RawParameter, PersistenceError> {
-        self.curve_parameter(&parameter.curve_parameter())
+        self.curve_parameter(parameter.curve_parameter())
     }
 
     /// Enter the stack-growth adapter before recursively encoding a parameter’s sources.
@@ -552,10 +552,10 @@ impl SelectionGraph {
         }
     }
 
-    /// Convert a decoded planar parameter to a spatial parameter, propagating unsupported
-    /// representations.
+    /// Resolve a scalar or selected index and move its chart into the spatial
+    /// parameter. A missing or wrong-kind reference fails during lookup.
     pub(super) fn parameter(&self, raw: RawParameter) -> Result<Parameter, PersistenceError> {
-        Ok(Parameter::from_curve(&self.curve_parameter(raw)?)?)
+        self.curve_parameter(raw).map(Parameter::from)
     }
 
     /// Resolve the archived parameter inside the same stack-growth adapter used for selected
@@ -634,7 +634,8 @@ mod tests {
     use super::*;
 
     /// Encode a quintic root and two uses of `(1+t)/(2+t)`. Require only two definitions,
-    /// exact comparison after replay, a retained selector and stable graph bytes.
+    /// rejection of the first absent index, exact comparison after replay,
+    /// a retained selector and stable graph bytes.
     #[test]
     fn graph_replays_projective_images_and_interns_one_source_root() {
         let root = BezierParameter2::Algebraic(
@@ -650,8 +651,8 @@ mod tests {
         let mapped = root
             .projective_image(&[Real::one(), Real::one()], &[Real::from(2), Real::one()])
             .unwrap();
-        let original = Parameter::from_bezier(root);
-        let mapped = Parameter::from_bezier(mapped);
+        let original = Parameter::from(root);
+        let mapped = Parameter::from(mapped);
         let mut encoder = GraphEncoder::default();
         let original_raw = encoder.parameter(&original).unwrap();
         let mapped_raw = encoder.parameter(&mapped).unwrap();
@@ -659,6 +660,13 @@ mod tests {
         assert_eq!(encoder.raw.parameters.len(), 2);
         let json = serde_json::to_string(&encoder.raw).unwrap();
         let graph = SelectionGraph::validate(serde_json::from_str(&json).unwrap()).unwrap();
+        assert!(matches!(
+            graph.parameter(RawParameter::Selected(2)),
+            Err(PersistenceError::InvalidReference {
+                kind: "selected parameter",
+                index: 2
+            })
+        ));
         let original_replay = graph.parameter(original_raw).unwrap();
         let mapped_replay = graph.parameter(mapped_raw).unwrap();
         assert_eq!(

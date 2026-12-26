@@ -64,7 +64,7 @@ pub(super) fn intersect_rational_bezier_plane(
                 let selected = location.parameter()?;
                 let derivative = projected.derivatives_at(&selected, 1)?;
                 let kind = classify_derivative(derivative[0].coordinate_sign(Axis2::X)?);
-                let parameter = Parameter::from_curve(&selected)?;
+                let parameter = Parameter::from(selected);
                 push_geometry(
                     &mut points,
                     CurveSurfacePoint {
@@ -93,11 +93,7 @@ pub(super) fn ruling_contact_exponent(
         CurveGeometry3::RationalBezier(span) => span.control_points.len() - 1,
         CurveGeometry3::Nurbs(spline) => {
             for knot in &spline.knots[spline.degree + 1..spline.control_points.len()] {
-                if contact
-                    .parameter
-                    .compare(&Parameter::from_real(knot.clone()))?
-                    == Ordering::Equal
-                {
+                if contact.parameter.compare(&Parameter::from(knot.clone()))? == Ordering::Equal {
                     return Ok(None);
                 }
             }
@@ -219,7 +215,7 @@ pub(super) fn intersect_planar_image_plane(
     let inverse = (Real::one() / &image.source_scale).map_err(GeometryError::Numeric)?;
     let offset = -&image.source_offset * &inverse;
     let transport = |parameter: &hypercurve::CurveParameter2| {
-        Parameter::from_curve(parameter)?.affine_image(&inverse, &offset)
+        Parameter::from(parameter.clone()).affine_image(&inverse, &offset)
     };
     let domain = curve.domain();
     let mut points = Vec::new();

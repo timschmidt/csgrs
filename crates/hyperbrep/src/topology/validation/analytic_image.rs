@@ -76,18 +76,17 @@ impl ArenaModelBuilder {
             hypercurve::Axis2::X => (Real::zero(), Real::one()),
             hypercurve::Axis2::Y => (Real::one(), Real::zero()),
         };
-        let constant = Parameter::from_curve(
-            &first
+        let constant = Parameter::from(
+            first
                 .affine_form(a.clone(), b.clone(), Real::zero())
                 .parameter()
                 .map_err(GeometryError::from)?,
-        )?;
-        let last_constant = Parameter::from_curve(
-            &last
-                .affine_form(a, b, Real::zero())
+        );
+        let last_constant = Parameter::from(
+            last.affine_form(a, b, Real::zero())
                 .parameter()
                 .map_err(GeometryError::from)?,
-        )?;
+        );
         if constant.compare(&last_constant)? != std::cmp::Ordering::Equal {
             return Err(BuildError::EdgeUseSupportMismatch);
         }
@@ -504,7 +503,7 @@ impl ArenaModelBuilder {
                 pcurve,
                 &edge.domain,
                 edge_use.direction,
-                &crate::Parameter::from_real((parameter).clone()),
+                &crate::Parameter::from((parameter).clone()),
             )?;
             let edge_point = curve.evaluate_real(
                 edge_parameter
@@ -881,7 +880,7 @@ impl ArenaModelBuilder {
                 pcurve,
                 &edge.domain,
                 edge_use.direction,
-                &crate::Parameter::from_real((pcurve_parameter).clone()),
+                &crate::Parameter::from((pcurve_parameter).clone()),
             )?;
             let actual_parameter = actual.domain().represented_start()?
                 + ((edge_parameter
@@ -963,7 +962,7 @@ impl ArenaModelBuilder {
                 pcurve,
                 &edge.domain,
                 edge_use.direction,
-                &crate::Parameter::from_real((pcurve_parameter).clone()),
+                &crate::Parameter::from((pcurve_parameter).clone()),
             )?;
             let actual_parameter = actual.domain().represented_start()?
                 + ((edge_parameter
@@ -1017,13 +1016,13 @@ impl ArenaModelBuilder {
             pcurve,
             &edge.domain,
             edge_use.direction,
-            &crate::Parameter::from_real((pcurve.represented_start()?).clone()),
+            &crate::Parameter::from((pcurve.represented_start()?).clone()),
         )?;
         let second_edge_parameter = edge_use.parameter_correspondence.edge_parameter(
             pcurve,
             &edge.domain,
             edge_use.direction,
-            &crate::Parameter::from_real((pcurve.represented_end()?).clone()),
+            &crate::Parameter::from((pcurve.represented_end()?).clone()),
         )?;
         let (angle_at_start, angle_at_end) = if real_values_equal(
             first_edge_parameter

@@ -81,7 +81,7 @@ fn reload_named(model: &Model, label: &str) -> Model {
 pub fn check_images(model: &Model) {
     for edge_use in model.edge_uses() {
         let pcurve = edge_use.pcurve();
-        for parameter in [pcurve.domain_start().unwrap(), pcurve.domain_end().unwrap()] {
+        for parameter in [pcurve.start_parameter(), pcurve.end_parameter()] {
             let uv = pcurve.point_at(&parameter).unwrap();
             let Some(uv) = uv.coordinates() else { continue };
             let on_surface = edge_use

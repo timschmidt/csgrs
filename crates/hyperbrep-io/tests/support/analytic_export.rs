@@ -199,8 +199,8 @@ pub fn source_maps(file: &StepFile<'_>, imported: &ImportedRepresentation) {
                 .flat_map(|w| w.edge_uses())
             {
                 let pc = edge_use.pcurve();
-                let a = pc.domain_start().unwrap();
-                let b = pc.domain_end().unwrap();
+                let a = pc.start_parameter();
+                let b = pc.end_parameter();
                 let t = (a.try_real().unwrap() + b.try_real().unwrap()) * ratio(1, 2);
                 let im = pc.point_at(&t.into()).unwrap();
                 let uv = im.coordinates().unwrap();
@@ -434,8 +434,8 @@ pub fn graph(output: &AdvancedStep<'_>, scale: &Real) {
             );
             for use_ in wires.iter().flat_map(|w| w.edge_uses()) {
                 let pcurve = use_.pcurve();
-                let a = pcurve.domain_start().unwrap();
-                let b = pcurve.domain_end().unwrap();
+                let a = pcurve.start_parameter();
+                let b = pcurve.end_parameter();
                 let t = (a.try_real().unwrap() + b.try_real().unwrap()) * ratio(1, 2);
                 let uv = pcurve.point_at(&t.into()).unwrap();
                 let uv = uv.coordinates().unwrap();

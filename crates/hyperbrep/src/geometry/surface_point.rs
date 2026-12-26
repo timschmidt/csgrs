@@ -75,11 +75,11 @@ impl Surface {
                     plane.v.clone(),
                 )),
                 SurfaceGeometry::Extrusion(surface) => {
-                    let u = Parameter::from_curve(
-                        &parameter
+                    let u = Parameter::from(
+                        parameter
                             .affine_form(Real::one(), Real::zero(), Real::zero())
                             .parameter()?,
-                    )?;
+                    );
                     Ok(SurfacePartials {
                         u: surface.profile.derivative_at(&u, 1)?,
                         v: GeometricVector3::from_coordinates(surface.direction.clone()),
@@ -110,7 +110,7 @@ impl Surface {
             let form = parameter.affine_form(Real::from(1 - axis), Real::from(axis), Real::zero());
             let contained = match domain {
                 SurfaceParameterDomain::Closed(range) => {
-                    range.contains(&Parameter::from_curve(&form.parameter()?)?)?
+                    range.contains(&Parameter::from(form.parameter()?))?
                 }
                 SurfaceParameterDomain::LowerBounded { start } => {
                     form.compare_to_real(start)? != Ordering::Less

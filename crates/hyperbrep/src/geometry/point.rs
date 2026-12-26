@@ -3,6 +3,7 @@
 #[path = "point_queries.rs"]
 mod queries;
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 use triomphe::Arc;
@@ -341,7 +342,7 @@ impl GeometricPoint3 {
             let projection_axis = if axis == Axis::X { Axis2::X } else { Axis2::Y };
             Ok(self
                 .projection(axis)?
-                .compare_coordinate(&other.projection(axis)?, projection_axis)?)
+                .compare_coordinate(other.projection(axis)?.as_ref(), projection_axis)?)
         })
     }
 
@@ -381,7 +382,7 @@ impl GeometricPoint3 {
                     let curve = image.curve.planar_control_image(|point| {
                         Point2::new(direction.dot(&Vector3::from(point.clone())), Real::zero())
                     })?;
-                    let point = curve.point_at(&image.parameter.curve_parameter())?;
+                    let point = curve.point_at(image.parameter.curve_parameter())?;
                     Ok(point.compare_coordinate(
                         &Point2::new(rhs.clone(), Real::zero()).into(),
                         Axis2::X,
@@ -532,21 +533,26 @@ impl GeometricPoint3 {
         Ok(self.projection(axis)?.affine_form(a, b, Real::zero()))
     }
 
-    /// Project stored coordinates directly, or evaluate and cache the native curve at its selected parameter.
-    fn projection(&self, axis: Axis) -> GeometryResult<CurvePoint2> {
+    /// Build an owned pair for authored coordinates. For a native curve
+    /// image borrow the cached XY or XZ point, evaluating it on first use.
+    /// Failed evaluations remain retryable. Surface and planar images use
+    /// their own coordinate predicates and cannot use these caches.
+    fn projection(&self, axis: Axis) -> GeometryResult<Cow<'_, CurvePoint2>> {
         match &self.data {
             PointData3::PlaneImage(_) | PointData3::RationalImage(_) => {
                 Err(GeometryError::UnsupportedSelectedEvaluation)
             }
-            PointData3::Authored(point) => Ok(Point2::new(
-                point.x.clone(),
-                if axis == Axis::Z {
-                    point.z.clone()
-                } else {
-                    point.y.clone()
-                },
-            )
-            .into()),
+            PointData3::Authored(point) => Ok(Cow::Owned(
+                Point2::new(
+                    point.x.clone(),
+                    if axis == Axis::Z {
+                        point.z.clone()
+                    } else {
+                        point.y.clone()
+                    },
+                )
+                .into(),
+            )),
             PointData3::CurveImage(image) => {
                 let PointProjections3::Native { xy, xz } = &image.projections else {
                     return Err(GeometryError::UnsupportedSelectedEvaluation);
@@ -556,9 +562,9 @@ impl GeometricPoint3 {
                     Ok(image
                         .curve
                         .projection(axis)?
-                        .point_at(&image.parameter.curve_parameter())?)
+                        .point_at(image.parameter.curve_parameter())?)
                 })
-                .cloned()
+                .map(Cow::Borrowed)
             }
         }
     }
@@ -602,7 +608,7 @@ impl Curve3 {
     /// use hyperbrep::{Curve3, Parameter, Point3, Real};
     /// let end = Point3::new(Real::from(2), Real::from(4), Real::from(6));
     /// let curve = Curve3::line(Point3::origin(), end.clone())?;
-    /// let point = curve.point_at(&Parameter::from_real(Real::one()))?;
+    /// let point = curve.point_at(&Parameter::from(Real::one()))?;
     /// assert_eq!(point.try_coordinates(), Some(&end));
     /// # Ok::<(), hyperbrep::GeometryError>(())
     /// ```
@@ -672,7 +678,7 @@ impl Curve3 {
                         Err(error) => return Err(error),
                     }
                 }
-                PointProjections3::Planar(image.source.point_at(&mapped.curve_parameter())?)
+                PointProjections3::Planar(image.source.point_at(mapped.curve_parameter())?)
             } else {
                 PointProjections3::default()
             };
@@ -752,7 +758,7 @@ mod tests {
             .isolate_unit_interval_roots()
             .unwrap();
             assert_eq!(roots.len(), 1);
-            Parameter::from_curve(&roots[0].clone().into()).unwrap()
+            Parameter::from(roots[0].clone())
         };
         let line =
             Curve3::line(Point3::origin(), Point3::new(1.into(), 2.into(), 3.into())).unwrap();
@@ -815,6 +821,15 @@ mod tests {
         assert!(projections.xy.get().is_some());
         assert!(projections.xz.get().is_none());
         assert!(!first.coincides_with(&second).unwrap());
+        let Cow::Borrowed(xy) = first.projection(Axis::X).unwrap() else {
+            panic!("a selected curve image must borrow its cached projection")
+        };
+        let alias = first.clone();
+        assert!(std::ptr::eq(
+            xy,
+            alias.projection(Axis::Y).unwrap().as_ref()
+        ));
+        assert!(projections.xz.get().is_none());
     }
 
     /// Keep the plane or rational surface alive through point aliases and release it with the final alias.

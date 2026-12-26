@@ -79,7 +79,7 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
         assert_eq!(
             point
                 .parameter
-                .compare(&Parameter::from_real(parameter.clone()))
+                .compare(&Parameter::from(parameter.clone()))
                 .unwrap(),
             Ordering::Equal
         );
@@ -90,11 +90,11 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
 /// Compare both ends of a coincident interval in the spatial curve chart.
 fn assert_range(range: &ParameterRange, start: Real, end: Real) {
     assert_eq!(
-        range.start().compare(&Parameter::from_real(start)).unwrap(),
+        range.start().compare(&Parameter::from(start)).unwrap(),
         Ordering::Equal
     );
     assert_eq!(
-        range.end().compare(&Parameter::from_real(end)).unwrap(),
+        range.end().compare(&Parameter::from(end)).unwrap(),
         Ordering::Equal
     );
 }

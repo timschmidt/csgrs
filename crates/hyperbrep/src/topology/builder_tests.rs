@@ -40,7 +40,7 @@ fn trace_order_preserves_a_refused_coordinate_comparison() {
         .isolate_unit_interval_roots()
         .unwrap();
         assert_eq!(roots.len(), 1);
-        let t = Parameter::from_curve(&roots[0].clone().into()).unwrap();
+        let t = Parameter::from(roots[0].clone());
         Curve3::line(point(0, y, 0), point(1, y, 0))
             .unwrap()
             .point_at(&t)

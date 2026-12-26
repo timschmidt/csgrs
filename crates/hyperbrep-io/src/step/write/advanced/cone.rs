@@ -89,10 +89,12 @@ fn select(out: &Output, face: FaceRef<'_>, scale: &Real) -> Result<Anchor, Write
         for edge_use in wire.edge_uses() {
             let pcurve = edge_use.pcurve();
             let edge = edge_use.edge();
-            for (parameter, first) in [(pcurve.domain_start(), true), (pcurve.domain_end(), false)]
-            {
-                let parameter =
-                    parameter.map_err(|error| out.site.error(WriteErrorKind::Geometry(error)))?;
+            for first in [true, false] {
+                let parameter = if first {
+                    pcurve.start_parameter()
+                } else {
+                    pcurve.end_parameter()
+                };
                 let image = pcurve
                     .point_at(&parameter)
                     .map_err(|error| out.site.error(WriteErrorKind::Geometry(error)))?;

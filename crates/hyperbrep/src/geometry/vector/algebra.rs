@@ -171,7 +171,7 @@ impl GeometricVector3 {
                     Ok(image
                         .curve
                         .projection(axis)?
-                        .derivatives_at(&image.parameter.curve_parameter(), image.order)?
+                        .derivatives_at(image.parameter.curve_parameter(), image.order)?
                         .pop()
                         .expect("positive derivative order")
                         .coordinate_image()?)

@@ -399,19 +399,18 @@ fn intersect_line_curve(
     let curve_domain = curve.domain();
     let mut points = Vec::new();
     for location in locations {
-        let selected = location.parameter()?;
-        let s = Parameter::from_curve(&selected)?;
+        let s = Parameter::from(location.parameter()?);
         if !curve_domain.contains(&s)? {
             continue;
         }
         let t = match &along_image {
-            None => Parameter::from_real(along[0].clone()),
-            Some(image) => Parameter::from_curve(
-                &image
-                    .point_at(&selected)?
+            None => Parameter::from(along[0].clone()),
+            Some(image) => Parameter::from(
+                image
+                    .point_at(s.curve_parameter())?
                     .affine_form(Real::one(), Real::zero(), Real::zero())
                     .parameter()?,
-            )?,
+            ),
         };
         if !line_domain.contains(&t)? {
             continue;
@@ -674,8 +673,8 @@ fn intersect_rational_pair(
         }
         let mut points = Vec::new();
         for contact in intersection.contacts() {
-            let t = Parameter::from_curve(&contact.first().parameter()?)?;
-            let s = Parameter::from_curve(&contact.second().parameter()?)?;
+            let t = Parameter::from(contact.first().parameter()?);
+            let s = Parameter::from(contact.second().parameter()?);
             if !first.domain().contains(&t)? || !second.domain().contains(&s)? {
                 continue;
             }
@@ -745,8 +744,8 @@ fn intersect_planar_image_rational(
             let mut pairs = reserved_geometry_buffer(planar.contacts().len())?;
             for contact in planar.contacts() {
                 pairs.push((
-                    Parameter::from_curve(&contact.first().parameter()?)?,
-                    Parameter::from_curve(&contact.second().parameter()?)?,
+                    Parameter::from(contact.first().parameter()?),
+                    Parameter::from(contact.second().parameter()?),
                 ));
             }
             Some(pairs)
@@ -766,16 +765,12 @@ fn intersect_planar_image_rational(
                 sources
             }
             None => {
-                let uv = projected.point_at(&contact.parameter.curve_parameter())?;
+                let uv = projected.point_at(contact.parameter.curve_parameter())?;
                 match materialized.curve.point_locations(&uv)? {
                     CurvePointLocations2::EntireCurve | CurvePointLocations2::Components(_) => {
                         return Err(GeometryError::UnsupportedIntersection);
                     }
-                    CurvePointLocations2::Locations(locations) => collect_geometry(
-                        locations
-                            .into_iter()
-                            .map(|location| Parameter::from_curve(&location.parameter()?)),
-                    )?,
+                    CurvePointLocations2::Locations(locations) => visit_parameters(locations)?,
                 }
             }
         };
@@ -1150,7 +1145,7 @@ fn intersect_planar_views(
     let intersection = a.curve.intersect_curve(&b.curve)?;
     crate::error::require_complete_intersection(&intersection)?;
     let spatial = |view: &PlanarView, parameter: &hypercurve::CurveParameter2| {
-        Parameter::from_curve(parameter)?.affine_image(&view.scale, &view.offset)
+        Parameter::from(parameter.clone()).affine_image(&view.scale, &view.offset)
     };
     let mut overlaps = Vec::new();
     for overlap in intersection.overlaps() {
@@ -1432,12 +1427,12 @@ fn certify_conic_parameter(
 ) -> GeometryResult<Parameter> {
     let local =
         root_candidates::first_proved_equal(bernstein_root_candidates(numerator)?, |local| {
-            Parameter::from_real(local.clone())
+            Parameter::from(local.clone())
                 .affine_image(length, start)?
                 .compare(selected)
         })?
         .ok_or(GeometryError::UnsupportedIntersection)?;
-    Parameter::from_real(local).affine_image(length, start)
+    Parameter::from(local).affine_image(length, start)
 }
 
 /// Propose represented local parameters for a conic contact numerator. The
@@ -1478,7 +1473,7 @@ mod tests {
         let selected = super::super::curve_implicit::roots(numerator.to_vec()).unwrap();
         assert_eq!(selected.len(), 1);
         let matched = root_candidates::first_proved_equal(roots, |root| {
-            selected[0].0.compare(&Parameter::from_real(root.clone()))
+            selected[0].0.compare(&Parameter::from(root.clone()))
         })
         .unwrap()
         .unwrap();

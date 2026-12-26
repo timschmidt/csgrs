@@ -364,7 +364,7 @@ pub(super) fn selected_nurbs_ruling(
                     .start()
                     .affine_form(x.into(), y.into(), Real::zero())
                     .parameter()?;
-                if position.compare(&parameter)? == Ordering::Equal {
+                if position.compare(parameter)? == Ordering::Equal {
                     if selected.is_some() {
                         return Ok(None);
                     }

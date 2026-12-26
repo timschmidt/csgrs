@@ -74,7 +74,7 @@ pub fn spline_views_retain_weights_knots_and_reversed_subcurve_charts() {
         assert_eq!(trimmed.kind(), curve.kind());
         assert!(
             curve
-                .point_at(&Parameter::from_real(middle))
+                .point_at(&Parameter::from(middle))
                 .unwrap()
                 .coincides_with(&trimmed.start().unwrap().into())
                 .unwrap()

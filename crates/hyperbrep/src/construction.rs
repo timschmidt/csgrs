@@ -5923,7 +5923,7 @@ mod tests {
         assert_eq!(
             compare_reals(
                 split_model
-                    .edge_parameter_at(first_use, &crate::Parameter::from_real(Real::one()))
+                    .edge_parameter_at(first_use, &crate::Parameter::from(Real::one()))
                     .unwrap()
                     .try_real()
                     .unwrap(),
@@ -5936,7 +5936,7 @@ mod tests {
         assert_eq!(
             compare_reals(
                 split_model
-                    .edge_parameter_at(second_use, &crate::Parameter::from_real(Real::zero()))
+                    .edge_parameter_at(second_use, &crate::Parameter::from(Real::zero()))
                     .unwrap()
                     .try_real()
                     .unwrap(),
@@ -7255,10 +7255,7 @@ mod tests {
         let split_angle = (Real::pi() / r(4)).unwrap();
         let source_use = EdgeUseId::from_index(0).unwrap();
         let rational_parameter = model
-            .pcurve_parameter_at(
-                source_use,
-                &crate::Parameter::from_real(split_angle.clone()),
-            )
+            .pcurve_parameter_at(source_use, &crate::Parameter::from(split_angle.clone()))
             .unwrap();
         let source_pcurve = model
             .pcurve(model.edge_use(source_use).unwrap().pcurve())
@@ -7308,8 +7305,8 @@ mod tests {
                 (second, &split_angle, &quarter),
             ] {
                 for (local, angle) in [(Real::zero(), start), (Real::one(), end)] {
-                    let local = crate::Parameter::from_real(local);
-                    let angle = crate::Parameter::from_real(angle.clone());
+                    let local = crate::Parameter::from(local);
+                    let angle = crate::Parameter::from(angle.clone());
                     let forward = result.edge_parameter_at(use_id, &local).unwrap();
                     let inverse = result.pcurve_parameter_at(use_id, &angle).unwrap();
                     assert_eq!(forward.compare(&angle).unwrap(), std::cmp::Ordering::Equal);
