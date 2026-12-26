@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Collinear segment storage (26 December 2026)
+
+Keep the [fixed endpoint collection](rustdoc-audit.md#collinear-segment-storage-26-december-2026).
+Refusing the four-reference reservation aborted both parent classifiers.
+The replacement compacts a prefix of the four candidates, preserving
+comparison order and the qualification of later comparisons.
+
+| Median ns per call | Strict parent | Strict current | Approximation permitted, parent | Approximation permitted, current |
+| --- | ---: | ---: | ---: | ---: |
+| Planar overlap | 1,034 | 1,006 | 1,033 | 1,006 |
+| Spatial overlap | 1,405 | 1,363 | 1,406 | 1,362 |
+| Planar reversed first segment | 1,014 | 979 | 1,014 | 978 |
+| Spatial reversed first segment | 1,389 | 1,346 | 1,390 | 1,346 |
+| Projected shared edge | 8,203 | 8,172 | 8,198 | 8,160 |
+
+Each warmed call above saved one 32-byte request on x86-64 Linux.
+The first strict spatial window still retained 176 bytes in both builds.
+Two local frames grew by 16 bytes. The largest observed stack watermark
+for each complete call family held steady or fell. Scalar storage and
+arbitrary input depth remain outside this measurement.
+
+Across 200 certified steps of `successive_operations`, requested bytes
+fell by 17,792 in 556 fewer calls. Per-step peak growth was unchanged.
+The Hyperlimit release object lost 373 text bytes and gained 24 data
+bytes. The predicate and successive-operation development executables
+shrank by 1,384 and 936 file bytes. The [audit](rustdoc-audit.md#collinear-segment-storage-26-december-2026)
+records the timing protocol and its limits.
+
 ### Coplanar contact reports (26 December 2026)
 
 Keep the [qualified projection and triangle reports](rustdoc-audit.md#coplanar-contact-reports-26-december-2026).

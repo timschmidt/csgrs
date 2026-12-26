@@ -157,6 +157,13 @@ as the plain predicates.
 | Retain ring decisions | `classify_point_ring_even_odd_report`, `classify_point_indexed_ring_even_odd_report` |
 | Convex containment | `classify_point_convex_polygon2`, `classify_point_convex_planes3` |
 
+Both segment intersection classifiers compare closed segments. Reversing
+one segment preserves identity. Otherwise, on a common line, one distinct
+shared endpoint means a touch and two mean positive-length overlap. An
+endpoint can lie inside the other segment. The classifiers keep up to four
+endpoint references inline and propagate unresolved comparisons. Scalar
+arithmetic can still allocate.
+
 Use `view.turns(policy)` to check local turn consistency. Use
 `view.report(policy)` when you also need structural edge counts and
 signed area. Inspect `signed_area` and `convexity` separately. An exact

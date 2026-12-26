@@ -2,9 +2,9 @@
 //!
 //! These tests compare wrappers around the same scalar predicates, including
 //! their outcome metadata. They are not independent geometric oracles, a cold
-//! cache/dispatch-count equivalence test, or a batch resource-bound test. The
-//! shared fixture policy permits approximation; exact integer/dyadic examples
-//! do not establish behavior for unresolved or exhausted symbolic cases.
+//! cache/dispatch-count equivalence test, or a batch resource-bound test.
+//! The orientation control uses both policies. Exact integer and dyadic
+//! examples do not establish behavior for unresolved symbolic cases.
 
 use hyperlimit::{
     Plane3, Point2, Point3, classify_circle_line2, classify_circle_line2_batch,
@@ -17,7 +17,7 @@ use hyperlimit::{
     orient2, orient2_batch, orient3, orient3_batch,
 };
 
-/// Authorize the terminal policy in every fixture; the result may still be certified.
+/// Permit a terminal approximation. Exact inputs can still certify.
 const APPROX: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
 
 /// Exact scalar type used by the numeric fixture constructors.
@@ -211,20 +211,15 @@ fn sequential_batches_match_scalar_predicates() {
 }
 
 #[test]
-/// Compare one rational orientation with its scalar call under APPROXIMATE_512.
-/// Despite the historical name, this does not select STRICT or inspect dispatch.
-fn batch_uses_the_strict_scalar_path_for_each_case() {
+/// Require the positive unit determinant and scalar receipt under both policies.
+fn orientation_batch_preserves_the_scalar_receipt_under_both_policies() {
     let cases = vec![(p2(0.0, 0.0), p2(1.0, 0.0), p2(0.0, 1.0))];
 
-    assert_eq!(
-        hyperlimit::orient2_batch(&cases, APPROX),
-        vec![hyperlimit::orient2(
-            &cases[0].0,
-            &cases[0].1,
-            &cases[0].2,
-            APPROX
-        )]
-    );
+    for policy in [hyperlimit::PredicatePolicy::STRICT, APPROX] {
+        let scalar = orient2(&cases[0].0, &cases[0].1, &cases[0].2, policy);
+        assert_eq!(scalar.value(), Some(hyperlimit::Sign::Positive));
+        assert_eq!(orient2_batch(&cases, policy), vec![scalar]);
+    }
 }
 
 #[cfg(feature = "parallel")]

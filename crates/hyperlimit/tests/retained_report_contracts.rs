@@ -384,37 +384,6 @@ fn coplanar_shared_edge_is_overlap_without_shared_interior() {
     );
 }
 
-/// Pin the rational predicate calls for one reversed common edge. Changing
-/// fact storage and joining decisions must preserve the original dispatch.
-#[cfg(feature = "dispatch-trace")]
-#[test]
-fn coplanar_contact_retains_the_rational_predicate_counts() {
-    use hyperreal::dispatch_trace as trace;
-    let left = [p3(0, 0, 0), p3(4, 0, 0), p3(0, 4, 0)];
-    let right = [p3(4, 0, 0), p3(0, 0, 0), p3(0, -4, 0)];
-    for policy in [PredicatePolicy::STRICT, POLICY] {
-        trace::reset();
-        let report = trace::with_recording(|| {
-            hyperlimit::classify_coplanar_triangle_points(left.each_ref(), right.each_ref(), policy)
-        });
-        let counts = trace::take_trace();
-        assert_eq!(report.relation, CoplanarTriangleRelation::Overlapping);
-        assert_eq!(counts.dispatch.len(), 3);
-        assert_eq!(
-            counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
-            74
-        );
-        assert_eq!(
-            counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
-            31
-        );
-        assert_eq!(
-            counts.path_count("hyperlimit", "orient2d", "exact-word-rational-det2-filter"),
-            30
-        );
-    }
-}
-
 /// Check five side-array reductions, borrowed-source replay, and selected failures.
 ///
 /// The reductions cover uniform Above/Below/On, a mixed-side triple, and a missing

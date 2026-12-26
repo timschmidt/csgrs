@@ -64890,6 +64890,123 @@ Local evidence branch `rustdoc-contact-20261226` at
 `docs/evidence/2026-12-26-contact`
 (125 files, 989,589 bytes, digest `9feb9d682c7b1204e05571964322715d1d2fdb3fbcfc7ea796fef2e9199d7acf`).
 
+## Collinear segment storage (26 December 2026)
+
+At `e2b6b59a16b0e375a21c5c799a80ce9cf6fe6bc3` the two closed
+segment classifiers passed the existing focused controls. In separate
+children, refusing the first allocation matching the layout of four
+point references on warmed intervals [0,4] and [2,6] aborted each
+process on a 32-byte request. An unfiltered spatial probe could also
+encounter scalar storage. This review concerns the endpoint collection
+in Hyperlimit under P4, P6, P8–P11 and P35–P37.
+
+Reviewed the collinear paths, collapse and receipt handling in
+`crates/hyperlimit/src/predicates/segment.rs`, including the spatial
+normal and ratio tests and the planar retained-orientation path.
+After identity in either order, test c and d against ab, then a and b
+against cd. At the start of iteration i there are at most i earlier
+representatives. A new representative therefore replaces only a visited
+slot. The original segment bounds remain available. Equality visits
+representatives in first-seen order. The second distinct point
+establishes overlap on a certified common line, but subsequent decisions
+can still qualify the answer or require refinement. Both classifiers
+now use the shared decision extractor. No caller signature changed.
+Scalar refinement and the output vectors in
+`crates/hyperlimit/src/batch.rs` can still allocate.
+`crates/hyperlimit/README.md` describes that boundary.
+
+**Regression evidence**
+
+- Reviewed all of `crates/hyperlimit/tests/collinear_segments.rs`.
+  Independent integer interval comparisons cover 625 endpoint tuples,
+  vertical and oblique embeddings and both policies. This includes
+  reversed pairs, point inputs, separation, containment, touches,
+  coincidence and partial overlap. Tested direct planar and spatial
+  predicates, trusted planar facts and supplied zero orientations.
+  The full debug representations of four outcomes per row matched
+  across both builds on all 2,500 rows. The 32 full dispatch traces
+  and receipts matched on eight ordered controls in both dimensions
+  under both policies. These labels have no independent geometry codec.
+  The refusal test calibrates the layout with a fallible reservation.
+- Synthetic callbacks check four memberships and all six comparisons
+  including qualification or refusal on the last pair. A real symbolic
+  upper endpoint equal to four by angle addition requires refinement
+  under strict policy, yields approximate overlap when permitted and
+  again remains unresolved on strict retry. A second exact touch in
+  the same batch stays exact. Parallel results match sequential order.
+  The renamed orientation control in `crates/hyperlimit/tests/batch.rs`
+  now checks the positive sign and full scalar receipt under both
+  policies. The historical test selected only APPROXIMATE_512.
+- Reproduced intermittent failure on the unmodified parent in
+  `crates/hyperlimit/tests/retained_report_contracts.rs`. Diagnostic
+  output showed the same 74 comparisons and 31 and 30 orientations
+  plus a retained dyadic prefilter hit. Thread-local tracing does
+  not isolate shared scalar facts. Reviewed the entire new
+  `crates/hyperlimit/tests/coplanar_dispatch.rs`. A dedicated test
+  executable preserves all three counts, total row count and both
+  policy passes on the same points. It passed in 500 fresh processes.
+
+**Cost and validation**
+
+On Linux x86-64 with Rust 1.95 the
+[feature ledger](feature-tradeoffs.md#collinear-segment-storage-26-december-2026)
+gives medians from six alternating runs per build, 15 windows of 500
+calls per run pinned to CPU 5. Each warmed 128-call window saved
+4,096 requested bytes with zero live delta. The first strict spatial
+window retained the same 176 bytes in each build. The monomorphization
+estimate fell from 174,023 to 173,405 and instantiations from 2,705 to
+2,695. The spatial collinear and planar orientation reduction frames
+grew from 88 to 104 and 184 to 200 bytes. The separate 72 and 104 byte
+insertion frames disappeared. Two byte markers on fresh 2 MiB workers
+gave maximum observed stack use of 6,680 to 6,664 bytes for planar
+calls and unchanged maxima of 8,320 spatial, 7,448 projected triangle
+and 10,712 spatial triangle bytes. Each worker ran two calls. These
+watermarks include thread overhead and can miss untouched bytes.
+
+Both builds passed 148 predicate benchmark smoke cases.
+Eight short Criterion comparisons moved in both directions, including
+282.62 to 285.97 ns for planar intersection with facts. Two paired
+runs of `successive_operations` on CPU 6 each certified 200 steps in
+21 chains. The first eleven columns matched in every run, including
+paired-edge status, counts and expression bounds. Repeating in reverse
+order with identical executable and output paths removed a three-byte
+difference in the starting live balance. Per-step peak growth and
+starting balances then matched throughout. Summed step times were
+132.03 to 131.18 and 133.17 to 131.20 seconds. Concurrent builds and
+individual step variation preclude a general speed claim. These columns
+alone cannot establish geometric equality.
+
+- Passed 477 all-feature and 325 focused no-default Hyperlimit tests,
+  325 focused release tests, all-target all-feature Clippy with warnings
+  denied, workspace formatting and selected integration checks on WASI.
+  Both fuzz drivers passed Clippy and private documentation checks.
+  The predicate driver completed 64 fixed inputs.
+- Passed 29 selected Hypertri tests, 93 Hyperdrc tests, 77 Hypercircuit
+  routing tests and 17 root successive-operation tests with three
+  ignored. Native comparison checks passed 28 library, eleven planar
+  and ten spatial tests after verifying 85 external input hashes.
+  Seven existing exactCorelib controls remained ignored.
+- Public and private warnings-denied Rustdoc builds passed link checks
+  on 634 and 1,028 pages with all features, 610 and 1,003 without
+  defaults. Both passed 260 field checks. Verified rendered segment
+  pages, standalone integration links and all 305 expanded tests in
+  the library and four integration targets. Each raw library build
+  still lacks direct prose on 79 hidden equality methods. Verified
+  generated notes and indexes separately.
+- The five changed Rust files passed 123/123 literal declaration
+  checks. Repository counts rose from 100,466/102,231 to
+  100,475/102,240 with identical residual names. Checked 1,251
+  block locals and resolved 1,762 module declarations to 1,455
+  files with inner documentation. Refreshed 83 candidate locations
+  and added 41 body reviews in `interval-inventory.tsv` (669 total).
+  Replayed all nine changed paths preceding the audit and evidence
+  reference. Full CI was waived. The repository-wide review remains open.
+
+Local evidence branch `rustdoc-segment-20261226` at
+`755060ebd8f51562a5603b12a3d2d68bfad74ba3` retains
+`docs/evidence/2026-12-26-segment`
+(173 files, 1,328,564 bytes, digest `ca5bec6e3c2817947e1776242e776204207f9686ac1f802ca167a3f1cc9e5aeb`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65353,9 +65470,9 @@ Follow [directional support buffers](#directional-support-buffers-26-december-20
 into the scalar copies and the feasibility solver behind plane reports.
 Recheck the box prefix capacity and the cost of early separation. Follow
 [projected division receipts](#projected-division-receipts-26-december-2026)
-into segment/plane and triangle reports. Follow
-[coplanar contact reports](#coplanar-contact-reports-26-december-2026)
-into collinear segment endpoint storage in 2D and 3D. Check the spatial
+into segment/plane and triangle reports. Follow [collinear segment storage](#collinear-segment-storage-26-december-2026)
+into scalar allocation and retained dyadic facts in the coplanar
+contact path. Check the spatial
 pair's remaining child receipts, strict-first replay and the distinction
 between mismatch and refusal during validation.
 

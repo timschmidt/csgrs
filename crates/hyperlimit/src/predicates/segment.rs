@@ -6,13 +6,15 @@
 //! independently validate that association. Spatial intersection receipts include
 //! the endpoint comparisons used to reduce a segment to a point. Supporting-line
 //! construction exposes the denominator receipt through [`crate::intersect_supporting_lines2`].
-//! Geometry storage, rings, and sweep state remain in consuming crates.
+//! Collinear overlap tests compact borrowed endpoints in a fixed array.
+//! Scalar arithmetic, refinement and caller-owned batch output can still
+//! allocate. Geometry storage, rings and sweep state remain in consuming crates.
 
 use crate::classify::{PointSegmentLocation, Segment3Intersection, SegmentIntersection};
 use crate::geometry::{Point2, Point3, Segment2Facts};
 use crate::predicate::PredicatePolicy;
 use crate::predicate::{PredicateOutcome, RefinementNeed, Sign};
-use crate::predicates::decision::{DecisionTrace, UnknownDecision, max_certainty, max_stage};
+use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
 use crate::predicates::order::compare_reals_with_policy;
 use crate::predicates::orient::{
     Line2Orientation, Line2OrientationQuery, orient2d_with_orientation_and_policy,
@@ -511,7 +513,8 @@ pub fn intersect_supporting_lines2(
 /// Decided branches retain the weakest certainty and highest-ranked stage from
 /// all consumed decisions, including endpoint equality when one segment collapses
 /// to a point. An unresolved comparison propagates its own reason and stage.
-/// The result describes the relation between the segments.
+/// The shared endpoint search uses fixed storage for four references.
+/// This does not bound scalar work or allocations.
 pub fn classify_segment3_intersection_with_policy(
     a: &Point3,
     b: &Point3,
@@ -642,7 +645,9 @@ pub fn classify_segment3_intersection_with_policy(
 /// All four signs are obtained before selecting the all-collinear, proper-crossing,
 /// or endpoint-touch/disjoint branch. Collinear reversed endpoints can be Identical;
 /// point segments are included. Accumulates consumed receipts and stops on an
-/// encountered Unknown. Returns a relation, not constructed intersection geometry.
+/// encountered Unknown. The collinear branch stores at most four borrowed
+/// endpoints inline. Scalar operations may allocate. The result labels
+/// contact without constructing intersection geometry.
 pub fn classify_segment_intersection_with_policy(
     a: &Point2,
     b: &Point2,
@@ -906,21 +911,14 @@ fn classify_collinear_segments(
         return Ok(SegmentIntersection::Identical);
     }
 
-    let mut shared = Vec::new();
-    if classify_collinear_point_segment(a, b, c, policy, trace)?.is_on_segment() {
-        push_unique_point(&mut shared, c, policy, trace)?;
-    }
-    if classify_collinear_point_segment(a, b, d, policy, trace)?.is_on_segment() {
-        push_unique_point(&mut shared, d, policy, trace)?;
-    }
-    if classify_collinear_point_segment(c, d, a, policy, trace)?.is_on_segment() {
-        push_unique_point(&mut shared, a, policy, trace)?;
-    }
-    if classify_collinear_point_segment(c, d, b, policy, trace)?.is_on_segment() {
-        push_unique_point(&mut shared, b, policy, trace)?;
-    }
-
-    Ok(match shared.len() {
+    let count = shared_endpoint_count(
+        [a, b, c, d],
+        policy,
+        trace,
+        classify_collinear_point_segment,
+        points_equal,
+    )?;
+    Ok(match count {
         0 => SegmentIntersection::Disjoint,
         1 => SegmentIntersection::EndpointTouch,
         _ => SegmentIntersection::CollinearOverlap,
@@ -947,21 +945,14 @@ fn classify_collinear_segments3(
         return Ok(Segment3Intersection::Identical);
     }
 
-    let mut shared = Vec::new();
-    if classify_collinear_point_segment3(a, b, c, policy, trace)?.is_on_segment() {
-        push_unique_point3(&mut shared, c, policy, trace)?;
-    }
-    if classify_collinear_point_segment3(a, b, d, policy, trace)?.is_on_segment() {
-        push_unique_point3(&mut shared, d, policy, trace)?;
-    }
-    if classify_collinear_point_segment3(c, d, a, policy, trace)?.is_on_segment() {
-        push_unique_point3(&mut shared, a, policy, trace)?;
-    }
-    if classify_collinear_point_segment3(c, d, b, policy, trace)?.is_on_segment() {
-        push_unique_point3(&mut shared, b, policy, trace)?;
-    }
-
-    Ok(match shared.len() {
+    let count = shared_endpoint_count(
+        [a, b, c, d],
+        policy,
+        trace,
+        classify_collinear_point_segment3,
+        points_equal3,
+    )?;
+    Ok(match count {
         0 => Segment3Intersection::CoplanarDisjoint,
         1 => Segment3Intersection::EndpointTouch,
         _ => Segment3Intersection::CollinearOverlap,
@@ -1252,41 +1243,49 @@ fn points_equal3(
     )
 }
 
-/// Append a borrowed planar point only after it differs from every retained point under policy.
+/// Count distinct endpoints belonging to the opposite closed segment.
 ///
-/// A matching point stops the scan; Unknown aborts without appending. Earlier
-/// comparison receipts remain in the caller trace.
-fn push_unique_point<'a>(
-    points: &mut Vec<&'a Point2>,
-    point: &'a Point2,
+/// The caller has established collinearity. Test c and d on ab, then a
+/// and b on cd. Compact accepted references into the visited prefix in
+/// first-seen order. A write cannot overtake the candidate being tested,
+/// even if the policy admits all four. The original segment bounds stay
+/// available independently of the compacted prefix.
+///
+/// Compare each accepted point with earlier representatives until a
+/// match or refusal. Keep testing after finding two distinct points so
+/// later decisions still qualify the result or propagate uncertainty.
+/// Only the four references are needed for collection. The supplied
+/// membership and equality predicates can allocate during scalar work.
+fn shared_endpoint_count<P>(
+    [a, b, c, d]: [&P; 4],
     policy: PredicatePolicy,
     trace: &mut DecisionTrace,
-) -> Result<(), UnknownDecision> {
-    for existing in points.iter() {
-        if points_equal(existing, point, policy, trace)? {
-            return Ok(());
+    locate: impl Fn(
+        &P,
+        &P,
+        &P,
+        PredicatePolicy,
+        &mut DecisionTrace,
+    ) -> Result<PointSegmentLocation, UnknownDecision>,
+    equal: impl Fn(&P, &P, PredicatePolicy, &mut DecisionTrace) -> Result<bool, UnknownDecision>,
+) -> Result<usize, UnknownDecision> {
+    let mut points = [c, d, a, b];
+    let mut count = 0;
+    'candidate: for i in 0..points.len() {
+        let point = points[i];
+        let (start, end) = if i < 2 { (a, b) } else { (c, d) };
+        if !locate(start, end, point, policy, trace)?.is_on_segment() {
+            continue;
         }
-    }
-    points.push(point);
-    Ok(())
-}
-
-/// Append a borrowed spatial point unless an earlier point compares equal; propagate Unknown before append.
-///
-/// Comparisons follow vector order and update the caller trace.
-fn push_unique_point3<'a>(
-    points: &mut Vec<&'a Point3>,
-    point: &'a Point3,
-    policy: PredicatePolicy,
-    trace: &mut DecisionTrace,
-) -> Result<(), UnknownDecision> {
-    for existing in points.iter() {
-        if points_equal3(existing, point, policy, trace)? {
-            return Ok(());
+        for &existing in &points[..count] {
+            if equal(existing, point, policy, trace)? {
+                continue 'candidate;
+            }
         }
+        points[count] = point;
+        count += 1;
     }
-    points.push(point);
-    Ok(())
+    Ok(count)
 }
 
 /// Map policy scalar ordering to a sign while recording its receipt or forwarding Unknown.
@@ -1329,27 +1328,6 @@ fn opposite_strict(left: Sign, right: Sign) -> bool {
     )
 }
 
-/// Extract a decided value while combining weakest certainty and latest stage into the trace.
-///
-/// Unknown returns its reason/stage unchanged and does not update the trace.
-fn decided<T: Copy>(
-    outcome: PredicateOutcome<T>,
-    trace: &mut DecisionTrace,
-) -> Result<T, UnknownDecision> {
-    match outcome {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            trace.certainty = max_certainty(trace.certainty, certainty);
-            trace.stage = max_stage(trace.stage, stage);
-            Ok(value)
-        }
-        PredicateOutcome::Unknown { needed, stage } => Err(UnknownDecision { needed, stage }),
-    }
-}
-
 /// Finite segment, supporting-line, retained-evidence, and uncertainty controls.
 ///
 /// Most integer assertions extract values. Selected retained/direct checks compare
@@ -1359,7 +1337,7 @@ fn decided<T: Copy>(
 mod tests {
     use super::*;
     use crate::predicate::{Certainty, Escalation};
-    use crate::predicates::decision::{certainty_rank, stage_rank};
+    use crate::predicates::decision::{certainty_rank, max_certainty, max_stage, stage_rank};
     use crate::test_support::exact_normal_positive;
 
     /// Policy allowing an approximate terminal for the decided controls; strict cases select STRICT explicitly.
@@ -2658,22 +2636,146 @@ mod tests {
         assert_eq!(coordinate(&vector, 2), &real(3));
     }
 
+    /// A symbolic upper endpoint coincides with 4 by angle addition. Checking
+    /// its membership must retain the terminal qualification in just that row.
+    /// Retry strict on the same inputs after permitting approximation.
+    #[test]
+    fn collinear_batch_keeps_uncertainty_local_across_policy_changes() {
+        let end = Point3::new(real(4) + terminal_zero(), real(0), real(0));
+        let cases = [
+            (p3(0, 0, 0), p3(4, 0, 0), p3(2, 0, 0), end),
+            (p3(0, 0, 0), p3(4, 0, 0), p3(4, 0, 0), p3(6, 0, 0)),
+        ];
+        for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+            let results = crate::classify_segment3_intersection_batch(&cases, policy);
+            assert_eq!(results.len(), 2);
+            assert_eq!(
+                results[1],
+                PredicateOutcome::decided(
+                    Segment3Intersection::EndpointTouch,
+                    Certainty::Exact,
+                    Escalation::Exact
+                )
+            );
+            if policy == APPROX {
+                assert!(
+                    matches!(
+                        results[0],
+                        PredicateOutcome::Decided {
+                            value: Segment3Intersection::CollinearOverlap,
+                            certainty: Certainty::Approximate,
+                            ..
+                        }
+                    ),
+                    "{results:?}"
+                );
+            } else {
+                assert!(
+                    matches!(results[0], PredicateOutcome::Unknown { .. }),
+                    "{results:?}"
+                );
+            }
+            #[cfg(feature = "parallel")]
+            assert_eq!(
+                crate::classify_segment3_intersection_batch_parallel(&cases, policy),
+                results
+            );
+        }
+    }
+
+    /// Exercise the full four-slot bound with synthetic decisions. Even after
+    /// two distinct hits, the final comparison can qualify or refuse the count.
+    /// Four distinct shared endpoints are not a claim about exact intervals.
+    #[test]
+    fn shared_endpoints_consume_the_last_comparison_in_order() {
+        use std::cell::RefCell;
+
+        for refuse in [false, true] {
+            let mut trace = DecisionTrace::default();
+            let locations = RefCell::new(Vec::new());
+            let pairs = RefCell::new(Vec::new());
+            let count = shared_endpoint_count(
+                [&0, &1, &2, &3],
+                APPROX,
+                &mut trace,
+                |&a, &b, &p, _, _| {
+                    locations.borrow_mut().push((a, b, p));
+                    Ok(PointSegmentLocation::OnSegment)
+                },
+                |&a, &b, _, trace| {
+                    pairs.borrow_mut().push((a, b));
+                    if (a, b) != (0, 1) {
+                        return Ok(false);
+                    }
+                    if refuse {
+                        return Err(UnknownDecision {
+                            needed: RefinementNeed::RealRefinement,
+                            stage: Escalation::Undecided,
+                        });
+                    }
+                    decided(
+                        PredicateOutcome::decided(
+                            false,
+                            Certainty::Approximate,
+                            Escalation::Refined,
+                        ),
+                        trace,
+                    )
+                },
+            );
+            assert_eq!(
+                locations.into_inner(),
+                [(0, 1, 2), (0, 1, 3), (2, 3, 0), (2, 3, 1)]
+            );
+            assert_eq!(
+                pairs.into_inner(),
+                [(2, 3), (2, 0), (3, 0), (2, 1), (3, 1), (0, 1)]
+            );
+            if refuse {
+                assert!(matches!(
+                    count,
+                    Err(UnknownDecision {
+                        needed: RefinementNeed::RealRefinement,
+                        stage: Escalation::Undecided,
+                    })
+                ));
+            } else {
+                assert_eq!(count.ok(), Some(4));
+                assert_eq!(trace.certainty, Certainty::Approximate);
+                assert_eq!(trace.stage, Escalation::Refined);
+            }
+        }
+    }
+
     /// Check duplicate suppression, strict opposite signs, certainty/stage rankings, and Unknown forwarding.
     #[test]
     fn segment_decision_helpers_cover_uniqueness_signs_and_trace_ranks() {
         let a = p2(0, 0);
         let b = p2(1, 0);
-        let mut points = Vec::new();
         let mut trace = DecisionTrace::default();
-        assert!(push_unique_point(&mut points, &a, APPROX, &mut trace).is_ok());
-        assert!(push_unique_point(&mut points, &a, APPROX, &mut trace).is_ok());
-        assert_eq!(points.len(), 1);
-
         let a3 = p3(0, 0, 0);
-        let mut points3 = Vec::new();
-        assert!(push_unique_point3(&mut points3, &a3, APPROX, &mut trace).is_ok());
-        assert!(push_unique_point3(&mut points3, &a3, APPROX, &mut trace).is_ok());
-        assert_eq!(points3.len(), 1);
+        assert_eq!(
+            shared_endpoint_count(
+                [&a; 4],
+                APPROX,
+                &mut trace,
+                classify_collinear_point_segment,
+                points_equal
+            )
+            .ok(),
+            Some(1)
+        );
+        assert_eq!(
+            shared_endpoint_count(
+                [&a3; 4],
+                APPROX,
+                &mut trace,
+                classify_collinear_point_segment3,
+                points_equal3
+            )
+            .ok(),
+            Some(1)
+        );
 
         assert!(opposite_strict(Sign::Positive, Sign::Negative));
         assert!(opposite_strict(Sign::Negative, Sign::Positive));
