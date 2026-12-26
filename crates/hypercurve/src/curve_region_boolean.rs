@@ -211,8 +211,9 @@ const CARRIER_BOUND_REFINEMENTS: [usize; 10] = [0, 2, 4, 8, 16, 32, 64, 128, 256
 #[derive(Debug, Default)]
 struct RegionOperandBounds<'a> {
     /// Prepared native winding and bounding evidence for this strict operand only.
-    /// Dropped with the arrangement. The borrowed native contours cannot change underneath it.
-    native_query: OnceLock<Box<crate::prepared::RegionQuery2<'a>>>,
+    /// A failed build leaves the cell empty. A completed query borrows
+    /// immutable native contours for the lifetime of the arrangement.
+    native_query: once_cell::sync::OnceCell<triomphe::Arc<crate::prepared::RegionQuery2<'a>>>,
     /// Each initialized cell holds the union at that level, or None for an empty operand. An undecided union leaves the cell unset.
     refinements: [OnceLock<Option<Aabb2>>; CARRIER_BOUND_REFINEMENTS.len()],
     /// Whether every carrier of this operand has an exact level-zero

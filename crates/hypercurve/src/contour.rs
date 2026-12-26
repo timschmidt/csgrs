@@ -10,7 +10,7 @@ use std::{
 
 use hyperreal::Real;
 
-use crate::bbox::{Aabb2, aabb_decided_misses_point, decided_contour_aabb, decided_segment_aabb};
+use crate::bbox::{Aabb2, aabb_decided_misses_point, contour_query_bounds, segment_query_bounds};
 use crate::classify::{classify_oriented_line, compare_reals};
 use crate::curve_string::{
     merge_adjacent_line_segments, validate_segment_connections, validate_segment_junction,
@@ -57,7 +57,8 @@ pub struct Contour2 {
     /// Cached first moment about the y axis, with any integration failure.
     signed_x_first_moment_cache: Arc<OnceLock<CurveResult<Option<Real>>>>,
     /// Lossless dyadic line bounds when the complete boundary admits that filter.
-    exact_dyadic_line_aabbs_cache: Arc<OnceLock<Option<Arc<ExactDyadicLineAabbs>>>>,
+    exact_dyadic_line_aabbs_cache:
+        Arc<once_cell::sync::OnceCell<Option<triomphe::Arc<ExactDyadicLineAabbs>>>>,
 }
 
 /// Identity of one immutable directed segment sequence and its clones. The weak
@@ -245,7 +246,7 @@ impl Contour2 {
             connection_policy,
             signed_area_cache: Arc::new(OnceLock::new()),
             signed_x_first_moment_cache: Arc::new(OnceLock::new()),
-            exact_dyadic_line_aabbs_cache: Arc::new(OnceLock::new()),
+            exact_dyadic_line_aabbs_cache: Arc::default(),
         }
     }
 
@@ -496,16 +497,24 @@ impl Contour2 {
     }
 
     /// Cache lossless binary64 line bounds for strict predicates. Mixed contours and unrepresentable coordinates use the general path.
+    /// Failed reservations and denied work leave the cache open for retry.
     pub(crate) fn exact_dyadic_line_aabbs(
         &self,
         policy: &CurveContext,
-    ) -> Option<Arc<ExactDyadicLineAabbs>> {
+    ) -> CurveResult<Option<triomphe::Arc<ExactDyadicLineAabbs>>> {
+        crate::policy::check_curve_work()?;
         if policy != &CurveContext::STRICT {
-            return None;
+            return Ok(None);
         }
         self.exact_dyadic_line_aabbs_cache
-            .get_or_init(|| exact_dyadic_line_aabbs(self.segments()).map(Arc::new))
-            .clone()
+            .get_or_try_init(|| {
+                crate::policy::curve_result_with_work(|| {
+                    exact_dyadic_line_aabbs(self.segments())?
+                        .map(crate::storage::share)
+                        .transpose()
+                })
+            })
+            .cloned()
     }
 
     /// Returns the segment count.
@@ -518,9 +527,22 @@ impl Contour2 {
         self.curve.is_empty()
     }
 
+    /// Build the contour enclosure before the individual segment boxes.
+    /// Preserve geometric declines in source order and propagate a refused
+    /// table or point owner before invoking the location predicate.
+    fn with_query_bounds<T>(
+        &self,
+        query: impl FnOnce(Option<&Aabb2>, &[Option<Aabb2>]) -> Classification<T>,
+    ) -> Classification<T> {
+        let whole = decided!(contour_query_bounds(self));
+        let segments = decided!(segment_query_bounds(self.segments()));
+        crate::policy::classification_after_work(query(whole.as_ref(), &segments))
+    }
+
     /// Return the signed number of turns around a point off the boundary.
     ///
-    /// A boundary hit returns a classification blocker with reason `Boundary`.
+    /// Refused bounds block the scan. A boundary hit returns a
+    /// classification blocker with reason `Boundary`.
     /// An exact count outside the return type’s range gives `Unsupported`.
     /// For an off-boundary point, classification applies the fill rule to the
     /// full count even when that count exceeds the reporting range.
@@ -539,15 +561,9 @@ impl Contour2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<i64> {
-        let contour_box = decided_contour_aabb(self);
-        let segment_boxes = decided_segment_boxes(self.segments());
-        contour_winding_number_with_cached_aabbs(
-            self,
-            point,
-            contour_box.as_ref(),
-            &segment_boxes,
-            policy,
-        )
+        self.with_query_bounds(|whole, segments| {
+            contour_winding_number_with_cached_aabbs(self, point, whole, segments, policy)
+        })
     }
 
     /// Classifies a point against this contour.
@@ -555,7 +571,7 @@ impl Contour2 {
     /// The query first uses the contour bounding box as a conservative rejection
     /// test, then checks the boundary explicitly before applying the fill rule
     /// to the winding number. Keeping those stages separate makes boundary
-    /// handling explicit.
+    /// handling explicit. Refused box storage blocks the query.
     pub fn classify_point(&self, point: &Point2) -> crate::ExactCurveResult<ContourPointLocation> {
         self.require_connections(crate::CurveOperation2::Classification)?;
         crate::ExactCurveError::decided(
@@ -570,23 +586,17 @@ impl Contour2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<ContourPointLocation> {
-        let contour_box = decided_contour_aabb(self);
-        let segment_boxes = decided_segment_boxes(self.segments());
-        classify_contour_point_with_cached_aabbs(
-            self,
-            point,
-            contour_box.as_ref(),
-            &segment_boxes,
-            policy,
-        )
+        self.with_query_bounds(|whole, segments| {
+            classify_contour_point_with_cached_aabbs(self, point, whole, segments, policy)
+        })
     }
 
     /// Classifies a batch of points through one immediate exact contour pass.
     ///
     /// Conservative bounds, winding order, and prepared predicate facts are
     /// built once for the batch and remain internal to this call. Each point
-    /// is decided independently, so one undecided point does not block the
-    /// others.
+    /// is decided independently after preparation. A failed preparation
+    /// returns the same blocker for every input point.
     pub fn classify_points(
         &self,
         points: &[Point2],
@@ -608,14 +618,23 @@ impl Contour2 {
         points: &[Point2],
         policy: &CurveContext,
     ) -> Vec<Classification<ContourPointLocation>> {
-        let index = crate::prepared::ContourQuery2::from_contour(self, policy);
+        if points.is_empty() {
+            return Vec::new();
+        }
+        let index = match crate::prepared::ContourQuery2::from_contour(self, policy) {
+            Classification::Decided(index) => index,
+            Classification::Uncertain(reason) => {
+                return vec![Classification::Uncertain(reason); points.len()];
+            }
+        };
         points
             .iter()
             .map(|point| index.classify_point(point, policy))
             .collect()
     }
 
-    /// Returns conservative structural facts for this contour immediately.
+    /// Count the available bounds for this contour. A missing enclosure
+    /// lowers the coverage count without deciding any geometric query.
     pub fn structural_facts(&self) -> crate::CurveStringFacts {
         crate::prepared::contour_facts(self)
     }
@@ -624,7 +643,7 @@ impl Contour2 {
     ///
     /// Segment boxes are used only to skip decided misses. A box hit or
     /// uncertain ordering still falls back to exact segment containment so edge
-    /// and vertex boundary cases remain explicit.
+    /// and vertex boundary cases remain explicit. A refused enclosure blocks the query.
     pub fn point_on_boundary(&self, point: &Point2) -> crate::ExactCurveResult<bool> {
         self.require_connections(crate::CurveOperation2::Classification)?;
         crate::ExactCurveError::decided(
@@ -639,20 +658,15 @@ impl Contour2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        let contour_box = decided_contour_aabb(self);
-        let segment_boxes = decided_segment_boxes(self.segments());
-        point_on_contour_boundary_with_cached_aabbs(
-            self,
-            point,
-            contour_box.as_ref(),
-            &segment_boxes,
-            policy,
-        )
+        self.with_query_bounds(|whole, segments| {
+            point_on_contour_boundary_with_cached_aabbs(self, point, whole, segments, policy)
+        })
     }
 
     /// Validate both contours and collect point, overlap and uncertain events.
     /// Segment indices follow the original operand order. A disjoint pair
-    /// yields an empty set. Denied work or cancellation blocks collection.
+    /// yields an empty set. Denied work, cancellation or a refused bounds
+    /// table blocks collection. An incomplete binary index is never cached.
     pub fn intersect_contour(
         &self,
         other: &Self,
@@ -683,8 +697,9 @@ impl Contour2 {
     /// are filtered out. Crossings, tangencies, endpoint contacts, and overlaps
     /// that are not just the connected vertex remain in the result. This keeps
     /// one record per retained contact of each unordered segment pair.
-    /// An undecided vertex match leaves an uncertain event. Denied work or
-    /// cancellation blocks collection even for a simple loop.
+    /// An undecided vertex match leaves an uncertain event. Denied work,
+    /// cancellation or a refused bounds table blocks collection even for
+    /// a simple loop.
     pub fn intersect_self(&self) -> crate::ExactCurveResult<crate::ContourIntersectionSet> {
         self.intersect_self_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -848,7 +863,7 @@ pub(crate) fn contour_winding_number_with_cached_aabbs(
     )
 }
 
-/// Test candidate segments in order. Any proved hit suffices, otherwise retain the first undecided containment reason.
+/// Test candidate segments in order. Stop on a proven hit or resource failure. Otherwise retain the first geometric uncertainty.
 pub(crate) fn point_on_contour_boundary_with_cached_aabbs(
     contour: &Contour2,
     point: &Point2,
@@ -873,6 +888,9 @@ pub(crate) fn point_on_contour_boundary_with_cached_aabbs(
         match segment.contains_point_with_policy(point, policy) {
             Classification::Decided(true) => return Classification::Decided(true),
             Classification::Decided(false) => {}
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
+            }
             Classification::Uncertain(reason) => {
                 blocker.get_or_insert(reason);
             }
@@ -947,28 +965,31 @@ fn contour_box_misses_point(
     contour_box.is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
 }
 
-/// Keep a conservative box or a missing entry at each original segment index.
-fn decided_segment_boxes(segments: &[Segment2]) -> Vec<Option<Aabb2>> {
-    segments.iter().map(decided_segment_aabb).collect()
-}
-
 /// Build exact endpoint boxes and orientation bits. Up to 65,536 edges also get a packed x-sweep index.
-fn exact_dyadic_line_aabbs(segments: &[Segment2]) -> Option<ExactDyadicLineAabbs> {
-    let mut bounds = Vec::with_capacity(segments.len());
-    let mut start_at_max = Vec::with_capacity(segments.len());
+fn exact_dyadic_line_aabbs(segments: &[Segment2]) -> CurveResult<Option<ExactDyadicLineAabbs>> {
+    use crate::{policy::require_projection, storage::workspace};
+    let mut bounds = require_projection(workspace(segments.len()))?;
+    let mut start_at_max = require_projection(workspace(segments.len()))?;
     for segment in segments {
         let Segment2::Line(line) = segment else {
-            return None;
+            return Ok(None);
         };
-        let start_x = line.start().x().to_f64_exact_dyadic()?;
-        let start_y = line.start().y().to_f64_exact_dyadic()?;
-        let end_x = line.end().x().to_f64_exact_dyadic()?;
-        let end_y = line.end().y().to_f64_exact_dyadic()?;
+        let coordinates = || {
+            Some([
+                line.start().x().to_f64_exact_dyadic()?,
+                line.start().y().to_f64_exact_dyadic()?,
+                line.end().x().to_f64_exact_dyadic()?,
+                line.end().y().to_f64_exact_dyadic()?,
+            ])
+        };
+        let Some([start_x, start_y, end_x, end_y]) = coordinates() else {
+            return Ok(None);
+        };
         if ![start_x, start_y, end_x, end_y]
             .into_iter()
             .all(f64::is_finite)
         {
-            return None;
+            return Ok(None);
         }
         bounds.push(ExactF64Aabb {
             min_x: start_x.min(end_x),
@@ -980,17 +1001,18 @@ fn exact_dyadic_line_aabbs(segments: &[Segment2]) -> Option<ExactDyadicLineAabbs
     }
     let segments = bounds;
     let mut boxes = segments.iter().copied();
-    let first = boxes.next()?;
+    let Some(first) = boxes.next() else {
+        return Ok(None);
+    };
     let contour = boxes.fold(first, |bounds, segment| ExactF64Aabb {
         min_x: bounds.min_x.min(segment.min_x),
         min_y: bounds.min_y.min(segment.min_y),
         max_x: bounds.max_x.max(segment.max_x),
         max_y: bounds.max_y.max(segment.max_y),
     });
-    let min_x_order_with_prefix_max = (segments.len() <= usize::from(u16::MAX) + 1).then(|| {
-        let mut order = (0..segments.len())
-            .map(|index| index as u32)
-            .collect::<Vec<_>>();
+    let min_x_order_with_prefix_max = if segments.len() <= usize::from(u16::MAX) + 1 {
+        let mut order = require_projection(workspace(segments.len()))?;
+        order.extend(0..segments.len() as u32);
         order.sort_unstable_by(|left, right| {
             segments[*left as usize]
                 .min_x
@@ -1005,14 +1027,16 @@ fn exact_dyadic_line_aabbs(segments: &[Segment2]) -> Option<ExactDyadicLineAabbs
             }
             *entry = index | (prefix_max_segment_index << 16);
         }
-        order
-    });
-    Some(ExactDyadicLineAabbs {
+        Some(order)
+    } else {
+        None
+    };
+    Ok(Some(ExactDyadicLineAabbs {
         contour,
         segments,
         start_at_max,
         min_x_order_with_prefix_max,
-    })
+    }))
 }
 
 /// Return half the directed endpoint determinant, the shoelace term for this edge.
@@ -1918,6 +1942,7 @@ mod tests {
         .unwrap();
         let bounds = contour
             .exact_dyadic_line_aabbs(&CurveContext::STRICT)
+            .unwrap()
             .unwrap();
 
         assert_eq!(size_of::<ExactF64Aabb>(), 32);
@@ -1938,8 +1963,9 @@ mod tests {
         let clone = contour.clone();
         let replay = clone
             .exact_dyadic_line_aabbs(&CurveContext::STRICT)
+            .unwrap()
             .unwrap();
-        assert!(Arc::ptr_eq(&bounds, &replay));
+        assert!(triomphe::Arc::ptr_eq(&bounds, &replay));
     }
 
     /// Exercise packed prefix maxima where the largest right bound changes within the sorted sweep.
@@ -1954,6 +1980,7 @@ mod tests {
         .unwrap();
         let bounds = contour
             .exact_dyadic_line_aabbs(&CurveContext::STRICT)
+            .unwrap()
             .unwrap();
         let packed = bounds.min_x_order_with_prefix_max.as_deref().unwrap();
 

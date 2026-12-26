@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native query filters (26 December 2026)
+
+Keep the [resource failure and retry corrections](rustdoc-audit.md#native-query-filters-26-december-2026).
+Parent `bad33ce9e` could return an answer after refusing a box.
+The largest measured cost is on two small crossing rectangles.
+Revisit repeated work checks around warm queries while retaining
+cancellation, refusal and retry coverage.
+
+Each release process used a four-edge square and a second rectangle
+crossing two edges. A single query classifies one interior point.
+The batch classifies an interior, boundary and exterior point.
+The contact query excludes the square's legal junctions. The pair
+query constructs both intersection events and counts the point hits.
+Each case had 100 warmups and 1,000 certified calls including result
+destruction. Two runs used 30 alternating process pairs each on CPU 13.
+The table gives the second run's medians in ns per call and the
+median paired changes in the first and second runs.
+
+| Case | STRICT before → after | Changes | APPROXIMATE_512 before → after | Changes |
+| --- | ---: | ---: | ---: | ---: |
+| Single | 1,417 → 1,484 | +4.39%, +4.93% | 1,433 → 1,492 | +3.67%, +4.15% |
+| Batch | 10,120 → 10,223 | +1.75%, +1.07% | 10,120 → 10,261 | +1.77%, +1.51% |
+| Contacts | 8,198 → 8,314 | +0.55%, +1.28% | 8,235 → 8,363 | +0.39%, +1.18% |
+| Pair | 3,294 → 3,571 | +9.15%, +8.50% | 6,302 → 6,740 | +7.00%, +6.97% |
+
+The release development probe's text grew from 4,243,495 to
+4,261,247 bytes. The instrumented debug test executable, including
+new regressions, grew from 72,124,564 to 72,235,804 text bytes.
+These are development artifacts. Concurrent builds and other tests
+can affect the timings. No shipped size or general throughput
+conclusion follows.
+
+On both policies the square contact scan dropped the temporary
+vector of borrowed boxes. Warm debug allocation requests fell
+from 14 to 13 and requested bytes from 1,152 to 1,120. The other
+seven workloads matched the parent across three repeats per policy.
+All 32 successful observations matched on the recorded result,
+certainty and dispatch trace. The pair probes compare counts.
+Permanent tests check source indices and coordinates separately.
+
 ### Finite support bounds (26 December 2026)
 
 Keep the [refusal and retry fixes](rustdoc-audit.md#finite-support-bounds-26-december-2026).

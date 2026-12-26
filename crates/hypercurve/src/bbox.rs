@@ -1,8 +1,8 @@
 //! Exactness-aware axis-aligned bounding boxes for planar curve primitives.
 //!
 //! A decided separation can exclude a candidate before an intersection or
-//! membership test. Missing bounds leave the candidate available to the
-//! consuming operation.
+//! membership test. A geometric decline keeps the candidate. Work or
+//! storage failure while computing bounds blocks the query.
 
 use std::cmp::Ordering;
 
@@ -352,17 +352,22 @@ impl Aabb2 {
     /// Classifies whether the stored corners satisfy `min <= max` on both axes.
     ///
     /// This certifies boxes that entered through [`Self::new_unchecked`] before
-    /// they are retained as provenance-bearing evidence.
+    /// they are retained as provenance-bearing evidence. A denied work
+    /// scope takes precedence over an unresolved ordering.
     pub fn has_valid_ordering(&self) -> Classification<bool> {
-        let Some(x_order) = compare_reals(self.min_x(), self.max_x(), &CurveContext::STRICT) else {
-            return Classification::Uncertain(UncertaintyReason::Ordering);
-        };
-        let Some(y_order) = compare_reals(self.min_y(), self.max_y(), &CurveContext::STRICT) else {
-            return Classification::Uncertain(UncertaintyReason::Ordering);
-        };
-        Classification::Decided(
-            !matches!(x_order, Ordering::Greater) && !matches!(y_order, Ordering::Greater),
-        )
+        crate::policy::classify_with_work(|| {
+            let Some(x_order) = compare_reals(self.min_x(), self.max_x(), &CurveContext::STRICT)
+            else {
+                return Classification::Uncertain(UncertaintyReason::Ordering);
+            };
+            let Some(y_order) = compare_reals(self.min_y(), self.max_y(), &CurveContext::STRICT)
+            else {
+                return Classification::Uncertain(UncertaintyReason::Ordering);
+            };
+            Classification::Decided(
+                !matches!(x_order, Ordering::Greater) && !matches!(y_order, Ordering::Greater),
+            )
+        })
     }
 
     /// Expand the stored extrema to include `point` using strict coordinate
@@ -379,7 +384,9 @@ impl Aabb2 {
         if include_coordinate(&mut min_x, &mut max_x, point.x()).is_none()
             || include_coordinate(&mut min_y, &mut max_y, point.y()).is_none()
         {
-            return Classification::Uncertain(UncertaintyReason::Ordering);
+            return crate::policy::classification_after_work(Classification::Uncertain(
+                UncertaintyReason::Ordering,
+            ));
         }
 
         *self = decided!(Self::from_ordered_extrema(min_x, min_y, max_x, max_y));
@@ -454,10 +461,13 @@ impl Aabb2 {
     }
 
     /// Classifies whether this closed box contains `point`.
+    /// Denied shared work blocks the decision even for rational coordinates.
     pub fn contains_point(&self, point: &Point2) -> crate::ExactCurveResult<bool> {
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Classification,
-            self.contains_point_with_policy(point, &crate::policy::principal_context()),
+            crate::policy::classify_with_work(|| {
+                self.contains_point_with_policy(point, &crate::policy::principal_context())
+            }),
         )
     }
 
@@ -496,10 +506,13 @@ impl Aabb2 {
     ///
     /// Edge and corner contacts count as overlap. This inclusive convention is
     /// necessary for tangent, endpoint, and shared-boundary curve topology.
+    /// Denied shared work blocks the decision even for rational coordinates.
     pub fn overlaps(&self, other: &Self) -> crate::ExactCurveResult<bool> {
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Classification,
-            self.overlaps_with_policy(other, &crate::policy::principal_context()),
+            crate::policy::classify_with_work(|| {
+                self.overlaps_with_policy(other, &crate::policy::principal_context())
+            }),
         )
     }
 
@@ -569,23 +582,24 @@ impl Aabb2 {
     /// extent in at least one axis. Uncertain coordinate order, denied work
     /// and refusal of the shared point owner remain explicit.
     pub fn singleton_intersection(&self, other: &Self) -> Classification<Option<Point2>> {
-        decided!(crate::policy::decided_after_work(()));
-        let x = decided!(singleton_interval_intersection(
-            self.min_x(),
-            self.max_x(),
-            other.min_x(),
-            other.max_x(),
-        ));
-        let y = decided!(singleton_interval_intersection(
-            self.min_y(),
-            self.max_y(),
-            other.min_y(),
-            other.max_y(),
-        ));
-        match x.zip(y) {
-            Some((x, y)) => Self::bound_point(x, y).map(Some),
-            None => crate::policy::decided_after_work(None),
-        }
+        crate::policy::classify_with_work(|| {
+            let x = decided!(singleton_interval_intersection(
+                self.min_x(),
+                self.max_x(),
+                other.min_x(),
+                other.max_x(),
+            ));
+            let y = decided!(singleton_interval_intersection(
+                self.min_y(),
+                self.max_y(),
+                other.min_y(),
+                other.max_y(),
+            ));
+            match x.zip(y) {
+                Some((x, y)) => Self::bound_point(x, y).map(Some),
+                None => crate::policy::decided_after_work(None),
+            }
+        })
     }
 }
 
@@ -613,20 +627,24 @@ fn singleton_interval_intersection(
     }
 }
 
-/// Expose only usable segment bounds to broad-phase callers. An error or uncertainty leaves the filter unavailable.
-pub(crate) fn decided_segment_aabb(segment: &Segment2) -> Option<Aabb2> {
-    match Aabb2::from_segment(segment) {
-        Ok(Classification::Decided(bbox)) => Some(bbox),
-        Ok(Classification::Uncertain(_)) | Err(_) => None,
+/// Keep one enclosure or geometric decline per source segment. Reserve
+/// the whole table first. A denied construction discards the prefix,
+/// preserving the reason even if a later segment would prove a hit.
+pub(crate) fn segment_query_bounds(segments: &[Segment2]) -> Classification<Vec<Option<Aabb2>>> {
+    decided!(crate::policy::decided_after_work(()));
+    let mut boxes = decided!(crate::storage::workspace(segments.len()));
+    for segment in segments {
+        boxes.push(decided!(crate::policy::optional_coordinate_proof(
+            Aabb2::from_segment(segment)
+        )));
     }
+    crate::policy::decided_after_work(boxes)
 }
 
-/// Expose a decided contour enclosure to candidate filters, declining on uncertainty or error.
-pub(crate) fn decided_contour_aabb(contour: &Contour2) -> Option<Aabb2> {
-    match Aabb2::from_contour(contour) {
-        Ok(Classification::Decided(bbox)) => Some(bbox),
-        Ok(Classification::Uncertain(_)) | Err(_) => None,
-    }
+/// Allow exact traversal after an unavailable contour box. A resource
+/// failure blocks the traversal before it can replace the missing proof.
+pub(crate) fn contour_query_bounds(contour: &Contour2) -> Classification<Option<Aabb2>> {
+    crate::policy::optional_coordinate_proof(Aabb2::from_contour(contour))
 }
 
 /// Prune a pair only when its closed boxes are decided disjoint under the supplied policy.
@@ -754,7 +772,7 @@ fn edge_preview_tolerance() -> f64 {
 
 /// Construction and enclosure witnesses for strict coordinates, optional bounds and preview scopes.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::policy::resolve_certified_value;
     use crate::{CurveCertainty, CurvePreviewOptions};
@@ -781,7 +799,7 @@ mod tests {
     }
 
     /// Require the query to reach and refuse the specified point owner.
-    fn refuse_bound_point<T>(skip: usize, query: impl FnOnce() -> T) -> T {
+    pub(crate) fn refuse_bound_point<T>(skip: usize, query: impl FnOnce() -> T) -> T {
         assert_eq!(SKIP_POINTS.replace(Some(skip)), None);
         let result = query();
         assert_eq!(SKIP_POINTS.take(), None, "missing point allocation");
@@ -871,6 +889,35 @@ mod tests {
         );
         assert_eq!(bounds.clone().prefer_rational_envelope(usize::MAX), query());
         assert_eq!(query(), Classification::Decided(bounds));
+    }
+
+    /// A single shared corner witnesses inclusive overlap. Even exact
+    /// integer coordinates require a live work scope to publish a decision.
+    #[test]
+    fn closed_box_predicates_check_denied_work() {
+        let a = Aabb2::new_unchecked(pt!(0, 0), pt!(1, 1));
+        let b = Aabb2::new_unchecked(pt!(1, 1), pt!(3, 2));
+        let reason = UncertaintyReason::BudgetExhausted;
+        let error = crate::ExactCurveError::blocked_unattributed(
+            crate::CurveOperation2::Classification,
+            reason,
+        );
+        crate::test_support::after_denial(|| {
+            assert_eq!(a.has_valid_ordering(), Classification::Uncertain(reason));
+            assert_eq!(
+                a.singleton_intersection(&b),
+                Classification::Uncertain(reason)
+            );
+            assert_eq!(a.contains_point(b.min()).unwrap_err(), error);
+            assert_eq!(a.overlaps(&b).unwrap_err(), error);
+        });
+        assert_eq!(a.has_valid_ordering(), Classification::Decided(true));
+        assert_eq!(
+            a.singleton_intersection(&b),
+            Classification::Decided(Some(pt!(1, 1)))
+        );
+        assert!(a.contains_point(b.min()).unwrap());
+        assert!(a.overlaps(&b).unwrap());
     }
 
     /// Verify each decided point, segment, insertion or union box encloses both exact source points under both policies.

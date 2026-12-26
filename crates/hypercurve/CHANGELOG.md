@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Native line and arc queries now report refused bounding boxes during
+  trimming, intersection, contact detection and point location. A
+  failed contour or region preparation blocks the batch. Failed binary
+  index and Boolean query builds leave the cache available for retry.
 - Exact bounds now preserve work and storage failures across trimmed
   Béziers, mixed-weight subdivision, normal parallels and circular arcs.
   Boolean and intersection queries propagate a blocked enclosure.

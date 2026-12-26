@@ -1,6 +1,6 @@
 //! Self-contact detection for curve strings and closed contours.
 
-use crate::bbox::{Aabb2, aabbs_decided_disjoint, decided_segment_aabb};
+use crate::bbox::{Aabb2, aabbs_decided_disjoint, segment_query_bounds};
 use crate::classify::is_zero;
 use crate::{
     ArcArcIntersection, Classification, Contour2, CurveContext, CurveResult, CurveString2,
@@ -13,6 +13,7 @@ impl CurveString2 {
     /// Consecutive segments may meet at their connecting endpoint. A return to
     /// the first endpoint counts as a contact in an open string of three or more
     /// segments. An unresolved intersection or point comparison can block the query.
+    /// A failed box or schedule reservation blocks the scan.
     pub fn has_self_contacts(&self) -> crate::ExactCurveResult<bool> {
         self.has_self_contacts_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -31,11 +32,7 @@ impl CurveString2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        let boxes = self
-            .segments()
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
+        let boxes = decided!(segment_query_bounds(self.segments()), Ok);
         segments_have_self_contacts_with_cached_aabbs(self.segments(), &boxes, false, policy)
     }
 }
@@ -45,6 +42,7 @@ impl Contour2 {
     /// Adjacent edges may cross again or overlap. For two edges the cycle has two
     /// junctions, and returning twice to the same junction is a self-contact.
     /// Invalid closure is an error. An unresolved comparison can block the query.
+    /// A failed box or schedule reservation blocks the scan.
     pub fn has_self_contacts(&self) -> crate::ExactCurveResult<bool> {
         self.has_self_contacts_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -81,11 +79,7 @@ impl Contour2 {
             }
             return validated_closed_pair_has_self_contact(first, second, policy);
         }
-        let boxes = self
-            .segments()
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
+        let boxes = decided!(segment_query_bounds(self.segments()), Ok);
         segments_have_self_contacts_with_cached_aabbs(self.segments(), &boxes, true, policy)
     }
 }
@@ -99,36 +93,38 @@ pub(crate) fn validated_closed_pair_has_self_contact(
     second: &Segment2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let same_junction = [first, second]
-        .into_iter()
-        .find_map(|edge| match edge {
-            Segment2::Line(line) if line.endpoints_decided_distinct() => Some(false),
-            Segment2::Arc(arc) => arc
-                .retained_facts
-                .sweep_kind
-                .certified()
-                .map(|kind| *kind == crate::arc_bezier::ArcSweepKind::FullCircle),
-            _ => None,
-        })
-        .or_else(|| crate::segment::points_equal(first.start(), first.end(), policy));
+    crate::policy::classify_result_with_work(|| {
+        let same_junction = [first, second]
+            .into_iter()
+            .find_map(|edge| match edge {
+                Segment2::Line(line) if line.endpoints_decided_distinct() => Some(false),
+                Segment2::Arc(arc) => arc
+                    .retained_facts
+                    .sweep_kind
+                    .certified()
+                    .map(|kind| *kind == crate::arc_bezier::ArcSweepKind::FullCircle),
+                _ => None,
+            })
+            .or_else(|| crate::segment::points_equal(first.start(), first.end(), policy));
 
-    if same_junction == Some(true) {
-        return match (first, second) {
-            (Segment2::Arc(_), Segment2::Arc(_)) => Ok(Classification::Decided(true)),
-            _ => Err(crate::CurveError::ZeroLengthLine),
-        };
-    }
-    let overlaps = match (first, second) {
-        (Segment2::Arc(a), Segment2::Arc(b)) if a.is_clockwise() != b.is_clockwise() => {
-            crate::segment::points_equal(a.center(), b.center(), policy)
+        if same_junction == Some(true) {
+            return match (first, second) {
+                (Segment2::Arc(_), Segment2::Arc(_)) => Ok(Classification::Decided(true)),
+                _ => Err(crate::CurveError::ZeroLengthLine),
+            };
         }
-        (Segment2::Line(_), Segment2::Line(_)) => Some(true),
-        _ => Some(false),
-    };
-    Ok(match (same_junction, overlaps) {
-        (_, Some(true)) => Classification::Decided(true),
-        (Some(false), Some(false)) => Classification::Decided(false),
-        _ => Classification::Uncertain(UncertaintyReason::RealSign),
+        let overlaps = match (first, second) {
+            (Segment2::Arc(a), Segment2::Arc(b)) if a.is_clockwise() != b.is_clockwise() => {
+                crate::segment::points_equal(a.center(), b.center(), policy)
+            }
+            (Segment2::Line(_), Segment2::Line(_)) => Some(true),
+            _ => Some(false),
+        };
+        Ok(match (same_junction, overlaps) {
+            (_, Some(true)) => Classification::Decided(true),
+            (Some(false), Some(false)) => Classification::Decided(false),
+            _ => Classification::Uncertain(UncertaintyReason::RealSign),
+        })
     })
 }
 
@@ -141,85 +137,91 @@ pub(crate) fn segments_have_self_contacts_with_cached_aabbs(
     closed: bool,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let x_overlap_schedule = self_contact_x_overlap_schedule(boxes, policy);
+    crate::policy::classify_result_with_work(|| {
+        let x_overlap_schedule = decided!(self_contact_x_overlap_schedule(boxes), Ok);
 
-    for first_index in 0..segments.len() {
-        for second_index in (first_index + 1)..segments.len() {
-            if x_overlap_schedule
-                .as_ref()
-                .is_some_and(|schedule| !schedule.overlaps(first_index, second_index))
-            {
-                continue;
-            }
-            if let (Some(Some(first_box)), Some(Some(second_box))) =
-                (boxes.get(first_index), boxes.get(second_index))
-                && aabbs_decided_disjoint(first_box, second_box, policy)
-            {
-                continue;
-            }
-
-            let relation = segments[first_index]
-                .intersect_segment_with_policy(&segments[second_index], policy)?;
-            let connectivity_vertices =
-                connected_segments_vertices(segments, first_index, second_index, closed);
-            match segment_relation_has_contact(&relation, connectivity_vertices, policy) {
-                Classification::Decided(true) => {
-                    return Ok(Classification::Decided(true));
+        for first_index in 0..segments.len() {
+            for second_index in (first_index + 1)..segments.len() {
+                if x_overlap_schedule
+                    .as_ref()
+                    .is_some_and(|schedule| !schedule.overlaps(first_index, second_index))
+                {
+                    continue;
                 }
-                Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
+                if let (Some(Some(first_box)), Some(Some(second_box))) =
+                    (boxes.get(first_index), boxes.get(second_index))
+                    && aabbs_decided_disjoint(first_box, second_box, policy)
+                {
+                    continue;
+                }
+
+                let relation = segments[first_index]
+                    .intersect_segment_with_policy(&segments[second_index], policy)?;
+                let connectivity_vertices =
+                    connected_segments_vertices(segments, first_index, second_index, closed);
+                match segment_relation_has_contact(&relation, connectivity_vertices, policy) {
+                    Classification::Decided(true) => {
+                        return Ok(Classification::Decided(true));
+                    }
+                    Classification::Decided(false) => {}
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
             }
         }
-    }
 
-    Ok(Classification::Decided(false))
+        Ok(Classification::Decided(false))
+    })
 }
 
 /// Index the overlap of conservative horizontal bounds. A missing box or rational
 /// enclosure disables this filter. Touching endpoints remain candidates.
 fn self_contact_x_overlap_schedule(
     boxes: &[Option<Aabb2>],
-    _policy: &CurveContext,
-) -> Option<SelfContactXSchedule> {
+) -> Classification<Option<SelfContactXSchedule>> {
     /// Binary precision requested for the outward rational bounds used only for pruning.
     const ENCLOSURE_PRECISION: i32 = -32;
-
     let count = boxes.len();
-    let decided_boxes = boxes
-        .iter()
-        .map(Option::as_ref)
-        .collect::<Option<Vec<_>>>()?;
-    let x_intervals = decided_boxes
-        .iter()
-        .map(|bbox| {
-            Some([
-                bbox.min_x()
-                    .certified_rational_interval(ENCLOSURE_PRECISION)?,
-                bbox.max_x()
-                    .certified_rational_interval(ENCLOSURE_PRECISION)?,
-            ])
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut order = (0..count).collect::<Vec<_>>();
+    if boxes.iter().any(Option::is_none) {
+        return crate::policy::decided_after_work(None);
+    }
+    let mut x_intervals = decided!(crate::storage::workspace(count));
+    for bbox in boxes.iter().flatten() {
+        let Some(lower) = bbox
+            .min_x()
+            .certified_rational_interval(ENCLOSURE_PRECISION)
+        else {
+            return crate::policy::decided_after_work(None);
+        };
+        let Some(upper) = bbox
+            .max_x()
+            .certified_rational_interval(ENCLOSURE_PRECISION)
+        else {
+            return crate::policy::decided_after_work(None);
+        };
+        x_intervals.push([lower, upper]);
+    }
+    let mut order = decided!(crate::storage::workspace(count));
+    order.extend(0..count);
 
     // Sort conservative lower endpoints. This need not recover the exact total
     // order of overlapping coordinates: a pair is pruned only when the later
     // lower bound is strictly above the earlier segment's certified upper
     // bound.
-    order.sort_by(|left, right| {
+    order.sort_unstable_by(|left, right| {
         x_intervals[*left][0][0]
             .partial_cmp(&x_intervals[*right][0][0])
             .expect("rational interval endpoints are totally ordered")
             .then_with(|| left.cmp(right))
     });
 
-    let mut ranks = vec![0; count];
+    let mut ranks = decided!(crate::storage::workspace(count));
+    ranks.resize(count, 0);
     for (rank, &segment_index) in order.iter().enumerate() {
         ranks[segment_index] = rank;
     }
-    let mut overlap_ends = Vec::with_capacity(count);
+    let mut overlap_ends = decided!(crate::storage::workspace(count));
     for (position, &first_index) in order.iter().enumerate() {
         let first_maximum_upper = &x_intervals[first_index][1][1];
         let mut overlap_end = position;
@@ -232,10 +234,10 @@ fn self_contact_x_overlap_schedule(
         }
         overlap_ends.push(overlap_end);
     }
-    Some(SelfContactXSchedule {
+    crate::policy::decided_after_work(Some(SelfContactXSchedule {
         ranks,
         overlap_ends,
-    })
+    }))
 }
 
 /// Candidate ranges in order of increasing lower x bound, indexed back to traversal order.

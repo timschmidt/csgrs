@@ -1,6 +1,6 @@
 //! Native line/arc point-location support for regions with assigned contour roles.
 
-use crate::bbox::{Aabb2, aabb_decided_misses_point, decided_contour_aabb};
+use crate::bbox::{Aabb2, aabb_decided_misses_point, contour_query_bounds};
 use crate::{
     Classification, Contour2, ContourPointLocation, CurveContext, Point2, UncertaintyReason,
 };
@@ -147,52 +147,33 @@ impl<'a> RegionView2<'a> {
     /// A decided box miss skips that contour. A boundary hit stops the scan with
     /// `Uncertain(Boundary)`. Each contour contributes at most one in magnitude,
     /// so the two addressable slices bound every intermediate signed count.
+    /// Storage or work denial blocks even an otherwise decisive exclusion.
     pub fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<isize> {
-        if let Ok(Classification::Decided(region_bbox)) = Aabb2::from_region_view(self)
-            && aabb_decided_misses_point(&region_bbox, point, policy)
-        {
-            return Classification::Decided(0);
-        }
-
-        let mut depth = 0;
-
-        for contour in &self.material_contours {
-            if contour_aabb_misses_point(contour, point, policy) {
-                continue;
+        crate::policy::classify_with_work(|| {
+            if let Some(bounds) = decided!(crate::policy::optional_coordinate_proof(
+                Aabb2::from_region_view(self)
+            )) && aabb_decided_misses_point(&bounds, point, policy)
+            {
+                return Classification::Decided(0);
             }
-
-            match contour.classify_point_with_policy(point, policy) {
-                Classification::Decided(ContourPointLocation::Inside) => depth += 1,
-                Classification::Decided(ContourPointLocation::Outside) => {}
-                Classification::Decided(ContourPointLocation::Boundary) => {
-                    return Classification::Uncertain(UncertaintyReason::Boundary);
+            let mut depth = 0;
+            for (contours, sign) in [(&self.material_contours, 1), (&self.hole_contours, -1)] {
+                for contour in contours {
+                    if let Some(bounds) = decided!(contour_query_bounds(contour))
+                        && aabb_decided_misses_point(&bounds, point, policy)
+                    {
+                        continue;
+                    }
+                    match decided!(contour.classify_point_with_policy(point, policy)) {
+                        ContourPointLocation::Inside => depth += sign,
+                        ContourPointLocation::Outside => {}
+                        ContourPointLocation::Boundary => {
+                            return Classification::Uncertain(UncertaintyReason::Boundary);
+                        }
+                    }
                 }
-                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
             }
-        }
-
-        for contour in &self.hole_contours {
-            if contour_aabb_misses_point(contour, point, policy) {
-                continue;
-            }
-
-            match contour.classify_point_with_policy(point, policy) {
-                Classification::Decided(ContourPointLocation::Inside) => depth -= 1,
-                Classification::Decided(ContourPointLocation::Outside) => {}
-                Classification::Decided(ContourPointLocation::Boundary) => {
-                    return Classification::Uncertain(UncertaintyReason::Boundary);
-                }
-                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-            }
-        }
-
-        Classification::Decided(depth)
+            Classification::Decided(depth)
+        })
     }
-}
-
-/// Reject a contour only when its available box proves the point is outside.
-fn contour_aabb_misses_point(contour: &Contour2, point: &Point2, policy: &CurveContext) -> bool {
-    decided_contour_aabb(contour)
-        .as_ref()
-        .is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
 }

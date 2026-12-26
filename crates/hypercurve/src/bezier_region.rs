@@ -5715,8 +5715,8 @@ impl CurveRegion2 {
     /// Native query indexes and generated-point boundary preparation are shared
     /// within the batch. Input order, selected evidence and the operation-wide
     /// policy terminal are preserved, including in mixed-representation batches.
-    /// A work or storage refusal during a query blocks the batch. No partial
-    /// list of locations is returned.
+    /// A work or storage refusal during preparation or point location
+    /// blocks the batch. No partial list of locations is returned.
     pub fn classify_points(
         &self,
         points: &[CurvePoint2],
@@ -5759,9 +5759,18 @@ impl CurveRegion2 {
                 && self.has_regularized_filled_left_topology(attempt)
             {
                 match optional_query_evidence(self.native_line_arc_region(attempt)?) {
-                    Classification::Decided(native) => native.map(|region| {
-                        crate::prepared::RegionQuery2::from_region_view(&region.as_view(), attempt)
-                    }),
+                    Classification::Decided(Some(region)) => {
+                        match crate::prepared::RegionQuery2::from_region_view(
+                            &region.as_view(),
+                            attempt,
+                        ) {
+                            Classification::Decided(query) => Some(query),
+                            Classification::Uncertain(reason) => {
+                                return Ok(vec![Classification::Uncertain(reason); points.len()]);
+                            }
+                        }
+                    }
+                    Classification::Decided(None) => None,
                     Classification::Uncertain(reason) => {
                         return Ok(vec![Classification::Uncertain(reason); points.len()]);
                     }

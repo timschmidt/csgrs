@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 
 use crate::bbox::{
-    Aabb2, aabb_decided_misses_point, aabb_decided_strictly_right_of_point, decided_segment_aabb,
+    Aabb2, aabb_decided_misses_point, aabb_decided_strictly_right_of_point, segment_query_bounds,
 };
 use crate::events::SegmentAabbXIndex;
 use crate::facts::{CurveStringFacts, RegionFacts};
@@ -265,8 +265,8 @@ impl<'a> PreparedSegment2<'a> {
 
 /// Count available segment boxes and test whether all can form one curve box.
 pub(crate) fn curve_string_facts(curve: &CurveString2) -> CurveStringFacts {
-    let segment_boxes = decided_segment_boxes(curve.segments());
-    let curve_box = union_all_decided_boxes(segment_boxes.iter().map(Option::as_ref));
+    let segment_boxes = observed_segment_boxes(curve.segments());
+    let curve_box = observed_union(segment_boxes.iter().map(Option::as_ref));
     crate::facts::curve_string_facts(
         curve,
         segment_boxes.iter().filter(|bbox| bbox.is_some()).count(),
@@ -276,8 +276,8 @@ pub(crate) fn curve_string_facts(curve: &CurveString2) -> CurveStringFacts {
 
 /// Compute box coverage for the directed segments of the closed contour.
 pub(crate) fn contour_facts(contour: &Contour2) -> CurveStringFacts {
-    let segment_boxes = decided_segment_boxes(contour.segments());
-    let contour_box = union_all_decided_boxes(segment_boxes.iter().map(Option::as_ref));
+    let segment_boxes = observed_segment_boxes(contour.segments());
+    let contour_box = observed_union(segment_boxes.iter().map(Option::as_ref));
     crate::facts::contour_facts(
         contour,
         segment_boxes.iter().filter(|bbox| bbox.is_some()).count(),
@@ -292,12 +292,11 @@ pub(crate) fn region_view_facts(region: &RegionView2<'_>) -> RegionFacts {
         .iter()
         .chain(region.hole_contours().iter())
         .map(|contour| {
-            let segment_boxes = decided_segment_boxes(contour.segments());
-            union_all_decided_boxes(segment_boxes.iter().map(Option::as_ref))
+            let segment_boxes = observed_segment_boxes(contour.segments());
+            observed_union(segment_boxes.iter().map(Option::as_ref))
         })
         .collect::<Vec<_>>();
-    let has_decided_region_box =
-        union_all_decided_boxes(contour_boxes.iter().map(Option::as_ref)).is_some();
+    let has_decided_region_box = observed_union(contour_boxes.iter().map(Option::as_ref)).is_some();
     crate::facts::region_view_facts(region, has_decided_region_box)
 }
 
@@ -348,8 +347,10 @@ struct PreparedLineWindingIndex {
 impl<'a> ContourQuery2<'a> {
     /// Cache segment predicates and available bounds, preparing indices where the
     /// size, segment families and available coordinate orders permit them.
-    pub fn from_contour(contour: &'a Contour2, policy: &CurveContext) -> Self {
-        let segment_boxes = decided_segment_boxes(contour.segments());
+    /// Missing geometric bounds disable pruning. Refused storage or shared
+    /// work prevents publication of the query.
+    pub fn from_contour(contour: &'a Contour2, policy: &CurveContext) -> Classification<Self> {
+        let segment_boxes = decided!(segment_query_bounds(contour.segments()));
         let segment_x_index = (segment_boxes.len() >= 128)
             .then(|| {
                 let mut index =
@@ -367,10 +368,18 @@ impl<'a> ContourQuery2<'a> {
             winding_segment_indices_by_max_x.as_deref(),
             policy,
         );
-        let contour_box = union_all_decided_boxes(segment_boxes.iter().map(Option::as_ref));
-        let prepared_segments = prepared_segments(contour.segments());
+        let contour_box = decided!(union_all_decided_boxes(
+            segment_boxes.iter().map(Option::as_ref)
+        ));
+        let mut prepared_segments = decided!(crate::storage::workspace(contour.len()));
+        prepared_segments.extend(
+            contour
+                .segments()
+                .iter()
+                .map(PreparedSegment2::from_segment),
+        );
 
-        Self {
+        crate::policy::decided_after_work(Self {
             contour,
             prepared_segments,
             segment_boxes,
@@ -378,7 +387,7 @@ impl<'a> ContourQuery2<'a> {
             winding_segment_indices_by_max_x,
             line_winding_index,
             contour_box,
-        }
+        })
     }
 
     /// Returns the cached whole-contour box when every segment box was decided.
@@ -392,33 +401,35 @@ impl<'a> ContourQuery2<'a> {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<ContourPointLocation> {
-        if self
-            .contour_box
-            .as_ref()
-            .is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
-        {
-            return Classification::Decided(ContourPointLocation::Outside);
-        }
-
-        match prepared_point_on_contour_boundary(self, point, policy) {
-            Classification::Decided(true) => {
-                return Classification::Decided(ContourPointLocation::Boundary);
+        crate::policy::classify_with_work(|| {
+            if self
+                .contour_box
+                .as_ref()
+                .is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
+            {
+                return Classification::Decided(ContourPointLocation::Outside);
             }
-            Classification::Decided(false) => {}
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
 
-        let winding = decided!(prepared_contour_winding_number_unchecked(
-            self, point, policy
-        ));
-        let inside = match self.contour.fill_rule() {
-            FillRule::NonZero => winding != 0,
-            FillRule::EvenOdd => winding.rem_euclid(2) != 0,
-        };
-        Classification::Decided(if inside {
-            ContourPointLocation::Inside
-        } else {
-            ContourPointLocation::Outside
+            match prepared_point_on_contour_boundary(self, point, policy) {
+                Classification::Decided(true) => {
+                    return Classification::Decided(ContourPointLocation::Boundary);
+                }
+                Classification::Decided(false) => {}
+                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
+            }
+
+            let winding = decided!(prepared_contour_winding_number_unchecked(
+                self, point, policy
+            ));
+            let inside = match self.contour.fill_rule() {
+                FillRule::NonZero => winding != 0,
+                FillRule::EvenOdd => winding.rem_euclid(2) != 0,
+            };
+            Classification::Decided(if inside {
+                ContourPointLocation::Inside
+            } else {
+                ContourPointLocation::Outside
+            })
         })
     }
 }
@@ -426,8 +437,8 @@ impl<'a> ContourQuery2<'a> {
 /// A borrowed region view with cached contour and region bounding boxes.
 ///
 /// Each contour keeps its role and its own boundary and winding predicates.
-/// A point outside the combined box has depth zero. If a box or index was
-/// unavailable at construction, the contour queries can still classify points.
+/// A point outside the combined box has depth zero. An undecided geometric
+/// bound permits a scan. A resource refusal blocks preparation.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RegionQuery2<'a> {
     /// Queries contributing positive depth for material interiors.
@@ -440,28 +451,31 @@ pub(crate) struct RegionQuery2<'a> {
 
 impl<'a> RegionQuery2<'a> {
     /// Prepare every contour in role order and combine available boxes into a region bound.
-    pub fn from_region_view(region: &RegionView2<'a>, policy: &CurveContext) -> Self {
-        let material_prepared_contours: Vec<_> = region
-            .material_contours()
-            .iter()
-            .map(|contour| ContourQuery2::from_contour(contour, policy))
-            .collect();
-        let hole_prepared_contours: Vec<_> = region
-            .hole_contours()
-            .iter()
-            .map(|contour| ContourQuery2::from_contour(contour, policy))
-            .collect();
-        let region_box = union_all_decided_boxes(
+    /// A refusal in either role or in the combined bound discards the entire prefix.
+    pub fn from_region_view(
+        region: &RegionView2<'a>,
+        policy: &CurveContext,
+    ) -> Classification<Self> {
+        let prepare = |contours: &[&'a Contour2]| {
+            let mut result = decided!(crate::storage::workspace(contours.len()));
+            for contour in contours {
+                result.push(decided!(ContourQuery2::from_contour(contour, policy)));
+            }
+            Classification::Decided(result)
+        };
+        let material_prepared_contours = decided!(prepare(region.material_contours()));
+        let hole_prepared_contours = decided!(prepare(region.hole_contours()));
+        let region_box = decided!(union_all_decided_boxes(
             material_prepared_contours
                 .iter()
                 .chain(hole_prepared_contours.iter())
                 .map(ContourQuery2::contour_box),
-        );
-        Self {
+        ));
+        crate::policy::decided_after_work(Self {
             material_prepared_contours,
             hole_prepared_contours,
             region_box,
-        }
+        })
     }
 
     /// Map positive depth to Inside and a boundary stop to Boundary, preserving other blockers.
@@ -491,43 +505,52 @@ impl<'a> RegionQuery2<'a> {
     /// The two addressable contour slices bound the signed count. A boundary hit
     /// returns `Uncertain(Boundary)`. Other unresolved predicates retain their reason.
     pub fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<isize> {
-        if self
-            .region_box
-            .as_ref()
-            .is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
-        {
-            return Classification::Decided(0);
-        }
+        crate::policy::classify_with_work(|| {
+            if self
+                .region_box
+                .as_ref()
+                .is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
+            {
+                return Classification::Decided(0);
+            }
 
-        let mut depth = 0;
-        match accumulate_depth(
-            &mut depth,
-            &self.material_prepared_contours,
-            point,
-            1,
-            policy,
-        ) {
-            Classification::Decided(()) => {}
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
-        match accumulate_depth(&mut depth, &self.hole_prepared_contours, point, -1, policy) {
-            Classification::Decided(()) => Classification::Decided(depth),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        }
+            let mut depth = 0;
+            match accumulate_depth(
+                &mut depth,
+                &self.material_prepared_contours,
+                point,
+                1,
+                policy,
+            ) {
+                Classification::Decided(()) => {}
+                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
+            }
+            match accumulate_depth(&mut depth, &self.hole_prepared_contours, point, -1, policy) {
+                Classification::Decided(()) => Classification::Decided(depth),
+                Classification::Uncertain(reason) => Classification::Uncertain(reason),
+            }
+        })
     }
 }
 
-/// Keep source indices aligned even when a segment enclosure is unavailable.
-fn decided_segment_boxes(segments: &[crate::Segment2]) -> Vec<Option<Aabb2>> {
-    segments.iter().map(decided_segment_aabb).collect()
-}
-
-/// Build one predicate handle for each borrowed segment in source order.
-fn prepared_segments(segments: &[Segment2]) -> Vec<PreparedSegment2<'_>> {
+/// Diagnostic facts count each successfully observed enclosure independently.
+/// These partial observations never supply predicates or query caches.
+fn observed_segment_boxes(segments: &[Segment2]) -> Vec<Option<Aabb2>> {
     segments
         .iter()
-        .map(PreparedSegment2::from_segment)
+        .map(|segment| match Aabb2::from_segment(segment) {
+            Ok(Classification::Decided(bbox)) => Some(bbox),
+            _ => None,
+        })
         .collect()
+}
+
+/// Report only complete unions to the infallible coverage counters.
+fn observed_union<'a>(boxes: impl Iterator<Item = Option<&'a Aabb2>>) -> Option<Aabb2> {
+    match union_all_decided_boxes(boxes) {
+        Classification::Decided(bbox) => bbox,
+        Classification::Uncertain(_) => None,
+    }
 }
 
 /// Use a point-box overlap query when indexed, then restore source order for boundary decisions.
@@ -560,7 +583,8 @@ fn prepared_point_on_contour_boundary(
     )
 }
 
-/// Accept any decided segment hit. If none hits, return the first unresolved candidate reason.
+/// Stop on resource refusal. Otherwise a hit takes precedence over earlier
+/// geometric uncertainty, whose first reason survives if no segment hits.
 fn prepared_point_on_contour_boundary_candidates(
     contour: &ContourQuery2<'_>,
     candidates: impl Iterator<Item = usize>,
@@ -582,6 +606,9 @@ fn prepared_point_on_contour_boundary_candidates(
             Classification::Decided(true) => return Classification::Decided(true),
             Classification::Decided(false) => {}
             Classification::Uncertain(reason) => {
+                if reason.is_resource_failure() {
+                    return Classification::Uncertain(reason);
+                }
                 blocker.get_or_insert(reason);
             }
         }
@@ -1014,24 +1041,25 @@ const fn line_side_from_hyperlimit(side: hyperlimit::LineSide) -> LineSide {
     }
 }
 
-/// Combine the whole nonempty sequence. An absent box or undecided union leaves the enclosure unavailable.
-fn union_all_decided_boxes<'a, I>(boxes: I) -> Option<Aabb2>
-where
-    I: IntoIterator<Item = Option<&'a Aabb2>>,
-{
-    let mut boxes = boxes.into_iter();
-    let first = boxes.next()??.clone();
-    let mut merged = first;
-
+/// Enclose a nonempty sequence. Missing bounds and ordinary geometric
+/// declines disable this filter. Resource failures discard the partial union.
+fn union_all_decided_boxes<'a>(
+    mut boxes: impl Iterator<Item = Option<&'a Aabb2>>,
+) -> Classification<Option<Aabb2>> {
+    let Some(Some(first)) = boxes.next() else {
+        return crate::policy::decided_after_work(None);
+    };
+    let mut merged = first.clone();
     for bbox in boxes {
-        let bbox = bbox?;
-        let Classification::Decided(next) = merged.union(bbox) else {
-            return None;
+        let Some(bbox) = bbox else {
+            return crate::policy::decided_after_work(None);
+        };
+        let Some(next) = decided!(crate::policy::optional_predicate(merged.union(bbox))) else {
+            return Classification::Decided(None);
         };
         merged = next;
     }
-
-    Some(merged)
+    crate::policy::decided_after_work(Some(merged))
 }
 
 /// Apply a role sign of +1 or −1 to each containing contour. Stop at the first boundary or unresolved classification.
@@ -1080,7 +1108,9 @@ mod depth_tests {
         .unwrap();
         let point = Point2::from_values(1, 1);
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let contours = [ContourQuery2::from_contour(&contour, &policy)];
+            let contours = [crate::test_support::decided(ContourQuery2::from_contour(
+                &contour, &policy,
+            ))];
             for (start, sign) in [(i32::MAX, 1), (i32::MIN, -1)] {
                 let mut depth = start as _;
                 assert_eq!(

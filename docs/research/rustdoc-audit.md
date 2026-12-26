@@ -62301,6 +62301,160 @@ Local evidence branch `rustdoc-support-bounds-20261226` at
 `docs/evidence/2026-12-26-support-bounds`
 (150 files, 827,926 bytes, digest `5ddcaadcef23caa43b44a1d037cd083339dac17236f2248ee7a04530d6e3f16c`).
 
+## Native query filters (26 December 2026)
+
+**Contract and reproduction.** Hypercurve owns the closed boxes that
+can reject native line and arc candidates. P6, P9–P11, P14, P19–P20
+and P35–P37 apply to their use in point location, contact detection,
+intersections, trims and Boolean fragment classification. A missing
+geometric proof keeps a candidate eligible. A failed allocation or
+denied work blocks this attempt, even if a different path could
+produce the expected geometric answer.
+
+On `bad33ce9ead421693bfe225a776a254342416161` all seven initial
+regressions failed. Refusing a point owner during box construction
+still allowed a string crossing, an empty contour event set, a
+single interior classification, a complete batch, positive material
+depth and an interior Boolean fragment witness. After work denial
+an empty view still answered Outside. Each initial test now passes.
+The tests intercept only the selected point constructor, or a
+specified reservation by element count, within the test thread.
+
+**File reviews.** Read the following files including their local
+tests. The record includes file digests for the reviewed revision.
+
+- `crates/hypercurve/src/region.rs` stores native contour bins and
+  borrows them in iteration order. Construction trusts the assigned
+  roles. Point location counts material interiors positively and
+  hole interiors negatively, one per contour regardless of winding
+  magnitude. Boundary takes its own result. The material and hole
+  slices bound each intermediate count. Missing region and contour
+  boxes permit traversal. Failure constructing either one now stops
+  the query. A live empty view has depth zero.
+- `crates/hypercurve/src/prepared.rs` borrows the selected lines and
+  arcs. A supporting-line side still needs a finite segment check.
+  The two radial directions delimit the arc sweep. Incidence requires
+  a certified endpoint or a zero radius residual. A decided box miss
+  removes a boundary candidate. An ordinary unresolved candidate can
+  precede a later hit. Resource refusal stops that search. Structural
+  fact counts are advisory and may count only the available boxes.
+  They never provide a cached classification.
+
+  Prepared winding uses the half-open height interval from the lower
+  endpoint inclusive to the upper exclusive. At eight or more lines
+  it can combine three coordinate ranks, with horizontal edges skipped.
+  Otherwise it can use a maximum-x suffix or a scan. Finite previews
+  only suggest partitions. The actual ordering and neighboring cuts
+  need predicate checks. A box strictly to the right suffices once
+  the line straddles the ray height. The index for boundary queries
+  starts at 128 segments and restores source order. Prepared contour
+  and region construction now check segment boxes, unions, predicate
+  handle tables and both role tables before publication.
+- `crates/hypercurve/src/self_intersect.rs` checks closed two-edge
+  arc incidence before using the two known junctions. General pairs
+  remain in source order. The optional horizontal schedule uses
+  outward rational intervals at precision −32. Strict separation
+  permits pruning, equality retains the pair. Sorting lower endpoints
+  with the original index as a tie break gives a total order. The
+  four schedule rows use checked reservations. The overlap ranges
+  and pair scan can still take quadratic time. Only a closed traversal
+  exempts the cyclic seam. Overlaps count as contacts. For two hits,
+  one proved extra contact suffices. Only edge preview can fall back
+  to a finite distance and its configured tolerance.
+- `crates/hypercurve/src/native_region_tests/filter_tests.rs` exercises
+  a horizontal string cut at 1 and 3, a square, a material square
+  around a hole, a disjoint upper semicircle, and two crossing
+  rectangles. The last pair must intersect at (2,0) and (4,2) on
+  source edge pairs (0,3) and (1,2). Tests refuse both operands'
+  binary rows and the sweep permutation. Cancellation at the packed
+  order leaves a clone needing a fresh reservation. The cold and warm
+  exact-rational box overlap counts are zero on the strict binary
+  path and seventeen on the general APPROXIMATE_512 path.
+
+**Partial reviews.**
+
+- `crates/hypercurve/src/bbox.rs` preserves denial during strict
+  ordering, staged inclusion and singleton decisions and at the
+  public containment and overlap boundaries. A shared corner belongs
+  to both closed boxes. A resource failure anywhere in a segment
+  table now discards the prefix.
+- `crates/hypercurve/src/contour.rs` prepares whole and segment boxes
+  in that order for a single query. A batch prepares once and reports
+  a shared failure at each position. The strict cache stores only
+  finite lossless binary64 coordinates, traversal bits and, for up to
+  65,536 segments, packed x order and prefix maxima. An inapplicable
+  representation can be remembered. A failed build permits retry.
+- `crates/hypercurve/src/curve_string.rs` checks the source and both
+  cutter tables before selecting trim points. Its pair queries and
+  `crates/hypercurve/src/events.rs` preserve intersection attribution
+  even for a disjoint pair. The direct binary sweep reserves its
+  second-operand order before sorting.
+- `crates/hypercurve/src/bezier_region.rs` blocks the public batch if
+  native preparation fails. In `crates/hypercurve/src/curve_region_boolean.rs`
+  and `crates/hypercurve/src/curve_region_boolean/fragment_location.rs`
+  only the unbounded strict path retains the borrowed native query.
+  A refused preparation leaves its cell empty. A successful retry
+  supplies an interior witness on two successive reads.
+- `crates/hypercurve/src/native_region_tests.rs` registers the child
+  tests and supplies native contour and filled-region fixtures.
+
+These checks do not establish fallible allocation throughout the
+kernel. Remaining sites include large sweep structures, winding
+ranks, borrowed contour lists and output vectors. Work checks at
+publication do not bound cancellation latency within a long scan.
+
+**Measurements and verification.** The [tradeoff ledger](feature-tradeoffs.md#native-query-filters-26-december-2026)
+records the warm release timings and allocation counts. All 32
+successful observations in the two debug probes matched on result,
+receipt and full dispatch snapshot. The square self-contact scan
+saved one allocation and 32 requested bytes. In the second release
+run the paired median time increase for the two-rectangle query
+was 8.50% under STRICT and 6.97% under APPROXIMATE_512. The focused
+probe ran in temporary source copies and measured limited outputs
+such as event counts. Its six warnings per build came from dropping
+copyable results after measurement. The first parent probe used
+an unavailable implicit line conversion. The paired runs both use
+the explicit line variant. No probe code enters the library.
+
+The twelve Rust files have literal documentation on 1,497 of 1,517
+parsed declarations. The other twenty resolve to modules with inner
+documentation. The repository scanner found literal descriptions
+on 100,322 of 102,087 declarations and all 1,250 block-local items.
+Resolved 1,762 module declarations to 1,455 files with nonempty
+inner prose and verified three README inclusions. The interval
+inventory preserves 485 prior reviews and adds eight current reviews.
+These counts do not establish whole-repository semantic coverage.
+
+With Rust 1.95.0 and frozen dependencies, the all-feature private
+builds passed link checks on 4,086 Hypercurve and 1,747 HyperBREP
+pages. The Hypercurve build without defaults passed on 3,734 pages.
+The hidden test build passed on 4,805 pages and 3,468 local fields.
+All 3,188 listed tests have documentation. The raw JSON inventory
+still lacks attached prose on 1,784 derived trait members. All 110
+raw HTML gaps across 767 inspected pages are the compiler-generated
+`Eq::assert_fields_are_eq` method. Verified the generated companion
+and annotated index separately.
+
+Checked 606 public pages for links, 48 rendered passages and the
+twelve new tests in expansion. Passed 258 distinct debug tests with
+all features, 115 optimized, 112 without defaults and 113 with
+dispatch tracing on wasm32-wasip1. Passed 151 release integration
+cases across eight Hypercurve targets and 35 across four HyperBREP
+targets. The csgrs SVG-only checks passed 38 cases and Hypercurve
+and HyperBREP passed 21 doctests.
+
+All-feature Clippy passed with warnings denied for both libraries
+and tests. Checked all-feature csgrs and Hyperpath libraries,
+Hypercurve fuzz binaries, formatting and whitespace. Passed eleven
+scanner tests, thirteen interval checks and the repository size,
+archive, property and Rustdoc checks. Replayed sixteen files by
+patch and SHA-256 before registering the evidence. Full CI was waived.
+
+Local evidence branch `rustdoc-native-filters-20261226` at
+`8d6e070b0a39ed22cfd45752618517f6f1c1cd4e` retains
+`docs/evidence/2026-12-26-native-filters`
+(102 files, 734,462 bytes, digest `7b023191e057e30a4f12ea3322d07e9e7b67ec24ba5838f8fe8c5d7f442930ed`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62726,12 +62880,17 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [finite support bounds](#finite-support-bounds-26-december-2026)
-through the optional segment and contour filters in
-`crates/hypercurve/src/bbox.rs`. Test storage refusal during native
-event discovery and curve-string, contour and region queries before
-the filter becomes an absent box. Check denial during extrema
-comparisons and singleton decisions. Review selected chord and
+Follow [native query filters](#native-query-filters-26-december-2026)
+through the remaining sweep and winding index allocations. Check
+the exact coordinate sort preview, interval tree, dense ranks,
+retained candidates and event growth in
+`crates/hypercurve/src/events.rs`. Check boundary candidate growth,
+winding permutations, direction and rank storage in
+`crates/hypercurve/src/prepared.rs`. Audit long-loop cancellation
+latency in `crates/hypercurve/src/self_intersect.rs`, the large string
+schedule in `crates/hypercurve/src/curve_string.rs`, borrowed role lists
+in `crates/hypercurve/src/region.rs` and output vectors on public batch
+paths. Review selected chord and
 semicircle bounds internally, particularly corner construction and
 policy changes. Check mixed-net cancellation during control projection
 and the remaining affine weight composition and source allocations.

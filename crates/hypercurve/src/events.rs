@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use hyperreal::{AffineDet2Filter, Real};
 
-use crate::bbox::{Aabb2, aabbs_decided_disjoint, decided_contour_aabb, decided_segment_aabb};
+use crate::bbox::{Aabb2, aabbs_decided_disjoint, contour_query_bounds, segment_query_bounds};
 use crate::classify::{
     at_unit_interval_endpoint, compare_reals, compare_reals_for_split_ordering,
     in_closed_unit_interval, is_zero, min_real,
@@ -503,7 +503,7 @@ pub struct ContourUncertainIntersection {
 
 /// Collect events for two connected contours. Prefer lossless dyadic line bounds when
 /// both operands provide them, otherwise retain every pair whose bounds fail to prove
-/// separation.
+/// separation. Failed box or table allocation stops discovery.
 pub(crate) fn intersect_contours(
     a: &Contour2,
     b: &Contour2,
@@ -511,17 +511,17 @@ pub(crate) fn intersect_contours(
 ) -> CurveResult<ContourIntersectionSet> {
     crate::policy::check_curve_work()?;
     if let (Some(a_boxes), Some(b_boxes)) = (
-        a.exact_dyadic_line_aabbs(policy),
-        b.exact_dyadic_line_aabbs(policy),
+        a.exact_dyadic_line_aabbs(policy)?,
+        b.exact_dyadic_line_aabbs(policy)?,
     ) {
         return intersect_contours_with_exact_dyadic_line_aabbs(a, b, &a_boxes, &b_boxes, policy);
     }
     // The bounding-box broad phase is only a candidate filter. This crate keeps
     // the simple pair scan but skips pairs whose boxes are decidably disjoint.
-    let a_box = decided_contour_aabb(a);
-    let b_box = decided_contour_aabb(b);
-    let a_boxes: Vec<_> = a.segments().iter().map(decided_segment_aabb).collect();
-    let b_boxes: Vec<_> = b.segments().iter().map(decided_segment_aabb).collect();
+    let a_box = crate::policy::require_projection(contour_query_bounds(a))?;
+    let b_box = crate::policy::require_projection(contour_query_bounds(b))?;
+    let a_boxes = crate::policy::require_projection(segment_query_bounds(a.segments()))?;
+    let b_boxes = crate::policy::require_projection(segment_query_bounds(b.segments()))?;
 
     intersect_contours_with_cached_aabbs(
         a,
@@ -587,7 +587,8 @@ fn intersect_contours_with_unreserved_exact_dyadic_line_aabbs(
     debug_assert_eq!(a_boxes.segments.len(), a.len());
     debug_assert_eq!(b_boxes.segments.len(), b.len());
 
-    let mut b_order = (0..b.len()).collect::<Vec<_>>();
+    let mut b_order = crate::policy::require_projection(crate::storage::workspace(b.len()))?;
+    b_order.extend(0..b.len());
     b_order.sort_unstable_by(|left, right| {
         b_boxes.segments[*left]
             .min_x
@@ -767,17 +768,14 @@ fn intersect_contours_with_retained_line_candidates(
 }
 
 /// Bound each segment of a connected contour once for the unordered self-intersection
-/// scan. Missing boxes leave the corresponding pairs eligible.
+/// scan. Geometric declines keep pairs eligible. A refused box or table blocks the scan.
 pub(crate) fn intersect_contour_self(
     contour: &Contour2,
     policy: &CurveContext,
 ) -> CurveResult<ContourIntersectionSet> {
     crate::policy::check_curve_work()?;
-    let segment_boxes: Vec<_> = contour
-        .segments()
-        .iter()
-        .map(decided_segment_aabb)
-        .collect();
+    let segment_boxes =
+        crate::policy::require_projection(segment_query_bounds(contour.segments()))?;
 
     intersect_contour_self_with_cached_aabbs(contour, &segment_boxes, policy)
 }
@@ -2118,18 +2116,10 @@ mod tests {
         let policy = CurveContext::STRICT;
         let first = rectangle(0, 0, 8, 6);
         let second = rectangle(3, -2, 11, 4);
-        let first_box = decided_contour_aabb(&first);
-        let second_box = decided_contour_aabb(&second);
-        let first_boxes = first
-            .segments()
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
-        let second_boxes = second
-            .segments()
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
+        let first_box = crate::test_support::decided(contour_query_bounds(&first));
+        let second_box = crate::test_support::decided(contour_query_bounds(&second));
+        let first_boxes = crate::test_support::decided(segment_query_bounds(first.segments()));
+        let second_boxes = crate::test_support::decided(segment_query_bounds(second.segments()));
         let exact_box_events = intersect_contours_with_cached_aabbs(
             &first,
             &second,
@@ -2153,8 +2143,8 @@ mod tests {
         let policy = CurveContext::STRICT;
         let first = star(64, (0.0, 0.0), (100.0, 72.0), 0.0);
         let second = star(64, (18.0, 7.0), (96.0, 68.0), std::f64::consts::PI / 64.0);
-        let first_boxes = first.exact_dyadic_line_aabbs(&policy).unwrap();
-        let second_boxes = second.exact_dyadic_line_aabbs(&policy).unwrap();
+        let first_boxes = first.exact_dyadic_line_aabbs(&policy).unwrap().unwrap();
+        let second_boxes = second.exact_dyadic_line_aabbs(&policy).unwrap().unwrap();
         let retained = intersect_contours_with_retained_line_candidates(
             &first,
             &second,

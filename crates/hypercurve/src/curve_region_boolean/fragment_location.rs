@@ -456,21 +456,25 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             return region.classify_point(point, policy);
                         }
                         let bounds = self.data.operand_bounds[slot].get_or_init(Box::default);
-                        bounds
-                            .native_query
-                            .get_or_init(|| {
-                                #[cfg(feature = "dispatch-trace")]
-                                hyperreal::dispatch_trace::record(
-                                    "hypercurve",
-                                    "boolean-native-query",
-                                    "prepare",
-                                );
-                                Box::new(crate::prepared::RegionQuery2::from_region_view(
-                                    &region.as_view(),
-                                    policy,
-                                ))
-                            })
-                            .classify_point(point, policy)
+                        match bounds.native_query.get_or_try_init(|| {
+                            #[cfg(feature = "dispatch-trace")]
+                            hyperreal::dispatch_trace::record(
+                                "hypercurve",
+                                "boolean-native-query",
+                                "prepare",
+                            );
+                            match crate::prepared::RegionQuery2::from_region_view(
+                                &region.as_view(),
+                                policy,
+                            ) {
+                                Classification::Decided(query) => crate::storage::share(query)
+                                    .map_err(|_| UncertaintyReason::StorageUnavailable),
+                                Classification::Uncertain(reason) => Err(reason),
+                            }
+                        }) {
+                            Ok(query) => query.classify_point(point, policy),
+                            Err(reason) => Classification::Uncertain(reason),
+                        }
                     })
                     .map_err(|cause| self.invalid(owner_carrier_index, cause))?,
             ),
@@ -1443,4 +1447,43 @@ fn native_fragment_queries_are_local_to_operand_and_policy() {
         );
         with_budget(WorkBudget::UNLIMITED, check).result.unwrap();
     }
+}
+
+/// A denied preparation must leave the operand cell available for
+/// a second exact attempt at the same interior witness.
+#[test]
+fn native_fragment_filter_refusal_is_retryable() {
+    use super::certified_successor_tests::square_region;
+    use crate::Point2;
+    let left = square_region(0, 0, 4, 4);
+    let right = square_region(6, 0, 10, 4);
+    let context = CurveRegionBooleanContext::try_new(&left, &right, &CurveContext::STRICT).unwrap();
+    let query = || {
+        context
+            .classify_point_evidence_off_boundary(
+                context.data.first_carrier_count,
+                pt!(2, 1).into(),
+                CurveRegionBooleanOperand2::First,
+            )
+            .unwrap()
+    };
+    let retained = || {
+        context.data.operand_bounds[0]
+            .get()
+            .is_some_and(|bounds| bounds.native_query.get().is_some())
+    };
+    assert_eq!(
+        crate::bbox::tests::refuse_bound_point(0, query),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert!(!retained());
+    assert_eq!(
+        query(),
+        Classification::Decided(RegionPointLocation::Inside)
+    );
+    assert!(retained());
+    assert_eq!(
+        query(),
+        Classification::Decided(RegionPointLocation::Inside)
+    );
 }

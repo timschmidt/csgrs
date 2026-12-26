@@ -13,7 +13,7 @@ use std::slice;
 
 use hyperreal::{Rational, Real, RealSign};
 
-use crate::bbox::{Aabb2, aabbs_decided_disjoint, decided_segment_aabb};
+use crate::bbox::{Aabb2, aabbs_decided_disjoint, segment_query_bounds};
 use crate::classify::{compare_reals, in_closed_unit_interval, is_zero, real_sign};
 use crate::{
     ArcArcIntersection, BulgeVertex2, CircularArc2, Classification, CurveContext, CurveError,
@@ -692,6 +692,8 @@ impl CurveString2 {
     /// Require one isolated point record from each cutter and trim between
     /// the located points in cutter order. Overlaps, repeated hits and
     /// uncertain contacts block selection, even at a common vertex.
+    /// Missing geometric bounds permit a full scan. Refused box storage
+    /// for the source or either cutter stops the trim.
     pub fn trim_between_curve_intersections(
         &self,
         start_cutter: &Self,
@@ -718,21 +720,9 @@ impl CurveString2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
         crate::policy::classify_result_with_work(|| {
-            let source_boxes = self
-                .segments
-                .iter()
-                .map(decided_segment_aabb)
-                .collect::<Vec<_>>();
-            let start_boxes = start_cutter
-                .segments
-                .iter()
-                .map(decided_segment_aabb)
-                .collect::<Vec<_>>();
-            let end_boxes = end_cutter
-                .segments
-                .iter()
-                .map(decided_segment_aabb)
-                .collect::<Vec<_>>();
+            let source_boxes = decided!(segment_query_bounds(self.segments()), Ok);
+            let start_boxes = decided!(segment_query_bounds(start_cutter.segments()), Ok);
+            let end_boxes = decided!(segment_query_bounds(end_cutter.segments()), Ok);
             let start_events = intersect_curve_strings_with_cached_aabbs(
                 self,
                 start_cutter,
@@ -1012,8 +1002,8 @@ impl CurveString2 {
 
     /// Return point, overlap and uncertain segment relations in lexicographic
     /// source index order. Missing bounds leave the pair eligible. An empty
-    /// list means no contacts survived. Denied work or cancellation blocks
-    /// the operation even for disjoint strings.
+    /// list means no contacts survived. Refused box storage, denied work
+    /// or cancellation blocks the operation even for disjoint strings.
     pub fn intersect_curve_string(
         &self,
         other: &Self,
@@ -1034,16 +1024,9 @@ impl CurveString2 {
         policy: &CurveContext,
     ) -> CurveResult<Vec<CurveStringIntersection>> {
         crate::policy::check_curve_work()?;
-        let self_boxes = self
-            .segments
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
-        let other_boxes = other
-            .segments
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
+        let self_boxes = crate::policy::require_projection(segment_query_bounds(self.segments()))?;
+        let other_boxes =
+            crate::policy::require_projection(segment_query_bounds(other.segments()))?;
         intersect_curve_strings_with_cached_aabbs(self, other, &self_boxes, &other_boxes, policy)
     }
 
@@ -2308,8 +2291,8 @@ mod line_trim_provenance_tests {
             )
         };
         let extend = || first.extend_endpoint_to_point(End, p(4, 0));
-        let first_box = [decided_segment_aabb(&first.segments()[0])];
-        let far_box = [decided_segment_aabb(&far.segments()[0])];
+        let first_box = crate::test_support::decided(segment_query_bounds(first.segments()));
+        let far_box = crate::test_support::decided(segment_query_bounds(far.segments()));
         assert!(first_box[0].is_some() && far_box[0].is_some());
         let cached = || {
             intersect_curve_strings_with_cached_aabbs(
