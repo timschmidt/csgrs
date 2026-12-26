@@ -412,6 +412,8 @@ pub use matrix::MatrixDeterminantScheduleHint;
 /// Selects one of four coordinates with a positive or negative unit coefficient.
 ///
 pub use matrix::SignedAxis4;
+/// Retains four signed coordinate choices whose input indices are distinct.
+pub use matrix::SignedPermutation4;
 
 /// Optional fuzz generators for complex/vector/matrix carriers using sanitized numeric seeds.
 #[cfg(feature = "arbitrary")]

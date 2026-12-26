@@ -482,7 +482,7 @@ fn assert_matrix4_fact_helpers(facts: Matrix4StructuralFacts) {
 
     match facts.transform_kind {
         Matrix4TransformKind::Identity => assert!(facts.is_identity),
-        Matrix4TransformKind::SignedPermutation => assert!(facts.is_signed_permutation()),
+        Matrix4TransformKind::SignedPermutation => assert!(facts.signed_permutation.is_some()),
         Matrix4TransformKind::AffineTranslation => assert!(facts.is_affine_translation),
         Matrix4TransformKind::AffineDiagonalLinear => {
             assert!(facts.is_affine);
@@ -491,7 +491,7 @@ fn assert_matrix4_fact_helpers(facts: Matrix4StructuralFacts) {
         Matrix4TransformKind::Affine => assert!(facts.is_affine),
         Matrix4TransformKind::Projective => {
             assert!(!facts.is_affine);
-            assert!(!facts.is_signed_permutation());
+            assert!(facts.signed_permutation.is_none());
         }
     }
 }

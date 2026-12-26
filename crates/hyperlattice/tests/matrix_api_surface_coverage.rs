@@ -18,8 +18,8 @@ use std::sync::atomic::Ordering;
 
 use common::{abort_signal, frac, r, unknown_zero};
 use hyperlattice::{
-    Matrix3, Matrix4, MatrixDeterminantScheduleHint, Point3, Problem, Real, SignedAxis4, Vector3,
-    Vector4,
+    Matrix3, Matrix4, MatrixDeterminantScheduleHint, Point3, Problem, Real, SignedAxis4,
+    SignedPermutation4, Vector3, Vector4,
 };
 
 /// Builds the fully nonzero symmetric integer fixture `diag(1,2,3) + 1*1ᵀ`.
@@ -291,11 +291,13 @@ fn structural_fact_accessors_and_schedule_classifiers_are_exhaustive() {
         Matrix4::identity(),
         dense4(),
         symbolic_dense4(),
-        Matrix4::signed_permutation(signed_rows),
+        Matrix4::from_signed_rows(signed_rows),
     ] {
         let facts = matrix.structural_facts();
         let _ = facts.is_zero();
-        let _ = facts.is_signed_permutation();
+        if let Some(permutation) = facts.signed_permutation {
+            assert_eq!(Matrix4::from_signed_rows(permutation.rows()), matrix);
+        }
         for index in 0..=4 {
             let _ = facts.entry_known_zero(index, index);
             let _ = facts.entry_known_one(index, index);
@@ -855,20 +857,21 @@ fn affine_rotation_signed_permutation_and_transform_apis_cover_object_routes() {
         SignedAxis4::NegY,
         SignedAxis4::NegX,
     ];
-    let signed = Matrix4::signed_permutation(negative_rows);
+    let signed = Matrix4::from_signed_rows(negative_rows);
+    let permutation = SignedPermutation4::new(negative_rows).unwrap();
     assert_eq!(
-        signed.clone() * Matrix4::signed_permutation_inverse(negative_rows),
+        signed.clone() * Matrix4::signed_permutation_inverse(permutation),
         Matrix4::identity()
     );
     let vector = Vector4::new([r(2), r(3), r(5), r(7)]);
     assert_eq!(
-        Matrix4::transform_signed_permutation_vector(positive_rows, &vector),
+        Matrix4::transform_signed_rows(positive_rows, &vector),
         vector
     );
-    let _ = Matrix4::transform_signed_permutation_vector(negative_rows, &vector);
+    let _ = Matrix4::transform_signed_rows(negative_rows, &vector);
     let _ =
-        Matrix4::transform_signed_permutation_batch(negative_rows, std::slice::from_ref(&vector));
-    let _ = dense4().div_signed_permutation(negative_rows);
+        Matrix4::transform_signed_rows_batch(negative_rows, std::slice::from_ref(&vector)).unwrap();
+    let _ = dense4().div_signed_permutation(permutation);
 
     let quarter_turn = Real::pi() / r(2);
     let quarter_turn = quarter_turn.unwrap();

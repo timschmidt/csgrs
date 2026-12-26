@@ -63692,6 +63692,83 @@ Local evidence branch `rustdoc-triangular-shape-20261226` at
 `docs/evidence/2026-12-26-triangular-shape`
 (131 files, 681,517 bytes, digest `3cc62d469d49dc495fa8177da1f8cf3ebb0475d66b69aa43db7b665fd8829df5`).
 
+## Signed row selection and permutation proofs (26 December 2026)
+
+Hyperlattice owns exact coordinate selection and inversion (P1, P3,
+P6, P35–P37). On `5eb23a579` the three matrix test targets passed
+90 tests. An external caller tried all 4,096 assignments of four
+signed selectors. The recognizer classified every layout correctly,
+yet the named inverse and identity right division both returned
+incorrect matrices in all 3,712 repeated-axis cases. Each omitted
+input index gives a zero column. No left product can restore that
+column of the identity.
+
+Reviewed the following changes and their callers.
+
+- `crates/hyperlattice/src/matrix/core.rs` keeps all assignments for
+  matrix construction and forward selection, including repeated or
+  negated W. Four distinct indices give a bijection, hence the transpose
+  is the inverse. `SignedPermutation4::new` rejects repeated indices
+  with `Problem::StructureMismatch` before either inverse operation.
+  The matrix recognizer uses the same check after structural recognition
+  of the rows. Absence of a proof leaves symbolic identities open.
+  A copied proof describes its own selectors after a source edit.
+  The shared batch allocator checks layout and reserves before selecting
+  any lanes. This bounds neither scalar work nor scalar memory.
+- `crates/hyperlattice/src/matrix/mod.rs` and
+  `crates/hyperlattice/src/lib.rs` export the proof.
+  `crates/hyperlattice/README.md` and [the migration guide](../MIGRATIONS.md#signed-row-selection-and-permutation-proofs-2026-12-26)
+  distinguish the two domains. Updated callers directly and searched
+  the stack for references to the removed surface.
+- `crates/hyperlattice/tests/matrix.rs` checks every layout against
+  integer signs and indices, both forward paths and recognition.
+  For all 384 permutations it checks both inverse products, each
+  dense quotient entry and reconstruction. Separate tests check
+  mutation and dispatch. `crates/hyperlattice/tests/matrix_api_surface_coverage.rs`
+  exercises the changed surface. `crates/hyperlattice/tests/point_batch_storage.rs`
+  refuses the result allocation on the calling thread and checks empty
+  input and retry with repeated symbolic coordinates.
+- `crates/hyperlattice/benches/mathbench/matrix_ops.rs` prepares a
+  validated divisor before measurement. The diagnostic path names still
+  identify the forward kernels even for repeated axes.
+  `crates/hyperlattice/fuzz/fuzz_targets/matrix_ops.rs` checks the
+  recognized proof against transform classification.
+
+With all features and with defaults disabled, focused integration,
+library and documentation tests passed (150 and 145 respectively).
+Clippy passed for the library, seven test targets and mathbench in
+both modes. Eight benchmark smoke cases passed. The three changed
+test targets passed 97 tests on wasm32-wasip1 under Node with tracing.
+The standalone fuzz target passed check, Clippy and documentation
+checks. No fuzz campaign ran. Five valid-input trace snapshots matched
+the parent byte for byte. See the [timing and size measurements](feature-tradeoffs.md#signed-row-selection-and-permutation-proofs-26-december-2026).
+
+Public, private and hidden-item library Rustdoc built with warnings
+denied in both modes. Field, link and signature checks passed.
+The inventories found documentation on all 1,509 and 1,484
+non-derived items. Checked 148 and 146 generated members separately.
+Ordinary private pages omit 45 occurrences of the compiler equality
+check in each mode. The annotated pages and index verified all 24
+distinct definitions per mode. Expanded tests matched all 97 listed
+cases. Separate renders covered the three integration roots, the
+benchmark and the fuzz target, including 34 and one derived members
+on the latter two.
+
+Formatting, the source scanner and 13 interval inventory tests passed.
+The eight edited Rust files have 680/680 literal declarations.
+Across tracked Rust, 1,251/1,251 local declarations and 100,388/102,153
+parsed declarations carry literal documentation. The outstanding
+literal diagnostics matched the parent by file, name and multiplicity.
+This inventory adds no line review credit for untouched declarations.
+Replaying the patches from the parent matched all 12 pre-ledger files
+by SHA-256. Full CI was waived for this session. Other matrix shape
+assumptions and repository-wide semantic coverage remain open.
+
+Local evidence branch `rustdoc-signed-permutation-20261226` at
+`013eb24b1fdde270d70e4e70e6d6e8f076300231` retains
+`docs/evidence/2026-12-26-signed-permutation`
+(130 files, 601,785 bytes, digest `0aba7e2f168a83d17243c501f3e865f7ce30a076e54e8052914c1f4b34881ec5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64138,11 +64215,11 @@ from `crates/hypersolve/src/root_isolation.rs` and
 [symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
 through sign availability at the switching surface and cancellation
 between polls. Check regenerated chart parameter origins on B-rep
-replay, including sphere-pair edges. Follow [triangular shape checks](#triangular-shape-checks-26-december-2026)
-into the other caller-established matrix forms in
-`crates/hyperlattice/src/matrix/core.rs`. Check repeated signed
-axes, singular permutation division, the orthonormal affine inverse
-and the assumptions carried through attachments and B-rep charts. Follow
+replay, including sphere-pair edges. Follow [signed row selection and permutation proofs](#signed-row-selection-and-permutation-proofs-26-december-2026)
+into `Matrix4::affine_orthonormal_inverse` and `div_affine_orthonormal`
+in `crates/hyperlattice/src/matrix/core.rs`. Check nonorthonormal
+inputs, the rigid frame evidence in `src/parts/attachment.rs` and
+the assumptions carried through B-rep charts. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.

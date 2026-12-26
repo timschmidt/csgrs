@@ -1,4 +1,4 @@
-//! Refuse each Cartesian batch buffer independently of scalar arithmetic.
+//! Refuse Cartesian and signed-coordinate batch buffers independently of scalar arithmetic.
 //! Only this test binary installs the allocator and only the calling thread
 //! can activate a refusal.
 
@@ -134,4 +134,24 @@ fn point_batch_dispatch() {
             );
         }
     }
+}
+
+/// A repeated axis is legal for forward selection. Reject the vector
+/// allocation atomically, then retry on the original symbolic coordinates.
+#[test]
+fn signed_row_batch_storage_and_retry() {
+    use hyperlattice::{Real, SignedAxis4::*};
+
+    let rows = [NegW, PosX, NegX, PosZ];
+    let input = [2, 3, 5].map(|i| Vector4::new([Real::pi(), r(0), r(i), Real::e()]));
+    REFUSE.set(size_of_val(&input));
+    let empty = Matrix4::transform_signed_rows_batch(rows, &[]);
+    let failed = Matrix4::transform_signed_rows_batch(rows, &input);
+    assert_eq!(REFUSE.replace(0), 0);
+    assert_eq!(empty, Ok(Vec::new()));
+    assert_eq!(failed, Err(Problem::Exhausted));
+    assert_eq!(
+        Matrix4::transform_signed_rows_batch(rows, &input).unwrap(),
+        [2, 3, 5].map(|i| Vector4::new([-Real::e(), Real::pi(), -Real::pi(), r(i)]))
+    );
 }

@@ -7,6 +7,8 @@
 /// a compatible converter. The driver uses s for exact binary-float input and qr for
 /// exact ratios parsed from displayed decimals. Canonical zero/identity constructors
 /// and signed-axis selectors do not pass their built-in constants through make_scalar.
+/// Signed permutation inversion and right division reuse a validated selector
+/// built before tracing and timing. The batch row includes output reservation.
 ///
 /// | Schedule per invocation | Mat3 | Mat4 | Selection |
 /// | --- | ---: | ---: | --- |
@@ -158,6 +160,7 @@ fn bench_matrix_operations_for<F>(
         SignedAxis4::PosW,
         SignedAxis4::NegZ,
     ];
+    let permutation4 = hyperlattice::SignedPermutation4::new(signed_permutation_rows4).unwrap();
     let diagonal_values4 = [
         make_scalar(2.0),
         make_scalar(3.0),
@@ -507,27 +510,25 @@ fn bench_matrix_operations_for<F>(
             ));
         });
         trace_matrix_profile_row("mat4", "known_signed_permutation_inverse", input, 1, || {
-            black_box(Matrix4::signed_permutation_inverse(black_box(
-                signed_permutation_rows4,
-            )));
+            black_box(Matrix4::signed_permutation_inverse(black_box(permutation4)));
         });
         trace_matrix_profile_row("mat4", "known_signed_permutation_div_matrix", input, 1, || {
             black_box(
                 black_box(lhs4_cases[0].clone())
-                    .div_signed_permutation(black_box(signed_permutation_rows4)),
+                    .div_signed_permutation(black_box(permutation4)),
             );
         });
         trace_matrix_profile_row("mat4", "known_signed_permutation_transform", input, 1, || {
-            black_box(Matrix4::transform_signed_permutation_vector(
+            black_box(Matrix4::transform_signed_rows(
                 black_box(signed_permutation_rows4),
                 black_box(&vector4_cases[0]),
             ));
         });
         trace_matrix_profile_row("mat4", "known_signed_permutation_batch", input, 1, || {
-            black_box(Matrix4::transform_signed_permutation_batch(
+            black_box(Matrix4::transform_signed_rows_batch(
                 black_box(signed_permutation_rows4),
                 black_box(&translated_diagonal_point_batch),
-            ));
+            ).unwrap());
         });
         trace_matrix_profile_row("mat4", "uniform_scale_inverse", input, 1, || {
             black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap());
@@ -1408,9 +1409,7 @@ fn bench_matrix_operations_for<F>(
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 known_signed_permutation_inverse"),
         || {
-            black_box(Matrix4::signed_permutation_inverse(black_box(
-                signed_permutation_rows4,
-            )));
+            black_box(Matrix4::signed_permutation_inverse(black_box(permutation4)));
         },
     );
     trace_dispatch_row(
@@ -1418,14 +1417,14 @@ fn bench_matrix_operations_for<F>(
         || {
             black_box(
                 black_box(lhs4_cases[0].clone())
-                    .div_signed_permutation(black_box(signed_permutation_rows4)),
+                    .div_signed_permutation(black_box(permutation4)),
             );
         },
     );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 known_signed_permutation_transform"),
         || {
-            black_box(Matrix4::transform_signed_permutation_vector(
+            black_box(Matrix4::transform_signed_rows(
                 black_box(signed_permutation_rows4),
                 black_box(&vector4_cases[0]),
             ));
@@ -1434,10 +1433,10 @@ fn bench_matrix_operations_for<F>(
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 known_signed_permutation_batch"),
         || {
-            black_box(Matrix4::transform_signed_permutation_batch(
+            black_box(Matrix4::transform_signed_rows_batch(
                 black_box(signed_permutation_rows4),
                 black_box(&translated_diagonal_point_batch),
-            ));
+            ).unwrap());
         },
     );
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 uniform_scale_inverse"), || {
@@ -2403,22 +2402,20 @@ fn bench_matrix_operations_for<F>(
     });
     group.bench_function(format!("{label}/mat4 known_signed_permutation_inverse"), |b| {
         b.iter(|| {
-            black_box(Matrix4::signed_permutation_inverse(black_box(
-                signed_permutation_rows4,
-            )))
+            black_box(Matrix4::signed_permutation_inverse(black_box(permutation4)))
         })
     });
     group.bench_function(format!("{label}/mat4 known_signed_permutation_div_matrix"), |b| {
         b.iter(|| {
             black_box(
                 black_box(lhs4_cases[0].clone())
-                    .div_signed_permutation(black_box(signed_permutation_rows4)),
+                    .div_signed_permutation(black_box(permutation4)),
             )
         })
     });
     group.bench_function(format!("{label}/mat4 known_signed_permutation_transform"), |b| {
         b.iter(|| {
-            black_box(Matrix4::transform_signed_permutation_vector(
+            black_box(Matrix4::transform_signed_rows(
                 black_box(signed_permutation_rows4),
                 black_box(&vector4_cases[0]),
             ))
@@ -2426,10 +2423,10 @@ fn bench_matrix_operations_for<F>(
     });
     group.bench_function(format!("{label}/mat4 known_signed_permutation_batch"), |b| {
         b.iter(|| {
-            black_box(Matrix4::transform_signed_permutation_batch(
+            black_box(Matrix4::transform_signed_rows_batch(
                 black_box(signed_permutation_rows4),
                 black_box(&translated_diagonal_point_batch),
-            ))
+            ).unwrap())
         })
     });
     group.bench_function(format!("{label}/mat4 uniform_scale_inverse"), |b| {

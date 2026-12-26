@@ -19,8 +19,8 @@ mod common;
 use common::{abort_signal, frac, r, unknown_zero};
 use hyperlattice::{
     Matrix3, Matrix3TransformKind, Matrix4, Matrix4TransformKind, MatrixDeterminantScheduleHint,
-    Point3, Problem, Real, RealSign, SignedAxis4, SymbolicDependencyMask, Vector3, Vector4,
-    ZeroKnowledge,
+    Point3, Problem, Real, RealSign, SignedAxis4, SignedPermutation4, SymbolicDependencyMask,
+    Vector3, Vector4, ZeroKnowledge,
 };
 
 /// Accepts either a proved zero divisor or an unresolved zero-status error.
@@ -279,7 +279,9 @@ fn matrix_structural_facts_expose_sparse_masks_and_shape_flags() {
     assert!(identity4_facts.all_rows_have_sparse_support());
     assert!(identity4_facts.all_columns_have_sparse_support());
     assert_eq!(
-        identity4_facts.signed_permutation_rows,
+        identity4_facts
+            .signed_permutation
+            .map(SignedPermutation4::rows),
         Some([
             SignedAxis4::PosX,
             SignedAxis4::PosY,
@@ -287,7 +289,10 @@ fn matrix_structural_facts_expose_sparse_masks_and_shape_flags() {
             SignedAxis4::PosW,
         ])
     );
-    assert!(identity4_facts.is_signed_permutation());
+    assert_eq!(
+        Matrix4::signed_permutation_inverse(identity4_facts.signed_permutation.unwrap()),
+        Matrix4::identity()
+    );
     assert!(identity4_facts.symbolic_dependencies.is_empty());
 
     let translation = Matrix4::affine_translation([r(2), r(0), r(-3)]);
@@ -306,8 +311,11 @@ fn matrix_structural_facts_expose_sparse_masks_and_shape_flags() {
     assert_eq!(translation_facts.column_has_sparse_support(1), Some(true));
     assert!(!translation_facts.all_rows_have_sparse_support());
     assert!(!translation_facts.all_columns_have_sparse_support());
-    assert_eq!(translation_facts.signed_permutation_rows, None);
-    assert!(!translation_facts.is_signed_permutation());
+    assert_eq!(translation_facts.signed_permutation, None);
+    assert_ne!(
+        translation_facts.transform_kind,
+        Matrix4TransformKind::SignedPermutation
+    );
 }
 
 /// Checks the dispatch labels for projective, affine, diagonal-affine, and signed
@@ -337,7 +345,7 @@ fn matrix_structural_facts_expose_transform_kind_provenance() {
         Matrix4TransformKind::AffineDiagonalLinear
     );
 
-    let signed = Matrix4::signed_permutation([
+    let signed = Matrix4::from_signed_rows([
         SignedAxis4::PosY,
         SignedAxis4::NegX,
         SignedAxis4::PosW,
@@ -440,11 +448,17 @@ fn matrix4_structural_facts_certify_signed_permutation_rows() {
         SignedAxis4::PosW,
         SignedAxis4::NegZ,
     ];
-    let matrix = Matrix4::signed_permutation(rows);
+    let matrix = Matrix4::from_signed_rows(rows);
     let facts = matrix.structural_facts();
 
-    assert_eq!(facts.signed_permutation_rows, Some(rows));
-    assert!(facts.is_signed_permutation());
+    assert_eq!(
+        facts.signed_permutation.map(SignedPermutation4::rows),
+        Some(rows)
+    );
+    assert_eq!(
+        facts.signed_permutation,
+        Some(SignedPermutation4::new(rows).unwrap())
+    );
     assert!(facts.all_rows_have_sparse_support());
     assert!(facts.all_columns_have_sparse_support());
     assert_eq!(
@@ -459,8 +473,11 @@ fn matrix4_structural_facts_certify_signed_permutation_rows() {
         [Real::zero(), Real::zero(), Real::zero(), r(1)],
     ]);
     let duplicate_facts = duplicate_column.structural_facts();
-    assert_eq!(duplicate_facts.signed_permutation_rows, None);
-    assert!(!duplicate_facts.is_signed_permutation());
+    assert_eq!(duplicate_facts.signed_permutation, None);
+    assert_ne!(
+        duplicate_facts.transform_kind,
+        Matrix4TransformKind::SignedPermutation
+    );
 }
 
 /// Checks dependency-family unions for diagonal matrices containing π, log, trig,
@@ -1134,7 +1151,8 @@ fn matrix4_known_signed_permutation_matches_generic_paths() {
         SignedAxis4::PosW,
         SignedAxis4::NegZ,
     ];
-    let matrix = Matrix4::signed_permutation(rows);
+    let matrix = Matrix4::from_signed_rows(rows);
+    let permutation = SignedPermutation4::new(rows).unwrap();
     let expected_inverse = Matrix4::new([
         [r(0), r(-1), r(0), r(0)],
         [r(1), r(0), r(0), r(0)],
@@ -1143,7 +1161,10 @@ fn matrix4_known_signed_permutation_matches_generic_paths() {
     ]);
 
     assert_eq!(matrix.clone().inverse().unwrap(), expected_inverse);
-    assert_eq!(Matrix4::signed_permutation_inverse(rows), expected_inverse);
+    assert_eq!(
+        Matrix4::signed_permutation_inverse(permutation),
+        expected_inverse
+    );
 
     let numerator = Matrix4::new([
         [r(2), r(6), r(15), r(28)],
@@ -1153,7 +1174,7 @@ fn matrix4_known_signed_permutation_matches_generic_paths() {
     ]);
 
     assert_eq!(
-        numerator.clone().div_signed_permutation(rows),
+        numerator.clone().div_signed_permutation(permutation),
         (numerator / matrix.clone()).unwrap()
     );
 
@@ -1161,17 +1182,135 @@ fn matrix4_known_signed_permutation_matches_generic_paths() {
     let batch = [vector.clone(), Vector4::new([r(11), r(13), r(17), r(19)])];
 
     assert_eq!(
-        Matrix4::transform_signed_permutation_vector(rows, &vector),
+        Matrix4::transform_signed_rows(rows, &vector),
         matrix.clone() * vector
     );
     assert_eq!(
-        Matrix4::transform_signed_permutation_batch(rows, &batch),
+        Matrix4::transform_signed_rows_batch(rows, &batch).unwrap(),
         batch
             .iter()
             .cloned()
             .map(|item| matrix.clone() * item)
             .collect::<Vec<_>>()
     );
+}
+
+/// Enumerate all 8⁴ choices of four signed coordinates. A permutation
+/// uses every column once. A missing column makes X P = I impossible.
+/// Test forward selection even on those singular inputs, and check both
+/// inverse identities and a dense right solve on all 4! × 2⁴ bijections.
+#[test]
+fn every_signed_row_layout_distinguishes_selection_from_inversion() {
+    use SignedAxis4::{NegW, NegX, NegY, NegZ, PosW, PosX, PosY, PosZ};
+    let axes = [PosX, NegX, PosY, NegY, PosZ, NegZ, PosW, NegW];
+    let entries = [2, 3, 5, 7];
+    let vector = Vector4::new(entries.map(r));
+    let left = Matrix4::from_row_major(std::array::from_fn(|i| r(i as i32 + 1)));
+    let mut valid = 0;
+    for bits in 0..4096_usize {
+        let codes: [usize; 4] = std::array::from_fn(|i| (bits >> (3 * i)) & 7);
+        let columns = codes.map(|c| c / 2);
+        let signs = codes.map(|c| if c % 2 == 0 { 1 } else { -1 });
+        let rows = codes.map(|c| axes[c]);
+        let matrix = Matrix4::from_signed_rows(rows);
+        for i in 0..4 {
+            for j in 0..4 {
+                assert_eq!(matrix[i][j], r(if columns[i] == j { signs[i] } else { 0 }));
+            }
+        }
+        let expected = Vector4::new(std::array::from_fn(|i| r(entries[columns[i]] * signs[i])));
+        assert_eq!(Matrix4::transform_signed_rows(rows, &vector), expected);
+        assert_eq!(
+            Matrix4::transform_signed_rows_batch(rows, std::slice::from_ref(&vector)).unwrap(),
+            [expected]
+        );
+        let recognized = matrix.structural_facts().signed_permutation;
+        let checked = SignedPermutation4::new(rows);
+        if (0..4).any(|j| !columns.contains(&j)) {
+            assert_eq!(checked, Err(Problem::StructureMismatch));
+            assert_eq!(recognized, None);
+            continue;
+        }
+        valid += 1;
+        let permutation = checked.unwrap();
+        assert_eq!(permutation.rows(), rows);
+        assert_eq!(recognized, Some(permutation));
+        let inverse = Matrix4::signed_permutation_inverse(permutation);
+        assert_eq!(matrix.clone() * inverse.clone(), Matrix4::identity());
+        assert_eq!(inverse * matrix.clone(), Matrix4::identity());
+        let quotient = left.clone().div_signed_permutation(permutation);
+        for i in 0..4 {
+            for j in 0..4 {
+                assert_eq!(
+                    quotient[i][j],
+                    r(signs[j] * (4 * i + columns[j] + 1) as i32)
+                );
+            }
+        }
+        assert_eq!(quotient * matrix, left);
+    }
+    assert_eq!(valid, 384);
+}
+
+/// The proof describes its own immutable selector copy. Neither editing a
+/// returned array nor changing a source matrix updates the other objects.
+#[test]
+fn signed_permutation_evidence_is_bound_to_its_rows() {
+    use SignedAxis4::{NegW, NegX, PosX, PosY, PosZ};
+    let mut matrix = Matrix4::from_signed_rows([PosX, PosY, PosZ, NegW]);
+    let original = matrix.clone();
+    let permutation = matrix.structural_facts().signed_permutation.unwrap();
+    let mut edited = permutation.rows();
+    edited[1] = NegX;
+    assert_eq!(
+        SignedPermutation4::new(edited),
+        Err(Problem::StructureMismatch)
+    );
+    matrix[1][0] = r(-1);
+    matrix[1][1] = r(0);
+    assert_eq!(matrix.structural_facts().signed_permutation, None);
+    assert_eq!(Matrix4::from_signed_rows(edited), matrix);
+    assert_eq!(Matrix4::from_signed_rows(permutation.rows()), original);
+    assert_eq!(
+        original.div_signed_permutation(permutation),
+        Matrix4::identity()
+    );
+}
+
+/// Each specialized call enters its matrix schedule once. Batch length
+/// affects the copies and negations, without nested vector dispatch.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn signed_permutation_dispatch_counts() {
+    use SignedAxis4::{NegW, NegX, PosY, PosZ};
+    use hyperreal::dispatch_trace as trace;
+    let rows = [NegW, PosZ, NegX, PosY];
+    let input = [Vector4::new([r(1), r(2), r(3), r(4)]), Vector4::zero()];
+    trace::reset();
+    let (matrix, inverse, quotient, vector, batch) = trace::with_recording(|| {
+        let permutation = SignedPermutation4::new(rows).unwrap();
+        let matrix = Matrix4::from_signed_rows(rows);
+        let inverse = Matrix4::signed_permutation_inverse(permutation);
+        let quotient = matrix.clone().div_signed_permutation(permutation);
+        let vector = Matrix4::transform_signed_rows(rows, &input[0]);
+        let batch = Matrix4::transform_signed_rows_batch(rows, &input).unwrap();
+        (matrix, inverse, quotient, vector, batch)
+    });
+    let counts = trace::take_trace();
+    for (operation, path) in [
+        ("constructor", "signed-permutation4"),
+        ("constructor", "signed-permutation4-inverse"),
+        ("method", "div-signed-permutation4"),
+        ("method", "transform-signed-permutation4-vector"),
+        ("method", "transform-signed-permutation4-batch"),
+    ] {
+        assert_eq!(counts.path_count("hyperlattice_matrix", operation, path), 1);
+    }
+    assert_eq!(counts.layer_count("hyperlattice_matrix"), 5);
+    assert_eq!(matrix * inverse, Matrix4::identity());
+    assert_eq!(quotient, Matrix4::identity());
+    assert_eq!(vector, Vector4::new([r(-4), r(3), r(-1), r(2)]));
+    assert_eq!(batch, [vector, Vector4::zero()]);
 }
 
 /// Checks known and ordinary diagonal inverses against independently specified rational entries.

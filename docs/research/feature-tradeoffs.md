@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed row selection and permutation proofs (26 December 2026)
+
+Keep the [checked permutation](rustdoc-audit.md#signed-row-selection-and-permutation-proofs-26-december-2026).
+One four-index scan excludes singular selectors from inverse and right
+division. Forward selection still allows repeated coordinates. Reserving
+batch storage before selection makes allocation refusal recoverable.
+
+The table compares local release builds without optional features against
+`5eb23a579`. Each median covers eight alternating process pairs pinned to
+one CPU. Each process checked 20,000 results per case for the row order
+`[+Y, -X, +W, -Z]`, with the proof prepared once outside the timed loop.
+
+| Operation | Parent ms | Current ms | Allocation requests per call in both |
+| --- | ---: | ---: | ---: |
+| Inverse | 13.569 | 13.480 | 0 |
+| Right division | 26.415 | 26.334 | 0 |
+| One vector | 3.967 | 3.976 | 0 |
+| Sixteen vectors | 61.759 | 61.570 | 1 of 3,072 bytes |
+
+Ranges overlapped in every case. The first implementation using
+`rows.map` and individual pushes raised median division and batch times
+by 8.5% and 15.8%. Inlining four selections and extending the reserved
+vector removed that measured penalty. Hyperlattice object text grew
+by 254 bytes to 970,707. Data stayed at 1,120 bytes. The development
+probe grew by 2,656 bytes on disk. These observations cover small
+integers on one host. Recheck one-shot validation, symbolic costs and
+linked size on constrained targets at the next review.
+
 ### Triangular shape checks (26 December 2026)
 
 Keep the [triangular shape checks](rustdoc-audit.md#triangular-shape-checks-26-december-2026).

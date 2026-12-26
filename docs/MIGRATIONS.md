@@ -16,6 +16,29 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Signed row selection and permutation proofs (2026-12-26)
+
+Use `Matrix4::from_signed_rows(rows)` to construct a matrix from four
+signed selectors. This replaces `Matrix4::signed_permutation(rows)`.
+Use `Matrix4::transform_signed_rows` and `Matrix4::transform_signed_rows_batch`
+in place of `transform_signed_permutation_vector` and
+`transform_signed_permutation_batch`. All three accept repeated axes.
+W is an ordinary fourth coordinate. Propagate the batch result with
+`?` or handle `Problem::OutOfRange` for an impossible output layout and
+`Problem::Exhausted` for a refused allocation.
+
+For inversion and right division, construct `SignedPermutation4::new(rows)?`
+once and pass it to `Matrix4::signed_permutation_inverse` or
+`dividend.div_signed_permutation`. Selecting the same input twice,
+even with opposite signs, returns `Problem::StructureMismatch`.
+Such a matrix omits a column and has no inverse.
+
+For a matrix you already have, match on `matrix.structural_facts().signed_permutation`.
+This replaces `signed_permutation_rows` and the `is_signed_permutation()`
+query. Use the proof directly or call `proof.rows()` for forward selection.
+`None` means the structure was unrecognized. Recompute the facts after
+editing the matrix.
+
 ## Triangular inverses and right division (2026-12-26)
 
 `Matrix3` and `Matrix4` now check the required zero entries before

@@ -354,7 +354,7 @@ fn matrix_symbolic_dependency_mask<const N: usize>(
 /// is checked only after all four rows succeed. `None` means recognition failed,
 /// not that an unrecognized symbolic matrix is proved unequal to every permutation.
 #[inline]
-fn matrix4_signed_permutation_rows(matrix: &[[Real; 4]; 4]) -> Option<[SignedAxis4; 4]> {
+fn matrix4_signed_permutation(matrix: &[[Real; 4]; 4]) -> Option<SignedPermutation4> {
     // A signed permutation matrix has one exact signed unit in each row and
     // column, with every other entry exactly zero. Retaining this fact at the
     // matrix boundary lets transform and division code choose signed-axis
@@ -366,15 +366,7 @@ fn matrix4_signed_permutation_rows(matrix: &[[Real; 4]; 4]) -> Option<[SignedAxi
         matrix4_signed_axis_row(&matrix[2])?,
         matrix4_signed_axis_row(&matrix[3])?,
     ];
-    let mut used_columns = 0_u8;
-    for axis in rows {
-        let bit = 1_u8 << axis.index();
-        if used_columns & bit != 0 {
-            return None;
-        }
-        used_columns |= bit;
-    }
-    (used_columns == 0b1111).then_some(rows)
+    SignedPermutation4::new(rows).ok()
 }
 
 /// Recognizes an exact-rational scalar multiple of the 3×3 identity.
@@ -960,13 +952,13 @@ pub struct Matrix4StructuralFacts {
     /// entries are zero. Translation and the bottom-right entry are unrestricted;
     /// a direction with homogeneous weight zero ignores them.
     pub direction_linear_is_diagonal: bool,
-    /// Row-wise signed-axis certificate for a signed-permutation matrix.
+    /// Signed permutation recognized at the time of collection.
     ///
-    /// `Some(rows)` means every row contains exactly one signed unit, every
-    /// other entry is exactly zero, and every column is used once. This is a
-    /// scheduling fact for exact transform and division kernels; determinant
-    /// sign and topology remain separate decisions.
-    pub signed_permutation_rows: Option<[SignedAxis4; 4]>,
+    /// The selectors themselves remain bijective when copied. Editing the
+    /// source matrix or the fact packet can break their correspondence.
+    /// Absence means recognition failed, including for unrecognized symbolic
+    /// identities. Even the identity matrix supplies a permutation here.
+    pub signed_permutation: Option<SignedPermutation4>,
     /// Whether the translation column's xyz entries are structurally zero.
     pub translation_xyz_zero: [bool; 3],
     /// Conservative transform kind derived from retained homogeneous facts.
@@ -978,11 +970,6 @@ impl Matrix4StructuralFacts {
     /// Returns true when every matrix entry is known to be exactly zero.
     pub fn is_zero(self) -> bool {
         self.zero_mask == matrix_mask::<4>()
-    }
-
-    /// Returns whether this matrix has a certified signed-permutation shape.
-    pub fn is_signed_permutation(self) -> bool {
-        self.signed_permutation_rows.is_some()
     }
 
     /// Returns whether one entry is structurally known to be exactly zero.
@@ -1271,11 +1258,11 @@ fn matrix4_transform_kind(
     is_affine: bool,
     is_affine_translation: bool,
     linear_is_diagonal: bool,
-    signed_permutation_rows: Option<[SignedAxis4; 4]>,
+    signed_permutation: Option<SignedPermutation4>,
 ) -> Matrix4TransformKind {
     if is_identity {
         Matrix4TransformKind::Identity
-    } else if signed_permutation_rows.is_some() {
+    } else if signed_permutation.is_some() {
         Matrix4TransformKind::SignedPermutation
     } else if is_affine_translation {
         Matrix4TransformKind::AffineTranslation
@@ -1419,13 +1406,13 @@ fn matrix4_facts(matrix: &[[Real; 4]; 4]) -> Matrix4Facts {
     let (zero_mask, row_zero_masks, column_zero_masks) = matrix_zero_masks(matrix);
     let one_mask = matrix_one_mask(matrix);
     let translation_xyz_zero = [m03_zero, m13_zero, m23_zero];
-    let signed_permutation_rows = matrix4_signed_permutation_rows(matrix);
+    let signed_permutation = matrix4_signed_permutation(matrix);
     let transform_kind = matrix4_transform_kind(
         is_identity,
         is_affine,
         is_affine_translation,
         linear_is_diagonal,
-        signed_permutation_rows,
+        signed_permutation,
     );
     let public = Matrix4StructuralFacts {
         exact,
@@ -1443,7 +1430,7 @@ fn matrix4_facts(matrix: &[[Real; 4]; 4]) -> Matrix4Facts {
         is_affine_translation,
         linear_is_diagonal,
         direction_linear_is_diagonal,
-        signed_permutation_rows,
+        signed_permutation,
         translation_xyz_zero,
         transform_kind,
     };
@@ -8416,9 +8403,9 @@ fn point3_from_homogeneous(transformed: Vector4) -> BlasResult<Point3> {
     ))
 }
 
-/// Reserve the entire Cartesian batch or its four-coordinate workspace.
+/// Reserve a complete matrix batch result or its intermediate workspace.
 /// Distinguish an impossible layout from allocator refusal before writing any lane.
-fn point_batch_buffer<T>(count: usize) -> BlasResult<Vec<T>> {
+fn batch_buffer<T>(count: usize) -> BlasResult<Vec<T>> {
     std::alloc::Layout::array::<T>(count).map_err(|_| Problem::OutOfRange)?;
     let mut values = Vec::new();
     values
@@ -8432,7 +8419,7 @@ fn point_batch_buffer<T>(count: usize) -> BlasResult<Vec<T>> {
 #[test]
 fn point_batch_layout_overflow() {
     assert_eq!(
-        point_batch_buffer::<Vector4>(usize::MAX),
+        batch_buffer::<Vector4>(usize::MAX),
         Err(Problem::OutOfRange)
     );
 }
@@ -11614,9 +11601,8 @@ impl Matrix3 {
 ///
 /// Each variant identifies one coordinate and a sign. In a signed-permutation
 /// row specification it selects the input coordinate for that output row.
-/// An individual value does not certify that a collection uses each axis once;
-/// callers of permutation-specific inverse/division paths must establish that
-/// separate uniqueness precondition.
+/// Forward selection allows repeated coordinates. Use [`SignedPermutation4::new`]
+/// to establish that the rows can be inverted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignedAxis4 {
     /// Selects coordinate 0 (X) with coefficient +1.
@@ -11657,6 +11643,57 @@ impl SignedAxis4 {
     }
 }
 
+/// A bijection of the four homogeneous coordinates with independent signs.
+///
+/// Row `i` names the signed input coordinate for output `i`. Each coordinate
+/// occurs exactly once, so the transpose is the inverse. This property holds
+/// even when W moves or changes sign. It does not imply an affine transform,
+/// a finite Cartesian image or positive orientation.
+///
+/// ```
+/// use hyperlattice::{Matrix4, Problem, SignedAxis4::*, SignedPermutation4};
+///
+/// let rows = [NegZ, PosX, NegW, PosY];
+/// let p = SignedPermutation4::new(rows)?;
+/// let matrix = Matrix4::from_signed_rows(p.rows());
+/// let inverse = Matrix4::signed_permutation_inverse(p);
+/// assert_eq!(inverse * matrix, Matrix4::identity());
+/// assert_eq!(SignedPermutation4::new([PosX, NegX, PosZ, PosW]),
+///            Err(Problem::StructureMismatch));
+/// # Ok::<(), Problem>(())
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SignedPermutation4(
+    /// Output rows in X, Y, Z, W order with distinct input indices.
+    [SignedAxis4; 4],
+);
+
+/// Validate authored rows or reuse the selectors of a recognized matrix.
+impl SignedPermutation4 {
+    /// Check each input index once, ignoring its sign for uniqueness.
+    ///
+    /// A repeated index leaves a column unused and gives
+    /// [`Problem::StructureMismatch`]. Four distinct indices exhaust the
+    /// four coordinates. No scalar comparison, allocation or refinement is needed.
+    pub fn new(rows: [SignedAxis4; 4]) -> BlasResult<Self> {
+        let mut used = 0_u8;
+        for axis in rows {
+            let bit = 1_u8 << axis.index();
+            if used & bit != 0 {
+                return Err(Problem::StructureMismatch);
+            }
+            used |= bit;
+        }
+        Ok(Self(rows))
+    }
+
+    /// Copy the selectors in output order. Editing the copy leaves this
+    /// permutation unchanged. Validate edited rows again before inversion.
+    pub const fn rows(self) -> [SignedAxis4; 4] {
+        self.0
+    }
+}
+
 /// Converts only the selector sign to exact scalar +1 or -1.
 ///
 /// The coordinate index is ignored; matrix constructors choose its location.
@@ -11669,14 +11706,22 @@ fn signed_axis4_scalar(axis: SignedAxis4) -> Real {
     }
 }
 
-/// Applies the selector sign to an already selected scalar coordinate.
-///
-/// Positive selectors return the owned value unchanged; negative selectors use
-/// scalar negation. This helper neither selects a coordinate nor validates a
-/// permutation. Zero and symbolic values remain admissible.
-#[inline]
-fn signed_axis4_apply(value: Real, axis: SignedAxis4) -> Real {
-    if axis.is_negative() { -value } else { value }
+/// Gather coordinates in output order, cloning each selected handle before
+/// applying its sign. Repeated selectors can reuse one source coordinate.
+#[inline(always)]
+fn select_signed_rows([x, y, z, w]: [SignedAxis4; 4], input: &[Real; 4]) -> [Real; 4] {
+    /// Select one coordinate. Negation preserves symbolic inputs and exact zeros.
+    #[inline(always)]
+    fn select(axis: SignedAxis4, input: &[Real; 4]) -> Real {
+        let value = input[axis.index()].clone();
+        if axis.is_negative() { -value } else { value }
+    }
+    [
+        select(x, input),
+        select(y, input),
+        select(z, input),
+        select(w, input),
+    ]
 }
 
 /// Matrix4 storage, affine construction, rotations and specialized geometric operations.
@@ -12155,14 +12200,12 @@ impl Matrix4 {
         Self(result)
     }
 
-    /// Constructs a matrix with one signed unit entry selected for each row.
+    /// Construct the matrix whose output `i` selects signed input `rows[i]`.
     ///
-    /// Row `i` selects the input coordinate and sign named by `rows[i]`. For a signed
-    /// permutation, the four coordinate indices must be distinct; uniqueness is
-    /// caller-established, not checked or stored as a certificate. Repeated axes
-    /// still construct a matrix, but it is singular and the permutation-specific
-    /// inverse/division contracts no longer apply.
-    pub fn signed_permutation(rows: [SignedAxis4; 4]) -> Self {
+    /// Repeated coordinates are valid for forward transforms and produce
+    /// a singular matrix, even if their signs differ. Use [`SignedPermutation4::new`]
+    /// when the intended operation requires all four columns.
+    pub fn from_signed_rows(rows: [SignedAxis4; 4]) -> Self {
         trace_matrix!("constructor", "signed-permutation4");
         let [r0, r1, r2, r3] = rows;
         let mut matrix = [
@@ -12178,15 +12221,13 @@ impl Matrix4 {
         Self(matrix)
     }
 
-    /// Constructs the transpose of the matrix specified by signed row selectors.
+    /// Materialize the inverse of a validated signed permutation as its transpose.
     ///
-    /// This is its inverse when all four coordinate indices are distinct, regardless
-    /// of signs. Writes each signed unit at `(selected_axis, original_row)` in an
-    /// initially zero matrix. Uniqueness is not checked; duplicates still return a
-    /// transpose and do not produce a typed singularity error.
-    pub fn signed_permutation_inverse(rows: [SignedAxis4; 4]) -> Self {
+    /// Row `i` of the original places its signed unit in column `i` of the
+    /// inverse at the selected input index. No scalar division is needed.
+    pub fn signed_permutation_inverse(permutation: SignedPermutation4) -> Self {
         trace_matrix!("constructor", "signed-permutation4-inverse");
-        let [r0, r1, r2, r3] = rows;
+        let [r0, r1, r2, r3] = permutation.rows();
         let mut matrix = [
             [Real::zero(), Real::zero(), Real::zero(), Real::zero()],
             [Real::zero(), Real::zero(), Real::zero(), Real::zero()],
@@ -12200,65 +12241,43 @@ impl Matrix4 {
         Self(matrix)
     }
 
-    /// Right-divides by a caller-established signed permutation using column selection.
+    /// Solve `X * P = self` for the validated signed permutation `P`.
     ///
-    /// For the matrix `P` specified by `rows`, computes `self * Pᵀ`: output column
-    /// `j` is the signed copy of the input column selected by `rows[j]`. Clones each
-    /// selected scalar and applies its sign, with no multiplication or reciprocal.
-    /// This is division only when the coordinate indices are distinct; the method
-    /// does not check that precondition and accepts any dividend shape.
-    pub fn div_signed_permutation(self, rows: [SignedAxis4; 4]) -> Self {
+    /// Each output column is the signed input column selected by the
+    /// corresponding row of `P`. This applies the transpose directly to
+    /// any dividend without materializing an inverse or taking reciprocals.
+    pub fn div_signed_permutation(self, divisor: SignedPermutation4) -> Self {
         trace_matrix!("method", "div-signed-permutation4");
-        let [r0, r1, r2, r3] = rows;
-        Self(self.0.map(|row| {
-            [
-                signed_axis4_apply(row[r0.index()].clone(), r0),
-                signed_axis4_apply(row[r1.index()].clone(), r1),
-                signed_axis4_apply(row[r2.index()].clone(), r2),
-                signed_axis4_apply(row[r3.index()].clone(), r3),
-            ]
-        }))
+        Self(self.0.map(|row| select_signed_rows(divisor.rows(), &row)))
     }
 
-    /// Applies signed row selectors to a vector by coordinate selection and negation.
+    /// Apply four signed row selectors to one vector without forming a matrix.
     ///
-    /// Output coordinate `i` is the signed copy selected by `rows[i]`. No general
-    /// matrix product or homogeneous normalization occurs. Distinct indices give a
-    /// signed permutation; duplicate indices simply repeat selected coordinates and
-    /// are not rejected. Every sign, including that of the W coordinate, is retained.
-    pub fn transform_signed_permutation_vector(rows: [SignedAxis4; 4], rhs: &Vector4) -> Vector4 {
+    /// Each output copies or negates the selected coordinate. Repeated axes
+    /// are allowed. W participates like every other input, with no division
+    /// or Cartesian normalization.
+    pub fn transform_signed_rows(rows: [SignedAxis4; 4], rhs: &Vector4) -> Vector4 {
         trace_matrix!("method", "transform-signed-permutation4-vector");
-        let [r0, r1, r2, r3] = rows;
-        Vector4([
-            signed_axis4_apply(rhs.0[r0.index()].clone(), r0),
-            signed_axis4_apply(rhs.0[r1.index()].clone(), r1),
-            signed_axis4_apply(rhs.0[r2.index()].clone(), r2),
-            signed_axis4_apply(rhs.0[r3.index()].clone(), r3),
-        ])
+        Vector4(select_signed_rows(rows, &rhs.0))
     }
 
-    /// Applies the same signed selectors to every vector, preserving input order.
+    /// Apply [`Self::transform_signed_rows`] to each vector in input order.
     ///
-    /// Uses the coordinate/sign rule of [`Self::transform_signed_permutation_vector`],
-    /// cloning selected scalar handles into an owned output vector. Empty input
-    /// returns empty output; index uniqueness is not checked. There is no independent
-    /// output-allocation limit or scalar-work budget supplied by this method.
-    pub fn transform_signed_permutation_batch(
+    /// Empty input needs no allocation. Reserve the whole result before
+    /// selecting any coordinates. An impossible layout gives [`Problem::OutOfRange`]
+    /// and allocation refusal gives [`Problem::Exhausted`]. These checks cover
+    /// output storage only. Scalar work has no separate resource bound here.
+    pub fn transform_signed_rows_batch(
         rows: [SignedAxis4; 4],
         rhs: &[Vector4],
-    ) -> Vec<Vector4> {
+    ) -> BlasResult<Vec<Vector4>> {
         trace_matrix!("method", "transform-signed-permutation4-batch");
-        let [r0, r1, r2, r3] = rows;
-        rhs.iter()
-            .map(|vector| {
-                Vector4([
-                    signed_axis4_apply(vector.0[r0.index()].clone(), r0),
-                    signed_axis4_apply(vector.0[r1.index()].clone(), r1),
-                    signed_axis4_apply(vector.0[r2.index()].clone(), r2),
-                    signed_axis4_apply(vector.0[r3.index()].clone(), r3),
-                ])
-            })
-            .collect()
+        let mut output = batch_buffer(rhs.len())?;
+        output.extend(
+            rhs.iter()
+                .map(|vector| Vector4(select_signed_rows(rows, &vector.0))),
+        );
+        Ok(output)
     }
 
     /// Constructs `diag(d0,d1,d2,d3)` with exact zero off-diagonal entries.
@@ -12736,7 +12755,7 @@ impl Matrix4 {
     /// reservation returns [`Problem::Exhausted`]. These checks do not bound scalar
     /// allocations, total work or cancellation latency.
     pub fn transform_point3_batch(&self, points: &[Point3]) -> BlasResult<Vec<Point3>> {
-        let mut homogeneous = point_batch_buffer(points.len())?;
+        let mut homogeneous = batch_buffer(points.len())?;
         for point in points {
             homogeneous.push(Vector4::new([
                 point.x.clone(),
@@ -12746,7 +12765,7 @@ impl Matrix4 {
             ]));
         }
         let transformed = self.transform_vec4_points(Cow::Owned(homogeneous));
-        let mut output = point_batch_buffer(points.len())?;
+        let mut output = batch_buffer(points.len())?;
         for vector in transformed {
             output.push(point3_from_homogeneous(vector)?);
         }

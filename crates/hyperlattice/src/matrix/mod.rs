@@ -37,3 +37,5 @@ pub use core::Matrix4TransformKind;
 pub use core::MatrixDeterminantScheduleHint;
 /// Encodes a single row choice for signed permutations of homogeneous coordinates.
 pub use core::SignedAxis4;
+/// Retains four signed coordinate choices whose input indices are distinct.
+pub use core::SignedPermutation4;

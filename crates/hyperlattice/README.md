@@ -232,7 +232,8 @@ Both matrix types provide `new`, `zero`, `identity`, `transpose`, `determinant`,
 | Construct `Matrix4` transforms | `from_row_major`, `from_row_slice`, `affine_translation`, `affine_nonuniform_scale`, `affine_orthonormal` |
 | Scale all homogeneous coordinates | `Matrix3/4::uniform_scale` (including the weight coordinate) |
 | Construct `Matrix4` rotations | `rotation_x`, `rotation_y`, `rotation_z`, `rotation_axis_angle`, `rotation_between_vectors`, `rotation_between_unit_vectors` |
-| Construct `Matrix4` signed permutations | `signed_permutation` |
+| Select signed coordinates, allowing repeats | `Matrix4::from_signed_rows`, `transform_signed_rows`, `transform_signed_rows_batch` |
+| Validate a signed permutation for inversion or division | `SignedPermutation4::new`, `Matrix4::div_signed_permutation` |
 | Use specialized inverses | `diagonal_inverse`, triangular inverse methods, `affine_translation_inverse`, `affine_orthonormal_inverse`, `signed_permutation_inverse`, `uniform_scale_inverse` |
 | Transform values | `transform_vec3`, `transform_vec4`, `transform_point3`, `transform_direction3` and corresponding batch methods |
 | Inspect scheduling | `exact_facts`, `structural_facts` and its `determinant_schedule_hint` |
