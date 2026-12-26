@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath line contact failures (2026-12-25)
+
+In Hyperpath 0.3.0, add a `ContactFailure(reason)` arm to exhaustive
+matches on `LineCubicBezierIntersectionClass`,
+`LineRationalQuadraticBezierIntersectionClass`,
+`LineCubicBezierArrangementError` and
+`LineRationalQuadraticBezierArrangementError`. Mixed arrangements
+forward the error through `Cubic` or `RationalQuadratic`.
+
+- For `BezierContactFailure::StorageUnavailable`, retry the original
+  inputs when enough storage is available for the checked rows.
+- For `BezierContactFailure::WorkDenied`, inspect the enclosing
+  Hypersolve budget receipt for the denied request or cancellation.
+  Retry in a fresh scope with an appropriate budget and a live token.
+
+A failed intersection can retain coordinate diagnostics. Do not
+infer disjointness from missing roots or use those diagnostics as
+a split schedule. An ordinary `Unknown` can still retain useful
+algebraic evidence. Schedulers now stop on a resource refusal during
+selection, projection or comparison.
+
 ## Selected images and cubic rays (2026-12-23)
 
 Update exhaustive status matches in Hypersolve 0.4.0 and Hyperpath 0.3.0.

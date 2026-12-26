@@ -106,6 +106,30 @@ pub struct LineQuadraticBezierIntersectionReport {
     pub intersections: Vec<LineQuadraticBezierIntersection>,
 }
 
+/// Resource failure while selecting, mapping or ordering a line contact.
+/// Retry the original inputs with fresh resources. Neither outcome decides
+/// whether two curves meet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BezierContactFailure {
+    /// A checked reservation for a proof or its selected visits failed.
+    StorageUnavailable,
+    /// The active solver scope denied work. Its receipt distinguishes
+    /// cancellation from refinement, promotion and coefficient limits.
+    WorkDenied,
+}
+
+impl BezierContactFailure {
+    /// Preserve explicit resource refusals. Other unsuccessful images
+    /// retain their own diagnostics and can leave a domain undecided.
+    pub(crate) fn check_image(image: &AlgebraicRootPolynomialImageReport) -> Result<(), Self> {
+        match image.status {
+            AlgebraicRootPolynomialImageStatus::StorageUnavailable => Err(Self::StorageUnavailable),
+            AlgebraicRootPolynomialImageStatus::BudgetExhausted => Err(Self::WorkDenied),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Certified class for a retained line segment against a cubic Bezier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierIntersectionClass {
@@ -125,6 +149,11 @@ pub enum LineCubicBezierIntersectionClass {
     Overlap,
     /// The exact predicate package cannot certify the relation.
     Unknown,
+    /// An algebraic contact could not be certified with the available resources.
+    ContactFailure(
+        /// The refusal that prevents using this report for topology.
+        BezierContactFailure,
+    ),
 }
 
 /// Exact line/cubic-Bezier event witness.
@@ -256,13 +285,14 @@ pub struct LineCubicBezierSupportOverlap {
 }
 
 /// Direct contacts between a finite line segment and a cubic. Both the axial and
-/// general predicates use this report. A genuine cubic point equation leaves the
-/// class unknown and the direct list empty. The arrangement can still use selected
-/// roots and image evidence to split both sources. An empty root list with unknown
-/// class cannot certify disjointness.
+/// general predicates use this report. A genuine cubic point equation leaves
+/// the direct list empty. Under `Unknown`, the arrangement can still use
+/// selected roots and image evidence to split both sources. An empty root
+/// list alone cannot certify disjointness. Under `ContactFailure`, any
+/// retained coordinate reports are diagnostic only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierIntersectionReport {
-    /// Certified intersection class.
+    /// Contact classification or reason the predicate could not complete.
     pub class: LineCubicBezierIntersectionClass,
     /// Witnesses in increasing cubic-parameter order, including separate
     /// visits to a single point.
@@ -289,6 +319,11 @@ pub enum LineRationalQuadraticBezierIntersectionClass {
     Overlap,
     /// The exact predicate package cannot certify the relation.
     Unknown,
+    /// An algebraic contact could not be certified with the available resources.
+    ContactFailure(
+        /// The refusal that prevents using this report for topology.
+        BezierContactFailure,
+    ),
 }
 
 /// Certified monotonicity of a same-support rational-quadratic line image.
@@ -399,10 +434,11 @@ pub struct LineRationalQuadraticBezierIntersection {
 /// predicates solve a homogeneous support equation and replay direct visits against
 /// the curve domain, denominator and segment bounds. A shared axial support can
 /// retain inverse evidence even when the direct class is unknown. General overlaps
-/// lack that separate record.
+/// lack that separate record. A resource refusal during axial isolation
+/// gives `ContactFailure` without a partial list of inverse roots.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierIntersectionReport {
-    /// Certified intersection class.
+    /// Contact classification or reason the predicate could not complete.
     pub class: LineRationalQuadraticBezierIntersectionClass,
     /// Witnesses in increasing conic-parameter order, including separate
     /// visits to a single point.
@@ -829,7 +865,8 @@ fn intersect_axis_aligned_line_quadratic_bezier_with_axis(
 /// [`LineCubicBezierIntersectionClass::Unknown`] for topology, but point
 /// equations retain Sturm-isolated algebraic parameters and exact coordinate
 /// image evidence for later schedulers. Exact construction is admitted only
-/// when the predicate layer has a replayable object.
+/// when the predicate layer has a replayable object. Failed proof storage
+/// or denied solver work gives [a resource failure](LineCubicBezierIntersectionClass::ContactFailure).
 pub fn intersect_line_cubic_bezier(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -896,7 +933,8 @@ pub fn intersect_line_cubic_bezier(
 
 /// Solve degree-lowered contacts directly and retain selected roots for
 /// genuine cubic equations. A line without a certified axis yields an empty
-/// unknown report. Use [`intersect_line_cubic_bezier`] for general segments.
+/// unknown report. A refused isolation or image proof gives `ContactFailure`.
+/// Use [`intersect_line_cubic_bezier`] for general segments.
 pub fn intersect_axis_aligned_line_cubic_bezier(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1000,6 +1038,8 @@ fn intersect_axis_aligned_line_cubic_bezier_with_axis(
 /// directly, including the finite segment and denominator checks.
 /// A zero middle weight removes that control from the homogeneous sums.
 /// Projection onto the segment requires only its nonzero squared length.
+/// Refusal of an axial inverse proof gives
+/// [a contact failure](LineRationalQuadraticBezierIntersectionClass::ContactFailure).
 pub fn intersect_line_rational_quadratic_bezier(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -1066,7 +1106,8 @@ pub fn intersect_line_rational_quadratic_bezier(
 }
 
 /// Intersect a conic with an axial segment using its homogeneous support
-/// equation. Without a certified axis the result is unknown. Use
+/// equation. Without a certified axis the result is unknown. A refused
+/// inverse proof gives `ContactFailure`. Use
 /// [`intersect_line_rational_quadratic_bezier`] for general lines.
 pub fn intersect_axis_aligned_line_rational_quadratic_bezier(
     segment: &LinePathSegment,
@@ -1759,7 +1800,8 @@ fn true_cubic_general_line_algebraic_support_report(
 
 /// Require a proved cubic term. Isolate real roots and recover verified rational
 /// witnesses before classifying parameters and images. Keep the direct event unknown
-/// even when a scheduler can promote a visit.
+/// even when a scheduler can promote a visit. Retain coordinate diagnostics
+/// on a refused image and flag its resource failure before scheduling.
 fn true_cubic_algebraic_support_report_from_polynomial(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1786,18 +1828,32 @@ fn true_cubic_algebraic_support_report_from_polynomial(
         + Expr::real(a) * t.powi(3);
     problem.add_constraint(Constraint::equality("line cubic support root", residual));
     let analysis = problem.analyze();
-    let roots = contact_roots(&analysis, policy)
-        .map(|root| {
-            let point_image = point_image(curve, segment, &root, policy);
-            LineCubicBezierAlgebraicSupportRoot {
-                parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
-                parameter: root,
-                point_image,
-            }
-        })
-        .collect();
+    let mut class = LineCubicBezierIntersectionClass::Unknown;
+    let roots = contact_roots(&analysis, policy, |root| {
+        let point_image = point_image(curve, segment, &root, policy);
+        if class == LineCubicBezierIntersectionClass::Unknown
+            && let Err(reason) = BezierContactFailure::check_image(&point_image.x)
+                .and_then(|()| BezierContactFailure::check_image(&point_image.y))
+        {
+            class = LineCubicBezierIntersectionClass::ContactFailure(reason);
+        }
+        LineCubicBezierAlgebraicSupportRoot {
+            parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
+            parameter: root,
+            point_image,
+        }
+    });
+    let roots = match roots {
+        Ok(roots) => roots,
+        Err(reason) => {
+            return LineCubicBezierIntersectionReport {
+                class: LineCubicBezierIntersectionClass::ContactFailure(reason),
+                ..line_cubic_unknown_report()
+            };
+        }
+    };
     LineCubicBezierIntersectionReport {
-        class: LineCubicBezierIntersectionClass::Unknown,
+        class,
         intersections: Vec::new(),
         algebraic_support_roots: roots,
         support_overlap: None,
@@ -2428,7 +2484,15 @@ fn cubic_line_overlap_report(
     if !cubic_same_support(curve, axis, &fixed, policy)? {
         return None;
     }
-    let support_overlap = cubic_support_overlap(segment, curve, axis, fixed.clone(), policy);
+    let support_overlap = match cubic_support_overlap(segment, curve, axis, fixed.clone(), policy) {
+        Ok(overlap) => overlap,
+        Err(reason) => {
+            return Some(LineCubicBezierIntersectionReport {
+                class: LineCubicBezierIntersectionClass::ContactFailure(reason),
+                ..line_cubic_unknown_report()
+            });
+        }
+    };
 
     let curve_a = varying_coordinate(curve.start(), axis);
     let curve_b = varying_coordinate(curve.end(), axis);
@@ -2595,7 +2659,15 @@ fn rational_quadratic_line_overlap_report(
         return None;
     }
     let support_overlap =
-        rational_quadratic_support_overlap(segment, curve, axis, fixed.clone(), policy);
+        match rational_quadratic_support_overlap(segment, curve, axis, fixed.clone(), policy) {
+            Ok(overlap) => overlap,
+            Err(reason) => {
+                return Some(LineRationalQuadraticBezierIntersectionReport {
+                    class: LineRationalQuadraticBezierIntersectionClass::ContactFailure(reason),
+                    ..line_rational_quadratic_unknown_report()
+                });
+            }
+        };
     if support_overlap.monotonicity
         != LineRationalQuadraticBezierSupportOverlapMonotonicity::Monotone
     {
@@ -2929,24 +3001,25 @@ fn cubic_general_same_support(
 }
 
 /// Keep hodograph and inverse evidence for both segment ends even when
-/// direct clipping supplies all native visits.
+/// direct clipping supplies all native visits. Return the first resource
+/// failure without claiming a complete overlap.
 fn cubic_support_overlap(
     segment: &LinePathSegment,
     curve: &CubicBezier,
     axis: Axis,
     fixed: Real,
     policy: PredicatePolicy,
-) -> LineCubicBezierSupportOverlap {
+) -> Result<LineCubicBezierSupportOverlap, BezierContactFailure> {
     let hodograph_controls = cubic_hodograph_controls(curve, axis);
     let monotonicity = classify_cubic_hodograph_controls(&hodograph_controls, policy);
-    let inverse_boundary_roots = cubic_inverse_boundary_roots(segment, curve, axis, policy);
-    LineCubicBezierSupportOverlap {
+    let inverse_boundary_roots = cubic_inverse_boundary_roots(segment, curve, axis, policy)?;
+    Ok(LineCubicBezierSupportOverlap {
         axis,
         fixed,
         hodograph_controls,
         monotonicity,
         inverse_boundary_roots,
-    }
+    })
 }
 
 /// Differentiate the varying coordinate on a shared axial support.
@@ -3018,7 +3091,7 @@ fn cubic_inverse_boundary_roots(
     curve: &CubicBezier,
     axis: Axis,
     policy: PredicatePolicy,
-) -> Vec<LineCubicBezierInverseBoundaryRoots> {
+) -> Result<Vec<LineCubicBezierInverseBoundaryRoots>, BezierContactFailure> {
     [
         (
             LineCubicBezierInverseBoundarySource::SegmentStart,
@@ -3030,10 +3103,12 @@ fn cubic_inverse_boundary_roots(
         ),
     ]
     .into_iter()
-    .map(|(source, value)| LineCubicBezierInverseBoundaryRoots {
-        source,
-        roots: represent_cubic_varying_roots(curve, axis, value.clone(), policy),
-        value,
+    .map(|(source, value)| {
+        Ok(LineCubicBezierInverseBoundaryRoots {
+            source,
+            roots: represent_cubic_varying_roots(curve, axis, value.clone(), policy)?,
+            value,
+        })
     })
     .collect()
 }
@@ -3046,7 +3121,7 @@ fn represent_cubic_varying_roots(
     axis: Axis,
     value: Real,
     policy: PredicatePolicy,
-) -> Vec<LineCubicBezierAlgebraicInverseRoot> {
+) -> Result<Vec<LineCubicBezierAlgebraicInverseRoot>, BezierContactFailure> {
     let (a, b, c, d) = cubic_varying_coordinate_polynomial(curve, axis, value);
     let mut problem = Problem::default();
     let parameter = problem.add_variable("cubic_inverse_parameter", Real::zero());
@@ -3060,12 +3135,12 @@ fn represent_cubic_varying_roots(
         residual,
     ));
     let analysis = problem.analyze();
-    contact_roots(&analysis, policy)
-        .map(|root| LineCubicBezierAlgebraicInverseRoot {
+    contact_roots(&analysis, policy, |root| {
+        LineCubicBezierAlgebraicInverseRoot {
             parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
             parameter: root,
-        })
-        .collect()
+        }
+    })
 }
 
 /// Invert the varying coordinate of an affine quadratic by its endpoint displacement.
@@ -3396,28 +3471,29 @@ fn rational_quadratic_general_same_support(
 
 /// Retain the derivative coefficients and traversal classification. Construct both
 /// endpoint inverse equations only if strict monotonicity was not established.
+/// A refused proof on either boundary interrupts the overlap report.
 fn rational_quadratic_support_overlap(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
     axis: Axis,
     fixed: Real,
     policy: PredicatePolicy,
-) -> LineRationalQuadraticBezierSupportOverlap {
+) -> Result<LineRationalQuadraticBezierSupportOverlap, BezierContactFailure> {
     let controls = rational_quadratic_hodograph_numerator_controls(curve, axis);
     let monotonicity = classify_rational_quadratic_hodograph_controls(&controls, policy);
     let inverse_boundary_roots =
         if monotonicity == LineRationalQuadraticBezierSupportOverlapMonotonicity::Monotone {
             Vec::new()
         } else {
-            rational_quadratic_inverse_boundary_roots(segment, curve, axis, policy)
+            rational_quadratic_inverse_boundary_roots(segment, curve, axis, policy)?
         };
-    LineRationalQuadraticBezierSupportOverlap {
+    Ok(LineRationalQuadraticBezierSupportOverlap {
         axis,
         fixed,
         monotonicity,
         hodograph_numerator_controls: controls,
         inverse_boundary_roots,
-    }
+    })
 }
 
 /// Retain segment endpoint equations in traversal order. Skip a repeated boundary
@@ -3427,7 +3503,7 @@ fn rational_quadratic_inverse_boundary_roots(
     curve: &RationalQuadraticBezier,
     axis: Axis,
     policy: PredicatePolicy,
-) -> Vec<LineRationalQuadraticBezierInverseBoundaryRoots> {
+) -> Result<Vec<LineRationalQuadraticBezierInverseBoundaryRoots>, BezierContactFailure> {
     let boundaries = [
         (
             LineRationalQuadraticBezierInverseBoundarySource::SegmentStart,
@@ -3449,22 +3525,22 @@ fn rational_quadratic_inverse_boundary_roots(
         }
         retained.push(LineRationalQuadraticBezierInverseBoundaryRoots {
             source,
-            roots: represent_rational_quadratic_inverse_roots(curve, axis, value.clone(), policy),
+            roots: represent_rational_quadratic_inverse_roots(curve, axis, value.clone(), policy)?,
             value,
         });
     }
-    retained
+    Ok(retained)
 }
 
 /// Isolate N(t)−value·W(t) on the axial support and label each selected parameter
-/// separately. An identity, uncertain coefficient or unavailable isolation also gives
-/// an empty list.
+/// separately. An identity or uncertain coefficient gives an empty list.
+/// A resource refusal aborts both boundary equations.
 fn represent_rational_quadratic_inverse_roots(
     curve: &RationalQuadraticBezier,
     axis: Axis,
     fixed: Real,
     policy: PredicatePolicy,
-) -> Vec<LineRationalQuadraticBezierAlgebraicInverseRoot> {
+) -> Result<Vec<LineRationalQuadraticBezierAlgebraicInverseRoot>, BezierContactFailure> {
     // The inverse equation is formed in homogeneous coordinates:
     // `N_v(t) - value * W(t) == 0`. We retain represented algebraic roots even
     // when there are two branch candidates for the same segment boundary. That
@@ -3485,10 +3561,10 @@ fn represent_rational_quadratic_inverse_roots(
         && matches!(b_zero, Some(Ordering::Equal))
         && matches!(c_zero, Some(Ordering::Equal))
     {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if a_zero.is_none() || b_zero.is_none() || c_zero.is_none() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut problem = Problem::default();
@@ -3500,12 +3576,12 @@ fn represent_rational_quadratic_inverse_roots(
         residual,
     ));
     let analysis = problem.analyze();
-    contact_roots(&analysis, policy)
-        .map(|root| LineRationalQuadraticBezierAlgebraicInverseRoot {
+    contact_roots(&analysis, policy, |root| {
+        LineRationalQuadraticBezierAlgebraicInverseRoot {
             parameter_domain: classify_rational_quadratic_inverse_root_domain(&root, policy),
             parameter: root,
-        })
-        .collect()
+        }
+    })
 }
 
 /// Form the three weighted differences for half of N′W−NW′ in the varying coordinate.

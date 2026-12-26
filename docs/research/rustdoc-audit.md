@@ -59469,6 +59469,75 @@ Local evidence branch `rustdoc-rational-map-retry-20261223` at
 `94df994a268b06868ff3f4a860d95748d2c962cf` retains `docs/evidence/2026-12-23-rational-map-retry`
 (278 files, 1,333,352 bytes, digest `e45f77897c1d5e04d75a869ccf004a9983b7dbd0d850f2cc19a7fd889b526b8c`).
 
+## Hyperpath line contacts (25 December 2026)
+
+**Reproduction.** On `ce0ad99a0`, the cubic (3t², 2t³) meets the
+segment (0,1) to (3,1) once at t³ = 1/2. Its directed line parameter
+is t². Under both policies a one-promotion scope produced the selected
+root and two successful coordinate images, then returned a successful
+schedule with no algebraic breakpoint. Zero promotions, zero refinement
+steps or refusal of the solver selection row also lost the visit.
+The enclosing work receipt could report denial even while the inner
+arrangement returned success. With a second line at y = 100001/100000,
+32 refinements admitted both visits but their order became `Unknown`.
+With 36 refinements the increasing curve gave `Before`.
+
+**Decision and review.** Keep explicit contact failures for checked
+storage and denied work (P4, P6, P8–P10, P19–P20, P35–P37).
+Reviewed every item in `crates/hyperpath/src/bezier_arrangement/roots.rs`
+and `crates/hyperpath/tests/contact_storage.rs`. Traced the affected
+axial and general predicates in `bezier_arrangement.rs`, their public
+exports, projection and order consumers in `mixed_cubic_arrangement.rs`
+and `mixed_conic_arrangement.rs`, and the family errors forwarded by
+`mixed_curve_arrangement.rs`. Reviewed the added cases in
+`crates/hyperpath/tests/path_primitives.rs`. This is partial review of
+the larger files.
+
+The selected equation keeps its original domain and solver visit order.
+Refused isolation, rational witness refinement and comparison now stop
+the schedule. Coordinate failures keep diagnostic reports. Normalized
+line images are checked before domain filtering. Axial inverses stop
+on either boundary failure. Ordinary undecided traversal can retain
+inverse evidence. The work scope distinguishes cancellation and the
+denied resource. Other vectors, scalar copies, diagnostics and graph
+construction do not have a general allocation guarantee. Review
+non-resource image and comparison failures separately.
+
+**Checks.** The four new regressions cover selection and visit storage,
+projection, comparison, mixed forwarding, cancellation, cubic and conic
+inverse evidence and retry under both policies. The paired release
+probe retained identical report and dispatch trace text on eight
+successful cases. See the [measurements](feature-tradeoffs.md#hyperpath-line-contacts-25-december-2026).
+Hyperpath passed 678 tests each in debug and release, eight doctests,
+449 native tests without defaults and 465 all-feature WASI tests.
+Formatting, all-target all-feature Hyperpath Clippy, the Bézier fuzz
+target check and all-feature library checks for Hyperpath, Hypercurve,
+HyperBREP and csgrs passed. The owner waived the full workflow matrix.
+
+The literal documentation count rose from 99,969 of 101,729 parsed
+declarations to 99,991 of 101,751. All 1,249 block-local declarations
+have literal documentation. The same 1,757 module declarations resolve
+to 1,451 documented files and three others include READMEs. The seven
+changed Rust files have 1,255 literal docs and 30 module declarations
+with documented targets. Two scans agreed on 45 interval candidates.
+Refreshed 42 locations and preserved all 439 historical review rows.
+
+Verified 42 rendered passages and four expanded test descriptions.
+The test-enabled inventory covered all Hyperpath library sources
+and 1,243 local fields. The raw inventory separates 1,245 derived
+members. All 144 omissions in private derived method pages were
+compiler-generated Eq witnesses covered by the verified companion
+index. Expanded documentation checks covered 14 library tests, 448
+path primitive tests and the isolated allocator test. Private Cargo
+and hidden library link checks covered 1,355 and 1,294 pages
+respectively with no broken links. These inventories do not establish
+repository-wide semantic coverage.
+
+Local evidence branch `rustdoc-hyperpath-line-contacts-20261225` at
+`2a8dad10711f675baa8bef3069a178110a583e0c` retains
+`docs/evidence/2026-12-25-hyperpath-line-contacts`
+(82 files, 578,832 bytes, digest `eec6b921d785e1d5b233a28006d767e471e84d7d97c51cba62471a97b6e2353b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59487,8 +59556,9 @@ matrix construction, integer determinants and interpolation below the
 rational map and polynomial norm output. Review storage for retained
 map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
-Trace remaining optional image comparisons in Hyperpath Bézier and
-mixed arrangement callers.
+Check Hyperpath domain handling for unsupported scalar images and
+inconclusive line projections. Review storage for native splits and
+the remaining schedule and graph buffers.
 Check fallible storage in frame projections, retained translation
 contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and
@@ -59506,7 +59576,6 @@ in `cusp_semicircle/chord_kernel.rs`. Check candidate refinement state,
 copies inside individual boxes and shared proof owners. Check tensor
 image normalization and mixed point vector shortcuts. Scalar payloads
 can allocate within checked grids.
-Check Hyperpath arrangement order after a refused proof.
 Check the remaining product, reduction and primitive component
 steps in the tagged tensor norm, relation normalization, rank-one
 cancellation, optional inverse proofs, scalar limb growth, mixed

@@ -14,7 +14,7 @@ use hypersolve::AlgebraicRootRepresentation;
 
 use crate::bezier::RationalQuadraticBezier;
 use crate::bezier_arrangement::{
-    HomogeneousPoint2, LineRationalQuadraticBezierIntersection,
+    BezierContactFailure, HomogeneousPoint2, LineRationalQuadraticBezierIntersection,
     LineRationalQuadraticBezierIntersectionClass, LineRationalQuadraticBezierIntersectionReport,
     LineRationalQuadraticBezierInverseBoundarySource, LineRationalQuadraticBezierInverseRootDomain,
     LineRationalQuadraticBezierSupportOverlap, compare_contact_roots, homogeneous_derivative_real,
@@ -29,6 +29,11 @@ use crate::segment::{Axis, LinePathSegment};
 /// Errors that prevent a trusted line/rational-quadratic split schedule.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineRationalQuadraticBezierArrangementError {
+    /// The schedule requires an algebraic proof that could not be completed.
+    ContactFailure(
+        /// The resource refusal that interrupted the schedule.
+        BezierContactFailure,
+    ),
     /// A retained line segment is degenerate and cannot carry an ordered split set.
     DegenerateLine {
         /// Input segment index.
@@ -405,6 +410,8 @@ pub struct LineRationalQuadraticBezierArrangementReport {
 /// equality or outgoing order can fail the schedule. Candidate order
 /// uses pairwise comparisons and stores a quadratic number of records
 /// in the worst case. Blocker lookup scans these records per pair.
+/// Denied solver work or unavailable checked storage for a contact
+/// aborts the schedule before it can publish incomplete evidence.
 pub fn arrange_line_segments_with_rational_quadratic_beziers(
     lines: &[LinePathSegment],
     curves: &[RationalQuadraticBezier],
@@ -422,6 +429,13 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
     for (line_index, line) in lines.iter().enumerate() {
         for (curve_index, curve) in curves.iter().enumerate() {
             let intersection = intersect_line_rational_quadratic_bezier(line, curve, policy);
+            if let LineRationalQuadraticBezierIntersectionClass::ContactFailure(reason) =
+                intersection.class
+            {
+                return Err(LineRationalQuadraticBezierArrangementError::ContactFailure(
+                    reason,
+                ));
+            }
             if intersection.class != LineRationalQuadraticBezierIntersectionClass::Unknown {
                 for event in &intersection.intersections {
                     insert_line_breakpoint(
@@ -468,7 +482,8 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
     sort_and_dedup_line_breakpoints(&mut line_breakpoints, policy)?;
     sort_and_dedup_conic_breakpoints(&mut conic_breakpoints, policy)?;
     let algebraic_breakpoint_orders =
-        algebraic_conic_breakpoint_orders(&algebraic_breakpoints, policy);
+        algebraic_conic_breakpoint_orders(&algebraic_breakpoints, policy)
+            .map_err(LineRationalQuadraticBezierArrangementError::ContactFailure)?;
     let algebraic_breakpoint_sequences = algebraic_conic_breakpoint_sequences(
         &algebraic_breakpoints,
         &algebraic_breakpoint_orders,
@@ -527,9 +542,13 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
 pub(crate) fn conic_events_allow_walks(
     events: &[LineRationalQuadraticBezierArrangementEvent],
 ) -> bool {
-    events
-        .iter()
-        .all(|e| e.class != LineRationalQuadraticBezierIntersectionClass::Unknown)
+    events.iter().all(|e| {
+        !matches!(
+            e.class,
+            LineRationalQuadraticBezierIntersectionClass::Unknown
+                | LineRationalQuadraticBezierIntersectionClass::ContactFailure(_)
+        )
+    })
 }
 
 /// Preserve the graph location when attributing a failure to the conic scheduler.
@@ -707,7 +726,7 @@ fn promote_exact_algebraic_conic_breakpoints(
 fn algebraic_conic_breakpoint_orders(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     policy: PredicatePolicy,
-) -> Vec<LineRationalQuadraticBezierAlgebraicBreakpointOrder> {
+) -> Result<Vec<LineRationalQuadraticBezierAlgebraicBreakpointOrder>, BezierContactFailure> {
     let mut orders = Vec::new();
     for left in 0..breakpoints.len() {
         for right in (left + 1)..breakpoints.len() {
@@ -722,11 +741,11 @@ fn algebraic_conic_breakpoint_orders(
                     &breakpoints[left].conic_parameter,
                     &breakpoints[right].conic_parameter,
                     policy,
-                ),
+                )?,
             });
         }
     }
-    orders
+    Ok(orders)
 }
 
 /// Group only joint-domain candidates without renumbering the underlying evidence. Emit
@@ -1329,14 +1348,14 @@ fn compare_algebraic_conic_parameters(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> LineRationalQuadraticBezierAlgebraicBreakpointOrderClass {
+) -> Result<LineRationalQuadraticBezierAlgebraicBreakpointOrderClass, BezierContactFailure> {
     use LineRationalQuadraticBezierAlgebraicBreakpointOrderClass as Order;
-    match compare_contact_roots(left, right, policy) {
+    Ok(match compare_contact_roots(left, right, policy)? {
         Some(Ordering::Less) => Order::Before,
         Some(Ordering::Equal) => Order::Equal,
         Some(Ordering::Greater) => Order::After,
         None => Order::Unknown,
-    }
+    })
 }
 
 /// Merge equal line images and reject an undecided point test before appending the

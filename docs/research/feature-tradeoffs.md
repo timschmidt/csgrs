@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath line contacts (25 December 2026)
+
+Keep the typed refusals and size each visit row from the isolated
+root count. See the [contact regressions](rustdoc-audit.md#hyperpath-line-contacts-25-december-2026).
+On `ce0ad99a0` and the change, the same release probe produced
+byte-identical debug text for the reports and dispatch traces under
+both policies. Each median covers 24 alternating pairs on CPU 13.
+One sample builds and drops 20 schedules after a warmup.
+
+| Input | STRICT µs before → after | APPROXIMATE_512 µs before → after | Bytes saved per schedule |
+| --- | ---: | ---: | ---: |
+| Cubic crossing | 4,229 → 4,218 | 4,096 → 4,043 | 2,472 |
+| Two nearby crossings | 9,462 → 9,433 | 9,487 → 9,414 | 4,944 |
+| Cubic axial inverses | 14,486 → 14,534 | 14,348 → 14,379 | 320 |
+| Conic axial inverses | 6,638 → 6,658 | 6,576 → 6,601 | 960 |
+
+The same reduction applied to requested, net live and peak live
+bytes on the constructing thread through return. Allocation counts
+matched. Axial medians rose by less than 0.4% with overlapping
+ranges. No speedup claim. The development probe grew by 6,948 bytes
+of text, 152 of data and 1,096 of BSS. Shipped sizes were unmeasured.
+Revisit axial costs and unguarded schedule buffers at phase close.
+
 ### Rational map retry (23 December 2026)
 
 Keep the checked point and rational map rows. A failed reduction on

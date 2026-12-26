@@ -2,6 +2,12 @@
 
 ## [0.3.0] - Unreleased
 
+Line contacts with cubics and rational quadratics now report
+`ContactFailure(BezierContactFailure)` when a selected root proof
+runs out of work or checked storage. Handle this case in exhaustive
+intersection and arrangement matches. Retry the original curves in a
+fresh scope. Mixed schedules preserve the affected family.
+
 Cubic ray comparisons preserve image storage failures and report
 `CurveArrangementLoopRoleBlocker::BudgetExhausted` when the image
 runs out of work. Add the new variant to exhaustive matches.

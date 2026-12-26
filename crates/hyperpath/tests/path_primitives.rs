@@ -2227,6 +2227,234 @@ fn line_cubic_bezier_intersection_promotes_nonlinear_same_support_endpoint_overl
     }));
 }
 
+/// For (3t², 2t³), y=1 selects t=2^(-1/3) and line parameter t².
+/// Inspect the schedule inside the scope so its own failure cannot be
+/// masked by the outer solver receipt.
+#[test]
+fn cubic_contact_budget_and_retry() {
+    use hyperpath::{
+        BezierContactFailure::WorkDenied, LineCubicBezierArrangementError::ContactFailure,
+    };
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_budget, with_cancellable_budget,
+    };
+
+    let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
+    let lines = [strict_segment!(p(0, 1), p(3, 1))];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let schedule = || arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
+        let denied = || assert_eq!(schedule().unwrap_err(), ContactFailure(WorkDenied));
+        for (refinements, promotions, kind) in [
+            (0, 16, WorkKind::RootRefinement),
+            (4096, 0, WorkKind::AlgebraicPromotion),
+            (4096, 1, WorkKind::AlgebraicPromotion),
+        ] {
+            let attempt = with_budget(
+                WorkBudget {
+                    refinements,
+                    promotions,
+                },
+                denied,
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), kind);
+        }
+        let image = with_budget(
+            WorkBudget {
+                refinements: 4096,
+                promotions: 0,
+            },
+            || {
+                let raw = intersect_line_cubic_bezier(&lines[0], &curves[0], policy);
+                assert_eq!(
+                    raw.class,
+                    LineCubicBezierIntersectionClass::ContactFailure(WorkDenied)
+                );
+                let [root] = raw.algebraic_support_roots.as_slice() else {
+                    panic!("expected diagnostic evidence for the selected root")
+                };
+                assert_eq!(
+                    root.point_image.x.status,
+                    hypersolve::AlgebraicRootPolynomialImageStatus::BudgetExhausted
+                );
+            },
+        );
+        assert_eq!(
+            image.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let limited = with_budget(
+            WorkBudget {
+                refinements: 4096,
+                promotions: 1,
+            },
+            || {
+                let mixed =
+                    arrange_line_segments_with_mixed_beziers(&lines, &[], &curves, &[], policy);
+                assert_eq!(
+                    mixed.unwrap_err(),
+                    LineMixedBezierArrangementError::Cubic(ContactFailure(WorkDenied))
+                );
+            },
+        );
+        assert_eq!(
+            limited.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let budget = WorkBudget {
+            refinements: 4096,
+            promotions: 16,
+        };
+        let token = CancellationToken::new();
+        token.cancel();
+        let cancelled = with_cancellable_budget(budget, &token, denied);
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+
+        let report = with_budget(budget, schedule).result.unwrap().unwrap();
+        let [visit] = report.algebraic_breakpoints.as_slice() else {
+            panic!("expected one crossing")
+        };
+        assert_eq!(
+            visit.cubic_parameter.polynomial_coefficients,
+            [r(-1), r(0), r(0), r(2)]
+        );
+        assert_eq!(
+            visit.domain,
+            LineCubicBezierAlgebraicBreakpointDomain::InsideLineAndCurve
+        );
+        let projected = visit.line_parameter.representation.as_ref().unwrap();
+        assert!(projected.is_valid());
+        assert_eq!(visit.line_parameter.image_coefficients, [r(0), r(0), r(1)]);
+        assert_eq!(
+            compare_reals(&projected.interval.lower, &rq(1, 2), policy).value(),
+            Some(std::cmp::Ordering::Greater)
+        );
+        assert_eq!(
+            compare_reals(&projected.interval.upper, &rq(3, 4), policy).value(),
+            Some(std::cmp::Ordering::Less)
+        );
+    }
+}
+
+/// Nearby horizontal cuts meet the same increasing cubic in height order.
+/// Spend only the work for both isolated visits, leaving their overlapping
+/// brackets to trigger a separate comparison denial.
+#[test]
+fn cubic_contact_order_budget_and_retry() {
+    use hyperpath::{
+        BezierContactFailure::WorkDenied, LineCubicBezierArrangementError::ContactFailure,
+    };
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2))];
+    let height = rq(100001, 100000);
+    let lines = [
+        strict_segment!(p(0, 1), p(3, 1)),
+        strict_segment!(Point2::new(r(0), height.clone()), Point2::new(r(3), height)),
+    ];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let budget = WorkBudget {
+            refinements: 4096,
+            promotions: 16,
+        };
+        let schedule = |slice: &[LinePathSegment]| {
+            arrange_line_segments_with_cubic_beziers(slice, &curves, policy)
+        };
+        let refinements = lines
+            .iter()
+            .map(|line| {
+                let single = with_budget(budget, || schedule(std::slice::from_ref(line)));
+                assert_eq!(
+                    single.result.unwrap().unwrap().algebraic_breakpoints.len(),
+                    1
+                );
+                single.usage.refinements
+            })
+            .sum();
+        let limited = with_budget(
+            WorkBudget {
+                refinements,
+                ..budget
+            },
+            || {
+                assert_eq!(schedule(&lines).unwrap_err(), ContactFailure(WorkDenied));
+            },
+        );
+        assert_eq!(limited.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let report = with_budget(budget, || schedule(&lines))
+            .result
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.algebraic_breakpoints.len(), 2);
+        let [order] = report.algebraic_breakpoint_orders.as_slice() else {
+            panic!("expected one comparison")
+        };
+        assert_eq!((order.left, order.right), (0, 1));
+        assert_eq!(
+            order.cubic_order,
+            Some(LineCubicBezierAlgebraicBreakpointOrderClass::Before)
+        );
+    }
+}
+
+/// Axial inverses are required evidence even when the overlap itinerary
+/// remains unresolved. Each cubic boundary has one visit, each conic
+/// boundary has two because 16t(1−t) turns back at its maximum.
+#[test]
+fn inverse_contact_budget_and_retry() {
+    use hyperpath::{
+        BezierContactFailure::WorkDenied, LineCubicBezierArrangementError,
+        LineRationalQuadraticBezierArrangementError,
+    };
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let cubics = [CubicBezier::new(p(0, 0), p(1, 0), p(7, 0), p(8, 0))];
+    let conics = [strict_new!(RationalQuadraticBezier; p(0,0),p(8,0),p(0,0),r(1)).unwrap()];
+    let lines = [strict_segment!(p(1, 0), p(3, 0))];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let cubic = || arrange_line_segments_with_cubic_beziers(&lines, &cubics, policy);
+        let conic =
+            || arrange_line_segments_with_rational_quadratic_beziers(&lines, &conics, policy);
+        let budget = WorkBudget {
+            refinements: 0,
+            promotions: 16,
+        };
+        let first = with_budget(budget, || {
+            assert_eq!(
+                cubic().unwrap_err(),
+                LineCubicBezierArrangementError::ContactFailure(WorkDenied)
+            )
+        });
+        let second = with_budget(budget, || {
+            assert_eq!(
+                conic().unwrap_err(),
+                LineRationalQuadraticBezierArrangementError::ContactFailure(WorkDenied)
+            )
+        });
+        for attempt in [first, second] {
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        }
+        let report = cubic().unwrap();
+        assert_eq!(
+            report.events[0].class,
+            LineCubicBezierIntersectionClass::Unknown
+        );
+        assert_eq!(
+            report
+                .algebraic_overlap_breakpoints
+                .iter()
+                .filter(|b| b.domain
+                    == LineCubicBezierAlgebraicOverlapBreakpointDomain::InsideLineAndCurve)
+                .count(),
+            2
+        );
+        let report = conic().unwrap();
+        assert_eq!(
+            report.events[0].class,
+            LineRationalQuadraticBezierIntersectionClass::Unknown
+        );
+        assert_eq!(report.algebraic_breakpoints.len(), 4);
+        assert_eq!(report.algebraic_breakpoint_orders.len(), 6);
+    }
+}
+
 /// Each interior segment endpoint selects one in-domain inverse, even while direct
 /// topology remains unresolved.
 #[test]

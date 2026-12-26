@@ -18,7 +18,7 @@ use hypersolve::{
 use crate::bezier::CubicBezier;
 use crate::bezier_arrangement::solve_quadratic_roots;
 use crate::bezier_arrangement::{
-    LineCubicAlgebraicPointDomain, LineCubicAlgebraicRootDomain,
+    BezierContactFailure, LineCubicAlgebraicPointDomain, LineCubicAlgebraicRootDomain,
     LineCubicBezierAlgebraicInverseRoot, LineCubicBezierAlgebraicPointImage,
     LineCubicBezierAlgebraicSupportRoot, LineCubicBezierIntersection,
     LineCubicBezierIntersectionClass, LineCubicBezierIntersectionReport,
@@ -35,6 +35,11 @@ use crate::segment::{Axis, LinePathSegment};
 /// Errors that prevent a trusted line/cubic-Bezier split schedule.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierArrangementError {
+    /// The schedule requires an algebraic proof that could not be completed.
+    ContactFailure(
+        /// The resource refusal that interrupted the schedule.
+        BezierContactFailure,
+    ),
     /// A retained line segment is degenerate and cannot carry an ordered split set.
     DegenerateLine {
         /// Input segment index.
@@ -613,6 +618,8 @@ pub struct LineCubicBezierArrangementReport {
 /// distinguish represented candidates from actual fragment boundaries.
 /// Degenerate lines, unresolved split ordering, point equality, local
 /// directions or required face areas can prevent a report.
+/// Denied solver work or unavailable checked storage for a contact
+/// aborts the schedule before it can publish incomplete evidence.
 pub fn arrange_line_segments_with_cubic_beziers(
     lines: &[LinePathSegment],
     curves: &[CubicBezier],
@@ -630,6 +637,9 @@ pub fn arrange_line_segments_with_cubic_beziers(
     for (line_index, line) in lines.iter().enumerate() {
         for (curve_index, curve) in curves.iter().enumerate() {
             let intersection = intersect_line_cubic_bezier(line, curve, policy);
+            if let LineCubicBezierIntersectionClass::ContactFailure(reason) = intersection.class {
+                return Err(LineCubicBezierArrangementError::ContactFailure(reason));
+            }
             if intersection.class != LineCubicBezierIntersectionClass::Unknown {
                 for event in &intersection.intersections {
                     insert_line_breakpoint(
@@ -656,10 +666,7 @@ pub fn arrange_line_segments_with_cubic_beziers(
                     &intersection,
                     policy,
                 )
-                .into_iter()
-                .filter(|candidate| {
-                    candidate.domain == LineCubicBezierAlgebraicBreakpointDomain::InsideLineAndCurve
-                }),
+                .map_err(LineCubicBezierArrangementError::ContactFailure)?,
             );
             if let Some(overlap) = &intersection.support_overlap {
                 algebraic_overlap_breakpoints.extend(retained_algebraic_cubic_overlap_breakpoints(
@@ -699,13 +706,15 @@ pub fn arrange_line_segments_with_cubic_beziers(
     sort_and_dedup_line_breakpoints(&mut line_breakpoints, policy)?;
     sort_and_dedup_cubic_breakpoints(&mut cubic_breakpoints, policy)?;
     let algebraic_breakpoint_orders =
-        algebraic_cubic_breakpoint_orders(&algebraic_breakpoints, policy);
+        algebraic_cubic_breakpoint_orders(&algebraic_breakpoints, policy)
+            .map_err(LineCubicBezierArrangementError::ContactFailure)?;
     let algebraic_breakpoint_sequences =
         algebraic_cubic_breakpoint_sequences(&algebraic_breakpoints, &algebraic_breakpoint_orders);
     let algebraic_source_spans =
         algebraic_cubic_source_spans(&algebraic_breakpoints, &algebraic_breakpoint_sequences);
     let algebraic_overlap_breakpoint_orders =
-        algebraic_cubic_overlap_breakpoint_orders(&algebraic_overlap_breakpoints, policy);
+        algebraic_cubic_overlap_breakpoint_orders(&algebraic_overlap_breakpoints, policy)
+            .map_err(LineCubicBezierArrangementError::ContactFailure)?;
     let algebraic_overlap_breakpoint_sequences = algebraic_cubic_overlap_breakpoint_sequences(
         &algebraic_overlap_breakpoints,
         &algebraic_overlap_breakpoint_orders,
@@ -780,6 +789,12 @@ pub(crate) fn cubic_events_allow_walks(
 ) -> bool {
     let mut receipts = promotions.iter();
     for event in events {
+        if matches!(
+            event.class,
+            LineCubicBezierIntersectionClass::ContactFailure(_)
+        ) {
+            return false;
+        }
         if event.class != LineCubicBezierIntersectionClass::Unknown {
             continue;
         }
@@ -876,8 +891,8 @@ fn seed_cubic_breakpoints(curves: &[CubicBezier]) -> Vec<Vec<CubicBezierRealBrea
         .collect()
 }
 
-/// Construct a projected line parameter image for each represented support root. Skip
-/// unavailable constructions before the caller filters joint domains.
+/// Project each selected visit onto the line and retain certified joint-domain
+/// candidates. Check for a refused projection before excluding any visit.
 fn retained_algebraic_breakpoints(
     line_index: usize,
     line: &LinePathSegment,
@@ -885,24 +900,28 @@ fn retained_algebraic_breakpoints(
     curve: &CubicBezier,
     intersection: &LineCubicBezierIntersectionReport,
     policy: PredicatePolicy,
-) -> Vec<LineCubicBezierAlgebraicBreakpoint> {
-    intersection
-        .algebraic_support_roots
-        .iter()
-        .filter_map(|root| {
-            let line_parameter =
-                algebraic_line_parameter_image(line, curve, &root.parameter, policy)?;
-            let domain = classify_algebraic_breakpoint_domain(root, &line_parameter, policy);
-            Some(LineCubicBezierAlgebraicBreakpoint {
+) -> Result<Vec<LineCubicBezierAlgebraicBreakpoint>, BezierContactFailure> {
+    let mut retained = Vec::new();
+    for root in &intersection.algebraic_support_roots {
+        let Some(line_parameter) =
+            algebraic_line_parameter_image(line, curve, &root.parameter, policy)
+        else {
+            continue;
+        };
+        BezierContactFailure::check_image(&line_parameter)?;
+        let domain = classify_algebraic_breakpoint_domain(root, &line_parameter, policy);
+        if domain == LineCubicBezierAlgebraicBreakpointDomain::InsideLineAndCurve {
+            retained.push(LineCubicBezierAlgebraicBreakpoint {
                 line: line_index,
                 curve: curve_index,
                 cubic_parameter: root.parameter.clone(),
                 point_image: root.point_image.clone(),
                 line_parameter,
                 domain,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(retained)
 }
 
 /// Expand each endpoint equation in discovery order. Attach the fixed point and
@@ -1130,7 +1149,7 @@ fn exact_value_inside_interval(
 fn algebraic_cubic_overlap_breakpoint_orders(
     breakpoints: &[LineCubicBezierAlgebraicOverlapBreakpoint],
     policy: PredicatePolicy,
-) -> Vec<LineCubicBezierAlgebraicOverlapBreakpointOrder> {
+) -> Result<Vec<LineCubicBezierAlgebraicOverlapBreakpointOrder>, BezierContactFailure> {
     let mut orders = Vec::new();
     for left in 0..breakpoints.len() {
         for right in (left + 1)..breakpoints.len() {
@@ -1139,13 +1158,15 @@ fn algebraic_cubic_overlap_breakpoint_orders(
             {
                 continue;
             }
-            let cubic_order = (breakpoints[left].curve == breakpoints[right].curve).then(|| {
-                compare_algebraic_cubic_overlap_parameters(
-                    &breakpoints[left].cubic_parameter,
-                    &breakpoints[right].cubic_parameter,
-                    policy,
-                )
-            });
+            let cubic_order = (breakpoints[left].curve == breakpoints[right].curve)
+                .then(|| {
+                    compare_algebraic_cubic_overlap_parameters(
+                        &breakpoints[left].cubic_parameter,
+                        &breakpoints[right].cubic_parameter,
+                        policy,
+                    )
+                })
+                .transpose()?;
             let line_order = (breakpoints[left].line == breakpoints[right].line).then(|| {
                 compare_exact_cubic_overlap_line_parameters(
                     &breakpoints[left].line_parameter,
@@ -1163,7 +1184,7 @@ fn algebraic_cubic_overlap_breakpoint_orders(
             }
         }
     }
-    orders
+    Ok(orders)
 }
 
 /// Admit only visits proved to lie on the finite cubic and segment.
@@ -1647,24 +1668,28 @@ fn interval_inside_unit(lower: &Real, upper: &Real, policy: PredicatePolicy) -> 
 fn algebraic_cubic_breakpoint_orders(
     breakpoints: &[LineCubicBezierAlgebraicBreakpoint],
     policy: PredicatePolicy,
-) -> Vec<LineCubicBezierAlgebraicBreakpointOrder> {
+) -> Result<Vec<LineCubicBezierAlgebraicBreakpointOrder>, BezierContactFailure> {
     let mut orders = Vec::new();
     for left in 0..breakpoints.len() {
         for right in (left + 1)..breakpoints.len() {
-            let cubic_order = (breakpoints[left].curve == breakpoints[right].curve).then(|| {
-                compare_algebraic_cubic_parameters(
-                    &breakpoints[left].cubic_parameter,
-                    &breakpoints[right].cubic_parameter,
-                    policy,
-                )
-            });
-            let line_order = (breakpoints[left].line == breakpoints[right].line).then(|| {
-                compare_algebraic_polynomial_images(
-                    &breakpoints[left].line_parameter,
-                    &breakpoints[right].line_parameter,
-                    policy,
-                )
-            });
+            let cubic_order = (breakpoints[left].curve == breakpoints[right].curve)
+                .then(|| {
+                    compare_algebraic_cubic_parameters(
+                        &breakpoints[left].cubic_parameter,
+                        &breakpoints[right].cubic_parameter,
+                        policy,
+                    )
+                })
+                .transpose()?;
+            let line_order = (breakpoints[left].line == breakpoints[right].line)
+                .then(|| {
+                    compare_algebraic_polynomial_images(
+                        &breakpoints[left].line_parameter,
+                        &breakpoints[right].line_parameter,
+                        policy,
+                    )
+                })
+                .transpose()?;
             if cubic_order.is_some() || line_order.is_some() {
                 orders.push(LineCubicBezierAlgebraicBreakpointOrder {
                     left,
@@ -1675,7 +1700,7 @@ fn algebraic_cubic_breakpoint_orders(
             }
         }
     }
-    orders
+    Ok(orders)
 }
 
 /// Collect support indices by input cubic, then by input line. Each group begins in
@@ -2177,14 +2202,14 @@ fn compare_algebraic_cubic_parameters(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> LineCubicBezierAlgebraicBreakpointOrderClass {
+) -> Result<LineCubicBezierAlgebraicBreakpointOrderClass, BezierContactFailure> {
     use LineCubicBezierAlgebraicBreakpointOrderClass as Order;
-    match compare_contact_roots(left, right, policy) {
+    Ok(match compare_contact_roots(left, right, policy)? {
         Some(Ordering::Less) => Order::Before,
         Some(Ordering::Equal) => Order::Equal,
         Some(Ordering::Greater) => Order::After,
         None => Order::Unknown,
-    }
+    })
 }
 
 /// Use the same selected-root comparison for inverse visits and preserve its
@@ -2193,21 +2218,17 @@ fn compare_algebraic_cubic_overlap_parameters(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> LineCubicBezierAlgebraicOverlapBreakpointOrderClass {
-    match compare_algebraic_cubic_parameters(left, right, policy) {
-        LineCubicBezierAlgebraicBreakpointOrderClass::Before => {
-            LineCubicBezierAlgebraicOverlapBreakpointOrderClass::Before
-        }
-        LineCubicBezierAlgebraicBreakpointOrderClass::Equal => {
-            LineCubicBezierAlgebraicOverlapBreakpointOrderClass::Equal
-        }
-        LineCubicBezierAlgebraicBreakpointOrderClass::After => {
-            LineCubicBezierAlgebraicOverlapBreakpointOrderClass::After
-        }
-        LineCubicBezierAlgebraicBreakpointOrderClass::Unknown => {
-            LineCubicBezierAlgebraicOverlapBreakpointOrderClass::Unknown
-        }
-    }
+) -> Result<LineCubicBezierAlgebraicOverlapBreakpointOrderClass, BezierContactFailure> {
+    use LineCubicBezierAlgebraicBreakpointOrderClass as Contact;
+    use LineCubicBezierAlgebraicOverlapBreakpointOrderClass as Overlap;
+    Ok(
+        match compare_algebraic_cubic_parameters(left, right, policy)? {
+            Contact::Before => Overlap::Before,
+            Contact::Equal => Overlap::Equal,
+            Contact::After => Overlap::After,
+            Contact::Unknown => Overlap::Unknown,
+        },
+    )
 }
 
 /// Order endpoint parameters on the oriented segment. Preserve a tie even when the
@@ -2231,12 +2252,12 @@ fn compare_algebraic_polynomial_images(
     left: &AlgebraicRootPolynomialImageReport,
     right: &AlgebraicRootPolynomialImageReport,
     policy: PredicatePolicy,
-) -> LineCubicBezierAlgebraicBreakpointOrderClass {
+) -> Result<LineCubicBezierAlgebraicBreakpointOrderClass, BezierContactFailure> {
     let Some(left_representation) = transformed_image_representation(left) else {
-        return LineCubicBezierAlgebraicBreakpointOrderClass::Unknown;
+        return Ok(LineCubicBezierAlgebraicBreakpointOrderClass::Unknown);
     };
     let Some(right_representation) = transformed_image_representation(right) else {
-        return LineCubicBezierAlgebraicBreakpointOrderClass::Unknown;
+        return Ok(LineCubicBezierAlgebraicBreakpointOrderClass::Unknown);
     };
     compare_algebraic_cubic_parameters(left_representation, right_representation, policy)
 }
