@@ -393,9 +393,19 @@ impl NurbsCurve2 {
     }
 
     /// Borrow authored affine controls or project the homogeneous net on first use.
-    /// A zero weight or an unresolved strict projection leaves this view unavailable.
+    /// A zero weight, unresolved strict projection, denied work or storage
+    /// refusal returns `None`. A later call can retry an incomplete projection.
+    /// The homogeneous controls remain authoritative in all cases.
     pub fn affine_control_points(&self) -> Option<&[Point2]> {
-        self.data.retained.affine_control_points()
+        match self.project_affine_controls() {
+            Classification::Decided(points) => Some(points),
+            Classification::Uncertain(_) => None,
+        }
+    }
+
+    /// Preserve resource stops when a primitive proof needs the affine net.
+    pub(crate) fn project_affine_controls(&self) -> Classification<&[Point2]> {
+        self.data.retained.project_affine_controls()
     }
 
     /// Returns the exact homogeneous de Boor control net.

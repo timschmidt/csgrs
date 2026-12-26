@@ -7,13 +7,11 @@ use super::{
     blocked_shape_preserving_evidence,
 };
 use crate::arc_bezier::{rational_bezier_circular_arc, rational_quadratic_circular_arc};
-use crate::classify::real_sign;
 use crate::{
     BezierLineImageFitRelation, CircularArc2, Classification, Contour2, CurveContext, CurveFamily2,
     CurveGeometry2, CurvePath2, CurveResult, ExactCurveError, LineSeg2, Point2, Segment2,
     UncertaintyReason,
 };
-use hyperreal::{Real, RealSign};
 
 impl CurvePath2 {
     /// Construct the interior straight skeleton of a closed path reducible to
@@ -158,12 +156,15 @@ fn reduce_native_edge(
             policy,
         )?,
         CurveGeometry2::Nurbs(spline) => {
-            let line = match spline.affine_control_points() {
+            let line = match decided!(
+                crate::policy::optional_predicate(spline.project_affine_controls()),
+                Ok
+            ) {
                 Some(controls) => control_net_line_image(
                     spline.start(),
                     spline.end(),
                     controls,
-                    Some(spline.weights()),
+                    Some(spline.homogeneous_controls()),
                     policy,
                 )?,
                 None => Classification::Decided(None),
@@ -225,26 +226,15 @@ fn control_net_line_image(
     start: &Point2,
     end: &Point2,
     controls: &[Point2],
-    weights: Option<&[Real]>,
+    homogeneous: Option<&[crate::HomogeneousControl2]>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<crate::LineSeg2>>> {
-    if let Some(weights) = weights {
-        let mut common_sign = None;
-        for weight in weights {
-            let sign = match real_sign(weight, policy) {
-                Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
-                None => {
-                    return Ok(Classification::Uncertain(
-                        crate::UncertaintyReason::RealSign,
-                    ));
-                }
-            };
-            match common_sign {
-                Some(common) if common != sign => return Ok(Classification::Decided(None)),
-                Some(_) => {}
-                None => common_sign = Some(sign),
-            }
+    if let Some(net) = homogeneous {
+        let weights = net.iter().map(|control| control.weight());
+        match crate::bezier_fit::weights_known_same_nonzero_sign(weights, policy) {
+            Some(true) => {}
+            Some(false) => return Ok(Classification::Decided(None)),
+            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
     }
     let line = match crate::LineSeg2::try_new(start.clone(), end.clone()) {
@@ -275,5 +265,106 @@ fn resource_failure_stops_primitive_reduction() {
         })
         .unwrap();
         assert_eq!(result, Classification::Uncertain(reason));
+    }
+}
+
+/// Both homogeneous nets trace (2t, 0) on the unit interval. Refusing
+/// the table or any point must stop primitive search without caching a
+/// prefix. A retry must recover the entire oriented endpoint segment.
+#[cfg(test)]
+#[test]
+fn cold_line_projection() {
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::test_support::{after_denial, point};
+    use crate::{
+        CancellationToken, HomogeneousControl2, NurbsCurve2, PredicatePolicy, RationalBezier2,
+        SplinePeriodicity2, WorkBudget, WorkKind,
+    };
+    use hyperreal::Real;
+
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let controls =
+            [0, 1, 2].map(|x| HomogeneousControl2::new(Real::from(x), Real::zero(), Real::one()));
+        let spline = NurbsCurve2::from_homogeneous_controls(
+            2,
+            controls.to_vec(),
+            [0, 0, 0, 1, 1, 1].map(Real::from).into(),
+            SplinePeriodicity2::NonPeriodic,
+        )
+        .unwrap();
+        let span = RationalBezier2::from_homogeneous_controls(controls.into()).unwrap();
+        for input in [
+            CurveGeometry2::Nurbs(spline),
+            CurveGeometry2::RationalBezier(span),
+        ] {
+            let query = || reduce_native_edge(&input, &crate::policy::principal_context()).unwrap();
+            let exhausted = Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            let token = CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy,
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    assert_eq!(
+                        crate::storage::interrupt_workspace(3, 0, Some(token.clone()), query),
+                        exhausted
+                    );
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            crate::evaluate_under(policy, || {
+                let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                assert_eq!(crate::storage::with_refused_workspace(3, 0, query), refused);
+                for skip in 0..3 {
+                    assert_eq!(
+                        refuse_matching_row::<(usize, [Real; 2]), _>(1, skip, query),
+                        refused
+                    );
+                }
+                let expected = Classification::Decided(Some(Segment2::Line(
+                    LineSeg2::try_new(point(0, 0), point(2, 0)).unwrap(),
+                )));
+                #[cfg(feature = "dispatch-trace")]
+                let query = || {
+                    use hyperreal::dispatch_trace;
+                    dispatch_trace::reset();
+                    let result = dispatch_trace::with_recording(query);
+                    let trace = dispatch_trace::take_trace();
+                    // The spline tests all controls. The Bernstein hull
+                    // test needs only the interior point and its box check.
+                    let spline = matches!(input, CurveGeometry2::Nurbs(_));
+                    assert_eq!(
+                        trace.path_count(
+                            "hyperlimit",
+                            "orient2d",
+                            "exact-word-rational-det2-filter"
+                        ),
+                        if spline { 3 } else { 1 }
+                    );
+                    assert_eq!(
+                        trace.path_count(
+                            "hyperlimit",
+                            "point_in_ordered_aabb2_coordinates",
+                            "exact-rational"
+                        ),
+                        u64::from(!spline)
+                    );
+                    assert_eq!(
+                        trace.path_count(
+                            "hyperlimit",
+                            "resolve_real_sign_direct",
+                            "structural-real-facts"
+                        ),
+                        3
+                    );
+                    result
+                };
+                assert_eq!(query(), expected);
+                assert_eq!(query(), expected);
+            })
+            .certified()
+            .unwrap();
+            after_denial(|| assert_eq!(query(), exhausted));
+        }
     }
 }

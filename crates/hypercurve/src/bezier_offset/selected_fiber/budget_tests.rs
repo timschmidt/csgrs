@@ -902,3 +902,85 @@ fn selected_endpoint_charges_are_scoped_to_the_owning_projection() {
     );
     assert_eq!(query(&first), refused);
 }
+
+/// At the positive root of 2u² = 1 the padded polynomial vanishes, but
+/// its value at 1−u is negative. A refused grid or cancelled row must not
+/// become a zero sign or change the selection used by a later query.
+#[test]
+fn selected_scalar_sign_storage() {
+    use crate::bezier_offset::refuse_matching_row as deny;
+    use crate::test_support::{after_denial, certified, decided_ok};
+    use crate::{CancellationToken, evaluate_with_cancellable_budget};
+
+    let coefficients = [-1, 0, 2, 0, 0, 0, 0].map(Real::from);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parameter = CurveParameter2::from_selected_fiber(selected_parameter(&policy));
+        let sign = || parameter.polynomial_sign(&coefficients, &policy).unwrap();
+        let unavailable = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        assert_eq!(deny::<Vec<Real>, _>(1, 0, sign), unavailable);
+        assert_eq!(deny::<Real, _>(coefficients.len(), 0, sign), unavailable);
+        let exhausted = Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        after_denial(|| assert_eq!(sign(), exhausted));
+        let token = CancellationToken::new();
+        let attempt = evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert_eq!(
+                    crate::storage::interrupt_workspace(
+                        coefficients.len(),
+                        0,
+                        Some(token.clone()),
+                        sign
+                    ),
+                    exhausted
+                );
+            },
+        );
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let reversed = parameter.unit_complement().unwrap();
+        let retry = crate::policy::resolve_certified_value(&policy, |attempt| {
+            [&parameter, &reversed].map(|u| decided_ok(u.polynomial_sign(&coefficients, attempt)))
+        });
+        assert_eq!(certified(retry), [RealSign::Zero, RealSign::Negative]);
+    }
+}
+
+/// The diagonal selection reduces to a square-root sign once. Exterior
+/// evaluation must retain the weight proof even for the constant weight 1.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn selected_scalar_chart_dispatch() {
+    use crate::test_support::point;
+    use hyperreal::dispatch_trace;
+    let row = [-1, 0, 2, 0, 0, 0, 0].map(Real::from);
+    let exterior = CurveParameter2::from(Real::from(-2));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parameter = CurveParameter2::from_selected_fiber(selected_parameter(&policy));
+        dispatch_trace::reset();
+        let outcome = dispatch_trace::with_recording(|| {
+            crate::evaluate_under(policy.predicate_policy(), || {
+                let sign = parameter.polynomial_sign(&row, &policy).unwrap();
+                let image = exterior
+                    .affine_point(3.into(), 1.into(), (-2).into(), 4.into())
+                    .unwrap();
+                (sign, image)
+            })
+        });
+        let trace = dispatch_trace::take_trace();
+        let (sign, image) = outcome.certified().unwrap();
+        assert_eq!(sign, Classification::Decided(RealSign::Zero));
+        assert_eq!(image.coordinates(), Some(&point(-5, 8)));
+        for (operation, path) in [
+            (
+                "selected-fiber-predicate-sign",
+                "retained-diagonal-identity",
+            ),
+            ("algebraic-parameter-sign", "rational-square-root-tower"),
+            ("algebraic-parameter-sign", "retained-interval-sign"),
+        ] {
+            assert_eq!(trace.path_count("hypercurve", operation, path), 1, "{path}");
+        }
+    }
+}

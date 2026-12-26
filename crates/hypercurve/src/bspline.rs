@@ -7,7 +7,7 @@
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
-use crate::rational_bezier_general::project_homogeneous;
+use crate::rational_bezier_general::{project_control_net, project_homogeneous};
 use crate::{HomogeneousControl2, storage};
 
 use hyperreal::Real;
@@ -371,24 +371,10 @@ impl RationalBSplineCurve2 {
         project_homogeneous(&last.weight, || [&last.x, &last.y], policy).map(|end| [start, end])
     }
 
-    /// Returns a finite affine authoring view when it can be certified.
-    pub(crate) fn affine_control_points(&self) -> Option<&[Point2]> {
-        if let Some(points) = self.affine_control_points.get() {
-            return Some(points);
-        }
-        let mut points = Vec::with_capacity(self.homogeneous_controls.len());
-        for control in &self.homogeneous_controls {
-            match project_homogeneous(
-                &control.weight,
-                || [&control.x, &control.y],
-                &CurveContext::STRICT,
-            ) {
-                Classification::Decided(point) => points.push(point),
-                Classification::Uncertain(_) => return None,
-            }
-        }
-        let _ = self.affine_control_points.set(points);
-        self.affine_control_points.get().map(Vec::as_slice)
+    /// Borrow or strictly project the de Boor net. Preserve the first
+    /// failed projection or resource stop for geometric consumers.
+    pub(crate) fn project_affine_controls(&self) -> Classification<&[Point2]> {
+        project_control_net(&self.homogeneous_controls, &self.affine_control_points)
     }
 
     /// Returns the retained homogeneous control weights.

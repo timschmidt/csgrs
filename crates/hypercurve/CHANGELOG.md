@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected-fiber sign queries report a refused polynomial row or table.
+  `CurveParameter2::affine_point` reports refused controls and weights.
+  Homogeneous projection now reports a refused coordinate allocation
+  and leaves the affine control cache available for retry.
+  NURBS and rational Bézier line reductions preserve resource failures
+  instead of treating them as a reason to try a circular fit.
 - Use `CurveParameter2::retained_rational_form` to distinguish a missing
   query from a failed copy. The optional `rational_form_source` adapter is
   deprecated for one release. `CurvePointRationalForm2::into_recipe` moves

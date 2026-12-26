@@ -558,7 +558,7 @@ impl RationalQuadraticBezier2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierPointImageFitRelation>> {
         crate::policy::classify_result_with_work(|| {
-            match weights_known_same_nonzero_sign(self.weights().as_slice(), policy) {
+            match weights_known_same_nonzero_sign(self.weights(), policy) {
                 Some(true) => fit_control_polygon_point_image(&self.control_points(), policy),
                 Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
                 None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -591,7 +591,7 @@ impl RationalQuadraticBezier2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierLineImageFitRelation>> {
         crate::policy::classify_result_with_work(|| {
-            match weights_known_same_nonzero_sign(self.weights().as_slice(), policy) {
+            match weights_known_same_nonzero_sign(self.weights(), policy) {
                 Some(true) => fit_control_polygon_line_image(&self.control_points(), policy),
                 Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
                 None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -601,7 +601,10 @@ impl RationalQuadraticBezier2 {
 }
 
 impl RationalBezier2 {
-    /// Fits this rational Bezier to its exact endpoint line image when possible.
+    /// Reuse an exact line proof or test the finite control hull against
+    /// the endpoint segment. The hull proof requires weights of one strict
+    /// sign. Mixed or zero weights leave that proof unsupported. A refused
+    /// projection blocks the fit and a later call can retry it.
     pub fn fit_exact_line_image(&self) -> crate::ExactCurveResult<BezierLineImageFitRelation> {
         self.fit_exact_line_image_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -641,14 +644,19 @@ impl RationalBezier2 {
                     },
                 )));
             }
-            let weights = self.weights().iter().collect::<Vec<_>>();
-            match weights_known_same_nonzero_sign(&weights, policy) {
+            let weights = self
+                .homogeneous_controls()
+                .iter()
+                .map(|control| control.weight());
+            match weights_known_same_nonzero_sign(weights, policy) {
                 Some(true) => {
-                    let Some(points) = self.affine_control_points() else {
+                    let Some(points) = decided!(
+                        crate::policy::optional_predicate(self.project_affine_controls()),
+                        Ok
+                    ) else {
                         return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
                     };
-                    let controls = points.iter().collect::<Vec<_>>();
-                    fit_control_polygon_line_image(&controls, policy)
+                    fit_control_polygon_line_image(points, policy)
                 }
                 Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
                 None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -775,7 +783,10 @@ impl CertifiedBezierPolyline2 {
 
 /// Check the convex-hull precondition for a rational span. Empty, mixed-sign,
 /// and zero-weight sets fail the test. An undecided sign defers the fit.
-fn weights_known_same_nonzero_sign(weights: &[&Real], policy: &CurveContext) -> Option<bool> {
+pub(crate) fn weights_known_same_nonzero_sign<'a>(
+    weights: impl IntoIterator<Item = &'a Real>,
+    policy: &CurveContext,
+) -> Option<bool> {
     let mut expected = None;
     for weight in weights {
         let sign = real_sign(weight, policy)?;
@@ -834,13 +845,13 @@ fn fit_control_polygon_point_image(
 /// Use convex-hull containment and endpoint continuity to prove segment
 /// coverage. A control outside the segment defeats this sufficient test.
 fn fit_control_polygon_line_image(
-    controls: &[&Point2],
+    controls: &[impl std::borrow::Borrow<Point2>],
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierLineImageFitRelation>> {
-    let Some(start) = controls.first().copied() else {
+    let Some(start) = controls.first().map(std::borrow::Borrow::borrow) else {
         return Err(CurveError::InsufficientVertices);
     };
-    let Some(end) = controls.last().copied() else {
+    let Some(end) = controls.last().map(std::borrow::Borrow::borrow) else {
         return Err(CurveError::InsufficientVertices);
     };
     match is_zero(&start.distance_squared(end), policy) {
@@ -858,7 +869,7 @@ fn fit_control_polygon_line_image(
         .skip(1)
         .take(controls.len().saturating_sub(2))
     {
-        match point_on_line_interval(start, end, &envelope, point, policy) {
+        match point_on_line_interval(start, end, &envelope, point.borrow(), policy) {
             Classification::Decided(true) => {}
             Classification::Decided(false) => {
                 return Ok(Classification::Decided(BezierLineImageFitRelation::NotLine));

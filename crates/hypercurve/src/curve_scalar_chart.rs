@@ -57,6 +57,9 @@ impl CurveParameter2 {
     /// denominator one for every finite scalar parameter, including exterior
     /// values. Evaluation can still block on a parameter without a usable
     /// rational evaluation chart or when its proof exhausts the active budget.
+    /// Refusing storage for the control points, weights or homogeneous net
+    /// blocks line evaluation with [`UncertaintyReason::StorageUnavailable`].
+    /// Scalar arithmetic can allocate separately.
     pub fn affine_point(
         &self,
         x_scale: Real,
@@ -64,27 +67,25 @@ impl CurveParameter2 {
         y_scale: Real,
         y_offset: Real,
     ) -> ExactCurveResult<crate::CurvePoint2> {
+        use crate::policy::{check_curve_work, curve_result_with_work, require_projection};
+        use crate::storage::workspace;
+        use crate::{CurveFamily2::Line, Point2};
+
+        let invalid = |cause| ExactCurveError::invalid(CurveOperation2::Evaluation, Line, cause);
         crate::policy::resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            let source = crate::RationalBezier2::try_new(
-                vec![
-                    crate::Point2::new(x_offset.clone(), y_offset.clone()),
-                    crate::Point2::new(x_offset + x_scale, y_offset + y_scale),
-                ],
-                vec![Real::one(); 2],
-            )
-            .map_err(|cause| {
-                ExactCurveError::invalid(
-                    CurveOperation2::Evaluation,
-                    crate::CurveFamily2::Line,
-                    cause,
-                )
-            })?;
-            crate::curve::curve_evaluation::rational_point(
-                &source,
-                self,
-                crate::CurveFamily2::Line,
-                policy,
-            )
+            let source = curve_result_with_work(|| {
+                let mut controls = require_projection(workspace(2))?;
+                controls.push(Point2::try_new(x_offset.clone(), y_offset.clone())?);
+                controls.push(Point2::try_new(x_offset + x_scale, y_offset + y_scale)?);
+                let mut weights = require_projection(workspace(2))?;
+                weights.resize(2, Real::one());
+                crate::RationalBezier2::try_new(controls, weights)
+            })
+            .map_err(invalid)?;
+            let point =
+                crate::curve::curve_evaluation::rational_point(&source, self, Line, policy)?;
+            check_curve_work().map_err(invalid)?;
+            Ok(point)
         })
         .map(crate::CurveOutcome::into_value)
     }
@@ -296,5 +297,69 @@ impl Curve2 {
             curve: Cow::Owned(curve),
             transport: ParameterTransport::IncidentLine(line),
         })
+    }
+}
+
+/// Evaluate the exterior parameter −2 on (1+3t, 4−2t). Refusing either
+/// input row, either control owner or the projected point must withhold
+/// the image. Retry must still certify the extrapolated point (−5,8).
+#[cfg(test)]
+#[test]
+fn affine_point_storage() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row as deny};
+    use crate::test_support::{after_denial, point};
+    use crate::{CancellationToken, CurveFamily2, Point2, PredicatePolicy, WorkBudget, WorkKind};
+
+    let parameter = CurveParameter2::from(Real::from(-2));
+    let image = || parameter.affine_point(3.into(), 1.into(), (-2).into(), 4.into());
+    let blocked = |reason| {
+        Err(ExactCurveError::blocked(
+            CurveOperation2::Evaluation,
+            CurveFamily2::Line,
+            reason,
+        ))
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let outcome = crate::evaluate_under(policy, || {
+            let storage = blocked(UncertaintyReason::StorageUnavailable);
+            assert_eq!(deny::<Point2, _>(2, 0, image), storage);
+            assert_eq!(deny::<Real, _>(2, 0, image), storage);
+            // Scalar sums can allocate the same layout as the point owner.
+            // Count the prefix before the second control. The projected
+            // coordinates are the final matching allocation on this chart.
+            let second = matching_rows::<(usize, [Real; 2])>(1, || {
+                let start = point(1, 4);
+                drop((start.x() + Real::from(3), start.y() + Real::from(-2)));
+            });
+            let projected = matching_rows::<(usize, [Real; 2])>(1, || drop(image().unwrap())) - 1;
+            assert!(0 < second && second < projected);
+            for skip in [0, second, projected] {
+                assert_eq!(deny::<(usize, [Real; 2]), _>(1, skip, image), storage);
+            }
+        });
+        outcome.certified().unwrap();
+        let exhausted = blocked(UncertaintyReason::BudgetExhausted);
+        after_denial(|| assert_eq!(image(), exhausted));
+        // Interrupt the two inputs and then the homogeneous control net.
+        for skip in 0..3 {
+            let token = CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy,
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    assert_eq!(
+                        crate::storage::interrupt_workspace(2, skip, Some(token.clone()), image),
+                        exhausted
+                    );
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        }
+        let retry = crate::evaluate_under(policy, image)
+            .certified()
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.coordinates(), Some(&point(-5, 8)));
     }
 }

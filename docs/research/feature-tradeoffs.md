@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected signs and affine points (26 December 2026)
+
+Keep the checked polynomial table, affine controls, weights and point
+owners. Refusing any of these allocations could abort the process on
+`0c514e570`. The [audit](rustdoc-audit.md#selected-signs-and-affine-points-26-december-2026)
+records which requests were tested and where the guarantees end.
+
+The first comparison covers sign and point handling before the
+line reduction change. The fiber selects u = α on (u−α)(u+1)² = 0
+with α positive and 2α² = 1. The sign query includes four explicit high zero coefficients.
+Both point queries build (1+3t, 4−2t). Times are median microseconds
+per 20 warm release calls including drop, over 30 alternating process
+pairs on CPU 13 during other builds. Requests and cumulative bytes
+per call stayed the same in both revisions under both policies.
+
+| Query | STRICT | APPROXIMATE_512 | Requests | Bytes requested |
+| --- | ---: | ---: | ---: | ---: |
+| Sign of 2u²−1 | 640.75 → 630.63 | 621.28 → 618.67 | 239 | 15,212 |
+| Point at t = −2 | 114.12 → 112.22 | 111.32 → 108.76 | 38 | 2,560 |
+| Point at t = u | 43.58 → 44.73 | 42.75 → 43.62 | 13 | 1,960 |
+
+The selected point took longer in both samples. Its bounds were
+inspected outside the timed calls. Recheck on an idle machine when
+extending refusal handling to other point consumers. Development test
+executable text grew from 46,588,227 to 46,633,419 bytes. This probe
+does not measure peak memory or shipped artifact size.
+
+A separate native debug comparison covers the complete production
+change. For (2t,0) on [0,1], a clamped quadratic NURBS and the same
+rational Bézier span both retained the exact ordered line, certified
+receipt and dispatch trace. Reading weights and controls directly
+removed temporary arrays. Each count held for four trials per policy.
+
+| Reduction | Cold requests | Cold bytes | Warm requests | Warm bytes |
+| --- | ---: | ---: | ---: | ---: |
+| NURBS | 5 → 4 | 480 → 336 | 0 → 0 | 0 → 0 |
+| Rational Bézier | 9 → 6 | 736 → 544 | 4 → 2 | 256 → 208 |
+
 ### Retained rational queries (26 December 2026)
 
 Keep the [fallible inspection path](../MIGRATIONS.md#retained-rational-queries-2026-12-26).

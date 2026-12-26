@@ -61446,6 +61446,178 @@ Local evidence branch `rustdoc-selected-recipes-20261226` at
 `docs/evidence/2026-12-26-selected-recipes`
 (158 files, 985,261 bytes, digest `2e0edec8b12945703421cedd0b0281cd2f5162c2c7fbf7816222708ff5854207`).
 
+## Selected signs and affine points (26 December 2026)
+
+**Scope.** Started from `0c514e5704cbf15eb261575bc5020319d9a8fe0d`.
+P6, P9–P11, P14–P15, P17–P20 and P35–P37 apply to polynomial
+signs in a retained fiber, affine evaluation at finite parameters,
+projection, failure propagation and retry. Read the following
+Hypercurve files in full.
+
+- `crates/hypercurve/src/selected_scalar.rs`
+  (`f557aac9932371888755313d05e879edfe3c46d2794787d30715cfd11f1007b4`).
+  A Bézier parameter, rational point query, selected fiber and
+  recursive projective value keep their own predicates. For a
+  selected fiber the polynomial acts on u in (α,u). The checked
+  one-row grid preserves ascending powers and explicit zeros.
+  Poll work before and after copying, then use the existing sign
+  authority. Mixed comparisons reverse order when needed. Strict
+  separation still needs ordered endpoints and a certified open gap.
+- `crates/hypercurve/src/curve_scalar_chart.rs`
+  (`56e9fee08f34f721520905856c6c316b181c77aa38a9d48733d2e26e872c0a84`).
+  The finite chart checks source incidence before transporting a
+  parameter unchanged, by reflection or onto a proved line.
+  `affine_point` instead evaluates an affine map on the scalar
+  itself. Two unit weights permit extrapolation. Both controls,
+  their coordinates and the weight row now use fallible storage.
+  Work denial before construction or publication blocks evaluation.
+- `crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs`
+  (`a8fb2457fdd8814f96a8e112c74a8aee4a101c788ab9c8c188b3af323541b0e9`).
+  The repeated foreign root at −1 tests saturation independently
+  of the selected positive root. The tests distinguish a common
+  authority from independently built fields, including concurrent
+  imports, nested observations and unwinding. Refined bounds and
+  diagonal identities must not bypass denied work. A qualified
+  comparison of independent degree-135 equations remains separate
+  from certified ordering of close roots over a common base.
+- `crates/hypercurve/src/curve_evaluation.rs`
+  (`894f459166ceb0a2c7b317d6663127fa9c55d31b427e9da946d87285823a651d`).
+  Retained ranges use the original chart even after reversal.
+  Native knot evaluations defer to the requested side. Common
+  weight sign only protects the unit domain. The evaluator checks
+  the actual denominator outside it. Exact chords need incidence
+  or a valid affine parameter, including for zero requested
+  derivatives. A retained analytic parallel allows a first
+  derivative on the supported source charts. Some map grids,
+  promoted controls and derivative vectors still allocate directly.
+- `crates/hypercurve/src/storage.rs`
+  (`2cc51942a4e966d7c23fd9124cac413129a61ecbba8203f065e9a284fd101f85`).
+  The workspace reserves slots before copying a row. The test
+  interrupt matches lengths on one thread. A reservation alone
+  supplies neither a work poll nor a bound on nested scalar storage.
+- `crates/hypercurve/src/point.rs`
+  (`a000fbfe78da915e063a28eeed5f56920c66657d210c194e620dae82a866782d`).
+  A handle shares both coordinates. `try_new` can refuse this
+  allocation. Ordinary construction and interpolation still use
+  infallible owners. Address identity is local to a live allocation.
+  A negative structural equality result may leave geometric
+  coincidence undecided.
+- `crates/hypercurve/src/point/equality_tests.rs`
+  (`88b4ab4b1775ea444e06b080d0c28bf340b3f49d8b77d0a22ce4cddc24122255`).
+  Integer offsets under a shared translation and nonzero scale
+  give an independent oracle. Tiny displacements, symbolic zeros,
+  warmed intervals, abort signals and concurrent comparisons
+  exercise the limits of the inexpensive equality check.
+- `crates/hypercurve/src/straight_skeleton/path.rs`
+  (`2eff8be34348c34d32906d1ccfa39c6c1a56ba5677cc5f64cf98d1983222ba90`).
+  Each original edge needs a primitive support. An authored
+  higher-order line also needs a traversal proof. The circle
+  fallback now receives the NURBS projection failure and stops
+  on denied work or storage. A control at infinity still allows
+  the single-span conic proof. The path's segment vector still
+  reserves storage infallibly before reducing its first edge.
+
+Reviewed the changed projection, construction and cache paths in
+`crates/hypercurve/src/rational_bezier_general.rs`, including calls
+from subdivision, rational quadratic and B-spline evaluation.
+After the original weight and division checks, a refused point
+owner now gives storage uncertainty. Traced the corresponding
+paths in `crates/hypercurve/src/bspline.rs`,
+`crates/hypercurve/src/nurbs.rs` and
+`crates/hypercurve/src/bezier_fit.rs`. Both nets use one strict
+projector. It polls before reuse and before publishing the full
+row. Public optional accessors still give no reason for absence.
+The internal fits read weights in control order without constructing
+a separate array. A common nonzero sign permits the hull proof.
+The Bézier fit borrows points directly for the endpoint and
+containment tests. An existing exact line proof still takes priority.
+These four files received targeted review.
+
+**Acceptance witnesses.** The parent aborted in separate host
+processes on a 24-byte table, 336-byte polynomial row, 16-byte
+control list and 96-byte weight row. Backtraces confirmed three
+104-byte point owners, at the two controls and the projected
+result. Some scalar additions request the same layout. The tests
+count the matching prefix and the final request on each target.
+The scalar allocation in `Rational::from_parts_raw` remains open.
+
+- `selected_scalar_sign_storage` refuses both table and row and
+  cancels a copy. Retry at positive u with 2u² = 1 certifies zero
+  for 2u²−1 and a negative sign at 1−u.
+- `affine_point_storage` refuses the five input and result
+  allocations and cancels during each of three buffer reservations.
+  Both policies certify (−5,8) at t = −2 after retry.
+- `projected_point_storage` refuses each control in a homogeneous
+  quadratic. No partial net enters the cache. The midpoint remains
+  (1,4/3) before and after recovering all three controls.
+- `selected_scalar_chart_dispatch` pins one diagonal identity,
+  one square-root sign and one exterior weight check under both
+  policies. The [release comparison](feature-tradeoffs.md#selected-signs-and-affine-points-26-december-2026)
+  matched all six observed signs, coordinates or bounds, receipts,
+  dispatch traces and allocation totals. Selected point construction
+  took slightly longer. Bounds alone cannot certify point identity.
+
+
+- `cold_line_projection` reproduces a failure seen after the point
+  owner fix. Refusing the first projected NURBS point gave a decided
+  absence of a primitive, then retry produced the exact line. For
+  both a clamped quadratic NURBS and its rational Bézier counterpart
+  the test now interrupts the net reservation, refuses that row and
+  each of three points, and certifies the directed image of (2t,0)
+  on [0,1] twice under each policy. A warm cache cannot bypass
+  denied work. Each fit resolves three weight signs. The NURBS
+  screen takes three orientations and the Bézier proof takes one
+  orientation and one box test. This checks reduction before the
+  traversal proof.
+
+**Documentation checks.** The audit has exact path references to
+all 3,477 tracked Rust files. Of 5,196 paths, only the three audit
+documents lack such a reference. The source scan found literal documentation
+on 100,257 of 102,018 declarations, including 1,250 of 1,250 block
+locals. The same 1,761 names needed separate checks on the parent.
+There are 1,758 out-of-line declarations referring to 1,451 distinct
+files with inner documentation and three README inclusions. Among
+898 declarations in the eight edited Rust sources, all five flagged
+modules had inner documentation. The interval inventory now includes
+an existing quartic storage test previously absent from its candidates.
+All 440 reviewed rows stayed intact and 13 inventory tests passed.
+
+With warnings denied, private Rustdoc and links passed for Hypercurve
+with all features and without defaults (4,089 and 3,737 pages) and
+all-feature HyperBREP (1,747). Checked 606 public Hypercurve pages
+and 4,792 private test pages for links, 3,465 fields, 62 rendered
+passages and all five new tests in expansion. The final test list
+matched the expansion with 3,148 documented tests. The hidden test
+inventory had no absent sources. The raw JSON check reported 1,784
+derived trait members without attached prose. The HTML check flagged
+110 generated equality checks across the 767 pages inspected. All
+were `Eq::assert_fields_are_eq`. The annotated companion and index
+verified separately. The source and rendered inventories do not
+establish repository-wide semantic review.
+
+**Targeted validation.** The initial debug wrapper reused an
+instrumented test binary from the parent experiment. The expansion
+check caught the mismatch. Rebuilt the unit suite in an independent
+target and checked the final test list again after adding dispatch
+counts. All-feature library and test Clippy passed for Hypercurve
+and HyperBREP with warnings denied. Workspace formatting, both
+consumer library checks (Hyperpath and csgrs), Hypercurve fuzz
+compilation and patch replay passed. The repository owner waived
+the full workflow matrix for this session.
+
+Passed 428 selected Hypercurve unit tests each in debug and release,
+424 without default features and six on WASI. The debug consumer
+run passed 196 Hypercurve integrations, 16 HyperBREP integrations,
+13 persistence tests, 21 doctests across both crates, 557 Hyperpath
+tests and three csgrs SVG replay tests. Release integrations passed
+375 Hypercurve and 55 HyperBREP cases. Both native profiles finished
+both stationary PH offset chains. Counts exclude duplicate runs.
+
+Local evidence branch `rustdoc-fiber-charts-20261226` at
+`6f20cbdaff9d3c503860bb51501bdb4a0c190d85` retains
+`docs/evidence/2026-12-26-fiber-charts`
+(176 files, 1,300,169 bytes, digest `796f0332d77e9a98370131974a330e2428d7a3108e380d6a95a47f2d5bc52440`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61871,9 +62043,18 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [retained rational queries](#retained-rational-queries-26-december-2026)
-into the selected-fiber polynomial row in `crates/hypercurve/src/selected_scalar.rs`
-and the two controls and weights in `crates/hypercurve/src/curve_scalar_chart.rs`.
+Follow [selected signs and affine points](#selected-signs-and-affine-points-26-december-2026)
+into the equal-weight paths in `crates/hypercurve/src/bezier_moment.rs`
+and control collection in `crates/hypercurve/src/bezier_flatten.rs`.
+Exercise a cold net, refused storage, cancellation and retry.
+Check for lost failure reasons in the line-contact, endpoint
+parameter and axis monotonicity proofs in
+`crates/hypercurve/src/rational_bezier_general.rs`, then follow
+the algebraic chord and cusp semicircle callers.
+Check the initial path segment vector and the separate traversal proof.
+Review the polynomial point map and derivative buffers in
+`crates/hypercurve/src/curve_evaluation.rs` and the shared rational
+owner in `crates/hyperreal/src/rational/arithmetic.rs`.
 Exercise refusal in the direct rational-image, paired-query and
 fiber grid copies in `crates/hyperbrep/src/persistence/planar_points.rs`.
 Check boxed records, JSON interning, detached point sources, root copies

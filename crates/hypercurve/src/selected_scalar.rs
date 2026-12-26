@@ -66,7 +66,9 @@ impl SelectedScalar2 {
         }
     }
 
-    /// Replays a scalar polynomial in this value's existing exact field.
+    /// Replays ascending power coefficients in this value's exact field.
+    /// On a selected fiber the polynomial depends only on the second
+    /// variable. Refusal of its single row or table withholds the sign.
     pub(crate) fn polynomial_sign(
         &self,
         coefficients: &[Real],
@@ -78,10 +80,15 @@ impl SelectedScalar2 {
                 parameter,
                 policy,
             ),
-            Self::SelectedFiber(parameter) => parameter.predicate_sign(
-                &hypersolve::BivariatePolynomial::new(vec![coefficients.to_vec()]),
-                policy,
-            ),
+            Self::SelectedFiber(parameter) => {
+                let predicate = decided!(
+                    crate::policy::classify_with_work(|| {
+                        crate::storage::bivariate_rows(std::iter::once(coefficients))
+                    }),
+                    Ok
+                );
+                parameter.predicate_sign(&predicate, policy)
+            }
             Self::RecursiveProjective(parameter) => parameter.polynomial_sign(coefficients, policy),
             Self::Polynomial(parameter) => parameter.polynomial_sign(coefficients, policy),
         }

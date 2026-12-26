@@ -1905,18 +1905,10 @@ impl RationalBezier2 {
     /// a storage refusal distinct from an interior control at infinity so a
     /// native span consumer can decide whether specialization may be skipped.
     pub(crate) fn project_affine_controls(&self) -> Classification<&[Point2]> {
-        if let Some(points) = self.data.affine_control_points.get() {
-            return Classification::Decided(points);
-        }
-        let mut points = decided!(crate::storage::workspace(self.homogeneous_controls().len()));
-        for control in self.homogeneous_controls() {
-            points.push(decided!(project_homogeneous(
-                &control.weight,
-                || [&control.x, &control.y],
-                &CurveContext::STRICT,
-            )));
-        }
-        Classification::Decided(self.data.affine_control_points.get_or_init(|| points))
+        project_control_net(
+            self.homogeneous_controls(),
+            &self.data.affine_control_points,
+        )
     }
 
     /// Borrow the line whose normalized affine parameterization was preserved by construction.
@@ -2082,6 +2074,7 @@ impl RationalBezier2 {
     ///
     /// An unresolved domain or projection returns the evaluation blocker,
     /// including a zero homogeneous denominator at the requested parameter.
+    /// A refused coordinate allocation reports [`UncertaintyReason::StorageUnavailable`].
     pub fn point_at(&self, parameter: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_with_policy(parameter, &crate::policy::principal_context())
     }
@@ -7248,8 +7241,33 @@ fn real_nonnegative_integer_power(base: &Real, mut exponent: usize) -> Real {
     result
 }
 
+/// Borrow the affine view of one immutable Bernstein or de Boor net.
+/// Use strict projection even inside a provisional query. A pole, unresolved
+/// division, denied work or refused storage leaves a cold cache retryable.
+/// Concurrent readers can publish only complete views of the same controls.
+pub(crate) fn project_control_net<'a>(
+    controls: &[HomogeneousControl2],
+    cache: &'a OnceLock<Vec<Point2>>,
+) -> Classification<&'a [Point2]> {
+    decided!(crate::policy::decided_after_work(()));
+    if let Some(points) = cache.get() {
+        return Classification::Decided(points);
+    }
+    let mut points = decided!(crate::storage::workspace(controls.len()));
+    for control in controls {
+        points.push(decided!(project_homogeneous(
+            &control.weight,
+            || [&control.x, &control.y],
+            &CurveContext::STRICT,
+        )));
+    }
+    let points = decided!(crate::policy::decided_after_work(points));
+    Classification::Decided(cache.get_or_init(|| points))
+}
+
 /// Project only after the denominator is decided nonzero. Numerators may be
 /// borrowed from retained controls or evaluated on demand without cloning them.
+/// A refused point owner withholds both coordinates after division.
 pub(crate) fn project_homogeneous<T: AsRef<Real>>(
     weight: &Real,
     numerators: impl FnOnce() -> [T; 2],
@@ -7275,7 +7293,9 @@ pub(crate) fn project_homogeneous<T: AsRef<Real>>(
             return Classification::Uncertain(UncertaintyReason::from_real_division(error));
         }
     };
-    Classification::Decided(Point2::new(x, y))
+    Point2::try_new(x, y)
+        .map(Classification::Decided)
+        .unwrap_or_else(crate::policy::projection_failure)
 }
 
 /// Project only the endpoints of a positive-degree homogeneous net. Interior
@@ -7568,6 +7588,36 @@ mod tests {
             });
             assert_eq!(query(), Classification::Decided(true));
         }
+    }
+
+    /// A refused coordinate owner must leave the affine net unpublished.
+    /// The homogeneous net (0,0,1), (2,4,2), (2,0,1) still gives
+    /// (1,4/3) at its midpoint, before and after caching all three controls.
+    #[test]
+    fn projected_point_storage() {
+        use crate::bezier_offset::refuse_matching_row as deny;
+        use crate::test_support::{decided, point};
+        let curve = RationalBezier2::from_homogeneous_controls(vec![
+            HomogeneousControl2::new(r!(0), r!(0), r!(1)),
+            HomogeneousControl2::new(r!(2), r!(4), r!(2)),
+            HomogeneousControl2::new(r!(2), r!(0), r!(1)),
+        ])
+        .unwrap();
+        let midpoint = || curve.point_at(&r!(1 / 2)).unwrap();
+        let expected = Point2::new(r!(1), r!(4 / 3));
+        for skip in 0..3 {
+            assert_eq!(
+                deny::<(usize, [Real; 2]), _>(1, skip, || curve.project_affine_controls()),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(curve.data.affine_control_points.get().is_none());
+            assert_eq!(midpoint(), expected);
+        }
+        assert_eq!(
+            decided(curve.project_affine_controls()),
+            [point(0, 0), point(1, 2), point(2, 0)]
+        );
+        assert_eq!(midpoint(), expected);
     }
 
     /// For weights 1,2,3,4 the denominator is 1+3t. At zero the
