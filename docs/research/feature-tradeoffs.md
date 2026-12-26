@@ -14,6 +14,79 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected root witnesses and image guards (26 December 2026)
+
+**Keep for typed failure and exact retry.** The
+[guard audit](rustdoc-audit.md#selected-root-witnesses-and-image-guards-26-december-2026)
+closes the three aborts left by the preceding coefficient change.
+Recheck the cost of recursive sign classification and shared owner
+storage when extending the remaining optional paths.
+
+On x86-64 Linux, Rust 1.95.0, optimized default features, the following
+raw exports used fewer allocations than `e6461492c`. Counts and
+cumulative requests were unchanged for the other six fixtures.
+Requested peak and retained bytes matched for every raw save, and
+each released its allocations on drop.
+
+| Fixture | Allocations | Cumulative requested bytes |
+| --- | ---: | ---: |
+| Selected coefficient square root | 7,816 → 7,232 | 414,052 → 397,700 |
+| Nonlinear image | 215 → 189 | 22,084 → 21,028 |
+
+**Memory exception.** Repeated the [coefficient workload](#selected-point-coefficient-storage-26-december-2026)
+in 16 fresh process pairs per fixture. One worker constructed the
+source, exported raw and JSON, loaded, validated and re-encoded the
+model, held all four objects and dropped them, then repeated the
+cycle. No increase in allocation or reallocation counts, cumulative
+requests or requested peak, retained or residual bytes.
+
+`cumulative.log` retains the earlier charges against `2b16cad2d`.
+For each fixture, pass and metric, charge the larger positive
+difference against the freshly measured parent or the preceding
+recorded maximum. Apply the same cumulative caps of 5% of the
+original maximum and 512 heap or 4,096 stack bytes, whichever is
+smaller. A zero baseline permits no growth. Largest additional
+glibc usable charges were 224 bytes at peak, 128 retained and 96
+after drop. Largest cumulative charges were 288, 160 and 96 bytes,
+leaving 224, 352 and 416 bytes on those rows. Stack increases for
+the paired query, translated pair, selected root and sixth root
+were 240, 160, 144 and 144 bytes, leaving 1,290, 1,384, 1,454 and
+1,454 bytes. The earlier 48-byte cubic fiber charge remains.
+
+Usable heap peaked at 242,456 bytes and stack at 57,016, leaving
+over half of the respective 1 MiB and 2 MiB allowances free. Stack
+watermarks scan bytes from worker startup through return, excluding
+pthread teardown. No scan was censored. Unwritten stack space can
+escape detection. These limits exclude RSS, allocator metadata,
+concurrent execution and recovery costs beyond the measured cycles.
+Refusal and retry tests check outcomes separately.
+
+The 23 Rust files gained 552 lines net, including tests. Nightly
+monomorphization estimates rose from 529,469 to 530,728 in Hypersolve
+and from 1,801,756 to 1,802,036 in Hypercurve with SVG and triangulation.
+Instantiations changed by +12 and −18. Archive object text grew by
+10,971 and 9,799 bytes and data changed by −152 and +1,272. Stable
+development section totals fell by 12,296 bytes for spline replay,
+8,224 for archive limits and 8,200 for selected archive. No shipped
+image was measured.
+
+On a shared Xeon E5-2680 v2, three series of six alternating pairs
+on logical CPU 12 compared 500 warm raw saves per fixture excluding
+drop. Nonlinear image medians fell by 2.94%, 18.80% and 2.56%.
+Across 23 archive benchmarks with matching checksums, median changes
+ranged from −4.05% to +12.34%, −7.29% to +34.18% and −5.77% to
++3.82%. Replay of 16 cuts took 6.77%, 4.04% and 2.57% longer.
+Recheck that path before extending the replay work.
+
+On CPU 14, four alternating pairs matched outcome counts on nine
+algebraic fiber cases and eleven Bézier parameter cases. Median
+changes ranged from −4.48% to +0.72% and −1.42% to +4.20%
+respectively. Boundary root isolation was slower in all four pairs.
+Development section totals changed by +4,096 and −12,288 bytes.
+On CPU 10 the 200 operation steps totaled 138.90 seconds on the
+parent, 182.74 during a busy build and 148.14 on repeat. These
+runs establish neither a general speedup nor runtime parity.
+
 ### Selected point coefficient storage (26 December 2026)
 
 **Keep for typed failure and retry.** The [coefficient audit](rustdoc-audit.md#selected-point-definitions-and-coefficient-storage-26-december-2026)

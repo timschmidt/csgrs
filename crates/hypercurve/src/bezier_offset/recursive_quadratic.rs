@@ -30,6 +30,7 @@ pub(super) fn recursive_quadratic_pair_value(
             product: zero,
         },
     )
+    .ok()
 }
 
 /// Transport both numerators and their common denominator through the same axis and extension
@@ -577,14 +578,17 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
 }
 
 /// Embed the retained rational image in a one-parameter base field.
-/// Keep the original signed weight. A failed tensor or field construction
-/// leaves this compact representation unavailable.
+/// Keep the original signed weight. A missing representation permits another
+/// proof. Propagate a refused coordinate row or exhausted reduction.
 pub(super) fn recursive_projective_algebraic_point_source(
     point: &RationalBezierAlgebraicPointImage2,
-) -> Option<BezierRecursiveQuadraticProjectivePoint2> {
+) -> Classification<Option<BezierRecursiveQuadraticProjectivePoint2>> {
     let sources = vec![point.parameter().clone()];
-    let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()])?;
-    let field = RecursiveQuadraticField::base(sources, one.clone(), one)?;
+    let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()])
+        .expect("one constant coefficient");
+    let Some(field) = RecursiveQuadraticField::base(sources, one.clone(), one) else {
+        return Classification::Decided(None);
+    };
     recursive_projective_point_source_in_field(
         &field,
         &BezierRecursiveProjectivePointSource2::Algebraic(point.clone()),
@@ -723,7 +727,8 @@ pub(super) fn recursive_projective_point_source(
                 | BezierRecursiveProjectivePointSource2::Recursive(_)) => {
                     let source = match source {
                         BezierRecursiveProjectivePointSource2::Algebraic(source) => {
-                            let Some(source) = recursive_projective_algebraic_point_source(&source)
+                            let Some(source) =
+                                decided!(recursive_projective_algebraic_point_source(&source), Ok)
                             else {
                                 return Ok(Classification::Decided(None));
                             };
@@ -830,7 +835,10 @@ pub(super) fn embed_recursive_projective_point_sources<const N: usize>(
     let mut represented = Vec::with_capacity(N + 2);
     represented.extend([authority.center, authority.support_center]);
     for source in sources {
-        if let Some(point) = recursive_projective_point_source_in_field(&field, &source) {
+        if let Some(point) = decided!(
+            recursive_projective_point_source_in_field(&field, &source),
+            Ok
+        ) {
             represented.push(point);
             continue;
         }
@@ -839,7 +847,9 @@ pub(super) fn embed_recursive_projective_point_sources<const N: usize>(
                 return Ok(Classification::Decided(None));
             }
             BezierRecursiveProjectivePointSource2::Algebraic(algebraic) => {
-                let Some(point) = recursive_projective_algebraic_point_source(&algebraic) else {
+                let Some(point) =
+                    decided!(recursive_projective_algebraic_point_source(&algebraic), Ok)
+                else {
                     return Ok(Classification::Decided(None));
                 };
                 point
@@ -903,43 +913,63 @@ pub(super) fn embed_recursive_projective_point_sources<const N: usize>(
 /// existing quadratic tower. Algebraic points are admitted only when their
 /// selected parameter is already one of the base axes; adding an unrelated
 /// root would destroy the tower's correlation and belongs in the represented
-/// tensor fallback instead.
+/// tensor fallback instead. Propagate work and storage refusals during
+/// coordinate import before attempting a different field or projection.
 pub(super) fn recursive_projective_point_source_in_field(
     field: &RecursiveQuadraticField,
     source: &BezierRecursiveProjectivePointSource2,
-) -> Option<BezierRecursiveQuadraticProjectivePoint2> {
-    match source {
-        BezierRecursiveProjectivePointSource2::Exact(point) => {
+) -> Classification<Option<BezierRecursiveQuadraticProjectivePoint2>> {
+    let point = match source {
+        BezierRecursiveProjectivePointSource2::Exact(point) => (|| {
             Some(BezierRecursiveQuadraticProjectivePoint2 {
                 x: field.constant(point.x().clone())?,
                 y: field.constant(point.y().clone())?,
                 denominator: field.constant(Real::one())?,
             })
-        }
+        })(),
         BezierRecursiveProjectivePointSource2::Algebraic(point) => {
             let (base, _) = field.base_and_extension_path();
-            let axis = base
+            let Some(axis) = base
                 .sources
                 .iter()
-                .position(|source| source == point.parameter())?;
-            let (x, y, denominator) = point.retained_coordinate_polynomials()?;
+                .position(|source| source == point.parameter())
+            else {
+                return Classification::Decided(None);
+            };
+            let Some((x, y, denominator)) = point.retained_coordinate_polynomials() else {
+                return Classification::Decided(None);
+            };
             let value = |coefficients: &[Real]| {
+                if coefficients.is_empty() {
+                    return Err(UncertaintyReason::Unsupported);
+                }
+                // A matched axis and nonempty powers establish a valid tensor:
+                // all other extents are one. Only storage can prevent its
+                // construction or the three zero radical coefficients.
                 let polynomial = DenseTensorPolynomial::from_axis_polynomial(
                     base.sources.len(),
                     axis,
                     coefficients,
-                )?;
-                RecursiveQuadraticValue::from_base(
-                    base.clone(),
-                    TwoSquareRootExpression::from_rational(polynomial)?,
                 )
+                .ok_or(UncertaintyReason::StorageUnavailable)?;
+                let expression = TwoSquareRootExpression::from_rational(polynomial)
+                    .ok_or(UncertaintyReason::StorageUnavailable)?;
+                RecursiveQuadraticValue::from_base(base.clone(), expression)
             };
-            BezierRecursiveQuadraticProjectivePoint2 {
-                x: value(x)?,
-                y: value(y)?,
-                denominator: value(denominator)?,
+            let embed = || -> Result<_, UncertaintyReason> {
+                Ok(BezierRecursiveQuadraticProjectivePoint2 {
+                    x: value(x)?,
+                    y: value(y)?,
+                    denominator: value(denominator)?,
+                })
+            };
+            match embed() {
+                Ok(point) => point.lifted_to(field),
+                Err(reason) if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
+                }
+                Err(_) => None,
             }
-            .lifted_to(field)
         }
         BezierRecursiveProjectivePointSource2::Recursive(point) => point
             .lifted_to(field)
@@ -982,7 +1012,8 @@ pub(super) fn recursive_projective_point_source_in_field(
                     _ => None,
                 }
             }),
-    }
+    };
+    Classification::Decided(point)
 }
 
 /// Recovers a finite parameter on a certified nonsingular quadratic conic.
@@ -1151,13 +1182,17 @@ pub(super) fn recursive_projective_evidence_points(
     };
     let mut represented = Vec::with_capacity(sources.len());
     for source in &sources {
-        if let Some(point) = recursive_projective_point_source_in_field(&field, source) {
+        if let Some(point) = decided!(
+            recursive_projective_point_source_in_field(&field, source),
+            Ok
+        ) {
             represented.push(point);
             continue;
         }
         let source_point = match source {
             BezierRecursiveProjectivePointSource2::Algebraic(point) => {
-                let Some(point) = recursive_projective_algebraic_point_source(point) else {
+                let Some(point) = decided!(recursive_projective_algebraic_point_source(point), Ok)
+                else {
                     return Ok(Classification::Decided(None));
                 };
                 point
@@ -1545,9 +1580,10 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
         // Keep the radical-formula fast path when the orientation is cheap,
         // but never let this optional representation choice dominate the
         // exact opposite-sign bracket authority.
-        let leading_sign = quadratic
-            .bounded_interval_sign(0..=16)
-            .filter(|sign| *sign != RealSign::Zero);
+        let Classification::Decided(leading_sign) = quadratic.bounded_interval_sign(0..=16) else {
+            return None;
+        };
+        let leading_sign = leading_sign.filter(|sign| *sign != RealSign::Zero);
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
             eprintln!("strict unit crossing stage=leading-sign sign={leading_sign:?}");

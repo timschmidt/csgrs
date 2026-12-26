@@ -2562,28 +2562,32 @@ impl BezierAlgebraicChord2 {
                 });
                 let bounded_exact_pass = policy.has_bounded_exact_predicate_budget();
                 let bounded_steps = if bounded_exact_pass { 128 } else { 512 };
-                let retained_sign = retained_value.as_ref().and_then(|value| {
+                let retained_sign = if let Some(value) = retained_value.as_ref() {
                     if value.is_structurally_zero() {
                         Some(RealSign::Zero)
-                    } else {
-                        value
-                            .exact_real_value_with_retained_witnesses()
-                            .and_then(|value| {
-                                value.immediate_sign().or_else(|| {
-                                    value
-                                        .certified_sign_until(
-                                            if policy.has_bounded_exact_predicate_budget() {
-                                                -128
-                                            } else {
-                                                -512
-                                            },
-                                        )
-                                        .sign()
-                                })
+                    } else if let Some(sign) = value
+                        .exact_real_value_with_retained_witnesses()
+                        .and_then(|value| {
+                            value.immediate_sign().or_else(|| {
+                                value
+                                    .certified_sign_until(
+                                        if policy.has_bounded_exact_predicate_budget() {
+                                            -128
+                                        } else {
+                                            -512
+                                        },
+                                    )
+                                    .sign()
                             })
-                            .or_else(|| value.bounded_interval_sign(0..=bounded_steps))
+                        })
+                    {
+                        Some(sign)
+                    } else {
+                        decided!(value.bounded_interval_sign(0..=bounded_steps), Ok)
                     }
-                });
+                } else {
+                    None
+                };
                 if let Some(sign) = retained_sign {
                     Classification::Decided(sign)
                 } else if let Some(value) = retained_value

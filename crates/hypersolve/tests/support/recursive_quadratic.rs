@@ -557,14 +557,15 @@ pub fn generator(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
 }
 
 /// A sparse-coefficient value over a rank-one base. Every polynomial is
-/// supplied in ascending powers of the selected source axis.
+/// supplied in ascending powers of the selected source axis. Preserve
+/// the failed reduction reason for callers testing bounded arithmetic.
 pub fn axis_value(
     field: &RecursiveQuadraticField,
     rational: &[Real],
     first: &[Real],
     second: &[Real],
     product: &[Real],
-) -> Option<RecursiveQuadraticValue> {
+) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
     RecursiveQuadraticValue::from_base(
         base_arc(field),
         TwoSquareRootExpression {

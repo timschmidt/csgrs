@@ -115,6 +115,78 @@ fn fiber_equation_moves_into_the_archive() {
     assert_eq!(loaded.to_json().unwrap(), model.to_json().unwrap());
 }
 
+/// For t > 0 with 2t² = 1, retain (x+x², y) of (7−2t, 3+t²).
+/// The guard proof imports the linear x coordinate before reducing y.
+/// Refuse the coordinate, remainder, integer rows and interval boxes
+/// for the weight and sign in turn. Preserve each cause before fallback.
+#[test]
+fn nonlinear_image_guard_refusal_stops_export() {
+    use hyperbrep::{BuildError, GeometryError, ModelBuilder, Pcurve};
+    use hypercurve::{
+        BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
+        BezierParameterPolynomial, Curve2, CurvePointDefinition2, ExactCurveError, Point2,
+        RationalMap2, UncertaintyReason,
+    };
+    use hypersolve::BivariatePolynomial;
+    use std::alloc::Layout;
+    let t = BezierAlgebraicParameter2::try_isolate(
+        BezierParameterPolynomial::try_new_power_basis([-1, 0, 2].map(Real::from).to_vec())
+            .unwrap(),
+        BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+    )
+    .unwrap();
+    let source = CurvePointDefinition2::RationalExpression {
+        parameter: BezierParameter2::Algebraic(t),
+        x_numerator: vec![7.into(), (-2).into()],
+        y_numerator: vec![3.into(), 0.into(), 1.into()],
+        denominator: vec![1.into()],
+    }
+    .into_point()
+    .unwrap();
+    let map = RationalMap2::new(
+        [
+            BivariatePolynomial::new(vec![vec![0.into()], vec![1.into()], vec![1.into()]]),
+            BivariatePolynomial::new(vec![vec![0.into(), 1.into()]]),
+        ],
+        BivariatePolynomial::new(vec![vec![1.into()]]),
+    );
+    let point = source.rational_image(&map).unwrap();
+    let mut builder = ModelBuilder::new();
+    let line = Curve2::try_line(point.clone(), Point2::from_values(3, 1).into()).unwrap();
+    builder.pcurve(Pcurve::new(line)).unwrap();
+    let model = builder.finish().unwrap();
+    let expected = model.to_json().unwrap();
+    let layout = Some(Layout::array::<Real>(2).unwrap());
+    for skip in 0..=5 {
+        let definition = test_allocation::refuse(layout, skip, || point.definition());
+        assert!(
+            matches!(definition, Err(ExactCurveError::Blocked(b))
+            if b.reason() == UncertaintyReason::StorageUnavailable),
+            "definition row {skip}"
+        );
+        let raw = test_allocation::refuse(layout, skip, || model.to_raw());
+        assert!(
+            matches!(raw, Err(PersistenceError::Build(BuildError::Geometry(
+            GeometryError::PlanarCurve(ExactCurveError::Blocked(b))
+        ))) if b.reason() == UncertaintyReason::StorageUnavailable),
+            "archive row {skip}"
+        );
+        let loaded = model.to_raw().unwrap().validate().unwrap();
+        let start = loaded.pcurves().next().unwrap().geometry().curve().start();
+        assert!(start.coincides_with(&point).unwrap());
+        let CurvePointDefinition2::RationalImage {
+            source: prior,
+            map: retained,
+        } = start.definition().unwrap()
+        else {
+            panic!("missing rational image")
+        };
+        assert_eq!(retained, map);
+        assert!(prior.coincides_with(&source).unwrap());
+        assert_eq!(loaded.to_json().unwrap(), expected);
+    }
+}
+
 /// Refuse storage for the cuboid's eight vertex flags during public
 /// export. The original model must still yield the exact solid on retry.
 #[test]

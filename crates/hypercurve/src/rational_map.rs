@@ -410,6 +410,10 @@ impl CurvePoint2 {
     /// Authored, selected rational-curve and polynomial-fiber points retain
     /// their source authority through repeated maps and similarities.
     /// Original poles remain invalid even if the image admits cancellation.
+    /// Refusal of a retained map grid or coefficient row reports
+    /// [`UncertaintyReason::StorageUnavailable`]. The caller can retry with
+    /// the same source and map. Shared owners and scalar internals can
+    /// allocate separately.
     pub fn rational_image(&self, map: &RationalMap2) -> ExactCurveResult<Self> {
         self.rational_image_with_policy(map, &crate::policy::principal_context())
     }

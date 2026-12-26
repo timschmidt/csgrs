@@ -736,12 +736,15 @@ impl RecursiveQuadraticValue {
         }
     }
 
-    /// Reduce the four dense coefficients by the selected source relations. Returns `None`
-    /// if their ranks differ from the source tuple or reduction is unavailable.
+    /// Embed four owned coefficient tensors in this selected base, reusing
+    /// rows already reduced on every axis. Check all ranks before computing
+    /// the first remainder. Incompatible ranks give [`UncertaintyReason::Unsupported`].
+    /// A failed reduction preserves its original cause, including work or
+    /// storage refusal. No partial value enters the field.
     pub fn from_base(
         field: Arc<RecursiveQuadraticBaseField>,
         expression: TwoSquareRootExpression<DenseTensorPolynomial>,
-    ) -> Option<Self> {
+    ) -> Result<Self, UncertaintyReason> {
         let rank = field.sources.len();
         if ![
             &expression.rational,
@@ -752,10 +755,10 @@ impl RecursiveQuadraticValue {
         .iter()
         .all(|polynomial| polynomial.dimensions().len() == rank)
         {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
         let expression = expression.reduced_at_source_tuple(&field.sources)?;
-        Some(Self {
+        Ok(Self {
             data: Arc::new(RecursiveQuadraticValueData::Base {
                 field,
                 expression,
@@ -901,7 +904,7 @@ impl RecursiveQuadraticValue {
                 field, expression, ..
             } => {
                 recursive_quadratic_bases_equivalent(field, &target_base).then_some(())?;
-                Self::from_base(target_base, expression.clone())
+                Self::from_base(target_base, expression.clone()).ok()
             }
             RecursiveQuadraticValueData::Extension {
                 field,
@@ -946,7 +949,7 @@ impl RecursiveQuadraticValue {
                     ..
                 },
             ) if Arc::ptr_eq(field, other_field) => {
-                Self::from_base(field.clone(), expression.add(other)?)
+                Self::from_base(field.clone(), expression.add(other)?).ok()
             }
             (
                 RecursiveQuadraticValueData::Extension {
@@ -999,7 +1002,7 @@ impl RecursiveQuadraticValue {
         match self.data.as_ref() {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
-            } => Self::from_base(field.clone(), expression.scale(scale)?),
+            } => Self::from_base(field.clone(), expression.scale(scale)?).ok(),
             RecursiveQuadraticValueData::Extension {
                 field,
                 retained,
@@ -1047,7 +1050,8 @@ impl RecursiveQuadraticValue {
                     &field.first_speed_squared,
                     &field.second_speed_squared,
                 )?,
-            ),
+            )
+            .ok(),
             (
                 RecursiveQuadraticValueData::Extension {
                     field,
@@ -1112,7 +1116,8 @@ impl RecursiveQuadraticValue {
             } => Self::from_base(
                 field.clone(),
                 expression.square(&field.first_speed_squared, &field.second_speed_squared)?,
-            ),
+            )
+            .ok(),
             RecursiveQuadraticValueData::Extension {
                 field,
                 retained,
@@ -1338,6 +1343,7 @@ impl RecursiveQuadraticValue {
 
     /// Refine the original base tuple once and bound this value and its radicals
     /// on that box, applying the requested optional precision to coefficient bounds.
+    /// This optional enclosure gives no diagnostic on arithmetic or storage failure.
     pub fn interval_with_coefficient_precision(
         &self,
         refinement_steps: usize,
@@ -1351,6 +1357,7 @@ impl RecursiveQuadraticValue {
         let (base, _) = self.field().base_and_extension_path();
         let sources = base.source_box(refinement_steps);
         self.interval_on_admitted_sources(&sources, coefficient_precision, false)
+            .ok()
     }
 
     /// Enclose the value after requesting this many source refinements, using the default coefficient bounds.
@@ -1374,7 +1381,7 @@ impl RecursiveQuadraticValue {
     /// Enclose the value on supplied isolators for its own ordered source tuple.
     /// Each supplied root must replay as equal to its field coordinate in order.
     /// A proved scalar witness may give a singleton when enabled. Unverified
-    /// selections, rank mismatch or unavailable radical bounds give `None`.
+    /// selections, rank mismatch, storage refusal or unavailable radical bounds give `None`.
     pub fn interval_over_source_box_with_witnesses(
         &self,
         sources: &[AlgebraicRootRepresentation],
@@ -1383,6 +1390,7 @@ impl RecursiveQuadraticValue {
     ) -> Option<RealInterval> {
         self.accepts_source_box(sources).then_some(())?;
         self.interval_on_admitted_sources(sources, coefficient_precision, use_real_witnesses)
+            .ok()
     }
 
     /// Verify equality coordinate by coordinate using both selected roots’ current
@@ -1404,10 +1412,10 @@ impl RecursiveQuadraticValue {
         sources: &[AlgebraicRootRepresentation],
         coefficient_precision: Option<i32>,
         use_real_witnesses: bool,
-    ) -> Option<RealInterval> {
+    ) -> Result<RealInterval, UncertaintyReason> {
         if use_real_witnesses && let Some(value) = self.exact_real_value_with_retained_witnesses() {
             // A scalar replay of the used terms preserves correlation through nested roots.
-            return Some(RealInterval {
+            return Ok(RealInterval {
                 lower: value.clone(),
                 upper: value,
             });
@@ -1416,7 +1424,9 @@ impl RecursiveQuadraticValue {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
             } => {
-                (field.sources.len() == sources.len()).then_some(())?;
+                (field.sources.len() == sources.len())
+                    .then_some(())
+                    .ok_or(UncertaintyReason::Unsupported)?;
                 dense_two_positive_square_root_interval_with_coefficient_precision(
                     expression,
                     &field.first_speed_squared,
@@ -1438,7 +1448,7 @@ impl RecursiveQuadraticValue {
                     use_real_witnesses,
                 )?;
                 if radical.is_coefficientwise_stored_zero() {
-                    return Some(retained);
+                    return Ok(retained);
                 }
                 let radical = radical.interval_on_admitted_sources(
                     sources,
@@ -1452,8 +1462,13 @@ impl RecursiveQuadraticValue {
                         coefficient_precision,
                         use_real_witnesses,
                     )?
-                    .nonnegative_square_root(coefficient_precision)?;
-                Some(retained.add(&radical.multiply(&root)?))
+                    .nonnegative_square_root(coefficient_precision)
+                    .ok_or(UncertaintyReason::Unsupported)?;
+                Ok(retained.add(
+                    &radical
+                        .multiply(&root)
+                        .ok_or(UncertaintyReason::Unsupported)?,
+                ))
             }
         }
     }
@@ -1495,6 +1510,7 @@ impl RecursiveQuadraticValue {
             let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
             if let Some(sign) = self
                 .interval_on_admitted_sources(&refined, Some(-coefficient_bits), use_real_witnesses)
+                .ok()
                 .as_ref()
                 .and_then(dense_strict_interval_sign)
             {
@@ -1504,28 +1520,34 @@ impl RecursiveQuadraticValue {
         Ok(None)
     }
 
-    /// Try scheduled source refinement counts from 0 through 512 within the
-    /// inclusive range. A box wholly to one side of zero certifies that sign,
-    /// and two certified zero endpoints certify zero. An unused range or an
-    /// inconclusive enclosure gives `None` without forming a norm.
+    /// Try scheduled source refinements within the inclusive range up to
+    /// 512. Stop at a certified sign or a refused source interval row.
+    /// An empty schedule or inconclusive bounds give a decided `None`,
+    /// allowing an independent proof without treating zero as established.
     pub fn bounded_interval_sign(
         &self,
         refinement_range: std::ops::RangeInclusive<usize>,
-    ) -> Option<RealSign> {
+    ) -> Classification<Option<RealSign>> {
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if !refinement_range.contains(&refinement_steps) {
                 continue;
             }
             let coefficient_bits = refinement_steps.max(64) as i32;
-            if let Some(sign) = self
-                .interval_with_coefficient_precision(refinement_steps, Some(-coefficient_bits))
-                .as_ref()
-                .and_then(dense_strict_interval_sign)
-            {
-                return Some(sign);
+            let (base, _) = self.field().base_and_extension_path();
+            let sources = base.source_box(refinement_steps);
+            match self.interval_on_admitted_sources(&sources, Some(-coefficient_bits), false) {
+                Ok(interval) => {
+                    if let Some(sign) = dense_strict_interval_sign(&interval) {
+                        return Classification::Decided(Some(sign));
+                    }
+                }
+                Err(reason) if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
+                }
+                Err(_) => {}
             }
         }
-        None
+        Classification::Decided(None)
     }
 
     /// Replays Hypersolve-certified selected-axis witnesses in canonical
@@ -1549,9 +1571,14 @@ impl RecursiveQuadraticValue {
         if self.is_structurally_zero() {
             return Some(RealSign::Zero);
         }
-        self.bounded_interval_sign(0..=16)
-            .or_else(|| self.exact_real_witness_sign_through(-512))
-            .or_else(|| self.bounded_interval_sign(32..=512))
+        let Classification::Decided(sign) = self.bounded_interval_sign(0..=16) else {
+            return None;
+        };
+        sign.or_else(|| self.exact_real_witness_sign_through(-512))
+            .or_else(|| match self.bounded_interval_sign(32..=512) {
+                Classification::Decided(sign) => sign,
+                Classification::Uncertain(_) => None,
+            })
     }
 
     /// Signs `retained + radical * sqrt(radicand)` without adjoining the
@@ -1649,20 +1676,22 @@ impl RecursiveQuadraticValue {
         // `retained^2 - radical^2 * radicand`.  Keeping the reduced scalar in
         // its recursive field is substantially smaller than adjoining the
         // positive root and then signing the expanded value.
-        let mut retained_sign = retained_sign.or_else(|| {
-            if retained.is_structurally_zero() {
-                Some(RealSign::Zero)
+        let bounded = |prior: Option<RealSign>, value: &Self| {
+            if prior.is_some() {
+                Classification::Decided(prior)
+            } else if value.is_structurally_zero() {
+                Classification::Decided(Some(RealSign::Zero))
             } else {
-                retained.bounded_interval_sign(0..=bounded_steps)
+                value.bounded_interval_sign(0..=bounded_steps)
             }
-        });
-        let mut radical_sign = radical_sign.or_else(|| {
-            if radical.is_structurally_zero() {
-                Some(RealSign::Zero)
-            } else {
-                radical.bounded_interval_sign(0..=bounded_steps)
-            }
-        });
+        };
+        let mut retained_sign = crate::decided!(bounded(retained_sign, retained), Ok);
+        let mut radical_sign = crate::decided!(bounded(radical_sign, radical), Ok);
+        let magnitude_sign = |value: Option<&Self>| {
+            value.map_or(Classification::Decided(None), |v| {
+                v.bounded_interval_sign(0..=bounded_steps)
+            })
+        };
         let mut magnitude = None;
         if let (Some(first), Some(second)) = (retained_sign, radical_sign) {
             match (first, second) {
@@ -1679,10 +1708,7 @@ impl RecursiveQuadraticValue {
                             .and_then(|radical| radical.multiply(radicand))
                             .and_then(|radical| retained.subtract(&radical))
                     });
-                    if let Some(sign) = magnitude
-                        .as_ref()
-                        .and_then(|value| value.bounded_interval_sign(0..=bounded_steps))
-                    {
+                    if let Some(sign) = crate::decided!(magnitude_sign(magnitude.as_ref()), Ok) {
                         return Ok(Classification::Decided(match sign {
                             RealSign::Positive => first,
                             RealSign::Negative => second,
@@ -1700,10 +1726,7 @@ impl RecursiveQuadraticValue {
                     .and_then(|radical| retained.subtract(&radical))
             });
         }
-        if let Some(magnitude_sign) = magnitude
-            .as_ref()
-            .and_then(|value| value.bounded_interval_sign(0..=bounded_steps))
-        {
+        if let Some(magnitude_sign) = crate::decided!(magnitude_sign(magnitude.as_ref()), Ok) {
             match magnitude_sign {
                 RealSign::Positive => {
                     if let Some(sign @ (RealSign::Positive | RealSign::Negative)) = retained_sign {
@@ -1735,9 +1758,7 @@ impl RecursiveQuadraticValue {
             if std::env::var_os("HYPERCURVE_DEBUG_PARALLEL_ENDPOINT_SIDE").is_some() {
                 eprintln!(
                     "recursive affine terminal retained={retained_sign:?} radical={radical_sign:?} magnitude={:?}",
-                    magnitude
-                        .as_ref()
-                        .and_then(|value| value.bounded_interval_sign(0..=bounded_steps)),
+                    crate::decided!(magnitude_sign(magnitude.as_ref()), Ok),
                 );
             }
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
@@ -2013,15 +2034,17 @@ impl RecursiveQuadraticValue {
             }
             let bits = steps.max(64).min(i32::MAX as usize) as i32;
             let interval = self.interval_on_admitted_sources(&sources, Some(-bits), supplied_box);
-            let sign = interval.as_ref().and_then(dense_strict_interval_sign);
+            let sign = interval.as_ref().ok().and_then(dense_strict_interval_sign);
             if crate::work_budget::exhaustion().is_some() {
                 break;
             }
             if let Some(sign) = sign {
                 return Ok(Classification::Decided(sign));
             }
-            if interval.is_none() && !supplied_box {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            if let Err(reason) = interval
+                && (!supplied_box || reason.is_resource_failure())
+            {
+                return Ok(Classification::Uncertain(reason));
             }
             let Some(next) = steps.max(1).checked_mul(2) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -2067,7 +2090,7 @@ impl RecursiveQuadraticValue {
         // Most transverse predicates separate with a short interval pass.
         // Try retained scalar witnesses before deeper tensor refinement: they
         // preserve correlations that independent coordinate boxes discard.
-        if let Some(sign) = self.bounded_interval_sign(0..=16) {
+        if let Some(sign) = crate::decided!(self.bounded_interval_sign(0..=16), Ok) {
             return Ok(Classification::Decided(sign));
         }
         // The stored-zero probe above is deliberately cheap, but it is not
@@ -2134,7 +2157,7 @@ impl RecursiveQuadraticValue {
         if policy.has_bounded_exact_predicate_budget() {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         }
-        if let Some(sign) = self.bounded_interval_sign(32..=512) {
+        if let Some(sign) = crate::decided!(self.bounded_interval_sign(32..=512), Ok) {
             return Ok(Classification::Decided(sign));
         }
         match self.data.as_ref() {
@@ -2653,6 +2676,7 @@ pub fn recursive_quadratic_rational_value(
         base.clone(),
         TwoSquareRootExpression::from_rational(rational)?,
     )
+    .ok()
 }
 
 /// Transports both speed radicals and subsequent generators into a common tower.
@@ -2978,6 +3002,7 @@ pub fn recursive_quadratic_base_generator(
             product: zero,
         },
     )
+    .ok()
 }
 
 /// Maps the four dense coefficient terms and recursively transports extension
@@ -3011,6 +3036,7 @@ pub fn recursive_rebase_value_preserving_base(
                     product: embed(&expression.product)?,
                 },
             )
+            .ok()
         }
         RecursiveQuadraticValueData::Extension {
             field,

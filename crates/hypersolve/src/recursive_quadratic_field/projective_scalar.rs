@@ -95,7 +95,7 @@ impl RecursiveQuadraticProjectiveScalar {
         let mut expression = numerator.clone();
         expression.rational = DenseTensorPolynomial::try_new(dimensions, coefficients)
             .expect("a reduced univariate row has at least one coefficient");
-        let Some(numerator) = RecursiveQuadraticValue::from_base(field.clone(), expression) else {
+        let Ok(numerator) = RecursiveQuadraticValue::from_base(field.clone(), expression) else {
             return Ok(None);
         };
         let Some(denominator) = RecursiveQuadraticField::Base(field.clone()).constant(Real::one())

@@ -16,6 +16,27 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Hypersolve selected root and interval failures (2026-12-26)
+
+Move a `TwoSquareRootExpression<DenseTensorPolynomial>` into
+`reduced_at_source_tuple`. It consumes the four tensors and reuses
+rows that need no reduction. Both this method and
+`RecursiveQuadraticValue::from_base` now return
+`Result<_, UncertaintyReason>`. Propagate the reason through callers
+that require the selected representation.
+
+Implement `ExactPolynomialRing::checked_copy` for each ring. Preserve
+the stored shape, empty rows and coefficients without evaluating them.
+Return `None` if container storage is refused.
+
+`dense_two_positive_square_root_interval_with_coefficient_precision`
+now returns `Result<RealInterval, UncertaintyReason>`.
+`RecursiveQuadraticValue::bounded_interval_sign` now returns
+`Classification<Option<RealSign>>`. Use `Decided(Some(sign))` for
+a proof. Only `Decided(None)` permits trying another sign method.
+Propagate `Uncertain(reason)` immediately, including when the solver
+could not reserve the source intervals.
+
 ## HyperBREP parameter ownership and directed endpoints (2026-12-26)
 
 Use `Parameter::from(value)` for a `Real`, `BezierParameter2` or

@@ -66055,6 +66055,121 @@ Local evidence branch `rustdoc-coefficients-20261226` at
 `docs/evidence/2026-12-26-coefficients`
 (521 files, 2,166,684 bytes, digest `71c129ee6d7fdb99a76a5a6e96fc76556b2286736f1dae1b4bff6a575410a587`).
 
+## Selected root witnesses and image guards (26 December 2026)
+
+On `e6461492c`, reproduced the three aborts in the
+[point storage review](#selected-point-definitions-and-coefficient-storage-26-december-2026).
+The two public entries checked the same denominator before copying
+the map. Both allocated quadratic candidates. A later refusal hit a
+clone of a coefficient tensor. Between them, a refused coordinate
+import silently fell through to another proof. Separate tests showed
+that construction bypassed checked map storage and inverse lookup
+could discard a failed definition. These are P5, P6, P11, P20 and
+P30 failures. The regression and measurement scope follows P35–P37.
+
+**Hypersolve.** In `algebraic_tensor_image.rs`, traced the direct
+linear and quadratic candidates and the higher-degree factor search.
+Visit the smaller root before the larger one, then validate selection
+and the original polynomial as before. Direct candidates and proposal
+centers fit in two slots. The compact witness now copies just the
+chosen equation with checked row storage. An unavailable optional
+witness leaves the original root authoritative.
+
+In `radical_expression.rs`, checked copies retain empty and ragged
+rows and reuse a single scalar zero. Constructing each zero afresh
+changed dispatch counts in an intermediate revision. A regression
+now checks the count. Tuple reduction consumes four tensors and
+preserves their buffers until the corresponding source equation
+requires a remainder. The distinct borrowed reduction retains a
+free output axis. Reviewed the changed callers in
+`recursive_quadratic_field.rs`, its `projective_scalar.rs` module
+and `selected_polynomial_field/definition/replay.rs`. In
+`represented_root.rs`, the positive two-radical enclosure reports
+refused source intervals. A bounded sign search can yield a sign,
+finish inconclusively or stop on a resource failure. See the
+[caller changes](../MIGRATIONS.md#hypersolve-selected-root-and-interval-failures-2026-12-26).
+
+**Hypercurve.** Followed selected coordinate import and sign consumers
+in `bezier_offset.rs`, `algebraic_chord.rs`, `recursive_field.rs`,
+`recursive_quadratic.rs`, `parallel/point.rs` and the cusp semicircle
+`chord_kernel.rs` and `parameters.rs`. A missing matching axis may
+still permit another proof. A refused import or bounded sign query
+stops the affected classified paths. In `curve_point/rational_image.rs`
+and `rational_map.rs`, construction validates the original guard
+before copying the map with checked grids and rows. In
+`polynomial_curve.rs`, inverse lookup can still use coordinate
+sections when the stored recipe is unavailable. It propagates
+invalid input and resource errors from the matching recipe.
+
+**Regressions.** Checked the changed tests in `tensor_sign_storage.rs`,
+`support_algebra.rs`, `recursive_quadratic_field_signs.rs`,
+`recursive_quadratic_fields.rs`, `support/recursive_quadratic.rs`
+and Hypercurve's `bezier_offset/conversion_tests.rs`. Witnesses include
+both signs of √2, a fourth-term remainder of 3 from x² + 1 modulo
+x² − 2, exact buffer reuse, refused basis storage, interval retry,
+nested identity maps and recovery of the unique parameter 1/2 on a
+mapped cubic branch.
+
+HyperBREP's `archive_limits.rs` exercises both definition and raw
+export of (x+x², y) for (x, y) = (7−2t, 3+t²) with t positive and
+2t² = 1. Refuse six matching layouts separately at each entry.
+Backtraces identify the coordinate, replacement tensor, two integer
+work rows and two interval rows. The last two exposed loss of the
+cause after the original aborts were fixed. All twelve cases now
+report `StorageUnavailable`. Each retry validates the archive,
+compares exact points, checks the retained map and source and
+reconstructs identical JSON.
+
+All 26 original isolated probes and three padded-map probes passed.
+The padded case checks that a second 11-term copy is absent. Eight
+fixtures matched the parent under both `STRICT` and `APPROXIMATE_512`
+on 18,191 archive bytes per policy and on save and replay dispatch
+counts. Independently checked the ordered dependency records, map
+coefficients, selectors and branch traversal. See the
+[resource measurements](feature-tradeoffs.md#selected-root-witnesses-and-image-guards-26-december-2026).
+
+**Limits.** Optional witness discovery, field arithmetic, rebasing,
+progressive box refinement and optional interval views can still
+omit a cause. Source box cloning, scalar payloads, owner allocation
+and some field construction remain outside the checked row contract.
+This review covers the changed paths and their consumers. It gives
+no whole-file credit for partially read modules.
+
+**Rustdoc.** Nightly all-feature test views represented all 146
+Hypersolve and 305 Hypercurve source files. Library and test-view
+field checks covered 2,276 and 2,280 in Hypersolve, 3,450 and 3,466
+in Hypercurve. The only direct description gaps were derived members
+(1,504 and 1,508 in Hypersolve, 1,670 and 1,673 in Hypercurve).
+Rendered checks passed for 1,339 public, 1,639 private and 1,643
+test-private methods in Hypersolve and 671, 2,321 and 2,324 in
+Hypercurve. The expanded inventories matched descriptions for 722
+and 3,228 library tests respectively. Five integration harnesses had
+247 described tests, only derived omissions and 201 pages with no
+broken links. Six inventory regressions passed with nightly.
+
+**Validation.** Passed 395 Hypersolve integration cases and 722
+library tests. The Hypercurve release filter passed 118 library
+tests. The ignored analytic Boolean test passed separately. Passed
+787 HyperBREP and seven I/O library tests, nine debug archive tests,
+46 release HyperBREP integration cases and 46 doctests across the
+four crates. WASI passed 238 Hypersolve and 151 HyperBREP cases.
+Bare Wasm library checks and checks of Hypersolve, Hypercurve and
+HyperBREP fuzz binaries passed. Full CI was waived.
+
+The 193 Hypercurve release integration cases passed in 16 binaries.
+Workspace formatting, all-feature all-target Clippy, private Rustdoc
+and link checks passed for the affected stack. Both revised runs of
+`successive_operations` matched the parent on 200 certified steps
+across 21 chains with paired edges, geometry summaries through
+maximum graph depth and 913,990,585 allocator calls. This workload
+includes Hypercurve and excludes HyperBREP. Matching summaries do
+not prove set equality.
+
+Local evidence branch `rustdoc-witness-20261226` at
+`f5ad704ea68c31d698f9777c6f9c78a4de6b7f5e` retains
+`docs/evidence/2026-12-26-witness`
+(649 files, 3,309,878 bytes, digest `2ad35462dcd4f4bf33132bf2aec3b5c0978a31e4adf515081941bd72c0369c5e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -66065,14 +66180,10 @@ host builds above. For [field type comparisons](#field-types-in-generated-equali
 investigate how to verify build provenance when external types
 render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.
-Follow the [point storage review](#selected-point-definitions-and-coefficient-storage-26-december-2026)
-through Hypersolve `algebraic_tensor_image.rs` low-degree witness
-candidates and `radical_expression.rs` tuple reduction. Reproduce
-`bt-0.log` and `bt-2.log` and check the successful fallback in
-`bt-1.log` separately. Trace errors through recursive quadratic
-values, guard validation and inverse search. Review the map clone in
-`RationalPointImage2::construct` and the wildcard definition matches
-in `nonlinear_point_parameters_in_map`. Review shared geometry exports
+Follow the [image guard review](#selected-root-witnesses-and-image-guards-26-december-2026)
+into optional recursive field arithmetic, source refinement caches and
+witness projections. Distinguish deliberately skipped optimizations
+from failures of required evidence. Review shared geometry exports
 separately from direct sweep profiles.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign

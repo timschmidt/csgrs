@@ -17,22 +17,25 @@ pub(crate) struct RationalPointImage2 {
 }
 
 impl RationalPointImage2 {
-    /// Check the original denominator under the active operation policy before publishing the shared point.
+    /// Check the original denominator under the active policy, then reserve
+    /// each map grid and row before publishing the shared point. Refusal
+    /// leaves the source and the borrowed map intact for retry.
     pub(crate) fn construct(
         source: &CurvePoint2,
         map: &RationalMap2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurvePoint2> {
         crate::policy::resolve_certified_operation(policy, |policy| {
-            Self::validate_map(source, map, policy).map(|sign| {
-                sign.map(|_| {
-                    CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(Self {
-                        source: source.clone(),
-                        map: map.clone(),
-                        policy: policy.retained_object_policy(),
-                    })))
-                })
-            })
+            if let Classification::Uncertain(reason) = Self::validate_map(source, map, policy)? {
+                return Ok(Classification::Uncertain(reason));
+            }
+            Ok(map.copy_definition().map(|map| {
+                CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(Self {
+                    source: source.clone(),
+                    map,
+                    policy: policy.retained_object_policy(),
+                })))
+            }))
         })
         .map_err(|cause| {
             ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
@@ -154,6 +157,36 @@ mod tests {
             BivariatePolynomial::new(vec![vec![1.into()]]),
         )
     }
+    /// The algebraic point and a previously mapped point must both keep
+    /// their original guard when storage for a new identity map is denied.
+    #[test]
+    fn refused_image_construction_retries() {
+        let map = identity();
+        let point = source();
+        let mapped = point.rational_image(&map).unwrap();
+        for source in [point, mapped] {
+            // Three grids and four nonempty rows, in constructor order.
+            for (count, skip) in [(2, 0), (1, 0), (1, 1), (1, 2), (2, 1), (1, 3), (1, 4)] {
+                let attempt = crate::storage::with_refused_workspace(count, skip, || {
+                    source.rational_image(&map)
+                });
+                assert!(matches!(attempt, Err(ExactCurveError::Blocked(b))
+                    if b.reason() == UncertaintyReason::StorageUnavailable));
+            }
+            let image = source.rational_image(&map).unwrap();
+            assert!(image.coincides_with(&source).unwrap());
+            let crate::CurvePointDefinition2::RationalImage {
+                source: original,
+                map: retained,
+            } = image.definition().unwrap()
+            else {
+                panic!("expected the retained identity map")
+            };
+            assert_eq!(retained, map);
+            assert_eq!(original, source);
+        }
+    }
+
     #[test]
     /// Compare a seeded qualified image to itself under each policy and check an independently certified control.
     fn rational_point_images_retain_qualification_through_identity_queries() {

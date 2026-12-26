@@ -520,27 +520,32 @@ pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
         source_real_witnesses,
         coefficient_precision,
     )
+    .ok()
 }
 
 /// Evaluate the polynomial on its borrowed parameter dimensions in row-major order.
 /// A scalar tensor uses its full shape. An image tensor omits its checked trailing
 /// unit axis, which changes neither the flat coefficient indices nor their strides.
 /// Both paths validate each selected source and any supplied point witness.
+/// A refused interval row leaves the enclosure unavailable. A stored
+/// zero needs no row and still checks all source evidence.
 fn dense_interval_over_axes(
     polynomial: &DenseTensorPolynomial,
     dimensions: &[usize],
     sources: &[AlgebraicRootRepresentation],
     source_real_witnesses: Option<&[Option<Real>]>,
     coefficient_precision: Option<i32>,
-) -> Option<RealInterval> {
+) -> Result<RealInterval, UncertaintyReason> {
     if dimensions.len() != sources.len()
         || source_real_witnesses.is_some_and(|witnesses| witnesses.len() != sources.len())
         || !sources_replay_strictly(sources)
     {
-        return None;
+        return Err(UncertaintyReason::Unsupported);
     }
     let stored_zero = dense_tensor_is_stored_zero(polynomial);
-    let mut source_intervals = Vec::with_capacity(if stored_zero { 0 } else { sources.len() });
+    let count = if stored_zero { 0 } else { sources.len() };
+    let mut source_intervals = crate::integer_interpolation::reserved_row(count)
+        .map_err(|_| UncertaintyReason::StorageUnavailable)?;
     for (index, source) in sources.iter().enumerate() {
         let mut bounds = match source.exact_point_witness() {
             Some(point) => (point, point),
@@ -553,7 +558,7 @@ fn dense_interval_over_axes(
                 PredicatePolicy::STRICT,
             ) {
                 Some(true) => bounds = (value, value),
-                Some(false) => return None,
+                Some(false) => return Err(UncertaintyReason::Unsupported),
                 None => {}
             }
         }
@@ -564,8 +569,18 @@ fn dense_interval_over_axes(
         let interval =
             if let Some(precision) = coefficient_precision.filter(|_| dimensions[index] > 1) {
                 RealInterval {
-                    lower: Real::new(lower.certified_dyadic_interval(precision)?[0].clone()),
-                    upper: Real::new(upper.certified_dyadic_interval(precision)?[1].clone()),
+                    lower: Real::new(
+                        lower
+                            .certified_dyadic_interval(precision)
+                            .ok_or(UncertaintyReason::Unsupported)?[0]
+                            .clone(),
+                    ),
+                    upper: Real::new(
+                        upper
+                            .certified_dyadic_interval(precision)
+                            .ok_or(UncertaintyReason::Unsupported)?[1]
+                            .clone(),
+                    ),
                 }
             } else {
                 RealInterval {
@@ -576,7 +591,7 @@ fn dense_interval_over_axes(
         source_intervals.push(interval);
     }
     if stored_zero {
-        return Some(RealInterval {
+        return Ok(RealInterval {
             lower: Real::zero(),
             upper: Real::zero(),
         });
@@ -653,6 +668,7 @@ fn dense_interval_over_axes(
         0,
         0,
     )
+    .ok_or(UncertaintyReason::Unsupported)
 }
 
 /// Evaluate the tensor on its source isolators with exact interval arithmetic
@@ -1755,12 +1771,13 @@ pub fn dense_strict_interval_sign(value: &RealInterval) -> Option<RealSign> {
 
 /// Enclose a polynomial with one tensor axis per selected root, using its isolator
 /// or exact point witness. The evaluation borrows the stored coefficients. Invalid
-/// rank, unreplayable root evidence or inconclusive arithmetic can yield `None`.
+/// rank, unreplayable root evidence, refused interval storage or inconclusive
+/// arithmetic can yield `None`. A missing box supplies no sign information.
 pub fn dense_polynomial_value_interval(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Option<RealInterval> {
-    dense_interval_over_axes(polynomial, polynomial.dimensions(), sources, None, None)
+    dense_interval_over_axes(polynomial, polynomial.dimensions(), sources, None, None).ok()
 }
 
 /// Enclose the polynomial with coefficients and active source axes rounded outward
@@ -1778,6 +1795,7 @@ pub fn dense_polynomial_value_interval_with_coefficient_precision(
         None,
         Some(coefficient_precision),
     )
+    .ok()
 }
 
 /// Encloses a two-radical expression on its positive square-root branches at
@@ -1787,8 +1805,9 @@ pub fn dense_polynomial_value_interval_with_coefficient_precision(
 /// the source count. Stored-zero terms need no generator enclosure, and
 /// a box straddling zero encloses the nonnegative part of a used radicand.
 /// A returned box alone therefore does not establish the radicands’ domain.
-/// Each used tensor is evaluated on its stored axes. Disagreement with a supplied
-/// root witness or inconclusive interval arithmetic can also yield a missing box.
+/// Refused source interval storage yields [`UncertaintyReason::StorageUnavailable`].
+/// Incompatible ranks, conflicting evidence or unavailable arithmetic
+/// yield [`UncertaintyReason::Unsupported`]. Neither establishes a sign.
 pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -1796,7 +1815,7 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     sources: &[AlgebraicRootRepresentation],
     source_real_witnesses: Option<&[Option<Real>]>,
     coefficient_precision: Option<i32>,
-) -> Option<RealInterval> {
+) -> Result<RealInterval, UncertaintyReason> {
     // An inactive term can skip arithmetic, but still belongs to this tuple’s ring.
     if [
         &expression.first,
@@ -1808,7 +1827,7 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     .into_iter()
     .any(|input| input.dimensions().len() != sources.len())
     {
-        return None;
+        return Err(UncertaintyReason::Unsupported);
     }
     let interval = |polynomial: &DenseTensorPolynomial| {
         dense_interval_over_axes(
@@ -1836,21 +1855,24 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
                 let root = match &roots[index] {
                     Some(root) => root,
                     None => roots[index].insert(
-                        interval(radicand)?.nonnegative_square_root(coefficient_precision)?,
+                        interval(radicand)?
+                            .nonnegative_square_root(coefficient_precision)
+                            .ok_or(UncertaintyReason::Unsupported)?,
                     ),
                 };
-                term = term.multiply(root)?;
+                term = term.multiply(root).ok_or(UncertaintyReason::Unsupported)?;
             }
         }
         value = value.add(&term);
     }
-    Some(value)
+    Ok(value)
 }
 
 /// Encloses a two-radical expression on its positive square-root branches at
 /// a represented root tuple. As in
 /// [`dense_two_positive_square_root_interval_with_coefficient_precision`],
 /// this enclosure assumes real generators and skips stored-zero terms.
+/// This optional box omits the failure reason, including storage refusal.
 pub fn dense_two_positive_square_root_interval(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -1865,6 +1887,7 @@ pub fn dense_two_positive_square_root_interval(
         None,
         None,
     )
+    .ok()
 }
 
 /// Encloses `rational + radical*sqrt(radicand)` on the positive branch at a

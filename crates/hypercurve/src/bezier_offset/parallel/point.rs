@@ -1780,6 +1780,7 @@ impl BezierAnalyticParallelPoint2 {
                     product: zero,
                 },
             )
+            .ok()
         };
         let normal = polynomial_scale(weight, &(-self.data.parallel.distance().clone()));
         let (Some(line_a), Some(line_b), Some(line_c)) = (
@@ -2199,6 +2200,7 @@ impl BezierAnalyticParallelPoint2 {
                         product: zero,
                     },
                 )
+                .ok()
             };
             let frame_x = polynomial_subtract(
                 &polynomial_scale(frame_tangent_x, &self.data.tangent_distance),
@@ -3083,9 +3085,10 @@ impl BezierAnalyticParallelPoint2 {
             Classification::Decided(None) => return Ok(Classification::Decided(None)),
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         };
-        let Some(other_coordinates) =
-            recursive_projective_point_source_in_field(&authority.field, &other_source)
-        else {
+        let Some(other_coordinates) = decided!(
+            recursive_projective_point_source_in_field(&authority.field, &other_source),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let other_weight_sign = match recursive_projective_evidence_denominator_sign(other, policy)?

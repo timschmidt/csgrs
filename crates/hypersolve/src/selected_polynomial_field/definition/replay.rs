@@ -207,10 +207,8 @@ impl Reader<'_> {
                 for square in [first_speed_squared, second_speed_squared] {
                     let expression =
                         unavailable(TwoSquareRootExpression::from_rational(square.clone()))?;
-                    let value = unavailable(RecursiveQuadraticValue::from_base(
-                        validation.clone(),
-                        expression,
-                    ))?;
+                    let value = RecursiveQuadraticValue::from_base(validation.clone(), expression)
+                        .map_err(SelectedPolynomialError::Uncertain)?;
                     if native_sign(&value, policy)? == RealSign::Negative {
                         return Err(Error::InvalidRadicand { node });
                     }
@@ -245,10 +243,10 @@ impl Reader<'_> {
                     .iter()
                     .all(|p| p.dimensions().len() == field.sources.len()),
                 )?;
-                Admitted::NativeValue(unavailable(RecursiveQuadraticValue::from_base(
-                    field,
-                    expression.clone(),
-                ))?)
+                Admitted::NativeValue(
+                    RecursiveQuadraticValue::from_base(field, expression.clone())
+                        .map_err(SelectedPolynomialError::Uncertain)?,
+                )
             }
             Node::NativeExtensionValue {
                 field,

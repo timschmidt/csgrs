@@ -183,7 +183,10 @@ fn intervals_decline_imaginary_extension_radicands() {
         root.sign_with_nonzero_certificate().unwrap(),
         Classification::Uncertain(UncertaintyReason::Unsupported)
     );
-    assert!(root.bounded_interval_sign(0..=16).is_none());
+    assert_eq!(
+        root.bounded_interval_sign(0..=16),
+        Classification::Decided(None)
+    );
     // The rational part alone still has an enclosure.
     assert_encloses(
         &imaginary.constant(real(4)).unwrap().interval(4).unwrap(),
@@ -206,10 +209,13 @@ fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     );
     assert_eq!(
         above.bounded_interval_sign(0..=64),
-        Some(RealSign::Positive)
+        Classification::Decided(Some(RealSign::Positive))
     );
     // One is outside the scheduled refinement counts.
-    assert_eq!(above.bounded_interval_sign(1..=1), None);
+    assert_eq!(
+        above.bounded_interval_sign(1..=1),
+        Classification::Decided(None)
+    );
     assert_eq!(
         above.bounded_or_exact_real_witness_sign(),
         Some(RealSign::Positive)
@@ -230,7 +236,7 @@ fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     let zero = hidden_zero(&field_with_dependent_speeds());
     assert!(matches!(
         zero.bounded_interval_sign(0..=16),
-        None | Some(RealSign::Zero)
+        Classification::Decided(None | Some(RealSign::Zero))
     ));
     assert_eq!(
         zero.exact_real_witness_sign_through(-128),
@@ -238,7 +244,10 @@ fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     );
     // A structural zero is decided without refinement.
     let stored = field.constant(Real::zero()).unwrap();
-    assert_eq!(stored.bounded_interval_sign(0..=0), Some(RealSign::Zero));
+    assert_eq!(
+        stored.bounded_interval_sign(0..=0),
+        Classification::Decided(Some(RealSign::Zero))
+    );
     assert_eq!(
         stored.bounded_or_exact_real_witness_sign(),
         Some(RealSign::Zero)
@@ -992,7 +1001,10 @@ fn sign_of_values_needing_deeper_refinement_over_two_axes() {
     let offset = fraction(12_599_210, 10_000_000);
     let expected = strict_sign(&(cube_root_two_real() - &offset)).unwrap();
     let value = c.subtract(&field.constant(offset).unwrap()).unwrap();
-    assert_eq!(value.bounded_interval_sign(0..=16), None);
+    assert_eq!(
+        value.bounded_interval_sign(0..=16),
+        Classification::Decided(None)
+    );
     // A bounded pass over two unwitnessed axes may decline.
     let strict = TestContext::strict();
     assert_sign_or_undecided(

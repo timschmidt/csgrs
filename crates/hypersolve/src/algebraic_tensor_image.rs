@@ -359,6 +359,12 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
 /// root mean as their center, retaining translated factors without expansion.
 /// A validated genuinely rational witness retains its monic linear equation
 /// so later quotient reduction can eliminate that selected source entirely.
+///
+/// Direct candidates and proposal centers need at most two slots. No
+/// candidate list is allocated. This optional optimization returns `None`
+/// when the evidence, search or output row is unavailable. The source
+/// remains authoritative and may be retried. Scalar arithmetic, validation
+/// and higher-degree factor tests can still allocate.
 pub fn compact_algebraic_root_low_degree_witness(
     root: &AlgebraicRootRepresentation,
 ) -> Option<AlgebraicRootRepresentation> {
@@ -387,27 +393,25 @@ pub fn compact_algebraic_root_low_degree_witness(
         let factor = [-point, Real::one()];
         return compact_selected_root_from_candidates(root, &factor, [point.clone()]);
     }
-    let direct = (|| -> Option<Vec<Real>> {
-        match root.polynomial_coefficients.as_slice() {
-            [constant, linear] => Some(vec![(-constant / linear).ok()?]),
-            [constant, linear, quadratic] => {
-                let center = (-linear / (Real::from(2) * quadratic)).ok()?;
-                let radius = (&center * &center - (constant / quadratic).ok()?)
-                    .sqrt()
-                    .ok()?;
-                Some(vec![&center - &radius, center + radius])
-            }
-            _ => None,
+    let direct = (|| match root.polynomial_coefficients.as_slice() {
+        [constant, linear] => Some(((-constant / linear).ok()?, None)),
+        [constant, linear, quadratic] => {
+            let center = (-linear / (Real::from(2) * quadratic)).ok()?;
+            let radius = (&center * &center - (constant / quadratic).ok()?)
+                .sqrt()
+                .ok()?;
+            Some((&center - &radius, Some(center + radius)))
         }
+        _ => None,
     })();
-    if let Some(candidates) = direct {
+    if let Some((first, second)) = direct {
         if !strictly_valid() {
             return None;
         }
         return compact_selected_root_from_candidates(
             root,
             &root.polynomial_coefficients,
-            candidates,
+            std::iter::once(first).chain(second),
         );
     }
     if let Some(witness) = exact_bounded_denominator_root_in_interval(
@@ -434,21 +438,22 @@ pub fn compact_algebraic_root_low_degree_witness(
     // eliminants too, without enumerating arbitrary pairs of coefficients.
     // A proposal never supplies evidence: exact division and selected-root
     // validation below still prove the factor and its owned branch.
-    let mut centers = vec![Real::zero()];
     let degree = root.polynomial_coefficients.len() - 1;
     let leading = &root.polynomial_coefficients[degree];
     let next = &root.polynomial_coefficients[degree - 1];
-    if leading.exact_rational_ref().is_some()
+    let mean = if leading.exact_rational_ref().is_some()
         && next.exact_rational_ref().is_some()
         && let Ok(center) = -next / (Real::from(degree as u128) * leading)
         && center
             .exact_rational_ref()
             .is_some_and(|value| !value.is_zero())
     {
-        centers.push(center);
-    }
+        Some(center)
+    } else {
+        None
+    };
     let screen = finite_coefficient_images(&root.polynomial_coefficients);
-    for center in centers {
+    for center in std::iter::once(Real::zero()).chain(mean) {
         let Some(center_approximation) = center.to_f64_lossy().filter(|value| value.is_finite())
         else {
             continue;
@@ -463,7 +468,7 @@ pub fn compact_algebraic_root_low_degree_witness(
             let rational =
                 hyperreal::Rational::fraction(numerator as i64, denominator as u64).ok()?;
             let radius_squared = Real::new(rational);
-            let factor = vec![
+            let factor = [
                 &center * &center - &radius_squared,
                 Real::from(-2) * &center,
                 Real::one(),
@@ -534,13 +539,21 @@ fn compact_selected_root_from_candidates(
         selected = Some(witness);
     }
     let witness = selected?;
-    let mut compact = source.clone();
-    compact.polynomial_coefficients = polynomial.to_vec();
-    compact.interval = IsolatedRootInterval {
-        lower: witness.clone(),
-        upper: witness.clone(),
-        exact_root: Some(witness),
-        distinct_root_count: 1,
+    let mut compact = AlgebraicRootRepresentation {
+        constraint_index: source.constraint_index,
+        symbol: source.symbol,
+        interval_index: source.interval_index,
+        polynomial_coefficients: copy_row(polynomial).ok()?,
+        interval: IsolatedRootInterval {
+            lower: witness.clone(),
+            upper: witness.clone(),
+            exact_root: Some(witness),
+            distinct_root_count: 1,
+        },
+        validation: AlgebraicRootValidationReport {
+            status: AlgebraicRootValidationStatus::Valid,
+            message: None,
+        },
     };
     compact.validation = validate_algebraic_root_representation(&compact, PredicatePolicy::STRICT);
     if !compact.is_valid() {
@@ -554,7 +567,7 @@ fn compact_selected_root_from_candidates(
         // STRICT validation above proves the original equation at the
         // selected point. Its rational payload gives a smaller defining
         // equation without making future operations rediscover that root.
-        compact.polynomial_coefficients = vec![-witness, Real::one()];
+        compact.polynomial_coefficients = copy_row(&[-witness, Real::one()]).ok()?;
     }
     Some(compact)
 }

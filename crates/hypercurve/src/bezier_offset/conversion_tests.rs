@@ -3909,7 +3909,10 @@ fn recursive_sign_replays_correlated_real_witness_before_deep_intervals() {
                     -1,
                 )
                 .unwrap();
-                assert!(value.bounded_interval_sign(0..=16).is_none());
+                assert_eq!(
+                    value.bounded_interval_sign(0..=16),
+                    Classification::Decided(None)
+                );
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::reset();
                 let evaluate = || {
@@ -24522,11 +24525,12 @@ fn retained_polynomial_base_roots_select_the_nonnegative_sheet_on_any_axis() {
                 y: source.constant(Real::zero()).unwrap(),
                 denominator: source.constant(Real::one()).unwrap(),
             };
-            let embedded = recursive_projective_point_source_in_field(
-                &target,
-                &BezierRecursiveProjectivePointSource2::Recursive(point),
-            )
-            .expect("a polynomial square root needs no additional field generator");
+            let embedded =
+                crate::test_support::decided(recursive_projective_point_source_in_field(
+                    &target,
+                    &BezierRecursiveProjectivePointSource2::Recursive(point),
+                ))
+                .expect("a polynomial square root needs no additional field generator");
             assert!(embedded.denominator.field().same_field(&target));
             let base = target.base_and_extension_path().0;
             let signed_root = recursive_quadratic_rational_value(
@@ -24814,10 +24818,10 @@ fn analytic_axis_order_reuses_polynomial_speed_across_reduced_tangent_fields() {
                 .base_and_extension_path()
                 .0,
         ));
-        let embedded = recursive_projective_point_source_in_field(
+        let embedded = crate::test_support::decided(recursive_projective_point_source_in_field(
             &field,
             &BezierRecursiveProjectivePointSource2::Recursive(reduced_coordinates.clone()),
-        )
+        ))
         .expect("removing the t^2 tangent factor must preserve an embedding in the original field");
         assert!(embedded.denominator.field().same_field(&field));
         let Classification::Decided(parameters) = recursive_projective_polynomial_parameters(
@@ -50002,7 +50006,10 @@ fn recursive_local_isolation_reuses_exact_signs_below_interval_precision() {
     let expected = tiny * Real::from(2_i8).sqrt().unwrap();
     // Every scheduled dyadic enclosure contains zero. The retained exact
     // witness still proves positivity, including under APPROXIMATE_512.
-    assert!(value.bounded_interval_sign(0..=512).is_none());
+    assert_eq!(
+        value.bounded_interval_sign(0..=512),
+        Classification::Decided(None)
+    );
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for gauge in [Real::one(), r!(-7 / 97), -Real::pi()] {
             // g * (t - 2^-600 * sqrt(2)) has precisely this one positive

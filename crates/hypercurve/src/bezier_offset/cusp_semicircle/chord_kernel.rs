@@ -1411,8 +1411,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         } else {
             RealSign::Positive
         };
-        let tangent_dot_sign = line_center_cross
-            .bounded_interval_sign(0..=512)
+        let tangent_dot_sign = decided!(line_center_cross.bounded_interval_sign(0..=512), Ok)
             .map(|sign| product_sign(sign, turn_sign));
         let selected_root_signs = if let Some((constant, slope)) = selected_linear.as_ref() {
             recursive_quadratic_affine_predicate_root_signs(
@@ -2244,8 +2243,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         } else {
             RealSign::Positive
         };
-        let tangent_dot_sign = line_center_cross
-            .bounded_interval_sign(0..=512)
+        let tangent_dot_sign = decided!(line_center_cross.bounded_interval_sign(0..=512), Ok)
             .map(|sign| product_sign(sign, turn_sign));
         let selected_root_signs = if let Some((constant, slope)) = selected_linear.as_ref() {
             recursive_quadratic_affine_predicate_root_signs(

@@ -609,10 +609,12 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
         }
     }
     assert!(expression.reduced(&[half.clone(), half.clone()]).is_none());
-    assert!(
+    assert_eq!(
         expression
+            .clone()
             .reduced_at_source_tuple(std::slice::from_ref(&half))
-            .is_none()
+            .unwrap_err(),
+        hypersolve::classification::UncertaintyReason::Unsupported
     );
 
     // With no output axis, both source axes reduce to their selected values.

@@ -86,6 +86,236 @@ unsafe impl GlobalAlloc for TensorAllocator {
     }
 }
 
+/// Select each sign of √2 without allocating a pair of candidate scalars.
+/// The returned quadratic equation is the only three-entry row needed here.
+#[test]
+fn compact_quadratic_candidates_use_no_heap_row() {
+    for (source, expected) in [
+        (sqrt2(), support::sqrt(2)),
+        (support::negative_sqrt2(), -support::sqrt(2)),
+    ] {
+        let layout = Layout::array::<Real>(2).unwrap();
+        WATCH.set(Some(layout));
+        let compact = hypersolve::compact_algebraic_root_low_degree_witness(&source);
+        assert_eq!(WATCH.take(), Some(layout));
+        let compact = compact.unwrap();
+        assert_eq!(
+            compact.polynomial_coefficients,
+            source.polynomial_coefficients
+        );
+        support::assert_equal(compact.exact_point_witness().unwrap(), &expected);
+    }
+}
+
+/// A linear tensor is already reduced modulo x² − 2. Transfer all four
+/// coefficients without duplicating the power rows or changing their order.
+#[test]
+fn tuple_reduction_transfers_the_four_power_rows() {
+    use hypersolve::radical_expression::TwoSquareRootExpression;
+    let sources = [sqrt2()];
+    let parts = [1, 2, 3, 4].map(|n| on_axis(1, 0, ints(&[n, -n])));
+    let addresses = parts.each_ref().map(|p| p.coefficients().as_ptr());
+    let [rational, first, second, product] = parts;
+    let expression = TwoSquareRootExpression {
+        rational,
+        first,
+        second,
+        product,
+    };
+    let layout = Layout::array::<Real>(2).unwrap();
+    WATCH.set(Some(layout));
+    let reduced = expression.reduced_at_source_tuple(&sources);
+    assert_eq!(WATCH.take(), Some(layout));
+    let reduced = reduced.unwrap();
+    for ((part, address), n) in [
+        reduced.rational,
+        reduced.first,
+        reduced.second,
+        reduced.product,
+    ]
+    .into_iter()
+    .zip(addresses)
+    .zip(1..=4)
+    {
+        assert_eq!(part.coefficients().as_ptr(), address);
+        assert_eq!(part.dimensions(), &[2]);
+        assert_eq!(part.coefficients(), ints(&[n, -n]));
+    }
+}
+
+/// The optional witness owns one defining row. Refusal must leave the
+/// isolated source usable for a fresh strict validation.
+#[test]
+fn compact_output_row_is_retryable() {
+    let source = sqrt2();
+    let compact = || hypersolve::compact_algebraic_root_low_degree_witness(&source);
+    assert!(refuse_row::<Real, _>(3, compact).is_none());
+    let retry = compact().unwrap();
+    assert!(retry.is_valid());
+    support::assert_equal(retry.exact_point_witness().unwrap(), &support::sqrt(2));
+    assert_eq!(
+        retry.polynomial_coefficients,
+        source.polynomial_coefficients
+    );
+}
+
+/// Reduce only the last component, x² + 1, modulo x² − 2. A refused
+/// replacement row must propagate through the three unchanged terms.
+#[test]
+fn tuple_reduction_reports_the_failed_remainder() {
+    use hypersolve::radical_expression::TwoSquareRootExpression;
+    let sources = [sqrt2()];
+    let terms = || TwoSquareRootExpression {
+        rational: on_axis(1, 0, ints(&[1])),
+        first: on_axis(1, 0, ints(&[2])),
+        second: on_axis(1, 0, ints(&[3])),
+        product: on_axis(1, 0, ints(&[1, 0, 1])),
+    };
+    let expression = terms();
+    let result = refuse_row::<Real, _>(2, || expression.reduced_at_source_tuple(&sources));
+    assert_eq!(result.unwrap_err(), UncertaintyReason::StorageUnavailable);
+    use hypersolve::recursive_quadratic_field::{RecursiveQuadraticField, RecursiveQuadraticValue};
+    let one = on_axis(1, 0, ints(&[1]));
+    let field = RecursiveQuadraticField::base(sources.to_vec(), one.clone(), one).unwrap();
+    let base = field.base_and_extension_path().0;
+    let expression = terms();
+    let result = refuse_row::<Real, _>(2, || {
+        RecursiveQuadraticValue::from_base(base.clone(), expression)
+    });
+    assert_eq!(result.unwrap_err(), UncertaintyReason::StorageUnavailable);
+    RecursiveQuadraticValue::from_base(base, terms()).unwrap();
+    let retry = terms().reduced_at_source_tuple(&sources).unwrap();
+    assert_eq!(retry.rational.coefficients(), ints(&[1]));
+    assert_eq!(retry.first.coefficients(), ints(&[2]));
+    assert_eq!(retry.second.coefficients(), ints(&[3]));
+    assert_eq!(retry.product.coefficients(), ints(&[3, 0]));
+}
+
+/// Embedding a single basis term needs three zero tensors. Refuse
+/// each shape and coefficient buffer in turn, including the last zero.
+#[test]
+fn checked_radical_basis_storage() {
+    use hypersolve::radical_expression::TwoSquareRootExpression as Pair;
+    for embed in [
+        Pair::from_rational,
+        Pair::from_first_radical,
+        Pair::from_second_radical,
+    ] {
+        let term = || on_axis(1, 0, ints(&[1, 2]));
+        for skip in 0..3 {
+            let value = term();
+            assert!(refuse_matching_row::<usize, _>(1, skip, || embed(value)).is_none());
+            let value = term();
+            assert!(refuse_matching_row::<Real, _>(1, skip, || embed(value)).is_none());
+        }
+        let retry = embed(term()).unwrap();
+        let parts = [retry.rational, retry.first, retry.second, retry.product];
+        assert_eq!(
+            parts
+                .iter()
+                .filter(|p| p.coefficients() == ints(&[1, 2]))
+                .count(),
+            1
+        );
+        assert_eq!(
+            parts
+                .iter()
+                .filter(|p| p.coefficients() == ints(&[0]))
+                .count(),
+            3
+        );
+    }
+}
+
+/// One source interval suffices to enclose x at the positive root of
+/// x² − 2. A refused enclosure is unavailable, and a fresh call must
+/// still enclose the complete original isolator.
+#[test]
+fn source_interval_workspace_retries() {
+    use hypersolve::{RealInterval, dense_polynomial_value_interval};
+    let sources = [sqrt2()];
+    let tensor = on_axis(1, 0, ints(&[0, 1]));
+    let enclose = || dense_polynomial_value_interval(&tensor, &sources);
+    assert!(refuse_row::<RealInterval, _>(1, enclose).is_none());
+    let retry = enclose().unwrap();
+    assert_eq!(retry.lower, sources[0].interval.lower);
+    assert_eq!(retry.upper, sources[0].interval.upper);
+
+    // A sign query must distinguish refusal from an inconclusive box.
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let one = on_axis(1, 0, ints(&[1]));
+    let field = RecursiveQuadraticField::base(sources.to_vec(), one.clone(), one).unwrap();
+    let value = field.constant(Real::one()).unwrap();
+    let sign = || value.bounded_interval_sign(0..=16);
+    assert_eq!(
+        refuse_row::<RealInterval, _>(1, sign),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(sign(), Classification::Decided(Some(RealSign::Positive)));
+}
+
+/// Construct one scalar zero and copy its checked buffers to the other
+/// two basis positions without repeating arithmetic or sign decisions.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn radical_basis_zero_dispatch() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::radical_expression::TwoSquareRootExpression as Pair;
+    for embed in [
+        Pair::from_rational,
+        Pair::from_first_radical,
+        Pair::from_second_radical,
+    ] {
+        let p = on_axis(1, 0, ints(&[1, 2]));
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| embed(p)).unwrap();
+        assert_eq!(
+            dispatch_trace::take_trace().path_count("real", "constructor", "zero"),
+            1
+        );
+    }
+}
+
+/// Copy the original three-axis layout without rectangularizing ragged
+/// planes or losing the trailing zero on the last row.
+#[test]
+fn checked_trivariate_copy_keeps_ragged_rows() {
+    use hypersolve::{TrivariatePolynomial, radical_expression::ExactPolynomialRing};
+    let polynomial = TrivariatePolynomial {
+        coefficients: vec![vec![], vec![ints(&[1]), vec![], ints(&[2, 0])]],
+    };
+    let copy = || polynomial.checked_copy();
+    assert!(refuse_row::<Vec<Vec<Real>>, _>(2, copy).is_none());
+    assert!(refuse_row::<Vec<Real>, _>(3, copy).is_none());
+    assert!(refuse_row::<Real, _>(1, copy).is_none());
+    assert!(refuse_row::<Real, _>(2, copy).is_none());
+    assert_eq!(copy().unwrap().coefficients, polynomial.coefficients);
+}
+
+/// A borrowed output polynomial still needs a checked copy of every
+/// component even if no axis will be reduced.
+#[test]
+fn checked_output_reduction_keeps_original() {
+    use hypersolve::radical_expression::TwoSquareRootExpression;
+    let p = |n| on_axis(1, 0, ints(&[n, 2]));
+    let expression = TwoSquareRootExpression {
+        rational: p(1),
+        first: p(2),
+        second: p(3),
+        product: p(4),
+    };
+    let reduce = || expression.reduced(&[]);
+    for skip in 0..4 {
+        assert!(refuse_matching_row::<usize, _>(1, skip, reduce).is_none());
+        assert!(refuse_matching_row::<Real, _>(2, skip, reduce).is_none());
+    }
+    let result = reduce().unwrap();
+    assert_eq!(result.rational, expression.rational);
+    assert_eq!(result.first, expression.first);
+    assert_eq!(result.second, expression.second);
+    assert_eq!(result.product, expression.product);
+}
+
 /// Refuse each checked buffer of the borrowed tensor copy before reaching a root authority.
 #[test]
 fn borrowed_sign_reports_unavailable_storage_and_retries() {
@@ -179,6 +409,7 @@ fn intervals_consume_the_existing_tensor_when_a_second_copy_will_not_fit() {
             Some(&witnesses),
             Some(-32),
         )
+        .ok()
     };
     SIZE_LIMIT.set(Some(bytes));
     let ranges = [exact(), rounded(), radicals()];

@@ -929,13 +929,13 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             ));
         };
         let value = |expression: &TwoSquareRootExpression<DenseTensorPolynomial>| {
-            RecursiveQuadraticValue::from_base(base.clone(), expression.clone())
+            RecursiveQuadraticValue::from_base(base.clone(), expression.clone()).ok()
         };
         let Some(frame) = (|| {
             let denominator =
                 TwoSquareRootExpression::from_rational(system.geometry.common_denominator.clone())
                     .and_then(|expression| {
-                        RecursiveQuadraticValue::from_base(base.clone(), expression)
+                        RecursiveQuadraticValue::from_base(base.clone(), expression).ok()
                     })?;
             Some(BezierRecursiveQuadraticChordContactFrame2 {
                 field: field.clone(),

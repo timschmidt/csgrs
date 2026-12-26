@@ -247,7 +247,7 @@ fn from_base_rejects_rank_mismatches_and_reduces_at_the_tuple() {
         ];
         parts[index] = rank_zero.clone();
         let [rational, first, second, product] = parts;
-        assert!(
+        assert_eq!(
             RecursiveQuadraticValue::from_base(
                 base.clone(),
                 TwoSquareRootExpression {
@@ -257,7 +257,8 @@ fn from_base_rejects_rank_mismatches_and_reduces_at_the_tuple() {
                     product,
                 },
             )
-            .is_none()
+            .unwrap_err(),
+            UncertaintyReason::Unsupported
         );
     }
     // x^2 at the selected root x = sqrt2 reduces to the exact constant 2.

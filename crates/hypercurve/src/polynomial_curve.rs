@@ -1914,7 +1914,9 @@ impl PolynomialCurveBranch2 {
 
     /// Recover ordered, distinct preimages using a matching injective construction or a
     /// coordinate section. Check both coordinates of each candidate and defer continuous
-    /// sections to the caller's constant-image analysis.
+    /// sections to the caller's constant-image analysis. A missing recipe
+    /// can still allow a section proof. Invalid input and resource failures
+    /// in a recipe terminate the search with the original diagnostic.
     fn nonlinear_point_parameters_in_map(
         &self,
         point: &CurvePoint2,
@@ -1925,8 +1927,8 @@ impl PolynomialCurveBranch2 {
         if map.is_none() && decided(self.injective_image_orientation())?.is_some() {
             let mut source = Some(point.clone());
             if let Some(transform) = &self.transform {
-                source = match point.definition() {
-                    Ok(crate::CurvePointDefinition2::Similarity {
+                source = match crate::error::optional_exact_proof(point.definition())? {
+                    Some(crate::CurvePointDefinition2::Similarity {
                         source,
                         transform: image,
                     }) if image == *transform => Some(source),
@@ -1934,14 +1936,15 @@ impl PolynomialCurveBranch2 {
                 };
             }
             for map in self.maps.iter().rev() {
-                source = source.and_then(|point| match point.definition() {
-                    Ok(crate::CurvePointDefinition2::RationalImage { source, map: image })
+                let Some(point) = source else { break };
+                source = match crate::error::optional_exact_proof(point.definition())? {
+                    Some(crate::CurvePointDefinition2::RationalImage { source, map: image })
                         if image == *map =>
                     {
                         Some(source)
                     }
                     _ => None,
-                });
+                };
             }
             if let Some(source) = source
                 && let Some(parameter) = self
@@ -2674,6 +2677,45 @@ mod policy_tests {
             )
         });
         check();
+    }
+
+    /// A matching injective map locates the positive cubic fiber over x = 1/2.
+    /// Refusing its padded numerator during definition export must reach the
+    /// location caller before any independent coordinate search.
+    #[test]
+    fn inverse_search_preserves_definition_refusal() {
+        use crate::test_support::{bivariate as p, cube_root_half_point, ratio};
+        let topology = decompose_bivariate_curve(
+            &p(&[&[0, 0, 0, 1], &[-1]]),
+            &BivariateCurveDomain {
+                first: [0.into(), 1.into()],
+                second: [0.into(), 2.into()],
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let set = PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap();
+        let map = crate::RationalMap2::new(
+            [p(&[&[1], &[1]]), p(&[&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]])],
+            p(&[&[1]]),
+        );
+        let image = set.curves()[0].rational_image(&map).unwrap();
+        let branch = image.polynomial_branch().unwrap();
+        let point = cube_root_half_point().rational_image(&map).unwrap();
+        let locate = || branch.nonlinear_point_parameters(&point, &CurveContext::STRICT);
+        let result = crate::storage::with_refused_workspace(11, 0, locate);
+        assert!(
+            matches!(result, Err(ExactCurveError::Blocked(b))
+            if b.reason() == UncertaintyReason::StorageUnavailable
+                && b.operation() == CurveOperation2::Evaluation),
+            "{result:?}"
+        );
+        let parameters = locate().unwrap();
+        assert_eq!(parameters.len(), 1);
+        assert_eq!(
+            parameters[0].compare(&ratio(1, 2).into()).unwrap(),
+            Ordering::Equal
+        );
     }
 
     /// A previously solved parabola must still refuse fresh admission or

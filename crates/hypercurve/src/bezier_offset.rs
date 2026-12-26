@@ -9024,7 +9024,6 @@ fn recursive_quadratic_base_expression_coefficient(
             product: coefficient(&expression.product)?,
         },
     )
-    .ok_or(unsupported)
 }
 
 /// Evaluates `E(n/d)` homogeneously as `d^degree E(n/d)` in a retained
@@ -12564,8 +12563,9 @@ fn represented_chord_normal_line_angular_system(
         unreachable!("a represented chord-normal angular field begins at its dense base")
     };
     let rational = |polynomial| {
-        TwoSquareRootExpression::from_rational(polynomial)
-            .and_then(|expression| RecursiveQuadraticValue::from_base(base.clone(), expression))
+        TwoSquareRootExpression::from_rational(polynomial).and_then(|expression| {
+            RecursiveQuadraticValue::from_base(base.clone(), expression).ok()
+        })
     };
     let Some((
         anchor_direction,
@@ -12585,7 +12585,7 @@ fn represented_chord_normal_line_angular_system(
             [rational(radial_x)?, rational(radial_y)?],
             rational(discriminant)?,
             TwoSquareRootExpression::from_first_radical(one).and_then(|expression| {
-                RecursiveQuadraticValue::from_base(base.clone(), expression)
+                RecursiveQuadraticValue::from_base(base.clone(), expression).ok()
             })?,
         ))
     })()
@@ -15740,7 +15740,10 @@ fn recursive_projective_incident_point_order(
                 .and_then(|other| value.add(&other))
         })
     };
-    let cross = if let Some(sign) = cross.bounded_interval_sign(0..=512) {
+    let cross = if let Some(sign) = match cross.bounded_interval_sign(0..=512) {
+        Classification::Decided(sign) => sign,
+        Classification::Uncertain(reason) => return Ok(Some(Classification::Uncertain(reason))),
+    } {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
@@ -15759,7 +15762,11 @@ fn recursive_projective_incident_point_order(
         // terminal approximate zero must therefore not be promoted into
         // construction evidence.
         if matches!(
-            dot.bounded_interval_sign(0..=512),
+            match dot.bounded_interval_sign(0..=512) {
+                Classification::Decided(sign) => sign,
+                Classification::Uncertain(reason) =>
+                    return Ok(Some(Classification::Uncertain(reason))),
+            },
             Some(RealSign::Positive | RealSign::Zero)
         ) {
             #[cfg(feature = "dispatch-trace")]

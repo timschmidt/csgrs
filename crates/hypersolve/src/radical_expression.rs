@@ -14,10 +14,10 @@ use hyperreal::Real;
 
 use crate::DenseTensorPolynomial;
 use crate::algebraic::AlgebraicRootRepresentation;
+use crate::classification::UncertaintyReason;
 use crate::curve_resultant::TrivariatePolynomial;
 use crate::tensor_support::{
-    dense_reduce_selected_root_relations, dense_reduce_selected_tuple_relations,
-    dense_tensor_is_stored_zero,
+    dense_reduce_selected_root_relations, dense_tensor_is_stored_zero, reduce_source_axes,
 };
 
 /// Exact polynomial arithmetic shared by radical expression coefficients.
@@ -28,6 +28,10 @@ use crate::tensor_support::{
 pub trait ExactPolynomialRing: Clone + Sized {
     /// Returns the zero polynomial with the smallest shape compatible with `self`.
     fn zero_like(&self) -> Option<Self>;
+    /// Copy the complete stored layout, including zeros and empty rows.
+    /// Return `None` on refused container storage. Scalar payloads can
+    /// allocate separately. No coefficient is evaluated or normalized.
+    fn checked_copy(&self) -> Option<Self>;
     /// Returns the exact sum.
     fn add(&self, other: &Self) -> Option<Self>;
     /// Returns the exact difference.
@@ -46,7 +50,13 @@ pub trait ExactPolynomialRing: Clone + Sized {
 impl ExactPolynomialRing for DenseTensorPolynomial {
     /// Create a constant zero with one coefficient along each existing axis.
     fn zero_like(&self) -> Option<Self> {
-        Self::zero(vec![1; self.dimensions().len()])
+        Self::zero(crate::tensor_resultant::unit_extents(
+            self.dimensions().len(),
+        )?)
+    }
+    /// Check the shape and flat coefficient buffers independently.
+    fn checked_copy(&self) -> Option<Self> {
+        crate::tensor_support::try_clone_dense_tensor(self)
     }
     /// Add same-rank tensors, embedding both coefficient grids in their common extents.
     fn add(&self, other: &Self) -> Option<Self> {
@@ -78,6 +88,20 @@ impl ExactPolynomialRing for TrivariatePolynomial {
     /// Create a trivariate constant with a single zero coefficient.
     fn zero_like(&self) -> Option<Self> {
         Self::from_axis_polynomial(&[Real::zero()], 0)
+    }
+    /// Retain even ragged planes in their original order. A failed copy
+    /// drops every provisional row without changing the input.
+    fn checked_copy(&self) -> Option<Self> {
+        use crate::integer_interpolation::reserved_row;
+        let mut coefficients = reserved_row(self.coefficients.len()).ok()?;
+        for plane in &self.coefficients {
+            let mut rows = reserved_row(plane.len()).ok()?;
+            for row in plane {
+                rows.push(crate::root_isolation::copy_row(row).ok()?);
+            }
+            coefficients.push(rows);
+        }
+        Some(Self { coefficients })
     }
     /// Embed both three-axis grids in common extents and add their coefficients.
     fn add(&self, other: &Self) -> Option<Self> {
@@ -213,34 +237,35 @@ pub struct TwoSquareRootExpression<P> {
 }
 
 impl<P: ExactPolynomialRing> TwoSquareRootExpression<P> {
-    /// Embeds a rational polynomial with zero radical parts.
+    /// Embed a rational polynomial using one zero and two checked copies.
+    /// Return `None` if any of the three radical components is unavailable.
     pub fn from_rational(rational: P) -> Option<Self> {
         let zero = rational.zero_like()?;
         Some(Self {
             rational,
-            first: zero.clone(),
-            second: zero.clone(),
+            first: zero.checked_copy()?,
+            second: zero.checked_copy()?,
             product: zero,
         })
     }
 
-    /// Returns `first * sqrt(A)`.
+    /// Return `first * sqrt(A)` or `None` if a zero coefficient is unavailable.
     pub fn from_first_radical(first: P) -> Option<Self> {
         let zero = first.zero_like()?;
         Some(Self {
-            rational: zero.clone(),
+            rational: zero.checked_copy()?,
             first,
-            second: zero.clone(),
+            second: zero.checked_copy()?,
             product: zero,
         })
     }
 
-    /// Returns `second * sqrt(B)`.
+    /// Return `second * sqrt(B)` or `None` if a zero coefficient is unavailable.
     pub fn from_second_radical(second: P) -> Option<Self> {
         let zero = second.zero_like()?;
         Some(Self {
-            rational: zero.clone(),
-            first: zero.clone(),
+            rational: zero.checked_copy()?,
+            first: zero.checked_copy()?,
             second,
             product: zero,
         })
@@ -480,24 +505,35 @@ impl TwoSquareRootExpression<DenseTensorPolynomial> {
                 .all(dense_tensor_is_stored_zero)
     }
     /// Reduce source powers modulo the defining equation on each selected axis.
-    /// Preserve the trailing free output axis. Every component must have that rank.
+    /// Preserve the trailing free output axis. Each tensor needs that rank.
+    /// A refused copy or unavailable reduction returns `None` and preserves
+    /// the expression for another attempt.
     pub fn reduced(&self, sources: &[AlgebraicRootRepresentation]) -> Option<Self> {
         Some(TwoSquareRootExpression {
-            rational: dense_reduce_selected_root_relations(self.rational.clone(), sources)?,
-            first: dense_reduce_selected_root_relations(self.first.clone(), sources)?,
-            second: dense_reduce_selected_root_relations(self.second.clone(), sources)?,
-            product: dense_reduce_selected_root_relations(self.product.clone(), sources)?,
+            rational: dense_reduce_selected_root_relations(self.rational.checked_copy()?, sources)?,
+            first: dense_reduce_selected_root_relations(self.first.checked_copy()?, sources)?,
+            second: dense_reduce_selected_root_relations(self.second.checked_copy()?, sources)?,
+            product: dense_reduce_selected_root_relations(self.product.checked_copy()?, sources)?,
         })
     }
-    /// Reduce each component on the source axes only. The remainders agree with
-    /// the inputs at the selected tuple. A reducible defining equation can leave
-    /// a nonzero remainder that vanishes on the selected component.
-    pub fn reduced_at_source_tuple(&self, sources: &[AlgebraicRootRepresentation]) -> Option<Self> {
-        Some(TwoSquareRootExpression {
-            rational: dense_reduce_selected_tuple_relations(self.rational.clone(), sources)?,
-            first: dense_reduce_selected_tuple_relations(self.first.clone(), sources)?,
-            second: dense_reduce_selected_tuple_relations(self.second.clone(), sources)?,
-            product: dense_reduce_selected_tuple_relations(self.product.clone(), sources)?,
+    /// Consume the four coefficient tensors, each with one axis per selected
+    /// source and no output axis. Reuse each row until a remainder needs
+    /// replacement storage. The caller supplies valid source equations.
+    ///
+    /// Each remainder agrees with its input at the selected tuple. A reducible
+    /// equation can leave a nonzero remainder that vanishes at that tuple.
+    /// A rank mismatch or empty equation is unsupported. Propagate the first
+    /// failed strict reduction, including work or storage refusal, without
+    /// publishing a partial expression.
+    pub fn reduced_at_source_tuple(
+        self,
+        sources: &[AlgebraicRootRepresentation],
+    ) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
+            rational: reduce_source_axes(self.rational, sources, 0)?,
+            first: reduce_source_axes(self.first, sources, 0)?,
+            second: reduce_source_axes(self.second, sources, 0)?,
+            product: reduce_source_axes(self.product, sources, 0)?,
         })
     }
     /// Eliminate the radical variables to obtain a polynomial in the free
@@ -512,9 +548,9 @@ impl TwoSquareRootExpression<DenseTensorPolynomial> {
     ) -> Option<DenseTensorPolynomial> {
         let expression = self.reduced(sources)?;
         let first_speed_squared =
-            dense_reduce_selected_root_relations(first_speed_squared.clone(), sources)?;
+            dense_reduce_selected_root_relations(first_speed_squared.checked_copy()?, sources)?;
         let second_speed_squared =
-            dense_reduce_selected_root_relations(second_speed_squared.clone(), sources)?;
+            dense_reduce_selected_root_relations(second_speed_squared.checked_copy()?, sources)?;
         let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, sources);
         let (retained_rational, retained_radical) =
             if dense_tensor_is_stored_zero(&expression.second)

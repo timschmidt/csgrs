@@ -1629,14 +1629,14 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                 .is_some_and(RecursiveQuadraticValue::is_coefficientwise_stored_zero)
         {
             let candidates = [lower + &width, upper - &width];
-            if let Some(sign) = midpoint_value.and_then(|value| value.bounded_interval_sign(0..=64))
+            if let Some(value) = midpoint_value
+                && let Some(sign) = decided!(value.bounded_interval_sign(0..=64), Ok)
             {
                 return Ok(Classification::Decided((midpoint, sign)));
             }
             for candidate in candidates {
-                if let Some(sign) = self
-                    .value_at_real(&self.coefficients, &candidate)
-                    .and_then(|value| value.bounded_interval_sign(0..=64))
+                if let Some(value) = self.value_at_real(&self.coefficients, &candidate)
+                    && let Some(sign) = decided!(value.bounded_interval_sign(0..=64), Ok)
                 {
                     return Ok(Classification::Decided((candidate, sign)));
                 }
@@ -3468,7 +3468,10 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             if value.is_structurally_zero() {
                 Some(RealSign::Zero)
             } else {
-                value.bounded_interval_sign(0..=512)
+                match value.bounded_interval_sign(0..=512) {
+                    Classification::Decided(sign) => sign,
+                    Classification::Uncertain(_) => None,
+                }
             }
         };
         let coordinate_sign = match difference.as_slice() {
