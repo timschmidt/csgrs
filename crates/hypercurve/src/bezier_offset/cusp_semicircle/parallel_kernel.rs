@@ -2731,8 +2731,9 @@ impl BezierAlgebraicCuspSemicircle2 {
 
     /// Adapt an exact rational image with unchanged parameter to a finite
     /// parallel query. Clip mapped overlaps and remove contacts they cover.
-    /// Pass selected-fiber results through. A degenerate or undecided
-    /// initial rational query declines this specialization.
+    /// Pass selected-fiber results through. Degenerate projection or
+    /// geometric uncertainty in the initial query permits analytic replay.
+    /// A work or storage refusal stops both paths before publication.
     pub(in crate::bezier_offset) fn finite_parallel_intersections_from_rational_component(
         &self,
         curve: &RationalBezier2,
@@ -2741,11 +2742,16 @@ impl BezierAlgebraicCuspSemicircle2 {
     ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleParallelIntersections2>>>
     {
         let active = range;
-        Ok(match self.rational_intersections(curve, active, policy)? {
-            Classification::Decided(
-                BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped { contacts, overlaps },
-            ) => {
-                let mut retained = Vec::with_capacity(contacts.len());
+        let initial = decided!(
+            optional_predicate(self.rational_intersections(curve, active, policy)?),
+            Ok
+        );
+        Ok(match initial {
+            Some(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
+                contacts,
+                overlaps,
+            }) => {
+                let mut retained = decided!(crate::storage::workspace(contacts.len()), Ok);
                 for contact in contacts {
                     let parallel_parameter = decided!(
                         promote_curve_region_bezier_parameter(&contact.other_parameter, policy,)?,
@@ -2760,7 +2766,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
                 let overlaps = {
                     let original_contacts = retained.len();
-                    let mut clipped = Vec::with_capacity(overlaps.len());
+                    let mut clipped = decided!(crate::storage::workspace(overlaps.len()), Ok);
                     for overlap in overlaps {
                         let source =
                             crate::curve_intersection::CurveCircleOverlap2::Mapped(overlap.clone());
@@ -2817,12 +2823,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                                         })?,
                                         Ok
                                     );
-                                    retained.push(BezierAlgebraicCuspSemicircleParallelContact2 {
+                                    let contact = BezierAlgebraicCuspSemicircleParallelContact2 {
                                         parallel_parameter,
                                         tangent_cross_sign: Some(RealSign::Zero),
                                         location,
                                         correlation: BezierAlgebraicCuspSemicircleParallelCorrelation2::Retained(parameter),
-                                    });
+                                    };
+                                    decided!(crate::storage::push(&mut retained, contact), Ok);
                                 }
                             }
                             Classification::Uncertain(reason) => {
@@ -2885,21 +2892,17 @@ impl BezierAlgebraicCuspSemicircle2 {
                     },
                 ))
             }
-            Classification::Decided(
-                BezierAlgebraicCuspSemicircleRationalIntersections2::SelectedFiber {
-                    contacts,
-                    overlaps,
-                },
-            ) => Classification::Decided(Some(
+            Some(BezierAlgebraicCuspSemicircleRationalIntersections2::SelectedFiber {
+                contacts,
+                overlaps,
+            }) => Classification::Decided(Some(
                 BezierAlgebraicCuspSemicircleParallelIntersections2::SelectedFiber {
                     contacts,
                     overlaps,
                 },
             )),
-            Classification::Decided(
-                BezierAlgebraicCuspSemicircleRationalIntersections2::DegenerateProjection,
-            )
-            | Classification::Uncertain(_) => Classification::Decided(None),
+            Some(BezierAlgebraicCuspSemicircleRationalIntersections2::DegenerateProjection)
+            | None => Classification::Decided(None),
         })
     }
 
@@ -3298,15 +3301,16 @@ impl BezierAlgebraicCuspSemicircle2 {
         if incident.is_none()
             && self.uses_selected_parallel_normal_frame()
             && let Some(curve) = rational_component
+            && let Some(intersections) = decided!(
+                optional_specialization(
+                    self.finite_parallel_intersections_from_rational_component(
+                        &curve, range, policy
+                    )?
+                ),
+                Ok
+            )
         {
-            match self
-                .finite_parallel_intersections_from_rational_component(&curve, range, policy)?
-            {
-                Classification::Decided(Some(intersections)) => {
-                    return Ok(Classification::Decided(intersections));
-                }
-                Classification::Decided(None) | Classification::Uncertain(_) => {}
-            }
+            return Ok(Classification::Decided(intersections));
         }
         let represented_rational_frame = if self
             .rational_circle_frame_is_compactly_representable(&policy.strict_counterpart())?
@@ -3601,7 +3605,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         } else {
                             Classification::Decided(None)
                         };
-                    if let Classification::Decided(Some(curve)) = circular_component {
+                    if let Some(curve) = decided!(optional_specialization(circular_component), Ok) {
                         match self.finite_parallel_intersections_from_rational_component(
                             &curve, range, policy,
                         )? {

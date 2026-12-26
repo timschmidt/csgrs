@@ -425,8 +425,9 @@ fn component() {
     }
 }
 
-/// The represented-center projection schedules both diagonal contacts.
-/// Reject its construction after a refusal, including for an exact center.
+/// The diagonal has squared radius 1 + 2t(t−1). Its two endpoint
+/// candidates survive projection, but only Q(1) = (1,0) belongs to
+/// the upper semicircle. Denied work blocks even an exact center.
 #[test]
 fn represented_schedule() {
     let policy = CurveContext::STRICT;
@@ -435,11 +436,44 @@ fn represented_schedule() {
     let parallel = diagonal();
     retry(
         || {
-            circle
-                .represented_center_parallel_system(&parallel, &frame.center)
-                .map(|v| v.map(|s| s.coordinates.len()))
+            let system = decided!(
+                circle.represented_center_parallel_system(&parallel, &frame.center)?,
+                Ok
+            );
+            assert_eq!(system.coordinates.len(), 2);
+            let BezierAlgebraicFiberProjection2::Parameters(candidates) = decided!(
+                selected_dense_last_axis_parameters(
+                    &system.projection,
+                    &system.sources,
+                    SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
+                    &policy,
+                )?,
+                Ok
+            ) else {
+                panic!("expected two isolated endpoint candidates")
+            };
+            assert_eq!(candidates.len(), 2);
+            let mut visits = Vec::new();
+            for (candidate, endpoint) in candidates.into_iter().zip([Real::zero(), Real::one()]) {
+                assert!(decided_ok(
+                    candidate.same_value(&BezierParameter2::Exact(endpoint), &policy)
+                ));
+                let contact = decided!(
+                    circle
+                        .parallel_contact_at_certified_parameter(&parallel, candidate, &policy)?,
+                    Ok
+                );
+                visits.push(contact.map(|visit| (visit.location, visit.tangent_cross_sign)));
+            }
+            Ok(Classification::Decided(visits))
         },
-        2,
+        vec![
+            None,
+            Some((
+                BezierAlgebraicCuspSemicircleContactLocation2::Start,
+                Some(RealSign::Negative),
+            )),
+        ],
     );
 }
 
@@ -543,6 +577,60 @@ fn antipode() {
             assert_eq!(
                 decided_ok(system.sign(&system.diameter, parameter, &policy)),
                 RealSign::Negative
+            );
+        }
+    }
+}
+
+/// v=(t−1/4)²(t−3/4) touches the upper half at 1/4 and enters it
+/// at 3/4. A refused rational query must never authorize analytic
+/// fallback. The same inputs retain both pieces on retry.
+#[test]
+fn rational_component_refusal_and_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let target = rational_circle_with_isolated_visit();
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let range = CurveParameterRange2::unit();
+        let query = || {
+            circle.finite_parallel_intersections_from_rational_component(&target, &range, &policy)
+        };
+        for skip in [0, 1] {
+            let refused = crate::storage::with_refused_workspace(1, skip, query);
+            assert!(matches!(
+                refused.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        after_denial(|| {
+            assert!(matches!(
+                circle
+                    .rational_intersections(&target, &range, &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                query().unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        let Some(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
+            contacts,
+            overlaps,
+        }) = decided_ok(query())
+        else {
+            panic!("expected the isolated touch and shared arc")
+        };
+        assert_eq!((contacts.len(), overlaps.len()), (1, 1));
+        assert!(decided_ok(
+            contacts[0]
+                .parallel_parameter
+                .same_value(&BezierParameter2::Exact(r!(1 / 4)), &policy)
+        ));
+        let other = overlaps[0].other_range();
+        for (actual, expected) in [(other.start(), r!(3 / 4)), (other.end(), Real::one())] {
+            assert_eq!(
+                decided_ok(actual.cmp_by_refinement(&expected.into(), &policy)),
+                Ordering::Equal
             );
         }
     }

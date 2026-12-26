@@ -1203,7 +1203,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .retained_cusp_chord_pair_result(
                     cusp,
                     chord,
-                    chord_index,
+                    pair,
                     cusp_is_first,
                     vec![
                         crate::bezier_offset::BezierAlgebraicCuspSemicircleRetainedChordContact2 {
@@ -3068,28 +3068,83 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }
     }
 
+    /// Order the branches at a mapped zero-cross contact. The circle
+    /// certificate locates its center relative to the forward parallel.
+    /// In the other operand order, use the parallel's turn and reverse the
+    /// side for opposing tangents. Missing curvature or alignment leaves
+    /// the exact visit intact. Refused work or storage blocks the pair.
+    fn mapped_parallel_tangent_topology(
+        &self,
+        pair: &RegionCarrierPair,
+        circle_first: bool,
+        circle: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
+        parallel: &BezierParallel2,
+        contact: &crate::bezier_offset::BezierAlgebraicCuspSemicircleParallelContact2,
+    ) -> ExactCurveResult<Option<(RealSign, LineSide)>> {
+        let circle_index = if circle_first {
+            pair.first_carrier_index
+        } else {
+            pair.second_carrier_index
+        };
+        let topology =
+            circle.parallel_contact_endpoint_tangent_topology(parallel, contact, &self.data.policy);
+        #[cfg(test)]
+        let topology = certified_successor_tests::tangent_proof(topology);
+        let Some(Some((dot, circle_side))) =
+            self.optional_carrier_predicate(pair, circle_index, topology)?
+        else {
+            return Ok(None);
+        };
+        if dot == RealSign::Zero {
+            return Ok(None);
+        }
+        if !circle_first {
+            return Ok(Some((dot, circle_side)));
+        }
+        let side = parallel.tangent_side_at(&contact.parallel_parameter, &self.data.policy);
+        #[cfg(test)]
+        let side = certified_successor_tests::tangent_proof(side);
+        let side = match self.optional_carrier_predicate(pair, pair.second_carrier_index, side)? {
+            Some(LineSide::Left) if dot == RealSign::Negative => LineSide::Right,
+            Some(LineSide::Right) if dot == RealSign::Negative => LineSide::Left,
+            Some(LineSide::On) | None => return Ok(None),
+            Some(side) => side,
+        };
+        Ok(Some((dot, side)))
+    }
+
     /// Place previously computed semicircle–chord contacts in operand order with their
     /// original points and parameters. At tangency, attach the tangent dot sign and the
     /// second curve's side of the first when the local proof resolves them. The contact
-    /// itself survives an unavailable topology hint.
-    pub(super) fn retained_cusp_chord_pair_result(
+    /// itself survives an unresolved geometric hint. A refused predicate
+    /// stops the pair before the contact can enter the split table.
+    fn retained_cusp_chord_pair_result(
         &self,
         cusp: &crate::BezierAlgebraicCuspSemicircleFragment2,
         chord: &crate::BezierAlgebraicChord2,
-        chord_index: usize,
+        pair: &RegionCarrierPair,
         cusp_is_first: bool,
         contacts: Vec<crate::bezier_offset::BezierAlgebraicCuspSemicircleRetainedChordContact2>,
     ) -> ExactCurveResult<RegionPairResult> {
+        let chord_index = if cusp_is_first {
+            pair.second_carrier_index
+        } else {
+            pair.first_carrier_index
+        };
         let mut retained = Vec::with_capacity(contacts.len());
         for contact in contacts {
             let tangent_cross_sign =
                 orient_tangent_cross_sign(contact.tangent_cross_sign, cusp_is_first);
             let tangent_topology = if contact.tangent_cross_sign == RealSign::Zero {
-                match contact
-                    .tangent_topology(cusp.semicircle(), chord, &self.data.policy)
-                    .map_err(|cause| self.invalid(chord_index, cause))?
+                let topology =
+                    contact.tangent_topology(cusp.semicircle(), chord, &self.data.policy);
+                #[cfg(test)]
+                let topology = certified_successor_tests::tangent_proof(topology);
+                match self
+                    .optional_carrier_predicate(pair, chord_index, topology)?
+                    .flatten()
                 {
-                    Classification::Decided(Some((dot, circle_side_of_chord))) => {
+                    Some((dot, circle_side_of_chord)) => {
                         let opposite = |side| match side {
                             LineSide::Left => LineSide::Right,
                             LineSide::Right => LineSide::Left,
@@ -3107,7 +3162,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         (second_side_of_first != LineSide::On)
                             .then_some((dot, second_side_of_first))
                     }
-                    Classification::Decided(None) | Classification::Uncertain(_) => None,
+                    None => None,
                 }
             } else {
                 None
@@ -3252,7 +3307,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// noncrossing operand boundaries and are therefore injective; other
     /// contexts need the containing carrier's certified injective image.
     /// This avoids saturating the identity component out of the parallel's
-    /// self-intersection system. Partially overlapping ranges decline.
+    /// self-intersection system. Partially overlapping ranges and unresolved
+    /// geometric order decline. A refused comparison blocks the pair.
     pub(super) fn nested_same_parallel_overlap(
         &self,
         pair: &RegionCarrierPair,
@@ -3268,12 +3324,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             return Ok(None);
         };
         let strict = self.data.policy.strict_counterpart();
-        let not_after = |left: &CurveParameter2, right: &CurveParameter2| match left
-            .cmp_by_refinement(right, &strict)
-            .map_err(|cause| self.invalid(pair.first_carrier_index, cause))?
-        {
-            Classification::Decided(order) => Ok(Some(order != std::cmp::Ordering::Greater)),
-            Classification::Uncertain(_) => Ok(None),
+        let not_after = |left: &CurveParameter2, right: &CurveParameter2| {
+            self.optional_carrier_predicate(
+                pair,
+                pair.first_carrier_index,
+                left.cmp_by_refinement(right, &strict),
+            )
+            .map(|order| order.map(|order| order != std::cmp::Ordering::Greater))
         };
         let contains = |outer: &RegionCarrier, inner: &RegionCarrier| {
             Ok::<_, ExactCurveError>(
@@ -3674,20 +3731,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             "supporting-circle-sibling-endpoint-tangent",
                         );
                         let sibling = self.data.carriers[sibling_index].geometry.circle();
-                        let mapped = self
-                            .data
-                            .policy
-                            .strict_predicate_pass(|| {
-                                cusp.parameter_of_shared_circle_endpoint(
-                                    sibling,
-                                    sibling_at_start,
-                                    &self.data.policy,
-                                )
-                            })
-                            .map_err(|cause| self.invalid(cusp_index, cause))?;
-                        match mapped {
-                            Classification::Decided(None) => return Ok(RegionPairResult::empty()),
-                            Classification::Decided(Some(cusp_parameter)) => {
+                        let mapped = self.data.policy.strict_predicate_pass(|| {
+                            cusp.parameter_of_shared_circle_endpoint(
+                                sibling,
+                                sibling_at_start,
+                                &self.data.policy,
+                            )
+                        });
+                        match self.optional_carrier_predicate(pair, cusp_index, mapped)? {
+                            Some(None) => return Ok(RegionPairResult::empty()),
+                            Some(Some(cusp_parameter)) => {
                                 let (chord_parameter, point) = if chord_at_start {
                                     (chord.start_parameter(), chord.start().clone())
                                 } else {
@@ -3696,7 +3749,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 return self.retained_cusp_chord_pair_result(
                                     cusp,
                                     chord,
-                                    chord_index,
+                                    pair,
                                     *cusp_is_first,
                                     vec![BezierAlgebraicCuspSemicircleRetainedChordContact2 {
                                         cusp_parameter,
@@ -3706,16 +3759,18 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                     }],
                                 );
                             }
-                            Classification::Uncertain(_) => {}
+                            None => {}
                         }
                         // A failed chart comparison does not erase the exact
                         // full-circle incidence or prove absence of a contact.
                         certified_chord_endpoint_incidence = Some(chord_at_start);
                     }
                     if certified_chord_endpoint_incidence.is_none()
-                        && let Classification::Decided(Some(contact)) = cusp
-                            .certified_chord_endpoint_contact(chord, &self.data.policy)
-                            .map_err(|cause| self.invalid(chord_index, cause))?
+                        && let Some(Some(contact)) = self.optional_carrier_predicate(
+                            pair,
+                            chord_index,
+                            cusp.certified_chord_endpoint_contact(chord, &self.data.policy),
+                        )?
                     {
                         #[cfg(feature = "dispatch-trace")]
                         hyperreal::dispatch_trace::record(
@@ -3726,7 +3781,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         return self.retained_cusp_chord_pair_result(
                             cusp,
                             chord,
-                            chord_index,
+                            pair,
                             *cusp_is_first,
                             vec![contact],
                         );
@@ -3849,7 +3904,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     self.retained_cusp_chord_pair_result(
                         cusp,
                         chord,
-                        chord_index,
+                        pair,
                         *cusp_is_first,
                         contacts,
                     )
@@ -4438,27 +4493,26 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         return Ok(RegionPairResult::empty());
                     }
                     let sibling = self.data.carriers[sibling_index].geometry.circle();
-                    let mapped = self
-                        .data
-                        .policy
-                        .strict_predicate_pass(|| {
-                            cusp.parameter_of_shared_circle_endpoint(
-                                sibling,
-                                sibling_at_start,
-                                &self.data.policy,
-                            )
-                        })
-                        .map_err(|cause| self.invalid(cusp_index, cause))?;
-                    match mapped {
-                        Classification::Decided(None) => return Ok(RegionPairResult::empty()),
-                        Classification::Decided(Some(parameter)) => {
-                            let point = match sibling
-                                .endpoint_point_evidence(sibling_at_start, &self.data.policy)
-                                .map_err(|cause| self.invalid(cusp_index, cause))?
-                            {
-                                Classification::Decided(point) => point,
-                                Classification::Uncertain(_) => None,
-                            };
+                    let mapped = self.data.policy.strict_predicate_pass(|| {
+                        cusp.parameter_of_shared_circle_endpoint(
+                            sibling,
+                            sibling_at_start,
+                            &self.data.policy,
+                        )
+                    });
+                    match self.optional_carrier_predicate(pair, cusp_index, mapped)? {
+                        Some(None) => return Ok(RegionPairResult::empty()),
+                        Some(Some(parameter)) => {
+                            let point = self
+                                .optional_carrier_predicate(
+                                    pair,
+                                    cusp_index,
+                                    sibling.endpoint_point_evidence(
+                                        sibling_at_start,
+                                        &self.data.policy,
+                                    ),
+                                )?
+                                .flatten();
                             let circle_parameter = CurveParameter2::from_algebraic_cusp(parameter);
                             let curve_parameter = if curve_at_start {
                                 carrier_traversal_start(curve_carrier)
@@ -4483,7 +4537,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 blockers: Vec::new(),
                             });
                         }
-                        Classification::Uncertain(_) => {}
+                        None => {}
                     }
                 }
                 self.algebraic_cusp_rational_pair_result(pair, cusp, &rational, *cusp_is_first)
@@ -4618,53 +4672,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         .tangent_cross_sign
                         .map(|sign| orient_tangent_cross_sign(sign, *cusp_is_first));
                     let tangent_topology = if tangent_cross_sign == Some(RealSign::Zero) {
-                        match cusp
-                            .semicircle()
-                            .parallel_contact_endpoint_tangent_topology(
-                                parallel,
-                                &contact,
-                                &self.data.policy,
-                            )
-                            .map_err(|cause| self.invalid(pair.first_carrier_index, cause))?
-                        {
-                            Classification::Decided(Some((dot, circle_side)))
-                                if dot != RealSign::Zero =>
-                            {
-                                let side = if *cusp_is_first {
-                                    match parallel
-                                        .tangent_side_at(
-                                            &contact.parallel_parameter,
-                                            &self.data.policy,
-                                        )
-                                        .map_err(|cause| {
-                                            self.invalid(pair.first_carrier_index, cause)
-                                        })? {
-                                        Classification::Decided(LineSide::Left) => {
-                                            Some(if dot == RealSign::Positive {
-                                                LineSide::Left
-                                            } else {
-                                                LineSide::Right
-                                            })
-                                        }
-                                        Classification::Decided(LineSide::Right) => {
-                                            Some(if dot == RealSign::Positive {
-                                                LineSide::Right
-                                            } else {
-                                                LineSide::Left
-                                            })
-                                        }
-                                        Classification::Decided(LineSide::On)
-                                        | Classification::Uncertain(_) => None,
-                                    }
-                                } else {
-                                    Some(circle_side)
-                                };
-                                side.map(|side| (dot, side))
-                            }
-                            Classification::Decided(Some(_))
-                            | Classification::Decided(None)
-                            | Classification::Uncertain(_) => None,
-                        }
+                        self.mapped_parallel_tangent_topology(
+                            pair,
+                            *cusp_is_first,
+                            cusp.semicircle(),
+                            parallel,
+                            &contact,
+                        )?
                     } else {
                         None
                     };

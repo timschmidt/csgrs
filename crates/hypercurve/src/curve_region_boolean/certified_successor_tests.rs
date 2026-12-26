@@ -1078,6 +1078,19 @@ fn sibling_circle_tangency_preserves_half_chart_and_finite_range_ownership() {
                             "policy={policy:?} source=({lower},{upper},{reversed}) complementary={complementary} clipped={clipped} reversed={target_reversed}"
                         );
                         if expected {
+                            let pair = &context.data.pairs[0];
+                            for reason in [
+                                UncertaintyReason::StorageUnavailable,
+                                UncertaintyReason::BudgetExhausted,
+                            ] {
+                                TANGENT_FAILURE.set(Some((0, reason)));
+                                let attempt = context.pair_result(pair);
+                                assert_eq!(TANGENT_FAILURE.get(), None);
+                                assert_eq!(attempt.err(), Some(context.blocked_pair(pair, reason)));
+                            }
+                            let retry = context.pair_result(pair).unwrap();
+                            assert_eq!(retry.contacts, result.contacts);
+                            assert!(retry.blockers.is_empty());
                             let contact = &result.contacts[0];
                             assert!(!contact.is_certified_transverse());
                             assert_eq!(contact.tangent_cross_sign, Some(RealSign::Zero));
@@ -3808,16 +3821,24 @@ fn chord_rational_component_preserves_work_refusal_before_fallback() {
     }
 }
 
-/// The inward unit parallel of a radius-two quadrant coincides with
-/// the upper half of the unit disk's left semicircle. Prepare both
-/// regions with their analytic carriers intact.
-fn disk_and_parallel_quadrant(policy: &CurveContext) -> [CurveRegion2; 2] {
+/// Keep the supplied charts of one counterclockwise material loop intact.
+fn material_loop(policy: &CurveContext, fragments: Vec<BezierSplitFragment2>) -> CurveRegion2 {
+    CurveRegion2::try_new_with_loop_topology(
+        vec![CurveRegionBoundaryLoop2::new(fragments, policy).unwrap()],
+        vec![CurveRegionLoopRole::Material],
+        vec![FillRule::NonZero],
+        vec![crate::bezier_region::CurveBoundaryInteriorSide2::Left],
+    )
+    .unwrap()
+}
+
+/// Orient a unit disk using the normal at the midpoint of a regular
+/// quadratic. Both halves retain that source for contact replay.
+fn unit_disk_on_normal(source: &QuadraticBezier2, policy: &CurveContext) -> CurveRegion2 {
     use crate::test_support::decided_ok;
     let half = decided_ok(
         BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
-            QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0))
-                .parallel_left(Real::zero())
-                .unwrap(),
+            source.parallel_left(Real::zero()).unwrap(),
             BezierParameter2::Exact(r!(1 / 2)).into(),
             Real::one(),
             false,
@@ -3825,16 +3846,8 @@ fn disk_and_parallel_quadrant(policy: &CurveContext) -> [CurveRegion2; 2] {
         ),
     )
     .unwrap();
-    let region = |fragments| {
-        CurveRegion2::try_new_with_loop_topology(
-            vec![CurveRegionBoundaryLoop2::new(fragments, policy).unwrap()],
-            vec![CurveRegionLoopRole::Material],
-            vec![FillRule::NonZero],
-            vec![crate::bezier_region::CurveBoundaryInteriorSide2::Left],
-        )
-        .unwrap()
-    };
-    let disk = region(
+    material_loop(
+        policy,
         [half.clone(), half.complementary_half()]
             .map(|circle| {
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
@@ -3842,6 +3855,16 @@ fn disk_and_parallel_quadrant(policy: &CurveContext) -> [CurveRegion2; 2] {
                 )
             })
             .to_vec(),
+    )
+}
+
+/// The inward unit parallel of a radius-two quadrant coincides with
+/// the upper half of the unit disk's left semicircle. Prepare both
+/// regions with their analytic carriers intact.
+fn disk_and_parallel_quadrant(policy: &CurveContext) -> [CurveRegion2; 2] {
+    let disk = unit_disk_on_normal(
+        &QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0)),
+        policy,
     );
     let parallel = RationalBezier2::try_new(
         vec![pt!(0, 2), pt!(-2, 2), pt!(-2, 0)],
@@ -3857,15 +3880,18 @@ fn disk_and_parallel_quadrant(policy: &CurveContext) -> [CurveRegion2; 2] {
             LineSeg2::try_new(a, b).unwrap(),
         )),
     };
-    let quadrant = region(vec![
-        BezierSplitFragment2::AnalyticParallel(BezierParallelFragment2::from_certified_range(
-            parallel,
-            BezierParameterRange2::from_exact(Real::zero(), Real::one()),
-            false,
-        )),
-        radius(pt!(-1, 0), pt!(0, 0)),
-        radius(pt!(0, 0), pt!(0, 1)),
-    ]);
+    let quadrant = material_loop(
+        policy,
+        vec![
+            BezierSplitFragment2::AnalyticParallel(BezierParallelFragment2::from_certified_range(
+                parallel,
+                BezierParameterRange2::from_exact(Real::zero(), Real::one()),
+                false,
+            )),
+            radius(pt!(-1, 0), pt!(0, 0)),
+            radius(pt!(0, 0), pt!(0, 1)),
+        ],
+    );
     [disk, quadrant]
 }
 
@@ -10686,5 +10712,204 @@ fn boundary_report_cancellation_at_publication() {
             crate::WorkKind::Cancellation
         );
         assert!(report().unwrap().is_disjoint());
+    }
+}
+
+/// The disk centered on P(1/2) touches the unit left parallel of
+/// P(t) = (x, 3x²/16), x = 4t−2, at (0,1). The curvature is at most
+/// 3/8, so the parallel is regular and its x coordinate increases.
+/// The endpoint unit normals (±3/5,4/5) give a horizontal closing chord.
+fn disk_and_tangent_cap(policy: &CurveContext) -> [CurveRegion2; 2] {
+    let source = QuadraticBezier2::new(pt!(-2, r!(3 / 4)), pt!(0, -r!(3 / 4)), pt!(2, r!(3 / 4)));
+    let disk = unit_disk_on_normal(&source, policy);
+    let cap = material_loop(
+        policy,
+        vec![
+            BezierSplitFragment2::AnalyticParallel(BezierParallelFragment2::from_certified_range(
+                source.parallel_left(Real::one()).unwrap(),
+                BezierParameterRange2::from_exact(Real::zero(), Real::one()),
+                false,
+            )),
+            BezierSplitFragment2::Materialized {
+                start: BezierParameter2::Exact(Real::zero()),
+                end: BezierParameter2::Exact(Real::one()),
+                curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(pt!(r!(7 / 5), r!(31 / 20)), pt!(-r!(7 / 5), r!(31 / 20)))
+                        .unwrap(),
+                )),
+            },
+        ],
+    );
+    [disk, cap]
+}
+
+thread_local! {
+    /// Replace one endpoint proof (zero) or the following curvature proof
+    /// (one). A fresh query sees the original evidence, including caches.
+    static TANGENT_FAILURE: std::cell::Cell<Option<(usize, UncertaintyReason)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Substitute a single decision at the circle/parallel pair boundary.
+pub(super) fn tangent_proof<T>(
+    result: CurveResult<Classification<T>>,
+) -> CurveResult<Classification<T>> {
+    match TANGENT_FAILURE.take() {
+        None => result,
+        Some((0, reason)) => Ok(Classification::Uncertain(reason)),
+        Some((skip, reason)) => {
+            TANGENT_FAILURE.set(Some((skip - 1, reason)));
+            result
+        }
+    }
+}
+
+/// Both branches lie to the right of the other's oriented tangent.
+/// The disk runs left at its top and the offset runs right at its bottom.
+#[test]
+fn circle_parallel_endpoint_topology_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let [disk, cap] = disk_and_tangent_cap(&policy);
+        for (a, b) in [(&disk, &cap), (&cap, &disk)] {
+            let context = CurveRegionBooleanContext::try_new(a, b, &policy).unwrap();
+            let pair = context
+                .data
+                .pairs
+                .iter()
+                .find(|pair| matches!(pair.context, RegionCarrierPairContext::CuspParallel { .. }))
+                .unwrap();
+            let circle_first = matches!(
+                pair.context,
+                RegionCarrierPairContext::CuspParallel {
+                    cusp_is_first: true
+                }
+            );
+            for skip in 0..=usize::from(circle_first) {
+                for reason in [
+                    UncertaintyReason::StorageUnavailable,
+                    UncertaintyReason::BudgetExhausted,
+                ] {
+                    let expected = context.blocked_pair(pair, reason);
+                    TANGENT_FAILURE.set(Some((skip, reason)));
+                    let result = context.build_intersection_evidence();
+                    assert_eq!(TANGENT_FAILURE.get(), None);
+                    assert_eq!(result.err(), Some(expected.clone()));
+                    TANGENT_FAILURE.set(Some((skip, reason)));
+                    let split = context.build_split_topology();
+                    assert_eq!(TANGENT_FAILURE.get(), None);
+                    assert_eq!(split.err(), Some(expected));
+                }
+            }
+            // Ordinary uncertainty can omit the local ordering hint.
+            // A missing hint cannot erase an independently certified visit.
+            TANGENT_FAILURE.set(Some((0, UncertaintyReason::Predicate)));
+            let partial = context.pair_result(pair).unwrap();
+            assert_eq!(TANGENT_FAILURE.get(), None);
+            assert!(partial.blockers.is_empty());
+            assert_eq!(partial.contacts.len(), 1);
+            assert_eq!(partial.contacts[0].tangent_cross_sign, Some(RealSign::Zero));
+            assert_eq!(partial.contacts[0].tangent_dot_sign, None);
+            assert_eq!(partial.contacts[0].second_side_of_first, None);
+            let report = context.build_intersection_evidence().unwrap();
+            assert!(report.is_complete() && report.overlaps().is_empty());
+            assert_eq!(report.contacts().len(), 2);
+            for contact in report.contacts() {
+                for (carrier, parameter) in [
+                    (contact.first(), contact.first_parameter()),
+                    (contact.second(), contact.second_parameter()),
+                ] {
+                    let point = crate::test_support::certified(
+                        carrier
+                            .curve()
+                            .point_at_with_policy(parameter, &policy)
+                            .unwrap(),
+                    );
+                    crate::test_support::assert_same_point(&point, &pt!(0, 1).into(), &policy);
+                }
+                assert_eq!(contact.evidence.tangent_cross_sign, Some(RealSign::Zero));
+                assert_eq!(contact.evidence.tangent_dot_sign, Some(RealSign::Negative));
+                assert_eq!(contact.evidence.second_side_of_first, Some(LineSide::Right));
+            }
+            let split = context.build_split_topology().unwrap();
+            let index = if circle_first {
+                pair.second_carrier_index
+            } else {
+                pair.first_carrier_index
+            };
+            assert_eq!(split.split_fragments[index].len(), 2);
+            assert!(split.transverse_contacts.is_empty());
+            // The two materials meet only at the tangent point. A further
+            // operation must accept the resulting canonical empty region.
+            let common = crate::test_support::certified(
+                a.boolean_region_with_policy(b, BooleanOp::Intersection, &policy)
+                    .unwrap(),
+            );
+            assert!(common.is_empty());
+            let restored = crate::test_support::certified(
+                common
+                    .boolean_region_with_policy(a, BooleanOp::Union, &policy)
+                    .unwrap(),
+            );
+            assert!(
+                crate::test_support::certified(
+                    restored
+                        .boolean_region_with_policy(a, BooleanOp::Xor, &policy)
+                        .unwrap(),
+                )
+                .is_empty()
+            );
+        }
+    }
+}
+
+/// Equal finite ranges of the same regular parallel coincide. A denied
+/// endpoint comparison must stop before identity saturation can run.
+#[test]
+fn nested_parallel_overlap_refusal_and_retry() {
+    use crate::test_support::after_denial;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let [_, cap] = disk_and_tangent_cap(&policy);
+        let context = CurveRegionBooleanContext::try_new(&cap, &cap, &policy).unwrap();
+        let pair = context
+            .data
+            .pairs
+            .iter()
+            .find(|pair| matches!(pair.context, RegionCarrierPairContext::ParallelSameImage))
+            .unwrap();
+        let overlap = || context.nested_same_parallel_overlap(pair);
+        after_denial(|| {
+            assert_eq!(
+                overlap().unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert!(overlap().unwrap().is_some());
+        let report = context.build_intersection_evidence().unwrap();
+        assert!(report.is_complete());
+        assert_eq!(report.overlaps().len(), 2);
+        let mut seen = [false; 2];
+        for span in report.overlaps() {
+            assert_eq!(
+                span.overlap().orientation(),
+                crate::CurveOverlapOrientation2::Same
+            );
+            // The closing chord uses algebraic endpoint parameters.
+            // Only the analytic parallel uses a scalar unit chart.
+            let first = span.first();
+            let second = span.second();
+            assert_eq!(first.fragment_index(), second.fragment_index());
+            seen[first.fragment_index()] = true;
+            for (carrier, range) in [
+                (first, span.overlap().first_range()),
+                (second, span.overlap().second_range()),
+            ] {
+                let source = &context.data.carriers[carrier.carrier_index()];
+                assert_eq!(range, &source.range());
+                if carrier.fragment_index() == 0 {
+                    assert_eq!(range, &CurveParameterRange2::unit());
+                }
+            }
+        }
+        assert_eq!(seen, [true, true]);
     }
 }

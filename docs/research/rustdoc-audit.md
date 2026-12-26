@@ -66390,12 +66390,85 @@ Local evidence branch `rustdoc-thread-20261226` at
 `docs/evidence/2026-12-26-thread`
 (223 files, 497,063 bytes, digest `bd3f5932cb307e51aaa43dd4342a25f3cc2f9413f4a6aae9139662d4ea5bb11d`).
 
+## Tangent contacts and refused comparisons (26 December 2026)
+
+**Scope.** From `d5f1b10da`, P6, P14–P15, P17–P20 and P35–P37.
+Rechecked `crates/hypercurve/src/bezier_offset/conversion_tests/pair_radial_replay.rs`
+in full. The rest of this review is scoped to contact evidence,
+fallback and the consumers below. Both policies apply to the mixed
+region fixtures. No public names or wire formats changed.
+
+**Curve evidence.** In `bezier_offset/cusp_semicircle/parallel_kernel.rs`,
+the finite rational adapter collapsed refused work and storage to
+a missing specialization. Confirmed both failures with the original
+adapter. Its callers now preserve resource failures through substitution,
+clipping and circular component fallback. The adapter checks the
+reservations for contacts, clipped overlaps and new singleton visits.
+On retry the degree-six unit-circle chart with half-angle
+`(t−1/4)²(t−3/4)` recovers the visit at 1/4 and the span [3/4,1].
+
+Traced `represented_center_parallel_system` in
+`bezier_offset/cusp_semicircle/rational_kernel.rs` to
+`bezier_offset/selected_dense.rs` and the unsquared replay. The former
+test of the coordinate count alone could not verify the candidate
+schedule. The revised test keeps that assertion, isolates both roots
+of the diagonal incidence and rejects (0,−1) on the wrong half. At
+(1,0) the retained start has negative tangent cross sign.
+
+**Arrangement.** In `curve_region_boolean/pair_kernels.rs`, the
+nested-range shortcut declined after a real work denial. The circle
+tangent paths returned success after substitution of a storage refusal.
+Kept the existing distinction between unresolved geometry and exhausted
+resources through shared endpoint mapping, contact placement, tangent
+alignment and side selection. Refusals identify the original ordered
+pair. A missing optional geometric hint can still leave a certified
+point visit. Reviewed the selected normal certificate, the turn
+numerator in `bezier_offset/parallel.rs`, the chord dot proof in
+`bezier_offset/cusp_semicircle.rs` and the consumers that publish the
+boundary report and split the arrangement.
+
+In `curve_region_boolean/certified_successor_tests.rs`, the unit
+parallel of y = 3x²/16 touches the unit disk at (0,1). The source has
+curvature at most 3/8. Both branches run regularly with opposite
+tangents there. Replayed the two half-chart visits on both operands.
+The offset splits in two without a transverse crossing. The filled
+intersection is empty, union restores the operand and XOR cancels it.
+Checked retry of the closing chord in its algebraic endpoint chart
+after an initial test incorrectly expected a scalar unit chart on
+both fragments. The chord and parallel tests inject typed refusals
+at the consuming predicates. Reservation and work-denial controls
+exercise the lower adapter separately. Remaining unguarded collections
+in pair discovery and allocations within scalar work are outside this
+storage result.
+
+**Checks.** The 61 selected host unit tests include interior cusp
+splitting, normalization and round expansion in both directions.
+Reran 60 after extending the tests. Passed the 42 region tests,
+two analytic parallel cases, the tangent family matrix, a coincident
+circle control,
+four curve intersection cases, 16 HyperBREP face chart tests and
+13 doctests. All-feature WASI test compilation, workspace formatting
+and stable Clippy for both crates passed. Cargo still reports the
+comparative dependencies and nightly check still warns on three
+trait-depth proofs. Nightly public and private Rustdoc passed with
+warnings denied. Checked 6,876 linked pages and the private method
+anchors. Test JSON covers the helpers. Matched all 3,233 documented
+Hypercurve library tests to the expanded harness and its executable
+listing. No WASI runtime, performance or general closure claim.
+Full CI was waived.
+
+Local evidence branch `rustdoc-side-20261226` at
+`efacefd0ce30daf3c8a4abab64a82a44d3843634` retains
+`docs/evidence/2026-12-26-side`
+(64 files, 228,496 bytes, digest `a4430d6417ba74098d86d804f6698840a526c6213f9b39c14c93b3922c626928`).
+
 ## Next work
 
-Check whether a resource refusal can disappear in cusp and parallel
-endpoint tangency handling in `curve_region_boolean/pair_kernels.rs`.
-Trace the optional topology and tangent-side checks through the published
-report and the next arrangement. Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
+Follow [circle and parallel contacts](#tangent-contacts-and-refused-comparisons-26-december-2026)
+through the chord pair shortcuts in `curve_region_boolean/pair_kernels.rs`.
+Check axis order and exact-line noncollinearity for resource failures
+before proof fallback. Review contact vector reservations in pair discovery.
+Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
 when investigating compiler trait depth.
 
 Continue the HyperBREP construction, Boolean and validation review.
