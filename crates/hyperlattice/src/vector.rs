@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 
 use crate::scalar::{clone_with_abort, reject_definite_zero, require_known_nonzero, with_abort};
 use crate::{
-    AbortSignal, BlasResult, CheckedBlasResult, Problem, Real, RealExactSetFacts, RealKernelExt,
+    AbortSignal, BlasResult, Problem, Real, RealExactSetFacts, RealKernelExt,
     SymbolicDependencyMask, ZeroKnowledge, ZeroOneMinusOneStatus,
 };
 
@@ -1011,7 +1011,7 @@ fn squared_norm_zero_status<const N: usize>(values: &[Real; N]) -> ZeroKnowledge
 
 /// Map Zero to DivideByZero, Unknown to UnknownZero, and NonZero to success without arithmetic or refinement; used before checked normalization builds its norm.
 #[inline(always)]
-fn require_known_nonzero_status(status: ZeroKnowledge) -> CheckedBlasResult<()> {
+fn require_known_nonzero_status(status: ZeroKnowledge) -> BlasResult<()> {
     match status {
         ZeroKnowledge::Zero => {
             crate::trace_dispatch!("hyperlattice_vector", "norm-facts", "checked-zero-rejected");
@@ -1327,7 +1327,7 @@ macro_rules! impl_vector {
             /// Then use the same exact-rational/non-dyadic specialization as normalize, or a
             /// self-dot, square root, shared inverse and direct borrowed lane multiplications.
             /// Subsequent scalar errors propagate; checked does not add a policy receipt.
-            pub fn normalize_checked(&self) -> CheckedBlasResult<Self> {
+            pub fn normalize_checked(&self) -> BlasResult<Self> {
                 crate::trace_dispatch!("hyperlattice_vector", "method", "normalize-checked");
                 let norm_status = squared_norm_zero_status(&self.0);
                 require_known_nonzero_status(norm_status)?;
@@ -1358,10 +1358,7 @@ macro_rules! impl_vector {
             /// This path does not use normalize_checked's rational denominator-clearing
             /// specialization. It multiplies the original coordinates by the shared inverse;
             /// cooperative cancellation and later scalar failures remain native responsibilities.
-            pub fn normalize_checked_with_abort(
-                &self,
-                signal: &AbortSignal,
-            ) -> CheckedBlasResult<Self> {
+            pub fn normalize_checked_with_abort(&self, signal: &AbortSignal) -> BlasResult<Self> {
                 crate::trace_dispatch!(
                     "hyperlattice_vector",
                     "method",
@@ -1431,7 +1428,7 @@ macro_rules! impl_vector {
             /// Consume the vector and scale lanes in order. Vector3 uses direct borrowed
             /// multiplication; Vector2/4 use mul_cached. Native inverse failures propagate;
             /// the checked guard itself starts no refinement.
-            pub fn div_scalar_checked(self, rhs: Real) -> CheckedBlasResult<Self> {
+            pub fn div_scalar_checked(self, rhs: Real) -> BlasResult<Self> {
                 crate::trace_dispatch!("hyperlattice_vector", "method", "div-scalar-checked");
                 require_known_nonzero(&rhs)?;
                 let inv_rhs = rhs.inverse()?;
@@ -1457,7 +1454,7 @@ macro_rules! impl_vector {
                 self,
                 rhs: Real,
                 signal: &AbortSignal,
-            ) -> CheckedBlasResult<Self> {
+            ) -> BlasResult<Self> {
                 crate::trace_dispatch!(
                     "hyperlattice_vector",
                     "method",
@@ -2039,7 +2036,7 @@ impl Vector3 {
     }
 
     /// Construct self cross rhs and checked-normalize it; parallel/zero inputs or unresolved norm status keep the native DivideByZero/UnknownZero distinctions.
-    pub fn unit_cross_checked(&self, rhs: &Self) -> CheckedBlasResult<Self> {
+    pub fn unit_cross_checked(&self, rhs: &Self) -> BlasResult<Self> {
         crate::trace_dispatch!("hyperlattice_vector", "method", "unit-cross-checked");
         self.cross(rhs).normalize_checked()
     }
@@ -2051,7 +2048,7 @@ impl Vector3 {
     /// axis cross first and propagate that second result's error immediately. If no
     /// first candidate succeeds, return UnknownZero. Success gives a right-handed
     /// perpendicular pair; this selection is not an optimization over conditioning.
-    pub fn orthonormal_basis_checked(&self) -> CheckedBlasResult<(Self, Self)> {
+    pub fn orthonormal_basis_checked(&self) -> BlasResult<(Self, Self)> {
         crate::trace_dispatch!("hyperlattice_vector", "method", "orthonormal-basis-checked");
         let axis = self.normalize_checked()?;
         for seed in unit_axes3() {
@@ -2071,7 +2068,7 @@ impl Vector3 {
     /// the boundary of the inverse cosine domain. A structurally zero
     /// original dot product similarly proves π/2. Other cases use the native
     /// inverse cosine without clamping. Scalar and domain failures propagate.
-    pub fn angle_to(&self, rhs: &Self) -> CheckedBlasResult<Real> {
+    pub fn angle_to(&self, rhs: &Self) -> BlasResult<Real> {
         crate::trace_dispatch!("hyperlattice_vector", "method", "angle-to");
         let lhs = self.normalize_checked()?;
         let unit_rhs = rhs.normalize_checked()?;

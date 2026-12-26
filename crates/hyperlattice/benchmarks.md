@@ -53,6 +53,10 @@ The `mathbench` suite benchmarks the Real-primary crate path and refreshes the B
 
 The suite includes cases with near-zero values, large and tiny magnitudes, cancellation-prone vectors, near-singular matrices, range-reduction-heavy trigonometric arguments, and boundary-adjacent inverse trigonometric and inverse hyperbolic values.
 
+For a fixed matrix divisor, use `direct_div_matrix_checked` or
+`direct_div_matrix_checked_abort`. Historical `direct_div_matrix` and
+`direct_div_matrix_exact_left` rows also measured checked division.
+
 Historical tables and dispatch reports can contain matrix `reciprocal`
 rows. The [matrix migration](../../docs/MIGRATIONS.md#hyperlattice-matrix-inversion-2026-12-26)
 lists current filters. Refreshing the curated tables reads only the

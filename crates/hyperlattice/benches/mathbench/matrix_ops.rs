@@ -1,4 +1,4 @@
-/// Registers 126 native matrix timing rows and two distinct diagnostic schedules.
+/// Registers 123 native matrix timing rows and two distinct diagnostic schedules.
 ///
 /// The supplied converter authors retained general, affine, translated-affine and
 /// fixed structured fixtures before any diagnostic or timing row runs. Copy/Fn does
@@ -10,9 +10,9 @@
 ///
 /// | Schedule per invocation | Mat3 | Mat4 | Selection |
 /// | --- | ---: | ---: | --- |
-/// | Criterion timing registrations | 44 | 82 | All labels; inherited Criterion settings |
-/// | Ordinary dispatch hooks | 36 | 75 | Trace enablement and name filter |
-/// | Matrix-profile hooks | 32 | 71 | Recognized label plus trace enablement/filter |
+/// | Criterion timing registrations | 43 | 80 | All labels; inherited Criterion settings |
+/// | Ordinary dispatch hooks | 35 | 73 | Trace enablement and name filter |
+/// | Matrix-profile hooks | 31 | 70 | Recognized label plus trace enablement/filter |
 ///
 /// Profile hooks run first, ordinary dispatch hooks next, then timing registration.
 /// Only label hyperreal maps to profile input from-f64 and hyperreal-rational to
@@ -39,8 +39,8 @@
 /// integer fixtures or the first general operand. Direct division retains rhs case
 /// zero as divisor and cycles lhs; direct inverse/power diagnostics repeat
 /// that divisor four times, while the timed Mat4 counterparts use it once per iter.
-/// Direct division and direct_div_matrix_checked both call div_matrix_checked;
-/// Mat4 direct_div_matrix_exact_left is the same operation/inputs, not a conversion.
+/// The fixed-divisor rows use `div_matrix_checked` or its signal-aware variant.
+/// The ordinary `div_matrix` rows pair dividends and divisors by case index.
 /// Positive power and bitxor rows use exponent three. Negative powers use -2 or -1.
 ///
 /// Structured inputs include 2*I in both dimensions (all four homogeneous lanes for
@@ -328,16 +328,6 @@ fn bench_matrix_operations_for<F>(
                 }
             },
         );
-        trace_matrix_profile_row("mat3", "direct_div_matrix", input, lhs3_cases.len(), || {
-            let divisor = black_box(rhs3_cases[0].clone());
-            for index in 0..lhs3_cases.len() {
-                black_box(
-                    black_box(lhs3_cases[index].clone())
-                        .div_matrix_checked(black_box(divisor.clone()))
-                        .unwrap(),
-                );
-            }
-        });
         trace_matrix_profile_row(
             "mat3",
             "direct_div_matrix_checked",
@@ -736,16 +726,6 @@ fn bench_matrix_operations_for<F>(
                 }
             },
         );
-        trace_matrix_profile_row("mat4", "direct_div_matrix", input, lhs4_cases.len(), || {
-            let divisor = black_box(rhs4_cases[0].clone());
-            for index in 0..lhs4_cases.len() {
-                black_box(
-                    black_box(lhs4_cases[index].clone())
-                        .div_matrix_checked(black_box(divisor.clone()))
-                        .unwrap(),
-                );
-            }
-        });
         trace_matrix_profile_row(
             "mat4",
             "direct_div_matrix_checked",
@@ -1314,16 +1294,6 @@ fn bench_matrix_operations_for<F>(
             }
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 direct_div_matrix"), || {
-        let divisor = black_box(rhs3_cases[0].clone());
-        for index in 0..lhs3_cases.len() {
-            black_box(
-                black_box(lhs3_cases[index].clone())
-                    .div_matrix_checked(black_box(divisor.clone()))
-                    .unwrap(),
-            );
-        }
-    });
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 direct_inverse"), || {
         let divisor = black_box(rhs3_cases[0].clone());
         for _ in 0..lhs3_cases.len() {
@@ -1684,29 +1654,6 @@ fn bench_matrix_operations_for<F>(
                 black_box(
                     black_box(lhs4_cases[index].clone())
                         .div_matrix_checked_with_abort(black_box(rhs4_cases[index].clone()), &signal)
-                        .unwrap(),
-                );
-            }
-        },
-    );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 direct_div_matrix"), || {
-        let divisor = black_box(rhs4_cases[0].clone());
-        for index in 0..lhs4_cases.len() {
-            black_box(
-                black_box(lhs4_cases[index].clone())
-                    .div_matrix_checked(black_box(divisor.clone()))
-                    .unwrap(),
-            );
-        }
-    });
-    trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 direct_div_matrix_exact_left"),
-        || {
-            let divisor = black_box(rhs4_cases[0].clone());
-            for index in 0..lhs4_cases.len() {
-                black_box(
-                    black_box(lhs4_cases[index].clone())
-                        .div_matrix_checked(black_box(divisor.clone()))
                         .unwrap(),
                 );
             }
@@ -2266,19 +2213,6 @@ fn bench_matrix_operations_for<F>(
             black_box(
                 black_box(lhs3_cases[index].clone())
                     .div_matrix_checked_with_abort(black_box(rhs3_cases[index].clone()), &signal)
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat3 direct_div_matrix"), |b| {
-        let cursor = Cell::new(0);
-        let divisor = rhs3_cases[0].clone();
-        b.iter(|| {
-            let index = cursor.get();
-            cursor.set((index + 1) % lhs3_cases.len());
-            black_box(
-                black_box(lhs3_cases[index].clone())
-                    .div_matrix_checked(black_box(divisor.clone()))
                     .unwrap(),
             )
         })
@@ -2945,35 +2879,6 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat4 direct_div_matrix"), |b| {
-        let cursor = Cell::new(0);
-        let divisor = rhs4_cases[0].clone();
-        b.iter(|| {
-            let index = cursor.get();
-            cursor.set((index + 1) % lhs4_cases.len());
-            black_box(
-                black_box(lhs4_cases[index].clone())
-                    .div_matrix_checked(black_box(divisor.clone()))
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(
-        format!("{label}/mat4 direct_div_matrix_exact_left"),
-        |b| {
-            let cursor = Cell::new(0);
-            let divisor = rhs4_cases[0].clone();
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs4_cases.len());
-                black_box(
-                    black_box(lhs4_cases[index].clone())
-                        .div_matrix_checked(black_box(divisor.clone()))
-                        .unwrap(),
-                )
-            })
-        },
-    );
     group.bench_function(format!("{label}/mat4 direct_div_matrix_checked"), |b| {
         let cursor = Cell::new(0);
         let divisor = rhs4_cases[0].clone();

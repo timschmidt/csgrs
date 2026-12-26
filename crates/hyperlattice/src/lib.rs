@@ -7,8 +7,8 @@
 //! geometric validity, incidence, topology, or a selected intersection solution.
 //!
 //! Scalar arithmetic and domain decisions remain with Hyperreal. Fallible lattice
-//! operations generally return [`BlasResult`]; [`CheckedBlasResult`] is the same
-//! native Result type, with no extra validation or certainty receipt in the alias.
+//! operations return [`BlasResult`] when they propagate [`Problem`] directly.
+//! Each operation documents which domain proofs it requires or may refine.
 //! Checked entry points guard selected divisors using structural/cached
 //! [`ZeroKnowledge`]. Where such a guard runs, zero gives [`Problem::DivideByZero`]
 //! and unknown gives [`Problem::UnknownZero`] without starting refinement there.
@@ -216,9 +216,6 @@ pub use error::AbortSignal;
 /// Propagates native scalar errors through fallible lattice arithmetic.
 ///
 pub use error::BlasResult;
-/// Marks calls with structural domain guards using the ordinary lattice result type.
-///
-pub use error::CheckedBlasResult;
 /// Carries the original scalar diagnostic through checked vector and matrix operations.
 ///
 pub use error::Problem;

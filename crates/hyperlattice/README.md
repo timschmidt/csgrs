@@ -237,6 +237,12 @@ Both matrix types provide `new`, `zero`, `identity`, `transpose`, `determinant`,
 | Transform values | `transform_vec3`, `transform_vec4`, `transform_point3`, `transform_direction3` and corresponding batch methods |
 | Inspect scheduling | `exact_facts`, `structural_facts` and its `determinant_schedule_hint` |
 
+Matrix division `left / right` returns a `BlasResult` containing the
+solution of `x * right = left` or a scalar error. For a translated
+diagonal scale, ordinary division can refine a scale's nonzero proof.
+Use `left.div_matrix_checked(right)` to require that proof at each
+guard. A zero dividend still requires an invertible divisor.
+
 Specialized methods retain their stated shape preconditions. For example,
 `affine_orthonormal` embeds the supplied block without proving orthonormality,
 and `rotation_between_unit_vectors` requires caller-certified unit inputs.

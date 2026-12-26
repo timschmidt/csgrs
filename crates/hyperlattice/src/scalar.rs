@@ -5,7 +5,7 @@
 //! helper starts a sign-refinement loop. Existing cached proofs may affect the
 //! facts observed. Abort attachment is not a preemptive deadline or rollback.
 
-use crate::{AbortSignal, BlasResult, CheckedBlasResult, Problem, Real, ZeroKnowledge};
+use crate::{AbortSignal, BlasResult, Problem, Real, ZeroKnowledge};
 
 /// Attach a cloned Arc cancellation flag to the owned Real and return it.
 ///
@@ -52,7 +52,7 @@ pub(crate) fn reject_definite_zero(value: &Real) -> BlasResult<()> {
 /// Unknown is not mathematical zero and does not become a successful domain proof.
 /// The helper does not separately poll a cancellation flag.
 #[inline(always)]
-pub(crate) fn require_known_nonzero(value: &Real) -> CheckedBlasResult<()> {
+pub(crate) fn require_known_nonzero(value: &Real) -> BlasResult<()> {
     match value.zero_status() {
         ZeroKnowledge::Zero => {
             crate::trace_dispatch!("hyperlattice", "zero_guard", "checked-zero-rejected");
@@ -75,7 +75,7 @@ pub(crate) fn require_known_nonzero(value: &Real) -> CheckedBlasResult<()> {
 /// UnknownZero respectively. Accepted values proceed through Real::inverse and any
 /// scalar construction error propagates. This returns a scalar result, not a
 /// predicate-policy or inherited-certainty receipt.
-pub fn reciprocal_checked(value: Real) -> CheckedBlasResult<Real> {
+pub fn reciprocal_checked(value: Real) -> BlasResult<Real> {
     require_known_nonzero(&value)?;
     value.inverse()
 }
@@ -85,7 +85,7 @@ pub fn reciprocal_checked(value: Real) -> CheckedBlasResult<Real> {
 /// Rejects zero/unknown status before inverse construction and propagates scalar
 /// errors. Does not consume the input or start refinement to resolve the guard;
 /// shared scalar proof/cache state need not be independent of the result.
-pub fn reciprocal_ref_checked(value: &Real) -> CheckedBlasResult<Real> {
+pub fn reciprocal_ref_checked(value: &Real) -> BlasResult<Real> {
     require_known_nonzero(value)?;
     value.inverse_ref()
 }

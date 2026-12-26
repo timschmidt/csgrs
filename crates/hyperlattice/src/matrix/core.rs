@@ -17,9 +17,8 @@ use crate::point::Point3;
 use crate::scalar::{clone_with_abort, reject_definite_zero, require_known_nonzero, with_abort};
 use crate::vector::{Vector3, Vector4, Vector4GeometricFacts, Vector4HomogeneousKind};
 use crate::{
-    AbortSignal, BlasResult, CheckedBlasResult, ExactRationalKind, Problem, Real,
-    RealExactSetFacts, RealKernelExt, RealSign, SymbolicDependencyMask, ZeroKnowledge,
-    ZeroOneMinusOneStatus,
+    AbortSignal, BlasResult, ExactRationalKind, Problem, Real, RealExactSetFacts, RealKernelExt,
+    RealSign, SymbolicDependencyMask, ZeroKnowledge, ZeroOneMinusOneStatus,
 };
 
 /// Records a matrix dispatch path under the `hyperlattice_matrix` layer.
@@ -494,6 +493,23 @@ pub struct Matrix3(
 /// Entries are publicly editable. `PartialEq` delegates to scalar structural
 /// equality; it does not decide equality of all represented real values.
 /// Changing entries does not update previously returned structural facts.
+///
+/// Matrix division solves `x * right = left`. In this example the quotient
+/// has x-scale 1/2, so it contributes 3 units from the divisor's translation
+/// and needs 4 more to reach 7. [`Self::div_matrix_checked`] requires known
+/// nonzero scales. The ordinary `/` operator can refine their signs.
+///
+/// ```
+/// use hyperlattice::{Matrix4, Real};
+///
+/// let left = Matrix4::affine_translation([7, 0, 0].map(Real::from));
+/// let mut right = Matrix4::affine_translation([6, 0, 0].map(Real::from));
+/// right[0][0] = Real::from(2);
+/// let x = left.clone().div_matrix_checked(right.clone())?;
+/// assert_eq!(x[0][3], Real::from(4));
+/// assert_eq!(x * right, left);
+/// # Ok::<(), hyperlattice::Problem>(())
+/// ```
 #[derive(Debug, PartialEq)]
 pub struct Matrix4(
     /// Matrix entries in row-major order.
@@ -1796,7 +1812,7 @@ fn ordinary_pivot<const N: usize>(left: &[[Real; N]; N], col: usize) -> Option<u
 /// `DivideByZero`. This helper performs no refinement or cancellation polling.
 /// Solve callers use `col < N`; an out-of-range column has no candidate rows and
 /// also returns `DivideByZero`, rather than a separate index-validation error.
-fn checked_pivot<const N: usize>(left: &[[Real; N]; N], col: usize) -> CheckedBlasResult<usize> {
+fn checked_pivot<const N: usize>(left: &[[Real; N]; N], col: usize) -> BlasResult<usize> {
     let mut has_unknown = false;
     for (row, values) in left.iter().enumerate().skip(col) {
         match values[col].zero_status() {
@@ -1927,7 +1943,7 @@ macro_rules! impl_solve_left_system_fixed {
         fn $solve_checked_fn(
             coefficients: [[Real; $n]; $n],
             rhs: [[Real; $n]; $n],
-        ) -> CheckedBlasResult<[[Real; $n]; $n]> {
+        ) -> BlasResult<[[Real; $n]; $n]> {
             let mut left = coefficients;
             let mut right = rhs;
 
@@ -1989,7 +2005,7 @@ macro_rules! impl_solve_left_system_fixed {
             coefficients: [[Real; $n]; $n],
             rhs: [[Real; $n]; $n],
             signal: &AbortSignal,
-        ) -> CheckedBlasResult<[[Real; $n]; $n]> {
+        ) -> BlasResult<[[Real; $n]; $n]> {
             let mut left = coefficients;
             let mut right = rhs;
 
@@ -2346,7 +2362,7 @@ fn invert_matrix4_affine_linear_diagonal(matrix: &[[Real; 4]; 4]) -> BlasResult<
 #[inline]
 fn invert_matrix4_affine_linear_diagonal_checked(
     matrix: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
@@ -2486,7 +2502,7 @@ fn invert_matrix4_affine_checked(
     matrix: &[[Real; 4]; 4],
     linear_is_diagonal: bool,
     is_affine_translation: bool,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     if linear_is_diagonal && !is_affine_translation {
         trace_matrix!("helper", "invert-matrix4-checked-affine-linear-diagonal");
         return invert_matrix4_affine_linear_diagonal_checked(matrix);
@@ -2527,7 +2543,7 @@ fn invert_matrix4_affine_checked(
 #[inline]
 fn invert_matrix4_affine_without_translation_checked(
     matrix: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Called only when caller already established non-translation affine.
     // Avoids re-running an expensive structural predicate in every hot path.
     // For affine 4×4 transforms, use the block identity:
@@ -2607,7 +2623,7 @@ fn invert_matrix4_affine_checked_with_abort(
     signal: &AbortSignal,
     linear_is_diagonal: bool,
     is_affine_translation: bool,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     if linear_is_diagonal && !is_affine_translation {
         trace_matrix!(
             "helper",
@@ -2652,7 +2668,7 @@ fn invert_matrix4_affine_checked_with_abort(
 fn invert_matrix4_affine_without_translation_checked_with_abort(
     matrix: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Called only when caller already established non-translation affine.
     // Avoids re-running an expensive structural predicate in every hot path.
     // For affine 4×4 transforms, use the block identity:
@@ -2847,7 +2863,7 @@ fn divide_matrix4_by_affine_linear_diagonal(
 fn divide_matrix4_by_affine_linear_diagonal_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -3001,7 +3017,7 @@ fn divide_matrix4_affine_by_affine_ref_linear_diagonal(
 fn divide_matrix4_affine_by_affine_linear_diagonal_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     divide_matrix4_by_affine_linear_diagonal_checked(left, right)
 }
 
@@ -3266,7 +3282,7 @@ fn divide_matrix4_affine_by_affine_translation(
 fn divide_matrix4_by_affine_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     divide_matrix4_by_affine_no_translation_checked(left, right)
 }
 
@@ -3278,7 +3294,7 @@ fn divide_matrix4_by_affine_checked(
 fn divide_matrix4_by_affine_checked_assumed_affine_translation(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Structural fact is prevalidated by the caller; avoid re-testing `right`.
     divide_matrix4_by_affine_checked_assuming_affine_translation(left, right)
 }
@@ -3292,7 +3308,7 @@ fn divide_matrix4_by_affine_checked_assumed_affine_translation(
 fn divide_matrix4_by_affine_checked_assuming_affine_translation(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Structural fact is already established by caller to avoid duplicate checks in
     // this checked hot path.
     trace_matrix!("helper", "right-divide4-checked-by-affine-translation");
@@ -3307,7 +3323,7 @@ fn divide_matrix4_by_affine_checked_assuming_affine_translation(
 fn divide_matrix4_by_affine_no_translation_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     let inverse = invert_matrix4_affine_without_translation_checked(right)?;
     Ok(multiply_arrays4(left, inverse))
 }
@@ -3319,7 +3335,7 @@ fn divide_matrix4_by_affine_no_translation_checked(
 fn divide_matrix4_affine_by_affine_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     divide_matrix4_affine_by_affine_no_translation_checked(left, right)
 }
 
@@ -3331,7 +3347,7 @@ fn divide_matrix4_affine_by_affine_checked(
 fn divide_matrix4_affine_by_affine_checked_assumed_affine_translation(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Caller already proved the right divisor is translation-only affine.
     divide_matrix4_affine_by_affine_checked_assuming_affine_translation(left, right)
 }
@@ -3339,12 +3355,12 @@ fn divide_matrix4_affine_by_affine_checked_assumed_affine_translation(
 /// Records checked affine-by-translation dispatch and uses the ordinary block formula.
 ///
 /// Trusts both shape preconditions, uses no reciprocal, and reconstructs a
-/// canonical affine bottom row. A `CheckedBlasResult` does not certify unvalidated
+/// canonical affine bottom row. Success does not certify unvalidated
 /// caller-supplied shape flags.
 fn divide_matrix4_affine_by_affine_checked_assuming_affine_translation(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Right divisor is known translation-only affine; skip repeated structural checks.
     // This follows standard affine composition algebra for translation-only linear maps.
     trace_matrix!(
@@ -3363,7 +3379,7 @@ fn divide_matrix4_affine_by_affine_checked_assuming_affine_translation(
 fn divide_matrix4_affine_by_affine_no_translation_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     let left_linear = [
         [left[0][0].clone(), left[0][1].clone(), left[0][2].clone()],
         [left[1][0].clone(), left[1][1].clone(), left[1][2].clone()],
@@ -3454,7 +3470,7 @@ fn divide_matrix4_by_affine_checked_with_abort(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     divide_matrix4_by_affine_no_translation_checked_with_abort(left, right, signal)
 }
 
@@ -3467,7 +3483,7 @@ fn divide_matrix4_by_affine_checked_with_abort_assumed_affine_translation(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Caller already established translation-only affine divisor; skip recompute.
     divide_matrix4_by_affine_checked_with_abort_assuming_affine_translation(left, right, signal)
 }
@@ -3483,7 +3499,7 @@ fn divide_matrix4_by_affine_checked_with_abort_assuming_affine_translation(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     _signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // This shortcut ignores the supplied signal. Determinant one avoids
     // reciprocal work but does not bound translation-expression work.
     trace_matrix!(
@@ -3503,7 +3519,7 @@ fn divide_matrix4_by_affine_no_translation_checked_with_abort(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     let inverse = invert_matrix4_affine_without_translation_checked_with_abort(right, signal)?;
     Ok(multiply_arrays4(left, inverse))
 }
@@ -3517,7 +3533,7 @@ fn divide_matrix4_affine_by_affine_checked_with_abort(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     divide_matrix4_affine_by_affine_no_translation_checked_with_abort(left, right, signal)
 }
 
@@ -3530,7 +3546,7 @@ fn divide_matrix4_affine_by_affine_checked_with_abort_assumed_affine_translation
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // Affine-by-affine translation-only divisor fact is caller-proven.
     divide_matrix4_affine_by_affine_checked_with_abort_assuming_affine_translation(
         left, right, signal,
@@ -3547,7 +3563,7 @@ fn divide_matrix4_affine_by_affine_checked_with_abort_assuming_affine_translatio
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     _signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     // This translation shortcut does not attach or poll the supplied signal;
     // nonsingularity alone is not a cancellation or work-bound guarantee.
     trace_matrix!(
@@ -3568,7 +3584,7 @@ fn divide_matrix4_affine_by_affine_no_translation_checked_with_abort(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     let left_linear = [
         [left[0][0].clone(), left[0][1].clone(), left[0][2].clone()],
         [left[1][0].clone(), left[1][1].clone(), left[1][2].clone()],
@@ -3901,9 +3917,7 @@ fn invert_matrix3_by_diagonal(matrix: &[[Real; 3]; 3]) -> BlasResult<[[Real; 3];
 /// order, stopping at the first zero/unknown error, before uniform-scale equality
 /// checks or any reciprocal construction.
 #[inline]
-fn invert_matrix3_by_diagonal_checked(
-    matrix: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+fn invert_matrix3_by_diagonal_checked(matrix: &[[Real; 3]; 3]) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
@@ -3944,9 +3958,7 @@ fn invert_matrix3_upper_triangular(matrix: &[[Real; 3]; 3]) -> BlasResult<[[Real
 /// The caller establishes triangular shape. Guards run from index zero to two
 /// and stop at the first zero/unknown result; all precede reciprocal construction.
 #[inline]
-fn invert_matrix3_upper_triangular_checked(
-    matrix: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+fn invert_matrix3_upper_triangular_checked(matrix: &[[Real; 3]; 3]) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
@@ -3987,9 +3999,7 @@ fn invert_matrix3_lower_triangular(matrix: &[[Real; 3]; 3]) -> BlasResult<[[Real
 /// Requires caller-established lower-triangular shape. Guards run in ascending
 /// index order and complete before delegating to the ordinary formula.
 #[inline]
-fn invert_matrix3_lower_triangular_checked(
-    matrix: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+fn invert_matrix3_lower_triangular_checked(matrix: &[[Real; 3]; 3]) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
@@ -4071,7 +4081,7 @@ fn invert_matrix3_affine_linear_diagonal(matrix: &[[Real; 3]; 3]) -> BlasResult<
 #[inline]
 fn invert_matrix3_affine_linear_diagonal_checked(
     matrix: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
 
@@ -4098,7 +4108,7 @@ fn invert_matrix3_affine_linear_diagonal_checked(
 fn invert_matrix3_affine_linear_diagonal_checked_with_abort(
     matrix: &[[Real; 3]; 3],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     let a00 = with_abort(matrix[0][0].clone(), signal);
     let a11 = with_abort(matrix[1][1].clone(), signal);
     let inv_a00 = a00;
@@ -4203,7 +4213,7 @@ fn divide_matrix3_by_affine_linear_diagonal(
 fn divide_matrix3_by_affine_linear_diagonal_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     divide_matrix3_by_affine_linear_diagonal(left, right)
@@ -4311,7 +4321,7 @@ fn divide_matrix3_affine_by_affine_ref_linear_diagonal(
 fn divide_matrix3_affine_by_affine_linear_diagonal_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     divide_matrix3_by_affine_linear_diagonal_checked(left, right)
 }
 
@@ -4325,7 +4335,7 @@ fn divide_matrix3_affine_by_affine_linear_diagonal_checked(
 fn invert_matrix3_affine_checked(
     matrix: &[[Real; 3]; 3],
     linear_is_diagonal: bool,
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     if linear_is_diagonal {
         trace_matrix!("helper", "invert-matrix3-checked-affine-linear-diagonal");
         return invert_matrix3_affine_linear_diagonal_checked(matrix);
@@ -4366,7 +4376,7 @@ fn invert_matrix3_affine_checked_with_abort(
     matrix: &[[Real; 3]; 3],
     signal: &AbortSignal,
     linear_is_diagonal: bool,
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     if linear_is_diagonal {
         trace_matrix!(
             "helper",
@@ -4537,7 +4547,7 @@ fn invert_matrix4_by_lower_triangular(matrix: &[[Real; 4]; 4]) -> BlasResult<[[R
 #[inline]
 fn invert_matrix4_by_upper_triangular_checked(
     matrix: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
@@ -4552,7 +4562,7 @@ fn invert_matrix4_by_upper_triangular_checked(
 #[inline]
 fn invert_matrix4_by_lower_triangular_checked(
     matrix: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
@@ -4566,9 +4576,7 @@ fn invert_matrix4_by_lower_triangular_checked(
 /// at the first zero/unknown. Structural equality and reciprocals occur only
 /// after all four guards succeed.
 #[inline]
-fn invert_matrix4_by_diagonal_checked(
-    matrix: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+fn invert_matrix4_by_diagonal_checked(matrix: &[[Real; 4]; 4]) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&matrix[0][0])?;
     require_known_nonzero(&matrix[1][1])?;
     require_known_nonzero(&matrix[2][2])?;
@@ -4883,7 +4891,7 @@ fn divide_matrix3_affine_by_affine_upper_triangular(
 fn divide_matrix3_by_affine_upper_triangular_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     divide_matrix3_by_affine_upper_triangular(left, right)
@@ -4897,7 +4905,7 @@ fn divide_matrix3_by_affine_upper_triangular_checked(
 fn divide_matrix3_affine_by_affine_upper_triangular_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     divide_matrix3_affine_by_affine_upper_triangular(left, right)
@@ -4911,7 +4919,7 @@ fn divide_matrix3_affine_by_affine_upper_triangular_checked(
 fn divide_matrix3_by_upper_triangular_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -4960,7 +4968,7 @@ fn divide_matrix3_by_lower_triangular(
 fn divide_matrix3_by_lower_triangular_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -5446,7 +5454,7 @@ fn divide_matrix3_affine_by_affine(
 fn divide_matrix3_by_diagonal_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -5463,7 +5471,7 @@ fn divide_matrix3_by_diagonal_checked(
 fn divide_matrix3_by_affine_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     let a = right[0][0].clone();
     let b = right[0][1].clone();
     let c = right[1][0].clone();
@@ -5545,7 +5553,7 @@ fn divide_matrix3_by_affine_checked_with_abort(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     let a = right[0][0].clone();
     let b = right[0][1].clone();
     let c = right[1][0].clone();
@@ -5625,7 +5633,7 @@ fn divide_matrix3_by_affine_checked_with_abort(
 fn divide_matrix3_affine_by_affine_checked(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     let a = right[0][0].clone();
     let b = right[0][1].clone();
     let c = right[1][0].clone();
@@ -5693,7 +5701,7 @@ fn divide_matrix3_affine_by_affine_checked_with_abort(
     left: [[Real; 3]; 3],
     right: &[[Real; 3]; 3],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     let a = right[0][0].clone();
     let b = right[0][1].clone();
     let c = right[1][0].clone();
@@ -5783,7 +5791,7 @@ fn divide_matrix4_by_diagonal(
 fn divide_matrix4_by_diagonal_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -5940,7 +5948,7 @@ fn divide_matrix4_affine_by_affine_upper_triangular(
 fn divide_matrix4_by_affine_upper_triangular_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -5955,7 +5963,7 @@ fn divide_matrix4_by_affine_upper_triangular_checked(
 fn divide_matrix4_affine_by_affine_upper_triangular_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -5970,7 +5978,7 @@ fn divide_matrix4_affine_by_affine_upper_triangular_checked(
 fn divide_matrix4_by_upper_triangular_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -6034,7 +6042,7 @@ fn divide_matrix4_by_lower_triangular(
 fn divide_matrix4_by_lower_triangular_checked(
     left: [[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     require_known_nonzero(&right[0][0])?;
     require_known_nonzero(&right[1][1])?;
     require_known_nonzero(&right[2][2])?;
@@ -6253,7 +6261,7 @@ fn right_divide_matrix3_ref(
 fn right_divide_matrix3_checked(
     left: [[Real; 3]; 3],
     right: [[Real; 3]; 3],
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     let right_facts = matrix3_facts(&right);
 
     if right_facts.is_identity {
@@ -6355,7 +6363,7 @@ fn right_divide_matrix3_checked_with_abort(
     left: [[Real; 3]; 3],
     right: [[Real; 3]; 3],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     let right_facts = matrix3_facts(&right);
 
     if right_facts.is_identity {
@@ -6462,14 +6470,15 @@ fn right_divide_matrix3_checked_with_abort(
 /// Affine divisors with diagonal linear blocks bypass the general upper-triangular
 /// case. Left shape facts are collected only for affine cases.
 ///
-/// For a non-affine dividend and diagonal-linear affine divisor, known nonzero
-/// linear diagonals select ordinary division; missing knowledge selects checked
-/// guards even on this ordinary API. The affine-dividend branch instead calls
-/// its ordinary specialized helper. The final selector uses shared adjugate
-/// arithmetic for any rational divisor, without requiring a rational dividend;
-/// otherwise it solves the transposed left system. The ordinary shared route
-/// inverts the determinant before constructing the adjugate and product. No route
-/// requires an invertible dividend or treats a zero dividend as a singularity bypass.
+/// For a translated diagonal scale, invert each spatial scale in axis order
+/// using native scalar arithmetic for every dividend. An initially unknown
+/// scale may acquire a nonzero proof. An unresolved scale stops division with
+/// `UnknownZero` and a zero scale returns `DivideByZero`.
+///
+/// The final selector uses shared adjugate arithmetic for any rational divisor
+/// regardless of dividend. Otherwise it solves the transposed left system.
+/// Shared division inverts the determinant before constructing the adjugate
+/// and product. Even a zero dividend requires an invertible divisor.
 fn right_divide_matrix4(left: [[Real; 4]; 4], right: [[Real; 4]; 4]) -> BlasResult<[[Real; 4]; 4]> {
     if can_use_dense_exact_shared_adjugate4(&right) {
         trace_matrix!("helper", "right-divide4-dense-exact-shared-adjugate");
@@ -6540,9 +6549,8 @@ fn right_divide_matrix4(left: [[Real; 4]; 4], right: [[Real; 4]; 4]) -> BlasResu
                     "helper",
                     "right-divide4-affine-linear-diagonal-known-nonzero"
                 );
-                return divide_matrix4_by_affine_linear_diagonal(left, &right);
             }
-            return divide_matrix4_by_affine_linear_diagonal_checked(left, &right);
+            return divide_matrix4_by_affine_linear_diagonal(left, &right);
         }
         return divide_matrix4_by_affine_no_translation(left, &right);
     }
@@ -6617,7 +6625,7 @@ fn right_divide_matrix4_dense_exact_shared(
 fn right_divide_matrix4_dense_exact_shared_checked(
     left: &[[Real; 4]; 4],
     right: &[[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     let (s, c) = matrix4_factors_dense_exact_known_rational(right);
     let det = determinant4_from_factors_known_rational(&s, &c);
     require_known_nonzero(&det)?;
@@ -6643,7 +6651,7 @@ fn right_divide_matrix4_dense_exact_shared_checked_with_abort(
     left: &[[Real; 4]; 4],
     right: &[[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     let (s, c) = matrix4_factors_dense_exact_known_rational(right);
     let det = with_abort(determinant4_from_factors_known_rational(&s, &c), signal);
     require_known_nonzero(&det)?;
@@ -6662,11 +6670,9 @@ fn right_divide_matrix4_dense_exact_shared_checked_with_abort(
 /// Uses the early rational-divisor guard and ordered shape cases of
 /// [`right_divide_matrix4`]. Identity clones the dividend; diagonal/triangular
 /// cases clone required working storage, while borrowed affine kernels construct
-/// the output from references. The unrestricted diagonal-linear affine branch
-/// uses ordinary scalar reciprocals, without the owned dispatcher's extra
-/// known-nonzero guard fallback. Borrowing therefore does not imply identical
-/// predicate or failure schedules. Scalar work can strengthen cached knowledge;
-/// a later checked call may then succeed where a cold call returned unknown.
+/// the output from references. As in owned division, a translated diagonal
+/// scale uses ordinary scalar reciprocals. Scalar work can strengthen cached
+/// knowledge, so a later checked call may succeed after a cold refusal.
 ///
 /// The final shared-adjugate selector admits every exposed rational divisor,
 /// including non-dyadic values and symbolic dividends. Other cases clone directly
@@ -6779,7 +6785,7 @@ fn right_divide_matrix4_ref(
 fn right_divide_matrix4_checked(
     left: [[Real; 4]; 4],
     right: [[Real; 4]; 4],
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     if can_use_dense_exact_shared_adjugate4(&right) {
         trace_matrix!(
             "helper",
@@ -6904,7 +6910,7 @@ fn right_divide_matrix4_checked_with_abort(
     left: [[Real; 4]; 4],
     right: [[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     if can_use_dense_exact_shared_adjugate4(&right) {
         trace_matrix!(
             "helper",
@@ -9484,7 +9490,7 @@ fn invert_matrix3(matrix: [[Real; 3]; 3]) -> BlasResult<[[Real; 3]; 3]> {
 /// Zero/unknown guard errors propagate without a partial result. Checked knowledge
 /// is local to the chosen schedule, not a universal decision for symbolic singularity.
 #[inline]
-fn invert_matrix3_checked(matrix: [[Real; 3]; 3]) -> CheckedBlasResult<[[Real; 3]; 3]> {
+fn invert_matrix3_checked(matrix: [[Real; 3]; 3]) -> BlasResult<[[Real; 3]; 3]> {
     trace_matrix!("helper", "invert-matrix3-checked");
     if matrix3_is_definitely_dense_for_inverse(&matrix) {
         trace_matrix!("helper", "invert-matrix3-checked-dense-cofactor");
@@ -9542,7 +9548,7 @@ fn invert_matrix3_checked(matrix: [[Real; 3]; 3]) -> CheckedBlasResult<[[Real; 3
 fn invert_matrix3_checked_with_abort(
     matrix: [[Real; 3]; 3],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 3]; 3]> {
+) -> BlasResult<[[Real; 3]; 3]> {
     trace_matrix!("helper", "invert-matrix3-checked-with-abort");
     if matrix3_is_definitely_dense_for_inverse(&matrix) {
         trace_matrix!("helper", "invert-matrix3-checked-with-abort-dense-cofactor");
@@ -10057,7 +10063,7 @@ fn invert_matrix4(matrix: [[Real; 4]; 4]) -> BlasResult<[[Real; 4]; 4]> {
 /// guard. Identity returns unchanged; remaining shape shortcuts delegate to
 /// their checked divisor schedules. No signal is attached here.
 #[inline]
-fn invert_matrix4_checked(matrix: [[Real; 4]; 4]) -> CheckedBlasResult<[[Real; 4]; 4]> {
+fn invert_matrix4_checked(matrix: [[Real; 4]; 4]) -> BlasResult<[[Real; 4]; 4]> {
     if matrix4_is_definitely_dense_for_inverse(&matrix) {
         trace_matrix!("helper", "invert-matrix4-checked-dense-cofactor");
         if let Some(inverse) = matrix4_dense_exact_rational_inverse(&matrix) {
@@ -10123,7 +10129,7 @@ fn invert_matrix4_checked(matrix: [[Real; 4]; 4]) -> CheckedBlasResult<[[Real; 4
 fn invert_matrix4_checked_with_abort(
     matrix: [[Real; 4]; 4],
     signal: &AbortSignal,
-) -> CheckedBlasResult<[[Real; 4]; 4]> {
+) -> BlasResult<[[Real; 4]; 4]> {
     if matrix4_is_definitely_dense_for_inverse(&matrix) {
         trace_matrix!("helper", "invert-matrix4-checked-with-abort-dense-cofactor");
         if let Some(inverse) = matrix4_dense_exact_rational_inverse(&matrix) {
@@ -10397,7 +10403,7 @@ macro_rules! impl_matrix {
             /// Nonnegative exponents use the same multiplication paths as [`Self::powi`]
             /// without an invertibility guard. Negative exponents first require the
             /// checked inverse; zero/unknown pivot or determinant errors propagate.
-            pub fn powi_checked(self, exponent: i32) -> CheckedBlasResult<Self> {
+            pub fn powi_checked(self, exponent: i32) -> BlasResult<Self> {
                 trace_matrix!("method", "powi-checked");
                 if exponent == -1 {
                     trace_matrix!("powi", "negative-one-inverse-checked");
@@ -10423,7 +10429,7 @@ macro_rules! impl_matrix {
                 self,
                 exponent: i32,
                 signal: &AbortSignal,
-            ) -> CheckedBlasResult<Self> {
+            ) -> BlasResult<Self> {
                 trace_matrix!("method", "powi-checked-with-abort");
                 if exponent == -1 {
                     trace_matrix!("powi", "negative-one-inverse-checked-with-abort");
@@ -10444,7 +10450,7 @@ macro_rules! impl_matrix {
             /// Then constructs one reciprocal and multiplies entries row-major through the
             /// borrowed-factor adapter. Even an all-zero matrix must pass the divisor guard;
             /// other scalar reciprocal errors propagate before output construction.
-            pub fn div_scalar_checked(self, rhs: Real) -> CheckedBlasResult<Self> {
+            pub fn div_scalar_checked(self, rhs: Real) -> BlasResult<Self> {
                 trace_matrix!("method", "div-scalar-checked");
                 require_known_nonzero(&rhs)?;
                 let inv_rhs = rhs.inverse()?;
@@ -10464,7 +10470,7 @@ macro_rules! impl_matrix {
                 self,
                 rhs: Real,
                 signal: &AbortSignal,
-            ) -> CheckedBlasResult<Self> {
+            ) -> BlasResult<Self> {
                 trace_matrix!("method", "div-scalar-checked-with-abort");
                 let rhs = with_abort(rhs, signal);
                 require_known_nonzero(&rhs)?;
@@ -10478,11 +10484,15 @@ macro_rules! impl_matrix {
             /// Computes right division `X * rhs = self` using checked divisor schedules.
             ///
             /// For invertible `rhs`, the result is `self * rhs⁻¹`, with operand order preserved.
-            /// Dispatch may use structural formulas, shared adjugates or a transposed solve;
-            /// it need not materialize the inverse. Required zero/unknown pivots or divisors
-            /// return `DivideByZero`/`UnknownZero`; scalar errors also propagate. A zero dividend
-            /// does not authorize bypassing a singular divisor. Only completed results return.
-            pub fn div_matrix_checked(self, rhs: Self) -> CheckedBlasResult<Self> {
+            /// A structural formula, shared adjugate or transposed solve can avoid
+            /// materializing the inverse. A required divisor guard returns
+            /// [`Problem::DivideByZero`] for zero or [`Problem::UnknownZero`] for
+            /// missing evidence. A solve can select another known nonzero pivot
+            /// in the column. Scalar failures propagate even for a zero dividend.
+            ///
+            /// For a translated diagonal scale, use `/` to allow scalar inversion
+            /// to resolve an unknown scale. This method requires existing evidence.
+            pub fn div_matrix_checked(self, rhs: Self) -> BlasResult<Self> {
                 trace_matrix!("method", "div-matrix-checked");
                 Ok(Self($div_checked_fn(self.0, rhs.0)?))
             }
@@ -10498,7 +10508,7 @@ macro_rules! impl_matrix {
                 self,
                 rhs: Self,
                 signal: &AbortSignal,
-            ) -> CheckedBlasResult<Self> {
+            ) -> BlasResult<Self> {
                 trace_matrix!("method", "div-matrix-checked-with-abort");
                 Ok(Self($div_checked_abort_fn(self.0, rhs.0, signal)?))
             }
@@ -11224,7 +11234,7 @@ impl Matrix3 {
     /// Checks diagonal entries from index zero to two before any reciprocal:
     /// zero returns `DivideByZero`, unknown returns `UnknownZero`, with no refinement
     /// by these guards. A successful guard does not validate triangular shape.
-    pub fn upper_triangular_inverse_checked(self) -> CheckedBlasResult<Self> {
+    pub fn upper_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "upper-triangular3-inverse-checked");
         Ok(Self(invert_matrix3_upper_triangular_checked(&self.0)?))
     }
@@ -11247,7 +11257,7 @@ impl Matrix3 {
     /// Guards run in ascending index order before all reciprocals, returning
     /// `DivideByZero` for zero or `UnknownZero` for unknown status without refinement.
     /// Successful divisor checks alone do not certify the matrix shape.
-    pub fn lower_triangular_inverse_checked(self) -> CheckedBlasResult<Self> {
+    pub fn lower_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "lower-triangular3-inverse-checked");
         Ok(Self(invert_matrix3_lower_triangular_checked(&self.0)?))
     }
@@ -11272,7 +11282,7 @@ impl Matrix3 {
     /// Guards diagonal entries zero through two before constructing reciprocals or
     /// solving rows. The first zero/unknown returns `DivideByZero`/`UnknownZero`
     /// without refinement by the guard; no partial quotient is returned.
-    pub fn div_upper_triangular_checked(self, divisor: Self) -> CheckedBlasResult<Self> {
+    pub fn div_upper_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-upper-triangular3-checked");
         Ok(Self(divide_matrix3_by_upper_triangular_checked(
             self.0, &divisor.0,
@@ -11300,7 +11310,7 @@ impl Matrix3 {
     /// run in reverse coordinate order. The first zero/unknown returns
     /// `DivideByZero`/`UnknownZero` before reciprocals; guards do not refine or
     /// certify triangular shape, and failure returns no partial quotient.
-    pub fn div_lower_triangular_checked(self, divisor: Self) -> CheckedBlasResult<Self> {
+    pub fn div_lower_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-lower-triangular3-checked");
         Ok(Self(divide_matrix3_by_lower_triangular_checked(
             self.0, &divisor.0,
@@ -11425,7 +11435,7 @@ impl Matrix3 {
     /// unknown returns `UnknownZero`, without refinement by those guards. This is
     /// local knowledge for the selected schedule, not a universal symbolic
     /// invertibility test. Identity needs no divisor guard.
-    pub fn inverse_checked(self) -> CheckedBlasResult<Self> {
+    pub fn inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "matrix3-inverse-checked");
         Ok(Self(invert_matrix3_checked(self.0)?))
     }
@@ -11442,7 +11452,7 @@ impl Matrix3 {
     /// cancellation, and a set flag need not reject every exact shortcut. Neither
     /// pre-attachment work nor total work has a preemptive bound here. Zero/unknown
     /// and other scalar failures propagate as in [`Self::inverse_checked`].
-    pub fn inverse_checked_with_abort(self, signal: &AbortSignal) -> CheckedBlasResult<Self> {
+    pub fn inverse_checked_with_abort(self, signal: &AbortSignal) -> BlasResult<Self> {
         trace_matrix!("method", "matrix3-inverse-checked-with-abort");
         Ok(Self(invert_matrix3_checked_with_abort(self.0, signal)?))
     }
@@ -11727,7 +11737,7 @@ impl Matrix4 {
     /// validation still occurs for angle zero. Scalar normalization failures
     /// propagate. The literal sign-query precision parameter is not a total-work
     /// bound; no separate cancellation flag or predicate-policy receipt is supplied.
-    pub fn rotation_axis_angle(axis: &Vector3, angle: Real) -> CheckedBlasResult<Self> {
+    pub fn rotation_axis_angle(axis: &Vector3, angle: Real) -> BlasResult<Self> {
         // Preserve the named coordinate-axis construction when the axis is
         // exactly sparse. Besides avoiding an unnecessary normalization, this
         // retains the structural zeros and the shared sine/cosine objects that
@@ -11794,7 +11804,7 @@ impl Matrix4 {
     /// Every remaining pair uses the shared minimal-rotation tail. Its algebraic
     /// fallback requires a reciprocal of `1 + dot`, with native scalar zero/unknown
     /// failures. Sign-query precision is not a bound on all construction work.
-    pub fn rotation_between_vectors(from: &Vector3, to: &Vector3) -> CheckedBlasResult<Self> {
+    pub fn rotation_between_vectors(from: &Vector3, to: &Vector3) -> BlasResult<Self> {
         let from = from.normalize_checked()?;
         let to = to.normalize_checked()?;
         let dot = from.dot(&to);
@@ -11836,7 +11846,7 @@ impl Matrix4 {
     /// can return `UnknownZero`. Opposite directions admit many half-turn rotations,
     /// but this entry point has no axis-selection policy for them; use
     /// [`Self::rotation_between_vectors`] for that explicit selection.
-    pub fn rotation_between_unit_vectors(from: &Vector3, to: &Vector3) -> CheckedBlasResult<Self> {
+    pub fn rotation_between_unit_vectors(from: &Vector3, to: &Vector3) -> BlasResult<Self> {
         trace_matrix!("constructor", "rotation-between-unit-vectors");
         let dot = from.dot(to);
         if let Some(RealSign::Zero) = (dot.clone() - Real::one()).refine_sign_until(128) {
@@ -11863,7 +11873,7 @@ impl Matrix4 {
         from: &Vector3,
         to: &Vector3,
         dot: Real,
-    ) -> CheckedBlasResult<Self> {
+    ) -> BlasResult<Self> {
         let cross = from.cross(to);
         match cross
             .normalize_checked()
@@ -12213,7 +12223,7 @@ impl Matrix4 {
     /// `DivideByZero`; the first unknown yields `UnknownZero`. Successful guards
     /// then use the schedule of [`Self::upper_triangular_inverse`], including native inverse
     /// errors. Checked does not validate the required zero entries below the diagonal.
-    pub fn upper_triangular_inverse_checked(self) -> CheckedBlasResult<Self> {
+    pub fn upper_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "upper-triangular4-inverse-checked");
         Ok(Self(invert_matrix4_by_upper_triangular_checked(&self.0)?))
     }
@@ -12237,7 +12247,7 @@ impl Matrix4 {
     /// structural/cached zero gives `DivideByZero` and unknown gives `UnknownZero`,
     /// without refinement in the guard. Uses the schedule of [`Self::lower_triangular_inverse`]
     /// after success. Required zero entries above the diagonal are not validated.
-    pub fn lower_triangular_inverse_checked(self) -> CheckedBlasResult<Self> {
+    pub fn lower_triangular_inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "lower-triangular4-inverse-checked");
         Ok(Self(invert_matrix4_by_lower_triangular_checked(&self.0)?))
     }
@@ -12264,7 +12274,7 @@ impl Matrix4 {
     /// `UnknownZero`, without guard refinement, then uses the schedule of
     /// [`Self::div_upper_triangular`]. The dividend is unrestricted; the divisor's
     /// upper-triangular shape remains an unchecked caller precondition.
-    pub fn div_upper_triangular_checked(self, divisor: Self) -> CheckedBlasResult<Self> {
+    pub fn div_upper_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-upper-triangular4-checked");
         Ok(Self(divide_matrix4_by_upper_triangular_checked(
             self.0, &divisor.0,
@@ -12292,7 +12302,7 @@ impl Matrix4 {
     /// `DivideByZero` and `UnknownZero` respectively, without guard refinement.
     /// After success, uses the schedule of [`Self::div_lower_triangular`]. Checked does not
     /// validate the required zero upper entries or constrain the dividend's shape.
-    pub fn div_lower_triangular_checked(self, divisor: Self) -> CheckedBlasResult<Self> {
+    pub fn div_lower_triangular_checked(self, divisor: Self) -> BlasResult<Self> {
         trace_matrix!("method", "div-lower-triangular4-checked");
         Ok(Self(divide_matrix4_by_lower_triangular_checked(
             self.0, &divisor.0,
@@ -12767,7 +12777,7 @@ impl Matrix4 {
     /// `DivideByZero`, guarded unknown gives `UnknownZero` without initiating
     /// refinement in that guard. Native reciprocal errors still propagate afterward.
     /// No abort signal or independent scalar-work budget is supplied.
-    pub fn inverse_checked(self) -> CheckedBlasResult<Self> {
+    pub fn inverse_checked(self) -> BlasResult<Self> {
         trace_matrix!("method", "matrix4-inverse-checked");
         Ok(Self(invert_matrix4_checked(self.0)?))
     }
@@ -12784,7 +12794,7 @@ impl Matrix4 {
     /// adjugate. Attachment alone does not poll the flag. An already-set flag need
     /// not prevent exact shortcut success; this is neither an entry-time abort check
     /// nor a uniform total-work or cancellation-latency bound.
-    pub fn inverse_checked_with_abort(self, signal: &AbortSignal) -> CheckedBlasResult<Self> {
+    pub fn inverse_checked_with_abort(self, signal: &AbortSignal) -> BlasResult<Self> {
         trace_matrix!("method", "matrix4-inverse-checked-with-abort");
         Ok(Self(invert_matrix4_checked_with_abort(self.0, signal)?))
     }

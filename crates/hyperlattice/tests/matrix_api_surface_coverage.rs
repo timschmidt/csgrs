@@ -603,30 +603,56 @@ fn triangular_diagonal_and_uniform_known_shape_apis_cover_both_sizes() {
     let _ = affine4_dense().inverse_checked_with_abort(&signal).unwrap();
 }
 
-/// Exercises right division across ownership forms and selected affine/projective operand shapes.
+/// Bound a positive (a + bπ)/(c + dπ) with nonnegative coefficients.
+/// Substitute 333/106 and 355/113 for π, reversing their roles in the
+/// denominator. At least one coefficient of π must be positive.
+fn assert_pi_ratio(entry: &Real, [a, b]: [i64; 2], [c, d]: [i64; 2]) {
+    use hyperlattice::Rational;
+
+    let [lo, hi] = entry.certified_rational_interval(-128).unwrap();
+    assert!(lo <= hi);
+    assert!(
+        lo * Rational::from(106 * (113 * c + 355 * d)) > Rational::from(113 * (106 * a + 333 * b))
+    );
+    assert!(
+        hi * Rational::from(113 * (106 * c + 333 * d)) < Rational::from(106 * (113 * a + 355 * b))
+    );
+}
+
+/// Checks X·right = left on exact rational affine and projective cases.
 ///
-/// Ordinary symbolic-divisor calls must succeed, but their checked Results are
-/// discarded. Rational shape combinations and symbolic dividends with rational
-/// divisors are unwrapped without quotient comparisons. Explicit assertions require
-/// UnknownZero for each spatial pivot of a fresh diagonal-linear affine 4×4 divisor,
-/// with affine and projective dividends. The flag is unset; no route counts or
-/// cancellation guarantees are asserted.
+/// For symbolic division, Cramer's rule gives X[0,0] by replacing the
+/// divisor's first row with the dividend's first row and taking the ratio
+/// of determinants. The integer coefficients below come from expansion
+/// along that row. Both checked solves decline unresolved symbolic pivots.
+/// A rational divisor with a symbolic dividend succeeds on all tested routes.
+/// The signal is clear throughout.
 #[test]
 fn generic_and_affine_right_division_dispatches_cover_owned_borrowed_checked_and_abort() {
     let signal = abort_signal();
     let left3_projective = dense3();
     let left3_affine = affine3_dense();
     let right3_symbolic = symbolic_dense3();
-    let _ = (left3_projective.clone() / right3_symbolic.clone()).unwrap();
-    let _ = (left3_projective.clone() / &right3_symbolic).unwrap();
-    let _ = (&left3_projective / right3_symbolic.clone()).unwrap();
-    let _ = (&left3_projective / &right3_symbolic).unwrap();
-    let _ = left3_projective
-        .clone()
-        .div_matrix_checked(right3_symbolic.clone());
-    let _ = left3_projective
-        .clone()
-        .div_matrix_checked_with_abort(right3_symbolic, &signal);
+    for quotient in [
+        (left3_projective.clone() / right3_symbolic.clone()).unwrap(),
+        (left3_projective.clone() / &right3_symbolic).unwrap(),
+        (&left3_projective / right3_symbolic.clone()).unwrap(),
+        (&left3_projective / &right3_symbolic).unwrap(),
+    ] {
+        assert_pi_ratio(&quotient[0][0], [67, 0], [175, 39]);
+    }
+    assert_eq!(
+        left3_projective
+            .clone()
+            .div_matrix_checked(right3_symbolic.clone()),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        left3_projective
+            .clone()
+            .div_matrix_checked_with_abort(right3_symbolic, &signal),
+        Err(Problem::UnknownZero)
+    );
 
     let translation3 = Matrix3::new([[r(1), r(0), r(3)], [r(0), r(1), r(5)], [r(0), r(0), r(1)]]);
     let cases3 = [
@@ -640,41 +666,43 @@ fn generic_and_affine_right_division_dispatches_cover_owned_borrowed_checked_and
         lower3(),
     ];
     for right in cases3 {
-        let _ = (left3_projective.clone() / right.clone()).unwrap();
-        let _ = (&left3_projective / &right).unwrap();
-        let _ = left3_projective
-            .clone()
-            .div_matrix_checked(right.clone())
-            .unwrap();
-        let _ = left3_projective
-            .clone()
-            .div_matrix_checked_with_abort(right.clone(), &signal)
-            .unwrap();
-        let _ = (left3_affine.clone() / right.clone()).unwrap();
-        let _ = (&left3_affine / &right).unwrap();
-        let _ = left3_affine
-            .clone()
-            .div_matrix_checked(right.clone())
-            .unwrap();
-        let _ = left3_affine
-            .clone()
-            .div_matrix_checked_with_abort(right, &signal)
-            .unwrap();
+        for left in [&left3_projective, &left3_affine] {
+            for quotient in [
+                (left.clone() / right.clone()).unwrap(),
+                (left / &right).unwrap(),
+                left.clone().div_matrix_checked(right.clone()).unwrap(),
+                left.clone()
+                    .div_matrix_checked_with_abort(right.clone(), &signal)
+                    .unwrap(),
+            ] {
+                assert_eq!(quotient * &right, *left);
+            }
+        }
     }
 
     let left4_projective = dense4();
     let left4_affine = affine4_dense();
     let right4_symbolic = symbolic_dense4();
-    let _ = (left4_projective.clone() / right4_symbolic.clone()).unwrap();
-    let _ = (left4_projective.clone() / &right4_symbolic).unwrap();
-    let _ = (&left4_projective / right4_symbolic.clone()).unwrap();
-    let _ = (&left4_projective / &right4_symbolic).unwrap();
-    let _ = left4_projective
-        .clone()
-        .div_matrix_checked(right4_symbolic.clone());
-    let _ = left4_projective
-        .clone()
-        .div_matrix_checked_with_abort(right4_symbolic, &signal);
+    for quotient in [
+        (left4_projective.clone() / right4_symbolic.clone()).unwrap(),
+        (left4_projective.clone() / &right4_symbolic).unwrap(),
+        (&left4_projective / right4_symbolic.clone()).unwrap(),
+        (&left4_projective / &right4_symbolic).unwrap(),
+    ] {
+        assert_pi_ratio(&quotient[0][0], [4266, 0], [7416, 906]);
+    }
+    assert_eq!(
+        left4_projective
+            .clone()
+            .div_matrix_checked(right4_symbolic.clone()),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        left4_projective
+            .clone()
+            .div_matrix_checked_with_abort(right4_symbolic, &signal),
+        Err(Problem::UnknownZero)
+    );
 
     let translation4 = Matrix4::affine_translation([r(3), r(5), r(7)]);
     let diagonal_affine4 = affine4_diagonal();
@@ -695,51 +723,51 @@ fn generic_and_affine_right_division_dispatches_cover_owned_borrowed_checked_and
         lower4(),
     ];
     for right in cases4 {
-        let _ = (left4_projective.clone() / right.clone()).unwrap();
-        let _ = (&left4_projective / &right).unwrap();
-        let _ = left4_projective
-            .clone()
-            .div_matrix_checked(right.clone())
-            .unwrap();
-        let _ = left4_projective
-            .clone()
-            .div_matrix_checked_with_abort(right.clone(), &signal)
-            .unwrap();
-        let _ = (left4_affine.clone() / right.clone()).unwrap();
-        let _ = (&left4_affine / &right).unwrap();
-        let _ = left4_affine
-            .clone()
-            .div_matrix_checked(right.clone())
-            .unwrap();
-        let _ = left4_affine
-            .clone()
-            .div_matrix_checked_with_abort(right, &signal)
-            .unwrap();
+        for left in [&left4_projective, &left4_affine] {
+            for quotient in [
+                (left.clone() / right.clone()).unwrap(),
+                (left / &right).unwrap(),
+                left.clone().div_matrix_checked(right.clone()).unwrap(),
+                left.clone()
+                    .div_matrix_checked_with_abort(right.clone(), &signal)
+                    .unwrap(),
+            ] {
+                assert_eq!(quotient * &right, *left);
+            }
+        }
     }
 
     let exact_right3 = dense3();
     let symbolic_left3 = symbolic_dense3();
-    let _ = (symbolic_left3.clone() / exact_right3.clone()).unwrap();
-    let _ = (&symbolic_left3 / &exact_right3).unwrap();
-    let _ = symbolic_left3
-        .clone()
-        .div_matrix_checked(exact_right3.clone())
-        .unwrap();
-    let _ = symbolic_left3
-        .div_matrix_checked_with_abort(exact_right3, &signal)
-        .unwrap();
+    for quotient in [
+        (symbolic_left3.clone() / exact_right3.clone()).unwrap(),
+        (&symbolic_left3 / &exact_right3).unwrap(),
+        symbolic_left3
+            .clone()
+            .div_matrix_checked(exact_right3.clone())
+            .unwrap(),
+        symbolic_left3
+            .div_matrix_checked_with_abort(exact_right3, &signal)
+            .unwrap(),
+    ] {
+        assert_pi_ratio(&quotient[0][0], [48, 11], [17, 0]);
+    }
 
     let exact_right4 = dense4();
     let symbolic_left4 = symbolic_dense4();
-    let _ = (symbolic_left4.clone() / exact_right4.clone()).unwrap();
-    let _ = (&symbolic_left4 / &exact_right4).unwrap();
-    let _ = symbolic_left4
-        .clone()
-        .div_matrix_checked(exact_right4.clone())
-        .unwrap();
-    let _ = symbolic_left4
-        .div_matrix_checked_with_abort(exact_right4, &signal)
-        .unwrap();
+    for quotient in [
+        (symbolic_left4.clone() / exact_right4.clone()).unwrap(),
+        (&symbolic_left4 / &exact_right4).unwrap(),
+        symbolic_left4
+            .clone()
+            .div_matrix_checked(exact_right4.clone())
+            .unwrap(),
+        symbolic_left4
+            .div_matrix_checked_with_abort(exact_right4, &signal)
+            .unwrap(),
+    ] {
+        assert_pi_ratio(&quotient[0][0], [2651, 317], [1478, 0]);
+    }
 
     for unknown_index in 0..3 {
         let diagonal: [hyperlattice::Real; 3] = std::array::from_fn(|index| {
@@ -1047,8 +1075,6 @@ fn pivot_errors_and_unknown_zero_checked_paths_are_explicit() {
 /// though ordinary inversion succeeds. The signal is clear throughout.
 #[test]
 fn symbolic_inverse_distinguishes_guard_failure_from_singularity() {
-    use hyperlattice::Rational;
-
     let signal = abort_signal();
     let ordinary3 = symbolic_dense3().inverse().unwrap();
     let checked3 = symbolic_dense3().inverse_checked().unwrap();
@@ -1071,14 +1097,7 @@ fn symbolic_inverse_distinguishes_guard_failure_from_singularity() {
         (&attached3[0][0], 39, 175),
         (&ordinary4[0][0], 906, 7416),
     ] {
-        let [lo, hi] = entry.certified_rational_interval(-128).unwrap();
-        assert!(lo <= hi);
-        assert!(
-            lo * Rational::from(113 * constant + 355 * cofactor) > Rational::from(113 * cofactor)
-        );
-        assert!(
-            hi * Rational::from(106 * constant + 333 * cofactor) < Rational::from(106 * cofactor)
-        );
+        assert_pi_ratio(entry, [cofactor, 0], [constant, cofactor]);
     }
 }
 
@@ -1181,4 +1200,176 @@ fn dense_inverse_dispatches_once_per_call() {
             1
         );
     }
+}
+
+/// Keep the general dividend's bottom row active while isolating each spatial
+/// reciprocal in a separate column. Every call makes a fresh undecided pivot.
+fn projective_by_translated_scale(axis: usize) -> (Matrix4, Matrix4) {
+    let mut left = Matrix4::identity();
+    left[3] = [r(1), r(1), r(1), r(2)];
+    let mut right = Matrix4::affine_translation([r(2), r(3), r(4)]);
+    for i in 0..3 {
+        right[i][i] = if i == axis {
+            unknown_zero()
+        } else {
+            r(i as i32 + 2)
+        };
+    }
+    (left, right)
+}
+
+/// For h = 2⁻⁶⁰ the mean value theorem gives d = sin(1) − sin(1+h)
+/// between −h and −h/2. The bottom row of X in X·right = left has
+/// X[3,axis] = 1/d and X[3,3] = −(axis+2)/d after two unit corrections.
+/// Use fresh inputs so a successful call cannot prime the next overload.
+#[test]
+fn translated_scale_division_resolves_each_axis_in_all_ownership_forms() {
+    use hyperlattice::{Rational, ZeroKnowledge};
+
+    for axis in 0..3 {
+        for form in 0..4 {
+            let (left, right) = projective_by_translated_scale(axis);
+            assert_eq!(right[axis][axis].zero_status(), ZeroKnowledge::Unknown);
+            let result = match form {
+                0 => &left / &right,
+                1 => left / &right,
+                2 => &left / right,
+                _ => left / right,
+            };
+            let quotient = result.unwrap();
+            let [lo, hi] = quotient[3][axis].certified_rational_interval(-64).unwrap();
+            let [a, b] = quotient[3][3].certified_rational_interval(-64).unwrap();
+            let translation = axis as u64 + 2;
+            assert!(
+                Rational::from(-(1_i64 << 61)) < lo
+                    && lo <= hi
+                    && hi < Rational::from(-(1_i64 << 60))
+            );
+            assert!(
+                Rational::from(translation << 60) < a
+                    && a <= b
+                    && b < Rational::from(translation << 61)
+            );
+            for j in 0..3 {
+                if j != axis {
+                    assert_eq!(quotient[3][j], frac(1, j as u64 + 2));
+                    assert_eq!(quotient[j][3], r(-1));
+                }
+            }
+        }
+    }
+}
+
+/// A checked guard must decline a cold pivot. Ordinary division can certify
+/// the shared expression, after which both checked routes may reuse the proof.
+#[test]
+fn translated_scale_division_reuses_only_established_nonzero_evidence() {
+    use hyperlattice::ZeroKnowledge;
+
+    let signal = abort_signal();
+    let (left, right) = projective_by_translated_scale(1);
+    assert_eq!(
+        left.clone().div_matrix_checked(right.clone()),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        left.clone()
+            .div_matrix_checked_with_abort(right.clone(), &signal),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(right[1][1].zero_status(), ZeroKnowledge::Unknown);
+    (left.clone() / right.clone()).unwrap();
+    assert_eq!(right[1][1].zero_status(), ZeroKnowledge::NonZero);
+    left.clone().div_matrix_checked(right.clone()).unwrap();
+    left.div_matrix_checked_with_abort(right, &signal).unwrap();
+}
+
+/// Refining an earlier pivot must still expose a later exact zero, even
+/// for a zero dividend. A cold checked call stops at the first unknown.
+#[test]
+fn translated_scale_division_reaches_a_later_singularity() {
+    for form in 0..4 {
+        let (_, mut right) = projective_by_translated_scale(0);
+        right[2][2] = Real::zero();
+        let zero = Matrix4::zero();
+        assert_eq!(
+            zero.clone().div_matrix_checked(right.clone()),
+            Err(Problem::UnknownZero)
+        );
+        let result = match form {
+            0 => &zero / &right,
+            1 => zero / &right,
+            2 => &zero / right,
+            _ => zero / right,
+        };
+        assert_eq!(result, Err(Problem::DivideByZero));
+    }
+}
+
+/// A translated scale takes the affine diagonal route once. Cold ordinary
+/// division delegates to scalar inversion. Both checked routes stop at the
+/// second scale after accepting the first, before attaching any signal.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn translated_scale_division_dispatch_obeys_the_selected_guard() {
+    use hyperreal::dispatch_trace;
+
+    for (route, path) in [
+        "right-divide4-affine-linear-diagonal",
+        "right-divide4-ref-affine-linear-diagonal",
+        "right-divide4-checked-affine-linear-diagonal",
+        "right-divide4-checked-abort-affine-linear-diagonal",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (left, right) = projective_by_translated_scale(1);
+        let signal = abort_signal();
+        dispatch_trace::reset();
+        let result = dispatch_trace::with_recording(|| match route {
+            0 => left / right,
+            1 => &left / &right,
+            2 => left.div_matrix_checked(right),
+            _ => left.div_matrix_checked_with_abort(right, &signal),
+        });
+        let trace = dispatch_trace::take_trace();
+        let checked = route >= 2;
+        assert_eq!(result.err(), checked.then_some(Problem::UnknownZero));
+        assert_eq!(trace.path_count("hyperlattice_matrix", "helper", path), 1);
+        for guard in ["checked-nonzero", "checked-unknown-rejected"] {
+            assert_eq!(
+                trace.path_count("hyperlattice", "zero_guard", guard),
+                u64::from(checked)
+            );
+        }
+        assert_eq!(
+            trace.path_count("hyperlattice", "abort", "attach-owned-real"),
+            0
+        );
+    }
+}
+
+/// The double-angle identity makes the middle scale exactly zero, but
+/// its sign remains unresolved by scalar refinement. A zero dividend
+/// must not turn that refusal into a completed quotient.
+#[test]
+fn translated_scale_division_preserves_an_unresolved_singularity() {
+    let angle = Real::one();
+    let mut right = Matrix4::affine_translation([r(1), r(2), r(3)]);
+    right[1][1] = (&angle + &angle).sin() - r(2) * angle.clone().sin() * angle.cos();
+    let left = Matrix4::zero();
+    assert_eq!(
+        right[1][1].zero_status(),
+        hyperlattice::ZeroKnowledge::Unknown
+    );
+    assert_eq!(left.clone() / right.clone(), Err(Problem::UnknownZero));
+    assert_eq!(&left / &right, Err(Problem::UnknownZero));
+    assert_eq!(
+        left.clone().div_matrix_checked(right.clone()),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        left.div_matrix_checked_with_abort(right, &abort_signal()),
+        Err(Problem::UnknownZero)
+    );
 }

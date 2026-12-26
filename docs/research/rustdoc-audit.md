@@ -63181,6 +63181,105 @@ Local evidence branch `rustdoc-matrix-reciprocal-20261226` at
 `docs/evidence/2026-12-26-matrix-reciprocal`
 (143 files, 1,147,765 bytes, digest `14f7734fe37cb378fd8e2b109873dc2da3065b7ec632feedf0b97dd5ab8750d9`).
 
+## Right division and scalar failures (26 December 2026)
+
+Rechecked the ownership discrepancy recorded in the earlier Hyperlattice
+division review at `a03c4fa84657230133a48e71f5bf604f1fb1bd9b` under
+P1, P3, P4, P6 and P35–P37. Reviewed `crates/hyperlattice/src/error.rs`
+in full. Followed the guard through `src/scalar.rs`, Hyperreal's
+`Real::inverse` and `require_nonzero`, and the matrix dispatchers in
+`src/matrix/core.rs`. Reviewed changed signatures and exports in
+`src/lib.rs`, `src/vector.rs`, `src/complex.rs` and the matrix macro.
+These checks extend the prior file reviews only in the named areas.
+
+### Ownership and proof reuse
+
+For a nonaffine dividend and an affine divisor with a diagonal linear
+block and translation, consuming either 4×4 matrix selected a checked
+fallback when a scale lacked a nonzero proof. Borrowing both admitted
+ordinary scalar inversion. Three independent parent regressions failed
+on a sine difference with initially unknown status. The extra guard
+blocked the quotient, prevented proof reuse and hid a later exact zero.
+
+Ordinary division now uses native inversion in axis order for every
+ownership form on that route. The initial fact scan and known-nonzero
+trace event remain. Refinement can require more work and still decline.
+Both checked entry points retain their existing first-failure order.
+The signal-aware structural shortcut does not attach a signal.
+`BlasResult` now names the native result throughout the crate. Removed
+the identical `CheckedBlasResult` alias and documented the migration,
+including when to request an existing divisor proof.
+
+In `tests/matrix_api_surface_coverage.rs`, all three scale positions
+and four ownership forms use fresh inputs. Rational bounds follow from
+the mean value theorem. Tests cover the translation correction in the
+projective bottom row, cold and warm guards, a subsequent zero divisor,
+an unresolved double-angle identity, and dispatch and guard counts.
+The existing rational shape cases now verify the right-quotient
+equation. For mixed symbolic cases the leading entry uses independent
+row-replacement determinant coefficients and rational bounds for π.
+Both sizes retain specific checked solve errors. A signed test bound
+overflowed at 2⁶³ during development. Using unsigned arithmetic retained
+the bound and reproduced the same three parent failures.
+
+### Benchmark and API checks
+
+In `benches/mathbench/matrix_ops.rs`, three extra labels per native
+model measured the existing fixed-divisor checked operation. Removed
+the repetitions from timings, ordinary traces and profiles. The new
+`scripts/test-benchmark-driver.py` case failed on all six extra
+registrations before the change. All eleven report tests and 80
+division benchmark smoke cases passed. All 417 parent registrations
+map to 411 current matrix rows. Compared every dispatch count and
+profile after that mapping, including the removed rows. The 270
+ordinary traces and 206 profiles matched 264 and 202 respectively.
+
+Rustdoc JSON comparison resolved implementation owners and visibility
+paths and substituted the removed alias in 115 signatures, including
+48 public functions. All 1,096 all-feature and 1,086 no-default
+function signatures matched after that substitution. Public, private
+and hidden-item HTML had no broken local links. Checked 166 fields per
+configuration, 1,497 and 1,472 documented non-derived entries and the
+rendered `Matrix4` quotient example. Raw JSON still lacks descriptions
+for 144 and 142 derived items. Ordinary private HTML omits 43 equality
+check occurrences per configuration. Verified the supplementary pages
+and 23 distinct equality checks separately in each build.
+
+Both test targets and mathbench rendered with 10, 24 and 550 non-derived
+entries and all 34 mathbench derived methods. Verified expanded test
+documentation against 69 and 15 registered cases. All 84 passed on WASI.
+Literal scans covered 818/818 changed-file declarations and 1,250/1,250
+block declarations. Repository totals were 100,348/102,113. The same
+1,762 module references resolved to 1,455 documented files and three
+README inclusions covered the other cases. The 531 interval reviews
+were unchanged. These inventories do not certify full semantic review.
+
+### Local verification
+
+A release client verified every entry of 5,000 rational quotients on
+each revision. Ten fresh ordinary symbolic calls changed from refusals
+to completed quotients with verified bounds. Timings of those outcomes
+are incomparable. In the default x86-64 Linux release object, text
+changed from 958,476 to 958,393 bytes with data and BSS unchanged.
+Eight selected disassemblies matched, including both sizes of checked
+division, both checked variants with signals, the three 4×4 diagonal
+affine helpers and borrowed 4×4 division. The ordinary owned function
+changed. No speed or shipped artifact size claim follows.
+
+Host tests and examples passed 287 cases with all features and the
+no-default selection passed 90. Both configurations passed five doctests.
+The final matrix surface target separately passed 15 all-feature and
+13 no-default tests. The downstream selections passed 28 csgrs and
+two Hyperlimit cases with one existing timing case ignored. The matrix
+fuzz target compiled with an isolated lockfile. Both all-target Clippy
+configurations, workspace formatting and source and interval scanner
+tests passed. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-matrix-division-20261226` at
+`dfab16f6830f64a599fa2cf4957154b3ae5d0d56` retains
+`docs/evidence/2026-12-26-matrix-division`
+(135 files, 915,218 bytes, digest `e35dd8b6bda5db3ea8cc0bd1925d96ac3b9fad0a54a3da62c55005e0e22c157c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63624,11 +63723,11 @@ Check later lifted-site matching and plane predicates in
 Follow Sturm projections and infallible analysis into their callers
 from `crates/hypersolve/src/root_isolation.rs` and
 `crates/hypersolve/src/analysis.rs`. Follow
-[matrix inversion and benchmark identities](#matrix-inversion-and-benchmark-identities-26-december-2026)
-through the right division guards in `crates/hyperlattice/src/matrix/core.rs`.
-Check the repeated direct division rows in
-`crates/hyperlattice/benches/mathbench/matrix_ops.rs` and the distinction
-between result names in `crates/hyperlattice/src/error.rs`.
+[right division and scalar failures](#right-division-and-scalar-failures-26-december-2026)
+through seed selection in `Vector3::orthonormal_basis_checked` in
+`crates/hyperlattice/src/vector.rs`. Check which scalar errors can reach
+the first normalization and which permit another seed. Review the
+trusted shape assumptions in named triangular quotients separately.
 Check typed storage refusal for the witnessed slab and rollback rows in
 `crates/hyperlimit/src/predicates/dop.rs`.
 

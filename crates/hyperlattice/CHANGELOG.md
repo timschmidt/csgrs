@@ -4,6 +4,13 @@
 
 ### Breaking
 
+- Use `BlasResult` for both ordinary and checked arithmetic. Removed
+  `CheckedBlasResult`. Ordinary `Matrix4` division by a translated
+  diagonal scale now permits scalar refinement for owned operands
+  as it does for borrowed ones. See the
+  [right division migration](../../docs/MIGRATIONS.md#hyperlattice-right-division-and-arithmetic-results-2026-12-26)
+  for guard behavior and consolidated benchmark labels.
+
 - Use `inverse` or `inverse_checked` on `Matrix3` and `Matrix4`. The
   matrix `reciprocal` and `reciprocal_checked` aliases have been removed.
   Scalar and complex reciprocal operations are unchanged. See the

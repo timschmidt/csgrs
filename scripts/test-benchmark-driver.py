@@ -295,6 +295,30 @@ class MathbenchReports(unittest.TestCase):
             "| `sinh half` | 29.00 ns | - | - | - | - | - | - | - |",
         ])
 
+    def test_fixed_divisor_rows_identify_the_checked_calls_once(self):
+        """Use one label per checked method in timings, ordinary traces and profiles."""
+        methods = {"direct_div_matrix_checked": "div-matrix-checked",
+                   "direct_div_matrix_checked_abort": "div-matrix-checked-with-abort"}
+        expected = {f"matrix_ops/{model}/mat{size} {op}": method
+                    for model in ("hyperreal", "hyperreal-rational")
+                    for size in (3, 4) for op, method in methods.items()}
+        listing = self.invoke("--list", "direct_div_matrix").stdout.splitlines()
+        timed = [line.removesuffix(": benchmark") for line in listing if line.startswith("matrix_ops/")]
+        self.assertCountEqual(timed, expected.keys())
+
+        self.invoke("--dispatch-trace-only", "--trace-dispatch-filter", "direct_div_matrix", mode="trace")
+        rows = (self.root / "dispatch_trace.md").read_text().splitlines()
+        calls = [line for line in rows if "| `hyperlattice_matrix` | `method` |" in line]
+        self.assertCountEqual(calls, [
+            f"| `{name}` | `hyperlattice_matrix` | `method` | `{method}` | 4 |"
+            for name, method in expected.items()
+        ])
+        profiles = [line.split("|")[1:5] for line in rows if line.startswith(("| `mat3`", "| `mat4`"))]
+        self.assertCountEqual(profiles, [
+            [f" `mat{size}` ", f" `{op}` ", f" `{model}` ", " 4 "]
+            for size in (3, 4) for op in methods for model in ("from-f64", "rational")
+        ])
+
     def test_matrix_inversion_rows_use_current_names_and_measures(self):
         """Check both sizes and both guards with distinct medians for all five backends."""
         variants = ["hyperreal", "hyperreal-rational", "numerica128", "gmp_mpfr128", "symbolica"]

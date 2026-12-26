@@ -16,6 +16,28 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Hyperlattice right division and arithmetic results (2026-12-26)
+
+Use `BlasResult<T>` wherever you previously named `CheckedBlasResult<T>`,
+including imports and explicit return types. Both names denoted
+`Result<T, Problem>`. The redundant alias is removed. Keep the checked
+operation when a divisor must already be known nonzero.
+
+For a general 4×4 dividend and an affine divisor with a diagonal
+linear block and translation, all ownership forms of `left / right`
+now allow scalar inversion to refine each scale in axis order.
+Previously, consuming either matrix could stop at `UnknownZero` even
+when borrowing both succeeded. Refinement can take additional work,
+establish reusable evidence, or expose a later `DivideByZero`.
+Use `div_matrix_checked` or `div_matrix_checked_with_abort` to retain
+the guard that stops at the first unknown scale.
+
+For fixed-divisor matrix benchmarks and traces, replace
+`direct_div_matrix` and the 4×4 `direct_div_matrix_exact_left` with
+`direct_div_matrix_checked`. All three ran the same checked operation.
+The signal-aware row remains `direct_div_matrix_checked_abort`.
+The ordinary `div_matrix` row cycles through different divisors.
+
 ## Hyperlattice matrix inversion (2026-12-26)
 
 For both `Matrix3` and `Matrix4`, replace `m.reciprocal()` with

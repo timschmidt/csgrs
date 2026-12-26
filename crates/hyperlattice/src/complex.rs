@@ -20,9 +20,7 @@ use std::fmt;
 use std::ops::{Add, BitXor, Div, Mul, Neg, Sub};
 
 use crate::scalar::require_known_nonzero;
-use crate::{
-    BlasResult, CheckedBlasResult, ExactRationalKind, Problem, Real, RealKernelExt, ZeroKnowledge,
-};
+use crate::{BlasResult, ExactRationalKind, Problem, Real, RealKernelExt, ZeroKnowledge};
 
 /// Principal complex elementary-function continuation implemented with native Real expressions and explicit cut handling.
 mod elementary;
@@ -111,7 +109,7 @@ impl Complex {
     /// Zero knowledge maps to DivideByZero; unknown knowledge maps to UnknownZero without
     /// starting refinement in the guard. Accepted inputs then use one native inverse and
     /// borrow it for both components, preserving any scalar construction error.
-    pub fn reciprocal_checked(self) -> CheckedBlasResult<Self> {
+    pub fn reciprocal_checked(self) -> BlasResult<Self> {
         crate::trace_dispatch!("hyperlattice_complex", "method", "reciprocal-checked");
         let denom = &self.re * &self.re + &self.im * &self.im;
         require_known_nonzero(&denom)?;
@@ -161,7 +159,7 @@ impl Complex {
     /// exponents add no nonzero test. For -1 check the base reciprocal; for other negative
     /// exponents check the resulting positive power's squared modulus before inversion.
     /// No up-front nonzero proof for every negative base or extra work bound is supplied.
-    pub fn powi_checked(self, exponent: i64) -> CheckedBlasResult<Self> {
+    pub fn powi_checked(self, exponent: i64) -> BlasResult<Self> {
         crate::trace_dispatch!("hyperlattice_complex", "method", "powi-checked");
         if exponent == 0 {
             match complex_zero_status(&self) {
@@ -194,7 +192,7 @@ impl Complex {
     /// its exact denominator directly. Otherwise form rhs.re^2+rhs.im^2, reject Zero or
     /// Unknown cheaply, invert once, and scale both conjugate-product numerators. Native
     /// errors remain Problem values; no predicate certainty packet is added.
-    pub fn div_checked(self, rhs: Self) -> CheckedBlasResult<Self> {
+    pub fn div_checked(self, rhs: Self) -> BlasResult<Self> {
         crate::trace_dispatch!("hyperlattice_complex", "method", "div-checked");
         let (re, im) = complex_divide_components(&self, &rhs, true)?;
         Ok(Self::new(re, im))
@@ -205,7 +203,7 @@ impl Complex {
     /// Reject Zero as DivideByZero and Unknown as UnknownZero, then compute one inverse
     /// and borrow it for both products. This differs from ordinary scalar division only
     /// in the explicit guard, not in the returned error/result type.
-    pub fn div_real_checked(self, rhs: Real) -> CheckedBlasResult<Self> {
+    pub fn div_real_checked(self, rhs: Real) -> BlasResult<Self> {
         crate::trace_dispatch!("hyperlattice_complex", "method", "div-real-checked");
         require_known_nonzero(&rhs)?;
         let inv_rhs = rhs.inverse()?;
