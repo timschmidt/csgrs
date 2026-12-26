@@ -63090,6 +63090,97 @@ Local evidence branch `rustdoc-supporting-lines-20261226` at
 `docs/evidence/2026-12-26-supporting-lines`
 (121 files, 773,595 bytes, digest `e864be27740ad9d2ba0526dd328588f426af593e38396ee4f7a8be3d8bbe219a`).
 
+## Matrix inversion and benchmark identities (26 December 2026)
+
+Reviewed the inversion paths of `Matrix3` and `Matrix4` in
+`crates/hyperlattice/src/matrix/core.rs`, their private module
+`src/matrix/inverse.rs`, the changed tests, mathbench registrations
+and report readers against `413248831f7b29625a0727a4afa9a1fa7127804c`.
+This pass concerns exact real matrix division guards, dispatch and the
+identity of measured operations (P1, P3, P4, P6, P35–P37). It covers
+the changed paths within these files. The rest of each file keeps its
+previous review status.
+
+### Matrix inversion
+
+The two reciprocal names called the corresponding inverse methods
+after emitting an extra method event. Removed both matrix wrappers,
+updated the callers and recorded the filter and event changes in
+`docs/MIGRATIONS.md`. Scalar and complex reciprocals remain distinct.
+The private notes and executable shear and translation examples describe
+the structured routes, rational shortcut and shared determinant reciprocal.
+A checked route requires evidence for the divisors it actually encounters.
+Ordinary scalar inversion may resolve an initially unknown divisor.
+An attached signal supplies no total work bound.
+
+The 102 parent tests passed before adding witnesses. The new cases in
+`tests/matrix_api_surface_coverage.rs` include independent rank-one
+inverse entries, exact rational results even with a raised signal, a
+negative sine difference with an unresolved checked guard, and cofactor
+ratios bounded using rational enclosures of π. The symbolic 4×4 checked
+route returns `UnknownZero` while ordinary inversion succeeds. The
+singular fixtures require `DivideByZero`, including with a clear signal.
+The dispatch test counts entry and kernel calls. Tests in
+`tests/matrix.rs` now call the same canonical API.
+
+### Measurements and regression tests
+
+The parent report accepted a stale native backend name and missed current
+inverse estimates. The intermediate table also accepted measurements for
+two absent operations. Synthetic 782 ns values exposed a nonexistent
+native abort-aware zero comparison and an explicit Symbolica float
+conversion. Removed three comparison registrations that repeated a
+zero check without a signal. Updated `benches/mathbench/{matrix_ops,scalar_ops,report}.rs`
+and `scripts/test-benchmark-driver.py` to use the registered identities.
+The historical timings retain their original labels. Ten report tests
+passed, including three regressions for registration, medians and stale
+input. A separate replay used the final Criterion listing and distinct
+synthetic backend medians in all eleven tables. It filled 1,263 cells
+across 255 rows and left the twelve unregistered Symbolica float results
+blank. Four real debug estimates reached their intended rows.
+
+The 430 parent matrix registrations map onto 417 current ones. Checked
+all 286 parent dispatch rows and 222 profiles against 270 rows and 206
+profiles after consolidating names. The only removed events were 54
+ordinary and 32 checked matrix alias calls. Underlying dispatch counts
+and profiles agreed. All 87 inverse and five scalar zero benchmark smoke
+cases passed. The six retained inverse disassemblies matched on this
+x86-64 Linux release library object. Text changed from 958,842 to 958,476
+bytes with data and BSS unchanged. These checks establish neither a
+shipped binary budget nor a speed comparison.
+
+### Documentation and downstream checks
+
+Public, private and hidden-item Rustdoc builds with all features and
+without defaults had zero link errors. JSON and HTML retained the three
+inverse methods on both sizes. All 1,499 and 1,474 non-derived entries
+respectively had documentation. Both field checks covered 166 fields.
+Raw JSON lacked prose for 144 and 142 derived entries. Ordinary private
+HTML omitted 43 occurrences of equality checks in each configuration.
+Verified the supplementary pages and indexes separately. Test and
+benchmark builds covered 10, 22 and 550 non-derived entries and 34
+rendered mathbench derived methods. Source scanning found literal docs
+on 644 of 644 declarations in the changed Rust files, 1,250 of 1,250
+block declarations, and 100,342 of 102,107 repository declarations.
+The same 1,762 module references resolved to 1,455 documented files and
+three README inclusions accounted for the remainder. No interval review
+locator moved. These inventories do not establish semantic coverage.
+
+All-feature host tests and examples passed 282 cases plus four doctests.
+The no-default selection passed 86 plus four doctests. Both edited test
+binaries passed all 79 cases under WASI. The downstream checks passed
+28 csgrs and two Hyperlimit cases with one existing timing test ignored.
+The standalone matrix fuzz target compiled with an isolated lockfile.
+Workspace formatting, both all-target Hyperlattice Clippy configurations,
+the GMP parity tests and the source and interval inventory tests passed.
+The owner waived full CI. The archive includes the failed reproductions,
+successful reruns, patches and replay hashes.
+
+Local evidence branch `rustdoc-matrix-reciprocal-20261226` at
+`825dd2a6f5c157b0bf1c10eeee720f1cdf870615` retains
+`docs/evidence/2026-12-26-matrix-reciprocal`
+(143 files, 1,147,765 bytes, digest `14f7734fe37cb378fd8e2b109873dc2da3065b7ec632feedf0b97dd5ab8750d9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63532,9 +63623,12 @@ Check later lifted-site matching and plane predicates in
 `crates/hypermesh/src/surface_arrangement.rs`.
 Follow Sturm projections and infallible analysis into their callers
 from `crates/hypersolve/src/root_isolation.rs` and
-`crates/hypersolve/src/analysis.rs`. Check matrix reciprocal aliases in
-`crates/hyperlattice/src/matrix/core.rs` against their benchmarks and
-dispatch expectations. Keep distinct mathematical roles separate.
+`crates/hypersolve/src/analysis.rs`. Follow
+[matrix inversion and benchmark identities](#matrix-inversion-and-benchmark-identities-26-december-2026)
+through the right division guards in `crates/hyperlattice/src/matrix/core.rs`.
+Check the repeated direct division rows in
+`crates/hyperlattice/benches/mathbench/matrix_ops.rs` and the distinction
+between result names in `crates/hyperlattice/src/error.rs`.
 Check typed storage refusal for the witnessed slab and rollback rows in
 `crates/hyperlimit/src/predicates/dop.rs`.
 

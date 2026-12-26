@@ -40,7 +40,7 @@
 /// rows clone them; trace counts do not describe an identical timed iteration.
 /// Constants, reciprocal variants and zero_status have no trace hooks here.
 /// No numerical or dispatch-count assertions or total-work/memory bounds are
-/// imposed. There is no native zero_status_abort row in this schedule.
+/// imposed. Zero status uses the available scalar facts without a signal.
 fn bench_scalar_operations_for<F>(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
@@ -660,11 +660,10 @@ fn bench_scalar_operations_for<F>(
     });
 }
 
-/// Registers and finishes the 203-row scalar comparison group.
+/// Registers and finishes the 200-row scalar comparison group.
 ///
-/// Two native input models contribute forty rows each, and each of three external
-/// adapters contributes forty-one under inherited Criterion settings. External
-/// schedules additionally include zero_status_abort and use ordinary adapter
+/// Two native input models and three external adapters each register forty
+/// rows under inherited Criterion settings. The adapters use ordinary
 /// operations for checked/abort names. Only native registration offers diagnostic
 /// trace hooks. Shared labels do not establish equal errors, cancellation behavior,
 /// input values, numeric precision or measured work; see the individual registrars.
@@ -952,7 +951,7 @@ fn bench_large_integer_exp(c: &mut Criterion) {
     group.finish();
 }
 
-/// Registers forty-one scalar rows through the local Symbolica Float adapter.
+/// Registers forty scalar rows through the local Symbolica Float adapter.
 ///
 /// The Numerica label uses `numerica_engine` and requests precision 128, not a
 /// separate Numerica crate. Four-case families parallel the native schedule but
@@ -963,9 +962,8 @@ fn bench_large_integer_exp(c: &mut Criterion) {
 ///
 /// Reciprocal/checked/checked_abort all call the same reciprocal method; negative
 /// exponent -1 also calls reciprocal. Abort-suffixed transcendental rows use their
-/// ordinary methods without a signal. Both zero_status names return Boolean
-/// `is_zero`, not native three-way ZeroKnowledge; zero_status_abort has no native
-/// row. Adapter log10 constructs ln(x)/ln(10), and atan uses atan2(x,1). No native
+/// ordinary methods without a signal. The zero_status row returns a Boolean
+/// from `is_zero`. Adapter log10 constructs ln(x)/ln(10) and atan uses atan2(x,1). No native
 /// guards, typed Results, policy receipts or numerical/dispatch assertions apply.
 fn bench_numerica_scalar_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
@@ -1122,23 +1120,21 @@ fn bench_numerica_scalar_operations(
             })
         });
     }
-    for name in ["zero_status", "zero_status_abort"] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
-        });
-    }
+    group.bench_function(format!("{label}/zero_status"), |b| {
+        let cursor = Cell::new(0);
+        b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
+    });
 }
 
-/// Registers forty-one scalar rows through Rug/MPFR with requested precision 128.
+/// Registers forty scalar rows through Rug/MPFR with requested precision 128.
 ///
 /// Binary-float fixture families are retained outside timing; ordinary `iter`
 /// includes selection, borrowed adapter calls with their internal clones, and
 /// result destruction. Constant rows construct their values inside timing.
 /// Reciprocal/checked/checked_abort all use ordinary reciprocal, as does negative
 /// exponent -1. Other abort names call ordinary methods without cancellation flags.
-/// Both zero_status names call Boolean `is_zero`; zero_status_abort is additional
-/// to the native schedule. GMP uses its native log10 and atan adapter methods.
+/// The zero_status row calls Boolean `is_zero`. GMP uses its native log10
+/// and atan adapter methods.
 ///
 /// These labels do not provide native guards, typed Results, three-way zero facts,
 /// policy receipts or trace hooks. No numerical equality/accuracy or dispatch-count
@@ -1298,15 +1294,13 @@ fn bench_gmp_scalar_operations(
             })
         });
     }
-    for name in ["zero_status", "zero_status_abort"] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
-        });
-    }
+    group.bench_function(format!("{label}/zero_status"), |b| {
+        let cursor = Cell::new(0);
+        b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
+    });
 }
 
-/// Registers forty-one scalar rows constructing Symbolica Atom expressions.
+/// Registers forty scalar rows constructing Symbolica Atom expressions.
 ///
 /// Binary-float fixtures enter through `Atom::num` before timing; the stored 128
 /// context argument is not used as a numeric precision setting by these methods.
@@ -1320,8 +1314,8 @@ fn bench_gmp_scalar_operations(
 /// adapter constructs log10 as a log quotient, tan as sin/cos, hyperbolics through
 /// exponentials and inverse functions through log/radical formulas, including
 /// complex intermediates. Branch/value agreement is not asserted by these rows.
-/// Both zero_status names compare with the zero Atom and return bool, not native
-/// ZeroKnowledge; zero_status_abort has no native counterpart. No native guards,
+/// The zero_status row compares with the zero Atom and returns a Boolean.
+/// The adapters return no native three-way zero evidence. No native guards,
 /// typed Results, certainty receipts, trace hooks or correctness assertions apply.
 fn bench_symbolica_scalar_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
@@ -1478,10 +1472,8 @@ fn bench_symbolica_scalar_operations(
             })
         });
     }
-    for name in ["zero_status", "zero_status_abort"] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
-        });
-    }
+    group.bench_function(format!("{label}/zero_status"), |b| {
+        let cursor = Cell::new(0);
+        b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
+    });
 }

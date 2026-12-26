@@ -220,8 +220,7 @@ class MathbenchReports(unittest.TestCase):
         self.root = Path(temporary.name)
         self.criterion = self.root / "criterion"
         self.env = dict(os.environ, CRITERION_HOME=str(self.criterion))
-        for key in ("HYPERLATTICE_SKIP_BENCHMARK_REPORTS", "REALISTIC_BLAS_SKIP_BENCHMARK_DOC_UPDATE"):
-            self.env.pop(key, None)
+        self.env.pop("HYPERLATTICE_SKIP_BENCHMARK_REPORTS", None)
         self.report = self.root / "benchmarks.md"
 
     def invoke(self, *args, mode="timing", check=True, root=None):
@@ -253,7 +252,7 @@ class MathbenchReports(unittest.TestCase):
         prefix = b"# Notes\r\n\r\n<!-- BEGIN promoted -->\r\nscore\r\n<!-- END promoted -->\r\n"
         suffix = b"\r\n<!-- BEGIN COMPLETE BENCHMARK REPORT -->\r\ncatalog\r\n<!-- END COMPLETE BENCHMARK REPORT -->"
         self.report.write_bytes(prefix + begin + b"\nold machine and rows\n" + end + suffix)
-        self.estimate("scalar_ops/realistic_zero", '{"median":{"point_estimate":125},"mean":{"point_estimate":999}}')
+        self.estimate("scalar_ops/hyperreal_zero", '{"median":{"point_estimate":125},"mean":{"point_estimate":999}}')
         self.estimate("scalar_ops/gmp_mpfr128_zero", '{"median":{"point_estimate":25}}')
         self.estimate("scalar_trig/hyperreal_0.1_sin", '{"median":{"point_estimate":42}}')
         self.invoke("--update-benchmarks-md")
@@ -266,6 +265,56 @@ class MathbenchReports(unittest.TestCase):
             self.assertNotIn(stale, result)
         self.invoke("--update-benchmarks-md")
         self.assertEqual(self.report.read_bytes(), result)
+
+    def test_retired_estimates_cannot_fill_current_columns(self):
+        """Stale backend names and alternate paths must leave unmeasured cells blank."""
+        self.report.write_text("untouched")
+        old = '{"median":{"point_estimate":777}}'
+        for key in ("scalar_ops/realistic_zero", "scalar_ops/realistic-rational_one",
+                    "scalar_ops/hyperreal_zero_status_abort", "scalar_ops/symbolica_zero_status_abort",
+                    "matrix_ops/hyperreal_mat3_inverse_checked", "matrix_ops/hyperreal/mat4 inverse",
+                    "matrix_ops/hyperreal_mat4 reciprocal", "matrix_ops/hyperreal_mat3 reciprocal_checked"):
+            self.estimate(key, old)
+        self.invoke("--update-benchmarks-md")
+        self.assertEqual(self.report.read_text(), "untouched")
+        self.estimate("scalar_ops/hyperreal_one", '{"median":{"point_estimate":5}}')
+        self.invoke("--update-benchmarks-md")
+        result = self.report.read_text()
+        self.assertIn("| `one` | 5.00 ns | - |", result)
+        self.assertNotIn("777.00 ns", result)
+
+    def test_symbolic_construction_has_no_float_conversion_measurement(self):
+        """A stored Atom result can populate the construction table only."""
+        self.estimate("scalar_hyperbolic_cases/symbolica_sinh_half", '{"median":{"point_estimate":17}}')
+        self.estimate("scalar_hyperbolic_f64_cases/symbolica_sinh_half", '{"median":{"point_estimate":782}}')
+        self.estimate("scalar_hyperbolic_f64_cases/hyperreal_sinh_half", '{"median":{"point_estimate":29}}')
+        self.invoke("--update-benchmarks-md")
+        rows = [line for line in self.report.read_text().splitlines() if line.startswith("| `sinh half`")]
+        self.assertEqual(rows, [
+            "| `sinh half` | - | - | - | - | 17.00 ns | - | - | - |",
+            "| `sinh half` | 29.00 ns | - | - | - | - | - | - | - |",
+        ])
+
+    def test_matrix_inversion_rows_use_current_names_and_measures(self):
+        """Check both sizes and both guards with distinct medians for all five backends."""
+        variants = ["hyperreal", "hyperreal-rational", "numerica128", "gmp_mpfr128", "symbolica"]
+        listing = self.invoke("--list", "matrix_(ops|forms)/", mode="trace").stdout.splitlines()
+        registered = [line.removesuffix(": benchmark") for line in listing if line.startswith("matrix_")]
+        self.assertFalse(any("reciprocal" in name for name in registered))
+        expected = []
+        for start, op in enumerate(("mat3 inverse", "mat3 inverse_checked",
+                                    "mat4 inverse", "mat4 inverse_checked"), 1):
+            values = [10 * start + i for i in range(len(variants))]
+            for variant, value in zip(variants, values):
+                self.assertEqual(registered.count(f"matrix_ops/{variant}/{op}"), 1)
+                self.estimate(f"matrix_ops/{variant}_{op}", json.dumps({"median": {"point_estimate": value}}))
+            cells = " | ".join(f"{value}.00 ns" for value in values)
+            expected.append(f"| `{op.replace('_', ' ')}` | {cells} |")
+        self.invoke("--update-benchmarks-md")
+        report = self.report.read_text()
+        for row in expected:
+            self.assertEqual(report.count(row), 1, row)
+        self.assertNotRegex(report, r"mat[34] reciprocal")
 
     def test_shipped_catalog_refreshes_in_place(self):
         """The shipped markers enclose the historical tables and exclude both neighboring sections."""

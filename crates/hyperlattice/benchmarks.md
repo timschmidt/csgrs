@@ -53,12 +53,17 @@ The `mathbench` suite benchmarks the Real-primary crate path and refreshes the B
 
 The suite includes cases with near-zero values, large and tiny magnitudes, cancellation-prone vectors, near-singular matrices, range-reduction-heavy trigonometric arguments, and boundary-adjacent inverse trigonometric and inverse hyperbolic values.
 
+Historical tables and dispatch reports can contain matrix `reciprocal`
+rows. The [matrix migration](../../docs/MIGRATIONS.md#hyperlattice-matrix-inversion-2026-12-26)
+lists current filters. Refreshing the curated tables reads only the
+registered backend and operation paths. Stored estimates can span runs.
+
 ## Operation Coverage
 
 - Real construction/constants, arithmetic, reciprocal, powers, exponentials, logarithms, square root, trigonometric and hyperbolic functions, inverse helpers, zero-status checks, and abort-aware variants.
 - Complex construction/constants, conjugate, norm squared, reciprocal, powers, checked division, scalar conversion, arithmetic, and real scalar division.
 - Vector construction, zero, dot product, magnitude, normalization, vector/vector arithmetic, vector/scalar arithmetic, scalar division, and checked/abort-aware variants for 3D and 4D vectors.
-- Matrix construction, zero, identity, transpose, determinant, inverse, reciprocal, powers, matrix/matrix arithmetic, matrix/scalar arithmetic, matrix/vector transformation, scalar division, matrix division, and checked/abort-aware variants for 3x3 and 4x4 matrices.
+- Matrix construction, zero, identity, transpose, determinant, inverse, powers, matrix/matrix arithmetic, matrix/scalar arithmetic, matrix/vector transformation, scalar division, matrix division, and checked/abort-aware variants for 3x3 and 4x4 matrices.
 - Borrowed API operator coverage for scalar, vector, matrix, matrix/vector, and complex reference combinations.
 
 <!-- BEGIN mathbench -->

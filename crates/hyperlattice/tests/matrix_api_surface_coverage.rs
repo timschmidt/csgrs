@@ -320,10 +320,9 @@ fn structural_fact_accessors_and_schedule_classifiers_are_exhaustive() {
 
 /// Exercises operator ownership forms, powers, scalar division, indexing and formatting in both sizes.
 ///
-/// Checks transpose involution, selected inverse aliases/negative-one powers,
-/// rational inverse composition, typed scalar errors and indexed writes. Other
-/// successful calls are unwrapped without value assertions; symbolic inverse
-/// Results are discarded. Formatting is invoked without checking strings, and
+/// Checks transpose involution, ordinary and checked inverse agreement,
+/// negative-one powers, rational inverse composition, typed errors and indexed writes.
+/// Some calls only check success. Formatting is invoked without checking strings, and
 /// inactive abort flags do not test cancellation.
 #[test]
 fn common_matrix_surface_covers_powers_scalars_ownership_and_formatting() {
@@ -343,11 +342,11 @@ fn common_matrix_surface_covers_powers_scalars_ownership_and_formatting() {
     assert_eq!(m3.transpose().transpose(), m3);
     assert_eq!(m4.transpose().transpose(), m4);
     assert_eq!(
-        m3.clone().reciprocal().unwrap(),
+        m3.clone().inverse_checked().unwrap(),
         m3.clone().inverse().unwrap()
     );
     assert_eq!(
-        m4.clone().reciprocal_checked().unwrap(),
+        m4.clone().inverse().unwrap(),
         m4.clone().inverse_checked().unwrap()
     );
 
@@ -378,12 +377,6 @@ fn common_matrix_surface_covers_powers_scalars_ownership_and_formatting() {
     let _ = Matrix4::identity()
         .inverse_checked_with_abort(&signal)
         .unwrap();
-    let _ = symbolic_dense3().inverse();
-    let _ = symbolic_dense3().inverse_checked();
-    let _ = symbolic_dense3().inverse_checked_with_abort(&signal);
-    let _ = symbolic_dense4().inverse();
-    let _ = symbolic_dense4().inverse_checked();
-    let _ = symbolic_dense4().inverse_checked_with_abort(&signal);
     let rational3 = non_dyadic_dense3();
     assert_eq!(
         rational3.clone() * rational3.clone().inverse().unwrap(),
@@ -964,9 +957,8 @@ fn affine_rotation_signed_permutation_and_transform_apis_cover_object_routes() {
 ///
 /// Asserts DivideByZero for singular inverses, UnknownZero for unknown diagonal
 /// checked inverses, and UnknownZero at every 4×4 diagonal divisor position.
-/// Several other fallible calls are discarded. In particular, the already-set
-/// abort flag's inverse Results are not asserted, so this test does not establish
-/// cancellation behavior or latency; the final square-root Result is also discarded.
+/// The same refusals must survive an inactive signal. The dense exact
+/// shortcuts with an active signal are exercised separately.
 #[test]
 fn pivot_errors_and_unknown_zero_checked_paths_are_explicit() {
     let signal = abort_signal();
@@ -976,15 +968,24 @@ fn pivot_errors_and_unknown_zero_checked_paths_are_explicit() {
         singular3.clone().inverse_checked(),
         Err(Problem::DivideByZero)
     );
-    let _ = Matrix3::identity().div_matrix_checked(singular3.clone());
-    let _ = Matrix3::identity().div_matrix_checked_with_abort(singular3, &signal);
+    assert_eq!(
+        Matrix3::identity().div_matrix_checked(singular3.clone()),
+        Err(Problem::DivideByZero)
+    );
+    assert_eq!(
+        Matrix3::identity().div_matrix_checked_with_abort(singular3, &signal),
+        Err(Problem::DivideByZero)
+    );
 
     let unknown3 = Matrix3::diagonal([unknown_zero(), r(1), r(1)]);
     assert_eq!(
         unknown3.clone().inverse_checked(),
         Err(Problem::UnknownZero)
     );
-    let _ = unknown3.inverse_checked_with_abort(&signal);
+    assert_eq!(
+        unknown3.inverse_checked_with_abort(&signal),
+        Err(Problem::UnknownZero)
+    );
     let known3 = Matrix3::diagonal([r(2), r(3), r(5)]);
     let _ = known3.clone().inverse_checked().unwrap();
     let _ = known3.inverse_checked_with_abort(&signal).unwrap();
@@ -1000,15 +1001,24 @@ fn pivot_errors_and_unknown_zero_checked_paths_are_explicit() {
         singular4.clone().inverse_checked(),
         Err(Problem::DivideByZero)
     );
-    let _ = Matrix4::identity().div_matrix_checked(singular4.clone());
-    let _ = Matrix4::identity().div_matrix_checked_with_abort(singular4, &signal);
+    assert_eq!(
+        Matrix4::identity().div_matrix_checked(singular4.clone()),
+        Err(Problem::DivideByZero)
+    );
+    assert_eq!(
+        Matrix4::identity().div_matrix_checked_with_abort(singular4, &signal),
+        Err(Problem::DivideByZero)
+    );
 
     let unknown4 = Matrix4::diagonal([unknown_zero(), r(1), r(1), r(1)]);
     assert_eq!(
         unknown4.clone().inverse_checked(),
         Err(Problem::UnknownZero)
     );
-    let _ = unknown4.inverse_checked_with_abort(&signal);
+    assert_eq!(
+        unknown4.inverse_checked_with_abort(&signal),
+        Err(Problem::UnknownZero)
+    );
     for unknown_index in 0..4 {
         let diagonal = std::array::from_fn(|index| {
             if index == unknown_index {
@@ -1028,9 +1038,147 @@ fn pivot_errors_and_unknown_zero_checked_paths_are_explicit() {
         );
     }
 
+    assert!(Real::sqrt(frac(2, 1)).is_ok());
+}
+
+/// The leading inverse entry is the first principal cofactor divided by
+/// the determinant. Bound it independently using 333/106 < π < 355/113.
+/// For the 4×4 cofactor expression the guard lacks a nonzero proof even
+/// though ordinary inversion succeeds. The signal is clear throughout.
+#[test]
+fn symbolic_inverse_distinguishes_guard_failure_from_singularity() {
+    use hyperlattice::Rational;
+
+    let signal = abort_signal();
+    let ordinary3 = symbolic_dense3().inverse().unwrap();
+    let checked3 = symbolic_dense3().inverse_checked().unwrap();
+    let attached3 = symbolic_dense3()
+        .inverse_checked_with_abort(&signal)
+        .unwrap();
+    let ordinary4 = symbolic_dense4().inverse().unwrap();
+    assert_eq!(
+        symbolic_dense4().inverse_checked(),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        symbolic_dense4().inverse_checked_with_abort(&signal),
+        Err(Problem::UnknownZero)
+    );
+
+    for (entry, cofactor, constant) in [
+        (&ordinary3[0][0], 39, 175),
+        (&checked3[0][0], 39, 175),
+        (&attached3[0][0], 39, 175),
+        (&ordinary4[0][0], 906, 7416),
+    ] {
+        let [lo, hi] = entry.certified_rational_interval(-128).unwrap();
+        assert!(lo <= hi);
+        assert!(
+            lo * Rational::from(113 * constant + 355 * cofactor) > Rational::from(113 * cofactor)
+        );
+        assert!(
+            hi * Rational::from(106 * constant + 333 * cofactor) < Rational::from(106 * cofactor)
+        );
+    }
+}
+
+/// Both fixtures have the form D + u uᵀ with u all ones. The rank-one
+/// correction to D⁻¹ is (D⁻¹u)(D⁻¹u)ᵀ / (1 + uᵀD⁻¹u). The resulting
+/// numerators below are independent of the cofactor implementation.
+/// These exact computations can finish even with an already-set signal.
+#[test]
+fn dense_inverse_entries_match_rank_one_update() {
+    let expected3 =
+        Matrix3::new([[11, -3, -2], [-3, 7, -1], [-2, -1, 5]].map(|row| row.map(|x| frac(x, 17))));
+    let expected4 = Matrix4::new(
+        [
+            [317, -42, -35, -30],
+            [-42, 262, -28, -24],
+            [-35, -28, 223, -20],
+            [-30, -24, -20, 194],
+        ]
+        .map(|row| row.map(|x| frac(x, 1478))),
+    );
     let active = abort_signal();
     active.store(true, Ordering::Relaxed);
-    let _ = dense3().inverse_checked_with_abort(&active);
-    let _ = dense4().inverse_checked_with_abort(&active);
-    let _ = Real::sqrt(frac(2, 1));
+    assert_eq!(dense3().inverse().unwrap(), expected3);
+    assert_eq!(dense3().inverse_checked().unwrap(), expected3);
+    assert_eq!(
+        dense3().inverse_checked_with_abort(&active).unwrap(),
+        expected3
+    );
+    assert_eq!(dense4().inverse().unwrap(), expected4);
+    assert_eq!(dense4().inverse_checked().unwrap(), expected4);
+    assert_eq!(
+        dense4().inverse_checked_with_abort(&active).unwrap(),
+        expected4
+    );
+}
+
+/// The sine difference is negative by strict monotonicity near one.
+/// The checked diagonal guards stop at its unresolved cheap zero status.
+/// Ordinary scalar inversion can prove nonzero on the same input.
+#[test]
+fn matrix_inverse_can_resolve_a_guarded_diagonal() {
+    let m3 = Matrix3::diagonal([unknown_zero(), r(2), r(3)]);
+    let m4 = Matrix4::diagonal([unknown_zero(), r(2), r(3), r(4)]);
+    assert_eq!(m3.clone().inverse_checked(), Err(Problem::UnknownZero));
+    assert_eq!(m4.clone().inverse_checked(), Err(Problem::UnknownZero));
+    let inv3 = m3.inverse().unwrap();
+    let inv4 = m4.inverse().unwrap();
+    for first in [&inv3[0][0], &inv4[0][0]] {
+        assert_eq!(
+            first.refine_sign_until(-64),
+            Some(hyperlattice::RealSign::Negative)
+        );
+    }
+    assert_eq!(inv3[1][1], frac(1, 2));
+    assert_eq!(inv3[2][2], frac(1, 3));
+    assert_eq!(inv4[1][1], frac(1, 2));
+    assert_eq!(inv4[2][2], frac(1, 3));
+    assert_eq!(inv4[3][3], frac(1, 4));
+}
+
+/// Each direct dense inverse enters one public method and one cofactor
+/// route. Both sizes dispatch the integer fixture to the rational kernel.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn dense_inverse_dispatches_once_per_call() {
+    use hyperreal::dispatch_trace;
+
+    for (size, checked) in [(3, false), (3, true), (4, false), (4, true)] {
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| match (size, checked) {
+            (3, false) => drop(dense3().inverse().unwrap()),
+            (3, true) => drop(dense3().inverse_checked().unwrap()),
+            (4, false) => drop(dense4().inverse().unwrap()),
+            (4, true) => drop(dense4().inverse_checked().unwrap()),
+            _ => unreachable!(),
+        });
+        let trace = dispatch_trace::take_trace();
+        let suffix = if checked { "-checked" } else { "" };
+        let method = format!("matrix{size}-inverse{suffix}");
+        let cofactor = format!("invert-matrix{size}{suffix}-dense-cofactor");
+        let aggregate = format!("invert-matrix{size}-dense-exact-rational-aggregate");
+        for (op, path) in [
+            ("method", method),
+            ("helper", cofactor),
+            ("helper", aggregate),
+        ] {
+            assert_eq!(
+                trace.path_count("hyperlattice_matrix", op, &path),
+                1,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            trace
+                .dispatch
+                .iter()
+                .filter(|row| row.layer == "hyperlattice_matrix" && row.operation == "method")
+                .map(|row| row.count)
+                .sum::<u64>(),
+            1
+        );
+    }
 }

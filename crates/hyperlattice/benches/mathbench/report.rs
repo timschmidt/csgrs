@@ -1,14 +1,14 @@
 /// One curated report row, identifying estimates without proving workload equivalence.
 ///
-/// The table renderer combines group/id with fixed backend labels and legacy key
-/// aliases. Fixed tables borrow literals. Dynamically generated rows own their text.
+/// The renderer combines a group and operation with one backend label per
+/// column. Fixed tables borrow literals. Generated rows own their text.
 #[derive(Clone, Copy)]
 struct BenchRow<S = &'static str> {
     /// Display label inserted verbatim in a Markdown code span, without escaping.
     title: S,
     /// Criterion group prefix used for estimate lookup, not a validated suite name.
     group: &'static str,
-    /// Backend-independent operation suffix interpreted by the lookup heuristics.
+    /// Backend-independent operation suffix in the Criterion registration.
     id: S,
 }
 
@@ -159,11 +159,10 @@ fn borrowed_op_rows() -> Vec<BenchRow<String>> {
     rows
 }
 
-/// Forty-one selected scalar rows, including exp_128 from a separate group.
+/// Forty selected scalar rows, including exp_128 from a separate group.
 ///
-/// Includes external-only zero_status_abort but omits powi_negative_one and the
-/// dedicated sqrt-case group. This is a presentation catalog, not complete native
-/// API coverage or proof that every backend supplies every cell.
+/// Omits powi_negative_one and the dedicated sqrt-case group.
+/// This table alone cannot establish native API coverage.
 const SCALAR_OP_ROWS: &[BenchRow] = &[
     BenchRow {
         title: "zero",
@@ -364,11 +363,6 @@ const SCALAR_OP_ROWS: &[BenchRow] = &[
         title: "zero status",
         group: "scalar_ops",
         id: "zero_status",
-    },
-    BenchRow {
-        title: "zero status abort",
-        group: "scalar_ops",
-        id: "zero_status_abort",
     },
 ];
 
@@ -678,7 +672,7 @@ const MATRIX_COMPARISON_ROWS: &[BenchRow] = &[
     },
 ];
 
-/// Forty curated matrix API rows: twenty-four Mat3 and sixteen Mat4 entries.
+/// Curated matrix operations for 23 Mat3 and 16 Mat4 workloads.
 ///
 /// Deliberately separate from baseline matrix comparisons; this static list is
 /// not an inventory of all current registrations or a qualification of their results.
@@ -704,14 +698,9 @@ const MATRIX_OP_ROWS: &[BenchRow] = &[
         id: "mat3 transpose",
     },
     BenchRow {
-        title: "mat3 reciprocal",
+        title: "mat3 inverse",
         group: "matrix_ops",
-        id: "mat3 reciprocal",
-    },
-    BenchRow {
-        title: "mat3 reciprocal checked",
-        group: "matrix_ops",
-        id: "mat3 reciprocal_checked",
+        id: "mat3 inverse",
     },
     BenchRow {
         title: "mat3 inverse checked",
@@ -819,14 +808,14 @@ const MATRIX_OP_ROWS: &[BenchRow] = &[
         id: "mat4 transpose",
     },
     BenchRow {
-        title: "mat4 reciprocal",
+        title: "mat4 inverse",
         group: "matrix_ops",
-        id: "mat4 reciprocal",
+        id: "mat4 inverse",
     },
     BenchRow {
-        title: "mat4 reciprocal checked",
+        title: "mat4 inverse checked",
         group: "matrix_ops",
-        id: "mat4 reciprocal_checked",
+        id: "mat4 inverse_checked",
     },
     BenchRow {
         title: "mat4 powi",
@@ -885,65 +874,42 @@ const MATRIX_OP_ROWS: &[BenchRow] = &[
     },
 ];
 
-/// Forms group/variant_id after replacing only forward slashes in id with underscores.
+/// Read the median for one registered backend, group and operation.
 ///
-/// Group/variant text, spaces and existing underscores are unchanged. The mapping
-/// is lossy (a/b and a_b collide) and is a lookup convention, not path sanitization.
-fn estimate_key(group: &str, variant: &str, id: &str) -> String {
-    format!("{group}/{}_{}", variant, id.replace('/', "_"))
-}
-
-/// Look up the first available median in backend and historical path order.
-/// Missing files allow fallback. An unreadable estimate, malformed JSON or a
-/// missing, negative or nonnumeric median aborts the refresh with its path.
-fn estimate_value(
-    root: &Path,
-    group: &str,
-    variants: &[&str],
-    id: &str,
-) -> io::Result<Option<f64>> {
-    for variant in variants {
-        let keys = [
-            estimate_key(group, variant, id),
-            format!("{group}/{variant}_{id}"),
-            format!("{group}/{variant}_{}", id.replace(' ', "_")),
-            format!("{group}/{variant}/{}", id.replace('_', "/")),
-        ];
-        for (index, key) in keys.iter().enumerate() {
-            if keys[..index].contains(key) {
-                continue;
-            }
-            let path = root.join(key).join("new/estimates.json");
-            let file = match fs::File::open(&path) {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(io::Error::new(
-                        error.kind(),
-                        format!("{}: {error}", path.display()),
-                    ));
-                }
-            };
-            let value: serde_json::Value = serde_json::from_reader(io::BufReader::new(file))
-                .map_err(|error| {
-                    io::Error::new(
-                        error.io_error_kind().unwrap_or(io::ErrorKind::InvalidData),
-                        format!("{}: {error}", path.display()),
-                    )
-                })?;
-            let median = value["median"]["point_estimate"]
-                .as_f64()
-                .filter(|ns| ns.is_finite() && *ns >= 0.0)
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("invalid median in {}", path.display()),
-                    )
-                })?;
-            return Ok(Some(median));
+/// The curated rows use a single Criterion function name per operation.
+/// Its slashes become underscores in the directory name and spaces remain
+/// literal. A missing file leaves the cell blank. Other I/O errors, malformed
+/// JSON and invalid medians abort the refresh with the offending path.
+fn estimate_value(root: &Path, group: &str, variant: &str, id: &str) -> io::Result<Option<f64>> {
+    let function = format!("{variant}_{}", id.replace('/', "_"));
+    let path = root.join(group).join(function).join("new/estimates.json");
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(io::Error::new(
+                error.kind(),
+                format!("{}: {error}", path.display()),
+            ));
         }
-    }
-    Ok(None)
+    };
+    let value: serde_json::Value = serde_json::from_reader(io::BufReader::new(file))
+        .map_err(|error| {
+            io::Error::new(
+                error.io_error_kind().unwrap_or(io::ErrorKind::InvalidData),
+                format!("{}: {error}", path.display()),
+            )
+        })?;
+    let median = value["median"]["point_estimate"]
+        .as_f64()
+        .filter(|ns| ns.is_finite() && *ns >= 0.0)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid median in {}", path.display()),
+            )
+        })?;
+    Ok(Some(median))
 }
 
 /// Chooses the stored-estimate root from environment, executable ancestry or cwd.
@@ -1007,9 +973,10 @@ fn format_ratio(numerator: Option<f64>, denominator: Option<f64>) -> String {
 
 /// Renders rows in supplied order into a five-backend Markdown timing table.
 ///
-/// Native columns prefer hyperreal/hyperreal-rational keys, falling back to legacy
-/// realistic/realistic-rational only when the preferred lookup finds no value.
-/// External columns use numerica128, gmp_mpfr128 and symbolica. The last three
+/// Native columns read only hyperreal and hyperreal-rational estimates.
+/// External columns use numerica128, gmp_mpfr128 and symbolica. The Atom
+/// adapter has no hyperbolic f64 conversion rows. Leave those cells empty
+/// even if the result directory contains old estimates. The last three
 /// columns divide the native dyadic median by each external median; ratios above
 /// one indicate a larger native estimate. Missing values display as dashes and values use
 /// the duration/ratio formatters without statistical or workload validation.
@@ -1024,12 +991,16 @@ fn render_table<S: AsRef<str>>(
     out.push_str("| Benchmark | Hyperreal exact dyadic input | Hyperreal explicit exact rational | numerica128 | GMP/MPFR 128 | symbolica | Exact dyadic / numerica128 | Exact dyadic / GMP | Exact dyadic / symbolica |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for row in rows {
-        let lookup = |variants: &[&str]| estimate_value(root, row.group, variants, row.id.as_ref());
-        let hyperreal = lookup(&["hyperreal", "realistic"])?;
-        let rational = lookup(&["hyperreal-rational", "realistic-rational"])?;
-        let numerica = lookup(&["numerica128"])?;
-        let gmp = lookup(&["gmp_mpfr128"])?;
-        let symbolica = lookup(&["symbolica"])?;
+        let lookup = |variant| estimate_value(root, row.group, variant, row.id.as_ref());
+        let hyperreal = lookup("hyperreal")?;
+        let rational = lookup("hyperreal-rational")?;
+        let numerica = lookup("numerica128")?;
+        let gmp = lookup("gmp_mpfr128")?;
+        let symbolica = if row.group == "scalar_hyperbolic_f64_cases" {
+            None
+        } else {
+            lookup("symbolica")?
+        };
         *measured |= [hyperreal, rational, numerica, gmp, symbolica]
             .iter()
             .any(Option::is_some);
@@ -1091,12 +1062,11 @@ fn render_benchmarks_md(root: &Path) -> io::Result<Option<String>> {
 }
 
 /// Refresh the mathbench section of cwd/benchmarks.md from stored medians.
-/// Either skip variable or a test/list/help argument suppresses this writer.
+/// HYPERLATTICE_SKIP_BENCHMARK_REPORTS or a test/list/help argument suppresses this writer.
 /// An empty selection preserves the document. Report read and publication
 /// errors to the caller. The complete catalog has its own destination and gate.
 fn update_benchmarks_doc() -> io::Result<()> {
     if env::var_os("HYPERLATTICE_SKIP_BENCHMARK_REPORTS").is_some()
-        || env::var_os("REALISTIC_BLAS_SKIP_BENCHMARK_DOC_UPDATE").is_some()
         || env::args_os()
             .skip(1)
             .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")

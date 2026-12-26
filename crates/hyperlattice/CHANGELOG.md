@@ -4,6 +4,12 @@
 
 ### Breaking
 
+- Use `inverse` or `inverse_checked` on `Matrix3` and `Matrix4`. The
+  matrix `reciprocal` and `reciprocal_checked` aliases have been removed.
+  Scalar and complex reciprocal operations are unchanged. See the
+  [matrix migration](../../docs/MIGRATIONS.md#hyperlattice-matrix-inversion-2026-12-26)
+  for the corresponding benchmark names and estimate lookup rules.
+
 - The scalar free functions are removed in favour of the native
   `hyperreal::Real` methods: the constants `zero`, `one`, `e`, `pi`, `tau`
   and `i`; `sqrt`, `exp`, `ln`, `log10`, `pow`, `powi`, `sin`, `cos`, `tan`,

@@ -10371,25 +10371,6 @@ macro_rules! impl_matrix {
                 Self(from_fn(|row| from_fn(|col| self.0[col][row].clone())))
             }
 
-            /// Consumes the matrix and forwards to [`Self::inverse`].
-            ///
-            /// This compatibility spelling adds its own dispatch event before the inverse's
-            /// schedule. It is a matrix inverse, not componentwise reciprocation, and preserves
-            /// the ordinary inverse's domain errors and handling of unknown status.
-            pub fn reciprocal(self) -> BlasResult<Self> {
-                trace_matrix!("method", "reciprocal");
-                self.inverse()
-            }
-
-            /// Consumes the matrix and forwards to [`Self::inverse_checked`].
-            ///
-            /// Adds its own dispatch event, preserving the checked inverse's divisor guards
-            /// and typed errors. This is a matrix inverse, not componentwise reciprocation.
-            pub fn reciprocal_checked(self) -> CheckedBlasResult<Self> {
-                trace_matrix!("method", "reciprocal-checked");
-                self.inverse_checked()
-            }
-
             /// Raises the matrix to an integer power, inverting first for negative exponents.
             ///
             /// Zero returns identity even for a singular base; one returns the base.
@@ -11408,7 +11389,16 @@ impl Matrix3 {
         self * rhs
     }
 
-    /// Returns the ordinary matrix inverse selected from shape and representation facts.
+    /// Compute the matrix inverse. For a shear, inversion negates the shear factor.
+    ///
+    /// ```
+    /// use hyperlattice::{Matrix3, Real};
+    /// let shear = Matrix3::new([[1, 3, 0], [0, 1, 0], [0, 0, 1]].map(|row| row.map(Real::from)));
+    /// let undo = shear.clone().inverse()?;
+    /// assert_eq!(undo[0][1], Real::from(-3));
+    /// assert_eq!(undo * shear, Matrix3::identity());
+    /// # Ok::<(), hyperlattice::Problem>(())
+    /// ```
     ///
     /// An early three-entry nonzero witness can select a rational aggregate or a
     /// dense cofactor schedule. Otherwise tries identity, diagonal, upper/lower
@@ -11417,10 +11407,11 @@ impl Matrix3 {
     /// routes share a determinant reciprocal; structured routes use their own
     /// divisors and need not construct the full determinant.
     ///
-    /// Scalar inverse errors propagate. Unknown divisor status alone is not rejected
-    /// by an explicit checked guard; successful symbolic construction is not a
-    /// universal nonsingularity decision. Use [`Self::inverse_checked`] when the
-    /// selected schedule must have known-nonzero divisors.
+    /// Native scalar inversion can prove a divisor nonzero even when its initial
+    /// zero status is unknown. A zero divisor returns `DivideByZero` and an
+    /// unresolved one returns `UnknownZero`. Other scalar failures propagate.
+    /// Use [`Self::inverse_checked`] to require prior evidence at each guard.
+    /// Neither operation bounds total scalar work.
     pub fn inverse(self) -> BlasResult<Self> {
         trace_matrix!("method", "matrix3-inverse");
         Ok(Self(invert_matrix3(self.0)?))
@@ -12737,7 +12728,19 @@ impl Matrix4 {
         self * rhs
     }
 
-    /// Returns an exact matrix inverse using shape schedules and cofactor arithmetic.
+    /// Compute the matrix inverse using shape information and cofactor arithmetic.
+    ///
+    /// A homogeneous translation reverses by negating the translation vector.
+    /// A zero on the diagonal of a diagonal matrix makes it singular.
+    ///
+    /// ```
+    /// use hyperlattice::{Matrix4, Problem, Real};
+    /// let shift = Matrix4::affine_translation([3, -2, 7].map(Real::from));
+    /// let undo = Matrix4::affine_translation([-3, 2, -7].map(Real::from));
+    /// assert_eq!(shift.inverse(), Ok(undo));
+    /// let collapse = Matrix4::diagonal([1, 1, 0, 1].map(Real::from));
+    /// assert_eq!(collapse.inverse(), Err(Problem::DivideByZero));
+    /// ```
     ///
     /// First checks three nonzero witnesses that exclude structural shortcuts; this
     /// route tries a rational aggregate and otherwise uses active cofactors. Remaining
@@ -12745,11 +12748,11 @@ impl Matrix4 {
     /// then general cofactor handling. Upper-triangular handling leaves affine matrices
     /// with diagonal linear blocks to their affine specialization.
     ///
-    /// Inversion requires native scalar reciprocals on the selected path. Singular or
-    /// unresolved divisor decisions propagate typed errors; there is no extra checked
-    /// zero-status guard at this entry point. In particular, an initially unknown
-    /// cheap status may be resolved by native inversion. This is not a pivot-search
-    /// algorithm, and not every matrix goes through a full determinant expansion.
+    /// Native scalar inversion may resolve an initially unknown divisor status.
+    /// Zero returns `DivideByZero` and unresolved status returns `UnknownZero`.
+    /// Other scalar failures propagate. Use [`Self::inverse_checked`] to require
+    /// prior evidence at each guard. Neither operation performs pivot search
+    /// or bounds total scalar work.
     pub fn inverse(self) -> BlasResult<Self> {
         trace_matrix!("method", "matrix4-inverse");
         Ok(Self(invert_matrix4(self.0)?))

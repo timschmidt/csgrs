@@ -240,8 +240,11 @@ Both matrix types provide `new`, `zero`, `identity`, `transpose`, `determinant`,
 Specialized methods retain their stated shape preconditions. For example,
 `affine_orthonormal` embeds the supplied block without proving orthonormality,
 and `rotation_between_unit_vectors` requires caller-certified unit inputs.
-Checked variants reject zero or unresolved selected divisors where their
-structural guards run. General matrix operations provide
+Use `inverse` when scalar inversion may refine a nonzero proof. Use
+`inverse_checked` to require the available evidence at each divisor
+guard. A proved zero divisor gives `Problem::DivideByZero`. An
+unresolved guard gives `Problem::UnknownZero`, which can occur even
+for a nonsingular matrix. General matrix operations provide
 `inverse_checked_with_abort` and `div_matrix_checked_with_abort` with
 path-dependent signal attachment; exact shortcuts can complete with a set flag.
 

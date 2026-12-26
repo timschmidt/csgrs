@@ -944,7 +944,7 @@ fn matrix_display_forwards_real_formatting() {
     );
 }
 
-/// Exercises singular rejection across inverse, reciprocal, powers and division.
+/// Exercises singular rejection across inverse schedules, powers and division.
 ///
 /// The shared helper permits either DivideByZero or UnknownZero. Scalar division
 /// by exact zero is checked separately, while an invertible fixture exercises
@@ -956,7 +956,10 @@ fn checked_matrix_inverse_rejects_singular_matrices() {
     let signal = abort_signal();
 
     assert_singular_error(singular.clone().inverse());
-    assert_singular_error(singular.clone().reciprocal());
+    assert_eq!(
+        singular.clone().inverse_checked_with_abort(&signal),
+        Err(Problem::DivideByZero)
+    );
     assert_singular_error(singular.clone().powi(-1));
     assert_singular_error(Matrix3::identity() / singular.clone());
     assert_eq!(
@@ -986,10 +989,8 @@ fn checked_matrix_inverse_rejects_singular_matrices() {
 }
 
 /// Checks diagonal reciprocal entries across ordinary, checked and inactive-signal inversion.
-///
-/// Despite its name, this test compares results and does not count reciprocal calls.
 #[test]
-fn matrix4_diagonal_inverse_uses_only_diagonal_reciprocals() {
+fn matrix4_diagonal_inverse_preserves_off_diagonal_zeros() {
     let matrix = Matrix4::new([
         [r(2), r(0), r(0), r(0)],
         [r(0), r(4), r(0), r(0)],
@@ -1003,7 +1004,7 @@ fn matrix4_diagonal_inverse_uses_only_diagonal_reciprocals() {
         [r(0), r(0), r(0), r(1)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(matrix.clone().inverse_checked().unwrap(), expected);
     assert_eq!(
         matrix.inverse_checked_with_abort(&abort_signal()).unwrap(),
@@ -1015,7 +1016,7 @@ fn matrix4_diagonal_inverse_uses_only_diagonal_reciprocals() {
 ///
 /// The assertions establish result semantics, not the number of reciprocal constructions.
 #[test]
-fn matrix4_uniform_scale_inverse_reuses_one_reciprocal_semantics() {
+fn matrix4_uniform_scale_inverse_returns_four_exact_sixths() {
     let matrix = Matrix4::new([
         [r(6), r(0), r(0), r(0)],
         [r(0), r(6), r(0), r(0)],
@@ -1029,7 +1030,7 @@ fn matrix4_uniform_scale_inverse_reuses_one_reciprocal_semantics() {
         [r(0), r(0), r(0), frac(1, 6)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(matrix.clone().inverse_checked().unwrap(), expected);
     assert_eq!(
         matrix.inverse_checked_with_abort(&abort_signal()).unwrap(),
@@ -1049,7 +1050,7 @@ fn matrix4_known_uniform_scale_inverse_matches_matrix_inverse() {
         [r(0), r(0), r(0), frac(1, 6)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(Matrix4::uniform_scale_inverse(r(6)).unwrap(), expected);
 }
 
@@ -1063,7 +1064,7 @@ fn matrix4_known_affine_translation_matches_generic_paths() {
     let matrix = Matrix4::affine_translation(translation.clone());
     let expected_inverse = Matrix4::affine_translation([r(-3), r(5), r(-7)]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected_inverse);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected_inverse);
     assert_eq!(
         Matrix4::affine_translation_inverse(translation.clone()),
         expected_inverse
@@ -1098,7 +1099,7 @@ fn matrix4_known_affine_orthonormal_matches_generic_paths() {
         [r(0), r(0), r(0), r(1)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected_inverse);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected_inverse);
     assert_eq!(
         Matrix4::affine_orthonormal_inverse(linear.clone(), translation.clone()),
         expected_inverse
@@ -1140,7 +1141,7 @@ fn matrix4_known_signed_permutation_matches_generic_paths() {
         [r(0), r(0), r(1), r(0)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected_inverse);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected_inverse);
     assert_eq!(Matrix4::signed_permutation_inverse(rows), expected_inverse);
 
     let numerator = Matrix4::new([
@@ -1184,7 +1185,7 @@ fn matrix4_known_diagonal_inverse_matches_matrix_inverse() {
         [r(0), r(0), r(0), frac(1, 7)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(
         Matrix4::diagonal_inverse([r(2), r(3), r(5), r(7)]).unwrap(),
         expected
@@ -1330,7 +1331,7 @@ fn matrix4_known_upper_triangular_inverse_matches_matrix_inverse() {
         [r(0), r(0), r(19), r(23)],
         [r(0), r(0), r(0), r(29)],
     ]);
-    let inverse = matrix.clone().reciprocal().unwrap();
+    let inverse = matrix.clone().inverse().unwrap();
 
     assert_eq!(matrix.clone() * inverse.clone(), Matrix4::identity());
     assert_eq!(matrix.clone().upper_triangular_inverse().unwrap(), inverse);
@@ -1357,7 +1358,7 @@ fn matrix4_known_lower_triangular_inverse_matches_matrix_inverse() {
         [r(5), r(13), r(19), r(0)],
         [r(7), r(17), r(23), r(29)],
     ]);
-    let inverse = matrix.clone().reciprocal().unwrap();
+    let inverse = matrix.clone().inverse().unwrap();
 
     assert_eq!(matrix.clone() * inverse.clone(), Matrix4::identity());
     assert_eq!(matrix.clone().lower_triangular_inverse().unwrap(), inverse);
@@ -1427,7 +1428,7 @@ fn matrix4_known_upper_triangular_div_matrix_matches_matrix_division() {
         [r(0), r(0), r(0), r(29)],
     ]);
 
-    let expected = numerator.clone() * divisor.clone().reciprocal().unwrap();
+    let expected = numerator.clone() * divisor.clone().inverse().unwrap();
     assert_eq!(
         numerator
             .clone()
@@ -1454,7 +1455,7 @@ fn matrix4_known_lower_triangular_div_matrix_matches_matrix_division() {
         [r(7), r(17), r(23), r(29)],
     ]);
 
-    let expected = numerator.clone() * divisor.clone().reciprocal().unwrap();
+    let expected = numerator.clone() * divisor.clone().inverse().unwrap();
     assert_eq!(
         numerator
             .clone()
@@ -1511,7 +1512,7 @@ fn matrix3_known_uniform_scale_inverse_matches_matrix_inverse() {
         [r(0), r(0), frac(1, 6)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(Matrix3::uniform_scale_inverse(r(6)).unwrap(), expected);
 }
 
@@ -1526,7 +1527,7 @@ fn matrix3_known_diagonal_inverse_matches_matrix_inverse() {
         [r(0), r(0), frac(1, 5)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(
         Matrix3::diagonal_inverse([r(2), r(3), r(5)]).unwrap(),
         expected
@@ -1545,7 +1546,7 @@ fn matrix3_known_upper_triangular_inverse_matches_matrix_inverse() {
         [r(0), r(0), frac(1, 13)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(matrix.clone().upper_triangular_inverse().unwrap(), expected);
     assert_eq!(
         matrix.clone().upper_triangular_inverse_checked().unwrap(),
@@ -1570,7 +1571,7 @@ fn matrix3_known_lower_triangular_inverse_matches_matrix_inverse() {
         [frac(-1, 65), frac(-11, 65), frac(1, 13)],
     ]);
 
-    assert_eq!(matrix.clone().reciprocal().unwrap(), expected);
+    assert_eq!(matrix.clone().inverse().unwrap(), expected);
     assert_eq!(matrix.clone().lower_triangular_inverse().unwrap(), expected);
     assert_eq!(
         matrix.clone().lower_triangular_inverse_checked().unwrap(),
@@ -1620,7 +1621,7 @@ fn matrix3_known_upper_triangular_div_matrix_matches_matrix_division() {
         [r(14), r(18), r(35)],
     ]);
     let divisor = Matrix3::new([[r(2), r(3), r(5)], [r(0), r(7), r(11)], [r(0), r(0), r(13)]]);
-    let expected = numerator.clone() * divisor.clone().reciprocal().unwrap();
+    let expected = numerator.clone() * divisor.clone().inverse().unwrap();
 
     assert_eq!(
         numerator
@@ -1641,7 +1642,7 @@ fn matrix3_known_lower_triangular_div_matrix_matches_matrix_division() {
         [r(14), r(18), r(35)],
     ]);
     let divisor = Matrix3::new([[r(2), r(0), r(0)], [r(3), r(5), r(0)], [r(7), r(11), r(13)]]);
-    let expected = numerator.clone() * divisor.clone().reciprocal().unwrap();
+    let expected = numerator.clone() * divisor.clone().inverse().unwrap();
 
     assert_eq!(
         numerator

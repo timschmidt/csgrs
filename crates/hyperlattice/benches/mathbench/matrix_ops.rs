@@ -1,4 +1,4 @@
-/// Registers 131 native matrix timing rows and two distinct diagnostic schedules.
+/// Registers 126 native matrix timing rows and two distinct diagnostic schedules.
 ///
 /// The supplied converter authors retained general, affine, translated-affine and
 /// fixed structured fixtures before any diagnostic or timing row runs. Copy/Fn does
@@ -10,9 +10,9 @@
 ///
 /// | Schedule per invocation | Mat3 | Mat4 | Selection |
 /// | --- | ---: | ---: | --- |
-/// | Criterion timing registrations | 45 | 86 | All labels; inherited Criterion settings |
-/// | Ordinary dispatch hooks | 40 | 79 | Trace enablement and name filter |
-/// | Matrix-profile hooks | 36 | 75 | Recognized label plus trace enablement/filter |
+/// | Criterion timing registrations | 44 | 82 | All labels; inherited Criterion settings |
+/// | Ordinary dispatch hooks | 36 | 75 | Trace enablement and name filter |
+/// | Matrix-profile hooks | 32 | 71 | Recognized label plus trace enablement/filter |
 ///
 /// Profile hooks run first, ordinary dispatch hooks next, then timing registration.
 /// Only label hyperreal maps to profile input from-f64 and hyperreal-rational to
@@ -26,8 +26,8 @@
 /// path/count, and retained scalar caches are not reset between diagnostic passes
 /// and timing. The same fixture can therefore arrive with previously acquired evidence.
 ///
-/// The schedules are not identical. Thirteen ordinary hooks have no timed counterpart:
-/// six Mat3 direct inverse/reciprocal variants, Mat3 direct/batch vector transforms,
+/// The schedules are not identical. Ten ordinary hooks have no timed counterpart:
+/// three Mat3 direct inverse variants, Mat3 direct/batch vector transforms,
 /// Mat4 affine inverse/division, untranslated diagonal direction/point batches, and
 /// the specialized translated-diagonal point transform. Conversely, twenty-five timed
 /// construction/transpose/elementwise/scalar-division rows have no ordinary hook.
@@ -37,12 +37,11 @@
 /// General/affine rows cycle four fixtures with cursor initialization outside iter;
 /// paired operands/scalars use the same index. Fixed known-structure rows use retained
 /// integer fixtures or the first general operand. Direct division retains rhs case
-/// zero as divisor and cycles lhs; direct inverse/reciprocal/power diagnostics repeat
+/// zero as divisor and cycles lhs; direct inverse/power diagnostics repeat
 /// that divisor four times, while the timed Mat4 counterparts use it once per iter.
 /// Direct division and direct_div_matrix_checked both call div_matrix_checked;
 /// Mat4 direct_div_matrix_exact_left is the same operation/inputs, not a conversion.
-/// Direct reciprocal_checked_abort calls inverse_checked_with_abort. Positive power
-/// and bitxor rows use exponent three; negative powers use -2 or -1 as named.
+/// Positive power and bitxor rows use exponent three. Negative powers use -2 or -1.
 ///
 /// Structured inputs include 2*I in both dimensions (all four homogeneous lanes for
 /// Mat4), nonzero diagonal/triangular matrices, translation (3,-5,7), a quarter-turn
@@ -204,13 +203,13 @@ fn bench_matrix_operations_for<F>(
         _ => None,
     };
     if let Some(input) = profile_input {
-        trace_matrix_profile_row("mat3", "reciprocal", input, lhs3_cases.len(), || {
+        trace_matrix_profile_row("mat3", "inverse", input, lhs3_cases.len(), || {
             for value in &lhs3_cases {
-                black_box(black_box(value.clone()).reciprocal().unwrap());
+                black_box(black_box(value.clone()).inverse().unwrap());
             }
         });
-        trace_matrix_profile_row("mat3", "uniform_scale_reciprocal", input, 1, || {
-            black_box(black_box(uniform_scale_matrix3.clone()).reciprocal().unwrap());
+        trace_matrix_profile_row("mat3", "uniform_scale_inverse", input, 1, || {
+            black_box(black_box(uniform_scale_matrix3.clone()).inverse().unwrap());
         });
         trace_matrix_profile_row("mat3", "known_uniform_scale_inverse", input, 1, || {
             black_box(
@@ -273,11 +272,6 @@ fn bench_matrix_operations_for<F>(
                     )
                     .unwrap(),
             );
-        });
-        trace_matrix_profile_row("mat3", "reciprocal_checked", input, lhs3_cases.len(), || {
-            for value in &lhs3_cases {
-                black_box(black_box(value.clone()).reciprocal_checked().unwrap());
-            }
         });
         trace_matrix_profile_row("mat3", "inverse_checked", input, lhs3_cases.len(), || {
             for value in &lhs3_cases {
@@ -382,12 +376,6 @@ fn bench_matrix_operations_for<F>(
                 black_box(divisor.clone().inverse().unwrap());
             }
         });
-        trace_matrix_profile_row("mat3", "direct_reciprocal", input, lhs3_cases.len(), || {
-            let divisor = black_box(rhs3_cases[0].clone());
-            for _ in 0..lhs3_cases.len() {
-                black_box(divisor.clone().reciprocal().unwrap());
-            }
-        });
         trace_matrix_profile_row(
             "mat3",
             "direct_inverse_checked",
@@ -402,31 +390,7 @@ fn bench_matrix_operations_for<F>(
         );
         trace_matrix_profile_row(
             "mat3",
-            "direct_reciprocal_checked",
-            input,
-            lhs3_cases.len(),
-            || {
-                let divisor = black_box(rhs3_cases[0].clone());
-                for _ in 0..lhs3_cases.len() {
-                    black_box(divisor.clone().reciprocal_checked().unwrap());
-                }
-            },
-        );
-        trace_matrix_profile_row(
-            "mat3",
             "direct_inverse_checked_abort",
-            input,
-            lhs3_cases.len(),
-            || {
-                let divisor = black_box(rhs3_cases[0].clone());
-                for _ in 0..lhs3_cases.len() {
-                    black_box(divisor.clone().inverse_checked_with_abort(&signal).unwrap());
-                }
-            },
-        );
-        trace_matrix_profile_row(
-            "mat3",
-            "direct_reciprocal_checked_abort",
             input,
             lhs3_cases.len(),
             || {
@@ -521,13 +485,13 @@ fn bench_matrix_operations_for<F>(
                 }
             },
         );
-        trace_matrix_profile_row("mat4", "reciprocal", input, lhs4_cases.len(), || {
+        trace_matrix_profile_row("mat4", "inverse", input, lhs4_cases.len(), || {
             for value in &lhs4_cases {
-                black_box(black_box(value.clone()).reciprocal().unwrap());
+                black_box(black_box(value.clone()).inverse().unwrap());
             }
         });
-        trace_matrix_profile_row("mat4", "diagonal_reciprocal", input, 1, || {
-            black_box(black_box(diagonal_affine_matrix.clone()).reciprocal().unwrap());
+        trace_matrix_profile_row("mat4", "diagonal_inverse", input, 1, || {
+            black_box(black_box(diagonal_affine_matrix.clone()).inverse().unwrap());
         });
         trace_matrix_profile_row("mat4", "known_translation_inverse", input, 1, || {
             black_box(Matrix4::affine_translation_inverse(black_box(
@@ -575,8 +539,8 @@ fn bench_matrix_operations_for<F>(
                 black_box(&translated_diagonal_point_batch),
             ));
         });
-        trace_matrix_profile_row("mat4", "uniform_scale_reciprocal", input, 1, || {
-            black_box(black_box(uniform_scale_matrix4.clone()).reciprocal().unwrap());
+        trace_matrix_profile_row("mat4", "uniform_scale_inverse", input, 1, || {
+            black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap());
         });
         trace_matrix_profile_row("mat4", "known_uniform_scale_inverse", input, 1, || {
             black_box(
@@ -717,11 +681,6 @@ fn bench_matrix_operations_for<F>(
                     .unwrap(),
             );
         });
-        trace_matrix_profile_row("mat4", "reciprocal_checked", input, lhs4_cases.len(), || {
-            for value in &lhs4_cases {
-                black_box(black_box(value.clone()).reciprocal_checked().unwrap());
-            }
-        });
         trace_matrix_profile_row("mat4", "inverse_checked", input, lhs4_cases.len(), || {
             for value in &lhs4_cases {
                 black_box(black_box(value.clone()).inverse_checked().unwrap());
@@ -825,12 +784,6 @@ fn bench_matrix_operations_for<F>(
                 black_box(divisor.clone().inverse().unwrap());
             }
         });
-        trace_matrix_profile_row("mat4", "direct_reciprocal", input, lhs4_cases.len(), || {
-            let divisor = black_box(rhs4_cases[0].clone());
-            for _ in 0..lhs4_cases.len() {
-                black_box(divisor.clone().reciprocal().unwrap());
-            }
-        });
         trace_matrix_profile_row(
             "mat4",
             "direct_inverse_checked",
@@ -845,31 +798,7 @@ fn bench_matrix_operations_for<F>(
         );
         trace_matrix_profile_row(
             "mat4",
-            "direct_reciprocal_checked",
-            input,
-            lhs4_cases.len(),
-            || {
-                let divisor = black_box(rhs4_cases[0].clone());
-                for _ in 0..lhs4_cases.len() {
-                    black_box(divisor.clone().reciprocal_checked().unwrap());
-                }
-            },
-        );
-        trace_matrix_profile_row(
-            "mat4",
             "direct_inverse_checked_abort",
-            input,
-            lhs4_cases.len(),
-            || {
-                let divisor = black_box(rhs4_cases[0].clone());
-                for _ in 0..lhs4_cases.len() {
-                    black_box(divisor.clone().inverse_checked_with_abort(&signal).unwrap());
-                }
-            },
-        );
-        trace_matrix_profile_row(
-            "mat4",
-            "direct_reciprocal_checked_abort",
             input,
             lhs4_cases.len(),
             || {
@@ -1225,13 +1154,13 @@ fn bench_matrix_operations_for<F>(
         );
     }
 
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 reciprocal"), || {
+    trace_dispatch_row(format!("matrix_ops/{label}/mat3 inverse"), || {
         for value in &lhs3_cases {
-            black_box(black_box(value.clone()).reciprocal().unwrap());
+            black_box(black_box(value.clone()).inverse().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 uniform_scale_reciprocal"), || {
-        black_box(black_box(uniform_scale_matrix3.clone()).reciprocal().unwrap());
+    trace_dispatch_row(format!("matrix_ops/{label}/mat3 uniform_scale_inverse"), || {
+        black_box(black_box(uniform_scale_matrix3.clone()).inverse().unwrap());
     });
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_uniform_scale_inverse"), || {
         black_box(
@@ -1303,11 +1232,6 @@ fn bench_matrix_operations_for<F>(
             );
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 reciprocal_checked"), || {
-        for value in &lhs3_cases {
-            black_box(black_box(value.clone()).reciprocal_checked().unwrap());
-        }
-    });
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 inverse_checked"), || {
         for value in &lhs3_cases {
             black_box(black_box(value.clone()).inverse_checked().unwrap());
@@ -1406,12 +1330,6 @@ fn bench_matrix_operations_for<F>(
             black_box(divisor.clone().inverse().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 direct_reciprocal"), || {
-        let divisor = black_box(rhs3_cases[0].clone());
-        for _ in 0..lhs3_cases.len() {
-            black_box(divisor.clone().reciprocal().unwrap());
-        }
-    });
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 direct_inverse_checked"), || {
         let divisor = black_box(rhs3_cases[0].clone());
         for _ in 0..lhs3_cases.len() {
@@ -1419,25 +1337,7 @@ fn bench_matrix_operations_for<F>(
         }
     });
     trace_dispatch_row(
-        format!("matrix_ops/{label}/mat3 direct_reciprocal_checked"),
-        || {
-            let divisor = black_box(rhs3_cases[0].clone());
-            for _ in 0..lhs3_cases.len() {
-                black_box(divisor.clone().reciprocal_checked().unwrap());
-            }
-        },
-    );
-    trace_dispatch_row(
         format!("matrix_ops/{label}/mat3 direct_inverse_checked_abort"),
-        || {
-            let divisor = black_box(rhs3_cases[0].clone());
-            for _ in 0..lhs3_cases.len() {
-                black_box(divisor.clone().inverse_checked_with_abort(&signal).unwrap());
-            }
-        },
-    );
-    trace_dispatch_row(
-        format!("matrix_ops/{label}/mat3 direct_reciprocal_checked_abort"),
         || {
             let divisor = black_box(rhs3_cases[0].clone());
             for _ in 0..lhs3_cases.len() {
@@ -1504,13 +1404,13 @@ fn bench_matrix_operations_for<F>(
             black_box((black_box(value.clone()) ^ 3).unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 reciprocal"), || {
+    trace_dispatch_row(format!("matrix_ops/{label}/mat4 inverse"), || {
         for value in &lhs4_cases {
-            black_box(black_box(value.clone()).reciprocal().unwrap());
+            black_box(black_box(value.clone()).inverse().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 diagonal_reciprocal"), || {
-        black_box(black_box(diagonal_affine_matrix.clone()).reciprocal().unwrap());
+    trace_dispatch_row(format!("matrix_ops/{label}/mat4 diagonal_inverse"), || {
+        black_box(black_box(diagonal_affine_matrix.clone()).inverse().unwrap());
     });
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_translation_inverse"), || {
         black_box(Matrix4::affine_translation_inverse(black_box(
@@ -1570,8 +1470,8 @@ fn bench_matrix_operations_for<F>(
             ));
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 uniform_scale_reciprocal"), || {
-        black_box(black_box(uniform_scale_matrix4.clone()).reciprocal().unwrap());
+    trace_dispatch_row(format!("matrix_ops/{label}/mat4 uniform_scale_inverse"), || {
+        black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap());
     });
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_uniform_scale_inverse"), || {
         black_box(
@@ -1714,11 +1614,6 @@ fn bench_matrix_operations_for<F>(
                 .unwrap(),
         );
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 reciprocal_checked"), || {
-        for value in &lhs4_cases {
-            black_box(black_box(value.clone()).reciprocal_checked().unwrap());
-        }
-    });
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 inverse_checked"), || {
         for value in &lhs4_cases {
             black_box(black_box(value.clone()).inverse_checked().unwrap());
@@ -1846,15 +1741,6 @@ fn bench_matrix_operations_for<F>(
             black_box(divisor.clone().inverse().unwrap());
         }
     });
-    trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 direct_reciprocal"),
-        || {
-            let divisor = black_box(rhs4_cases[0].clone());
-            for _ in 0..lhs4_cases.len() {
-                black_box(divisor.clone().reciprocal().unwrap());
-            }
-        },
-    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 direct_inverse_checked"), || {
         let divisor = black_box(rhs4_cases[0].clone());
         for _ in 0..lhs4_cases.len() {
@@ -1862,25 +1748,7 @@ fn bench_matrix_operations_for<F>(
         }
     });
     trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 direct_reciprocal_checked"),
-        || {
-            let divisor = black_box(rhs4_cases[0].clone());
-            for _ in 0..lhs4_cases.len() {
-                black_box(divisor.clone().reciprocal_checked().unwrap());
-            }
-        },
-    );
-    trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 direct_inverse_checked_abort"),
-        || {
-            let divisor = black_box(rhs4_cases[0].clone());
-            for _ in 0..lhs4_cases.len() {
-                black_box(divisor.clone().inverse_checked_with_abort(&signal).unwrap());
-            }
-        },
-    );
-    trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 direct_reciprocal_checked_abort"),
         || {
             let divisor = black_box(rhs4_cases[0].clone());
             for _ in 0..lhs4_cases.len() {
@@ -2166,18 +2034,18 @@ fn bench_matrix_operations_for<F>(
         let cursor = Cell::new(0);
         b.iter(|| black_box(black_box(next_case(&lhs3_cases, &cursor)).transpose()))
     });
-    group.bench_function(format!("{label}/mat3 reciprocal"), |b| {
+    group.bench_function(format!("{label}/mat3 inverse"), |b| {
         let cursor = Cell::new(0);
         b.iter(|| {
             black_box(
                 black_box(next_case(&lhs3_cases, &cursor).clone())
-                    .reciprocal()
+                    .inverse()
                     .unwrap(),
             )
         })
     });
-    group.bench_function(format!("{label}/mat3 uniform_scale_reciprocal"), |b| {
-        b.iter(|| black_box(black_box(uniform_scale_matrix3.clone()).reciprocal().unwrap()))
+    group.bench_function(format!("{label}/mat3 uniform_scale_inverse"), |b| {
+        b.iter(|| black_box(black_box(uniform_scale_matrix3.clone()).inverse().unwrap()))
     });
     group.bench_function(format!("{label}/mat3 known_uniform_scale_inverse"), |b| {
         b.iter(|| {
@@ -2270,16 +2138,6 @@ fn bench_matrix_operations_for<F>(
                         ]),
                         black_box(&vector3_cases[0]),
                     )
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat3 reciprocal_checked"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            black_box(
-                black_box(next_case(&lhs3_cases, &cursor).clone())
-                    .reciprocal_checked()
                     .unwrap(),
             )
         })
@@ -2565,18 +2423,18 @@ fn bench_matrix_operations_for<F>(
         let cursor = Cell::new(0);
         b.iter(|| black_box(black_box(next_case(&lhs4_cases, &cursor)).transpose()))
     });
-    group.bench_function(format!("{label}/mat4 reciprocal"), |b| {
+    group.bench_function(format!("{label}/mat4 inverse"), |b| {
         let cursor = Cell::new(0);
         b.iter(|| {
             black_box(
                 black_box(next_case(&lhs4_cases, &cursor).clone())
-                    .reciprocal()
+                    .inverse()
                     .unwrap(),
             )
         })
     });
-    group.bench_function(format!("{label}/mat4 diagonal_reciprocal"), |b| {
-        b.iter(|| black_box(black_box(diagonal_affine_matrix.clone()).reciprocal().unwrap()))
+    group.bench_function(format!("{label}/mat4 diagonal_inverse"), |b| {
+        b.iter(|| black_box(black_box(diagonal_affine_matrix.clone()).inverse().unwrap()))
     });
     group.bench_function(format!("{label}/mat4 known_translation_inverse"), |b| {
         b.iter(|| {
@@ -2640,8 +2498,8 @@ fn bench_matrix_operations_for<F>(
             ))
         })
     });
-    group.bench_function(format!("{label}/mat4 uniform_scale_reciprocal"), |b| {
-        b.iter(|| black_box(black_box(uniform_scale_matrix4.clone()).reciprocal().unwrap()))
+    group.bench_function(format!("{label}/mat4 uniform_scale_inverse"), |b| {
+        b.iter(|| black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap()))
     });
     group.bench_function(format!("{label}/mat4 known_uniform_scale_inverse"), |b| {
         b.iter(|| {
@@ -2820,16 +2678,6 @@ fn bench_matrix_operations_for<F>(
                         ]),
                         black_box(&translated_diagonal_point),
                     )
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 reciprocal_checked"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            black_box(
-                black_box(next_case(&lhs4_cases, &cursor).clone())
-                    .reciprocal_checked()
                     .unwrap(),
             )
         })
@@ -3156,29 +3004,14 @@ fn bench_matrix_operations_for<F>(
         let divisor = rhs4_cases[0].clone();
         b.iter(|| black_box(divisor.clone().inverse().unwrap()))
     });
-    group.bench_function(format!("{label}/mat4 direct_reciprocal"), |b| {
-        let divisor = rhs4_cases[0].clone();
-        b.iter(|| black_box(divisor.clone().reciprocal().unwrap()))
-    });
     group.bench_function(format!("{label}/mat4 direct_inverse_checked"), |b| {
         let divisor = rhs4_cases[0].clone();
         b.iter(|| black_box(divisor.clone().inverse_checked().unwrap()))
-    });
-    group.bench_function(format!("{label}/mat4 direct_reciprocal_checked"), |b| {
-        let divisor = rhs4_cases[0].clone();
-        b.iter(|| black_box(divisor.clone().reciprocal_checked().unwrap()))
     });
     group.bench_function(format!("{label}/mat4 direct_inverse_checked_abort"), |b| {
         let divisor = rhs4_cases[0].clone();
         b.iter(|| black_box(divisor.clone().inverse_checked_with_abort(&signal).unwrap()))
     });
-    group.bench_function(
-        format!("{label}/mat4 direct_reciprocal_checked_abort"),
-        |b| {
-            let divisor = rhs4_cases[0].clone();
-            b.iter(|| black_box(divisor.clone().inverse_checked_with_abort(&signal).unwrap()))
-        },
-    );
     group.bench_function(format!("{label}/mat4 direct_powi_negative"), |b| {
         let divisor = rhs4_cases[0].clone();
         b.iter(|| black_box(divisor.clone().powi(-2).unwrap()))
@@ -3320,7 +3153,7 @@ fn bench_matrix_operations_for<F>(
 /// then with qr (rational parsing of each float's displayed decimal string). The
 /// second model can therefore denote a different input; neither recovers an intended
 /// symbolic pi from a floating constant. External registrars follow in Numerica-label,
-/// GMP and Atom order, each adding forty rows under the inherited Criterion settings.
+/// GMP and Atom order, each adding thirty-nine rows under the inherited Criterion settings.
 ///
 /// The Numerica label uses Symbolica Float, GMP uses Rug/MPFR, and both request 128
 /// at construction; the Atom context stores 128 without using it. This wrapper closes
@@ -3344,7 +3177,7 @@ fn bench_matrix_operations(c: &mut Criterion) {
 /// conversion owns input meaning and failures. Labels describe authored coefficient
 /// patterns, not actual reduced/intermediate denominators or guaranteed dispatch.
 ///
-/// Each form contributes reciprocal, power -2 and right matrix division for both
+/// Each form contributes inversion, power -2 and right matrix division for both
 /// sizes. Six enabled/selected hooks precede the form's six timing registrations,
 /// requesting one operation each on the same retained inputs. There is no cursor or
 /// cache reset; earlier hooks or measurements may affect reusable scalar evidence.
@@ -3379,9 +3212,9 @@ fn bench_targeted_matrix_forms_for<F>(
         // The former 2026-05-09 timing/dispatch narrative is retained, with its unverified
         // current-revision status, in the Rustdoc audit ledger's matrix-helper record.
         trace_dispatch_row(
-            format!("matrix_forms/{label}/{name}/mat3 reciprocal"),
+            format!("matrix_forms/{label}/{name}/mat3 inverse"),
             || {
-                black_box(black_box(lhs3.clone()).reciprocal().unwrap());
+                black_box(black_box(lhs3.clone()).inverse().unwrap());
             },
         );
         trace_dispatch_row(
@@ -3397,9 +3230,9 @@ fn bench_targeted_matrix_forms_for<F>(
             },
         );
         trace_dispatch_row(
-            format!("matrix_forms/{label}/{name}/mat4 reciprocal"),
+            format!("matrix_forms/{label}/{name}/mat4 inverse"),
             || {
-                black_box(black_box(lhs4.clone()).reciprocal().unwrap());
+                black_box(black_box(lhs4.clone()).inverse().unwrap());
             },
         );
         trace_dispatch_row(
@@ -3415,8 +3248,8 @@ fn bench_targeted_matrix_forms_for<F>(
             },
         );
 
-        group.bench_function(format!("{label}/{name}/mat3 reciprocal"), |b| {
-            b.iter(|| black_box(black_box(lhs3.clone()).reciprocal().unwrap()))
+        group.bench_function(format!("{label}/{name}/mat3 inverse"), |b| {
+            b.iter(|| black_box(black_box(lhs3.clone()).inverse().unwrap()))
         });
         group.bench_function(format!("{label}/{name}/mat3 powi_negative"), |b| {
             b.iter(|| black_box(black_box(lhs3.clone()).powi(-2).unwrap()))
@@ -3424,8 +3257,8 @@ fn bench_targeted_matrix_forms_for<F>(
         group.bench_function(format!("{label}/{name}/mat3 div_matrix"), |b| {
             b.iter(|| black_box((black_box(lhs3.clone()) / black_box(rhs3.clone())).unwrap()))
         });
-        group.bench_function(format!("{label}/{name}/mat4 reciprocal"), |b| {
-            b.iter(|| black_box(black_box(lhs4.clone()).reciprocal().unwrap()))
+        group.bench_function(format!("{label}/{name}/mat4 inverse"), |b| {
+            b.iter(|| black_box(black_box(lhs4.clone()).inverse().unwrap()))
         });
         group.bench_function(format!("{label}/{name}/mat4 powi_negative"), |b| {
             b.iter(|| black_box(black_box(lhs4.clone()).powi(-2).unwrap()))
@@ -3463,15 +3296,15 @@ fn bench_targeted_matrix_forms(c: &mut Criterion) {
     group.finish();
 }
 
-/// Registers forty floating matrix rows under the historical Numerica comparison label.
+/// Registers thirty-nine floating matrix rows under the historical Numerica comparison label.
 ///
 /// Uses the local Symbolica Float adapter with requested construction precision 128,
 /// not a separate Numerica library. Ordinary scalar/matrix adapter work supplies the
 /// numerical behavior; shared row names do not establish equivalence to native exact
 /// operations or an independently certified accuracy contract.
 ///
-/// Registers twenty-four Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
-/// zero, identity, transpose, four inverse labels, four cube labels, three scalar-
+/// Registers twenty-three Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
+/// zero, identity, transpose, three inverse labels, four cube labels, three scalar-
 /// division labels, three right-division labels and six elementwise/scalar operations.
 /// Mat4 has zero/identity/transpose, two inverse labels, three cube labels and eight
 /// other operations; it has no construction row here. Every power/bitxor label calls
@@ -3518,12 +3351,7 @@ fn bench_numerica_matrix_operations(
         let cursor = Cell::new(0);
         b.iter(|| black_box(next_case(&lhs3_cases, &cursor).transpose()))
     });
-    for name in [
-        "reciprocal",
-        "reciprocal_checked",
-        "inverse_checked",
-        "inverse_checked_abort",
-    ] {
+    for name in ["inverse", "inverse_checked", "inverse_checked_abort"] {
         group.bench_function(format!("{label}/mat3 {name}"), |b| {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs3_cases, &cursor).inverse(&ctx)))
@@ -3622,7 +3450,7 @@ fn bench_numerica_matrix_operations(
         let cursor = Cell::new(0);
         b.iter(|| black_box(next_case(&lhs4_cases, &cursor).transpose()))
     });
-    for name in ["reciprocal", "reciprocal_checked"] {
+    for name in ["inverse", "inverse_checked"] {
         group.bench_function(format!("{label}/mat4 {name}"), |b| {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs4_cases, &cursor).inverse(&ctx)))
@@ -3688,14 +3516,14 @@ fn bench_numerica_matrix_operations(
     }
 }
 
-/// Registers forty matrix rows through the local Rug/MPFR adapter at requested precision 128.
+/// Registers thirty-nine matrix rows through the local Rug/MPFR adapter at requested precision 128.
 ///
 /// Backend scalar operations clone their inputs internally, and composite adapter
 /// formulas add their own work. These costs remain inside the timed call; shared
 /// native/external row names do not establish identical guards or completed work.
 ///
-/// Registers twenty-four Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
-/// zero, identity, transpose, four inverse labels, four cube labels, three scalar-
+/// Registers twenty-three Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
+/// zero, identity, transpose, three inverse labels, four cube labels, three scalar-
 /// division labels, three right-division labels and six elementwise/scalar operations.
 /// Mat4 has zero/identity/transpose, two inverse labels, three cube labels and eight
 /// other operations; it has no construction row here. Every power/bitxor label calls
@@ -3742,12 +3570,7 @@ fn bench_gmp_matrix_operations(
         let cursor = Cell::new(0);
         b.iter(|| black_box(next_case(&lhs3_cases, &cursor).transpose()))
     });
-    for name in [
-        "reciprocal",
-        "reciprocal_checked",
-        "inverse_checked",
-        "inverse_checked_abort",
-    ] {
+    for name in ["inverse", "inverse_checked", "inverse_checked_abort"] {
         group.bench_function(format!("{label}/mat3 {name}"), |b| {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs3_cases, &cursor).inverse(&ctx)))
@@ -3842,7 +3665,7 @@ fn bench_gmp_matrix_operations(
         let cursor = Cell::new(0);
         b.iter(|| black_box(next_case(&lhs4_cases, &cursor).transpose()))
     });
-    for name in ["reciprocal", "reciprocal_checked"] {
+    for name in ["inverse", "inverse_checked"] {
         group.bench_function(format!("{label}/mat4 {name}"), |b| {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs4_cases, &cursor).inverse(&ctx)))
@@ -3904,15 +3727,15 @@ fn bench_gmp_matrix_operations(
     }
 }
 
-/// Registers forty Atom matrix rows, constructing expressions without requesting numerical output.
+/// Registers thirty-nine Atom matrix rows, constructing expressions without requesting numerical output.
 ///
 /// The local context stores 128 but never uses it to set precision. Fixtures import
 /// precomputed f64 values; they are not recovered exact decimal or symbolic-constant
 /// sources. Atom simplification may occur during construction, but these rows do not
 /// request evaluation to the accuracy of either floating adapter or the native model.
 ///
-/// Registers twenty-four Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
-/// zero, identity, transpose, four inverse labels, four cube labels, three scalar-
+/// Registers twenty-three Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
+/// zero, identity, transpose, three inverse labels, four cube labels, three scalar-
 /// division labels, three right-division labels and six elementwise/scalar operations.
 /// Mat4 has zero/identity/transpose, two inverse labels, three cube labels and eight
 /// other operations; it has no construction row here. Every power/bitxor label calls
@@ -3959,12 +3782,7 @@ fn bench_symbolica_matrix_operations(
         let cursor = Cell::new(0);
         b.iter(|| black_box(next_case(&lhs3_cases, &cursor).transpose()))
     });
-    for name in [
-        "reciprocal",
-        "reciprocal_checked",
-        "inverse_checked",
-        "inverse_checked_abort",
-    ] {
+    for name in ["inverse", "inverse_checked", "inverse_checked_abort"] {
         group.bench_function(format!("{label}/mat3 {name}"), |b| {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs3_cases, &cursor).inverse(&ctx)))
@@ -4063,7 +3881,7 @@ fn bench_symbolica_matrix_operations(
         let cursor = Cell::new(0);
         b.iter(|| black_box(next_case(&lhs4_cases, &cursor).transpose()))
     });
-    for name in ["reciprocal", "reciprocal_checked"] {
+    for name in ["inverse", "inverse_checked"] {
         group.bench_function(format!("{label}/mat4 {name}"), |b| {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs4_cases, &cursor).inverse(&ctx)))

@@ -16,6 +16,31 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Hyperlattice matrix inversion (2026-12-26)
+
+For both `Matrix3` and `Matrix4`, replace `m.reciprocal()` with
+`m.inverse()` and `m.reciprocal_checked()` with `m.inverse_checked()`.
+Both compute the inverse for matrix multiplication. The ordinary
+method can resolve a divisor whose zero status is initially unknown.
+The checked guard returns `Problem::UnknownZero` if the required proof
+is unavailable. Keep scalar and complex reciprocal calls unchanged.
+
+Use `inverse` in place of `reciprocal` in the `matrix_ops` and
+`matrix_forms` benchmark filters. This includes `uniform_scale_inverse`,
+`diagonal_inverse` and the `direct_inverse` variants. Select the existing
+checked and direct rows once. The extra matrix method trace events
+`reciprocal` and `reciprocal-checked` have been removed.
+
+The curated mathbench tables read current Criterion paths only.
+Regenerate missing measurements with the current registration names.
+The native columns use `hyperreal` and `hyperreal-rational`. Old
+`realistic` names and alternate directory spellings no longer supply
+estimates. Set `HYPERLATTICE_SKIP_BENCHMARK_REPORTS` to suppress writes.
+Use `zero_status` for external scalar zero comparisons. The duplicate
+`zero_status_abort` benchmark never attached a signal. Symbolica Atom
+measurements belong only in the hyperbolic construction table. The
+explicit float output table leaves that column blank.
+
 ## Supporting-line construction and arrangement events (2026-12-26)
 
 Replace `proper_segment_intersection_point`,
