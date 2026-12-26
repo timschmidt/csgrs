@@ -271,6 +271,69 @@ fn strict_sweep_completes_the_sampled_helix_of_the_extrude_example() {
     }
 }
 
+/// Three length-15 chords with rational unit directions and rational unit
+/// bisectors keep every transported frame and profile vertex rational.
+fn rational_frame_path() -> [Point3; 4] {
+    [
+        point(0, 0, 0),
+        point(-14, -2, 5),
+        point(-16, 8, 16),
+        point(-14, -2, 27),
+    ]
+}
+
+/// Transport consumes one unit-direction pair per slice. Pin the cost of
+/// constructing those directions and check both policies preserve the mesh
+/// and its construction evidence.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn rational_frame_transport_reuses_unit_directions_under_both_policies() {
+    use hyperreal::dispatch_trace as trace;
+
+    let path = rational_frame_path();
+    let [strict, approximate] = CONTEXTS.map(|context| {
+        let region = irregular_profile();
+        trace::reset();
+        let result =
+            trace::with_recording(|| curve::try_sweep(&region, &path, context)).unwrap();
+        let counts = trace::take_trace();
+        assert_eq!(result.certainty, GeometryCertainty::Certified);
+        assert_eq!(
+            counts.path_count(
+                "hyperlattice_matrix",
+                "constructor",
+                "rotation-between-unit-vectors"
+            ),
+            4
+        );
+        assert_eq!(
+            counts.path_count(
+                "hyperlattice_matrix",
+                "rotation-between-unit-vectors",
+                "algebraic-rodrigues"
+            ),
+            0
+        );
+        // Three chords, two bisectors and four internal normalizations per turn.
+        assert_eq!(
+            counts.path_count("hyperlattice_vector", "method", "normalize-checked"),
+            21
+        );
+        assert_eq!(
+            counts.path_count("hyperlattice_vector", "method", "normalize"),
+            0
+        );
+        assert_eq!(result.value.positions.len(), 16);
+        assert_eq!(result.value.triangles.len(), 28);
+        result.value
+    });
+    assert_eq!(strict, approximate);
+    assert_eq!(
+        strict.construction_evidence(),
+        approximate.construction_evidence()
+    );
+}
+
 /// Rational chord/bisector fixtures preserve rigid slices and minimal frame transport.
 ///
 /// Checks stored rational coordinates, exact radii/pairwise distances, normal
@@ -279,14 +342,7 @@ fn strict_sweep_completes_the_sampled_helix_of_the_extrude_example() {
 /// identities with a nontrivial intersection; the identities are not set proofs.
 #[test]
 fn rational_rotation_minimizing_frames_are_exact_and_compose_with_a_cube() {
-    // Chords of length 15 along rational unit directions whose bisectors are
-    // also rational, so every exact frame and vertex is rational.
-    let path = [
-        point(0, 0, 0),
-        point(-14, -2, 5),
-        point(-16, 8, 16),
-        point(-14, -2, 27),
-    ];
+    let path = rational_frame_path();
     // Independently derived slice normals: the end chords and the two
     // normalized chord bisectors.
     let normals = [

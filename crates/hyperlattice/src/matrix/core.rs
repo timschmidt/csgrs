@@ -15,7 +15,7 @@ use std::ops::{Add, BitXor, Div, Index, IndexMut, Mul, Neg, Sub};
 
 use crate::point::Point3;
 use crate::scalar::{clone_with_abort, reject_definite_zero, require_known_nonzero, with_abort};
-use crate::vector::{Vector3, Vector4, Vector4GeometricFacts, Vector4HomogeneousKind};
+use crate::vector::{UnitVector3, Vector3, Vector4, Vector4GeometricFacts, Vector4HomogeneousKind};
 use crate::{
     AbortSignal, BlasResult, ExactRationalKind, Problem, Real, RealExactSetFacts, RealKernelExt,
     RealSign, SymbolicDependencyMask, ZeroKnowledge, ZeroOneMinusOneStatus,
@@ -12027,10 +12027,10 @@ impl Matrix4 {
         Self::minimal_rotation_between_unit_vectors(&from, &to, dot)
     }
 
-    /// Constructs the minimal-angle alignment for caller-established unit vectors.
+    /// Construct the minimal rotation between two unit directions.
     ///
-    /// Unit lengths are preconditions, not validated at this entry point. Computes
-    /// the dot product and returns identity if dot minus one is proved zero using
+    /// [`UnitVector3`] supplies both length proofs. Compute the dot product
+    /// and return identity if dot minus one is proved zero using
     /// `refine_sign_until(128)`. The shared tail first tries a checked-normalized
     /// cross axis and the angle between the vectors, preserving the axis-angle
     /// representation when that route succeeds. That route can normalize internally;
@@ -12044,8 +12044,24 @@ impl Matrix4 {
     /// can return `UnknownZero`. Opposite directions admit many half-turn rotations,
     /// but this entry point has no axis-selection policy for them; use
     /// [`Self::rotation_between_vectors`] for that explicit selection.
-    pub fn rotation_between_unit_vectors(from: &Vector3, to: &Vector3) -> BlasResult<Self> {
+    ///
+    /// ```
+    /// use hyperlattice::{Matrix4, Real, UnitVector3, Vector3};
+    /// let start = UnitVector3::x();
+    /// let end = UnitVector3::from_direction(&(Vector3::y() * Real::from(3)))?;
+    /// let rotation = Matrix4::rotation_between_unit_vectors(&start, &end)?;
+    /// assert_eq!(rotation.transform_direction3(start.as_vector()), Vector3::y());
+    /// # Ok::<(), hyperlattice::Problem>(())
+    /// ```
+    ///
+    /// A raw vector cannot bypass the unit-length requirement.
+    /// ```compile_fail
+    /// use hyperlattice::{Matrix4, Vector3};
+    /// let _ = Matrix4::rotation_between_unit_vectors(&Vector3::zero(), &Vector3::x());
+    /// ```
+    pub fn rotation_between_unit_vectors(from: &UnitVector3, to: &UnitVector3) -> BlasResult<Self> {
         trace_matrix!("constructor", "rotation-between-unit-vectors");
+        let (from, to) = (from.as_vector(), to.as_vector());
         let dot = from.dot(to);
         if let Some(RealSign::Zero) = (dot.clone() - Real::one()).refine_sign_until(128) {
             return Ok(Self::identity());

@@ -157,7 +157,8 @@ methods are identified where they differ.
 | Construct | `Vector2::from_xy`, `Vector3::new`/`from_xyz`, `Vector4::new`/`from_xyzw`, `zero`/`zeros` |
 | Import/export | `try_from_f32_array`, `try_from_f64_array`, `to_f32_array_lossy`, `to_f64_array_lossy` |
 | Read components | Array indexing or the public `.0` array; `SharedScaleVec::components`, `into_components` |
-| Construct basis vectors | `Vector2::x/y`, `Vector3::x/y/z` |
+| Construct basis vectors | `Vector2::x/y`, `Vector3::x/y/z`, `UnitVector3::x/y/z` |
+| Normalize once for rotation | `UnitVector3::from_direction` and read-only `as_vector` |
 | Measure | `dot`, `norm_squared`, `magnitude`, `norm`; `Vector2/3::squared_distance`, `Vector2::wedge`, `Vector3::cross`; `SharedScaleVec::squared_norm` |
 | Normalize and divide | `normalize`, `normalize_checked`, abort-aware checked variants, `div_scalar_checked` |
 | Combine | `lerp`, `step`, `mean`, `weighted_sum` |
@@ -251,7 +252,13 @@ from `t` with the columns of `A`. These give inverse coordinates exactly
 when the columns are orthonormal. A length-two axis doubles that component
 in the dot product and halves it in the inverse of the corresponding scale.
 `mul_frame_dot_products` right-multiplies by the dot-product map.
-`rotation_between_unit_vectors` requires caller-certified unit inputs.
+Use `rotation_between_vectors` for checked normalization and automatic
+half-turn selection at opposite directions. For frame transport,
+`rotation_between_unit_vectors` takes two `UnitVector3` values by reference.
+Construct them from the original directions before transport. This path
+has no half-turn selector. A proved zero Rodrigues denominator gives
+`Problem::DivideByZero` and an unresolved divisor can give
+`Problem::UnknownZero`.
 
 Use `inverse` when scalar inversion may refine a nonzero proof. Use
 `inverse_checked` to require the available evidence at each divisor

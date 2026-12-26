@@ -16,6 +16,34 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Unit directions for rotation (2026-12-26)
+
+`Matrix4::rotation_between_unit_vectors` takes two `&UnitVector3`
+arguments. Build each direction once from the original vector and keep
+it through successive rotations. For example, a sweep step can use
+
+```rust
+use hyperlattice::{BlasResult, Matrix4, UnitVector3, Vector3};
+
+fn advance(previous: &UnitVector3, tangent: &Vector3) -> BlasResult<(Matrix4, UnitVector3)> {
+    let next = UnitVector3::from_direction(tangent)?;
+    let turn = Matrix4::rotation_between_unit_vectors(previous, &next)?;
+    Ok((turn, next))
+}
+```
+
+Use `UnitVector3::x()`, `y()`, or `z()` for the positive axes.
+Borrow the coordinates with `as_vector()` for arithmetic. A sum such
+as a chord bisector needs its own normalization. The constructor
+rejects zero length and retries an unresolved structural guard through
+scalar normalization. Other scalar errors propagate.
+
+For opposite directions, the minimal rotation has no unique axis.
+The unit method reports `Problem::DivideByZero` for a proved zero
+Rodrigues denominator. If you want automatic half-turn selection,
+pass ordinary vectors to `Matrix4::rotation_between_vectors`. That
+method requires checked normalization of both inputs.
+
 ## Affine frames and dot products (2026-12-26)
 
 Build the forward matrix with `Matrix4::from_affine(linear, origin)`

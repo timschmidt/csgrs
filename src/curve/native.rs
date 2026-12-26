@@ -15,7 +15,7 @@ use hypercurve::{
     FiniteRegionProfile2, LineSeg2, Point2, PolynomialSplineCurve2, QuadraticBezier2,
     RationalBezier2, RegionPointLocation, Segment2,
 };
-use hyperlattice::{Aabb, Matrix4, Point3, Real, Vector3};
+use hyperlattice::{Aabb, Matrix4, Point3, Real, UnitVector3, Vector3};
 use hypermesh::TriangleMesh;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -3779,23 +3779,17 @@ const fn sweep_scalar_error(
 
 /// Normalizes a sweep direction accepted as nonzero by the caller's policy decisions.
 ///
-/// The structural normalization is tried first, retaining its representation.
-/// Only `UnknownZero` retries through the scalar magnitude/inverse path; missing
-/// structural evidence is not treated as a zero vector. All remaining failures
-/// pass through [`sweep_scalar_error`]. The caller establishes nonzeroness from
-/// distinct path points or a nonreversing chord pair; no policy proof object is
-/// passed into the vector normalizer, so scalar certification can still fail.
+/// Distinct path points or a nonreversing chord pair establish the intended
+/// nonzero direction. [`UnitVector3::from_direction`] still needs a scalar
+/// proof to construct its reciprocal length. Keep the resulting unit vector
+/// through transport and report any failure at the named sweep step.
 fn sweep_unit_direction(
     direction: &Vector3,
     predicate: &'static str,
     decisions: &GeometryDecisions,
-) -> Result<Vector3, ValidationError> {
-    match direction.normalize_checked() {
-        Ok(unit) => Ok(unit),
-        Err(hyperreal::Problem::UnknownZero) => direction.normalize(),
-        Err(problem) => Err(problem),
-    }
-    .map_err(|problem| sweep_scalar_error(problem, predicate, decisions))
+) -> Result<UnitVector3, ValidationError> {
+    UnitVector3::from_direction(direction)
+        .map_err(|problem| sweep_scalar_error(problem, predicate, decisions))
 }
 
 /// Decides whether two path chords point in exactly opposite directions,
@@ -3845,7 +3839,7 @@ fn sweep_chords_reverse(
 /// the direction/tangent correspondence or normalize `tangent` again.
 fn sweep_initial_frame(
     direction: &Vector3,
-    tangent: &Vector3,
+    tangent: &UnitVector3,
     decisions: &GeometryDecisions,
 ) -> Result<Matrix4, ValidationError> {
     let mut undecided = None;
@@ -3853,7 +3847,7 @@ fn sweep_initial_frame(
         match decisions.sign(component, "sweep initial tangent orientation") {
             Ok(hyperreal::RealSign::Zero) => {},
             Ok(_) => {
-                return Matrix4::rotation_between_unit_vectors(&Vector3::z(), tangent)
+                return Matrix4::rotation_between_unit_vectors(&UnitVector3::z(), tangent)
                     .map_err(|problem| {
                         sweep_scalar_error(problem, "sweep frame transport", decisions)
                     });
@@ -3980,7 +3974,8 @@ pub fn try_sweep(
         if sweep_chords_reverse(&chords[incoming], &chords[outgoing], &decisions)? {
             return Err(ValidationError::InvalidArguments);
         }
-        let bisector = &segment_directions[incoming] + &segment_directions[outgoing];
+        let bisector = segment_directions[incoming].as_vector()
+            + segment_directions[outgoing].as_vector();
         let tangent = sweep_unit_direction(&bisector, "sweep tangent", &decisions)?;
         tangents.push((bisector, tangent));
     }

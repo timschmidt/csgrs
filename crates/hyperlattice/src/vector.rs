@@ -896,6 +896,61 @@ pub struct Vector3(
     pub [Real; 3],
 );
 
+/// An exact spatial direction with Euclidean length one.
+///
+/// Normalization establishes the invariant by construction, even when
+/// symbolic coordinates make a later squared-length test inconclusive.
+/// The coordinates stay read-only. Editing a copy of the original vector
+/// cannot change this direction. Equality compares scalar representations.
+///
+/// ```compile_fail
+/// use hyperlattice::{Real, UnitVector3};
+/// let mut unit = UnitVector3::x();
+/// unit.as_vector()[0] = Real::zero();
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnitVector3(
+    /// Owned unit coordinates in X, Y, Z order.
+    Vector3,
+);
+
+impl UnitVector3 {
+    /// Normalize a nonzero direction once for reuse in frame transport.
+    ///
+    /// First use [`Vector3::normalize_checked`]. Only [`Problem::UnknownZero`]
+    /// retries through [`Vector3::normalize`], which can refine scalar
+    /// evidence. A proved zero length gives [`Problem::DivideByZero`].
+    /// Unresolved nonzeroness, exhaustion and other scalar failures
+    /// propagate. There is no independent work bound or tolerance here.
+    pub fn from_direction(direction: &Vector3) -> BlasResult<Self> {
+        match direction.normalize_checked() {
+            Err(Problem::UnknownZero) => direction.normalize(),
+            result => result,
+        }
+        .map(Self)
+    }
+
+    /// Positive X direction with exact coordinates `(1, 0, 0)` and no norm calculation.
+    pub fn x() -> Self {
+        Self(Vector3::x())
+    }
+
+    /// Positive Y direction with exact coordinates `(0, 1, 0)` and no norm calculation.
+    pub fn y() -> Self {
+        Self(Vector3::y())
+    }
+
+    /// Positive Z direction with exact coordinates `(0, 0, 1)` and no norm calculation.
+    pub fn z() -> Self {
+        Self(Vector3::z())
+    }
+
+    /// Borrow the normalized coordinates for vector arithmetic without copying them.
+    pub fn as_vector(&self) -> &Vector3 {
+        &self.0
+    }
+}
+
 /// Four-dimensional vector.
 ///
 /// The public array and IndexMut allow coordinate mutation. All four lanes enter

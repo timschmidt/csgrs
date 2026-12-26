@@ -14,9 +14,55 @@ use common::{abort_signal, frac, r, unknown_zero};
 use hyperlattice::{
     Axis2, Problem, RationalStorageClass, Real, RealExactSetDenominatorKind,
     RealExactSetDyadicExponentClass, RealExactSetSignPattern, SharedScaleVec, SignedAxis2,
-    SymbolicDependencyMask, Vector2, Vector3, Vector4, Vector4HomogeneousKind,
+    SymbolicDependencyMask, UnitVector3, Vector2, Vector3, Vector4, Vector4HomogeneousKind,
     VectorSharedScaleFacts, ZeroKnowledge,
 };
+
+/// A small negative sine difference lacks a structural sign. Refinement
+/// must preserve its direction, with no component on the other two axes.
+#[test]
+fn unit_direction_can_refine_after_an_unknown_norm() {
+    let source = Vector3::new([unknown_zero(), r(0), r(0)]);
+    assert_eq!(source.normalize_checked(), Err(Problem::UnknownZero));
+    let unit = UnitVector3::from_direction(&source).unwrap();
+    let coordinates = unit.as_vector();
+    assert_eq!(
+        coordinates[0].refine_sign_until(128),
+        Some(hyperlattice::RealSign::Negative)
+    );
+    assert_eq!(coordinates[1], r(0));
+    assert_eq!(coordinates[2], r(0));
+}
+
+/// Retry only an unknown structural guard. A proved zero length stops
+/// before a second normalization or any alignment operation.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn unit_direction_retry_dispatch() {
+    use hyperreal::dispatch_trace as trace;
+    for (source, retries) in [
+        (Vector3::zero(), 0),
+        (Vector3::z(), 0),
+        (Vector3::new([unknown_zero(), r(0), r(0)]), 1),
+    ] {
+        trace::reset();
+        let result = trace::with_recording(|| UnitVector3::from_direction(&source));
+        let counts = trace::take_trace();
+        if source == Vector3::zero() {
+            assert_eq!(result, Err(Problem::DivideByZero));
+        } else {
+            assert!(result.is_ok());
+        }
+        assert_eq!(
+            counts.path_count("hyperlattice_vector", "method", "normalize-checked"),
+            1
+        );
+        assert_eq!(
+            counts.path_count("hyperlattice_vector", "method", "normalize"),
+            retries
+        );
+    }
+}
 
 /// Check exact self-dot and unit normalization of (3,4,0), then ordinary/checked operations with an initially clear signal; this does not test a later cancellation transition.
 #[test]

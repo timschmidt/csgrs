@@ -63896,6 +63896,127 @@ Local evidence branch `rustdoc-orthonormal-20261226` at
 `docs/evidence/2026-12-26-orthonormal`
 (157 files, 806,595 bytes, digest `74bf853b451e3ee30343f51d26825d8608e596df7b41a49fb7f3bd619bc69f94`).
 
+## Unit directions for rotation (26 December 2026)
+
+### Reproduction and ownership
+
+At `357f7c839e2e4c43526793f9bdf7b17b74d74607`, 102 focused matrix
+tests passed. The unit rotation method documented a caller precondition
+but accepted every `Vector3`. A separate failing probe violated that
+precondition three ways. From positive X to `(1, 0, 3/4)`, the raw dot
+was one, so the shortcut returned identity. The intended unit image
+is `(4/5, 0, 3/5)`. From twice X to three times X the result scaled
+X sixfold. From zero to X it collapsed X to zero. The ordinary vector
+entry point already handled the first and third probes correctly.
+
+Under P1, P3 and P6 the vector layer owns normalization and the
+matrix layer owns rotation selection. Reviewed the changed paths in
+`crates/hyperlattice/src/vector.rs`, `crates/hyperlattice/src/lib.rs`
+and `crates/hyperlattice/src/matrix/core.rs`. The public
+`UnitVector3` owns private coordinates and exposes a shared borrow.
+The positive axes supply known units. For other directions the
+constructor keeps the checked result, retrying only `UnknownZero`
+through scalar normalization. A proved zero fails with
+`DivideByZero`. Scalar failures can still propagate. Construction
+establishes length without relying on later symbolic equality.
+
+Only unit directions can now reach the public unit shortcut.
+The axis-angle and algebraic Rodrigues routes retain their order.
+The unit method has no antipodal axis selector. A proved zero
+`1 + dot` in the fallback fails with `DivideByZero`. The ordinary
+vector method checks both norms and makes its own half-turn
+selection. Sign refinement at 128 does not bound total work.
+
+In `src/curve/native.rs` the sweep keeps the original directions for
+policy decisions. It carries the normalized chords through endpoint
+transport and normalizes each interior sum before using it. Checked
+the positive Z start, negative Z selection, reversal guard, successive
+turns and scalar failure mapping. The sweep still owns those decisions.
+Updated `crates/hyperlattice/README.md` and the
+[migration example](../MIGRATIONS.md#unit-directions-for-rotation-2026-12-26).
+The example compiled and mapped positive X to positive Y.
+
+### Acceptance witnesses and cost
+
+For P35–P37, reviewed the fixtures in
+`crates/hyperlattice/tests/matrix.rs`,
+`crates/hyperlattice/tests/matrix_api_surface_coverage.rs`,
+`crates/hyperlattice/tests/vector.rs` and `tests/sweep_frames.rs`.
+Compile-fail examples cover raw input and mutation through a borrow.
+Runtime cases cover the exact rotation matrix and reverse turn, edits
+to the original vector, parallel unequal lengths, zero, antipodes,
+scalar refinement and retry counts. The sampled helix still takes the
+algebraic fallback. Its finite-coordinate check alone cannot establish
+exact equality.
+
+The four-slice rational regression compares mesh and construction
+evidence under STRICT and APPROXIMATE_512. Both certify with four
+unit turns, 21 checked normalizations and no scalar normalization
+retry or algebraic fallback. The independent slice and transport
+oracles and subsequent cube Booleans remain in place.
+
+Five parent and current matrix/vector trace snapshots matched.
+After dropping the test harness summary, the 45,562-byte sweep
+records also matched. They include rational coordinates, triangle
+order, certainty, construction evidence and dispatch traces under
+both policies. On a separate unresolved initial orientation, strict
+returned the named undecided predicate. The approximate policy
+consumed its terminal. For that pair the comparison covers the error
+or receipt, connectivity on success and traces. It excludes symbolic
+coordinates. All five STL outputs of `examples/extrude.rs` matched
+byte for byte, including the 956-triangle sweep. This checks display
+output only. The [cost record](feature-tradeoffs.md#unit-directions-for-rotation-26-december-2026)
+reports timing variability, unchanged allocation counts and increased
+object text and development executable size.
+
+Hyperlattice passed 186 focused native cases with all features
+and 178 without defaults, including library tests and doctests.
+The three edited test targets passed 130 cases under WASI with
+dispatch tracing. With only `curve`, csgrs passed four sweep library
+tests, six frame tests, two adversarial extrusion cases, eight mixed
+profiles and one filtered exact profile case. With tracing the frame
+suite passed seven cases. All features passed four sweep library
+and seven frame cases. Focused Clippy passed with warnings denied.
+
+### Documentation and inventory
+
+Public, private and hidden-item library docs built with warnings
+denied. Field, link and generated documentation checks covered
+both configurations. Counts below exclude derived members.
+The last column gives ordinary private page omissions of the
+generated equality check and the distinct definitions linked in
+the verified supplement.
+
+| Library and features | Documented JSON items | Pages / definitions |
+| --- | ---: | ---: |
+| Hyperlattice, all | 1,518/1,518 | 45 / 24 |
+| Hyperlattice, no defaults | 1,493/1,493 | 45 / 24 |
+| csgrs, all | 2,249/2,249 | 66 / 42 |
+| csgrs, curve only | 1,410/1,410 | 61 / 37 |
+
+Checked the private field, five inherent methods, rotation signature
+and sweep helper types in generated output. Expanded all-feature
+test docs matched the 130 Hyperlattice integration cases, 108 csgrs
+library tests and seven frame tests. The four standalone test roots
+had 11, 24, 6 and 18 documented non-derived items respectively in
+the fixture order above. The frame root used curve and tracing.
+
+Formatting, 11 scanner tests and 13 interval tests passed.
+The eight edited Rust files had 1,071/1,071 literal declarations.
+Across tracked Rust, 1,251/1,251 block-local and 100,407/102,172
+parsed declarations carried literal docs. The remaining diagnostics
+matched the parent by path, name and multiplicity. Checked inner
+docs for 1,455 distinct module files and the three README inclusions.
+Five interval candidate locations moved. All 532 review records
+were preserved. Patch replay matched 13 pre-ledger files by SHA-256.
+Full CI was waived. This review covers the changed paths and their
+callers. The stack-wide line-by-line audit remains open.
+
+Local evidence branch `rustdoc-rotation-20261226` at
+`dccac542b5f41f996d97a5bbf59babd0a361d1b3` retains
+`docs/evidence/2026-12-26-rotation`
+(135 files, 755,011 bytes, digest `739aacb3b5d98e8b8164cf76042e6cfd9f7336e0213ae47806d62659a33e864a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64342,12 +64463,10 @@ from `crates/hypersolve/src/root_isolation.rs` and
 [symbolic frame orientation](#symbolic-frame-orientation-26-december-2026)
 through sign availability at the switching surface and cancellation
 between polls. Check regenerated chart parameter origins on B-rep
-replay, including sphere-pair edges. Follow [affine frames and dot products](#affine-frames-and-dot-products-26-december-2026)
-into `Matrix4::rotation_between_unit_vectors` in
-`crates/hyperlattice/src/matrix/core.rs`. Check nonunit inputs,
-equal-dot shortcuts and antipodal selection. Trace the proof of
-unit length and orientation through the sampled frame transports in
-`src/curve/native.rs`. Follow
+replay, including sphere-pair edges. Follow [unit directions for rotation](#unit-directions-for-rotation-26-december-2026)
+into closed paths in `src/curve/native.rs`. Check the seam after
+frame transport, mesh storage growth and how validation reports
+a degenerate wall. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.

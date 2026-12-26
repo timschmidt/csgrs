@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 use common::{abort_signal, frac, r, unknown_zero};
 use hyperlattice::{
     Matrix3, Matrix4, MatrixDeterminantScheduleHint, Point3, Problem, Real, SignedAxis4,
-    SignedPermutation4, Vector3, Vector4,
+    SignedPermutation4, UnitVector3, Vector3, Vector4,
 };
 
 /// Builds the fully nonzero symmetric integer fixture `diag(1,2,3) + 1*1ᵀ`.
@@ -893,9 +893,14 @@ fn affine_rotation_signed_permutation_and_transform_apis_cover_object_routes() {
     let _ = Matrix4::rotation_between_vectors(&Vector3::x(), &-Vector3::x()).unwrap();
     let _ = Matrix4::rotation_between_vectors(&Vector3::y(), &-Vector3::y()).unwrap();
     let _ = Matrix4::rotation_between_vectors(&Vector3::x(), &Vector3::y()).unwrap();
-    let _ = Matrix4::rotation_between_unit_vectors(&Vector3::x(), &Vector3::y()).unwrap();
+    let turn =
+        Matrix4::rotation_between_unit_vectors(&UnitVector3::x(), &UnitVector3::y()).unwrap();
+    assert_eq!(turn.transform_direction3(&Vector3::x()), Vector3::y());
     assert_eq!(
-        Matrix4::rotation_between_unit_vectors(&Vector3::x(), &-Vector3::x()),
+        Matrix4::rotation_between_unit_vectors(
+            &UnitVector3::x(),
+            &UnitVector3::from_direction(&-Vector3::x()).unwrap()
+        ),
         Err(Problem::DivideByZero)
     );
 

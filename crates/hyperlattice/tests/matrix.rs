@@ -20,7 +20,7 @@ use common::{abort_signal, frac, r, unknown_zero};
 use hyperlattice::{
     Matrix3, Matrix3TransformKind, Matrix4, Matrix4TransformKind, MatrixDeterminantScheduleHint,
     Point3, Problem, Real, RealSign, SignedAxis4, SignedPermutation4, SymbolicDependencyMask,
-    Vector3, Vector4, ZeroKnowledge,
+    UnitVector3, Vector3, Vector4, ZeroKnowledge,
 };
 
 /// Accepts either a proved zero divisor or an unresolved zero-status error.
@@ -78,7 +78,7 @@ fn dyadic(value: f64) -> Real {
 /// as exact binary values before chord normalization; these are not analytic
 /// helix derivatives. Both resulting vectors are unit vectors, but the fixture's
 /// cross product lacks the cheap nonzero certificate checked by the test.
-fn sampled_helix_tangents() -> (Vector3, Vector3) {
+fn sampled_helix_tangents() -> (UnitVector3, UnitVector3) {
     // Adopt one sampled helix position as three exact binary rational coordinates.
     let point = |index: u32| {
         let t = f64::from(index) * 0.15;
@@ -88,9 +88,10 @@ fn sampled_helix_tangents() -> (Vector3, Vector3) {
             dyadic(f64::from(index) * 0.04),
         ])
     };
-    let incoming = (point(1) - point(0)).normalize_checked().unwrap();
-    let outgoing = (point(2) - point(1)).normalize_checked().unwrap();
-    let bisector = (incoming.clone() + outgoing).normalize_checked().unwrap();
+    let incoming = UnitVector3::from_direction(&(point(1) - point(0))).unwrap();
+    let outgoing = UnitVector3::from_direction(&(point(2) - point(1))).unwrap();
+    let bisector =
+        UnitVector3::from_direction(&(incoming.as_vector() + outgoing.as_vector())).unwrap();
     (incoming, bisector)
 }
 
@@ -128,17 +129,18 @@ fn assert_numerically_maps(rotation: &Matrix4, from: &Vector3, to: &Vector3) {
 /// structural equality of the generated matrices.
 #[test]
 fn rotation_between_vectors_does_not_require_a_structural_axis_certificate() {
-    let (from, to) = sampled_helix_tangents();
+    let (start, end) = sampled_helix_tangents();
+    let (from, to) = (start.as_vector(), end.as_vector());
     // The structural axis normalization alone cannot certify this nonzero
     // cross product; it is not evidence that the vectors are parallel.
-    assert_eq!(from.unit_cross_checked(&to), Err(Problem::UnknownZero));
+    assert_eq!(from.unit_cross_checked(to), Err(Problem::UnknownZero));
 
-    let rotation = Matrix4::rotation_between_vectors(&from, &to).unwrap();
-    assert_numerically_maps(&rotation, &from, &to);
-    let unit = Matrix4::rotation_between_unit_vectors(&from, &to).unwrap();
-    assert_numerically_maps(&unit, &from, &to);
-    let back = Matrix4::rotation_between_unit_vectors(&to, &from).unwrap();
-    assert_numerically_maps(&back, &to, &from);
+    let rotation = Matrix4::rotation_between_vectors(from, to).unwrap();
+    assert_numerically_maps(&rotation, from, to);
+    let unit = Matrix4::rotation_between_unit_vectors(&start, &end).unwrap();
+    assert_numerically_maps(&unit, from, to);
+    let back = Matrix4::rotation_between_unit_vectors(&end, &start).unwrap();
+    assert_numerically_maps(&back, to, from);
 }
 
 /// Checks exact rational alignment, identity and selected antipodal failures on unit fixtures.
@@ -154,26 +156,137 @@ fn rotation_between_unit_vectors_keeps_structural_forms_and_typed_antipodes() {
         (Vector3::z(), pythagorean.clone()),
         (pythagorean.clone(), Vector3::x()),
     ] {
-        let unit = Matrix4::rotation_between_unit_vectors(&from, &to).unwrap();
+        let start = UnitVector3::from_direction(&from).unwrap();
+        let end = UnitVector3::from_direction(&to).unwrap();
+        assert_eq!(start.as_vector(), &from);
+        assert_eq!(end.as_vector(), &to);
+        let unit = Matrix4::rotation_between_unit_vectors(&start, &end).unwrap();
         // Already-unit inputs reach the same retained representation.
         assert_eq!(unit, Matrix4::rotation_between_vectors(&from, &to).unwrap());
         assert_eq!(unit.transform_direction3(&from), to);
         assert!(unit.exact_facts().is_nonempty_exact_rational());
     }
     assert_eq!(
-        Matrix4::rotation_between_unit_vectors(&Vector3::y(), &Vector3::y()).unwrap(),
+        Matrix4::rotation_between_unit_vectors(&UnitVector3::y(), &UnitVector3::y()).unwrap(),
         Matrix4::identity()
     );
     // The unit form has no implicit half-turn axis policy: an antipodal pair
     // is a typed failure, never an arbitrary rotation.
     assert_eq!(
-        Matrix4::rotation_between_unit_vectors(&Vector3::z(), &-Vector3::z()),
+        Matrix4::rotation_between_unit_vectors(
+            &UnitVector3::z(),
+            &UnitVector3::from_direction(&-Vector3::z()).unwrap()
+        ),
         Err(Problem::DivideByZero)
     );
     assert_eq!(
-        Matrix4::rotation_between_unit_vectors(&pythagorean, &-pythagorean.clone()),
+        Matrix4::rotation_between_unit_vectors(
+            &UnitVector3::from_direction(&pythagorean).unwrap(),
+            &UnitVector3::from_direction(&-pythagorean).unwrap()
+        ),
         Err(Problem::DivideByZero)
     );
+}
+
+/// A raw dot of one can hide a turn. In the XZ plane, the target
+/// (1, 0, 3/4) has length 5/4, so the unique minimal turn fixes Y
+/// and has cosine 4/5. Editing the source cannot alter the unit proof.
+#[test]
+fn unit_alignment_needs_normalized_dot_and_independent_coordinates() {
+    let mut target = Vector3::new([r(1), r(0), frac(3, 4)]);
+    assert_eq!(Vector3::x().dot(&target), r(1));
+    let unit = UnitVector3::from_direction(&target).unwrap();
+    target[2] = r(0);
+    assert_eq!(target, Vector3::x());
+    assert_eq!(
+        unit.as_vector(),
+        &Vector3::new([frac(4, 5), r(0), frac(3, 5)])
+    );
+    let rotation = Matrix4::rotation_between_unit_vectors(&UnitVector3::x(), &unit).unwrap();
+    assert_eq!(
+        rotation,
+        Matrix4::new([
+            [frac(4, 5), r(0), frac(-3, 5), r(0)],
+            [r(0), r(1), r(0), r(0)],
+            [frac(3, 5), r(0), frac(4, 5), r(0)],
+            [r(0), r(0), r(0), r(1)],
+        ])
+    );
+    let reverse = Matrix4::rotation_between_unit_vectors(&unit, &UnitVector3::x()).unwrap();
+    assert_eq!(reverse * rotation, Matrix4::identity());
+}
+
+/// Parallel chords of lengths two and three used to produce six times
+/// the identity. A zero direction used to collapse the whole linear block.
+/// Only the general rotation chooses an axis at a half turn.
+#[test]
+fn unit_alignment_separates_parallel_zero_and_opposite_chords() {
+    let a = Vector3::x() * r(2);
+    let b = Vector3::x() * r(3);
+    let start = UnitVector3::from_direction(&a).unwrap();
+    let end = UnitVector3::from_direction(&b).unwrap();
+    assert_eq!(
+        Matrix4::rotation_between_unit_vectors(&start, &end),
+        Ok(Matrix4::identity())
+    );
+    assert_eq!(
+        UnitVector3::from_direction(&Vector3::zero()),
+        Err(Problem::DivideByZero)
+    );
+    let opposite = -b;
+    let antipode = UnitVector3::from_direction(&opposite).unwrap();
+    assert_eq!(
+        Matrix4::rotation_between_unit_vectors(&start, &antipode),
+        Err(Problem::DivideByZero)
+    );
+    let selected = Matrix4::rotation_between_vectors(&a, &opposite).unwrap();
+    assert_eq!(selected.transform_direction3(&a), -a);
+    assert_eq!(selected.transform_direction3(&Vector3::z()), Vector3::z());
+}
+
+/// The same-direction shortcut reuses the proof without another norm.
+/// A sampled bisector still reaches the algebraic fallback exactly once.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn unit_transport_dispatch_reuses_normalization() {
+    use hyperreal::dispatch_trace as trace;
+    let axis = UnitVector3::x();
+    trace::reset();
+    let identity = trace::with_recording(|| Matrix4::rotation_between_unit_vectors(&axis, &axis));
+    let counts = trace::take_trace();
+    assert_eq!(identity, Ok(Matrix4::identity()));
+    assert_eq!(
+        counts.path_count("hyperlattice_vector", "method", "dot3"),
+        1
+    );
+    assert_eq!(counts.layer_count("hyperlattice_vector"), 1);
+    assert_eq!(
+        counts.path_count("hyperlattice_matrix", "constructor", "identity"),
+        1
+    );
+    assert_eq!(
+        counts.path_count(
+            "hyperlattice_matrix",
+            "constructor",
+            "rotation-between-unit-vectors"
+        ),
+        1
+    );
+    assert_eq!(counts.layer_count("hyperlattice_matrix"), 2);
+
+    let (from, to) = sampled_helix_tangents();
+    trace::reset();
+    let rotation = trace::with_recording(|| Matrix4::rotation_between_unit_vectors(&from, &to));
+    let counts = trace::take_trace();
+    assert_eq!(
+        counts.path_count(
+            "hyperlattice_matrix",
+            "rotation-between-unit-vectors",
+            "algebraic-rodrigues"
+        ),
+        1
+    );
+    assert_numerically_maps(&rotation.unwrap(), from.as_vector(), to.as_vector());
 }
 
 /// Checks all-entry exact facts on common thirds and the 4×4 identity.

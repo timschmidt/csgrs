@@ -304,6 +304,8 @@ pub use vector::SharedScaleVec;
 /// Identifies a planar unit basis vector together with its orientation.
 ///
 pub use vector::SignedAxis2;
+/// Retains exact unit length through normalization and read-only access.
+pub use vector::UnitVector3;
 /// Holds an editable pair of exact scalars for planar arithmetic.
 ///
 pub use vector::Vector2;

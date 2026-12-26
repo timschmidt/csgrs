@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Unit directions for rotation (26 December 2026)
+
+Keep [unit directions for rotation](rustdoc-audit.md#unit-directions-for-rotation-26-december-2026).
+The type enforces the length assumption behind the identity shortcut
+and lets a sweep reuse each normalized chord or bisector. The comparison
+uses the same checked normalization and scalar retry on the parent.
+
+Each run alternated eight pairs of local release processes pinned to
+one CPU, without optional features. Each process checked exact outputs
+on every iteration. The turn aligns positive X with the direction of
+`(4, 0, 3)`. Percentages compare median elapsed times.
+
+| Operation | 2,000 calls | 10,000 calls | Allocation requests per 10,000 calls in both revisions |
+| --- | ---: | ---: | ---: |
+| Normalize | −0.01% | +0.43% | 0 |
+| Align X with X | −22.60% | +0.32% | 0 |
+| Turn with prebuilt directions | −1.88% | −5.61% | 1,440,029 totaling 94,721,864 bytes |
+| Normalize and turn | −1.93% | −6.39% | 1,440,000 totaling 94,720,000 bytes |
+
+The identity result varied substantially between runs. These timings
+do not establish a speedup. Requested bytes do not measure peak memory.
+Hyperlattice object text grew from 969,516 to 970,962 bytes with 1,120
+data bytes in both. The 10,000-call development executable grew from
+6,442,760 to 6,443,816 bytes. Neither measurement estimates shipped
+image size.
+
 ### Affine frames and dot products (26 December 2026)
 
 Keep the [frame dot-product operations](rustdoc-audit.md#affine-frames-and-dot-products-26-december-2026).
