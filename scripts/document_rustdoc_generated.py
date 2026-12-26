@@ -10,6 +10,8 @@ Use --verify-index to check the rendered HTML companion beside the
 crate directories in the original or verified copy.
 The input pages stay unchanged. Supplementary notes supply no coverage to
 check_rustdoc_derived.py. Run that checker separately for all raw gaps.
+Use a fresh HTML tree. Local Eq assertions on unlisted defining pages or,
+with --exports, extra owner copies indicate mismatched inputs.
 """
 
 import argparse
@@ -27,7 +29,7 @@ import tomllib
 from urllib.parse import quote
 
 from check_rustdoc_derived import (
-    DESCRIBE, DESCRIPTORS, EQ_CHECKS, MemberDocs, derived_definitions, export_targets,
+    DESCRIBE, DESCRIPTORS, EQ_CHECKS, MemberDocs, derived_definitions, export_targets, unlisted_eq_errors,
 )
 
 
@@ -357,6 +359,8 @@ def crate_notes(report, root, annotations, *, exports):
     """Bind each supported definition to one unique, source-matched section."""
     index = report["index"]
     crate = index[str(report["root"])]["name"]
+    if not (root / crate).resolve().is_relative_to(root.resolve()):
+        raise ValueError(f"crate outside documentation tree {crate}")
     rows = defaultdict(dict)
     for kind in ("function", "assoc_type"):
         pages = defaultdict(list)
@@ -371,6 +375,9 @@ def crate_notes(report, root, annotations, *, exports):
                 raise ValueError(f"{crate} invalid export listing: {errors[0]}")
             for page, owner in copies.items():
                 pages[page] = pages[owners[owner]]
+        if kind == "function":
+            for error in unlisted_eq_errors(report, root / crate, pages, exports=exports):
+                raise ValueError(error)
         for page, entries in pages.items():
             path = root / crate / page
             if not path.resolve().is_relative_to(root.resolve()):
@@ -410,6 +417,9 @@ def crate_notes(report, root, annotations, *, exports):
                     ))
                 url = quote(f"{crate}/{page.as_posix()}") + "#" + quote(anchor)
                 rows[title][trait, name] = (url, note)
+            if kind == "function":
+                for error in parser.unexpected_eq(page, crate, (key for key, _, _ in entries)):
+                    raise ValueError(error)
     for title, entries in rows.items():
         bindings = set(entries) - EQ_CHECKS
         if bindings and bindings != MEMBERS:

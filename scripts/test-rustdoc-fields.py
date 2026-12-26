@@ -472,6 +472,64 @@ class DerivedMethodTests(unittest.TestCase):
             error, = check_pages(pages, directory)
             self.assertIn("unexpected local Eq::assert_receiver_is_total_eq", error)
 
+    def test_missing_eq_owner_cannot_publish_a_partial_companion(self):
+        """One inventoried assertion cannot cover a second owner in a mixed build."""
+        html = self.eq_reference_fixture()
+        self.report["paths"]["12"] = dict(self.report["paths"]["8"], path=["geometry", "Second"])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "html"
+            crate = root / "geometry"
+            (crate / "root").mkdir(parents=True)
+            (crate / "root/enum.Root.html").write_text(html)
+            inventory = root.parent / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            page = crate / "enum.Second.html"
+            output = root.parent / "annotated"
+            for name in ("assert_fields_are_eq", "assert_receiver_is_total_eq"):
+                local = html.replace("assert_fields_are_eq", name).replace("root.rs", "second.rs")
+                page.write_text(local.replace("geometry/second.rs", "core/cmp.rs"))
+                self.assertIn("Root::assert_fields_are_eq", reference([inventory], root))
+                page.write_text(local)
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "enum.Second.html.*" + name):
+                    reference([inventory], root, annotated_root=output)
+                self.assertFalse(output.exists())
+                self.assertEqual(page.read_text(), local)
+
+    def test_unlisted_assertion_beside_a_valid_one(self):
+        """A stale second signature on a checked page must also prevent publication."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            extra = html[html.index("<details"):].replace("assert_fields_are_eq", "assert_receiver_is_total_eq")
+            page.write_text(html + extra)
+            with self.assertRaisesRegex(ValueError, "unexpected local Eq::assert_receiver_is_total_eq"):
+                reference([inventory], root)
+
+    def test_unlisted_assertion_without_inventory_methods(self):
+        """Diagnose the stray local method even when the inventory contains no others."""
+        html = self.eq_reference_fixture()
+        self.report["index"]["2"]["inner"]["impl"]["items"] = []
+        del self.report["index"]["3"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(html)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            checker = Path(__file__).with_name("check_rustdoc_derived.py")
+            result = subprocess.run([sys.executable, "-B", checker, inventory, root / "geometry"],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("enum.Root.html unexpected local Eq::assert_fields_are_eq", result.stdout)
+            self.assertIn("0 defining pages, 1 error\n", result.stdout)
+            with self.assertRaisesRegex(ValueError, "unexpected local Eq"):
+                reference([inventory], root)
+
     def test_hidden_signature_has_no_description(self):
         """A hidden compiler method with only a stability notice remains undocumented."""
         self.report["paths"]["7"]["path"][-1] = "Eq"
@@ -1011,6 +1069,12 @@ class DerivedMethodTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "root/index.html"):
                 reference([inventory], root, exports=True)
             listing.write_text(entry + '<dt><a class="mod" href="root/index.html">root</a></dt>')
+            stale = crate / "enum.Stale.html"
+            stale.write_text(html)
+            self.assertNotIn("Stale", reference([inventory], root))
+            with self.assertRaisesRegex(ValueError, "enum.Stale.html.*unexpected local Eq"):
+                reference([inventory], root, exports=True)
+            stale.unlink()
             output = root.parent / "annotated"
             self.assertNotIn("geometry::Heap", reference([inventory], root))
             notes = reference([inventory], root, exports=True, annotated_root=output)

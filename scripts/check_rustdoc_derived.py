@@ -18,8 +18,9 @@ section ID and prose. The source location, member name and trait link
 identify it even when its body has no prose. This keeps hidden compiler
 methods visible as gaps and detects duplicate signatures with a single
 description.
-On checked method pages, reject local Eq field assertions absent from
-the inventory. This catches some mixed hidden and ordinary builds.
+Reject local Eq field assertions absent from the inventory, including
+owners with no expected methods. With --exports this includes leftover
+nominal pages in the crate directory. Use a fresh HTML tree.
 This does not change the direct-doc counts in check_rustdoc_items.py
 or assess whether the type explains the semantics of the derived operation.
 Exit 1 for missing pages, mismatched listings, headings, signature
@@ -216,22 +217,22 @@ class MemberDocs(HTMLParser):
             if label == method and (not types or types == header):
                 yield anchor, prose
 
-    def unexpected_eq(self, expected):
+    def unexpected_eq(self, page, crate, expected):
         """Find local compiler checks omitted by a stale or ordinary inventory.
 
         A fieldless derive can inherit the default method. Its source belongs to
         core, so the trait link alone does not identify a local definition.
         """
-        roots = {"/src/" + source.split("/")[2] + "/" for source, *_ in expected}
+        root = f"/src/{crate}/"
         known = {(source, method) for source, trait, method, _ in expected
                  if (trait, method) in EQ_CHECKS}
         for source, link, *_ in self.members:
             method = link.rsplit(".", 1)[-1]
             if (("core::cmp::Eq", method) in EQ_CHECKS
                     and link.endswith("/core/cmp/trait.Eq.html#method." + method)
-                    and any(root in source for root in roots)
+                    and root in source
                     and not any(method == name and source.endswith(path) for path, name in known)):
-                yield method, source
+                yield f"{page} unexpected local Eq::{method} at {source}"
 
     @classmethod
     def read(cls, path, *, associated_types):
@@ -490,6 +491,38 @@ def export_pages(report, directory, mode, methods, types):
     return selected(methods), selected(types), errors
 
 
+def unlisted_eq_errors(report, directory, pages, *, exports):
+    """Check the reverse direction when an owner has no expected method page.
+
+    A different compiler may omit the local Eq assertion entirely. Inspect
+    defining paths from JSON, or every nominal page in a fresh export tree.
+    Rustdoc also links to default methods from core, so a trait URL alone
+    only selects candidates for the same source check used on listed pages.
+    """
+    root = report["index"][str(report["root"])]
+    if exports:
+        candidates = (path for path in directory.rglob("*.html")
+                      if path.name.partition(".")[0] in TYPE_KINDS)
+    else:
+        candidates = (directory.joinpath(*info["path"][1:-1], item_filename(info["kind"], info["path"][-1]))
+                      for info in report["paths"].values()
+                      if info["crate_id"] == root["crate_id"] and info["kind"] in TYPE_KINDS)
+    tree = directory.resolve()
+    for path in sorted(candidates):
+        page = path.relative_to(directory)
+        if page in pages or not path.is_file():
+            continue
+        if not path.resolve().is_relative_to(tree):
+            raise ValueError(f"owner outside documentation tree {page}")
+        html = path.read_bytes()
+        if b"trait.Eq.html#method." not in html:
+            continue
+        parser = MemberDocs(associated_types=False)
+        parser.feed(html.decode("utf-8"))
+        parser.close()
+        yield from parser.unexpected_eq(page, root["name"], ())
+
+
 def check_pages(pages, directory, *, associated_types=False, check_titles=False):
     """Check the local section ID separately from the defining link and prose."""
     errors = []
@@ -502,8 +535,8 @@ def check_pages(pages, directory, *, associated_types=False, check_titles=False)
         if check_titles and parser.titles != [page.name]:
             errors.append(f"{page} missing or mismatched type heading")
         if not associated_types:
-            for method, location in parser.unexpected_eq(expected):
-                errors.append(f"{page} unexpected local Eq::{method} at {location}")
+            for crate in {source.split("/")[2] for source, *_ in expected}:
+                errors.extend(parser.unexpected_eq(page, crate, expected))
         for (source, trait, method, types), count in sorted(expected.items()):
             matches = list(parser.matches(source, trait, method, types))
             signatures = len(matches)
@@ -535,9 +568,10 @@ def main():
         listing_errors = []
         if args.exports:
             pages, types, listing_errors = export_pages(report, args.directory, args.exports, pages, types)
-        if not pages and not types and not listing_errors:
-            raise ValueError("no automatically derived methods or associated types in this view")
         errors = check_pages(pages, args.directory, check_titles=bool(args.exports))
+        errors.extend(unlisted_eq_errors(report, args.directory, pages, exports=args.exports))
+        if not pages and not types and not listing_errors and not errors:
+            raise ValueError("no automatically derived methods or associated types in this view")
         type_errors = check_pages(types, args.directory, associated_types=True,
                                   check_titles=bool(args.exports))
     except (OSError, KeyError, TypeError, ValueError) as error:
@@ -548,13 +582,14 @@ def main():
         ("methods", pages, errors),
         ("associated types", types, type_errors),
     ):
-        if not groups:
+        if not groups and not failures:
             continue
         for error in failures:
             print(error)
         total = sum(entries.total() for entries in groups.values())
+        noun = "error" if len(failures) == 1 else "errors"
         print(f"checked {total} derived {label} on {len(groups)} {view} pages, "
-              f"{len(failures)} errors")
+              f"{len(failures)} {noun}")
     for error in listing_errors:
         print(error)
     if listing_errors:

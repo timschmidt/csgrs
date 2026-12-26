@@ -183,6 +183,12 @@ different root exits 2. The report exposes the filename as `root_source`
 or null when unavailable. Separate workspaces, feature sets and profiles
 still need distinct artifacts when their root paths coincide.
 
+Copy JSON files before reusing a Cargo target directory. Moving
+`target/doc` can leave saved inventories hard-linked to Cargo's
+output. A later feature build can then replace the contents of the
+earlier inventory. For comparisons, record the hash of each copy
+and check it again after the last build.
+
 To check for files missing from the build, pass `--require-source-tree`
 with the directory containing the crate root. For example, run
 `python3 scripts/check_rustdoc_items.py TEST.json --require-source-tree crates/hypercurve/src --json`
@@ -474,11 +480,20 @@ generator's Markdown subset. It skips navigation, styling, general HTML
 validation and unrelated pages.
 
 Run the raw checker separately. Supplementary prose never changes its
-counts. It verifies the displayed member name as well as the trait link.
-It also flags an unexpected local `Eq` assertion on a checked method page.
-That catches some mixed builds. Inherited default methods sourced from
-`core` are distinct from locally generated checks. A clean result alone
-cannot establish that all inputs came from the same configuration.
+counts. Both tools verify the displayed member name and trait link.
+They also look for local `Eq` assertions missing from the inventory,
+including on types with no expected generated methods. In defining
+mode they check nominal type paths from JSON. With `--exports` they
+also inspect unlisted struct, enum and union pages under each supplied
+crate directory. A leftover copy with a local assertion can therefore
+fail the check. Rebuild both formats from the same revision, compiler
+and feature selection in fresh output directories.
+
+Inherited defaults point to `core` source and need no local assertion
+note. This distinction matters when one compiler generates a method
+for a fieldless type and another inherits the default. The check uses
+Rustdoc's source and trait links. It cannot detect an owner missing
+from both inputs or establish that two entire builds match.
 
 Rust 1.88 emits `#[automatically_derived]` as text in JSON and generates
 `Eq::assert_receiver_is_total_eq` even for some fieldless types. Later
@@ -65007,11 +65022,98 @@ Local evidence branch `rustdoc-segment-20261226` at
 `docs/evidence/2026-12-26-segment`
 (173 files, 1,328,564 bytes, digest `ca5bec6e3c2817947e1776242e776204207f9686ac1f802ca167a3f1cc9e5aeb`).
 
+## Generated equality checks across all library targets (26 December 2026)
+
+**Failure and scope.** At `f675c119be820e4add14226adc5beb8e3f1e7d8c`
+the companion accepted nightly Hyperlimit JSON with Rust 1.95.0 HTML.
+It listed 23 local equality checks and omitted 56. Both builds used
+all features, private and hidden items. The older compiler emitted a
+local method on fieldless types where this nightly inherited a default.
+A smaller fixture varied the derive on a second struct while retaining
+a valid first struct and an inline export. One correct note hid two
+omissions in the export view.
+
+Reviewed the source, trait, section, owner and export checks in
+`scripts/check_rustdoc_derived.py` and the companion pipeline in
+`scripts/document_rustdoc_generated.py` under P35–P37. Both tools
+now check the reverse direction for local equality assertions. The
+raw checker also diagnoses a stray method when JSON expects no
+generated methods at all. The companion rejects a mismatch before
+publishing a copy. Defining mode covers nominal paths from JSON.
+Export mode also scans nominal HTML pages absent from that list.
+The source link distinguishes a local assertion from a default in
+`core`. Missing pages in both inputs, matching names with different
+field types and unsupported generator formats remain outside this proof.
+
+**Library checks.** Matched all 46 compiler roots to the library table
+and checked the table against tracked manifests. Nightly `8006091eb`
+built ordinary public and private HTML plus private JSON with Rustdoc
+warnings denied. The counts below include inlined copies for rendered
+methods and associated types. Declarations are private JSON counts,
+excluding implementation members and re-exports. All ordinary rendered
+derived-member checks passed, including listing and source checks.
+
+| Targets and Cargo features | Declarations with direct prose | Public methods | Private methods | Associated types per view |
+| --- | ---: | ---: | ---: | ---: |
+| 26 workspace libraries, no defaults | 50,440/50,440 | 7,912 | 12,592 | 0 |
+| 26 workspace libraries, defaults | 51,146/51,146 | 7,978 | 12,693 | 0 |
+| 26 workspace libraries, all | 61,541/61,541 | 10,809 | 15,953 | 148 |
+| 20 additional libraries, all | 2,554/2,555 | 506 | 1,035 | 0 |
+
+The additional builds include eight Wasm consumers on
+`wasm32-unknown-unknown`. The others used x86-64 Linux. Verified
+85 pinned exactCorelib inputs, supplied MPFR and ALSA development
+files in scratch and used the local Alumina checkouts. External
+`alumina-runtime` emitted a deprecation warning for `fetch_update`.
+The Voxelis flag macro accounts for one missing tuple field description
+and 18 other missing direct trait implementation descriptions.
+Verified its 19 reference entries on both pages. Attached prose on
+compiler-generated members and inherited trait prose remain separate.
+
+With hidden items enabled, the all-feature checks on all 46 libraries
+found 1,095 rendered equality assertions without direct prose. Matched
+every affected page to an annotated note and verified the rendered
+indexes. The workspace portion had 1,005 checks plus 96 WebAssembly
+binding notes. The no-default workspace had 745 checks. None of these
+notes change the raw counts. For the matched all-feature workspace,
+all 25,768 files in the published copy were byte-identical to the
+parent's copy. One publication took 65.47 seconds before and 87.76
+seconds after adding the reverse scan. Verification took 62.86 and
+85.13 seconds respectively. These single observations include
+concurrent builds and provide no general timing bound.
+
+**Regression and replay.** Reviewed the affected fixtures in
+`scripts/test-rustdoc-fields.py`. All 57 tests passed. The two-owner
+corpus accepted 16 matched and rejected 16 mixed pairs across defining
+and export views on Rust 1.88.0, 1.95.0, 1.98.1 and nightly. The
+original mixed Hyperlimit builds now fail in both views. The 79 local
+assertions on matching Rust 1.95.0 inputs all received notes. Also
+passed six expanded-test checker tests and 17 scope tests.
+
+Discarded the initial ordinary inventories after the Hypertri export
+check detected a mismatch. Moving the doc directory preserved hard
+links. Later Cargo builds changed earlier JSON, including Hypertri's
+all-feature declaration count from 795 to 513. Rebuilt and checked
+78 independent workspace JSON copies against their saved hashes after
+the final build. Repeated all three workspace comparisons and 30
+crate-specific documentation checks. Replayed the three scripts and
+guide revision from the parent before this entry. No Rust or library
+API changes. Full CI was waived. Library inventories do not establish
+line-by-line review of every file, non-library targets or other
+feature combinations.
+
+Local evidence branch `rustdoc-derived-20261226` at
+`846dfd6a14d1da31d655edbc06c320067dfa45c3` retains
+`docs/evidence/2026-12-26-derived`
+(116 files, 654,595 bytes, digest `442b8d4da95b09c48a569036ae7c835b10e920989d12162fa9329061c6cbc846`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
-inventory.
+inventory. Extend the [library checks](#generated-equality-checks-across-all-library-targets-26-december-2026)
+to non-library targets and compare rendered payload types when field
+names alone cannot distinguish builds.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
 Follow optional Sturm and GCD results in remaining resultants and
