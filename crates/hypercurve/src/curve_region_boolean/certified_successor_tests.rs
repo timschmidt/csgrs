@@ -1090,6 +1090,13 @@ fn sibling_circle_tangency_preserves_half_chart_and_finite_range_ownership() {
                                 assert_eq!(TANGENT_FAILURE.get(), None);
                                 assert_eq!(attempt.err(), Some(context.blocked_pair(pair, reason)));
                             }
+                            let refused = crate::storage::with_refused_workspace(1, 0, || {
+                                context.pair_result(pair)
+                            });
+                            assert_eq!(
+                                refused.unwrap_err(),
+                                context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+                            );
                             let retry = context.pair_result(pair).unwrap();
                             assert_eq!(retry.contacts, result.contacts);
                             assert!(retry.blockers.is_empty());
@@ -10760,13 +10767,13 @@ fn disk_and_tangent_cap(policy: &CurveContext) -> [CurveRegion2; 2] {
 }
 
 thread_local! {
-    /// Replace one endpoint proof (zero) or the following curvature proof
+    /// Replace one adjacency or endpoint proof (zero) or the following curvature proof
     /// (one). A fresh query sees the original evidence, including caches.
     static TANGENT_FAILURE: std::cell::Cell<Option<(usize, UncertaintyReason)>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// Substitute a single decision at the circle/parallel pair boundary.
+/// Substitute one strict adjacency or tangent decision at a circle pair boundary.
 pub(super) fn tangent_proof<T>(
     result: CurveResult<Classification<T>>,
 ) -> CurveResult<Classification<T>> {

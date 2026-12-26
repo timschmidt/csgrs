@@ -66588,15 +66588,71 @@ Local evidence branch `rustdoc-finite-20261226` at
 `docs/evidence/2026-12-26-finite`
 (54 files, 286,270 bytes, digest `e9a25c04e6b95351422d571b0fa32456fdf7028551c2aff4edbaafa1131824a1`).
 
+## Finite endpoint isolation and circle tangency (26 December 2026)
+
+**Scope.** On `c55a816db`, reviewed the circle/chord proof chain under
+P6, P8–9, P14–15, P17–20 and P35–37. Read the Hypercurve test files
+`bezier_offset/conversion_tests/chord_tangents.rs` and
+`curve_region_boolean/certified_successor_tests/chord_shortcuts.rs`.
+Other checks cover the touched methods and fixtures, their consumers
+in `curve_region_boolean/pair_kernels.rs` and the two argument orders
+in `bezier_region/offset_joins.rs`.
+
+**Reproduction.** A left unit semicircle ends at (0,−1). The next
+edge reaches (0,0), so no second cut lies on that segment. Extending
+the same support from the origin to (0,2) must retain (0,1). The old
+Boolean shortcut reported no contact. Extending from (0,−2) instead
+reached a topology error after inventing tangency. Independently, the
+upper unit semicircle at (1,0) points up. Crossing its tangent with
+the inward radius gave zero on concentric replay instead of positive.
+
+**Repair.** In `bezier_offset/cusp_semicircle/fragment.rs`, separated
+a proof about the tangent line from the finite test by convexity
+or radial departure. Only the former authorizes transferring a
+tangent to another chord or a concentric circle. Construction proofs
+consume both qualifications. A refused strict proof or refined bound
+blocks the Boolean pair. The contact converter takes an exact-size
+iterator and reserves the result before publication. The parent
+missed a refused slot. The remaining blocker lists and allocations
+inside individual contacts still need review.
+
+**Regression.** Verified the exact transverse contacts and signs,
+including the opposite operand order, and checked the reconstructed
+quarter and half disks under both policies. Checked inward and
+outward cross signs at offset radius 1/2 and excluded the incorrect
+tangent dispatch. Exercised qualification on each operand, denied
+work, injected strict proof failures, refused contact storage and
+retries using the original evidence.
+
+**Checks.** Passed 261 distinct all-feature units, 28 default cases,
+66 Hypercurve integration cases, 16 HyperBREP face chart cases and
+13 doctests. Matched 3,244 documented Hypercurve tests to the binary.
+The all-feature inventories counted 13,016 documented declarations
+and 14,125 with test helpers. Checked eight private methods in HTML,
+2,321 private and 671 public rendered derived methods and 6,877
+linked pages across both crates. Negative controls detected missing
+prose and missing test modules. Workspace formatting, stable Clippy
+on both crates, Hypercurve WASI test compilation, ten inventory
+tests and public and private Rustdoc passed. Cargo still warns about
+two comparison dependencies and nightly check about three deep trait
+proofs. Full CI was waived. No WASI execution, cost comparison or
+repository-wide coverage claim.
+
+Local evidence branch `rustdoc-adjacent-20261226` at
+`24f09ad3fca80485ee94a4dcda807f68b109b5f0` retains
+`docs/evidence/2026-12-26-adjacent`
+(65 files, 292,749 bytes, digest `fa04919739d0e0b8e118bab83fdf99385c226b8aa33830b5f9edafdd7c6ba636`).
+
 ## Next work
 
-Follow [finite chord intersections](#finite-chord-intersections-and-qualified-tangents-26-december-2026)
-into `authored_adjacent_chord_is_structurally_endpoint_only` in
-`bezier_offset/cusp_semicircle/fragment.rs` and both callers in
-`curve_region_boolean/pair_kernels.rs`. Check the strict comparisons
-against `Decided(true)` and error attribution on refusal. Review the
-remaining vectors and endpoint append for linear Bézier, rational
-and circle pairs. Check line-fit refusal outside pair discovery.
+The isolated line probe in [the tangency record](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
+denied the three-slot affine control projection. The prepared context
+cached false, then kept returning false while a fresh strict fit on
+the same curve succeeded. Follow this through `strict_line_image_only`,
+`regularized_incident_ray_sectors`, both reconstruction loops and the
+circle/rational dispatch trace in `curve_region_boolean/pair_kernels.rs`.
+Check the remaining vectors and endpoint append for linear Bézier,
+rational and circle pairs, including geometric blocker lists.
 Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
 when investigating compiler trait depth.
 

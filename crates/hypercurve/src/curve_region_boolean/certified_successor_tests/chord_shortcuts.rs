@@ -209,3 +209,163 @@ fn adjacent_straight_supports_preserve_refusal_and_retry() {
         }
     }
 }
+
+/// A left unit semicircle ends at (0,−1). Its closing radius reaches
+/// only the origin, but the same supporting line on a second operand
+/// crosses both circle ends. Neither contact is tangent.
+#[test]
+fn finite_radius_does_not_certify_a_tangent_support() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = decided_ok(
+            BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
+                QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0))
+                    .parallel_left(Real::zero())
+                    .unwrap(),
+                BezierParameter2::Exact(r!(1 / 2)).into(),
+                Real::one(),
+                false,
+                &policy,
+            ),
+        )
+        .unwrap();
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let through = crate::BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            pt!(0, -2).into(),
+            pt!(0, 2).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveY,
+            &policy,
+        );
+        let radius = through
+            .chord_between_certified_ordered_support_points(
+                pt!(0, -1).into(),
+                pt!(0, 0).into(),
+                &policy,
+            )
+            .unwrap();
+        assert!(radius.shares_retained_support(&through));
+        assert!(decided_ok(arc.certified_adjacent_chord_is_endpoint_only(
+            &radius, false, &policy
+        )));
+        let line = |start, end| {
+            whole(QuadraticBezier2::from_line_segment(
+                LineSeg2::try_new(start, end).unwrap(),
+            ))
+        };
+        let cap = material_loop(
+            &policy,
+            vec![
+                BezierSplitFragment2::AlgebraicCuspSemicircle(arc),
+                BezierSplitFragment2::AlgebraicChord(radius),
+                line(pt!(0, 0), pt!(1, 0)),
+                line(pt!(1, 0), pt!(0, 1)),
+            ],
+        );
+        let unary = CurveRegionBooleanContext::try_new_unary(&cap, &policy).unwrap();
+        let adjacent = unary
+            .data
+            .pairs
+            .iter()
+            .find(|pair| pair.first_carrier_index == 0 && pair.second_carrier_index == 1)
+            .unwrap();
+        after_denial(|| {
+            assert_eq!(
+                unary.pair_result(adjacent).unwrap_err(),
+                unary.blocked_pair(adjacent, UncertaintyReason::BudgetExhausted)
+            )
+        });
+        for reason in [
+            UncertaintyReason::BudgetExhausted,
+            UncertaintyReason::StorageUnavailable,
+        ] {
+            TANGENT_FAILURE.set(Some((0, reason)));
+            let refused = unary.pair_result(adjacent);
+            assert_eq!(TANGENT_FAILURE.get(), None);
+            assert_eq!(refused.unwrap_err(), unary.blocked_pair(adjacent, reason));
+        }
+        let seeded = unary.pair_result(adjacent).unwrap();
+        assert!(
+            seeded.contacts.is_empty() && seeded.blockers.is_empty() && seeded.overlaps.is_empty()
+        );
+        for bottom in [0, -2] {
+            let extended = through
+                .chord_between_certified_ordered_support_points(
+                    pt!(0, bottom).into(),
+                    pt!(0, 2).into(),
+                    &policy,
+                )
+                .unwrap();
+            let triangle = material_loop(
+                &policy,
+                vec![
+                    BezierSplitFragment2::AlgebraicChord(extended),
+                    line(pt!(0, 2), pt!(-2, 0)),
+                    line(pt!(-2, 0), pt!(0, bottom)),
+                ],
+            );
+            for (first, second, circle_index, chord_index) in
+                [(&cap, &triangle, 0, 4), (&triangle, &cap, 3, 0)]
+            {
+                let context = CurveRegionBooleanContext::try_new(first, second, &policy).unwrap();
+                let pair = context
+                    .data
+                    .pairs
+                    .iter()
+                    .find(|pair| {
+                        pair.first_carrier_index == circle_index.min(chord_index)
+                            && pair.second_carrier_index == circle_index.max(chord_index)
+                    })
+                    .unwrap();
+                let query = || context.pair_result(pair);
+                let result = certified(crate::policy::resolve_certified_value(&policy, |_| {
+                    query().unwrap()
+                }));
+                assert!(result.blockers.is_empty() && result.overlaps.is_empty());
+                assert_eq!(result.contacts.len(), if bottom == 0 { 1 } else { 2 });
+                for (point, positive) in [(pt!(0, 1), false), (pt!(0, -1), true)] {
+                    if positive && bottom == 0 {
+                        continue;
+                    }
+                    let contact = result
+                        .contacts
+                        .iter()
+                        .find(|contact| {
+                            contact.tangent_cross_is_positive()
+                                == Some(positive == (circle_index < chord_index))
+                        })
+                        .unwrap();
+                    assert!(contact.is_certified_transverse());
+                    assert_same_point(contact.point().unwrap(), &point.into(), &policy);
+                }
+                assert!(context.build_intersection_evidence().unwrap().is_complete());
+                // The triangle covers the left half disk above its base.
+                // Reconsume the selected half or quarter disk as a region.
+                let clipped = certified(
+                    first
+                        .boolean_region_with_policy(second, BooleanOp::Intersection, &policy)
+                        .unwrap(),
+                );
+                assert_eq!(clipped.boundary_loops().len(), 1);
+                use crate::RegionPointLocation::{Boundary, Inside, Outside};
+                for (point, location) in [
+                    (pt!(-1, 0), Boundary),
+                    (pt!(0, 1), Boundary),
+                    (pt!(r!(-1 / 2), r!(1 / 2)), Inside),
+                    (
+                        pt!(r!(-1 / 2), r!(-1 / 2)),
+                        if bottom == 0 { Outside } else { Inside },
+                    ),
+                    (pt!(r!(1 / 4), r!(1 / 4)), Outside),
+                ] {
+                    assert_eq!(
+                        certified(
+                            clipped
+                                .classify_point_with_policy(&point.into(), &policy)
+                                .unwrap()
+                        ),
+                        Classification::Decided(location)
+                    );
+                }
+            }
+        }
+    }
+}

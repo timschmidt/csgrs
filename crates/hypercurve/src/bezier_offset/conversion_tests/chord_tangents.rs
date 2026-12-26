@@ -382,3 +382,95 @@ fn diameter_secant_replays_chord_qualification() {
         assert_eq!(crate::test_support::qualified_replay(cross), sign);
     }
 }
+
+/// At (1,0) the upper unit arc points up. Both the inward radius and
+/// the outward continuation have one shared endpoint, yet their cross
+/// signs differ. Positive concentric radii preserve those signs.
+#[test]
+fn radial_adjacency_preserves_concentric_cross_signs() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(
+            synthetic_independent_unit_cusp_semicircle(&policy),
+            &policy,
+        );
+        let offset = decided_ok(arc.offset_left(&r!(1 / 2), &policy)).unwrap();
+        let point = decided_ok(arc.endpoint_point_evidence(true, &policy)).unwrap();
+        for (end, sign) in [
+            (pt!(0, 0), RealSign::Positive),
+            (pt!(2, 0), RealSign::Negative),
+        ] {
+            let chord = decided_ok(BezierAlgebraicChord2::try_new(
+                point.clone(),
+                end.into(),
+                &policy,
+            ));
+            assert!(decided_ok(arc.certified_adjacent_chord_is_endpoint_only(
+                &chord, true, &policy
+            )));
+            assert_eq!(
+                decided_ok(
+                    arc.endpoint_tangent_cross_algebraic_chord(true, &chord, false, &policy)
+                ),
+                sign
+            );
+            let replay = || {
+                offset.endpoint_tangent_cross_algebraic_chord_from_source(
+                    &arc, true, &chord, false, &policy,
+                )
+            };
+            assert!(!decided_ok(
+                arc.certified_adjacent_chord_tangency(&chord, true, &policy)
+            ));
+            #[cfg(feature = "dispatch-trace")]
+            let recording = {
+                hyperreal::dispatch_trace::reset();
+                hyperreal::dispatch_trace::recording_scope()
+            };
+            assert_eq!(decided_ok(replay()), sign);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                drop(recording);
+                assert_eq!(
+                    hyperreal::dispatch_trace::take_trace().path_count(
+                        "hypercurve",
+                        "selected-circle-chord-tangent",
+                        "concentric-authored-adjacency"
+                    ),
+                    0
+                );
+            }
+        }
+    }
+}
+
+/// A retained fillet bit can settle adjacency only after the selected
+/// arc and the neighboring chord have both supplied their qualifications.
+#[test]
+fn authored_tangent_replays_each_operand_qualification() {
+    let policy = CurveContext::APPROXIMATE_512;
+    for qualify_arc in [true, false] {
+        let arc = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+            let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+            if qualify_arc {
+                policy.observe_approximate_512();
+            }
+            BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy)
+                .with_certified_tangent_endpoints()
+        })
+        .into_unverified();
+        let chord = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+            if !qualify_arc {
+                policy.observe_approximate_512();
+            }
+            decided_ok(BezierAlgebraicChord2::try_new(
+                pt!(1, -1).into(),
+                pt!(1, 0).into(),
+                &policy,
+            ))
+        })
+        .into_unverified();
+        assert!(crate::test_support::qualified_replay(|| {
+            arc.retained_authored_chord_tangency(&chord, true, &policy)
+        }));
+    }
+}

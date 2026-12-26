@@ -2687,14 +2687,12 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 policy,
             );
         };
-        // The offset kernel invokes this predicate only for neighboring
-        // source fragments.  Their authored adjacency is stronger than two
-        // independently reconstructed direction fields: once the source
-        // circle and chord certify their unique tangent endpoint, a
-        // concentric target circle has the same tangent line.  Consume that
-        // exact topology before attempting a selected-field zero predicate.
+        // The common normal transports a proved tangent direction to
+        // the concentric circle. A finite bevel may meet the source at
+        // just one endpoint with a nonzero cross, so isolation alone
+        // cannot authorize this shortcut.
         let adjacent = policy.strict_predicate_pass(|| {
-            source.certified_adjacent_chord_is_endpoint_only(chord, start_endpoint, policy)
+            source.certified_adjacent_chord_tangency(chord, start_endpoint, policy)
         })?;
         if decided!(optional_predicate(adjacent), Ok) == Some(true) {
             #[cfg(feature = "dispatch-trace")]
@@ -3549,23 +3547,52 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Ok(crate::policy::classification_after_work(equal))
     }
 
-    /// Recognizes only retained-provenance tangent adjacency. A miss must
-    /// enter the authoritative circle/chord kernel instead of turning this
-    /// optional Boolean shortcut into another intersection engine.
-    pub(crate) fn authored_adjacent_chord_is_structurally_endpoint_only(
+    /// Match the parallel source and its scalar cut to a recorded
+    /// tangent on the chord. A different or unresolved cut allows the
+    /// next certificate. Refused work prevents using a later match.
+    fn retains_parallel_tangency(
+        chord: &BezierAlgebraicChord2,
+        parallel: &BezierParallel2,
+        parameter: &CurveParameter2,
+    ) -> Classification<bool> {
+        if let Some(cut) = parameter.scalar() {
+            for contact in chord.parallel_tangent_contacts() {
+                if contact.parallel().source() == parallel.source()
+                    && decided!(decided_after_work(compare_reals(
+                        contact.parameter(),
+                        cut,
+                        &CurveContext::STRICT,
+                    ))) == Some(std::cmp::Ordering::Equal)
+                {
+                    return Classification::Decided(true);
+                }
+            }
+        }
+        decided_after_work(false)
+    }
+
+    /// Test the construction certificates of a known authored neighbor.
+    /// A match proves tangency of the whole supporting line at the
+    /// shared endpoint. A miss leaves geometric proofs available.
+    /// Consume both qualifications even for a retained endpoint bit.
+    pub(crate) fn retained_authored_chord_tangency(
         &self,
         chord: &BezierAlgebraicChord2,
         shared_circle_start: bool,
         policy: &CurveContext,
-    ) -> CurveResult<bool> {
-        self.validate_policy(policy)?;
-        chord.validate_policy(policy)?;
+    ) -> CurveResult<Classification<bool>> {
+        decided!(self.admit_endpoint_chord(chord, policy)?, Ok);
+        if self.certified_tangent_endpoint(shared_circle_start)
+            && !self.selected_chord_normal_contact_endpoint(shared_circle_start)
+        {
+            return Ok(Classification::Decided(true));
+        }
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(parameter) =
             self.endpoint_parameter(shared_circle_start)
         else {
-            return Ok(false);
+            return Ok(Classification::Decided(false));
         };
-        match parameter.as_ref() {
+        let tangent = match parameter.as_ref() {
             BezierAlgebraicCuspSemicircleMappedParameterData2::Rational { contact, .. }
                 if matches!(
                     &contact.correlation,
@@ -3574,30 +3601,17 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         circle_cross_chord: RealSign::Zero,
                     } if source.shares_retained_support(chord)
                         || chord.shares_retained_support(source)
-                ) =>
-            {
-                return Ok(true);
-            }
+                ) => true,
             BezierAlgebraicCuspSemicircleMappedParameterData2::Chord { map, contact }
                 if contact.tangent_cross_sign == RealSign::Zero
                     && (map.data.chord == *chord
                         || map.data.chord.shares_retained_support(chord)
-                        || chord.shares_retained_support(&map.data.chord)) =>
-            {
-                return Ok(true);
-            }
+                        || chord.shares_retained_support(&map.data.chord)) => true,
             BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedParallelContact {
                 parallel,
                 parameter,
                 ..
-            } if parameter.scalar().is_some_and(|source_parameter| chord.parallel_tangent_contacts().iter().any(|contact| {
-                contact.parallel().source() == parallel.source()
-                    && compare_reals(
-                        contact.parameter(),
-                        source_parameter,
-                        &CurveContext::STRICT,
-                    ) == Some(std::cmp::Ordering::Equal)
-            })) => return Ok(true),
+            } => decided!(Self::retains_parallel_tangency(chord, parallel, parameter), Ok),
             BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedChordNormalContact {
                 chord: source,
                 ..
@@ -3608,29 +3622,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             } if source.shares_retained_support(chord)
                 || chord
                     .retained_normal_offset_tangent_reversal_to(source)
-                    .is_some() =>
-            {
-                return Ok(true);
-            }
-            BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedChordNormalContact {
-                chord: source,
-                point,
-                ..
-            }
-            | BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedChordParallelNormalContact {
-                chord: source,
-                point,
-                ..
-            } if source.shares_retained_support(chord)
-                && [chord.start(), chord.end()]
-                    .into_iter()
-                    .any(|endpoint| endpoint == point) =>
-            {
-                return Ok(true);
-            }
-            _ => {}
-        }
-        Ok(false)
+                    .is_some() => true,
+            _ => false,
+        };
+        Ok(decided_after_work(tangent))
     }
 
     /// Reuses an endpoint contact only after proving it is the sole contact
@@ -3743,12 +3738,12 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Ok(uncertainty.map_or(Classification::Decided(None), Classification::Uncertain))
     }
 
-    /// Try to prove that the authored endpoint is the only contact of
-    /// this finite arc and chord. Use retained normal and tangent proofs,
-    /// then cardinal directions and the radial behavior of the segment.
-    /// A false result leaves general intersection discovery responsible
-    /// for the pair. Resource refusal blocks that fallback.
-    pub(crate) fn certified_adjacent_chord_is_endpoint_only(
+    /// Try to prove that a chord through the given endpoint lies on
+    /// its tangent line. The caller supplies incidence. Only a tangent
+    /// proof transfers to another finite segment on that line or fixes
+    /// the tangent cross sign of a concentric offset. A miss says
+    /// nothing about other intersections. Refused work blocks replay.
+    pub(crate) fn certified_adjacent_chord_tangency(
         &self,
         chord: &BezierAlgebraicChord2,
         shared_circle_start: bool,
@@ -3780,17 +3775,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 ..
             } = parameter.as_ref()
         {
-            let retained_contact = source_parameter.scalar().is_some_and(|source_parameter| {
-                chord.parallel_tangent_contacts().iter().any(|contact| {
-                    contact.parallel().source() == parallel.source()
-                        && compare_reals(
-                            contact.parameter(),
-                            source_parameter,
-                            &CurveContext::STRICT,
-                        ) == Some(std::cmp::Ordering::Equal)
-                })
-            });
-            if decided!(decided_after_work(retained_contact), Ok) {
+            if decided!(
+                Self::retains_parallel_tangency(chord, parallel, source_parameter),
+                Ok
+            ) {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -4109,6 +4097,26 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             }
         }
 
+        Ok(decided_after_work(false))
+    }
+
+    /// Try to prove that the authored endpoint is the only contact of
+    /// this finite arc and chord. Use retained normal and tangent proofs,
+    /// then cardinal directions and the radial behavior of the segment.
+    /// A false result leaves general intersection discovery responsible
+    /// for the pair. Resource refusal blocks that fallback.
+    pub(crate) fn certified_adjacent_chord_is_endpoint_only(
+        &self,
+        chord: &BezierAlgebraicChord2,
+        shared_circle_start: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<bool>> {
+        if decided!(
+            self.certified_adjacent_chord_tangency(chord, shared_circle_start, policy)?,
+            Ok
+        ) {
+            return Ok(Classification::Decided(true));
+        }
         // A bevel can join an axis-offset endpoint to a radial circle-offset
         // endpoint at a noncardinal mapped cut. If its other endpoint is
         // strictly inside the disk, convexity puts every open bevel point

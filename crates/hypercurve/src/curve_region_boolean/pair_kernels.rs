@@ -1125,13 +1125,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Certifies a circle/chord pair across operands from a shared support.
     ///
-    /// A fillet or round join meets its authored chord neighbor's whole
-    /// supporting line only at their shared endpoint, by construction-time
-    /// tangency or by the authored-adjacency certificate. When that neighbor
-    /// shares its retained support with `chord` from the other operand, the
-    /// same holds for `chord`'s line. The pair therefore has exactly that
-    /// contact when the shared endpoint lies on the finite chord, and none
-    /// otherwise, without rediscovering it through recursive field signs.
+    /// A line tangent at the authored neighbor's endpoint cannot meet
+    /// the circle elsewhere. Transfer that fact to another chord on the
+    /// same line, then clip the endpoint to its finite range. A proof
+    /// confined to the neighbor segment cannot exclude a second crossing.
     fn cross_operand_tangent_support_contact(
         &self,
         pair: &RegionCarrierPair,
@@ -1163,31 +1160,25 @@ impl<'a> CurveRegionBooleanContext<'a> {
             else {
                 continue;
             };
-            // Either retained proof bounds the full supporting line to the
-            // shared endpoint: construction-time tangency, or the authored
-            // adjacency certificate that the sibling's support meets the
-            // circle only there.
-            let support_meets_only_at_endpoint = (cusp.certified_tangent_endpoint(cusp_at_start)
-                && !cusp.selected_chord_normal_contact_endpoint(cusp_at_start))
-                || cusp
-                    .authored_adjacent_chord_is_structurally_endpoint_only(
-                        sibling_chord,
-                        cusp_at_start,
-                        &self.data.policy,
-                    )
-                    .map_err(|cause| self.invalid(sibling_index, cause))?
-                || self.optional_pair_decision(
+            let support_meets_only_at_endpoint = self.optional_carrier_predicate(
+                pair,
+                sibling_index,
+                cusp.retained_authored_chord_tangency(
+                    sibling_chord,
+                    cusp_at_start,
+                    &self.data.policy,
+                ),
+            )? == Some(true)
+                || self.optional_carrier_predicate(
                     pair,
-                    self.data
-                        .policy
-                        .strict_predicate_pass(|| {
-                            cusp.certified_adjacent_chord_is_endpoint_only(
-                                sibling_chord,
-                                cusp_at_start,
-                                &self.data.policy,
-                            )
-                        })
-                        .map_err(|cause| self.invalid(sibling_index, cause))?,
+                    sibling_index,
+                    self.data.policy.strict_predicate_pass(|| {
+                        cusp.certified_adjacent_chord_tangency(
+                            sibling_chord,
+                            cusp_at_start,
+                            &self.data.policy,
+                        )
+                    }),
                 )? == Some(true);
             if !support_meets_only_at_endpoint {
                 continue;
@@ -1197,10 +1188,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
             } else {
                 sibling_chord.end().clone()
             };
-            let clipped = chord
-                .parameter_at_certified_point(point.clone(), &self.data.policy)
-                .map_err(|cause| self.invalid(chord_index, cause))?;
-            let Some(chord_parameter) = self.optional_pair_decision(pair, clipped)? else {
+            let Some(chord_parameter) = self.optional_carrier_predicate(
+                pair,
+                chord_index,
+                chord.parameter_at_certified_point(point.clone(), &self.data.policy),
+            )?
+            else {
                 continue;
             };
             #[cfg(feature = "dispatch-trace")]
@@ -1218,14 +1211,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     chord,
                     pair,
                     cusp_is_first,
-                    vec![
-                        crate::bezier_offset::BezierAlgebraicCuspSemicircleRetainedChordContact2 {
-                            cusp_parameter: cusp.endpoint_parameter(cusp_at_start).clone(),
-                            chord_parameter,
-                            point,
-                            tangent_cross_sign: RealSign::Zero,
-                        },
-                    ],
+                    std::iter::once(BezierAlgebraicCuspSemicircleRetainedChordContact2 {
+                        cusp_parameter: cusp.endpoint_parameter(cusp_at_start).clone(),
+                        chord_parameter,
+                        point,
+                        tangent_cross_sign: RealSign::Zero,
+                    }),
                 )
                 .map(Some);
         }
@@ -3183,21 +3174,22 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// original points and parameters. At tangency, attach the tangent dot sign and the
     /// second curve's side of the first when the local proof resolves them. The contact
     /// itself survives an unresolved geometric hint. A refused predicate
-    /// stops the pair before the contact can enter the split table.
+    /// or a refused reservation for the output stops the pair before
+    /// any contact can enter the split table.
     fn retained_cusp_chord_pair_result(
         &self,
         cusp: &crate::BezierAlgebraicCuspSemicircleFragment2,
         chord: &crate::BezierAlgebraicChord2,
         pair: &RegionCarrierPair,
         cusp_is_first: bool,
-        contacts: Vec<crate::bezier_offset::BezierAlgebraicCuspSemicircleRetainedChordContact2>,
+        contacts: impl ExactSizeIterator<Item = BezierAlgebraicCuspSemicircleRetainedChordContact2>,
     ) -> ExactCurveResult<RegionPairResult> {
         let chord_index = if cusp_is_first {
             pair.second_carrier_index
         } else {
             pair.first_carrier_index
         };
-        let mut retained = Vec::with_capacity(contacts.len());
+        let mut retained = self.pair_workspace(pair, contacts.len())?;
         for contact in contacts {
             let tangent_cross_sign =
                 orient_tangent_cross_sign(contact.tangent_cross_sign, cusp_is_first);
@@ -3732,43 +3724,39 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         } else {
                             second_at_start
                         };
-                        if cusp.certified_tangent_endpoint(cusp_at_start)
-                            && !cusp.selected_chord_normal_contact_endpoint(cusp_at_start)
-                        {
-                            #[cfg(feature = "dispatch-trace")]
-                            hyperreal::dispatch_trace::record(
-                                "hypercurve",
-                                "algebraic-circle-chord-pair",
-                                "adjacent-authored-tangent",
-                            );
-                            return Ok(RegionPairResult::empty());
-                        }
-                        let structural_endpoint_only = cusp
-                            .authored_adjacent_chord_is_structurally_endpoint_only(
+                        let retained = self.optional_carrier_predicate(
+                            pair,
+                            chord_index,
+                            cusp.retained_authored_chord_tangency(
                                 chord,
                                 cusp_at_start,
                                 &self.data.policy,
-                            )
-                            .map_err(|cause| self.invalid(chord_index, cause))?;
-                        let endpoint_only = structural_endpoint_only
-                            || self
-                                .data
-                                .policy
-                                .strict_predicate_pass(|| {
-                                    cusp.certified_adjacent_chord_is_endpoint_only(
-                                        chord,
-                                        cusp_at_start,
-                                        &self.data.policy,
-                                    )
-                                })
-                                .map_err(|cause| self.invalid(chord_index, cause))?
-                                == Classification::Decided(true);
+                            ),
+                        )?;
+                        let endpoint_only = retained == Some(true) || {
+                            let proof = self.data.policy.strict_predicate_pass(|| {
+                                cusp.certified_adjacent_chord_is_endpoint_only(
+                                    chord,
+                                    cusp_at_start,
+                                    &self.data.policy,
+                                )
+                            });
+                            #[cfg(test)]
+                            let proof = certified_successor_tests::tangent_proof(proof);
+                            self.optional_carrier_predicate(pair, chord_index, proof)? == Some(true)
+                        };
                         if endpoint_only {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
                                 "hypercurve",
                                 "algebraic-circle-chord-pair",
-                                "authored-adjacent-endpoint-only",
+                                if cusp.certified_tangent_endpoint(cusp_at_start)
+                                    && !cusp.selected_chord_normal_contact_endpoint(cusp_at_start)
+                                {
+                                    "adjacent-authored-tangent"
+                                } else {
+                                    "authored-adjacent-endpoint-only"
+                                },
                             );
                             return Ok(RegionPairResult::empty());
                         }
@@ -3817,12 +3805,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                     chord,
                                     pair,
                                     *cusp_is_first,
-                                    vec![BezierAlgebraicCuspSemicircleRetainedChordContact2 {
-                                        cusp_parameter,
-                                        chord_parameter,
-                                        point,
-                                        tangent_cross_sign: RealSign::Zero,
-                                    }],
+                                    std::iter::once(
+                                        BezierAlgebraicCuspSemicircleRetainedChordContact2 {
+                                            cusp_parameter,
+                                            chord_parameter,
+                                            point,
+                                            tangent_cross_sign: RealSign::Zero,
+                                        },
+                                    ),
                                 );
                             }
                             None => {}
@@ -3849,7 +3839,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             chord,
                             pair,
                             *cusp_is_first,
-                            vec![contact],
+                            std::iter::once(contact),
                         );
                     }
                     if let Some(result) = self.cross_operand_tangent_support_contact(
@@ -3868,22 +3858,26 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     // policy-terminal refinement belongs in predicates that
                     // can decide the result, not in broad phase replay.
                     for refinement_steps in [0, 2] {
-                        let circle_bounds = cusp
-                            .semicircle()
-                            .conservative_bounds_refined(refinement_steps, &self.data.policy)
-                            .map_err(|cause| self.invalid(cusp_index, cause))?;
-                        let chord_bounds = chord
-                            .conservative_bounds_refined(refinement_steps, &self.data.policy)
-                            .map_err(|cause| self.invalid(chord_index, cause))?;
-                        let (
-                            Classification::Decided(circle_bounds),
-                            Classification::Decided(chord_bounds),
-                        ) = (circle_bounds, chord_bounds)
+                        let circle_bounds = self.optional_carrier_predicate(
+                            pair,
+                            cusp_index,
+                            cusp.semicircle()
+                                .conservative_bounds_refined(refinement_steps, &self.data.policy),
+                        )?;
+                        let chord_bounds = self.optional_carrier_predicate(
+                            pair,
+                            chord_index,
+                            chord.conservative_bounds_refined(refinement_steps, &self.data.policy),
+                        )?;
+                        let (Some(circle_bounds), Some(chord_bounds)) =
+                            (circle_bounds, chord_bounds)
                         else {
                             continue;
                         };
-                        if circle_bounds.overlaps_with_policy(&chord_bounds, &self.data.policy)
-                            == Classification::Decided(false)
+                        if self.optional_pair_decision(
+                            pair,
+                            circle_bounds.overlaps_with_policy(&chord_bounds, &self.data.policy),
+                        )? == Some(false)
                         {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
@@ -3972,7 +3966,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         chord,
                         pair,
                         *cusp_is_first,
-                        contacts,
+                        contacts.into_iter(),
                     )
                 }
             }
