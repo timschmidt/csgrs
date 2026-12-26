@@ -996,9 +996,9 @@ fn bench_nd_symbolic_scale(c: &mut Criterion) {
 /// endpoints to the same XY point, so it exercises an absent ratio rather than a
 /// transverse projected crossing.
 ///
-/// Support-DOP rows build the DOP each iteration. The two report rows require
-/// certified construction, the expected box or plane relation, and certified local
-/// replay before returning the retained count. Only the noncoplanar triangle pair is
+/// Each support-DOP row requires certified construction and the expected
+/// certified box or plane relation. The two report rows also require certified
+/// local replay before returning the retained count. Only the noncoplanar triangle pair is
 /// sampled for dispatch here. Inputs are otherwise prepared outside timing.
 fn bench_hypermesh_port_helpers(c: &mut Criterion) {
     let mut group = c.benchmark_group("hypermesh_port_helpers");
@@ -1188,21 +1188,18 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
         let query_min = rational_point3(1, 1, 1, 1, 1, 1);
         let query_max = rational_point3(2, 1, 2, 1, 2, 1);
         bench.iter(|| {
-            let dop = support_dop3_from_points(black_box(&axes), black_box(&cloud), APPROX)
-                .value()
-                .expect("benchmark support DOP should decide");
-            black_box(
-                match dop
-                    .classify_aabb3(black_box(&query_min), black_box(&query_max), APPROX)
-                    .value()
-                {
-                    Some(SupportDopRelation::Degenerate) => -2,
-                    Some(SupportDopRelation::Separated) => 0_i64,
-                    Some(SupportDopRelation::BoundaryTouch) => 1,
-                    Some(SupportDopRelation::ConservativeOverlap) => 2,
-                    None => -1,
-                },
-            )
+            let dop = receipt::certified(support_dop3_from_points(
+                black_box(&axes),
+                black_box(&cloud),
+                APPROX,
+            ));
+            let relation = receipt::certified(dop.classify_aabb3(
+                black_box(&query_min),
+                black_box(&query_max),
+                APPROX,
+            ));
+            assert_eq!(relation, SupportDopRelation::ConservativeOverlap);
+            black_box(relation)
         });
     });
     group.bench_function("support_dop3/build_and_aabb_report", |bench| {

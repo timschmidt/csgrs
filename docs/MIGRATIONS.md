@@ -16,6 +16,18 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Hyperlimit support buffers (2026-12-26)
+
+Use `witnessed.to_support_dop3()?` and handle `std::collections::TryReserveError`.
+The conversion still copies the raw projection bounds and indices. Keep the
+witnessed source for replay and retain the original certainty receipt.
+
+For construction, refresh, box and plane queries and report replay, handle
+`PredicateOutcome::Unknown` with `RefinementNeed::StorageUnavailable` at
+`Escalation::Undecided` when a required row reservation fails. A failed
+refresh leaves the previous carrier intact. Retry with the same changed
+indices once storage is available.
+
 ## Gear, rack and airfoil constructors (2026-12-26)
 
 Use `curve::involute_gear`, `cycloidal_gear`, `involute_rack`,

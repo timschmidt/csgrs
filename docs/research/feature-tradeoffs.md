@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Directional support buffers (26 December 2026)
+
+Keep the [checked Hyperlimit reservations](rustdoc-audit.md#directional-support-buffers-26-december-2026).
+A refused slab or scratch buffer used to abort the process. Refresh can
+now return the storage need after restoring the original witnesses.
+The two closed plane queries share a temporary copy of the carrier rows.
+
+Against `da8f17dd5`, a warmed 13-axis release probe measured 64 complete
+iterations per policy on x86-64 Linux. Both policies gave these counts.
+Requested bytes include full resize destinations. Peak growth excludes
+allocator internals. The plane row includes classification and replay
+against the source. Every window returned to its starting live balance.
+
+| Work per iteration | Requests including resizes | Requested bytes | Peak growth in bytes |
+| --- | ---: | ---: | ---: |
+| Witnessed construction | 3 → 1 | 11,872 → 5,512 | 6,784 → 5,512 |
+| Clone, extend, rebuild | 7 → 7 | 29,704 → 29,704 | 12,424 → 12,424 |
+| Plane report and replay | 8 → 5 | 41,088 → 25,536 | 20,352 → 15,168 |
+
+Both revisions ran the same certified six-axis Criterion fixtures on CPU 5.
+Two runs per revision used 40 samples each, a one-second warmup and
+three seconds of measurement. The plane report with local replay took
+30.13–30.40 µs on the parent and 27.15–27.17 µs here. The box rows cost
+slightly more. Projection went from 11.78 to 11.82–11.83 µs, and the box
+report with local replay from 12.16–12.23 to 12.33–12.44 µs. These are
+ranges of point estimates on this host. The release probe grew by 1,184
+bytes and the matched benchmark by 80 bytes. Both are development binaries.
+Recheck box cost and retained capacity for early separation at phase close.
+
 ### Mechanical profile receipts (26 December 2026)
 
 Keep [one entry point per profile](rustdoc-audit.md#mechanical-profile-receipts-26-december-2026).

@@ -62,7 +62,7 @@ fn witnessed_support_dop_builds_replays_and_refreshes() {
     assert_eq!(dop.slabs[1].max.vertex, 2);
     certified(dop.replay(&points, APPROX)).unwrap();
 
-    let classifier = dop.to_support_dop3();
+    let classifier = dop.to_support_dop3().unwrap();
     assert_eq!(classifier.slabs()[0].min_witness, Some(2));
     assert_eq!(classifier.slabs()[0].max_witness, Some(1));
 

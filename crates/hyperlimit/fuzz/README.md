@@ -9,6 +9,9 @@ requires both policies to decide and agree. Repeated circle and sphere sites
 require a certified zero. Pinned and contradictory halfspaces must decide
 and their reports must replay. The unit support DOP requires certified box
 and plane relations and certified replay against the supplied sources.
+For the five generated spatial points, construction and containment must
+also certify. Integer projections scaled by 720720 check the first minimum
+and maximum witness on the three coordinate axes and on x+y+z.
 Even-odd location, reversal and report replay require certified decisions
 at a ring vertex and at the XY coordinates of the first spatial point.
 Replay checks both direct and indexed traversal. Other laws

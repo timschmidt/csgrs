@@ -240,6 +240,13 @@ undecided check. A failed refresh retains the previous slabs. Replaying current
 witnesses checks their source projections and extrema. Carry the original
 outcome separately when later operations depend on how those witnesses were selected.
 
+If a slab, undo log, box report or plane buffer cannot be reserved, the
+predicate returns `Unknown` with `RefinementNeed::StorageUnavailable`.
+Increasing precision cannot recover that storage. Use
+`witnessed.to_support_dop3()?` to copy raw bounds and witness indices into
+a general carrier. This conversion returns a reservation error directly.
+It drops point copies and margin metadata without expanding the bounds.
+
 ### Batch evaluation
 
 Sequential batch front doors are `orient2_batch`, `orient3_batch`,

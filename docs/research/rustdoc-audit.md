@@ -64479,6 +64479,106 @@ Local evidence branch `rustdoc-fuzzdocs-20261226` at
 `docs/evidence/2026-12-26-fuzzdocs`
 (92 files, 704,736 bytes, digest `f6a94aea4126da40c341b5ba09cc9a01af285f43de9b8a132fd4b79946d77079`).
 
+## Directional support buffers (26 December 2026)
+
+### Failure and contract
+
+At `da8f17dd5`, eight separate allocation refusals aborted the process.
+These covered witnessed construction, undo growth during rebuild and
+extension, raw conversion, general construction, box reports, carrier
+halfspaces and plane-side rows. Hyperlimit owns those buffers in
+`crates/hyperlimit/src/predicates/dop.rs` (P6, P8–P11, P35–P37).
+Reviewed construction, witness selection and validation, refresh,
+conversion, box and plane queries and the report replay paths. The
+original witness selection order and required comparisons remain intact.
+
+Predicate paths return `StorageUnavailable` at `Undecided` on a failed
+reservation. Initial dimension, expansion and first-axis checks precede
+witnessed slab allocation. Refresh prepares an updated slab separately,
+reserves its undo slot and only then exchanges the two values. A refusal
+restores earlier changes. Plane classification and local replay check
+carrier and side row counts, reuse a single temporary slab system for
+the two closed sides and retain the original carrier planes separately.
+These checks do not cover every scalar or clone allocation, stack usage,
+work limit or cancellation.
+
+Raw conversion copies unexpanded slabs and witness indices and resets
+the source count. It now returns `Result<SupportDop3, TryReserveError>`.
+Updated the direct caller in `crates/hyperlimit/tests/promoted_mesh_helpers.rs`,
+`crates/hyperlimit/README.md` and `docs/MIGRATIONS.md`. No compatibility
+entry point was added. The public re-exports in `crates/hyperlimit/src/lib.rs`
+require no translation.
+
+### Acceptance
+
+Reviewed `crates/hyperlimit/tests/support_dop_storage.rs` and its
+use of `crates/hypermesh/src/test_allocation.rs` and
+`crates/hyperlimit/tests/support/certified.rs`. Both policies now
+exercise refused initial and later undo growth, duplicate edits to both
+bounds, unchanged interior points, full rollback and retry. The tests
+also cover first-axis rejection, direct conversion, both report wrappers,
+local plane validation, source comparison and side-buffer reuse.
+The dispatch regression pins twelve Hyperlimit paths and 681 events
+per policy. The parent and final integer probe matched on all printed
+geometry, reports, receipts and dispatch rows. These in-process carriers
+have no dedicated wire codec.
+
+The generated rational cases in
+`crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` previously
+skipped support checks on Unknown. Construction and containment must now
+certify. Scaling by the common multiple 720720 gives independent integer
+extrema and first indices, including ties, for all four directions.
+The maximum absolute sum is at most 3 × 32768 × 720720. Updated
+`crates/hyperlimit/fuzz/README.md`. Both fuzz binaries built and passed
+Clippy and private documentation checks. The predicate target executed
+64 fixed inputs, including repeated points and signed limits. This was
+a bounded replay without a mutation campaign.
+
+The projection row in `crates/hyperlimit/benches/predicates.rs`
+previously scored an unresolved box as minus one. The three measured
+rows now require certified construction and the expected certified
+relation. The [tradeoff ledger](feature-tradeoffs.md#directional-support-buffers-26-december-2026)
+records the smaller witnessed allocation, fewer plane copies, faster
+plane row, slower box rows and development sizes on the same checked
+fixtures. The DOP callers found in Rust sources are confined to
+Hyperlimit. No whole-stack performance claim follows.
+
+### Verification scope
+
+Hyperlimit passed 457 all-feature tests including doctests, 41 focused
+tests without defaults and 42 focused release tests. All-feature Clippy
+covered all targets. Three support test targets checked for WASI.
+Expanded tests matched the library and four integration executable lists
+(329 documented functions). These include
+`crates/hyperlimit/tests/composite_policy.rs` and
+`crates/hyperlimit/tests/support_dop.rs`.
+
+Public and private Rustdoc passed with warnings denied under all features
+and without defaults. Static links passed on 634 and 1,030 pages with
+all features and 610 and 1,005 without defaults. Each private JSON
+inventory had 257 documented fields. The support module had 173
+documented non-derived items and 55 derived members. Seven of those
+members belong to the 78 hidden equality checks per library build with
+separately verified notes and indexes. They still lack direct prose.
+Checked the public and private conversion, refusal and replay text.
+Separate private pages covered the new and migrated integration targets
+and the benchmark. These targeted reviews do not extend to every body
+in the surrounding harnesses.
+
+Formatting, scanner and interval checks passed. The five Rust files had
+356/358 declarations with literal docs. Both remaining declarations
+use the same documented receipt module. The tracked scan covered
+1,251/1,251 block-local and 100,434/102,199 parsed declarations with
+unchanged residuals by path, name and count. Twenty support reviews in
+`interval-inventory.tsv` supplement the 532 historical records.
+The two patches replayed to all eleven pre-ledger hashes. Full CI was
+waived. The stack-wide review remains open.
+
+Local evidence branch `rustdoc-slab-20261226` at
+`f46ae114abe03d484e50fb77e6e8e13e4e383fcd` retains
+`docs/evidence/2026-12-26-slab`
+(107 files, 692,074 bytes, digest `47fc30af2c2c285a0a3dfafc7f1f54e57a37aaf36610e01f4d961fa3708de5f7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64938,8 +65038,10 @@ in `ring_with` in `src/curve/native.rs`. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.
-Check typed storage refusal for the witnessed slab and rollback rows in
-`crates/hyperlimit/src/predicates/dop.rs`.
+Follow [directional support buffers](#directional-support-buffers-26-december-2026)
+into the scalar copies and the feasibility solver behind plane reports.
+Recheck the box prefix capacity and the cost of early separation. Review
+the projected line benchmark's collapsed XY endpoints separately.
 
 Follow [borrowed contour splits and pre-release APIs](#borrowed-contour-splits-and-pre-release-apis-26-december-2026)
 through support allocation on line and arc reconstruction in

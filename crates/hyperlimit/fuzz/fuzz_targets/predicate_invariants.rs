@@ -6,6 +6,8 @@
 //! triple. Repeated circle and sphere sites require certified zero signs.
 //! Even-odd reports must replay with certified decisions at the first
 //! vertex and at the planar coordinates of the first spatial point.
+//! The four spatial supports must certify containment of all five points and
+//! retain the first extremizers found by an independent integer projection.
 //! Most comparisons consume values only. Several laws and report checks run only
 //! when a result decides, so matching uncertainty or a skipped branch is not a
 //! completion witness. Sequential/parallel orientation and point-line batches also
@@ -108,6 +110,16 @@ struct RawPoint3 {
 }
 
 impl RawPoint3 {
+    /// Scale x, y, z and x+y+z by lcm(1,...,16) independently of Real arithmetic.
+    /// The sum has magnitude at most 3 × 32768 × 720720, well within i64.
+    fn scaled_projections(self) -> [i64; 4] {
+        let scale = |num: i16, den: u8| i64::from(num) * (720_720 / (1 + i64::from(den % 16)));
+        let x = scale(self.x_num, self.x_den);
+        let y = scale(self.y_num, self.y_den);
+        let z = scale(self.z_num, self.z_den);
+        [x, y, z, x + y + z]
+    }
+
     /// Convert all three components exactly using the target's positive-denominator recipe.
     fn into_point(self) -> Point3 {
         Point3::new(
@@ -165,9 +177,9 @@ fuzz_target!(|input: Input| {
 /// Fixed fixtures check half parameters, zero-radius circle contacts, square/cube
 /// boundary points, unit-DOP boundary/separation, and feasible/infeasible coordinate
 /// halfspaces. Both unit-DOP report families require certified source replay.
-/// Generated support DOPs must contain their source points and replay
-/// stored extrema when construction decides. Validator agreement is not an
-/// independent proof that every validator enforces its intended geometry.
+/// Generated support DOPs must certify source containment. Integer projections
+/// determine the first minimum and maximum indices, including ties. Replaying
+/// each indexed point must recover its exact stored projection.
 ///
 /// Many branches permit Unknown by skipping checks; most compare values without
 /// certainty receipts. Panics on failed expectations/assertions or an underlying
@@ -676,33 +688,37 @@ fn predicate_invariants(input: Input) {
         Point3::new(1.into(), 1.into(), 1.into()),
     ];
     let dop_points = [p.clone(), q.clone(), r.clone(), s.clone(), t.clone()];
-    if let Some(dop) = SupportDop3::from_points(&dop_axes, &dop_points, APPROX).value() {
-        for point in &dop_points {
-            assert!(
-                dop.classify_point(point, APPROX)
-                    .value()
-                    .is_some_and(|location| location.is_inside_or_boundary()),
-                "support k-DOP built from exact points must contain every source witness"
-            );
-        }
-        for slab in dop.slabs() {
-            assert!(
-                slab.min_witness.is_some() && slab.max_witness.is_some(),
-                "support slabs should retain source witnesses"
-            );
-            let min_witness = &dop_points[slab.min_witness.expect("checked min witness")];
-            let max_witness = &dop_points[slab.max_witness.expect("checked max witness")];
-            assert_eq!(
-                slab.project_point(min_witness),
-                slab.min,
-                "min support witness projection must replay exactly"
-            );
-            assert_eq!(
-                slab.project_point(max_witness),
-                slab.max,
-                "max support witness projection must replay exactly"
-            );
-        }
+    let dop = certified(SupportDop3::from_points(&dop_axes, &dop_points, APPROX));
+    assert_eq!(dop.source_point_count(), dop_points.len());
+    assert_eq!(dop.slabs().len(), dop_axes.len());
+    for point in &dop_points {
+        assert!(
+            certified(dop.classify_point(point, APPROX)).is_inside_or_boundary(),
+            "support k-DOP built from exact points must contain every source witness"
+        );
+    }
+    let projections =
+        [input.p, input.q, input.r, input.s, input.t].map(RawPoint3::scaled_projections);
+    for (axis, slab) in dop.slabs().iter().enumerate() {
+        assert_eq!(slab.axis, dop_axes[axis]);
+        let min = (0..projections.len())
+            .min_by_key(|&i| projections[i][axis])
+            .unwrap();
+        let max = (0..projections.len())
+            .min_by_key(|&i| -projections[i][axis])
+            .unwrap();
+        assert_eq!(slab.min_witness, Some(min));
+        assert_eq!(slab.max_witness, Some(max));
+        assert_eq!(
+            slab.project_point(&dop_points[min]),
+            slab.min,
+            "min support witness projection must replay exactly"
+        );
+        assert_eq!(
+            slab.project_point(&dop_points[max]),
+            slab.max,
+            "max support witness projection must replay exactly"
+        );
     }
 
     let unit_dop = SupportDop3::from_slabs(vec![

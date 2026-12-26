@@ -10,13 +10,17 @@
 //! Box queries test per-axis interval overlap; nonseparation need not imply a
 //! common spatial point. Plane queries use carrier and closed-side halfspace
 //! feasibility, inheriting its certificate limitations. Empty general carriers
-//! classify as Degenerate. No total-work budget or typed allocation-exhaustion
-//! contract is imposed here; refresh performs a full validation after updates.
+//! classify as Degenerate. Failure to reserve slabs, undo records, box reports
+//! or plane rows returns [`crate::RefinementNeed::StorageUnavailable`] at
+//! [`crate::Escalation::Undecided`] on predicate paths. Raw conversion returns
+//! [`std::collections::TryReserveError`]. These checks do not cover allocations inside scalars,
+//! derived clones or the feasibility solver, or impose a total work bound.
 
-use crate::predicate::PredicatePolicy;
+use crate::predicate::{PredicatePolicy, RefinementNeed};
 use crate::predicates::convex::ConvexContacts;
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided, max_stage};
 use core::cmp::Ordering;
+use std::collections::TryReserveError;
 
 use hyperreal::Real;
 
@@ -30,6 +34,20 @@ use crate::predicates::halfspace::{
 };
 use crate::predicates::order::compare_reals_with_policy;
 use crate::real::{add_ref, mul_ref, sub_ref};
+
+/// A refused row allocation supplies no evidence about the geometry.
+const STORAGE_UNAVAILABLE: UnknownDecision = UnknownDecision {
+    needed: RefinementNeed::StorageUnavailable,
+    stage: Escalation::Undecided,
+};
+
+/// Reserve a known row count before filling the vector. A capacity overflow
+/// or allocator refusal leaves the caller without a partially filled buffer.
+fn reserved_rows<T>(count: usize) -> Result<Vec<T>, TryReserveError> {
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(count)?;
+    Ok(rows)
+}
 
 /// Integer coefficients of an unnormalized support functional `axis . point`.
 ///
@@ -302,7 +320,8 @@ impl WitnessedSupportDop3 {
     /// Pass `None` for zero expansion. A supplied report declares one common margin
     /// in projection units. Bounds store the raw extrema. The outcome includes the
     /// qualification of candidate selection, margin checks and full-source validation.
-    /// Keep it when later decisions depend on this construction.
+    /// Keep it when later decisions depend on this construction. Failure to reserve
+    /// one slab per axis returns [`RefinementNeed::StorageUnavailable`] without a carrier.
     ///
     /// ```
     /// use hyperlimit::{Certainty, Point3, PredicateOutcome, PredicatePolicy,
@@ -360,10 +379,17 @@ impl WitnessedSupportDop3 {
             ));
         }
         expansion.check(policy, replay)?;
-        let slabs = axes
-            .iter()
-            .map(|&axis| compute_witnessed_slab(points, axis, policy, replay))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut slabs = Vec::new();
+        for &axis in axes {
+            let slab = compute_witnessed_slab(points, axis, policy, replay)?;
+            if slabs.is_empty() {
+                // Preserve rejection of an invalid first axis before requesting storage.
+                slabs
+                    .try_reserve_exact(axes.len())
+                    .map_err(|_| STORAGE_UNAVAILABLE)?;
+            }
+            slabs.push(slab);
+        }
         let support = Self {
             vertex_count: points.len(),
             slabs,
@@ -377,14 +403,16 @@ impl WitnessedSupportDop3 {
     ///
     /// Drops witness point copies and expansion metadata. The resulting carrier's
     /// source point count is zero, as for any [`SupportDop3::from_slabs`] construction.
-    /// No validation or certainty transport is performed.
-    pub fn to_support_dop3(&self) -> SupportDop3 {
-        SupportDop3::from_slabs(
+    /// No validation or certainty transport is performed. Returns the reservation
+    /// error if the raw slab vector cannot be allocated. The source remains intact.
+    pub fn to_support_dop3(&self) -> Result<SupportDop3, TryReserveError> {
+        let mut slabs = reserved_rows(self.slabs.len())?;
+        slabs.extend(
             self.slabs
                 .iter()
-                .map(WitnessedSupportSlab3::to_support_slab3)
-                .collect(),
-        )
+                .map(WitnessedSupportSlab3::to_support_slab3),
+        );
+        Ok(SupportDop3::from_slabs(slabs))
     }
 
     /// Check dimensions, expansion metadata, retained point copies, projected distances
@@ -441,8 +469,10 @@ impl WitnessedSupportDop3 {
     /// a bound. Duplicate indices are counted as supplied. On success the counters
     /// describe these updates and the outcome qualifies selection and validation.
     ///
-    /// On rejection or an unresolved required comparison, the carrier retains its
-    /// previous slabs. Rollback storage is proportional to the axes actually updated.
+    /// Rejection, an unresolved required comparison or failure to grow the undo
+    /// log restores every previous slab. The last case returns an unknown outcome
+    /// with [`RefinementNeed::StorageUnavailable`]. The log grows only for changed
+    /// axes, once per axis even if both extrema change.
     /// The full-source validation also runs for an empty change list. The receipt
     /// describes this update. Keep earlier receipts for inherited source provenance.
     pub fn refresh(
@@ -519,39 +549,43 @@ impl WitnessedSupportDop3 {
             let witness_invalidated = changed_vertices
                 .iter()
                 .any(|&vertex| vertex == slab.min.vertex || vertex == slab.max.vertex);
-            if witness_invalidated {
+            let updated = if witness_invalidated {
                 let updated = compute_witnessed_slab(points, slab.axis, policy, replay)?;
-                previous.push((index, std::mem::replace(slab, updated)));
                 report.axes_rebuilt += 1;
                 report.invalidated_witness_axes += 1;
-                continue;
-            }
-
-            let mut original = None;
-            for &vertex in changed_vertices {
-                let distance = support_distance_on_integer_axis(&points[vertex], slab.axis);
-                if matches!(
-                    candidate_order(&distance, &slab.min.distance, policy, replay),
-                    Some(Ordering::Less)
-                ) {
-                    original.get_or_insert_with(|| slab.clone());
-                    slab.min = support_witness(vertex, &points[vertex], distance.clone());
-                }
-                if matches!(
-                    candidate_order(&distance, &slab.max.distance, policy, replay),
-                    Some(Ordering::Greater)
-                ) {
-                    original.get_or_insert_with(|| slab.clone());
-                    slab.max = support_witness(vertex, &points[vertex], distance);
-                }
-            }
-
-            if let Some(slab) = original {
-                previous.push((index, slab));
-                report.axes_extended += 1;
+                updated
             } else {
-                report.axes_unchanged += 1;
-            }
+                let mut extended = None;
+                for &vertex in changed_vertices {
+                    let distance = support_distance_on_integer_axis(&points[vertex], slab.axis);
+                    let current = extended.as_ref().unwrap_or(slab);
+                    if matches!(
+                        candidate_order(&distance, &current.min.distance, policy, replay),
+                        Some(Ordering::Less)
+                    ) {
+                        extended.get_or_insert_with(|| slab.clone()).min =
+                            support_witness(vertex, &points[vertex], distance.clone());
+                    }
+                    let current = extended.as_ref().unwrap_or(slab);
+                    if matches!(
+                        candidate_order(&distance, &current.max.distance, policy, replay),
+                        Some(Ordering::Greater)
+                    ) {
+                        extended.get_or_insert_with(|| slab.clone()).max =
+                            support_witness(vertex, &points[vertex], distance);
+                    }
+                }
+                let Some(updated) = extended else {
+                    report.axes_unchanged += 1;
+                    continue;
+                };
+                report.axes_extended += 1;
+                updated
+            };
+
+            // No fallible work may separate replacement from recording the old slab.
+            previous.try_reserve(1).map_err(|_| STORAGE_UNAVAILABLE)?;
+            previous.push((index, std::mem::replace(slab, updated)));
         }
 
         Ok(report)
@@ -582,8 +616,8 @@ pub struct SupportDopRefreshReport {
 /// Witnessed-DOP construction, refresh, or validation failure.
 ///
 /// On the receipt-bearing interfaces, rejected inputs and inconsistent evidence
-/// are decided errors. Required unresolved comparisons are returned separately
-/// as `PredicateOutcome::Unknown`.
+/// are decided errors. Required unresolved comparisons and refused slab or
+/// undo storage are returned separately as [`PredicateOutcome::Unknown`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopValidationError {
     /// No source points were supplied.
@@ -657,8 +691,8 @@ impl SupportSlab3 {
     }
 }
 
-/// Stop validation at either a proved violation or a required comparison
-/// that did not decide. Both outcomes roll back a pending refresh.
+/// Stop on a proved violation, an undecided comparison or a storage refusal.
+/// Each outcome rolls back a pending refresh.
 enum ReplayFailure<E> {
     /// A structural check or a decided predicate refuted the evidence.
     Invalid(
@@ -773,6 +807,7 @@ impl SupportDopAabb3Report {
     ///
     /// Both success and a specific mismatch carry the weakest consumed certainty
     /// and highest stage. An undecided child returns its original need and stage.
+    /// A refused report buffer propagates [`RefinementNeed::StorageUnavailable`].
     /// These describe this replay. Keep the construction outcome for its provenance.
     pub fn replay(
         &self,
@@ -1007,6 +1042,7 @@ impl SupportDopPlane3Report {
     ///
     /// Both success and a specific mismatch carry the weakest consumed certainty
     /// and highest stage. An undecided child returns its original need and stage.
+    /// A refused report buffer propagates [`RefinementNeed::StorageUnavailable`].
     /// These describe this replay. Keep the construction outcome for its provenance.
     pub fn replay(
         &self,
@@ -1122,17 +1158,15 @@ impl SupportDopPlane3Report {
                 SupportDopPlane3ValidationError::MissingSideFeasibility,
             ))?;
 
-        let below_planes =
-            side_halfspaces(&self.slab_halfspaces, &self.plane, PlaneQuerySide::Below);
-        if !decided(below.validate_against_planes(&below_planes, policy), replay)? {
+        let mut side = side_halfspaces(&self.slab_halfspaces, &self.plane)?;
+        if !decided(below.validate_against_planes(&side, policy), replay)? {
             return Err(ReplayFailure::Invalid(
                 SupportDopPlane3ValidationError::BelowFeasibilityMismatch,
             ));
         }
 
-        let above_planes =
-            side_halfspaces(&self.slab_halfspaces, &self.plane, PlaneQuerySide::Above);
-        if !decided(above.validate_against_planes(&above_planes, policy), replay)? {
+        side[self.slab_halfspaces.len()] = negate_plane(&self.plane);
+        if !decided(above.validate_against_planes(&side, policy), replay)? {
             return Err(ReplayFailure::Invalid(
                 SupportDopPlane3ValidationError::AboveFeasibilityMismatch,
             ));
@@ -1174,7 +1208,8 @@ impl SupportDop3 {
     /// and the original point count. Nonempty scans aggregate comparison receipts and
     /// propagate the first Unknown. Approximate ordering can select qualified bounds;
     /// retain the returned receipt, since the carrier does not store it. Zero axes
-    /// are accepted and joint feasibility is not separately checked.
+    /// are accepted and joint feasibility is not separately checked. A failed
+    /// slab reservation returns [`RefinementNeed::StorageUnavailable`].
     pub fn from_points(
         axes: &[Point3],
         points: &[Point3],
@@ -1192,7 +1227,9 @@ impl SupportDop3 {
             );
         }
 
-        let mut slabs = Vec::with_capacity(axes.len());
+        let Ok(mut slabs) = reserved_rows(axes.len()) else {
+            return STORAGE_UNAVAILABLE.into_outcome();
+        };
         let mut certainty = Certainty::Exact;
         let mut stage = Escalation::Structural;
         for axis in axes {
@@ -1355,7 +1392,9 @@ impl SupportDop3 {
     /// Otherwise all slabs are visited: endpoint contact on any interval gives
     /// BoundaryTouch, and remaining overlap gives ConservativeOverlap. Both are
     /// conservative spatial relations. The outcome aggregates consumed receipts and
-    /// propagates Unknown; the report itself carries no certainty or source fidelity.
+    /// propagates Unknown. Failure to reserve the full report capacity before the
+    /// scan returns [`RefinementNeed::StorageUnavailable`], even if an early exit
+    /// would have been possible. The report itself carries no certainty or source fidelity.
     pub fn classify_aabb3_report(
         &self,
         min: &Point3,
@@ -1378,7 +1417,9 @@ impl SupportDop3 {
         let mut certainty = Certainty::Exact;
         let mut stage = Escalation::Structural;
         let mut boundary = false;
-        let mut slab_reports = Vec::with_capacity(self.slabs.len());
+        let Ok(mut slab_reports) = reserved_rows(self.slabs.len()) else {
+            return STORAGE_UNAVAILABLE.into_outcome();
+        };
         for (slab_index, slab) in self.slabs.iter().enumerate() {
             match validate_slab_bounds(slab, policy) {
                 PredicateOutcome::Decided {
@@ -1511,7 +1552,9 @@ impl SupportDop3 {
     ///
     /// Each consumed decided receipt is accumulated and Unknown propagates. The
     /// returned report omits those receipts and inherits the halfspace solver's
-    /// certificate limitations; retain the enclosing outcome for operation certainty.
+    /// certificate limitations. Retain the enclosing outcome for operation certainty.
+    /// Failure to reserve either the two rows per slab or the shared side-query
+    /// buffer returns [`RefinementNeed::StorageUnavailable`] without a partial report.
     pub fn classify_plane3_report(
         &self,
         plane: &Plane3,
@@ -1592,37 +1635,38 @@ impl SupportDop3 {
             );
         }
 
-        let below_planes = side_halfspaces(&slab_halfspaces, plane, PlaneQuerySide::Below);
-        let below_feasibility =
-            match classify_halfspace_feasibility3_with_policy(&below_planes, policy) {
-                PredicateOutcome::Decided {
-                    value,
-                    certainty: value_certainty,
-                    stage: value_stage,
-                } => {
-                    absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
-                    value
-                }
-                PredicateOutcome::Unknown { needed, stage } => {
-                    return PredicateOutcome::unknown(needed, stage);
-                }
-            };
+        let mut side = match side_halfspaces(&slab_halfspaces, plane) {
+            Ok(side) => side,
+            Err(unknown) => return unknown.into_outcome(),
+        };
+        let below_feasibility = match classify_halfspace_feasibility3_with_policy(&side, policy) {
+            PredicateOutcome::Decided {
+                value,
+                certainty: value_certainty,
+                stage: value_stage,
+            } => {
+                absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
+                value
+            }
+            PredicateOutcome::Unknown { needed, stage } => {
+                return PredicateOutcome::unknown(needed, stage);
+            }
+        };
 
-        let above_planes = side_halfspaces(&slab_halfspaces, plane, PlaneQuerySide::Above);
-        let above_feasibility =
-            match classify_halfspace_feasibility3_with_policy(&above_planes, policy) {
-                PredicateOutcome::Decided {
-                    value,
-                    certainty: value_certainty,
-                    stage: value_stage,
-                } => {
-                    absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
-                    value
-                }
-                PredicateOutcome::Unknown { needed, stage } => {
-                    return PredicateOutcome::unknown(needed, stage);
-                }
-            };
+        side[slab_halfspaces.len()] = negate_plane(plane);
+        let above_feasibility = match classify_halfspace_feasibility3_with_policy(&side, policy) {
+            PredicateOutcome::Decided {
+                value,
+                certainty: value_certainty,
+                stage: value_stage,
+            } => {
+                absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
+                value
+            }
+            PredicateOutcome::Unknown { needed, stage } => {
+                return PredicateOutcome::unknown(needed, stage);
+            }
+        };
 
         let relation = support_dop_plane_relation_from_side_feasibility(
             below_feasibility.is_feasible(),
@@ -1815,7 +1859,13 @@ fn support_dop_slab_halfspaces(
     slabs: &[SupportSlab3],
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Vec<Plane3>> {
-    let mut halfspaces = Vec::with_capacity(slabs.len() * 2);
+    let Some(mut halfspaces) = slabs
+        .len()
+        .checked_mul(2)
+        .and_then(|count| reserved_rows(count).ok())
+    else {
+        return STORAGE_UNAVAILABLE.into_outcome();
+    };
     let mut certainty = Certainty::Exact;
     let mut stage = Escalation::Structural;
 
@@ -1846,28 +1896,21 @@ fn support_dop_slab_halfspaces(
     PredicateOutcome::decided(halfspaces, certainty, stage)
 }
 
-/// Which closed query-plane side to append to the retained slab system.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PlaneQuerySide {
-    /// Closed side `normal . point + offset <= 0`.
-    Below,
-    /// Opposite closed side `normal . point + offset >= 0`.
-    Above,
-}
-
-/// Clone the slab system and append the plane for Below or its negation for Above.
+/// Copy the carrier rows once and append the closed below-side plane.
+/// After checking that side, replace only the last row with its negation
+/// for the above-side check. A failed reservation leaves the carrier intact.
 fn side_halfspaces(
     slab_halfspaces: &[Plane3],
     plane: &Plane3,
-    side: PlaneQuerySide,
-) -> Vec<Plane3> {
-    let mut halfspaces = Vec::with_capacity(slab_halfspaces.len() + 1);
+) -> Result<Vec<Plane3>, UnknownDecision> {
+    let count = slab_halfspaces
+        .len()
+        .checked_add(1)
+        .ok_or(STORAGE_UNAVAILABLE)?;
+    let mut halfspaces = reserved_rows(count).map_err(|_| STORAGE_UNAVAILABLE)?;
     halfspaces.extend_from_slice(slab_halfspaces);
-    match side {
-        PlaneQuerySide::Below => halfspaces.push(plane.clone()),
-        PlaneQuerySide::Above => halfspaces.push(negate_plane(plane)),
-    }
-    halfspaces
+    halfspaces.push(plane.clone());
+    Ok(halfspaces)
 }
 
 /// Map feasibility of both closed sides to Intersecting, strict Below/Above, or Degenerate.
