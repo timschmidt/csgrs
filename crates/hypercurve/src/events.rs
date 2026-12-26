@@ -20,6 +20,8 @@ use crate::intersect::{
     CertifiedLineSegmentSupportRelation,
     certified_line_segment_support_relation_with_exact_dyadic_f64_filter,
 };
+use crate::policy::{decided_after_work, require_projection};
+use crate::storage::{push, workspace};
 use crate::{
     ArcArcIntersection, Classification, Contour2, CurveContext, CurveError, CurveResult,
     IntersectionKind, LineArcIntersection, LineArcOrder, LineLineIntersection, ParamRange, Point2,
@@ -175,7 +177,9 @@ impl ContourIntersectionSet {
     /// Borrow the events on this operand's segment in ascending local order.
     /// An overlap sorts at its smaller parameter. Ties retain collection order.
     /// An unresolved event on this segment or an undecided parameter comparison
-    /// blocks ordering. Work denial or cancellation blocks even an empty selection.
+    /// blocks ordering. A refused insertion or result row discards the
+    /// selection. A single match needs only the result slot. Work denial
+    /// or cancellation blocks even an empty selection.
     pub fn sorted_events_for_segment(
         &self,
         operand: ContourOperand,
@@ -202,6 +206,7 @@ impl ContourIntersectionSet {
             if let Err(reason) = self.policy.replay(policy) {
                 return Classification::Uncertain(reason);
             }
+            let mut first = None;
             let mut sorted: Vec<(&ContourIntersection, Real)> = Vec::new();
 
             for event in self.events() {
@@ -215,6 +220,15 @@ impl ContourIntersectionSet {
                     Err(reason) => return Classification::Uncertain(reason),
                 };
 
+                // A lone match still needs a valid parameter, but no sorting row.
+                // On the second match seed the row before comparing the two.
+                if let Some(previous) = first.take() {
+                    decided!(push(&mut sorted, previous));
+                } else if sorted.is_empty() {
+                    first = Some((event, order_param));
+                    continue;
+                }
+
                 let Some(insert_at) = insertion_index(&sorted, &order_param, policy) else {
                     return Classification::Uncertain(UncertaintyReason::Ordering);
                 };
@@ -222,10 +236,16 @@ impl ContourIntersectionSet {
                 // ordering used by sweep-line clipping algorithms. We keep the
                 // order proof explicit because a wrong tie-breaker here can create
                 // branch vertices in the downstream boundary graph.
+                decided!(crate::storage::reserve_for_append(&mut sorted, 1));
                 sorted.insert(insert_at, (event, order_param));
             }
 
-            Classification::Decided(sorted.into_iter().map(|(event, _)| event).collect())
+            if let Some((event, _)) = first {
+                return crate::storage::singleton(event);
+            }
+            let mut events = decided!(workspace(sorted.len()));
+            events.extend(sorted.into_iter().map(|(event, _)| event));
+            Classification::Decided(events)
         })
     }
 }
@@ -516,12 +536,12 @@ pub(crate) fn intersect_contours(
     ) {
         return intersect_contours_with_exact_dyadic_line_aabbs(a, b, &a_boxes, &b_boxes, policy);
     }
-    // The bounding-box broad phase is only a candidate filter. This crate keeps
-    // the simple pair scan but skips pairs whose boxes are decidably disjoint.
-    let a_box = crate::policy::require_projection(contour_query_bounds(a))?;
-    let b_box = crate::policy::require_projection(contour_query_bounds(b))?;
-    let a_boxes = crate::policy::require_projection(segment_query_bounds(a.segments()))?;
-    let b_boxes = crate::policy::require_projection(segment_query_bounds(b.segments()))?;
+    // Missing geometric bounds retain candidates in both scheduled and
+    // Cartesian scans. Storage failure stops either scan.
+    let a_box = require_projection(contour_query_bounds(a))?;
+    let b_box = require_projection(contour_query_bounds(b))?;
+    let a_boxes = require_projection(segment_query_bounds(a.segments()))?;
+    let b_boxes = require_projection(segment_query_bounds(b.segments()))?;
 
     intersect_contours_with_cached_aabbs(
         a,
@@ -587,7 +607,7 @@ fn intersect_contours_with_unreserved_exact_dyadic_line_aabbs(
     debug_assert_eq!(a_boxes.segments.len(), a.len());
     debug_assert_eq!(b_boxes.segments.len(), b.len());
 
-    let mut b_order = crate::policy::require_projection(crate::storage::workspace(b.len()))?;
+    let mut b_order = require_projection(crate::storage::workspace(b.len()))?;
     b_order.extend(0..b.len());
     b_order.sort_unstable_by(|left, right| {
         b_boxes.segments[*left]
@@ -713,14 +733,14 @@ fn intersect_contours_with_retained_line_candidates(
             match relation {
                 CertifiedLineSegmentSupportRelation::ProperCrossing(_) => {
                     if candidates.is_empty() {
-                        candidates.reserve_exact(a.len().min(b.len()).min(64));
+                        candidates = require_projection(workspace(a.len().min(b.len()).min(64)))?;
                     }
                     // The dispatcher admits this path only when both contour
                     // lengths fit the packed candidate indices.
-                    candidates.push(Candidate::new(
-                        a_segment_index as u16,
-                        b_segment_index as u16,
-                    ));
+                    require_projection(push(
+                        &mut candidates,
+                        Candidate::new(a_segment_index as u16, b_segment_index as u16),
+                    ))?;
                 }
                 CertifiedLineSegmentSupportRelation::Unknown => {
                     return intersect_contours_with_unreserved_exact_dyadic_line_aabbs(
@@ -731,7 +751,7 @@ fn intersect_contours_with_retained_line_candidates(
             }
         }
     }
-    let mut events = Vec::with_capacity(candidates.len());
+    let mut events = require_projection(workspace(candidates.len()))?;
     for candidate in candidates {
         let a_segment_index = usize::from(candidate.a_segment_index());
         let b_segment_index = usize::from(candidate.b_segment_index());
@@ -774,8 +794,7 @@ pub(crate) fn intersect_contour_self(
     policy: &CurveContext,
 ) -> CurveResult<ContourIntersectionSet> {
     crate::policy::check_curve_work()?;
-    let segment_boxes =
-        crate::policy::require_projection(segment_query_bounds(contour.segments()))?;
+    let segment_boxes = require_projection(segment_query_bounds(contour.segments()))?;
 
     intersect_contour_self_with_cached_aabbs(contour, &segment_boxes, policy)
 }
@@ -806,7 +825,7 @@ pub(crate) fn intersect_contours_with_cached_aabbs(
         }
 
         let mut events = Vec::new();
-        if let Some(result) = visit_aabb_pair_candidates(
+        if require_projection(visit_aabb_pair_candidates(
             a_segment_boxes,
             b_segment_boxes,
             a.segments().len(),
@@ -831,9 +850,8 @@ pub(crate) fn intersect_contours_with_cached_aabbs(
                     policy,
                 )
             },
-        ) {
-            result?;
-        } else {
+        )?)? == PairVisit::Scan
+        {
             for (a_segment_index, a_segment) in a.segments().iter().enumerate() {
                 crate::policy::check_curve_work()?;
                 for (b_segment_index, b_segment) in b.segments().iter().enumerate() {
@@ -879,58 +897,59 @@ pub(crate) struct SegmentAabbXIndex {
 }
 
 impl SegmentAabbXIndex {
-    /// Index the first requested number of segments, treating missing entries as
-    /// unknown. Decline when the minimum x order cannot be established.
+    /// Partition the requested prefix by box availability. Missing entries
+    /// stay eligible for every query. Undecided minimum x order permits
+    /// a scan. Storage or work refusal blocks index construction.
     pub(crate) fn try_new(
         boxes: &[Option<Aabb2>],
         segment_count: usize,
         policy: &CurveContext,
-    ) -> Option<Self> {
-        let mut ordered: Vec<_> = (0..segment_count)
-            .filter(|index| boxes.get(*index).and_then(Option::as_ref).is_some())
-            .collect();
-        if !sort_segment_indices_by_certified_box_coordinate(
+    ) -> Classification<Option<Self>> {
+        decided!(decided_after_work(()));
+        let bounded = boxes.iter().take(segment_count).flatten().count();
+        let mut ordered = decided!(workspace(bounded));
+        let mut unknown = decided!(workspace(segment_count - bounded));
+        for index in 0..segment_count {
+            if boxes.get(index).is_some_and(Option::is_some) {
+                ordered.push(index);
+            } else {
+                unknown.push(index);
+            }
+        }
+        if !decided!(sort_segment_indices_by_certified_box_coordinate(
             &mut ordered,
             boxes,
             segment_count,
             policy,
             Aabb2::min_x,
-        ) {
-            return None;
+        )) {
+            return Classification::Decided(None);
         }
-
-        let unknown = (0..segment_count)
-            .filter(|index| boxes.get(*index).and_then(Option::as_ref).is_none())
-            .collect();
-        Some(Self {
+        decided_after_work(Some(Self {
             ordered,
             unknown,
             subtree_maxima: Vec::new(),
-        })
+        }))
     }
 
-    /// Build the maximum x witnesses in place for the original bounds. Discard all
-    /// partial witnesses on failure so ordinary scanning remains available.
+    /// Publish a complete tree or leave the ordered scan available after
+    /// a geometric decline. A refused witness table blocks this attempt.
     pub(crate) fn prepare_interval_queries(
         &mut self,
         boxes: &[Option<Aabb2>],
         policy: &CurveContext,
-    ) -> bool {
-        self.subtree_maxima.resize(self.ordered.len(), 0);
-        if !self.ordered.is_empty()
-            && build_x_interval_index(
-                boxes,
-                &self.ordered,
-                &mut self.subtree_maxima,
-                0,
-                self.ordered.len(),
-                policy,
-            )
-            .is_none()
+    ) -> Classification<bool> {
+        decided!(decided_after_work(()));
+        let len = self.ordered.len();
+        let mut maxima = decided!(workspace(len));
+        maxima.resize(len, 0);
+        if len != 0
+            && build_x_interval_index(boxes, &self.ordered, &mut maxima, 0, len, policy).is_none()
         {
-            self.subtree_maxima.clear();
+            maxima.clear();
         }
-        self.supports_interval_queries()
+        self.subtree_maxima = decided!(decided_after_work(maxima));
+        Classification::Decided(self.supports_interval_queries())
     }
 
     /// Count both the ordered segments and those requiring unconditional visits.
@@ -952,27 +971,30 @@ impl SegmentAabbXIndex {
         query: &Aabb2,
         policy: &CurveContext,
         candidates: &mut Vec<usize>,
-    ) {
-        self.collect_range(boxes, 0, self.ordered.len(), query, policy, candidates);
+    ) -> Classification<()> {
+        self.collect_range(boxes, 0, self.ordered.len(), query, policy, candidates)
     }
 
-    /// Append unknown segments first and then all known boxes without proved separation.
-    /// Scan the ordered slice directly if the subtree witnesses are unavailable.
+    /// Collect unknown segments first, then all known boxes without
+    /// proved separation. Grow only for candidates. A refusal discards
+    /// the prefix. Missing subtree witnesses select an ordered scan.
     pub(crate) fn collect_overlapping(
         &self,
         boxes: &[Option<Aabb2>],
         query: &Aabb2,
         policy: &CurveContext,
-        candidates: &mut Vec<usize>,
-    ) {
-        candidates.extend(self.unknown.iter().copied());
+    ) -> Classification<Vec<usize>> {
+        let mut candidates = decided!(crate::storage::copy(&self.unknown));
         if self.supports_interval_queries() {
-            self.collect(boxes, query, policy, candidates);
+            decided!(self.collect(boxes, query, policy, &mut candidates));
         } else {
-            candidates.extend(self.ordered.iter().copied().filter(|&index| {
-                !aabbs_decided_disjoint(query, boxes[index].as_ref().unwrap(), policy)
-            }));
+            for &index in &self.ordered {
+                if !aabbs_decided_disjoint(query, boxes[index].as_ref().unwrap(), policy) {
+                    decided!(push(&mut candidates, index));
+                }
+            }
         }
+        decided_after_work(candidates)
     }
 
     /// Query a half-open range of the prepared tree in order. Strict separation from the
@@ -986,7 +1008,7 @@ impl SegmentAabbXIndex {
         query: &Aabb2,
         policy: &CurveContext,
         candidates: &mut Vec<usize>,
-    ) {
+    ) -> Classification<()> {
         if start == end
             || matches!(
                 compare_box(
@@ -997,7 +1019,7 @@ impl SegmentAabbXIndex {
                 Some(Ordering::Greater)
             )
         {
-            return;
+            return Classification::Decided(());
         }
         let middle = start + (end - start) / 2;
         if matches!(
@@ -1011,14 +1033,14 @@ impl SegmentAabbXIndex {
             ),
             Some(Ordering::Less)
         ) {
-            return;
+            return Classification::Decided(());
         }
-        self.collect_range(boxes, start, middle, query, policy, candidates);
+        decided!(self.collect_range(boxes, start, middle, query, policy, candidates));
         let index = self.ordered[middle];
         if !aabbs_decided_disjoint(query, boxes[index].as_ref().unwrap(), policy) {
-            candidates.push(index);
+            decided!(push(candidates, index));
         }
-        self.collect_range(boxes, middle + 1, end, query, policy, candidates);
+        self.collect_range(boxes, middle + 1, end, query, policy, candidates)
     }
 }
 
@@ -1054,15 +1076,17 @@ fn compare_box(left: &Real, right: &Real, policy: &CurveContext) -> Option<Order
 
 /// Order indices with known bounds by a selected extremum. A finite floating sort
 /// proposes a permutation. Verify adjacent values and retry in scalar arithmetic if
-/// needed. A false result leaves the order unusable.
+/// needed. False leaves the order unusable. Failed preview storage
+/// or denied shared work blocks the caller before a fallback scan.
 pub(crate) fn sort_segment_indices_by_certified_box_coordinate(
     ordered: &mut [usize],
     boxes: &[Option<Aabb2>],
     segment_count: usize,
     policy: &CurveContext,
     coordinate: BoxCoordinate,
-) -> bool {
-    let mut preview = vec![0.0; segment_count];
+) -> Classification<bool> {
+    let mut preview = decided!(workspace(segment_count));
+    preview.resize(segment_count, 0.0);
     let used_preview = ordered.iter().all(|&index| {
         let Some(value) = coordinate(boxes[index].as_ref().unwrap())
             .to_f64_lossy()
@@ -1090,7 +1114,7 @@ pub(crate) fn sort_segment_indices_by_certified_box_coordinate(
         sort_segment_indices_by_exact_box_coordinate(ordered, boxes, policy, coordinate);
         certified = segment_box_coordinate_order_is_certified(ordered, boxes, policy, coordinate);
     }
-    certified
+    decided_after_work(certified)
 }
 
 /// Propose a permutation using scalar comparisons with original index tie breaks for
@@ -1146,7 +1170,8 @@ struct DenseAabbRankSchedule {
 impl DenseAabbRankSchedule {
     /// Build cuts for fully bounded first segments against the supplied second index.
     /// Decline edge preview, oversized ranks or unresolved order so the caller can scan
-    /// conservatively.
+    /// conservatively. A refused cut, rank, permutation or preview row
+    /// stops the sweep before any pair is visited.
     fn try_new(
         first_boxes: &[Option<Aabb2>],
         second_boxes: &[Option<Aabb2>],
@@ -1154,26 +1179,30 @@ impl DenseAabbRankSchedule {
         second_segment_count: usize,
         second_index: &SegmentAabbXIndex,
         policy: &CurveContext,
-    ) -> Option<Self> {
-        if policy.is_edge_preview() {
-            return None;
+    ) -> Classification<Option<Self>> {
+        if policy.is_edge_preview() || u32::try_from(second_segment_count).is_err() {
+            return decided_after_work(None);
         }
-        u32::try_from(second_segment_count).ok()?;
-        let first = first_boxes.get(..first_segment_count)?;
+        let Some(first) = first_boxes.get(..first_segment_count) else {
+            return decided_after_work(None);
+        };
         if first.iter().any(Option::is_none) {
-            return None;
+            return decided_after_work(None);
         }
-        let mut cuts = vec![[0; 4]; first_segment_count];
-        for (cut, bbox) in cuts.iter_mut().zip(first) {
-            cut[0] = u32::try_from(sorted_box_coordinate_partition(
+        let mut cuts = decided!(workspace(first_segment_count));
+        for bbox in first.iter().flatten() {
+            let Some(cut) = sorted_box_coordinate_partition(
                 &second_index.ordered,
                 second_boxes,
-                bbox.as_ref().unwrap().max_x(),
+                bbox.max_x(),
                 policy,
                 Aabb2::min_x,
                 true,
-            )?)
-            .ok()?;
+            ) else {
+                return decided_after_work(None);
+            };
+            // Each cut and rank is bounded by the checked second count.
+            cuts.push([cut as u32, 0, 0, 0]);
         }
 
         let dimensions: [(BoxCoordinate, BoxCoordinate, bool); 3] = [
@@ -1181,35 +1210,41 @@ impl DenseAabbRankSchedule {
             (Aabb2::min_y, Aabb2::max_y, true),
             (Aabb2::max_y, Aabb2::min_y, false),
         ];
-        let mut ranks = vec![[u32::MAX; 3]; second_segment_count];
+        let mut ranks = decided!(workspace(second_segment_count));
+        ranks.resize(second_segment_count, [u32::MAX; 3]);
+        let mut ordered = decided!(workspace(second_index.ordered.len()));
         for (rank_slot, (second_coordinate, first_query, include_equal)) in
             dimensions.into_iter().enumerate()
         {
-            let mut ordered = second_index.ordered.clone();
-            sort_segment_indices_by_certified_box_coordinate(
+            ordered.clear();
+            ordered.extend_from_slice(&second_index.ordered);
+            if !decided!(sort_segment_indices_by_certified_box_coordinate(
                 &mut ordered,
                 second_boxes,
                 second_segment_count,
                 policy,
                 second_coordinate,
-            )
-            .then_some(())?;
-            for (rank, index) in ordered.iter().copied().enumerate() {
-                ranks[index][rank_slot] = u32::try_from(rank).ok()?;
+            )) {
+                return Classification::Decided(None);
             }
-            for (cut, bbox) in cuts.iter_mut().zip(first) {
-                cut[rank_slot + 1] = u32::try_from(sorted_box_coordinate_partition(
+            for (rank, index) in ordered.iter().copied().enumerate() {
+                ranks[index][rank_slot] = rank as u32;
+            }
+            for (cut, bbox) in cuts.iter_mut().zip(first.iter().flatten()) {
+                let Some(position) = sorted_box_coordinate_partition(
                     &ordered,
                     second_boxes,
-                    first_query(bbox.as_ref().unwrap()),
+                    first_query(bbox),
                     policy,
                     second_coordinate,
                     include_equal,
-                )?)
-                .ok()?;
+                ) else {
+                    return decided_after_work(None);
+                };
+                cut[rank_slot + 1] = position as u32;
             }
         }
-        Some(Self { cuts, ranks })
+        decided_after_work(Some(Self { cuts, ranks }))
     }
 }
 
@@ -1241,9 +1276,19 @@ fn sorted_box_coordinate_partition(
 /// scan.
 pub(crate) const MIN_AABB_SWEEP_PAIR_COUNT: usize = 256;
 
-/// Visits certified box candidates in authored Cartesian order. Missing or
-/// undecidable boxes never reject a pair. `None` requests the caller's complete
-/// Cartesian fallback and is returned only before any candidate is visited.
+/// Whether the sweep completed the visit or left the whole product to its caller.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PairVisit {
+    /// The sweep visited every eligible pair, possibly none.
+    Complete,
+    /// The caller must scan the Cartesian product. No visitor ran.
+    Scan,
+}
+
+/// Visit eligible pairs in authored order. Missing bounds keep candidates.
+/// Only a geometric decline or an inapplicable schedule requests a scan.
+/// Resource refusal stops the attempt. Visitor errors retain their own
+/// type and never trigger a second visit.
 pub(crate) fn visit_aabb_pair_candidates<F, E>(
     first_boxes: &[Option<Aabb2>],
     second_boxes: &[Option<Aabb2>],
@@ -1252,7 +1297,7 @@ pub(crate) fn visit_aabb_pair_candidates<F, E>(
     prepared_second_index: Option<&SegmentAabbXIndex>,
     policy: &CurveContext,
     mut visit: F,
-) -> Option<Result<(), E>>
+) -> Result<Classification<PairVisit>, E>
 where
     F: FnMut(usize, usize, bool) -> Result<(), E>,
 {
@@ -1261,38 +1306,37 @@ where
     /// Sample x overlap for possible interval indexing from this pair count up.
     const MIN_INDEXED_PAIR_COUNT: usize = 16_384;
 
-    let cartesian_pair_count = first_segment_count.checked_mul(second_segment_count)?;
+    decided!(decided_after_work(()), Ok);
+    let Some(cartesian_pair_count) = first_segment_count.checked_mul(second_segment_count) else {
+        return Ok(Classification::Decided(PairVisit::Scan));
+    };
     if cartesian_pair_count < MIN_AABB_SWEEP_PAIR_COUNT {
-        return None;
+        return Ok(Classification::Decided(PairVisit::Scan));
     }
 
     let prepared_index =
         prepared_second_index.filter(|index| index.segment_count() == second_segment_count);
-    let mut local_index = match prepared_index {
-        Some(_) => None,
-        None => Some(SegmentAabbXIndex::try_new(
-            second_boxes,
-            second_segment_count,
-            policy,
-        )?),
+    let mut local_index = None;
+    if prepared_index.is_none() {
+        local_index = decided!(
+            SegmentAabbXIndex::try_new(second_boxes, second_segment_count, policy),
+            Ok
+        );
+    }
+    let Some(index) = prepared_index.or(local_index.as_ref()) else {
+        return Ok(Classification::Decided(PairVisit::Scan));
     };
     let sparse = cartesian_pair_count >= MIN_INDEXED_PAIR_COUNT
-        && !sampled_x_overlap_is_dense(
-            first_boxes,
-            second_boxes,
-            prepared_index.unwrap_or_else(|| local_index.as_ref().unwrap()),
-            policy,
-        );
-    if sparse && prepared_index.is_none() {
-        local_index
-            .as_mut()
-            .unwrap()
-            .prepare_interval_queries(second_boxes, policy);
+        && !sampled_x_overlap_is_dense(first_boxes, second_boxes, index, policy);
+    if sparse && let Some(index) = &mut local_index {
+        decided!(index.prepare_interval_queries(second_boxes, policy), Ok);
     }
-    let second_index = prepared_index.unwrap_or_else(|| local_index.as_ref().unwrap());
+    let second_index = prepared_index
+        .or(local_index.as_ref())
+        .expect("the selected index remains present");
     let indexed = sparse && second_index.supports_interval_queries();
-    let rank_schedule = (cartesian_pair_count >= MIN_RANKED_PAIR_COUNT && !indexed)
-        .then(|| {
+    let rank_schedule = if cartesian_pair_count >= MIN_RANKED_PAIR_COUNT && !indexed {
+        decided!(
             DenseAabbRankSchedule::try_new(
                 first_boxes,
                 second_boxes,
@@ -1300,16 +1344,23 @@ where
                 second_segment_count,
                 second_index,
                 policy,
-            )
-        })
-        .flatten();
-    let mut candidates = Vec::with_capacity(second_segment_count);
+            ),
+            Ok
+        )
+    } else {
+        None
+    };
+    let mut candidates = decided!(workspace(second_segment_count), Ok);
     for first_index in 0..first_segment_count {
+        decided!(decided_after_work(()), Ok);
         candidates.clear();
         if let Some(Some(first_box)) = first_boxes.get(first_index) {
             candidates.extend(second_index.unknown.iter().copied());
             if indexed {
-                second_index.collect(second_boxes, first_box, policy, &mut candidates);
+                decided!(
+                    second_index.collect(second_boxes, first_box, policy, &mut candidates),
+                    Ok
+                );
             } else if let Some(rank_schedule) = &rank_schedule {
                 let [min_x_end, max_x_start, min_y_end, max_y_start] =
                     rank_schedule.cuts[first_index];
@@ -1359,12 +1410,11 @@ where
                     .get(second_index)
                     .and_then(Option::as_ref)
                     .is_some();
-            if let Err(error) = visit(first_index, second_index, aabb_overlap_certified) {
-                return Some(Err(error));
-            }
+            visit(first_index, second_index, aabb_overlap_certified)?;
+            decided!(decided_after_work(()), Ok);
         }
     }
-    Some(Ok(()))
+    Ok(decided_after_work(PairVisit::Complete))
 }
 
 /// Sample up to eight positions per side to choose a schedule. More than one eighth
@@ -1494,7 +1544,9 @@ pub(crate) fn intersect_contour_self_with_cached_aabbs(
                         policy,
                     ) {
                         Classification::Decided(true) => continue,
-                        Classification::Decided(false) => events.push(event),
+                        Classification::Decided(false) => {
+                            require_projection(push(&mut events, event))?
+                        }
                         Classification::Uncertain(reason) => append_uncertain(
                             &mut events,
                             first_index,
@@ -1502,7 +1554,7 @@ pub(crate) fn intersect_contour_self_with_cached_aabbs(
                             &segments[first_index],
                             &segments[second_index],
                             reason,
-                        ),
+                        )?,
                     }
                 }
             }
@@ -1515,7 +1567,9 @@ pub(crate) fn intersect_contour_self_with_cached_aabbs(
 }
 
 /// Converts the primitive relation to contour events with the original segment indices.
-/// Each continuous overlap range and each isolated hit contributes its own event for marker replay.
+/// Each continuous overlap range and each isolated hit contributes its own
+/// event for marker replay. Callers discard the output on failed growth,
+/// overlap allocation or resource denial from the primitive relation.
 fn append_segment_relation_events(
     events: &mut Vec<ContourIntersection>,
     a_segment_index: usize,
@@ -1525,18 +1579,17 @@ fn append_segment_relation_events(
     relation: SegmentIntersection,
     policy: &CurveContext,
 ) -> CurveResult<()> {
-    let mut append_overlap = |segment, a_range, b_range| {
-        events.push(ContourIntersection::Overlap(Box::new(
-            ContourOverlapIntersection {
-                a_segment_index,
-                b_segment_index,
-                a_segment_kind: a_segment.kind(),
-                b_segment_kind: b_segment.kind(),
-                segment: Segment2::Arc(segment),
-                a_range,
-                b_range,
-            },
-        )));
+    let mut append_overlap = |segment, a_range, b_range| -> CurveResult<()> {
+        let overlap = require_projection(crate::storage::boxed(ContourOverlapIntersection {
+            a_segment_index,
+            b_segment_index,
+            a_segment_kind: a_segment.kind(),
+            b_segment_kind: b_segment.kind(),
+            segment,
+            a_range,
+            b_range,
+        }))?;
+        require_projection(push(events, ContourIntersection::Overlap(overlap)))
     };
     match relation {
         SegmentIntersection::LineLine(LineLineIntersection::None) => {}
@@ -1545,31 +1598,24 @@ fn append_segment_relation_events(
             a_param,
             b_param,
             kind,
-        }) => events.push(ContourIntersection::Point(ContourPointIntersection {
-            a_segment_index,
-            b_segment_index,
-            a_segment_kind: a_segment.kind(),
-            b_segment_kind: b_segment.kind(),
-            point,
-            a_param,
-            b_param,
-            kind,
-        })),
-        SegmentIntersection::LineLine(LineLineIntersection::Overlap {
-            segment,
-            a_range,
-            b_range,
-        }) => events.push(ContourIntersection::Overlap(Box::new(
-            ContourOverlapIntersection {
+        }) => require_projection(push(
+            events,
+            ContourIntersection::Point(ContourPointIntersection {
                 a_segment_index,
                 b_segment_index,
                 a_segment_kind: a_segment.kind(),
                 b_segment_kind: b_segment.kind(),
-                segment: Segment2::Line(segment),
-                a_range,
-                b_range,
-            },
-        ))),
+                point,
+                a_param,
+                b_param,
+                kind,
+            }),
+        ))?,
+        SegmentIntersection::LineLine(LineLineIntersection::Overlap {
+            segment,
+            a_range,
+            b_range,
+        }) => append_overlap(Segment2::Line(segment), a_range, b_range)?,
         SegmentIntersection::LineLine(LineLineIntersection::Uncertain { reason }) => {
             append_uncertain(
                 events,
@@ -1578,7 +1624,7 @@ fn append_segment_relation_events(
                 a_segment,
                 b_segment,
                 reason,
-            );
+            )?;
         }
         SegmentIntersection::LineArc { order, result } => {
             append_line_arc_events(
@@ -1605,7 +1651,7 @@ fn append_segment_relation_events(
                 hit.b_param,
                 hit.kind,
                 policy,
-            );
+            )?;
         }
         SegmentIntersection::ArcArc(ArcArcIntersection::TwoPoints { first, second }) => {
             append_certified_point_event(
@@ -1619,7 +1665,7 @@ fn append_segment_relation_events(
                 first.b_param,
                 first.kind,
                 policy,
-            );
+            )?;
             append_certified_point_event(
                 events,
                 a_segment_index,
@@ -1631,17 +1677,21 @@ fn append_segment_relation_events(
                 second.b_param,
                 second.kind,
                 policy,
-            );
+            )?;
         }
         SegmentIntersection::ArcArc(ArcArcIntersection::Overlap {
             segment,
             a_range,
             b_range,
         }) => {
-            append_overlap(segment, a_range, b_range);
+            append_overlap(Segment2::Arc(segment), a_range, b_range)?;
         }
         SegmentIntersection::ArcArc(ArcArcIntersection::OverlapAndPoint { overlap, point }) => {
-            append_overlap(overlap.segment, overlap.a_range, overlap.b_range);
+            append_overlap(
+                Segment2::Arc(overlap.segment),
+                overlap.a_range,
+                overlap.b_range,
+            )?;
             append_certified_point_event(
                 events,
                 a_segment_index,
@@ -1653,11 +1703,11 @@ fn append_segment_relation_events(
                 point.b_param,
                 point.kind,
                 policy,
-            );
+            )?;
         }
         SegmentIntersection::ArcArc(ArcArcIntersection::TwoOverlaps(parts)) => {
             for part in *parts {
-                append_overlap(part.segment, part.a_range, part.b_range);
+                append_overlap(Segment2::Arc(part.segment), part.a_range, part.b_range)?;
             }
         }
         SegmentIntersection::ArcArc(ArcArcIntersection::Uncertain { reason }) => {
@@ -1668,7 +1718,7 @@ fn append_segment_relation_events(
                 a_segment,
                 b_segment,
                 reason,
-            );
+            )?;
         }
     }
 
@@ -1732,7 +1782,7 @@ fn append_line_arc_events(
                 a_segment,
                 b_segment,
                 reason,
-            );
+            )?;
         }
     }
 
@@ -1767,9 +1817,7 @@ fn append_line_arc_hit(
         b_param,
         hit.kind,
         policy,
-    );
-
-    Ok(())
+    )
 }
 
 /// Append a point only if both supplied parameters are known to lie in the closed unit
@@ -1785,20 +1833,23 @@ fn append_certified_point_event(
     b_param: Real,
     kind: IntersectionKind,
     policy: &CurveContext,
-) {
+) -> CurveResult<()> {
     if in_closed_unit_interval(&a_param, policy) == Some(true)
         && in_closed_unit_interval(&b_param, policy) == Some(true)
     {
-        events.push(ContourIntersection::Point(ContourPointIntersection {
-            a_segment_index,
-            b_segment_index,
-            a_segment_kind: a_segment.kind(),
-            b_segment_kind: b_segment.kind(),
-            point,
-            a_param,
-            b_param,
-            kind,
-        }));
+        require_projection(push(
+            events,
+            ContourIntersection::Point(ContourPointIntersection {
+                a_segment_index,
+                b_segment_index,
+                a_segment_kind: a_segment.kind(),
+                b_segment_kind: b_segment.kind(),
+                point,
+                a_param,
+                b_param,
+                kind,
+            }),
+        ))
     } else {
         append_uncertain(
             events,
@@ -1807,12 +1858,13 @@ fn append_certified_point_event(
             a_segment,
             b_segment,
             UncertaintyReason::Ordering,
-        );
+        )
     }
 }
 
 /// Retain the operand indices, families and reason for a pair whose contacts could not
-/// be resolved, without inventing a point or parameter.
+/// be resolved geometrically. A resource refusal blocks the entire
+/// collection and cannot stand in for an uncertain geometric event.
 fn append_uncertain(
     events: &mut Vec<ContourIntersection>,
     a_segment_index: usize,
@@ -1820,16 +1872,20 @@ fn append_uncertain(
     a_segment: &Segment2,
     b_segment: &Segment2,
     reason: UncertaintyReason,
-) {
-    events.push(ContourIntersection::Uncertain(
-        ContourUncertainIntersection {
+) -> CurveResult<()> {
+    if reason.is_resource_failure() {
+        return Err(CurveError::UncertainFiniteCurveProjection { reason });
+    }
+    require_projection(push(
+        events,
+        ContourIntersection::Uncertain(ContourUncertainIntersection {
             a_segment_index,
             b_segment_index,
             a_segment_kind: a_segment.kind(),
             b_segment_kind: b_segment.kind(),
             reason,
-        },
-    ));
+        }),
+    ))
 }
 
 /// Compare a point event against the forward and closing joins applicable to the pair. A
@@ -1925,7 +1981,7 @@ fn insertion_index(
 /// Check connectivity and event certainty on replay and compare sweep candidates with
 /// exhaustive box filtering.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Even a pruned pair or a simple loop must report denied work. Verify
@@ -2050,7 +2106,7 @@ mod tests {
 
     /// Use the given integer extrema directly. The caller must order both coordinate
     /// ranges.
-    fn bbox(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Aabb2 {
+    pub(super) fn bbox(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Aabb2 {
         Aabb2::new_unchecked(
             Point2::new(Real::from(min_x), Real::from(min_y)),
             Point2::new(Real::from(max_x), Real::from(max_y)),
@@ -2059,7 +2115,7 @@ mod tests {
 
     /// Connect the corners of a positive-width, positive-height box counterclockwise with
     /// line segments.
-    fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
+    pub(crate) fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
         let points = [
             Point2::new(min_x.into(), min_y.into()),
             Point2::new(max_x.into(), min_y.into()),
@@ -2083,7 +2139,12 @@ mod tests {
 
     /// Alternate radii at equally spaced angles. The contour uses exact conversions of
     /// rounded floating-point vertices, so the analytic star is only a generator.
-    fn star(vertex_count: usize, center: (f64, f64), radii: (f64, f64), rotation: f64) -> Contour2 {
+    pub(super) fn star(
+        vertex_count: usize,
+        center: (f64, f64),
+        radii: (f64, f64),
+        rotation: f64,
+    ) -> Contour2 {
         let points = (0..vertex_count)
             .map(|index| {
                 let angle = rotation + std::f64::consts::TAU * index as f64 / vertex_count as f64;
@@ -2206,37 +2267,50 @@ mod tests {
         second[7] = None;
 
         let mut swept = Vec::new();
-        visit_aabb_pair_candidates(
-            &first,
+        assert_eq!(
+            crate::test_support::decided(
+                visit_aabb_pair_candidates(
+                    &first,
+                    &second,
+                    first.len(),
+                    second.len(),
+                    None,
+                    &policy,
+                    |first_index, second_index, _| {
+                        swept.push((first_index, second_index));
+                        Ok::<_, CurveError>(())
+                    },
+                )
+                .expect("candidate visitor succeeds")
+            ),
+            PairVisit::Complete,
+            "large exact boxes support the retained x sweep"
+        );
+        let mut index = crate::test_support::decided(SegmentAabbXIndex::try_new(
             &second,
-            first.len(),
             second.len(),
-            None,
             &policy,
-            |first_index, second_index, _| {
-                swept.push((first_index, second_index));
-                Ok::<_, CurveError>(())
-            },
-        )
-        .expect("large exact boxes support the retained x sweep")
-        .expect("candidate visitor succeeds");
-        let mut index = SegmentAabbXIndex::try_new(&second, second.len(), &policy).unwrap();
-        assert!(index.prepare_interval_queries(&second, &policy));
-        let mut prepared = Vec::new();
-        visit_aabb_pair_candidates(
-            &first,
-            &second,
-            first.len(),
-            second.len(),
-            Some(&index),
-            &policy,
-            |first_index, second_index, _| {
-                prepared.push((first_index, second_index));
-                Ok::<_, CurveError>(())
-            },
-        )
-        .unwrap()
+        ))
         .unwrap();
+        assert!(crate::test_support::decided(
+            index.prepare_interval_queries(&second, &policy)
+        ));
+        let mut prepared = Vec::new();
+        assert_eq!(
+            crate::test_support::decided_ok(visit_aabb_pair_candidates(
+                &first,
+                &second,
+                first.len(),
+                second.len(),
+                Some(&index),
+                &policy,
+                |first_index, second_index, _| {
+                    prepared.push((first_index, second_index));
+                    Ok::<_, CurveError>(())
+                },
+            )),
+            PairVisit::Complete
+        );
         let flat = flat_candidates(&first, &second, &policy);
 
         assert_eq!(swept, flat);
@@ -2257,20 +2331,25 @@ mod tests {
         second[7] = None;
 
         let mut ranked = Vec::new();
-        visit_aabb_pair_candidates(
-            &first,
-            &second,
-            first.len(),
-            second.len(),
-            None,
-            &policy,
-            |first_index, second_index, aabb_overlap_certified| {
-                ranked.push((first_index, second_index, aabb_overlap_certified));
-                Ok::<_, CurveError>(())
-            },
-        )
-        .expect("dense exact boxes support the retained rank schedule")
-        .expect("candidate visitor succeeds");
+        assert_eq!(
+            crate::test_support::decided(
+                visit_aabb_pair_candidates(
+                    &first,
+                    &second,
+                    first.len(),
+                    second.len(),
+                    None,
+                    &policy,
+                    |first_index, second_index, aabb_overlap_certified| {
+                        ranked.push((first_index, second_index, aabb_overlap_certified));
+                        Ok::<_, CurveError>(())
+                    },
+                )
+                .expect("candidate visitor succeeds")
+            ),
+            PairVisit::Complete,
+            "dense exact boxes support the retained rank schedule"
+        );
         assert_eq!(
             ranked
                 .iter()
@@ -2311,7 +2390,7 @@ mod tests {
                     Ok::<_, &'static str>(())
                 },
             );
-            assert_eq!(result, Some(Ok(())));
+            assert_eq!(result, Ok(Classification::Decided(PairVisit::Complete)));
             assert_eq!(
                 candidates,
                 flat_candidates(&first, &second, &CurveContext::STRICT)
@@ -2334,7 +2413,7 @@ mod tests {
                     Err("retained kernel blocker")
                 },
             );
-            assert_eq!(result, Some(Err("retained kernel blocker")));
+            assert_eq!(result, Err("retained kernel blocker"));
             assert_eq!(visits, 1);
         }
     }
@@ -2359,8 +2438,14 @@ mod tests {
             )),
         ];
 
-        let index = SegmentAabbXIndex::try_new(&boxes, boxes.len(), &policy).unwrap();
+        let index =
+            crate::test_support::decided(SegmentAabbXIndex::try_new(&boxes, boxes.len(), &policy))
+                .unwrap();
 
         assert_eq!(index.ordered, [1, 0]);
     }
 }
+
+/// Storage and cancellation regressions for native sweep and winding queries.
+#[cfg(test)]
+mod storage_tests;

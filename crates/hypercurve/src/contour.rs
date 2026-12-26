@@ -596,7 +596,8 @@ impl Contour2 {
     /// Conservative bounds, winding order, and prepared predicate facts are
     /// built once for the batch and remain internal to this call. Each point
     /// is decided independently after preparation. A failed preparation
-    /// returns the same blocker for every input point.
+    /// returns the same blocker for every input point. A refused candidate
+    /// list during boundary lookup blocks just that point.
     pub fn classify_points(
         &self,
         points: &[Point2],
@@ -667,6 +668,7 @@ impl Contour2 {
     /// Segment indices follow the original operand order. A disjoint pair
     /// yields an empty set. Denied work, cancellation or a refused bounds
     /// table blocks collection. An incomplete binary index is never cached.
+    /// A failed sweep, event or overlap allocation discards the entire set.
     pub fn intersect_contour(
         &self,
         other: &Self,
@@ -699,7 +701,8 @@ impl Contour2 {
     /// one record per retained contact of each unordered segment pair.
     /// An undecided vertex match leaves an uncertain event. Denied work,
     /// cancellation or a refused bounds table blocks collection even for
-    /// a simple loop.
+    /// a simple loop. Both temporary pair events and retained contacts
+    /// require storage. A refused allocation discards the entire set.
     pub fn intersect_self(&self) -> crate::ExactCurveResult<crate::ContourIntersectionSet> {
         self.intersect_self_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {

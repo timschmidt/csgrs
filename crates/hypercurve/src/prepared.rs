@@ -12,7 +12,9 @@ use crate::bbox::{
 };
 use crate::events::SegmentAabbXIndex;
 use crate::facts::{CurveStringFacts, RegionFacts};
+use crate::policy::decided_after_work;
 use crate::region::RegionView2;
+use crate::storage::workspace;
 use crate::{
     CircularArc2, Classification, Contour2, ContourPointLocation, CurveContext, CurveString2,
     FillRule, LineSeg2, LineSide, Point2, RegionPointLocation, Segment2, UncertaintyReason,
@@ -351,27 +353,30 @@ impl<'a> ContourQuery2<'a> {
     /// work prevents publication of the query.
     pub fn from_contour(contour: &'a Contour2, policy: &CurveContext) -> Classification<Self> {
         let segment_boxes = decided!(segment_query_bounds(contour.segments()));
-        let segment_x_index = (segment_boxes.len() >= 128)
-            .then(|| {
-                let mut index =
-                    SegmentAabbXIndex::try_new(&segment_boxes, segment_boxes.len(), policy)?;
-                index
-                    .prepare_interval_queries(&segment_boxes, policy)
-                    .then_some(index)
-            })
-            .flatten();
+        let segment_x_index = if segment_boxes.len() >= 128
+            && let Some(mut index) = decided!(SegmentAabbXIndex::try_new(
+                &segment_boxes,
+                segment_boxes.len(),
+                policy
+            ))
+            && decided!(index.prepare_interval_queries(&segment_boxes, policy))
+        {
+            Some(index)
+        } else {
+            None
+        };
         let winding_segment_indices_by_max_x =
-            segment_indices_sorted_by_max_x(&segment_boxes, policy);
-        let line_winding_index = prepared_line_winding_index(
+            decided!(segment_indices_sorted_by_max_x(&segment_boxes, policy));
+        let line_winding_index = decided!(prepared_line_winding_index(
             contour.segments(),
             &segment_boxes,
             winding_segment_indices_by_max_x.as_deref(),
             policy,
-        );
+        ));
         let contour_box = decided!(union_all_decided_boxes(
             segment_boxes.iter().map(Option::as_ref)
         ));
-        let mut prepared_segments = decided!(crate::storage::workspace(contour.len()));
+        let mut prepared_segments = decided!(workspace(contour.len()));
         prepared_segments.extend(
             contour
                 .segments()
@@ -457,7 +462,7 @@ impl<'a> RegionQuery2<'a> {
         policy: &CurveContext,
     ) -> Classification<Self> {
         let prepare = |contours: &[&'a Contour2]| {
-            let mut result = decided!(crate::storage::workspace(contours.len()));
+            let mut result = decided!(workspace(contours.len()));
             for contour in contours {
                 result.push(decided!(ContourQuery2::from_contour(contour, policy)));
             }
@@ -560,13 +565,11 @@ fn prepared_point_on_contour_boundary(
     policy: &CurveContext,
 ) -> Classification<bool> {
     if let Some(index) = contour.segment_x_index.as_ref() {
-        let mut candidates = Vec::new();
-        index.collect_overlapping(
+        let mut candidates = decided!(index.collect_overlapping(
             &contour.segment_boxes,
             &Aabb2::from_point(point.clone()),
             policy,
-            &mut candidates,
-        );
+        ));
         candidates.sort_unstable();
         return prepared_point_on_contour_boundary_candidates(
             contour,
@@ -690,65 +693,83 @@ fn accumulate_prepared_contour_winding(
 fn segment_indices_sorted_by_max_x(
     segment_boxes: &[Option<Aabb2>],
     policy: &CurveContext,
-) -> Option<Vec<usize>> {
+) -> Classification<Option<Vec<usize>>> {
     if policy.is_edge_preview() {
-        return None;
+        return decided_after_work(None);
     }
     segment_indices_sorted_by_box_coordinate(segment_boxes, policy, Aabb2::max_x)
 }
 
-/// Build three coordinate orders and per-line directions. Decline for small, mixed, preview or undecided input.
+/// Build three coordinate orders and per-line directions. Small, mixed,
+/// preview or unordered inputs permit a scan. Denied work or storage
+/// discards the entire index and stops preparation.
 fn prepared_line_winding_index(
     segments: &[Segment2],
     segment_boxes: &[Option<Aabb2>],
     segment_indices_by_max_x: Option<&[usize]>,
     policy: &CurveContext,
-) -> Option<PreparedLineWindingIndex> {
+) -> Classification<Option<PreparedLineWindingIndex>> {
     /// Minimum segment count for preparing the extra two y orders and direction cache.
     const MIN_INDEXED_LINE_SEGMENTS: usize = 8;
     if segments.len() < MIN_INDEXED_LINE_SEGMENTS || policy.is_edge_preview() {
-        return None;
+        return decided_after_work(None);
     }
-    let segment_indices_by_max_x = segment_indices_by_max_x?.to_vec();
-    let segment_indices_by_min_y =
-        segment_indices_sorted_by_box_coordinate(segment_boxes, policy, Aabb2::min_y)?;
-    let segment_indices_by_max_y =
-        segment_indices_sorted_by_box_coordinate(segment_boxes, policy, Aabb2::max_y)?;
-    let mut directions = Vec::with_capacity(segments.len());
+    let Some(max_x) = segment_indices_by_max_x else {
+        return decided_after_work(None);
+    };
+    let segment_indices_by_max_x = decided!(crate::storage::copy(max_x));
+    let Some(segment_indices_by_min_y) = decided!(segment_indices_sorted_by_box_coordinate(
+        segment_boxes,
+        policy,
+        Aabb2::min_y
+    )) else {
+        return decided_after_work(None);
+    };
+    let Some(segment_indices_by_max_y) = decided!(segment_indices_sorted_by_box_coordinate(
+        segment_boxes,
+        policy,
+        Aabb2::max_y
+    )) else {
+        return decided_after_work(None);
+    };
+    let mut directions = decided!(workspace(segments.len()));
     for segment in segments {
         let Segment2::Line(line) = segment else {
-            return None;
+            return decided_after_work(None);
         };
         directions.push(
-            match crate::classify::compare_reals(line.start().y(), line.end().y(), policy)? {
-                Ordering::Less => 1,
-                Ordering::Equal => 0,
-                Ordering::Greater => -1,
+            match crate::classify::compare_reals(line.start().y(), line.end().y(), policy) {
+                Some(Ordering::Less) => 1,
+                Some(Ordering::Equal) => 0,
+                Some(Ordering::Greater) => -1,
+                None => return decided_after_work(None),
             },
         );
     }
 
-    Some(PreparedLineWindingIndex {
-        max_x_ranks: sorted_segment_ranks(&segment_indices_by_max_x),
-        min_y_ranks: sorted_segment_ranks(&segment_indices_by_min_y),
-        max_y_ranks: sorted_segment_ranks(&segment_indices_by_max_y),
+    decided_after_work(Some(PreparedLineWindingIndex {
+        max_x_ranks: decided!(sorted_segment_ranks(&segment_indices_by_max_x)),
+        min_y_ranks: decided!(sorted_segment_ranks(&segment_indices_by_min_y)),
+        max_y_ranks: decided!(sorted_segment_ranks(&segment_indices_by_max_y)),
         segment_indices_by_max_x,
         segment_indices_by_min_y,
         segment_indices_by_max_y,
         directions,
-    })
+    }))
 }
 
-/// Sort source ordinals by a box coordinate only when all boxes and the requested ordering are available.
+/// Sort ordinals only with complete boxes and certified order. A refused
+/// permutation or preview table blocks preparation before scan fallback.
 fn segment_indices_sorted_by_box_coordinate(
     segment_boxes: &[Option<Aabb2>],
     policy: &CurveContext,
     coordinate: crate::events::BoxCoordinate,
-) -> Option<Vec<usize>> {
+) -> Classification<Option<Vec<usize>>> {
     if segment_boxes.iter().any(Option::is_none) {
-        return None;
+        return decided_after_work(None);
     }
-    let mut indices: Vec<_> = (0..segment_boxes.len()).collect();
+    let mut indices = decided!(workspace(segment_boxes.len()));
+    indices.extend(0..segment_boxes.len());
     crate::events::sort_segment_indices_by_certified_box_coordinate(
         &mut indices,
         segment_boxes,
@@ -756,16 +777,17 @@ fn segment_indices_sorted_by_box_coordinate(
         policy,
         coordinate,
     )
-    .then_some(indices)
+    .map(|ordered| ordered.then_some(indices))
 }
 
-/// Invert a dense permutation of the segment ordinals for constant-time rank lookup.
-fn sorted_segment_ranks(indices: &[usize]) -> Vec<usize> {
-    let mut ranks = vec![0; indices.len()];
+/// Reserve and invert a dense permutation for constant-time rank lookup.
+fn sorted_segment_ranks(indices: &[usize]) -> Classification<Vec<usize>> {
+    let mut ranks = decided!(workspace(indices.len()));
+    ranks.resize(indices.len(), 0);
     for (rank, segment_index) in indices.iter().copied().enumerate() {
         ranks[segment_index] = rank;
     }
-    ranks
+    decided_after_work(ranks)
 }
 
 /// Select max x ≥ query x, min y ≤ query y and max y > query y using the three ordered partitions.

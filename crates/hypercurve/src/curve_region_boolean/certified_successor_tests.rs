@@ -10531,3 +10531,63 @@ fn carrier_bounds_retry_trimmed_rational_hull() {
         }
     }
 }
+
+/// Four disjoint squares per operand reach the 16 by 16 sweep. The
+/// translated copies meet each matching square twice. In one operand
+/// only the four cyclic joins per component need a pair context.
+#[test]
+fn boolean_sweep_storage_retry() {
+    use crate::{events::tests::rectangle, storage::with_refused_workspace};
+    let region = |offset| {
+        CurveRegion2::try_from_native_material_contours(
+            (0..4)
+                .map(|i| {
+                    let x = 10 * i + offset;
+                    rectangle(x, offset, x + 4, offset + 4)
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let first = region(0);
+    let second = region(1);
+    for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&first, &second, &ctx).unwrap();
+        let carriers = &context.data.carriers;
+        assert_eq!(context.data.first_carrier_count, 16);
+        assert_eq!(carriers.len(), 32);
+        let unary = || build_unary_carrier_pairs(&carriers[..16], &ctx);
+        let binary = || build_cross_operand_carrier_pairs(carriers, 16, &ctx);
+        let refused = ExactCurveError::blocked_unattributed(
+            CurveOperation2::Boolean,
+            UncertaintyReason::StorageUnavailable,
+        );
+        for skip in 0..3 {
+            assert_eq!(
+                with_refused_workspace(16, skip, binary).unwrap_err(),
+                refused
+            );
+            // Unary preparation first reserves the curve handles and bounds.
+            assert_eq!(
+                with_refused_workspace(16, skip + 2, unary).unwrap_err(),
+                refused
+            );
+        }
+        let joins = unary().unwrap();
+        assert_eq!(joins.len(), 16);
+        for pair in joins {
+            let i = pair.first_carrier_index;
+            let j = pair.second_carrier_index;
+            assert_eq!(i / 4, j / 4);
+            assert!(j == i + 1 || j == i + 3);
+        }
+        let hits = binary().unwrap();
+        assert_eq!(hits.len(), 8);
+        for pair in hits {
+            let i = pair.first_carrier_index;
+            let j = pair.second_carrier_index - 16;
+            assert_eq!(i / 4, j / 4);
+            assert!(matches!((i % 4, j % 4), (1, 0) | (2, 3)));
+        }
+    }
+}

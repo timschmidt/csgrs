@@ -29,7 +29,7 @@ use crate::curve_intersection::{
     CurveCircleOverlap2, CurveIntersectionBatchCache, CurveIntersectionContext,
     CurveOverlapCorrespondence2,
 };
-use crate::events::{MIN_AABB_SWEEP_PAIR_COUNT, visit_aabb_pair_candidates};
+use crate::events::{MIN_AABB_SWEEP_PAIR_COUNT, PairVisit, visit_aabb_pair_candidates};
 use crate::policy::resolve_certified_operation;
 use crate::rational_bezier_general::{
     RationalBezierOverlapParameterCorrespondence2, exact_contact_point_evidence,
@@ -5041,25 +5041,25 @@ fn build_unary_carrier_pairs(
     // unordered pair once. Unknown envelopes retain the complete fallback.
     let scheduled = if count.saturating_mul(count) >= MIN_AABB_SWEEP_PAIR_COUNT {
         let bounds = carrier_scheduling_bounds(carriers, policy)?;
-        visit_aabb_pair_candidates(
-            &bounds,
-            &bounds,
-            count,
-            count,
-            None,
-            &CurveContext::STRICT,
-            &mut visit,
-        )
+        ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            visit_aabb_pair_candidates(
+                &bounds,
+                &bounds,
+                count,
+                count,
+                None,
+                &CurveContext::STRICT,
+                &mut visit,
+            )?,
+        )?
     } else {
-        None
+        PairVisit::Scan
     };
-    match scheduled {
-        Some(result) => result?,
-        None => {
-            for first in 0..count {
-                for second in first + 1..count {
-                    visit(first, second, false)?;
-                }
+    if scheduled == PairVisit::Scan {
+        for first in 0..count {
+            for second in first + 1..count {
+                visit(first, second, false)?;
             }
         }
     }
@@ -5133,16 +5133,19 @@ fn build_cross_operand_carrier_pairs(
         // surviving pairs still enter their kernel with the original policy.
         let bounds = carrier_scheduling_bounds(carriers, policy)?;
         let (first_bounds, second_bounds) = bounds.split_at(first_carrier_count);
-        if let Some(result) = visit_aabb_pair_candidates(
-            first_bounds,
-            second_bounds,
-            first_carrier_count,
-            second_carrier_count,
-            None,
-            &CurveContext::STRICT,
-            &mut visit,
-        ) {
-            result?;
+        if ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            visit_aabb_pair_candidates(
+                first_bounds,
+                second_bounds,
+                first_carrier_count,
+                second_carrier_count,
+                None,
+                &CurveContext::STRICT,
+                &mut visit,
+            )?,
+        )? == PairVisit::Complete
+        {
             return Ok(pairs);
         }
     }

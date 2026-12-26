@@ -62455,6 +62455,157 @@ Local evidence branch `rustdoc-native-filters-20261226` at
 `docs/evidence/2026-12-26-native-filters`
 (102 files, 734,462 bytes, digest `7b023191e057e30a4f12ea3322d07e9e7b67ec24ba5838f8fe8c5d7f442930ed`).
 
+## Sweep and winding storage (26 December 2026)
+
+**Contract and reproduction.** Hypercurve owns event collection,
+pair scheduling and prepared point location. P6, P9–P11, P14,
+P19–P20 and P35–P37 require these consumers to keep possible
+contacts, distinguish geometric uncertainty from resource failure
+and preserve the order and evidence of accepted results.
+
+On `fa487fbccbb2edf3bb2e76b8f64268f8778e95b5` four new tests
+failed because the checked reservation hook never saw the intended
+request. The paths were a crossing event, retained line candidates,
+the shared winding tables and an individual boundary lookup. This
+reproduces bypass of the refusal mechanism. The tests do not require
+exhaustion of the host heap.
+
+**File reviews.** Read `crates/hypercurve/src/events.rs`, including
+its tests, `crates/hypercurve/src/events/storage_tests.rs` and
+`crates/hypercurve/src/storage.rs`. Followed the query methods in
+`crates/hypercurve/src/contour.rs`, the coordinate permutations,
+boundary candidates and winding index in
+`crates/hypercurve/src/prepared.rs`, both carrier pair builders in
+`crates/hypercurve/src/curve_region_boolean.rs` and their new test in
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`.
+These last four reviews cover the affected paths only.
+
+- A collected event set keeps both source identities and its policy
+  for replay. Extracting the vector discards this context. The public
+  constructor checks the supplied records, including point labels,
+  closed unit parameters, nonzero overlap ranges in either direction
+  and duplicate records. The duplicate check can take quadratic work.
+  Only a consumer with the contours can validate source incidence.
+  Selection checks the local parameter even for one match. It uses
+  stable insertion for multiple matches and checks the final row.
+- Self-intersection examines each unordered pair once. It removes
+  confirmed forward and closing joins, including both possible joins
+  on two segments. Separate temporary and retained rows allow it to
+  preserve overlaps and unresolved contacts. A primitive resource
+  failure now stops collection before an uncertain event is appended.
+- For lossless dyadic lines under STRICT, the retained path accepts
+  256 through 4,194,304 pairs and at most 65,536 segments per side.
+  Two checked indices fit in four bytes. The first crossing triggers
+  a bounded initial reservation. Further growth and construction of
+  the output row can each fail. A missing order or an inconclusive
+  crossing proof permits the direct line scan. Storage refusal cannot
+  restart the query.
+- The general sweep starts at 256 pairs. A finite coordinate preview
+  proposes the permutation. Adjacent scalar comparisons must certify
+  it. Missing boxes, including a short table's absent suffix, remain
+  eligible. At 4,096 pairs the dense schedule can use one prefix and
+  three ranks. It restores the working permutation to source order
+  before sorting each coordinate. At 16,384 pairs up to eight samples
+  per side guide the choice of schedule. Strict separation from a
+  subtree's least minimum or greatest maximum x permits pruning.
+  Closed ties remain eligible. Sampling never proves separation.
+- The private `PairVisit::Scan` requests a Cartesian scan before any
+  visitor runs. `Complete` includes successful visits to zero pairs.
+  The sweep checks work at entry, per outer row, after each visitor
+  and at publication. A visitor error keeps its original type. Both
+  Boolean callers propagate a scheduling failure with the Boolean
+  operation. No caller publishes a partially visited result.
+- For eligible line contours with at least eight edges, preparation
+  checks the maximum-x, minimum-y and maximum-y rows, their inverse
+  ranks and the directions. The y test includes the lower endpoint
+  and excludes the upper. Failure of shared preparation blocks the
+  batch. Candidate growth during a boundary lookup affects only that
+  point. An unavailable ordering proof still permits a scan.
+- The existing public overlap variant owns a standard box. Rust
+  1.95 lacks stable `Box::try_new`. The new private helper uses an
+  unsafe block to request the exact nonzero layout from the global
+  allocator, initialize it once and transfer ownership to the box.
+  A null pointer leaves the input owned by the closure. Zero-sized
+  values use the safe constructor. This covers allocators returning
+  null and cannot recover from an aborting allocator. The check does
+  not bound allocations inside elements or all batch output storage.
+
+**Regression evidence.** Fourteen new tests cover the original
+failures, further reservation positions, actual allocator refusal,
+cancellation and retry. The box test follows reference counts across
+null, successful transfer and drop, and checks a zero-sized value.
+Tests refuse each of 3, 9 and 4 scheduling rows for 16, 64 and 128
+boxes with one corner contact per box. They require no prior visits
+and exact ordered pairs on retry. Cancellation at the final table
+and during the first visit gives zero and one visit respectively.
+An unaddressable unknown suffix fails before traversal.
+
+The winding tests refuse 13 and 16 rows at 8 and 128 edges. The
+vertex, center and exterior keep their positions. Two repeated
+128-edge batches require four point and fourteen box intersection
+dispatches on the exact rational path under each policy. A bow tie
+retains its crossing at (2, 2). A coincident square has four overlaps
+and eight point contacts. Two hits encountered in reverse local
+order require separate sort and result rows. Four squares and their
+translated copies exercise all sixteen cyclic joins and eight cross
+pairs on retry under both policies.
+
+The [tradeoff ledger](feature-tradeoffs.md#sweep-and-winding-storage-26-december-2026)
+records two paired timing runs, request counts and development
+sizes. Across eight debug workloads, both policies and two calls,
+32 printed results, certified receipts and full dispatch snapshots
+matched the parent. These comparisons do not test serialized replay.
+The single-event optimization followed a measured slowdown on the
+first checked implementation. Coincident squares remain slower.
+
+**Coverage and verification.** The seven Rust files have literal
+documentation on 1,006 of 1,012 scanned declarations. The six
+remaining modules carry inner documentation. Across the repository
+the scan found 100,342 of 102,107 literal descriptions and all
+1,250 block-local descriptions. Resolved 1,762 module declarations
+to 1,455 files with nonempty inner prose and checked three README
+inclusions. No new unresolved names appeared. The interval inventory
+retains all 493 prior reviews and adds five for the range checks
+and x index. These automated inventories cannot establish complete
+line-by-line API review.
+
+Rust 1.95.0 with frozen dependencies passed private link checks on
+4,088 Hypercurve and 1,747 HyperBREP pages with all features and
+3,736 Hypercurve pages without defaults. Checked 606 public and
+4,809 hidden test pages, 3,468 local fields, 41 rendered passages
+and the fourteen new tests in expansion. All 3,202 listed tests
+have documentation. Raw JSON still lacks attached descriptions on
+1,787 derived members. All 111 raw HTML gaps across 768 inspected
+pages are compiler-generated `Eq::assert_fields_are_eq` methods.
+Verified the annotated companion and its index separately.
+
+Passed 267 distinct all-feature debug tests, 122 optimized tests,
+118 without defaults and 120 with dispatch tracing on wasm32-wasip1.
+Release integration passed 151 Hypercurve cases on eight targets,
+16 split cases and four PCB regressions. Four HyperBREP targets
+passed 35 cases before the final single-event shortcut. The final
+source passed 38 SVG-only csgrs cases and 21 doctests in Hypercurve
+and HyperBREP. All-feature Clippy passed with warnings denied on
+both libraries and their tests. Checked the all-feature csgrs and
+Hyperpath libraries, Hypercurve fuzz binaries, formatting, whitespace,
+eleven scanner tests and thirteen interval inventory tests. Replayed
+eleven files by patch and SHA-256 before the archive and audit entries.
+Full CI was waived.
+
+**Remaining questions.** Unresolved coordinate pairs can fall back
+to an index comparison while constructing an exact sort proposal.
+The adjacent verification guards the resulting order. It does not
+prove that the comparison function satisfies the sorting routine's
+total order precondition. No panic was reproduced here. Also review
+the topology errors used for unproved event parameters, ranges and
+overlaps. Every current event carries both segment indices although
+`segment_index` returns an option. No public signature changed.
+
+Local evidence branch `rustdoc-sweep-storage-20261226` at
+`1b394e2d103e70b20b76eea09d12c4ab4e66cfdf` retains
+`docs/evidence/2026-12-26-sweep-storage`
+(154 files, 1,228,065 bytes, digest `f8d06dc0035c8a9d9ebc23a7f80afdd3f78b15c322ac67a5aec4a0d164b9d2dd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62880,13 +63031,17 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [native query filters](#native-query-filters-26-december-2026)
-through the remaining sweep and winding index allocations. Check
-the exact coordinate sort preview, interval tree, dense ranks,
-retained candidates and event growth in
-`crates/hypercurve/src/events.rs`. Check boundary candidate growth,
-winding permutations, direction and rank storage in
-`crates/hypercurve/src/prepared.rs`. Audit long-loop cancellation
+Follow [sweep and winding storage](#sweep-and-winding-storage-26-december-2026)
+into the remaining ordering and event admission checks in
+`crates/hypercurve/src/events.rs`. Test unresolved comparisons in the
+exact sort proposal, especially when combining ordinal tie breaks with
+partial coordinate order. Check typed failure in caller-supplied
+parameter, range and overlap validation. Review the always-present
+segment indices and migration requirements for changing their return
+type. Audit the next marker and fragment buffers in
+`crates/hypercurve/src/fragment.rs`. Recheck repeated maximum-x order
+storage in `crates/hypercurve/src/prepared.rs` and cancellation latency
+in long sweeps. Audit long-loop cancellation
 latency in `crates/hypercurve/src/self_intersect.rs`, the large string
 schedule in `crates/hypercurve/src/curve_string.rs`, borrowed role lists
 in `crates/hypercurve/src/region.rs` and output vectors on public batch

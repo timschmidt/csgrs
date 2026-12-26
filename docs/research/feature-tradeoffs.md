@@ -14,6 +14,50 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sweep and winding storage (26 December 2026)
+
+Keep the [checked event and index storage](rustdoc-audit.md#sweep-and-winding-storage-26-december-2026).
+Parent `fa487fbcc` bypassed refusal checks on these paths. Revisit
+the cost of coincident contours, especially the per-overlap box and
+work checks. Retain the single-event shortcut. It still validates the
+parameter and returns a checked reference row.
+
+The release probe used exact conversions of rounded vertices for two
+64-edge stars (46 point events) and two 128-edge polygons (two point
+events). It also classified a vertex, center and exterior witness on
+the first polygon, intersected a square with itself (four overlaps),
+and selected one event on the first edge of a crossing square. STRICT
+can use the dyadic path for both polygon pairs. Each process checked the certified answer, warmed each case
+ten times and measured 10, 30, 30, 100 and 5,000 calls respectively,
+including result destruction. Selection reused a constructed event set.
+Two runs each alternated execution order across 30 process pairs on
+CPU 13 during other builds. Columns report second-run medians in ns
+per call and median paired changes in each run.
+
+| Case | STRICT before → after | Changes | APPROXIMATE_512 before → after | Changes |
+| --- | ---: | ---: | ---: | ---: |
+| Stars | 378,169 → 377,741 | −0.61%, −0.60% | 1,612,496 → 1,617,327 | +0.30%, +0.85% |
+| Polygons | 29,688 → 30,039 | +1.52%, +1.87% | 1,083,534 → 1,076,680 | −0.82%, −0.88% |
+| Indexed batch | 670,144 → 672,484 | +0.96%, +0.40% | 682,395 → 684,040 | +0.02%, +0.20% |
+| Coincident square | 67,722 → 70,388 | +5.29%, +4.33% | 59,588 → 62,884 | +4.94%, +5.48% |
+| Single selection | 176 → 148 | −17.25%, −15.76% | 177 → 148 | −16.93%, −17.71% |
+
+In debug measurements the first checked sort requested two allocations
+and 232 bytes for one event and its release times rose by 24–30%.
+Deferring the sorting row until a second match reduced the parent's
+one request for 224 bytes to one for 8 bytes. Reusing the permutation
+reduced the indexed batch from 788 requests for 184,158 bytes to 783
+for 183,166 under both policies. Under APPROXIMATE_512 the stars went
+from 6,111 requests for 253,968 bytes to 6,105 for 252,464 and the
+polygons from 1,534 for 119,936 to 1,529 for 118,944. Other request
+totals held across the eight cases. Counts exclude deallocation and
+do not measure peak memory.
+
+Release probe text grew from 4,241,427 to 4,251,055 bytes. The debug
+test probe grew from 72,233,680 to 72,366,596 text bytes including new
+tests. Both are development artifacts. These results establish neither
+a shipped size bound nor a general performance guarantee.
+
 ### Native query filters (26 December 2026)
 
 Keep the [resource failure and retry corrections](rustdoc-audit.md#native-query-filters-26-december-2026).

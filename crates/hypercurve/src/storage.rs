@@ -9,6 +9,31 @@ pub(crate) fn share<T>(value: T) -> crate::CurveResult<triomphe::Arc<T>> {
     triomphe::Arc::try_new(value).map_err(|_| crate::CurveError::StorageUnavailable)
 }
 
+/// Allocate one standard box without invoking the allocation error handler.
+/// Stable Rust lacks `Box::try_new`. The owner uses the global allocator,
+/// including when the caller later drops the box through the public API.
+/// Zero-sized values require no allocation.
+pub(crate) fn boxed<T>(value: T) -> Classification<Box<T>> {
+    let layout = std::alloc::Layout::new::<T>();
+    if layout.size() == 0 {
+        return Classification::Decided(Box::new(value));
+    }
+    allocate_slots(1, |_| {
+        // SAFETY: the layout is nonzero and exactly matches a Box<T>.
+        // A null allocation leaves value owned by this closure. Otherwise
+        // initialize the fresh aligned storage once and transfer its sole
+        // ownership to Box, which deallocates with the same global layout.
+        unsafe {
+            let ptr = std::alloc::alloc(layout).cast::<T>();
+            if ptr.is_null() {
+                return Err(());
+            }
+            ptr.write(value);
+            Ok(Box::from_raw(ptr))
+        }
+    })
+}
+
 /// Reserve all slots before forming any values. An unaddressable element
 /// layout and a refused allocation both prevent publication of the result.
 pub(crate) fn workspace<T>(len: usize) -> Classification<Vec<T>> {

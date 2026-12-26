@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Contour and Boolean sweeps report refused candidate, rank and
+  interval tables before visiting pairs. Overlap records and event
+  lists now report storage failure without returning a partial set.
+  Winding index preparation blocks the batch on refusal. Failure
+  to store an individual boundary lookup affects that point.
 - Native line and arc queries now report refused bounding boxes during
   trimming, intersection, contact detection and point location. A
   failed contour or region preparation blocks the batch. Failed binary
