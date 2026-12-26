@@ -9,7 +9,8 @@
 //! mixed entry point also visits every line/arc pair. Both policies require
 //! certified pair classification and witness ordering before publishing a
 //! graph. Pair enumeration takes quadratic work before splitting. Output
-//! storage depends on the number of contacts and fragments.
+//! storage includes an event even for each disjoint pair, plus the split
+//! witnesses, fragments and graph.
 
 use std::cmp::Ordering;
 
@@ -129,8 +130,8 @@ pub enum LineArrangementError {
     },
     /// A retained explicit sub-arc could not be reconstructed from certified endpoints.
     ArcFragmentConstruction,
-    /// The line/arc scheduler could not reserve an arc subdivision,
-    /// joint event, retained source or curved cell graph buffer.
+    /// A line or line/arc arrangement could not reserve storage for sources,
+    /// visits, events, fragments or the cell graph. Includes layout overflow.
     /// Retry the original inputs with more storage.
     StorageUnavailable,
 }
@@ -199,12 +200,13 @@ pub enum LineArcArrangementEventClass {
     Unknown,
 }
 
-/// Exact facts cached for one arranged line path set.
+/// Scalar representation counts, including repeated coordinates.
+/// An empty scan has length zero and leaves `all_exact_rational` false.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineArrangementFacts {
-    /// Exact-set facts across all input endpoint coordinates.
+    /// Four coordinates per input line, excluding any input arcs.
     pub endpoint_exact: RealExactSetFacts,
-    /// Scalar representation counts across emitted fragment endpoint coordinates.
+    /// Four coordinates per emitted line or arc fragment.
     pub fragment_exact: RealExactSetFacts,
 }
 
@@ -236,15 +238,14 @@ pub struct LineArrangementFragment {
 
 /// Exact vertex in the retained line arrangement cell graph.
 ///
-/// Vertices are de-duplicated from fragment endpoints by exact point equality.
-/// They are not snapped or bucketed. This is the point-object side of Yap's
-/// exact geometric computation split: the graph stores constructed exact
-/// coordinates and the predicates that justified their use.
+/// The first endpoint proved equal supplies the coordinates. The graph
+/// stores the representative and its incident edges. Equality decisions
+/// are required during construction but their proofs are not stored here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineArrangementCellVertex {
     /// Exact vertex coordinate.
     pub point: Point2,
-    /// Outgoing half-edge indices sorted by exact angular order.
+    /// Outgoing half-edge indices in counterclockwise order from the positive x ray.
     pub outgoing_half_edges: Vec<usize>,
 }
 
@@ -256,21 +257,18 @@ pub struct LineArrangementCellVertex {
 /// duplicate cell boundaries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineArrangementCellEdge {
-    /// Start vertex index for the retained geometric edge.
+    /// Start vertex of the first contributing fragment.
     pub start: usize,
-    /// End vertex index for the retained geometric edge.
+    /// End vertex of the first contributing fragment.
     pub end: usize,
-    /// Indices in [`LineArrangementReport::fragments`] that realize this edge.
+    /// Indices in [`LineArrangementReport::fragments`] in discovery order, including reverse traversals.
     pub fragments: Vec<usize>,
 }
 
 /// Directed half-edge used for exact line-cell face walks.
 ///
-/// Half-edges are sorted around each vertex by exact quadrant/cross-product
-/// predicates. Face traversal uses the standard DCEL rule: after crossing an
-/// edge, take the predecessor
-/// of the twin in the angular order at the arrival vertex. All ordering uses
-/// exact `Real` comparisons.
+/// At the destination, follow the clockwise predecessor of the twin
+/// in the outgoing angular order. This keeps the face on the left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineArrangementHalfEdge {
     /// Undirected cell edge index.
@@ -281,7 +279,8 @@ pub struct LineArrangementHalfEdge {
     pub to: usize,
     /// Opposite half-edge index.
     pub twin: usize,
-    /// Next half-edge in the exact face walk, when the walk is non-degenerate.
+    /// Successor after linking. At a degree-one vertex this is the twin,
+    /// even when the resulting walk contributes no face.
     pub next: Option<usize>,
 }
 
@@ -296,10 +295,10 @@ pub enum LineArrangementCellFaceClass {
 
 /// Nonzero-area face walk in the retained line cell graph.
 ///
-/// The signed doubled area is the exact shoelace sum over the face vertices.
-/// Positive area denotes a bounded counter-clockwise walk; negative area is an
-/// exterior walk. Zero-area backtracks and dangling-edge walks are deliberately
-/// omitted rather than promoted into cells.
+/// The shoelace sum is positive on bounded walks and negative on the
+/// exterior walk of a component. A bridge may occur in both directions
+/// within a walk. Walks with zero area are omitted. Nested disconnected
+/// components keep separate walks without grouping holes or selecting fill.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineArrangementCellFace {
     /// Half-edges traversed in order.
@@ -342,7 +341,8 @@ pub struct LineArrangementEvent {
     pub segment_intersection: Option<SegmentIntersection>,
     /// Single-point witness for proper crossings and endpoint touches.
     pub point: Option<Point2>,
-    /// Positive-length overlap witness for collinear overlaps and identical segments.
+    /// Positive-length overlap in the direction of the first input,
+    /// including when identical segments have opposite traversal.
     pub overlap: Option<LinePathSegment>,
 }
 
@@ -408,7 +408,7 @@ pub struct ExplicitArcSetArrangementEvent {
 pub struct LineArrangementReport {
     /// Retained input segments.
     pub segments: Vec<LinePathSegment>,
-    /// One certified event for each unordered line pair.
+    /// One event per unordered pair in lexicographic index order, including disjoint pairs.
     pub events: Vec<LineArrangementEvent>,
     /// Sorted breakpoints for every source segment in its directed parameter order.
     pub breakpoints: Vec<Vec<LineArrangementBreakpoint>>,
@@ -485,11 +485,19 @@ pub struct ExplicitArcSetArrangementReport {
 
 /// Arrange a retained set of line segments into exact pair events and fragments.
 ///
-/// Degenerate input segments are rejected before pair classification because a
-/// zero-length carrier has no strict one-dimensional order for split fragments.
-/// Proper crossings use the exact construction from `hyperlimit`; endpoint and
-/// overlap events reuse retained endpoint witnesses, so this layer does not
-/// invent new topology or perform region materialization.
+/// An empty input produces an empty graph. Each segment needs a certified
+/// positive squared length for its projection ratios. Proper crossings use
+/// the exact construction from `hyperlimit`. Touches and overlap ends reuse
+/// source endpoints. Both policies require certified decisions.
+///
+/// # Errors
+///
+/// A proved zero length, failed incidence or unresolved pair, ordering,
+/// equality or area decision stops the arrangement. A refused reservation
+/// for sources, events, splits or graph lists returns
+/// [`LineArrangementError::StorageUnavailable`] without a partial report.
+/// This does not bound total memory or cover stable sort scratch, scalar
+/// clones or allocations internal to predicate evaluation.
 pub fn arrange_line_segments(
     segments: &[LinePathSegment],
     policy: PredicatePolicy,
@@ -513,34 +521,16 @@ pub fn arrange_line_segments(
     sort_and_dedup_breakpoints(&mut breakpoints, policy)?;
     let fragments = build_fragments(&breakpoints, policy)?;
     let cell_graph = build_line_cell_graph(&fragments, policy)?;
-    let endpoint_refs = segments
-        .iter()
-        .flat_map(|segment| {
-            [
-                &segment.start().x,
-                &segment.start().y,
-                &segment.end().x,
-                &segment.end().y,
-            ]
-        })
-        .collect::<Vec<_>>();
+    let endpoint_refs = segments.iter().flat_map(line_coordinates);
     let fragment_refs = fragments
         .iter()
-        .flat_map(|fragment| {
-            [
-                &fragment.segment.start().x,
-                &fragment.segment.start().y,
-                &fragment.segment.end().x,
-                &fragment.segment.end().y,
-            ]
-        })
-        .collect::<Vec<_>>();
+        .flat_map(|fragment| line_coordinates(&fragment.segment));
     let facts = LineArrangementFacts {
         endpoint_exact: Real::exact_set_facts(endpoint_refs),
         fragment_exact: Real::exact_set_facts(fragment_refs),
     };
     Ok(LineArrangementReport {
-        segments: segments.to_vec(),
+        segments: retain_sources(segments).map_err(line_error_from_curve_cell_error)?,
         events,
         breakpoints,
         fragments,
@@ -556,9 +546,10 @@ pub fn arrange_line_segments(
 /// sweep-order predicates as [`arrange_explicit_arcs`], including retained
 /// branch-cut ordering for full circles. A failed pair decision returns both
 /// input indices in the corresponding arrangement error.
-/// A rejected arc, joint event or curved graph reservation returns
-/// [`LineArrangementError::StorageUnavailable`]. This does not cover
-/// all line split buffers or allocations inside the scalar predicates.
+/// Refused reservations for either family's splits, pair events,
+/// retained sources or the curved graph return
+/// [`LineArrangementError::StorageUnavailable`]. The same limitations
+/// on internal allocations apply as in [`arrange_line_segments`].
 pub fn arrange_line_segments_with_explicit_arcs(
     lines: &[LinePathSegment],
     arcs: &[ExplicitCircularArc],
@@ -607,22 +598,10 @@ pub fn arrange_line_segments_with_explicit_arcs(
         .map_err(line_arc_error_from_arc_error)?;
     let cell_graph = build_line_arc_cell_graph(&line_fragments, &arc_fragments, policy)
         .map_err(line_error_from_curve_cell_error)?;
-    let endpoint_refs = lines.iter().flat_map(|segment| {
-        [
-            &segment.start().x,
-            &segment.start().y,
-            &segment.end().x,
-            &segment.end().y,
-        ]
-    });
-    let fragment_refs = line_fragments.iter().flat_map(|fragment| {
-        [
-            &fragment.segment.start().x,
-            &fragment.segment.start().y,
-            &fragment.segment.end().x,
-            &fragment.segment.end().y,
-        ]
-    });
+    let endpoint_refs = lines.iter().flat_map(line_coordinates);
+    let fragment_refs = line_fragments
+        .iter()
+        .flat_map(|fragment| line_coordinates(&fragment.segment));
     let fragment_refs = fragment_refs.chain(arc_fragments.iter().flat_map(|fragment| {
         [
             &fragment.arc.start().x,
@@ -690,7 +669,18 @@ pub fn arrange_explicit_arcs(
     })
 }
 
-/// Visit unordered line pairs in lexicographic source order, adding their witnesses to both line charts.
+/// Borrow both endpoint pairs for the scalar scan in source traversal order.
+fn line_coordinates(segment: &LinePathSegment) -> [&Real; 4] {
+    [
+        &segment.start().x,
+        &segment.start().y,
+        &segment.end().x,
+        &segment.end().y,
+    ]
+}
+
+/// Visit unordered line pairs in lexicographic source order. Grow the event
+/// list as each pair decides so an early failure needs no later pair storage.
 fn line_pair_events(
     segments: &[LinePathSegment],
     breakpoints: &mut [Vec<LineArrangementBreakpoint>],
@@ -704,7 +694,7 @@ fn line_pair_events(
             if event.class == LineArrangementEventClass::Unknown {
                 return Err(LineArrangementError::UndecidableLinePair { first, second });
             }
-            events.push(event);
+            push_arrangement_entry(&mut events, event).map_err(line_error_from_curve_cell_error)?;
         }
     }
     Ok(events)
@@ -865,7 +855,7 @@ fn line_arc_error_from_arc_error(error: ExplicitArcArrangementError) -> LineArra
     }
 }
 
-/// Carry vertex, edge or point-equality failures from curved face construction into a mixed arrangement.
+/// Preserve the failed graph entity or shared buffer refusal for line and line/arc schedules.
 /// Keep storage refusal distinct from an undecided predicate.
 fn line_error_from_curve_cell_error(error: CurveArrangementCellError) -> LineArrangementError {
     match error {
@@ -1365,16 +1355,24 @@ fn seed_endpoint_breakpoints(
     segments: &[LinePathSegment],
     policy: PredicatePolicy,
 ) -> Result<Vec<Vec<LineArrangementBreakpoint>>, LineArrangementError> {
-    segments
-        .iter()
-        .enumerate()
-        .map(|(index, segment)| {
-            Ok(vec![
-                make_breakpoint(index, segment, segment.start().clone(), policy)?,
-                make_breakpoint(index, segment, segment.end().clone(), policy)?,
-            ])
-        })
-        .collect()
+    let mut rows = arrangement_buffer(segments.len()).map_err(line_error_from_curve_cell_error)?;
+    for (index, segment) in segments.iter().enumerate() {
+        let mut points = arrangement_buffer(2).map_err(line_error_from_curve_cell_error)?;
+        points.push(make_breakpoint(
+            index,
+            segment,
+            segment.start().clone(),
+            policy,
+        )?);
+        points.push(make_breakpoint(
+            index,
+            segment,
+            segment.end().clone(),
+            policy,
+        )?);
+        rows.push(points);
+    }
+    Ok(rows)
 }
 
 /// Replay a proposed line split and append its point and projection ratio to that source.
@@ -1385,8 +1383,9 @@ fn add_breakpoint(
     point: Point2,
     policy: PredicatePolicy,
 ) -> Result<(), LineArrangementError> {
-    breakpoints[segment_index].push(make_breakpoint(segment_index, segment, point, policy)?);
-    Ok(())
+    let cut = make_breakpoint(segment_index, segment, point, policy)?;
+    push_arrangement_entry(&mut breakpoints[segment_index], cut)
+        .map_err(line_error_from_curve_cell_error)
 }
 
 /// Require incidence and positive squared length, then store the projected displacement over that squared length.
@@ -1463,6 +1462,9 @@ fn insert_sorted_breakpoint(
     for index in 0..sorted.len() {
         match compare_breakpoints(&point, &sorted[index], policy)? {
             Ordering::Less => {
+                sorted
+                    .try_reserve(1)
+                    .map_err(|_| LineArrangementError::StorageUnavailable)?;
                 sorted.insert(index, point);
                 return Ok(());
             }
@@ -1489,8 +1491,7 @@ fn insert_sorted_breakpoint(
             segment: point.segment,
         });
     }
-    sorted.push(point);
-    Ok(())
+    push_arrangement_entry(sorted, point).map_err(line_error_from_curve_cell_error)
 }
 
 /// Order two parameter numerators by cross multiplication with their certified positive denominators.
@@ -1513,7 +1514,11 @@ fn build_fragments(
     breakpoints: &[Vec<LineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<LineArrangementFragment>, LineArrangementError> {
-    let mut fragments = Vec::new();
+    let count = breakpoints
+        .iter()
+        .try_fold(0usize, |total, row| total.checked_add(row.windows(2).len()))
+        .ok_or(LineArrangementError::StorageUnavailable)?;
+    let mut fragments = arrangement_buffer(count).map_err(line_error_from_curve_cell_error)?;
     for points in breakpoints {
         for window in points.windows(2) {
             if compare_breakpoints(&window[0], &window[1], policy)? == Ordering::Equal {
@@ -1552,17 +1557,28 @@ fn build_line_cell_graph(
         if let Some(edge) = edges.iter_mut().find(|edge| {
             (edge.start == start && edge.end == end) || (edge.start == end && edge.end == start)
         }) {
-            edge.fragments.push(fragment_index);
+            push_arrangement_entry(&mut edge.fragments, fragment_index)
+                .map_err(line_error_from_curve_cell_error)?;
         } else {
-            edges.push(LineArrangementCellEdge {
-                start,
-                end,
-                fragments: vec![fragment_index],
-            });
+            let mut sources = arrangement_buffer(1).map_err(line_error_from_curve_cell_error)?;
+            sources.push(fragment_index);
+            push_arrangement_entry(
+                &mut edges,
+                LineArrangementCellEdge {
+                    start,
+                    end,
+                    fragments: sources,
+                },
+            )
+            .map_err(line_error_from_curve_cell_error)?;
         }
     }
 
-    let mut half_edges = Vec::with_capacity(edges.len() * 2);
+    let count = edges
+        .len()
+        .checked_mul(2)
+        .ok_or(LineArrangementError::StorageUnavailable)?;
+    let mut half_edges = arrangement_buffer(count).map_err(line_error_from_curve_cell_error)?;
     for (edge_index, edge) in edges.iter().enumerate() {
         let forward = half_edges.len();
         let reverse = forward + 1;
@@ -1580,8 +1596,10 @@ fn build_line_cell_graph(
             twin: forward,
             next: None,
         });
-        vertices[edge.start].outgoing_half_edges.push(forward);
-        vertices[edge.end].outgoing_half_edges.push(reverse);
+        push_arrangement_entry(&mut vertices[edge.start].outgoing_half_edges, forward)
+            .map_err(line_error_from_curve_cell_error)?;
+        push_arrangement_entry(&mut vertices[edge.end].outgoing_half_edges, reverse)
+            .map_err(line_error_from_curve_cell_error)?;
     }
 
     for vertex in 0..vertices.len() {
@@ -1612,10 +1630,14 @@ fn cell_vertex_index(
         }
     }
     let index = vertices.len();
-    vertices.push(LineArrangementCellVertex {
-        point: point.clone(),
-        outgoing_half_edges: Vec::new(),
-    });
+    push_arrangement_entry(
+        vertices,
+        LineArrangementCellVertex {
+            point: point.clone(),
+            outgoing_half_edges: Vec::new(),
+        },
+    )
+    .map_err(line_error_from_curve_cell_error)?;
     Ok(index)
 }
 
@@ -1726,7 +1748,9 @@ fn line_cell_faces(
     half_edges: &[LineArrangementHalfEdge],
     policy: PredicatePolicy,
 ) -> Result<Vec<LineArrangementCellFace>, LineArrangementError> {
-    let mut visited = vec![false; half_edges.len()];
+    let mut visited =
+        arrangement_buffer(half_edges.len()).map_err(line_error_from_curve_cell_error)?;
+    visited.resize(half_edges.len(), false);
     let mut faces = Vec::new();
     for start in 0..half_edges.len() {
         if visited[start] {
@@ -1739,7 +1763,8 @@ fn line_cell_faces(
                 break;
             }
             visited[current] = true;
-            cycle.push(current);
+            push_arrangement_entry(&mut cycle, current)
+                .map_err(line_error_from_curve_cell_error)?;
             let Some(next) = half_edges[current].next else {
                 break;
             };
@@ -1752,24 +1777,25 @@ fn line_cell_faces(
             continue;
         }
         let area = signed_face_area_twice(&cycle, vertices, half_edges);
-        match compare_reals(&area, &Real::zero(), policy).value() {
+        let class = match compare_reals(&area, &Real::zero(), policy).value() {
             Some(Ordering::Equal) => continue,
-            Some(Ordering::Greater) => faces.push(LineArrangementCellFace {
-                half_edges: cycle,
-                signed_area_twice: area,
-                class: LineArrangementCellFaceClass::Bounded,
-            }),
-            Some(Ordering::Less) => faces.push(LineArrangementCellFace {
-                half_edges: cycle,
-                signed_area_twice: area,
-                class: LineArrangementCellFaceClass::Exterior,
-            }),
+            Some(Ordering::Greater) => LineArrangementCellFaceClass::Bounded,
+            Some(Ordering::Less) => LineArrangementCellFaceClass::Exterior,
             None => {
                 return Err(LineArrangementError::UndecidableCellArea {
                     edge: half_edges[start].edge,
                 });
             }
-        }
+        };
+        push_arrangement_entry(
+            &mut faces,
+            LineArrangementCellFace {
+                half_edges: cycle,
+                signed_area_twice: area,
+                class,
+            },
+        )
+        .map_err(line_error_from_curve_cell_error)?;
     }
     Ok(faces)
 }
@@ -1822,8 +1848,7 @@ fn push_unique_point(
             None => return Err(LineArrangementError::UndecidablePointEquality),
         }
     }
-    points.push(point);
-    Ok(())
+    push_arrangement_entry(points, point).map_err(line_error_from_curve_cell_error)
 }
 
 /// Project shared witnesses along the first source and return the extreme distinct visits.
@@ -1836,18 +1861,18 @@ fn overlap_endpoints(
     if points.len() < 2 {
         return Ok(None);
     }
-    let mut breakpoints = points
-        .into_iter()
-        .map(|point| make_breakpoint(segment_index, reference, point, policy))
-        .collect::<Result<Vec<_>, _>>()?;
-    sort_and_dedup_breakpoints(std::slice::from_mut(&mut breakpoints), policy)?;
-    if breakpoints.len() < 2 {
-        return Ok(None);
+    let mut breakpoints =
+        arrangement_buffer(points.len()).map_err(line_error_from_curve_cell_error)?;
+    for point in points {
+        breakpoints.push(make_breakpoint(segment_index, reference, point, policy)?);
     }
-    Ok(Some((
-        breakpoints.first().expect("len checked").point.clone(),
-        breakpoints.last().expect("len checked").point.clone(),
-    )))
+    sort_and_dedup_breakpoints(std::slice::from_mut(&mut breakpoints), policy)?;
+    let [first, .., last] = breakpoints.as_slice() else {
+        return Ok(None);
+    };
+    // Clone the witnesses so the overlap keeps the same scalar cache
+    // behavior as the other retained endpoint constructions.
+    Ok(Some((first.point.clone(), last.point.clone())))
 }
 
 /// Form the squared length used as the positive denominator in a line parameter chart.

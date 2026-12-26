@@ -15,12 +15,16 @@ when enough storage is available.
 | --- | --- |
 | `BezierArrangementError` | Caller-supplied split rows, restrictions, retained sources and graph |
 | `ExplicitArcArrangementError` | Arc event and visit lists, restrictions, retained sources and graph |
-| `LineArrangementError` | Arc splits, joint line/arc events, retained line/arc sources and curved graph |
+| `LineArrangementError` | Line and arc splits, pair events, retained sources and both line and curved graphs |
 | `CurveArrangementCellError` | Conversion, incidence, ordering, walk and role buffers |
 | `LineQuadraticBezierArrangementError`, `LineCubicBezierArrangementError`, `LineRationalQuadraticBezierArrangementError` | Curved graph construction in each scheduler |
 | `LineMixedBezierArrangementError` | Merged line cuts, cubic return splits, boxes, envelopes, pair proofs and combined graph |
 
-The mixed scheduler keeps each family failure in its existing wrapper.
+Handle `LineArrangementError::StorageUnavailable` even for a line-only
+arrangement. The mixed scheduler keeps each family failure in its
+existing wrapper. Its initial line/arc pass can report
+`LineMixedBezierArrangementError::Arc(LineArrangementError::StorageUnavailable)`
+even when the arc slice is empty.
 A cubic or conic contact proof can still return
 `ContactFailure(BezierContactFailure::StorageUnavailable)`.
 An interior probe can leave `CurveArrangementLoopRoleBlocker::StorageUnavailable`
@@ -29,7 +33,7 @@ on a retained face. Check the role before using its depth or point.
 A required reservation failure includes an unrepresentable byte layout.
 It supplies no partial arrangement. Do not drop cuts or infer disjointness.
 These checks impose no aggregate memory cap. Other allocations, including
-the standalone line graph, some family schedules, sorting scratch,
+some family schedules, stable sorting scratch,
 predicate internals and scalar clones, can still fail outside this contract.
 
 ## Hyperpath cubic ray decisions (2026-12-25)

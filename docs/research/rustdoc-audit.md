@@ -59768,6 +59768,84 @@ Local evidence branch `rustdoc-hyperpath-splits-20261225` at
 `docs/evidence/2026-12-25-hyperpath-splits`
 (146 files, 1,083,159 bytes, digest `69bc459b533727da02feb6eb9a4f93b615004917c012446190efb63c9b302cee`).
 
+## Hyperpath line arrangement storage (25 December 2026)
+
+**Scope and reproduction.** P4–P6, P8–P11, P15, P19–P20 and P36 apply
+to exact closed segments, their line/arc schedule and the line pass
+of the mixed scheduler. On `a284b5f92`, twelve isolated allocator
+refusals aborted with exit 134. Backtraces placed them in endpoint
+seeding and growth, event and fragment lists, vertex and edge creation,
+twins, walk marks and faces, source retention, shared points and
+overlap ordering. Use a square without diagonals for face growth.
+With both diagonals the edge list takes the same layout first.
+
+Reviewed the line path in `crates/hyperpath/src/arrangement.rs` from
+input validation through pair classification, parameter replay,
+fragment construction, cell rotation, signed walks and scalar scans.
+Followed the line/arc pass into `mixed_curve_arrangement.rs`, including
+the [error wrapper](../MIGRATIONS.md#hyperpath-subdivision-and-cell-storage-2026-12-25)
+with no arc inputs. Checked the shared reservations in `curve_cell.rs`
+and the primitive cache behavior of `Real::clone`. Reviewed the additions
+to `crates/hyperpath/tests/contact_storage.rs` and the line workload
+checks in `benches/path_predicates/lines.rs`.
+
+**Decision.** Reserve the source rows, adjacent intervals, twins
+and walk marks by checked count. Grow pair events only after each
+classification succeeds. Reuse the arrangement buffers for ordered
+visits, source indices, outgoing edges and face walks. Scan borrowed
+endpoint coordinates in source order. Keep the first representative
+and all contributing fragments. Overlap orientation follows the first
+line. Moving the two extrema into the report changed their primitive
+cache state in the overlap and circle controls. Restored the clones.
+Stable sorting scratch, scalar clones and predicate internals remain
+outside the checked buffers. No aggregate storage bound.
+
+**Regressions.** Traced 30 native refusals across both policies.
+The four-breakpoint overlap probe now reaches sorted insertion because
+projection needs only two slots. Each failure stopped publication.
+Retry checks cover exact projection numerators and denominators,
+successor and twin links, one visit per directed edge of the divided
+square, signed areas and the separate walks of nested components.
+Reversed owners share a geometric edge. Leaves backtrack and produce
+no face in the collinear case. Empty inputs retain empty scans.
+The mixed schedule preserves the line failure through its arc wrapper.
+
+Seven completed controls under both policies matched the parent in
+full report and dispatch trace text in debug and release. Tests pin
+constructor counts and fact scans. All cases requested fewer bytes,
+with eleven higher CPU medians out of fourteen. See the
+[measurements](feature-tradeoffs.md#hyperpath-line-arrangement-storage-25-december-2026).
+Five Criterion validations passed on both revisions. Both quick
+atlas runs skipped the same five larger points after timing ceilings.
+
+**Coverage and checks.** Literal documentation rose from 100,031
+of 101,792 parsed declarations to 100,040 of 101,801. Moving the shared
+dispatch check to module scope leaves 1,249 of 1,249 block-local
+declarations documented. The two changed Rust files have 229 literal
+entries and two documented module targets. Resolved the same 1,758
+module declarations to 1,451 documented files and three additional
+README inclusions. Two interval scans agreed on 28 candidates.
+Preserved 439 review rows and passed 13 inventory tests.
+
+Checked 124 rendered passages, 14 expanded descriptions and 1,243
+fields. Found expanded descriptions for all 18 library tests, 13
+storage tests, 14 line/arc contact tests, 85 Bézier cell tests and
+448 path primitives. Private Cargo and hidden library pages passed
+link checks. Verified the annotated companion for 1,245 derived
+members. The 144 raw compiler Eq witnesses still lack private prose.
+
+Hyperpath passed 704 debug and 704 release tests, eight doctests,
+553 selected native tests without defaults and 580 all-feature WASI
+tests. Workspace formatting, all-target all-feature Hyperpath Clippy,
+all 22 Hyperpath fuzz binary checks and all-feature library checks
+for Hyperpath, Hypercurve, HyperBREP and csgrs passed. Full CI remains
+waived for this session.
+
+Local evidence branch `rustdoc-hyperpath-lines-20261225` at
+`d08b3d06873b8179a62d89e410129da14998fbf2` retains
+`docs/evidence/2026-12-25-hyperpath-lines`
+(106 files, 885,619 bytes, digest `cb66ab51b9f12410378a8dfade172d71cd77804d2b08933acebac660f57ecf1d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59788,9 +59866,9 @@ map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
 Review Hyperpath coordinate maps that lack a supported scalar
 representation even when a native source witness is available.
-Follow the checked curved graph through standalone line splitting,
-line faces, the individual mixed family schedules and algebraic
-sequence and span records. Check stable sorting scratch, mixed
+Follow the checked graph through the individual mixed family
+schedules and algebraic sequence and span records. Check the stable
+outgoing sort and its repeated comparisons at line vertices, mixed
 extrema rows, ray polynomial temporaries, conic integration and
 scalar clones separately from the graph's topology buffers.
 Check fallible storage in frame projections, retained translation

@@ -3,8 +3,9 @@
 ## [0.3.0] - Unreleased
 
 Handle the new `StorageUnavailable` error when assembling native
-Bézier and arc splits, mixed separation records and curved cell
+line, Bézier and arc splits, mixed separation records and cell
 graphs. A failed required reservation stops the arrangement.
+The mixed scheduler can return the line/arc error even with no arcs.
 An optional interior probe keeps its own loop blocker.
 
 Cubic ray tests now compare selected roots at overlapping bounds.

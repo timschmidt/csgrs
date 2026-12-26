@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath line arrangement storage (25 December 2026)
+
+Keep checked growth for line visits, pair events and graph entries.
+Reserve the known fragment and twin counts and scan endpoint coordinates
+by reference. [Refusal tests](rustdoc-audit.md#hyperpath-line-arrangement-storage-25-december-2026)
+exercise recovery. All completed reports and dispatch traces matched
+`a284b5f92` in debug and release, including the primitive cache state
+that changed when an intermediate version moved overlap endpoints.
+
+Each time is the median thread CPU time in µs for 20 arrangements,
+including result destruction, across 24 alternating release pairs
+on CPU 13. The allocation columns give changes per arrangement
+on the constructing thread through return. All three heap samples
+for each policy gave the same deltas.
+
+| Input | STRICT | APPROXIMATE_512 | Calls | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One diagonal | 147 → 150 | 150 → 149 | -2 | -2,872 | -2,808 |
+| Crossing diagonals | 908 → 913 | 909 → 914 | -2 | -240 | -48 |
+| Square with both diagonals | 2,958 → 2,986 | 2,956 → 2,983 | -4 | -4,240 | -48 |
+| Three overlapping lines | 1,264 → 1,290 | 1,266 → 1,280 | -3 | -6,984 | -2,856 |
+| Four lines through the origin | 1,968 → 1,990 | 1,985 → 2,008 | -3 | -4,032 | 0 |
+| Three by three grid | 2,697 → 2,734 | 2,712 → 2,746 | -5 | -15,312 | -3,696 |
+| Overlaps with a circle | 2,540 → 2,509 | 2,508 → 2,485 | -2 | -18,552 | -7,832 |
+
+Eleven of the fourteen CPU medians rose, including the strict overlap
+case by about 2%. Keep the extra checks for recoverable failure. The
+archive also includes the elapsed samples and quick atlas sweeps.
+
+The development probe lost 5,028 bytes of text and gained 136 bytes
+of data and 792 bytes of BSS. Shipped sizes were unmeasured. Recheck
+timing on an idle host and follow allocations inside stable sorting,
+scalar predicates and individual family schedules.
+
 ### Hyperpath subdivision storage (25 December 2026)
 
 Keep checked reservations for splits, curved graphs and mixed

@@ -10,8 +10,9 @@ use std::cell::Cell;
 
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
-    BezierContactFailure, CubicBezier, LineCubicBezierAlgebraicSupportRoot,
-    LineCubicBezierArrangementError, LinePathSegment, arrange_line_segments_with_cubic_beziers,
+    BezierContactFailure, CubicBezier, LineArrangementBreakpoint, LineArrangementError,
+    LineCubicBezierAlgebraicSupportRoot, LineCubicBezierArrangementError, LinePathSegment,
+    arrange_line_segments, arrange_line_segments_with_cubic_beziers,
 };
 use hypersolve::AlgebraicRootRepresentation;
 
@@ -384,6 +385,21 @@ fn mixed_graph_storage() {
     }
 }
 
+/// Warm the same inputs before checking the measured parent counts.
+#[cfg(feature = "dispatch-trace")]
+fn check<T: std::fmt::Debug + PartialEq>(run: impl Fn() -> T, zeros: u64, ones: u64, scans: u64) {
+    use hyperreal::dispatch_trace;
+    let expected = run();
+    dispatch_trace::reset();
+    let actual = dispatch_trace::with_recording(run);
+    let trace = dispatch_trace::take_trace();
+    assert_eq!(actual, expected);
+    assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
+    assert_eq!(trace.path_count("real", "constructor", "one"), ones);
+    assert_eq!(trace.path_count("real", "exact_set_facts", "scan"), scans);
+    assert_eq!(trace.correlation_summary().approximation_events, 0);
+}
+
 /// Changing the storage path must preserve every control occurrence
 /// and the constructor counts for each completed restriction schedule.
 #[cfg(feature = "dispatch-trace")]
@@ -393,26 +409,6 @@ fn split_dispatch() {
         BezierParameter, QuadraticBezier, RationalQuadraticBezier, arrange_cubic_beziers,
         arrange_quadratic_beziers, arrange_rational_quadratic_beziers,
     };
-    use hyperreal::dispatch_trace;
-
-    /// Warm the same inputs before checking the measured parent counts.
-    fn check<T: std::fmt::Debug + PartialEq>(
-        run: impl Fn() -> T,
-        zeros: u64,
-        ones: u64,
-        scans: u64,
-    ) {
-        let expected = run();
-        dispatch_trace::reset();
-        let actual = dispatch_trace::with_recording(run);
-        let trace = dispatch_trace::take_trace();
-        assert_eq!(actual, expected);
-        assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
-        assert_eq!(trace.path_count("real", "constructor", "one"), ones);
-        assert_eq!(trace.path_count("real", "exact_set_facts", "scan"), scans);
-        assert_eq!(trace.correlation_summary().approximation_events, 0);
-    }
-
     let t = |n, d| BezierParameter::new(n, d).unwrap();
     let events = [vec![t(1, 3), t(2, 6), t(0, 1)], vec![t(3, 4), t(1, 1)]];
     let split = [vec![t(1, 2)]];
@@ -488,5 +484,274 @@ fn split_dispatch() {
             18,
             12,
         );
+    }
+}
+
+/// Build integer lines before arming the allocator or counting decisions.
+fn line(policy: PredicatePolicy) -> impl Fn(i64, i64, i64, i64) -> LinePathSegment {
+    move |x, y, u, v| LinePathSegment::new(p(x, y), p(u, v), policy).unwrap()
+}
+
+/// The first four inputs close a square. The last two cross at its center.
+fn divided_square(policy: PredicatePolicy) -> [LinePathSegment; 6] {
+    let l = line(policy);
+    [
+        l(0, 0, 6, 0),
+        l(6, 0, 6, 6),
+        l(6, 6, 0, 6),
+        l(0, 6, 0, 0),
+        l(0, 0, 6, 6),
+        l(6, 0, 0, 6),
+    ]
+}
+
+/// A partial overlap followed by the reverse of the first source.
+fn reversed_overlap(policy: PredicatePolicy) -> [LinePathSegment; 3] {
+    let l = line(policy);
+    [l(6, 0, 0, 0), l(2, 0, 8, 0), l(0, 0, 6, 0)]
+}
+
+/// Refuse split, incidence and walk storage. On retry each diagonal
+/// reaches the center and each directed edge belongs to one of five walks.
+#[test]
+fn line_split_and_graph_storage() {
+    use hyperpath::{
+        LineArrangementCellEdge, LineArrangementCellFace, LineArrangementCellFaceClass,
+        LineArrangementCellVertex, LineArrangementEvent, LineArrangementFragment,
+        LineArrangementHalfEdge,
+    };
+    for policy in POLICIES {
+        let square = divided_square(policy);
+        let run = || arrange_line_segments(&square, policy);
+        for layout in [
+            Layout::array::<Vec<LineArrangementBreakpoint>>(6).unwrap(),
+            Layout::array::<LineArrangementBreakpoint>(2).unwrap(),
+            Layout::array::<LineArrangementBreakpoint>(4).unwrap(),
+            Layout::array::<LineArrangementEvent>(4).unwrap(),
+            Layout::array::<LineArrangementFragment>(8).unwrap(),
+            Layout::array::<LineArrangementCellVertex>(4).unwrap(),
+            Layout::array::<LineArrangementCellEdge>(4).unwrap(),
+            Layout::array::<LineArrangementHalfEdge>(16).unwrap(),
+            Layout::array::<bool>(16).unwrap(),
+            Layout::array::<LinePathSegment>(6).unwrap(),
+        ] {
+            assert_eq!(
+                refuse(layout, run).unwrap_err(),
+                LineArrangementError::StorageUnavailable
+            );
+            let report = run().unwrap();
+            assert_eq!(report.segments, square);
+            assert_eq!(report.events.len(), 15);
+            assert_eq!(report.events[14].point, Some(p(3, 3)));
+            assert_eq!(report.fragments.len(), 8);
+            assert_eq!(report.facts.endpoint_exact.len, 24);
+            assert_eq!(report.facts.fragment_exact.len, 32);
+            for row in &report.breakpoints[4..] {
+                assert_eq!(row.len(), 3);
+                assert_eq!(row[1].point, p(3, 3));
+                assert_eq!(row[1].parameter_numerator, r(36));
+                assert_eq!(row[1].parameter_denominator, r(72));
+            }
+            let graph = report.cell_graph;
+            assert_eq!(graph.vertices.len(), 5);
+            assert_eq!(graph.edges.len(), 8);
+            assert_eq!(graph.half_edges.len(), 16);
+            assert_eq!(graph.faces.len(), 5);
+            let mut used = [false; 16];
+            let mut exterior = 0;
+            for face in &graph.faces {
+                let (len, area) = match face.class {
+                    LineArrangementCellFaceClass::Exterior => {
+                        exterior += 1;
+                        (4, -72)
+                    }
+                    LineArrangementCellFaceClass::Bounded => (3, 18),
+                };
+                assert_eq!(face.half_edges.len(), len);
+                assert_eq!(face.signed_area_twice, r(area));
+                for (i, &id) in face.half_edges.iter().enumerate() {
+                    assert!(!std::mem::replace(&mut used[id], true));
+                    let edge = &graph.half_edges[id];
+                    let next = face.half_edges[(i + 1) % len];
+                    assert_eq!(edge.next, Some(next));
+                    assert_eq!(edge.to, graph.half_edges[next].from);
+                    assert_eq!(graph.half_edges[edge.twin].twin, id);
+                }
+            }
+            assert_eq!(exterior, 1);
+            assert_eq!(used, [true; 16]);
+        }
+        // Leave out the diagonals so an earlier edge growth cannot
+        // consume the face layout on a 64-bit host.
+        let run = || arrange_line_segments(&square[..4], policy);
+        let faces = Layout::array::<LineArrangementCellFace>(4).unwrap();
+        assert_eq!(
+            refuse(faces, run).unwrap_err(),
+            LineArrangementError::StorageUnavailable
+        );
+        let graph = run().unwrap().cell_graph;
+        assert_eq!(graph.faces.len(), 2);
+        for area in [-72, 72] {
+            assert!(graph.faces.iter().any(|f| f.signed_area_twice == r(area)));
+        }
+    }
+}
+
+/// The common interval follows the first source. All three visits
+/// survive on one edge and the two leaves backtrack without a face.
+#[test]
+fn line_overlap_storage() {
+    for policy in POLICIES {
+        let lines = reversed_overlap(policy);
+        let run = || arrange_line_segments(&lines, policy);
+        for layout in [
+            Layout::array::<Point2>(4).unwrap(),
+            Layout::array::<LineArrangementBreakpoint>(4).unwrap(),
+        ] {
+            assert_eq!(
+                refuse(layout, run).unwrap_err(),
+                LineArrangementError::StorageUnavailable
+            );
+            let report = run().unwrap();
+            for (event, end) in report.events.iter().zip([2, 0]) {
+                let overlap = event.overlap.as_ref().unwrap();
+                assert_eq!(overlap.start(), &p(6, 0));
+                assert_eq!(overlap.end(), &p(end, 0));
+            }
+            assert_eq!(report.fragments.len(), 6);
+            let graph = report.cell_graph;
+            assert_eq!(graph.edges.len(), 3);
+            assert_eq!(graph.edges[0].fragments, [0, 2, 5]);
+            assert_eq!(graph.edges[1].fragments, [1, 4]);
+            assert_eq!(graph.edges[2].fragments, [3]);
+            assert!(graph.faces.is_empty());
+            assert_eq!(
+                graph
+                    .half_edges
+                    .iter()
+                    .filter(|edge| edge.next == Some(edge.twin))
+                    .count(),
+                2
+            );
+        }
+    }
+}
+
+/// The mixed scheduler runs its line/arc pass even with no arcs.
+#[test]
+fn line_storage_in_mixed_schedule() {
+    use hyperpath::{LineMixedBezierArrangementError, arrange_line_segments_with_mixed_beziers};
+    for policy in POLICIES {
+        let square = divided_square(policy);
+        let run = || arrange_line_segments_with_mixed_beziers(&square[4..], &[], &[], &[], policy);
+        let layout = Layout::array::<LineArrangementBreakpoint>(4).unwrap();
+        assert_eq!(
+            refuse(layout, run).unwrap_err(),
+            LineMixedBezierArrangementError::Arc(LineArrangementError::StorageUnavailable)
+        );
+        let report = run().unwrap();
+        assert_eq!(report.line_pair_events[0].point, Some(p(3, 3)));
+        assert_eq!(report.line_fragments.len(), 4);
+    }
+}
+
+/// Preserve the measured line and line/arc schedules, including
+/// multiway crossings, overlap deduplication and zero-area walks.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn line_dispatch() {
+    use hyperpath::{ArcDirection, ExplicitCircularArc, arrange_line_segments_with_explicit_arcs};
+    for policy in POLICIES {
+        let l = line(policy);
+        let square = divided_square(policy);
+        let overlap = reversed_overlap(policy);
+        let fan = [
+            l(-3, -3, 3, 3),
+            l(3, -3, -3, 3),
+            l(0, -3, 0, 3),
+            l(-3, 0, 3, 0),
+        ];
+        let grid = [
+            l(0, 0, 6, 0),
+            l(0, 3, 6, 3),
+            l(0, 6, 6, 6),
+            l(0, 0, 0, 6),
+            l(3, 0, 3, 6),
+            l(6, 0, 6, 6),
+        ];
+        let circle =
+            [
+                ExplicitCircularArc::new(
+                    p(0, 0),
+                    r(3),
+                    p(3, 0),
+                    p(3, 0),
+                    ArcDirection::Ccw,
+                    policy,
+                )
+                .unwrap(),
+            ];
+        for (lines, zeros, scans) in [
+            (&square[4..5], 5, 3),
+            (&square[4..], 50, 6),
+            (&square[..], 283, 10),
+            (&overlap[..], 145, 11),
+            (&fan[..], 297, 10),
+            (&grid[..], 388, 14),
+        ] {
+            check(
+                || arrange_line_segments(lines, policy).unwrap(),
+                zeros,
+                0,
+                scans,
+            );
+        }
+        check(
+            || arrange_line_segments_with_explicit_arcs(&overlap, &circle, policy).unwrap(),
+            239,
+            1,
+            14,
+        );
+    }
+}
+
+/// A failed walk reservation publishes no faces. An empty request
+/// remains valid and a retry keeps both orientations of each component.
+#[test]
+fn line_nested_walk_storage() {
+    use hyperpath::LineArrangementHalfEdge;
+    for policy in POLICIES {
+        let l = line(policy);
+        let mut lines = divided_square(policy)[..4].to_vec();
+        lines.extend([l(2, 2, 4, 2), l(4, 2, 4, 4), l(4, 4, 2, 4), l(2, 4, 2, 2)]);
+        let run = || arrange_line_segments(&lines, policy);
+        let layout = Layout::array::<LineArrangementHalfEdge>(16).unwrap();
+        assert_eq!(
+            refuse(layout, run).unwrap_err(),
+            LineArrangementError::StorageUnavailable
+        );
+        let empty = arrange_line_segments(&[], policy).unwrap();
+        assert_eq!(empty.facts.endpoint_exact.len, 0);
+        assert!(!empty.facts.fragment_exact.all_exact_rational);
+        assert!(empty.cell_graph.half_edges.is_empty());
+        assert!(empty.cell_graph.faces.is_empty());
+        let graph = run().unwrap().cell_graph;
+        assert_eq!(graph.faces.len(), 4);
+        for (edges, area) in [(0..4, 72), (4..8, 8)] {
+            for signed in [area, -area] {
+                let walk = graph
+                    .faces
+                    .iter()
+                    .find(|face| face.signed_area_twice == r(signed))
+                    .unwrap();
+                let mut ids = walk
+                    .half_edges
+                    .iter()
+                    .map(|&i| graph.half_edges[i].edge)
+                    .collect::<Vec<_>>();
+                ids.sort_unstable();
+                assert!(ids.into_iter().eq(edges.clone()));
+            }
+        }
     }
 }
