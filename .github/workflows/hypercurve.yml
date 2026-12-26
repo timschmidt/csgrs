@@ -74,6 +74,9 @@ jobs:
       - name: Run strict Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Check all library features on bare WebAssembly
+        run: cargo check --locked --lib --all-features --target wasm32-unknown-unknown
+
       - name: Check private Rustdoc links
         env:
           RUSTDOCFLAGS: -D warnings

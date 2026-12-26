@@ -605,7 +605,7 @@ uncertainty as empty geometry.
 | `triangulation` | no | Exact linear and finite-region triangulation through Hypertri |
 | `svg` | no | SVG import/export and exact round-trip extension |
 | `hershey` | no | Compiled Hershey stroke fonts and native curve-string text |
-| `comparative-benchmarks` | no | Third-party benchmark adapters only |
+| `comparative-benchmarks` | no | Third-party benchmark adapters only. The comparison benchmark is unavailable on `wasm32-unknown-unknown`, where Cargo omits its dependencies. |
 
 From the repository root, check the library or run the arrangement example.
 

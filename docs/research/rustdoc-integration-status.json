@@ -127,9 +127,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1a3811a6d0a2df2a7950e8c4e7c21c676ae9d9a6f0299b2d535abbbbf23e482d",
-      "generated_scope": "Reviewed the full guide against the manifest, public/private Rustdoc API inventory, runnable examples and selected-branch, region and SVG witnesses. The guide tests cover the checked quick start, release text, feature table and workspace package selection. The bibliography is attribution and was not used as implementation evidence. Checked the distinction between primitive and region radius collapse. Checked cancellation at publication against the nested intersection, fresh retry and clone-sharing example.",
+      "generated_scope": "Reviewed the full guide against the manifest, public/private Rustdoc API inventory, runnable examples and selected-branch, region and SVG witnesses. The guide tests cover the checked quick start, release text, feature table and workspace package selection. The bibliography is attribution and was not used as implementation evidence. Checked the distinction between primitive and region radius collapse. Checked cancellation at publication against the nested intersection, fresh retry and clone-sharing example. Verified the comparison benchmark target restriction against the Linux, WASI and bare WebAssembly dependency graphs, the native benchmark build and the bare all-feature library check.",
       "review_base_revision": "aced5a61c",
-      "reviewed_sha256": "14f41b1d82943d592f8084530fdaab4dcb768ce39ead9e44c472f1d46d5ebcd9"
+      "reviewed_sha256": "5266f9a3821eddd3a85b35a6c4f6f5f514b8a124b692b10b488cac5bada5127d"
     },
     {
       "path": "crates/hypercurve/STRAIGHT_SKELETON_PLAN.md",
