@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected division now stops on a refused inverse proof row.
+  Retry the same operands after storage becomes available. A
+  denominator with a zero on a different sheet can still be used.
 - Handle `ModularCoprimality::StorageUnavailable` in exhaustive
   matches. A refused residue row stops the prime trials. Fiber
   counts and square-free proofs also propagate refusals during

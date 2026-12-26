@@ -60515,6 +60515,149 @@ Local evidence branch `rustdoc-fiber-rows-20261225` at
 `docs/evidence/2026-12-25-fiber-rows`
 (164 files, 1,210,366 bytes, digest `5b357add01d93ad402b682ff2bd7111243fe41bad927585c3323253475ac2fbd`).
 
+## Selected inverse storage (26 December 2026)
+
+**Review.** Began at `e9b7d7584aa4b84c41a52f3bb4128486694b55bf`.
+Read the complete Hypersolve integer interpolation module and its
+bivariate child, including the signed recurrence, packed and sparse
+products, forwarding of positive scales, and generated test inputs.
+Read the recursive projective scalar module through field validation,
+source-free and selected-image publication and order. These hashes
+identify the reviewed files.
+
+| Source | SHA-256 |
+| --- | --- |
+| `crates/hypersolve/src/integer_interpolation.rs` | `a950dba07de5a8c0dffce25003e85f145d1398c8b286389e95f7592aaf6552cb` |
+| `crates/hypersolve/src/integer_interpolation/bivariate.rs` | `1d8e7ae5d06f23aa2b83a9435186a7b7a5d5bf7c7f52235687185009582e32fb` |
+| `crates/hypersolve/src/recursive_quadratic_field/projective_scalar.rs` | `32c63829b2a2f2b18ff7c4a904ea4c2a3848290e92b7cb723ec257adf0ed8ab9` |
+
+Partial reads include division, content removal and cache handling
+in `algebraic_fiber.rs`, recursive import and inversion in
+`selected_polynomial_field.rs`, its inverse module and the new
+`tests/tensor_sign_storage.rs` fixtures. Followed the strict GCD,
+division and vanishing proofs back to `root_isolation.rs`. Checked
+the base construction, tensor reduction and positive normalization
+called by the recursive path. P4, P6, P8–P11, P14, P19–P20 and
+P35–P37 govern the distinction between a proof that declined and a
+proof whose storage was refused.
+
+**Failure and repair.** Select 1 < x < 2 with x¹¹ = 2. On the
+parent, refuse eleven numerator and denominator pairs after the
+fourth good prime. Backtraces put both refusals inside
+`reconstruct_rational_polynomial`. Both public divisions returned
+values. The local field could retry by another proof, and the native
+recursive base could keep a quotient. Neither outcome reported the
+failed allocation.
+
+The [migration](../MIGRATIONS.md#selected-inverse-storage-2026-12-26)
+describes the unchanged signatures and typed errors. A missing
+global inverse still permits a local quotient after proving that
+the selected denominator is nonzero. A refused inverse, product
+or reconstruction row stops the attempt. Complete the key, value
+and cache reservation before replacing a reducible modulus. An
+older cached inverse is reduced again on the new presentation.
+The content GCD and divisions of a local image use the same
+storage-aware proof routines.
+
+The prime-field loop keeps consecutive remainders A and B and
+their coefficients of the source. If the modulus has degree d,
+the coefficient of B has degree d − deg(A). Since the quotient
+has degree deg(A) − deg(B), subtracting its multiples requires
+degree at most d − deg(B). Stop when B becomes constant. Two
+rows of d slots suffice even when degrees drop by more than one.
+Only the reconstructed integer divisibility identity licenses
+an inverse over the rationals. The same checked convolution now
+serves the product, that identity and the fiber subresultants.
+
+**Permanent witnesses.** The six `inverse_row_*` tests check the
+geometric sum 1 + x + … + x¹⁰, its square, and x¹⁰x⁹ = 2x⁸.
+They deny Bézout rows, the first lift, reconstruction pairs, cache
+copies and the wide product. The native recursive division reuses
+its result in a multiply, subtract and sign query under both policies.
+Both report zero with no approximation receipt. In the reducible
+presentation x(x¹¹ − 2), a denied reconstruction preserves the old
+modulus. A retry inverts x as x¹⁰/2, then consumes both the old
+value and the reduced cached inverse of x − 1. The first version
+of this test denied an earlier common-root proof. After warming
+the divisor sign, the backtrace confirms refusal inside reduction
+of the cached row.
+
+For x¹¹ = 2³¹ the first prime 2³¹ − 1 makes x − 1 a nonunit.
+The fallback still obtains the geometric sum divided by that prime.
+In a separate unit test all 15,625 six-slot rows over the field
+of five elements are checked modulo (x − 1)²(x + 1). Nonvanishing
+at both roots decides invertibility. For units the product must
+be one at both roots and have zero derivative at one. The repeated
+root makes evaluation alone insufficient.
+
+**Release comparisons.** Six recorded outputs and dispatch traces
+matched the parent. The local probes include exact coefficients
+and the product identity. Recursive probes compare the reported
+value kind, product residual sign and observed receipts. They do
+not compare serialized towers. Median elapsed µs include three
+completed calls and destruction per sample over 30 alternating
+pairs pinned to CPU 13. Other builds were active.
+
+| Operation | Parent | Revised |
+| --- | ---: | ---: |
+| Fresh local inverse | 285.75 | 244.45 |
+| Fresh plus ten cache hits | 594.58 | 555.75 |
+| Foreign factor | 492.62 | 443.94 |
+| Wide divisor | 755.57 | 689.11 |
+| Recursive, strict | 339.05 | 298.22 |
+| Recursive, approximate policy | 330.65 | 291.76 |
+
+See the [tradeoff record](feature-tradeoffs.md#selected-inverse-storage-26-december-2026)
+for allocation measurements and linked development size. These are
+specific fixtures. Scalar and integer magnitudes, expression clones,
+native base construction, initial positive scaling, sign caches and
+other field operations still have separate allocations. This change
+does not bound total storage or work.
+
+**Inventory.** The repository moved from 100,127/101,888 to
+100,133/101,894 parsed declarations with literal docs. All 1,249
+local declarations had literal docs. The remaining names were
+unchanged. They comprise 1,758 module references to 1,451 files
+with inner documentation and three README inclusions. The six
+changed Rust files had 661 literal entries and eleven documented
+modules. Two interval scans agreed on 187 candidates with the same
+paths, names and kinds. Updated source locations, preserved all
+440 reviewed entries and passed 13 interval inventory tests.
+
+**Documentation checks.** With warnings denied, all-feature
+private link checks passed on 2,341 Hypersolve pages and 4,077
+Hypercurve pages. Without defaults the counts were 2,182 and
+3,724. The test builds including hidden items passed link checks
+on 2,439 solver and 65 tensor storage pages. Checked 2,279 and
+eleven local fields, plus documentation for 722 and 119 expanded
+tests. Verified 53 rendered expectations and eight expanded test
+descriptions. The private scans covered 1,710 and 15 derived
+methods and still reported 202 and three raw omissions, all for
+the generated `core::cmp::Eq::assert_fields_are_eq`. The annotated
+companions passed separate verification. These inventories do not
+establish repository-wide semantic coverage.
+
+**Behavior checks.** The all-feature native Hypersolve run passed
+722 unit and 1,445 integration tests, 21 doctests and one modular
+performance atlas test. After the final comments and additional
+bad-prime fixture, reran all 722 unit tests, 119 storage tests,
+15 selected polynomial field tests and all doctests. Release passed
+119 storage and 24 integer and local division tests. Without defaults
+106 and 24 passed. WASI passed 119 and 21 respectively, with the
+second selection limited to integer interpolation. Hypercurve passed
+132 selected unit tests and 192 tests across 14 integration targets.
+Hyperpath passed 109 tests in `bezier_cells` and `contact_storage`.
+Workspace formatting and Clippy with warnings denied passed for
+all-feature Hypersolve targets and the Hypercurve library and tests.
+Checked the all-feature Hyperpath, HyperBREP and csgrs libraries and
+all 69 solver and 14 curve fuzz binaries. The owner waived the full
+workflow matrix.
+
+Local evidence branch `rustdoc-fiber-inverse-20261226` at
+`7813136a726c2820e746d4b8a134be113c3aa0ba` retains
+`docs/evidence/2026-12-26-fiber-inverse`
+(100 files, 664,309 bytes, digest `cec7dbd6d7d5a3ac4b1c40cdde512aaea69f191394cc3e58d1ffcf4b28c5b6bc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61005,11 +61148,13 @@ through local root copies, sign and inverse caches and the primitive
 content GCD and division routines. Follow [selected fiber images](#selected-fiber-images-and-quotient-proofs-25-december-2026)
 through the parallel coordinate tensor fallbacks, local root cache
 copies and integer interpolation outside the modular filter.
-Continue [the selected fiber review](#modular-coprimality-and-selected-fiber-rows-25-december-2026)
-through optional modular inverse reconstruction, the recursive
-projective scalar consumer, field inverse caching and integer Bareiss
-division. Check storage in the two sample specializations before the
-coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
+Follow [selected inverse storage](#selected-inverse-storage-26-december-2026)
+into sign caches, recursive expression copies, positive scaling and
+higher extension inverses. Trace refused integer Bareiss products and
+exact division from `bareiss.rs` through the fiber norm and matrix
+pencil in `resultant.rs` and normalization in `curve_resultant.rs`.
+Check the integer sequence fallback in `root_sign.rs` and storage
+in the two sample specializations before the coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers
 of PCB geometry as their owning modules are audited. Review the other interactive demo
 entry points and their handling of startup, projection and context loss.

@@ -67,7 +67,7 @@ pub(crate) fn rational_fiber_subresultants<'a, E: From<TryReserveError>>(
         if !emit(&next)? || next.len() == 1 {
             break;
         }
-        let mut divisor = product(&second[second.len() - 1], &power(&scale, gap)?)?;
+        let mut divisor = integer_convolution(&second[second.len() - 1], &power(&scale, gap)?)?;
         negate(&mut divisor);
         let mut remainder = pseudo_remainder(second, &next)?;
         for coefficient in &mut remainder {
@@ -121,7 +121,7 @@ fn power(polynomial: &[BigInt], exponent: usize) -> Result<Vec<BigInt>, TryReser
     let mut result = reserved_row(1)?;
     result.push(BigInt::one());
     for _ in 0..exponent {
-        result = product(&result, polynomial)?;
+        result = integer_convolution(&result, polynomial)?;
     }
     Ok(result)
 }
@@ -144,20 +144,6 @@ fn trim(mut polynomial: Polynomial) -> Polynomial {
     polynomial
 }
 
-/// Convolve two nonempty integer coefficient vectors and trim high zeros.
-/// A layout that cannot hold the full product fails before multiplication.
-fn product(first: &[BigInt], second: &[BigInt]) -> Result<Vec<BigInt>, TryReserveError> {
-    let length = first.len() + second.len() - 1;
-    let mut result = reserved_row(length)?;
-    result.resize_with(length, BigInt::zero);
-    for (i, first) in first.iter().enumerate() {
-        for (j, second) in second.iter().enumerate() {
-            result[i + j] += first * second;
-        }
-    }
-    Ok(trim_integer_polynomial(result))
-}
-
 /// Pseudo-divide trimmed polynomials of nonincreasing degree with nonzero
 /// divisor. The leading term cancels identically, so move it out before
 /// scaling lower terms. Complete the nominal scaling for skipped powers.
@@ -177,10 +163,10 @@ fn pseudo_remainder(
             .pop()
             .expect("at least as many coefficients as the divisor");
         for coefficient in &mut dividend {
-            *coefficient = product(coefficient, leading)?;
+            *coefficient = integer_convolution(coefficient, leading)?;
         }
         for (index, coefficient) in divisor[..divisor.len() - 1].iter().enumerate() {
-            let subtract = product(coefficient, &top)?;
+            let subtract = integer_convolution(coefficient, &top)?;
             let target = &mut dividend[shift + index];
             if target.len() < subtract.len() {
                 target.try_reserve_exact(subtract.len() - target.len())?;
@@ -196,7 +182,7 @@ fn pseudo_remainder(
     }
     for _ in 0..steps {
         for coefficient in &mut dividend {
-            *coefficient = product(coefficient, leading)?;
+            *coefficient = integer_convolution(coefficient, leading)?;
         }
     }
     Ok(dividend)

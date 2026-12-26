@@ -22,9 +22,16 @@ impl RecursiveQuadraticProjectiveScalar {
     /// The caller has already established denominator positivity. Returning
     /// `None` leaves the original selected-local quotient in place, including
     /// when the denominator has a zero on a different component.
-    pub(crate) fn normalized_rational_quotient(&self) -> Option<Self> {
+    /// A refused inverse or product row instead stops this attempt.
+    /// Base expression construction retains its own optional contract.
+    pub(crate) fn normalized_rational_quotient(
+        &self,
+    ) -> Result<Option<Self>, std::collections::TryReserveError> {
+        use crate::integer_interpolation::{
+            rational_polynomial_inverse_modulo, rational_polynomial_product_modulo, reserved_row,
+        };
         if self.denominator.is_coefficientwise_stored_one() {
-            return None;
+            return Ok(None);
         }
         let (
             RecursiveQuadraticValueData::Base {
@@ -39,10 +46,10 @@ impl RecursiveQuadraticProjectiveScalar {
             },
         ) = (self.numerator.data.as_ref(), self.denominator.data.as_ref())
         else {
-            return None;
+            return Ok(None);
         };
         if !Arc::ptr_eq(field, denominator_field) || field.sources.len() != 1 {
-            return None;
+            return Ok(None);
         }
         let stored_zero = |polynomial: &DenseTensorPolynomial| {
             polynomial.coefficients().iter().all(|coefficient| {
@@ -56,30 +63,49 @@ impl RecursiveQuadraticProjectiveScalar {
                 .iter()
                 .all(|polynomial| stored_zero(polynomial))
         }) {
-            return None;
+            return Ok(None);
         }
         let modulus = &field.sources[0].polynomial_coefficients;
         let inverse = match denominator.rational.coefficients() {
             [constant] if constant.exact_rational_ref().is_some() => {
-                vec![(Real::one() / constant).ok()?]
+                let Ok(value) = Real::one() / constant else {
+                    return Ok(None);
+                };
+                let mut inverse = reserved_row(1)?;
+                inverse.push(value);
+                inverse
             }
-            coefficients => crate::integer_interpolation::rational_polynomial_inverse_modulo(
-                coefficients,
-                modulus,
-            )?,
+            coefficients => {
+                let Some(row) = rational_polynomial_inverse_modulo(coefficients, modulus)? else {
+                    return Ok(None);
+                };
+                row
+            }
         };
-        let coefficients = crate::integer_interpolation::rational_polynomial_product_modulo(
+        let Some(coefficients) = rational_polynomial_product_modulo(
             numerator.rational.coefficients(),
             &inverse,
             modulus,
-        )?;
+        )?
+        else {
+            return Ok(None);
+        };
+        let mut dimensions = reserved_row(1)?;
+        dimensions.push(coefficients.len());
         let mut expression = numerator.clone();
-        expression.rational =
-            DenseTensorPolynomial::try_new(vec![coefficients.len()], coefficients)?;
-        Some(Self {
-            numerator: RecursiveQuadraticValue::from_base(field.clone(), expression)?,
-            denominator: RecursiveQuadraticField::Base(field.clone()).constant(Real::one())?,
-        })
+        expression.rational = DenseTensorPolynomial::try_new(dimensions, coefficients)
+            .expect("a reduced univariate row has at least one coefficient");
+        let Some(numerator) = RecursiveQuadraticValue::from_base(field.clone(), expression) else {
+            return Ok(None);
+        };
+        let Some(denominator) = RecursiveQuadraticField::Base(field.clone()).constant(Real::one())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            numerator,
+            denominator,
+        }))
     }
 
     /// Whether both components belong to the same retained field. Independent

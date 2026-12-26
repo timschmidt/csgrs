@@ -45,8 +45,8 @@ use crate::ordered_field_roots::{
 use crate::policy_division::strict_exact_zero_for_storage;
 use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::root_isolation::{
-    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
-    polynomial_div_rem, polynomial_gcd, polynomial_vanishes_at_owned_root,
+    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError, copy_row,
+    divide_for_proof, gcd_for_proof, polynomial_vanishes_at_owned_root,
     refine_isolated_univariate_polynomial_interval,
 };
 
@@ -101,7 +101,7 @@ pub enum AlgebraicFieldError {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
+    /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -390,7 +390,7 @@ impl AlgebraicField {
     /// after strict identity or affine-image replay selects that exact root.
     /// Sharing a polynomial is insufficient. In particular, zero over zero is rejected.
     /// A refused comparison, affine proof, transport table, integer scratch
-    /// row or reduced coefficient row returns
+    /// row, inverse cache entry or reduced coefficient row returns
     /// [`AlgebraicFieldError::StorageUnavailable`]. The same field can retry.
     pub fn rational_function(
         &mut self,
@@ -460,6 +460,9 @@ impl AlgebraicField {
         )
     }
     /// Divides after proving the divisor nonzero at the selected root.
+    /// If no global inverse is certified, retain the proved local denominator.
+    /// Failure to reserve an inverse, cache entry or product row returns
+    /// [`AlgebraicFieldError::StorageUnavailable`]. The field can retry.
     pub fn divide(
         &mut self,
         first: &AlgebraicFieldValue,
@@ -541,7 +544,7 @@ pub enum AlgebraicFiberRootCountStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
+    /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -624,7 +627,7 @@ pub enum AlgebraicFiberRationalReductionStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
+    /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -786,7 +789,7 @@ pub enum AlgebraicFiberRootIsolationStatus {
     Undecided,
     /// The enclosing operation budget recorded a denial before or during isolation.
     BudgetExhausted,
-    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
+    /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -1785,9 +1788,9 @@ fn predicate_vanishes_at_isolated_root(
         if coefficient.denominator.is_some() {
             return Err(LocalFieldError::UnsupportedCoefficient);
         }
-        fiber.push(crate::root_isolation::copy_row(&coefficient.numerator)?);
+        fiber.push(copy_row(&coefficient.numerator)?);
     }
-    let source = crate::root_isolation::copy_row(field.modulus())?;
+    let source = copy_row(field.modulus())?;
     // The modulus and the predicate, as polynomials in the field generator,
     // share no root over Q(x0) exactly when the predicate is nonzero on every
     // conjugate sheet at x0. Modular resultants certify that cheaply even
@@ -1805,9 +1808,7 @@ fn predicate_vanishes_at_isolated_root(
     }
     let mut modulus = reserved_row(source.len())?;
     for coefficient in &source {
-        modulus.push(crate::root_isolation::copy_row(std::slice::from_ref(
-            coefficient,
-        ))?);
+        modulus.push(copy_row(std::slice::from_ref(coefficient))?);
     }
     if crate::modular_gcd::algebraic_extension_polynomials_certainly_coprime(
         modulus.iter().map(Vec::as_slice),
@@ -3498,7 +3499,9 @@ fn local_polynomial_matrix_characteristic(
     Ok(characteristic)
 }
 
-/// Require denominator-free coefficients and remove their common polynomial content by exact division. A vanishing image has no primitive relation.
+/// Require denominator-free coefficients and remove common polynomial
+/// content by exact division. A vanishing image has no primitive relation.
+/// Refusing a GCD or division row stops before publishing any coefficients.
 fn primitive_local_image_coefficients(
     mut image: LocalImagePolynomial,
     field: &mut LocalAlgebraicField,
@@ -3519,13 +3522,10 @@ fn primitive_local_image_coefficients(
             continue;
         }
         content = Some(match content {
-            Some(content) => polynomial_gcd(
-                content,
-                crate::root_isolation::copy_row(&coefficient.numerator)?,
-                field.policy,
-            )
-            .ok_or(LocalFieldError::Undecided)?,
-            None => crate::root_isolation::copy_row(&coefficient.numerator)?,
+            Some(content) => {
+                gcd_for_proof(content, copy_row(&coefficient.numerator)?, field.policy)?
+            }
+            None => copy_row(&coefficient.numerator)?,
         });
         if content.as_ref().is_some_and(|content| content.len() == 1) {
             break;
@@ -3543,8 +3543,7 @@ fn primitive_local_image_coefficients(
             continue;
         }
         let (quotient, remainder) =
-            polynomial_div_rem(coefficient.numerator, &content, field.policy)
-                .ok_or(LocalFieldError::Undecided)?;
+            divide_for_proof(coefficient.numerator, &content, field.policy)?;
         for coefficient in &remainder {
             if coefficient.zero_status() != ZeroKnowledge::Zero
                 && field.compare(coefficient, &Real::zero())? != Ordering::Equal
@@ -3925,7 +3924,7 @@ enum LocalFieldError {
     Undecided,
     /// The enclosing resource scope denied work or was already exhausted.
     BudgetExhausted,
-    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
+    /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -4616,7 +4615,7 @@ fn local_polynomial_clear_denominators(
         let previous = prefixes.last().ok_or(LocalFieldError::Undecided)?;
         let prefix = match &coefficient.denominator {
             Some(denominator) => field.multiply_polynomials(previous, denominator)?,
-            None => crate::root_isolation::copy_row(previous)?,
+            None => copy_row(previous)?,
         };
         prefixes.push(prefix);
     }
@@ -4743,7 +4742,6 @@ impl LocalFieldElement {
     /// Duplicate the two polynomial rows for a matrix entry, retaining
     /// the implicit unit when the source has no stored denominator.
     fn copy_coefficients(&self) -> Result<Self, TryReserveError> {
-        use crate::root_isolation::copy_row;
         Ok(Self {
             numerator: copy_row(&self.numerator)?,
             denominator: self.denominator.as_deref().map(copy_row).transpose()?,
@@ -4853,7 +4851,8 @@ impl LocalFieldElement {
         self.divide_after_nonzero(other, field)
     }
 
-    /// Given a nonzero divisor, use a modular inverse if available and otherwise retain the nonvanishing denominator.
+    /// Given a nonzero divisor, keep a local denominator only when the
+    /// inverse proof declines. A resource refusal stops the division.
     fn divide_after_nonzero(
         &self,
         other: &Self,
@@ -4861,22 +4860,23 @@ impl LocalFieldElement {
     ) -> Result<Self, LocalFieldError> {
         let numerator = match &other.denominator {
             Some(denominator) => field.multiply_polynomials(&self.numerator, denominator)?,
-            None => self.numerator.clone(),
+            None => copy_row(&self.numerator)?,
         };
         let denominator = match &self.denominator {
             Some(denominator) => field.multiply_polynomials(denominator, &other.numerator)?,
-            None => other.numerator.clone(),
+            None => copy_row(&other.numerator)?,
         };
-        if let Some(inverse) = field.inverse_polynomial(&denominator) {
-            return Ok(Self {
+        match field.inverse_polynomial(&denominator) {
+            Ok(inverse) => Ok(Self {
                 numerator: field.multiply_polynomials(&numerator, &inverse)?,
                 denominator: None,
-            });
+            }),
+            Err(LocalFieldError::Undecided) => Ok(Self {
+                numerator,
+                denominator: field.canonical_denominator(denominator),
+            }),
+            Err(error) => Err(error),
         }
-        Ok(Self {
-            numerator,
-            denominator: field.canonical_denominator(denominator),
-        })
     }
 
     /// Multiply each numerator coefficient by an exact scalar and reduce, preserving the denominator.
@@ -5128,9 +5128,7 @@ impl LocalAlgebraicField {
             output.extend(remainder);
             return Ok(output);
         }
-        polynomial_div_rem(polynomial, self.modulus(), self.policy)
-            .map(|(_, remainder)| remainder)
-            .ok_or(LocalFieldError::Undecided)
+        Ok(divide_for_proof(polynomial, self.modulus(), self.policy)?.1)
     }
 
     /// Inverts a nonzero coefficient on the retained real sheet. Exact
@@ -5139,67 +5137,66 @@ impl LocalAlgebraicField {
     /// Foreign modulus factors may be removed only with a STRICT nonvanishing
     /// proof at that same selected root. Existing values and sign certificates
     /// remain valid because this changes the presentation, not the root.
-    fn inverse_polynomial(&mut self, polynomial: &[Real]) -> Option<Vec<Real>> {
+    /// A refused scratch row or cache copy stops before committing a
+    /// changed modulus. Cached polynomials are reduced again if necessary.
+    fn inverse_polynomial(&mut self, polynomial: &[Real]) -> Result<Vec<Real>, LocalFieldError> {
         if let [constant] = polynomial {
-            return Some(vec![(Real::one() / constant).ok()?]);
+            let inverse = (Real::one() / constant).map_err(|_| LocalFieldError::Undecided)?;
+            return Ok(fiber_row([inverse])?);
         }
         if let Some((_, inverse)) = self
             .inverse_polynomials
             .iter()
             .find(|(known, _)| known == polynomial)
         {
-            return self.reduce(inverse.clone()).ok();
+            return self.reduce(copy_row(inverse)?);
         }
         let strict = PredicatePolicy::STRICT;
-        let mut modulus = self.modulus().to_vec();
-        loop {
-            if let Some(inverse) = rational_polynomial_inverse_modulo(polynomial, &modulus) {
-                self.root.polynomial_coefficients = modulus;
-                self.inverse_polynomials
-                    .push((polynomial.to_vec(), inverse.clone()));
-                return Some(inverse);
+        let mut modulus = copy_row(self.modulus())?;
+        let inverse = loop {
+            if let Some(inverse) = rational_polynomial_inverse_modulo(polynomial, &modulus)? {
+                break inverse;
             }
             // A modular inverse also declines at zero divisors of a reducible
             // presentation. Reuse the shared GCD before constructing Bezout
             // coefficients: those coefficients can be much larger than the
             // foreign factor that needs to be removed.
-            let gcd = polynomial_gcd(modulus.clone(), polynomial.to_vec(), strict)?;
+            let gcd = gcd_for_proof(copy_row(&modulus)?, copy_row(polynomial)?, strict)?;
             if gcd.len() > 1 {
-                if polynomial_vanishes_at_owned_root(&modulus, &gcd, &self.root.interval, strict)
-                    != Ok(false)
-                {
-                    return None;
+                if polynomial_vanishes_at_owned_root(&modulus, &gcd, &self.root.interval, strict)? {
+                    return Err(LocalFieldError::Undecided);
                 }
-                let (quotient, remainder) = polynomial_div_rem(modulus.clone(), &gcd, strict)?;
+                let (quotient, remainder) = divide_for_proof(copy_row(&modulus)?, &gcd, strict)?;
                 if quotient.len() <= 1
                     || quotient.len() >= modulus.len()
                     || !remainder.iter().all(strict_exact_zero_for_storage)
                 {
-                    return None;
+                    return Err(LocalFieldError::Undecided);
                 }
                 modulus = quotient;
                 continue;
             }
-            let mut previous = modulus.clone();
-            let mut current = polynomial_div_rem(polynomial.to_vec(), &modulus, strict)?.1;
-            let mut previous_coefficient = vec![Real::zero()];
-            let mut current_coefficient = vec![Real::one()];
+            let mut previous = copy_row(&modulus)?;
+            let mut current = divide_for_proof(copy_row(polynomial)?, &modulus, strict)?.1;
+            let mut previous_coefficient = fiber_row([Real::zero()])?;
+            let mut current_coefficient = fiber_row([Real::one()])?;
             while !current.iter().all(strict_exact_zero_for_storage) {
                 // Scale the Euclidean row and its Bezout coefficient
                 // together. Retaining irrelevant rational contents here
                 // causes exponential height growth even when the reduced
                 // inverse itself has moderate coefficients.
-                let leading_inverse = (Real::one() / current.last()?).ok()?;
+                let leading_inverse = (Real::one()
+                    / current.last().ok_or(LocalFieldError::Undecided)?)
+                .map_err(|_| LocalFieldError::Undecided)?;
                 for coefficient in current.iter_mut().chain(&mut current_coefficient) {
                     *coefficient *= &leading_inverse;
                 }
-                let (quotient, remainder) = polynomial_div_rem(previous, &current, strict)?;
-                let mut coefficient = vec![
-                    Real::zero();
-                    previous_coefficient
-                        .len()
-                        .max(quotient.len() + current_coefficient.len() - 1)
-                ];
+                let (quotient, remainder) = divide_for_proof(previous, &current, strict)?;
+                let length = previous_coefficient
+                    .len()
+                    .max(quotient.len() + current_coefficient.len() - 1);
+                let mut coefficient = reserved_row(length)?;
+                coefficient.resize(length, Real::zero());
                 for (power, value) in previous_coefficient.iter().enumerate() {
                     coefficient[power] += value;
                 }
@@ -5211,21 +5208,22 @@ impl LocalAlgebraicField {
                 previous = current;
                 current = remainder;
                 previous_coefficient = current_coefficient;
-                current_coefficient = polynomial_div_rem(coefficient, &modulus, strict)?.1;
+                current_coefficient = divide_for_proof(coefficient, &modulus, strict)?.1;
             }
-            if let [constant] = previous.as_slice() {
-                let inverse = (Real::one() / constant).ok()?;
-                let inverse = previous_coefficient
-                    .into_iter()
-                    .map(|value| value * &inverse)
-                    .collect::<Vec<_>>();
-                self.root.polynomial_coefficients = modulus;
-                self.inverse_polynomials
-                    .push((polynomial.to_vec(), inverse.clone()));
-                return Some(inverse);
+            let [constant] = previous.as_slice() else {
+                return Err(LocalFieldError::Undecided);
+            };
+            let scale = (Real::one() / constant).map_err(|_| LocalFieldError::Undecided)?;
+            for value in &mut previous_coefficient {
+                *value *= &scale;
             }
-            return None;
-        }
+            break previous_coefficient;
+        };
+        let entry = (copy_row(polynomial)?, copy_row(&inverse)?);
+        self.inverse_polynomials.try_reserve(1)?;
+        self.inverse_polynomials.push(entry);
+        self.root.polynomial_coefficients = modulus;
+        Ok(inverse)
     }
 
     /// Represent the unit constant denominator by absence and preserve every other coefficient vector.
@@ -5267,11 +5265,13 @@ impl LocalAlgebraicField {
         // Keep small native products cheap. Wider rational coefficient fields
         // share one integer denominator through multiplication and reduction.
         if left.len().saturating_mul(right.len()) >= 64
-            && let Some(product) = rational_polynomial_product_modulo(left, right, self.modulus())
+            && let Some(product) = rational_polynomial_product_modulo(left, right, self.modulus())?
         {
             return Ok(product);
         }
-        let mut result = vec![Real::zero(); left.len() + right.len() - 1];
+        let length = left.len() + right.len() - 1;
+        let mut result = reserved_row(length)?;
+        result.resize(length, Real::zero());
         for (left_power, left_coefficient) in left.iter().enumerate() {
             for (right_power, right_coefficient) in right.iter().enumerate() {
                 result[left_power + right_power] += left_coefficient * right_coefficient;

@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected inverse storage (26 December 2026)
+
+Retain the separate storage error during inverse reconstruction,
+integer replay, caching and multiplication. Carry the two Bézout
+coefficient rows through prime-field elimination. Consuming each
+quotient term directly removes a row allocation per division. Share
+the checked integer convolution with bivariate subresultants and
+consume the residual during the exact divisibility check.
+
+The [six release comparisons](rustdoc-audit.md#selected-inverse-storage-26-december-2026)
+matched outputs and dispatch traces at the measured boundary. For
+the local inverse of x − 1 at x¹¹ = 2 the calling thread requested
+20,187 bytes in 390 allocations, down from 22,539 in 429. Peak
+additional live memory fell from 5,624 to 4,960 bytes. Recursive
+division under each policy fell from 39,264 bytes in 619 requests
+to 36,624 in 576. Its peak stayed at 6,952 bytes. These counts
+exclude allocator overhead. Linked text, data and BSS for the
+development probe fell from 4,519,050 to 4,514,970 bytes.
+
+Revisit the choice of two full degree-sized rows for large sparse
+moduli when the degree gap is wide or the first image is a nonunit.
+Measure magnitudes and shared storage separately before extending
+any memory guarantee beyond the checked rows.
+
 ### Modular coprimality and selected fiber rows (25 December 2026)
 
 Keep fallible coefficient storage and the explicit public failure.

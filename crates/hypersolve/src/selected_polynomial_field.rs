@@ -69,7 +69,7 @@ pub enum SelectedPolynomialArithmeticError {
     ConstructionUnavailable,
     /// A native base has no adjoined polynomial generator.
     NoPolynomialGenerator,
-    /// The convolution length overflowed or the coefficient buffer could not be reserved.
+    /// A convolution length overflowed or a proof or coefficient row could not be reserved.
     /// This is retryable and does not imply that a configured work limit was reached.
     StorageUnavailable,
 }
@@ -551,6 +551,8 @@ impl SelectedPolynomialField {
 
     /// Construct a native quotient from a denominator the caller has proved positive.
     /// Normalize its positive scale and compact a rational quotient when available.
+    /// An inconclusive inverse leaves the original pair intact. A refused
+    /// inverse or product row propagates through the arithmetic result.
     fn recursive_value(
         &self,
         numerator: RecursiveQuadraticValue,
@@ -563,7 +565,10 @@ impl SelectedPolynomialField {
             numerator,
             denominator,
         };
-        let scalar = scalar.normalized_rational_quotient().unwrap_or(scalar);
+        let scalar = scalar
+            .normalized_rational_quotient()
+            .map_err(|_| SelectedPolynomialArithmeticError::StorageUnavailable)?
+            .unwrap_or(scalar);
         Ok(SelectedPolynomialValue(Arc::new(ValueData {
             field: self.clone(),
             coordinates: Coordinates::Recursive(scalar),
@@ -775,8 +780,8 @@ impl SelectedPolynomialValue {
     /// only at a different root of the defining polynomial, the quotient can
     /// still be represented locally with a denominator proved positive.
     /// A global Bézout inverse, when available, keeps subsequent products in
-    /// reduced polynomial coordinates. If a convolution cannot reserve
-    /// its output, division returns an uncertain classification with
+    /// reduced polynomial coordinates. Refused convolution, modular
+    /// reconstruction and replay rows return an uncertain classification with
     /// [`UncertaintyReason::StorageUnavailable`], including during the
     /// optional inverse calculation.
     pub fn divide<C: SelectedAlgebraContext>(

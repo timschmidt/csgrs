@@ -109,45 +109,79 @@ pub(crate) fn rational_polynomial_exact_quotient(
     Ok(Some(output))
 }
 
+/// Convolve two nonempty integer coefficient vectors and trim high zeros.
+/// A layout that cannot hold the full product fails before multiplication.
+fn integer_convolution(
+    first: &[BigInt],
+    second: &[BigInt],
+) -> Result<Vec<BigInt>, TryReserveError> {
+    let length = first.len() + second.len() - 1;
+    let mut result = reserved_row(length)?;
+    result.resize_with(length, BigInt::zero);
+    for (i, first) in first.iter().enumerate() {
+        for (j, second) in second.iter().enumerate() {
+            result[i + j] += first * second;
+        }
+    }
+    Ok(trim_integer_polynomial(result))
+}
+
 /// Multiplies rational polynomials in one quotient ring without reducing a
 /// rational fraction for every coefficient product. Integer pseudo-division
 /// retains its exact scale; only the final reduced coefficients return to Real.
+/// A nonrational coefficient, empty operand or constant modulus declines
+/// this route. Failure to reserve any coefficient row stops the product.
 pub(crate) fn rational_polynomial_product_modulo(
     left: &[Real],
     right: &[Real],
     modulus: &[Real],
-) -> Option<Vec<Real>> {
+) -> Result<Option<Vec<Real>>, TryReserveError> {
     if left.is_empty() || right.is_empty() || modulus.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let first = primitive_integer_coefficients(left)?;
-    let second = primitive_integer_coefficients(right)?;
-    let modulus = primitive_integer_coefficients(modulus)?;
+    let Some(first) = trimmed_integer_row(left)? else {
+        return Ok(None);
+    };
+    let Some(second) = trimmed_integer_row(right)? else {
+        return Ok(None);
+    };
+    let Some(modulus) = trimmed_integer_row(modulus)? else {
+        return Ok(None);
+    };
     if modulus.len() < 2 {
-        return None;
+        return Ok(None);
     }
     if is_zero_integer_polynomial(&first) || is_zero_integer_polynomial(&second) {
-        return Some(vec![Real::zero()]);
+        let mut zero = reserved_row(1)?;
+        zero.push(Real::zero());
+        return Ok(Some(zero));
     }
     let source_scale = |source: &[Real], primitive: &[BigInt]| {
         let pivot = primitive.iter().position(|value| !value.is_zero())?;
         (&source[pivot] / Real::from(Rational::from_bigint(primitive[pivot].clone()))).ok()
     };
-    let source_scale = source_scale(left, &first)? * source_scale(right, &second)?;
-    let mut remainder = vec![BigInt::zero(); first.len() + second.len() - 1];
-    for (first_power, first) in first.iter().enumerate() {
-        for (second_power, second) in second.iter().enumerate() {
-            remainder[first_power + second_power] += first * second;
-        }
-    }
-    let (remainder, denominator) = integer_polynomial_remainder_modulo(remainder, &modulus)?;
-    let scale = (source_scale / Real::from(Rational::from_bigint(denominator))).ok()?;
-    Some(
+    let Some(left_scale) = source_scale(left, &first) else {
+        return Ok(None);
+    };
+    let Some(right_scale) = source_scale(right, &second) else {
+        return Ok(None);
+    };
+    let source_scale = left_scale * right_scale;
+    let product = integer_convolution(&first, &second)?;
+    let Some((remainder, denominator)) = integer_polynomial_remainder_modulo(product, &modulus)
+    else {
+        return Ok(None);
+    };
+    let Ok(scale) = source_scale / Real::from(Rational::from_bigint(denominator)) else {
+        return Ok(None);
+    };
+    let mut output = reserved_row(remainder.len())?;
+    output.extend(
         remainder
             .into_iter()
-            .map(|value| Real::from(Rational::from_bigint(value)) * &scale)
-            .collect(),
-    )
+            .map(|value| Real::from(Rational::from_bigint(value)) * &scale),
+    );
+    Ok(Some(output))
 }
 
 /// Reduce a stored rational dividend by integer pseudo-division. Keep
@@ -252,85 +286,99 @@ fn integer_polynomial_remainder_modulo(
     Some((remainder, scale))
 }
 
-/// Reconstructs an inverse over Q and accepts it only after the exact identity
-/// `polynomial * inverse == 1 (mod modulus)` replays over the integers.
-/// This optional accelerator returns `None` on a failed identity or
-/// refused reconstruction row. It cannot distinguish the two. Modular
-/// division, inverse scratch and integer magnitudes can still allocate
-/// infallibly. Callers may select a local factor of a reducible modulus.
+/// Invert a stored rational polynomial modulo a nonconstant rational row.
+/// First remove the positive rational content of each input. Require the
+/// reconstructed numerator times the primitive source minus the denominator
+/// to be exactly divisible by the primitive modulus over the integers.
+/// Restore the inverse scale of the original source before returning.
+/// Try at most 256 primes, attempting rational reconstruction after every
+/// four usable images. A nonunit image or inconclusive reconstruction
+/// leaves inversion at the selected root open. A refused row stops the
+/// proof immediately, including during integer replay and publication.
+/// Magnitudes inside individual integers can still allocate separately.
 pub(crate) fn rational_polynomial_inverse_modulo(
     polynomial: &[Real],
     modulus: &[Real],
-) -> Option<Vec<Real>> {
-    let source = primitive_integer_coefficients(polynomial)?;
-    let modulus = primitive_integer_coefficients(modulus)?;
-    let degree = modulus.len().checked_sub(1)?;
-    if degree == 0 || is_zero_integer_polynomial(&source) {
-        return None;
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    let Some(source) = trimmed_integer_row(polynomial)? else {
+        return Ok(None);
+    };
+    let Some(modulus) = trimmed_integer_row(modulus)? else {
+        return Ok(None);
+    };
+    let degree = modulus.len() - 1;
+    if degree == 0 {
+        return Ok(None);
     }
-    let pivot = source
-        .iter()
-        .position(|coefficient| !coefficient.is_zero())?;
-    let source_scale =
-        (Real::from(Rational::from_bigint(source[pivot].clone())) / &polynomial[pivot]).ok()?;
+    let Some(pivot) = source.iter().position(|coefficient| !coefficient.is_zero()) else {
+        return Ok(None);
+    };
+    let Ok(source_scale) =
+        Real::from(Rational::from_bigint(source[pivot].clone())) / &polynomial[pivot]
+    else {
+        return Ok(None);
+    };
     let mut next_prime = 2_147_483_647_u64;
     let mut reconstruction = None;
     let mut images = 0_usize;
     for _ in 0..256 {
-        let prime = previous_prime(next_prime)?;
-        next_prime = prime.checked_sub(2)?;
-        let reduce = |polynomial: &[BigInt]| {
-            polynomial
-                .iter()
-                .map(|value| bigint_modulo_u64(value, prime))
-                .collect::<Vec<_>>()
+        let Some(prime) = previous_prime(next_prime) else {
+            break;
         };
-        let modular_modulus = reduce(&modulus);
+        next_prime = prime - 2;
+        let reduce = |polynomial: &[BigInt]| -> Result<_, TryReserveError> {
+            let mut row = reserved_row(polynomial.len())?;
+            row.extend(
+                polynomial
+                    .iter()
+                    .map(|value| bigint_modulo_u64(value, prime)),
+            );
+            Ok(row)
+        };
+        let modular_modulus = reduce(&modulus)?;
         if modular_modulus.last() == Some(&0) {
             continue;
         }
-        let Some(mut inverse) = modular_polynomial_inverse(reduce(&source), modular_modulus, prime)
+        let Some(inverse) = modular_polynomial_inverse(reduce(&source)?, modular_modulus, prime)?
         else {
-            // A bad prime is harmless: decline instead of inferring anything
-            // about characteristic-zero invertibility or the selected root.
-            return None;
+            // A bad prime says nothing about invertibility at the selected root.
+            return Ok(None);
         };
-        inverse.resize(degree, 0);
-        extend_modular_reconstruction(&mut reconstruction, &inverse, prime).ok()??;
+        debug_assert_eq!(inverse.len(), degree);
+        if extend_modular_reconstruction(&mut reconstruction, &inverse, prime)?.is_none() {
+            return Ok(None);
+        }
         images += 1;
         if !images.is_multiple_of(4) {
             continue;
         }
-        let (reconstruction_modulus, residues) = reconstruction.as_ref()?;
+        let (reconstruction_modulus, residues) =
+            reconstruction.as_ref().expect("accepted modular image");
         let Some((numerator, denominator)) =
-            reconstruct_rational_polynomial(reconstruction_modulus, residues).ok()?
+            reconstruct_rational_polynomial(reconstruction_modulus, residues)?
         else {
             continue;
         };
-        let mut residual = vec![BigInt::zero(); source.len() + numerator.len() - 1];
-        for (first_power, first) in source.iter().enumerate() {
-            for (second_power, second) in numerator.iter().enumerate() {
-                residual[first_power + second_power] += first * second;
-            }
-        }
+        let mut residual = integer_convolution(&source, &numerator)?;
         residual[0] -= &denominator;
-        if integer_polynomial_exact_quotient(&residual, &modulus).is_none() {
+        if divide_integer_row(residual, &modulus)?.is_none() {
             continue;
         }
-        let mut inverse = numerator
-            .into_iter()
-            .map(|value| {
+        let mut inverse = reserved_row(numerator.len())?;
+        for value in numerator {
+            let Ok(coefficient) =
                 Rational::from_bigint_fraction(value, denominator.magnitude().clone())
-                    .ok()
-                    .map(|value| Real::from(value) * &source_scale)
-            })
-            .collect::<Option<Vec<_>>>()?;
+            else {
+                return Ok(None);
+            };
+            inverse.push(Real::from(coefficient) * &source_scale);
+        }
         while inverse.len() > 1 && inverse.last() == Some(&Real::zero()) {
             inverse.pop();
         }
-        return Some(inverse);
+        return Ok(Some(inverse));
     }
-    None
+    Ok(None)
 }
 
 /// Reserve a complete coefficient row or table before writing any entries.
@@ -414,6 +462,7 @@ pub(crate) fn primitive_integer_sturm_sequence(
 
 /// The same positive-scale remainder chain for an arbitrary rational pair.
 /// The Sturm-Tarski query declines nonrational inputs or unavailable chain storage.
+/// Converting the two inputs still uses infallible coefficient buffers.
 pub(crate) fn primitive_integer_signed_remainder_sequence(
     first: &[Real],
     second: &[Real],
@@ -471,35 +520,6 @@ fn modular_polynomial_gcd(left: &mut Vec<u64>, right: &mut Vec<u64>, prime: u64)
     Some(())
 }
 
-/// Return the remainder component of prime-field division by a trimmed nonzero divisor.
-fn modular_polynomial_remainder(
-    dividend: Vec<u64>,
-    divisor: &[u64],
-    prime: u64,
-) -> Option<Vec<u64>> {
-    Some(modular_polynomial_div_rem(dividend, divisor, prime)?.1)
-}
-
-/// Divide ascending powers over the selected prime field. The divisor must be trimmed. A zero
-/// divisor declines the division. The quotient and remainder each retain a single zero for zero.
-fn modular_polynomial_div_rem(
-    mut dividend: Vec<u64>,
-    divisor: &[u64],
-    prime: u64,
-) -> Option<(Vec<u64>, Vec<u64>)> {
-    if modular_is_zero(divisor) {
-        return None;
-    }
-    modular_trim(&mut dividend);
-    let divisor_degree = divisor.len().checked_sub(1)?;
-    let mut quotient = vec![0; dividend.len().saturating_sub(divisor_degree).max(1)];
-    modular_eliminate(&mut dividend, divisor, prime, |shift, scale| {
-        quotient[shift] = scale
-    })?;
-    modular_trim(&mut quotient);
-    Some((quotient, dividend))
-}
-
 /// Reduce a trimmed dividend in place by a nonzero trimmed divisor.
 /// Only callers that need the quotient retain the canceled leading scales.
 fn modular_eliminate(
@@ -524,45 +544,57 @@ fn modular_eliminate(
     Some(())
 }
 
-/// Use the extended Euclidean recurrence modulo a trimmed nonconstant polynomial over the prime
-/// field. A constant nonzero GCD gives an inverse. A nonunit returns no modular image.
+/// Invert a nonempty residue row modulo a trimmed polynomial of degree d > 0.
+/// Return d slots for reconstruction, or decline on a nonconstant GCD.
+/// Each Euclidean remainder carries its coefficient of the source modulo
+/// the defining polynomial. Update that coefficient as each quotient term
+/// is canceled. For consecutive nonzero remainders A, B the coefficient
+/// of B has degree d − deg(A), so multiplying it by the quotient needs
+/// degree d − deg(B) at most. Stop at a constant B. Both coefficient
+/// rows therefore fit in d slots and need no further modular division.
 fn modular_polynomial_inverse(
-    polynomial: Vec<u64>,
-    modulus: Vec<u64>,
+    mut current: Vec<u64>,
+    mut previous: Vec<u64>,
     prime: u64,
-) -> Option<Vec<u64>> {
-    let mut previous = modulus.clone();
-    let mut current = modular_polynomial_remainder(polynomial, &modulus, prime)?;
-    let mut previous_coefficient = vec![0];
-    let mut current_coefficient = vec![1];
-    while !modular_is_zero(&current) {
-        let (quotient, remainder) = modular_polynomial_div_rem(previous, &current, prime)?;
-        let mut coefficient = previous_coefficient;
-        coefficient.resize(
-            coefficient
-                .len()
-                .max(quotient.len() + current_coefficient.len() - 1),
-            0,
-        );
-        for (first_power, first) in quotient.iter().enumerate() {
-            for (second_power, second) in current_coefficient.iter().enumerate() {
-                let target = &mut coefficient[first_power + second_power];
-                *target = (*target + prime - modular_multiply(*first, *second, prime)) % prime;
+) -> Result<Option<Vec<u64>>, TryReserveError> {
+    let degree = previous.len() - 1;
+    modular_trim(&mut current);
+    if modular_eliminate(&mut current, &previous, prime, |_, _| {}).is_none() {
+        return Ok(None);
+    }
+    let mut previous_coefficient = reserved_row(degree)?;
+    previous_coefficient.push(0);
+    let mut current_coefficient = reserved_row(degree)?;
+    current_coefficient.push(1);
+    while current.len() > 1 {
+        let length = previous.len() - current.len() + current_coefficient.len();
+        debug_assert!(length <= degree);
+        previous_coefficient.resize(length, 0);
+        if modular_eliminate(&mut previous, &current, prime, |shift, scale| {
+            for (target, coefficient) in previous_coefficient
+                [shift..shift + current_coefficient.len()]
+                .iter_mut()
+                .zip(&current_coefficient)
+            {
+                *target = (*target + prime - modular_multiply(scale, *coefficient, prime)) % prime;
             }
+        })
+        .is_none()
+        {
+            return Ok(None);
         }
-        previous = current;
-        current = remainder;
-        previous_coefficient = current_coefficient;
-        current_coefficient = modular_polynomial_remainder(coefficient, &modulus, prime)?;
+        std::mem::swap(&mut previous, &mut current);
+        std::mem::swap(&mut previous_coefficient, &mut current_coefficient);
     }
-    if previous.len() != 1 || previous[0] == 0 {
-        return None;
+    if current[0] == 0 {
+        return Ok(None);
     }
-    let scale = modular_power(previous[0], prime.checked_sub(2)?, prime);
-    for coefficient in &mut previous_coefficient {
+    let scale = modular_power(current[0], prime - 2, prime);
+    for coefficient in &mut current_coefficient {
         *coefficient = modular_multiply(*coefficient, scale, prime);
     }
-    Some(previous_coefficient)
+    current_coefficient.resize(degree, 0);
+    Ok(Some(current_coefficient))
 }
 
 /// Raise a residue to a nonnegative power by repeated squaring modulo the supplied prime.
@@ -809,7 +841,7 @@ fn rational_reconstruction(
     // `remainder == residue * denominator (mod modulus)` at every step.
     // The bound and coprimality checks are therefore the complete rational
     // reconstruction certificate; the final polynomial candidate is still
-    // replayed by exact division against both inputs.
+    // checked by exact division of both GCD inputs or of the inverse residual.
     if !Rational::gcd_magnitudes(remainder.magnitude(), denominator.magnitude()).is_one() {
         return None;
     }
@@ -820,6 +852,9 @@ fn rational_reconstruction(
 /// Dense products use balanced base-2^k digits. The radix strictly exceeds
 /// twice the largest possible convolution coefficient, so signed decoding
 /// recovers every coefficient exactly, including cancellation and carries.
+/// Return all product slots, even high zeros. Empty operands give an empty
+/// row. Unrepresentable lengths or digit widths decline this specialization.
+/// Both the output vector and packed magnitudes can allocate infallibly.
 pub(crate) fn integer_polynomial_product(
     first: &[BigInt],
     second: &[BigInt],
@@ -1142,6 +1177,8 @@ fn is_zero_integer_polynomial(polynomial: &[BigInt]) -> bool {
 /// Interpolate values at consecutive integers starting at zero by forward differences. Multiply
 /// through by the degree factorial and remove positive common content. Preserve sample count as
 /// output length, including padding and empty input. Noninteger samples decline this path.
+/// The differences and basis rows can allocate infallibly. Their lengths
+/// grow linearly with the number of samples, while integer sizes can grow faster.
 pub(crate) fn interpolate_integer_samples_up_to_scale(samples: &[Real]) -> Option<Vec<Real>> {
     if samples.is_empty() {
         return Some(Vec::new());
@@ -1245,7 +1282,7 @@ mod tests {
                 .map(|(numerator, denominator)| rational(numerator, denominator)).collect::<Vec<_>>();
             let (left, right, modulus) = (values(left), values(right), values(modulus));
             prop_assert_eq!(
-                rational_polynomial_product_modulo(&left, &right, &modulus),
+                rational_polynomial_product_modulo(&left, &right, &modulus).unwrap(),
                 Some(ordinary_product_remainder(&left, &right, &modulus)),
             );
         }
@@ -1310,29 +1347,41 @@ mod tests {
         modulus[3] = rational(3, 11);
         modulus[11] = rational(-5, 13);
         assert_eq!(
-            rational_polynomial_product_modulo(&left, &right, &modulus),
+            rational_polynomial_product_modulo(&left, &right, &modulus).unwrap(),
             Some(ordinary_product_remainder(&left, &right, &modulus))
         );
         assert_eq!(
-            rational_polynomial_product_modulo(&[Real::zero()], &right, &modulus),
+            rational_polynomial_product_modulo(&[Real::zero()], &right, &modulus).unwrap(),
             Some(vec![Real::zero()])
         );
         let irrational = Real::from(2).sqrt().unwrap();
         assert!(
             rational_polynomial_product_modulo(std::slice::from_ref(&irrational), &right, &modulus)
+                .unwrap()
                 .is_none()
         );
         assert!(
             rational_polynomial_product_modulo(&left, std::slice::from_ref(&irrational), &modulus)
+                .unwrap()
                 .is_none()
         );
         assert!(
-            rational_polynomial_product_modulo(&left, &right, &[irrational, Real::one()]).is_none()
+            rational_polynomial_product_modulo(&left, &right, &[irrational, Real::one()])
+                .unwrap()
+                .is_none()
         );
         for invalid in [vec![], vec![Real::zero()], vec![Real::one()]] {
-            assert!(rational_polynomial_product_modulo(&left, &right, &invalid).is_none());
+            assert!(
+                rational_polynomial_product_modulo(&left, &right, &invalid)
+                    .unwrap()
+                    .is_none()
+            );
         }
-        assert!(rational_polynomial_product_modulo(&[], &right, &modulus).is_none());
+        assert!(
+            rational_polynomial_product_modulo(&[], &right, &modulus)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// Recover x−2 from two rationally rescaled products with coprime cofactors.
@@ -1482,8 +1531,50 @@ mod tests {
         );
     }
 
-    /// Compare a degree-17 modular inverse with its finite geometric sum and decline zero divisors
-    /// and unsupported inputs.
+    /// In F₅[x] modulo (x−1)²(x+1), a unit is nonzero at both
+    /// 1 and −1. Its product with the inverse must equal one there
+    /// and have zero derivative at 1. These three conditions determine
+    /// the residue modulo this cubic, including its repeated factor.
+    #[test]
+    fn modular_inverse_replays_a_repeated_factor() {
+        for code in 0..5_u64.pow(6) {
+            let source: Vec<_> = (0..6).map(|i| code / 5_u64.pow(i) % 5).collect();
+            let at_one = |row: &[u64]| row.iter().sum::<u64>() % 5;
+            let at_minus_one = |row: &[u64]| {
+                row.iter()
+                    .enumerate()
+                    .map(|(i, x)| if i % 2 == 0 { *x } else { 5 - x })
+                    .sum::<u64>()
+                    % 5
+            };
+            let derivative = |row: &[u64]| {
+                row.iter()
+                    .enumerate()
+                    .map(|(i, x)| i as u64 * x)
+                    .sum::<u64>()
+                    % 5
+            };
+            let result = modular_polynomial_inverse(source.clone(), vec![1, 4, 4, 1], 5).unwrap();
+            assert_eq!(
+                result.is_some(),
+                at_one(&source) != 0 && at_minus_one(&source) != 0
+            );
+            if let Some(inverse) = result {
+                assert_eq!(inverse.len(), 3);
+                assert_eq!(at_one(&source) * at_one(&inverse) % 5, 1);
+                assert_eq!(at_minus_one(&source) * at_minus_one(&inverse) % 5, 1);
+                assert_eq!(
+                    (derivative(&source) * at_one(&inverse)
+                        + at_one(&source) * derivative(&inverse))
+                        % 5,
+                    0
+                );
+            }
+        }
+    }
+
+    /// Compare a degree-17 modular inverse with its finite geometric sum
+    /// and decline zero divisors and unsupported inputs.
     #[test]
     fn modular_inverse_reconstructs_wide_coefficients_and_rejects_nonunits() {
         let wide = BigInt::one() << 64_usize;
@@ -1505,16 +1596,29 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(
-            rational_polynomial_inverse_modulo(&source, &modulus),
+            rational_polynomial_inverse_modulo(&source, &modulus).unwrap(),
             Some(expected)
         );
         assert!(
             rational_polynomial_inverse_modulo(&[real(-2), real(1)], &[real(-4), real(0), real(1)])
+                .unwrap()
                 .is_none()
         );
-        assert!(rational_polynomial_inverse_modulo(&[Real::zero()], &modulus).is_none());
-        assert!(rational_polynomial_inverse_modulo(&source, &[Real::one()]).is_none());
-        assert!(rational_polynomial_inverse_modulo(&[real(2).sqrt().unwrap()], &modulus).is_none());
+        assert!(
+            rational_polynomial_inverse_modulo(&[Real::zero()], &modulus)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            rational_polynomial_inverse_modulo(&source, &[Real::one()])
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            rational_polynomial_inverse_modulo(&[real(2).sqrt().unwrap()], &modulus)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// Compute a direct coefficient convolution as an independent test oracle, preserving zero
@@ -1651,7 +1755,7 @@ mod tests {
             let norm = (constant * constant + positive * linear * linear) as u64;
             let mut expected = vec![rational(constant * denominator as i64, norm), rational(-linear * denominator as i64, norm)];
             if linear == 0 { expected.pop(); }
-            prop_assert_eq!(rational_polynomial_inverse_modulo(&source, &modulus), Some(expected));
+            prop_assert_eq!(rational_polynomial_inverse_modulo(&source, &modulus).unwrap(), Some(expected));
         }
 
         /// Multiply a known primitive factor by distinct monic linear cofactors and recover that

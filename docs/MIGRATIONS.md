@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected inverse storage (2026-12-26)
+
+Hypersolve 0.4.0 keeps the existing public signatures and error types.
+Handle a refused inverse, reconstruction or product row as a failed
+attempt. An exact retry can use the same field and operands.
+
+- `AlgebraicField::divide` and `rational_function` return
+  `AlgebraicFieldError::StorageUnavailable`. This also applies if
+  storing or reducing a cached inverse fails.
+- Native rational quotient normalization in a `SelectedPolynomialField`
+  propagates these refusals as `SelectedPolynomialArithmeticError::StorageUnavailable`.
+  The policy-aware `SelectedPolynomialValue::divide` reports
+  `Classification::Uncertain(UncertaintyReason::StorageUnavailable)`.
+
+The selected denominator must still be nonzero. A bad prime or a
+factor vanishing only at another root can prevent global inversion.
+Those cases still permit an independent exact proof or a quotient
+with a proved local denominator. Neither outcome certifies a pole.
+
 ## Modular coprimality and selected fiber rows (2026-12-25)
 
 Hypersolve 0.4.0 adds `ModularCoprimality::StorageUnavailable`.

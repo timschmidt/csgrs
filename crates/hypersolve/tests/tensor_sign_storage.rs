@@ -4943,3 +4943,221 @@ fn integer_fiber_square_free_storage() {
         assert_eq!(run(), Ok(ints(&[-1, 0, 0, 0, 0, 1])));
     }
 }
+
+/// Select the positive eleventh root of two. Its defining equation gives
+/// (x − 1)(1 + x + … + x¹⁰) = 1 without using field division.
+fn inverse_root() -> hypersolve::AlgebraicRootRepresentation {
+    support::root(
+        &[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        Real::one(),
+        Real::from(2),
+    )
+}
+
+/// Refuse the rational reconstruction pairs after four good images.
+/// The local field must preserve the refusal and allow a fresh proof.
+#[test]
+fn inverse_row_local() {
+    use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
+    let root = inverse_root();
+    let mut field = AlgebraicField::new(&root).unwrap();
+    let divisor = field
+        .rational_function(&root, ints(&[-1, 1]), ints(&[1]))
+        .unwrap();
+    let one = field.constant(Real::one());
+    assert_eq!(field.sign(&divisor), Ok(std::cmp::Ordering::Greater));
+    let mut divide = || field.divide(&one, &divisor);
+    // Refuse each Bézout coefficient row and then the first lift.
+    for skip in [0, 1] {
+        assert_eq!(
+            refuse_matching_row::<u64, _>(11, skip, &mut divide).err(),
+            Some(AlgebraicFieldError::StorageUnavailable)
+        );
+    }
+    assert_eq!(
+        refuse_row::<num::BigInt, _>(11, &mut divide).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    // Deny the saved inverse before publication. The next attempt
+    // must still reach the reconstruction table.
+    assert_eq!(
+        refuse_matching_row::<Real, _>(11, 1, &mut divide).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<(num::BigInt, num::BigInt), _>(11, &mut divide).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    assert_eq!(
+        divide().unwrap().coefficients(),
+        (ints(&[1; 11]).as_slice(), None)
+    );
+    // A cache hit still needs an owned copy.
+    assert_eq!(
+        refuse_row::<Real, _>(11, &mut divide).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    assert_eq!(
+        divide().unwrap().coefficients(),
+        (ints(&[1; 11]).as_slice(), None)
+    );
+}
+
+/// The native recursive base uses the same rational inverse inside
+/// selected polynomial division. Propagate refusals under both policies.
+#[test]
+fn inverse_row_recursive() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    use hypersolve::selected_polynomial_field::SelectedPolynomialField;
+    let root = inverse_root();
+    let unit = support::constant(1, Real::one());
+    let native = RecursiveQuadraticField::base(vec![root.clone()], unit.clone(), unit).unwrap();
+    let x = native.retained_root_value(&root).unwrap();
+    let field = SelectedPolynomialField::from_recursive(native);
+    let one = field.constant(Real::one()).unwrap();
+    let divisor = field.import_recursive(&x).unwrap().subtract(&one).unwrap();
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let divide = || one.divide(&divisor, &policy).unwrap();
+        assert_eq!(
+            support::uncertain(refuse_row::<(num::BigInt, num::BigInt), _>(11, divide)),
+            UncertaintyReason::StorageUnavailable
+        );
+        let inverse = support::decided(divide());
+        let residual = inverse.multiply(&divisor).unwrap().subtract(&one).unwrap();
+        assert_eq!(
+            residual.sign(&policy).unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
+}
+
+/// x(x¹¹ − 2) selects the same positive root. Refusing the inverse
+/// before publication must preserve the factor x on the original field.
+/// On retry the strict nonvanishing proof licenses its removal. The
+/// inverse of x−1 cached before removal must then be reduced again.
+#[test]
+fn inverse_row_foreign_factor() {
+    use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
+    let root = support::root(
+        &[0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        Real::one(),
+        Real::from(2),
+    );
+    let mut field = AlgebraicField::new(&root).unwrap();
+    let one = field.constant(Real::one());
+    let x = field
+        .rational_function(&root, ints(&[0, 1]), ints(&[1]))
+        .unwrap();
+    let shifted = field.subtract(&x, &one).unwrap();
+    let prior = field.divide(&one, &shifted).unwrap();
+    assert_eq!(prior.coefficients().0.len(), 12);
+    assert_eq!(field.sign(&x), Ok(std::cmp::Ordering::Greater));
+    assert_eq!(
+        refuse_row::<(num::BigInt, num::BigInt), _>(11, || field.divide(&one, &x)).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    assert_eq!(
+        field.selected_root().polynomial_coefficients,
+        root.polynomial_coefficients
+    );
+    let inverse = field.divide(&one, &x).unwrap();
+    assert_eq!(
+        field.selected_root().polynomial_coefficients,
+        inverse_root().polynomial_coefficients
+    );
+    let mut expected = ints(&[0; 11]);
+    expected[10] = support::q(1, 2);
+    assert_eq!(inverse.coefficients(), (expected.as_slice(), None));
+    // Record the sign separately so its GCD cannot intercept a
+    // refusal intended for the old twelve-term inverse.
+    assert_eq!(field.sign(&shifted), Ok(std::cmp::Ordering::Greater));
+    assert_eq!(
+        refuse_row::<num::BigInt, _>(12, || field.divide(&one, &shifted)).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    let reduced = field.divide(&one, &shifted).unwrap();
+    assert_eq!(reduced.coefficients(), (ints(&[1; 11]).as_slice(), None));
+    assert_eq!(
+        field.multiply(&prior, &shifted).unwrap().coefficients(),
+        (ints(&[1]).as_slice(), None)
+    );
+}
+
+/// The wide product x¹⁰ · x⁹ = 2x⁸ needs twenty integer slots
+/// before reduction. A refused convolution cannot select a fallback.
+#[test]
+fn inverse_row_wide_product() {
+    use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
+    let root = inverse_root();
+    let mut field = AlgebraicField::new(&root).unwrap();
+    let mut power = |degree| {
+        let mut row = vec![Real::zero(); degree];
+        row.push(Real::one());
+        field.rational_function(&root, row, ints(&[1])).unwrap()
+    };
+    let left = power(10);
+    let right = power(9);
+    let multiply = || field.multiply(&left, &right);
+    assert_eq!(
+        refuse_row::<num::BigInt, _>(20, multiply).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    assert_eq!(
+        multiply().unwrap().coefficients(),
+        (ints(&[0, 0, 0, 0, 0, 0, 0, 0, 2]).as_slice(), None)
+    );
+}
+
+/// Check primitive scaling and certified comparisons for a new
+/// inverse, a cache hit and reduction of a wide product.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn inverse_row_dispatch() {
+    use hypersolve::algebraic_fiber::AlgebraicField;
+    let root = inverse_root();
+    let mut field = AlgebraicField::new(&root).unwrap();
+    let divisor = field
+        .rational_function(&root, ints(&[-1, 1]), ints(&[1]))
+        .unwrap();
+    let one = field.constant(Real::one());
+    assert_eq!(field.sign(&divisor), Ok(std::cmp::Ordering::Greater));
+    let mut divide = || field.divide(&one, &divisor).unwrap();
+    check_quotient_dispatch(&mut divide, 2, 2, 0);
+    check_quotient_dispatch(&mut divide, 0, 1, 0);
+    let value = divide();
+    let square = || field.multiply(&value, &value).unwrap();
+    check_quotient_dispatch(square, 3, 0, 0);
+    // Convolve eleven ones and replace each x¹¹ by two.
+    assert_eq!(
+        square().coefficients(),
+        (
+            ints(&[21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11]).as_slice(),
+            None
+        )
+    );
+}
+
+/// At x¹¹ = 2³¹ the first reconstruction prime divides 2³¹ − 1.
+/// Its image makes x − 1 a nonunit, although over Q the geometric
+/// sum divided by 2³¹ − 1 is the inverse. Permit this exact fallback.
+#[test]
+fn inverse_row_unlucky_prime() {
+    use hypersolve::algebraic_fiber::AlgebraicField;
+    let root = support::root(
+        &[-2_147_483_648, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        Real::one(),
+        Real::from(8),
+    );
+    let mut field = AlgebraicField::new(&root).unwrap();
+    let value = field
+        .rational_function(&root, ints(&[1]), ints(&[-1, 1]))
+        .unwrap();
+    let expected = vec![support::q(1, 2_147_483_647); 11];
+    assert_eq!(value.coefficients(), (expected.as_slice(), None));
+    assert_eq!(
+        field.selected_root().polynomial_coefficients,
+        root.polynomial_coefficients
+    );
+}
