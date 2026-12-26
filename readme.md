@@ -189,11 +189,11 @@ Rendered filled constructors:
 | <img src="docs/circle_with_keyway.png" width="144" alt="Circle with a keyway and visible exact curve edges"/> | `curve::circle_with_keyway(radius: Real, segments: usize, key_width: Real, key_depth: Real, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/circle_with_flat.png" width="144" alt="Circle with one flat and visible exact curve edges"/> | `curve::circle_with_flat(radius: Real, segments: usize, flat_distance: Real, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/circle_with_two_flats.png" width="144" alt="Circle with two flats and visible exact curve edges"/> | `curve::circle_with_two_flats(radius: Real, segments: usize, flat_distance: Real, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
-| <img src="docs/involute_gear.png" width="144" alt="Filled involute gear profile with visible edges and vertices"/> | `curve::involute_gear(module: Real, teeth: usize, pressure_angle_degrees: Real, clearance: Real, backlash: Real, segments_per_flank: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/cycloidal_gear.png" width="144" alt="Filled cycloidal gear profile with visible edges and vertices"/> | `curve::cycloidal_gear(module: Real, teeth: usize, generating_radius: Real, clearance: Real, segments_per_flank: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/involute_rack.png" width="144" alt="Filled involute rack profile with visible edges and vertices"/> | `curve::involute_rack(module: Real, teeth: usize, pressure_angle_degrees: Real, clearance: Real, backlash: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/cycloidal_rack.png" width="144" alt="Filled cycloidal rack profile with visible edges and vertices"/> | `curve::cycloidal_rack(module: Real, teeth: usize, clearance: Real, segments_per_flank: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/airfoil_naca4.png" width="144" alt="Filled NACA four-digit airfoil with visible edges and vertices"/> | `curve::airfoil_naca4(max_camber: Real, camber_position: Real, thickness: Real, chord: Real, samples: usize) -> Result<CurveRegion2, ValidationError>` |
+| <img src="docs/involute_gear.png" width="144" alt="Filled involute gear profile with visible edges and vertices"/> | `curve::involute_gear(module: impl IntoReal, teeth: usize, pressure_angle_degrees: impl IntoReal, clearance: impl IntoReal, backlash: impl IntoReal, segments_per_flank: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/cycloidal_gear.png" width="144" alt="Filled cycloidal gear profile with visible edges and vertices"/> | `curve::cycloidal_gear(module: impl IntoReal, teeth: usize, generating_radius: impl IntoReal, clearance: impl IntoReal, segments_per_flank: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/involute_rack.png" width="144" alt="Filled involute rack profile with visible edges and vertices"/> | `curve::involute_rack(module: impl IntoReal, teeth: usize, pressure_angle_degrees: impl IntoReal, clearance: impl IntoReal, backlash: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/cycloidal_rack.png" width="144" alt="Filled cycloidal rack profile with visible edges and vertices"/> | `curve::cycloidal_rack(module: impl IntoReal, teeth: usize, clearance: impl IntoReal, segments_per_flank: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/airfoil_naca4.png" width="144" alt="Filled NACA four-digit airfoil with visible edges and vertices"/> | `curve::airfoil_naca4(max_camber: impl IntoReal, camber_position: impl IntoReal, thickness: impl IntoReal, chord: impl IntoReal, samples: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/bezier.png" width="144" alt="Filled exact Bezier boundary with visible edge and vertex"/> | `curve::bezier_region(control: &[[Real; 2]], display_segments: usize) -> Result<CurveRegion2, ValidationError>` |
 | <img src="docs/metaballs_2d.png" width="144" alt="Filled planar metaball contours with visible edges and vertices"/> | `curve::metaballs(balls: &[(Point2, Real)], resolution: (usize, usize), iso_value: Real, padding: Real) -> Result<CurveRegion2, ValidationError>` |
 | <img src="docs/from_image.png" width="144" alt="Filled raster-traced region with visible edges and vertices"/> | `curve::from_image(image: &GrayImage, threshold: u8) -> Result<CurveRegion2, RasterTraceError>` |
@@ -203,12 +203,16 @@ Rendered filled constructors:
 geometry. `polygon_points` constructs the same polygon family from native
 Hypercurve `Point2` values.
 
-The five gear/rack/airfoil constructors return `Result<_, ValidationError>`.
-Their `_with_context` forms return `GeometryOutcome` and share validation and
-native ring construction with the strict defaults.
+Pass a `GeometryContext` to each gear, rack or airfoil constructor.
+The outcome pairs a `CurveRegion2` with the weakest certainty used to
+validate the parameters and build the profile. Use `GeometryOutcome::and_then`
+to carry that certainty into a dependent operation.
 `solid::spur_gear_involute`, `spur_gear_cycloid`, and `helical_involute_gear`
 propagate construction errors and consumed certainty into extrusion. Invalid
-profiles are errors, including at zero thickness.
+profiles are errors, including at zero thickness. For a helical gear,
+`twist_degrees` is the total rotation about +Z across all slices.
+A negative thickness reverses the direction of extrusion while keeping
+the same rotation. Supply the twist directly, without a pitch-angle conversion.
 
 Modules and chord lengths must be positive; clearance and backlash are
 nonnegative. Involute pressure angles lie strictly between 0 and 90 degrees.
@@ -395,7 +399,7 @@ Functions in `csgrs::solid` return `TriangleMesh`:
 | <img src="docs/teardrop_cylinder.png" width="144" alt="Extruded teardrop solid with visible faces, edges, and vertices"/> | `solid::teardrop_cylinder(width: Real, length: Real, height: Real, shape_segments: usize, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
 | <img src="docs/spur_gear_involute.png" width="144" alt="Involute spur gear with visible faces, edges, and vertices"/> | `solid::spur_gear_involute(module: Real, teeth: usize, pressure_angle_degrees: Real, clearance: Real, backlash: Real, segments_per_flank: usize, thickness: Real, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
 | <img src="docs/spur_gear_cycloid.png" width="144" alt="Cycloidal spur gear with visible faces, edges, and vertices"/> | `solid::spur_gear_cycloid(module: Real, teeth: usize, generating_radius: Real, clearance: Real, segments_per_flank: usize, thickness: Real, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
-| <img src="docs/helical_involute_gear.png" width="144" alt="Helical involute gear with visible faces, edges, and vertices"/> | `solid::helical_involute_gear(module: Real, teeth: usize, pressure_angle_degrees: Real, clearance: Real, backlash: Real, segments_per_flank: usize, thickness: Real, helix_angle_degrees: Real, slices: usize, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
+| <img src="docs/helical_involute_gear.png" width="144" alt="Helical involute gear with visible faces, edges, and vertices"/> | `solid::helical_involute_gear(module: Real, teeth: usize, pressure_angle_degrees: Real, clearance: Real, backlash: Real, segments_per_flank: usize, thickness: Real, twist_degrees: Real, slices: usize, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
 | <img src="docs/metaballs_3d.png" width="144" alt="Sampled metaball solid with visible faces, edges, and vertices"/> | `solid::metaballs(balls: &[MetaBall], resolution: (usize, usize, usize), iso_value: Real, padding: Real) -> Result<TriangleMesh, ValidationError>` |
 | <img src="docs/sdf.png" width="144" alt="Sampled signed-distance-field solid with visible faces, edges, and vertices"/> | `solid::sdf(field: impl Fn(&Point3) -> Real, resolution: (usize, usize, usize), min: Point3, max: Point3, iso_value: Real) -> Result<TriangleMesh, ValidationError>` |
 | <img src="docs/gyroid.png" width="144" alt="Bounded gyroid solid with visible faces, edges, and vertices"/> | `solid::gyroid_solid(bounds: &TriangleMesh, resolution: usize, scale: Real, iso_value: Real, wall_thickness: Real) -> Result<TriangleMesh, ValidationError>` |
@@ -640,9 +644,9 @@ output certification. `GeometryCertainty::Approximate512Consumed` means at
 least one predicate used the terminal 512-bit interpretation. Operations
 whose decisions are all certified still report `Certified` with this context.
 
-Context-bearing variants also cover the operations below. Each returns a
-`Result<GeometryOutcome<T>, _>`; `T` is the mesh, region, query value, or import
-report. The existing convenience entry points retain their strict default.
+The following operations take a context and return
+`Result<GeometryOutcome<T>, _>`. The value `T` is a mesh, region, query
+result or import report.
 
 | Operation | Context-bearing API |
 |---|---|
@@ -652,7 +656,7 @@ report. The existing convenience entry points retain their strict default.
 | Projection and slicing | `solid::flatten_with_context`, `slice_z_with_context` |
 | Native Real metaball meshing | `solid::metaballs_with_context` |
 | Native Real SDF meshing | `solid::sdf_with_context`, `sdf_expr_with_context` |
-| Curve construction | `curve::polygon_with_context`, `rectangle_with_context`, `square_with_context`, `circle_with_context`, `ellipse_with_context`, `regular_ngon_with_context`, `rounded_rectangle_with_context`, `bezier_path_with_context`, `bezier_region_with_context`, `bspline_path_with_context`, `involute_gear_with_context`, `cycloidal_gear_with_context`, `involute_rack_with_context`, `cycloidal_rack_with_context`, `airfoil_naca4_with_context` |
+| Curve construction | `curve::polygon_with_context`, `rectangle_with_context`, `square_with_context`, `circle_with_context`, `ellipse_with_context`, `regular_ngon_with_context`, `rounded_rectangle_with_context`, `bezier_path_with_context`, `bezier_region_with_context`, `bspline_path_with_context`, `involute_gear`, `cycloidal_gear`, `involute_rack`, `cycloidal_rack`, `airfoil_naca4` |
 | Curve transforms and queries | `curve::transformed_with_context`, `translated_with_context`, `rotated_with_context`, `scaled_with_context`, `bounding_box_with_context`, `contains_xy_with_context`, `hilbert_paths_with_context`, `hilbert_strings_with_context` |
 | Mesh imports | `io::obj::from_obj_with_context`, `from_obj_attributed_with_context`, `io::dxf::from_dxf_with_context`, `io::vrml::from_vrml_with_context` |
 | Gerber conversion | `io::gerber::import_gerber_with_context`, `export_gerber_with_options_and_context` |

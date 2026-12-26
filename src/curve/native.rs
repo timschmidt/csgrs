@@ -1523,12 +1523,17 @@ pub fn circle_with_two_flats(
 /// pressure angle in `(0, 90)` degrees and nonnegative clearance/backlash.
 /// Derived base/root radii and half-tooth angle must be positive, and paired
 /// flanks must retain positive angular separation at their start and tip.
-/// Uses strict validation and native ring admission.
 ///
 /// `segments_per_flank` divides each involute flank uniformly in radius and each
 /// tip/root circular span uniformly in angle. Roots below the base circle connect
 /// radially to the flank. All samples become straight polygon edges; no bound on
 /// error relative to the continuous involute outline is supplied.
+///
+/// After exact scalar conversion, the sampler validates counts, module,
+/// clearance, backlash and pressure angle before derived geometry. Decisions
+/// selecting the root transition and separating the flanks contribute to the
+/// receipt along with native admission. Scalar domain errors, invalid derived
+/// dimensions, undecided predicates and capacity failures remain errors.
 pub fn involute_gear(
     module: impl IntoReal,
     teeth: usize,
@@ -1536,50 +1541,13 @@ pub fn involute_gear(
     clearance: impl IntoReal,
     backlash: impl IntoReal,
     segments_per_flank: usize,
-) -> Result<CurveRegion2, ValidationError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let module = module.into_real()?;
     let pressure_angle_degrees = pressure_angle_degrees.into_real()?;
     let clearance = clearance.into_real()?;
     let backlash = backlash.into_real()?;
-    involute_gear_with_context(
-        module,
-        teeth,
-        pressure_angle_degrees,
-        clearance,
-        backlash,
-        segments_per_flank,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`involute_gear`] with explicit predicate policy and local certainty.
-///
-/// Validates tooth/flank counts, module, clearance, backlash and pressure angle
-/// before the private sampler checks capacities and derived geometry. Decisions
-/// selecting the root transition and separating the flanks contribute to the
-/// receipt along with native admission. Scalar domain errors, invalid derived
-/// dimensions, undecided predicates and capacity failures remain errors.
-pub fn involute_gear_with_context(
-    module: Real,
-    teeth: usize,
-    pressure_angle_degrees: Real,
-    clearance: Real,
-    backlash: Real,
-    segments_per_flank: usize,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    solid::sample_minimum(teeth, 4, "teeth")?;
-    solid::sample_minimum(segments_per_flank, 2, "segments_per_flank")?;
-    positive_with(&module, "module", &decisions)?;
-    nonnegative_with(&clearance, "clearance", &decisions)?;
-    nonnegative_with(&backlash, "backlash", &decisions)?;
-    positive_with(&pressure_angle_degrees, "pressure_angle_degrees", &decisions)?;
-    if compare_with(&pressure_angle_degrees, &Real::from(90_u8), &decisions)? != Ordering::Less
-    {
-        return Err(ValidationError::InvalidArguments);
-    }
     let region = sampled_involute_gear(
         &module,
         teeth,
@@ -1607,49 +1575,25 @@ pub fn involute_gear_with_context(
 ///
 /// Each epicycloidal and hypocycloidal part has `segments_per_flank` intervals
 /// uniform in rolling parameter. Tip/root circle samples use that many angular
-/// intervals. Strict native admission assembles the straight-edged polygon;
-/// there is no analytic-fidelity error bound.
+/// intervals. Native admission assembles a straight-edged polygon without
+/// an analytic error bound.
+///
+/// After exact scalar conversion, the sampler checks counts, generating radius,
+/// module and clearance before capacity and derived radii. The selected root cutoff,
+/// endpoint separation and radial transition decisions remain in the receipt;
+/// failed scalar constructions and unresolved predicates propagate as errors.
 pub fn cycloidal_gear(
     module: impl IntoReal,
     teeth: usize,
     generating_radius: impl IntoReal,
     clearance: impl IntoReal,
     segments_per_flank: usize,
-) -> Result<CurveRegion2, ValidationError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let module = module.into_real()?;
     let generating_radius = generating_radius.into_real()?;
     let clearance = clearance.into_real()?;
-    cycloidal_gear_with_context(
-        module,
-        teeth,
-        generating_radius,
-        clearance,
-        segments_per_flank,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`cycloidal_gear`] with explicit predicate policy and local certainty.
-///
-/// Checks tooth/flank counts, generating radius, module and clearance before the
-/// private sampler checks capacity and derived radii. The selected root cutoff,
-/// endpoint separation and radial transition decisions remain in the receipt;
-/// failed scalar constructions and unresolved predicates propagate as errors.
-pub fn cycloidal_gear_with_context(
-    module: Real,
-    teeth: usize,
-    generating_radius: Real,
-    clearance: Real,
-    segments_per_flank: usize,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    solid::sample_minimum(teeth, 3, "teeth")?;
-    solid::sample_minimum(segments_per_flank, 2, "segments_per_flank")?;
-    positive_with(&generating_radius, "generating_radius", &decisions)?;
-    positive_with(&module, "module", &decisions)?;
-    nonnegative_with(&clearance, "clearance", &decisions)?;
     let region = sampled_cycloidal_gear(
         &module,
         teeth,
@@ -1671,31 +1615,7 @@ pub fn cycloidal_gear_with_context(
 ///
 /// Requires at least one tooth, positive module, pressure angle in `(0, 90)`
 /// degrees, nonnegative clearance/backlash, and positive derived pitch thickness,
-/// tip width and root gap. Uses strict decisions and native polygon admission;
-/// the rack flanks themselves are straight segments, with no curved-flank sampling.
-pub fn involute_rack(
-    module: impl IntoReal,
-    teeth: usize,
-    pressure_angle_degrees: impl IntoReal,
-    clearance: impl IntoReal,
-    backlash: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let module = module.into_real()?;
-    let pressure_angle_degrees = pressure_angle_degrees.into_real()?;
-    let clearance = clearance.into_real()?;
-    let backlash = backlash.into_real()?;
-    involute_rack_with_context(
-        module,
-        teeth,
-        pressure_angle_degrees,
-        clearance,
-        backlash,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`involute_rack`] with explicit predicate policy and local certainty.
+/// tip width and root gap. The flanks are straight segments.
 ///
 /// After primary parameter validation, checks capacity for `6*teeth + 2` vertices.
 /// Let `h = 5*module/4 + clearance`, `w = pi*module/2 - backlash` and
@@ -1703,21 +1623,47 @@ pub fn involute_rack(
 /// Requires `w > 0`, `w - 2*module*u > 0` and
 /// `pi*module - w - 2*h*u > 0` before constructing any tooth ring. The final
 /// receipt includes these decisions and native admission.
-pub fn involute_rack_with_context(
+pub fn involute_rack(
+    module: impl IntoReal,
+    teeth: usize,
+    pressure_angle_degrees: impl IntoReal,
+    clearance: impl IntoReal,
+    backlash: impl IntoReal,
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let module = module.into_real()?;
+    let pressure_angle_degrees = pressure_angle_degrees.into_real()?;
+    let clearance = clearance.into_real()?;
+    let backlash = backlash.into_real()?;
+    let decisions = GeometryDecisions::new(context);
+    let region = involute_rack_region(
+        module,
+        teeth,
+        pressure_angle_degrees,
+        clearance,
+        backlash,
+        &decisions,
+    )?;
+    Ok(decisions.finish(region))
+}
+
+/// Check the converted lengths and pressure angle, then admit the backed
+/// tooth polygon under the caller's policy. Reject nonpositive tooth width,
+/// tip width or root space before repeating the straight flanks.
+fn involute_rack_region(
     module: Real,
     teeth: usize,
     pressure_angle_degrees: Real,
     clearance: Real,
     backlash: Real,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
-    let decisions = GeometryDecisions::new(context);
+    decisions: &GeometryDecisions,
+) -> Result<CurveRegion2, ValidationError> {
     solid::sample_minimum(teeth, 1, "teeth")?;
-    positive_with(&module, "module", &decisions)?;
-    positive_with(&pressure_angle_degrees, "pressure_angle_degrees", &decisions)?;
-    nonnegative_with(&clearance, "clearance", &decisions)?;
-    nonnegative_with(&backlash, "backlash", &decisions)?;
-    if compare_with(&pressure_angle_degrees, &Real::from(90_u8), &decisions)? != Ordering::Less
+    positive_with(&module, "module", decisions)?;
+    positive_with(&pressure_angle_degrees, "pressure_angle_degrees", decisions)?;
+    nonnegative_with(&clearance, "clearance", decisions)?;
+    nonnegative_with(&backlash, "backlash", decisions)?;
+    if compare_with(&pressure_angle_degrees, &Real::from(90_u8), decisions)? != Ordering::Less
     {
         return Err(ValidationError::InvalidArguments);
     }
@@ -1740,9 +1686,9 @@ pub fn involute_rack_with_context(
     let tip_width = tooth_thickness.clone() - Real::from(2_u8) * tip_slant.clone();
     let root_space =
         pitch.clone() - tooth_thickness.clone() - Real::from(2_u8) * root_slant.clone();
-    positive_with(&tooth_thickness, "tooth_thickness", &decisions)?;
-    positive_with(&tip_width, "tip_width", &decisions)?;
-    positive_with(&root_space, "root_space", &decisions)?;
+    positive_with(&tooth_thickness, "tooth_thickness", decisions)?;
+    positive_with(&tip_width, "tip_width", decisions)?;
+    positive_with(&root_space, "root_space", decisions)?;
     let first_x = -half_thickness.clone() - root_slant.clone();
     let mut points = solid::reserved(point_capacity)?;
     points.push([first_x, root.clone()]);
@@ -1768,7 +1714,7 @@ pub fn involute_rack_with_context(
     let backing = root - module;
     points.push([right, backing.clone()]);
     points.push([left, backing]);
-    Ok(decisions.finish(ring_with(&points, &decisions)?))
+    ring_with(&points, decisions)
 }
 
 /// Sampled cycloidal rack with a horizontal backing strip below its tooth roots.
@@ -1785,27 +1731,8 @@ pub fn involute_rack_with_context(
 ///
 /// Requires positive module, at least one tooth, at least four intervals per
 /// cycloidal part and nonnegative clearance. Each flank's horizontal run must be
-/// less than a quarter pitch, leaving positive tip and root lands. Uses strict
-/// admission; no analytic-fidelity error bound is supplied.
-pub fn cycloidal_rack(
-    module: impl IntoReal,
-    teeth: usize,
-    clearance: impl IntoReal,
-    segments_per_flank: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let module = module.into_real()?;
-    let clearance = clearance.into_real()?;
-    cycloidal_rack_with_context(
-        module,
-        teeth,
-        clearance,
-        segments_per_flank,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`cycloidal_rack`] with explicit predicate policy and local certainty.
+/// less than a quarter pitch, leaving positive tip and root lands.
+/// No analytic error bound is supplied.
 ///
 /// Checks capacities for the reusable flank, complete tooth, repeated top and
 /// backed polygon. The normalized flank is
@@ -1813,18 +1740,35 @@ pub fn cycloidal_rack(
 /// addendum and dedendum scale it by their respective heights. Policy comparisons
 /// require both terminal runs to fit within a quarter pitch. Repetition skips
 /// shared root-land endpoints, and native ring admission finishes the receipt.
-pub fn cycloidal_rack_with_context(
+pub fn cycloidal_rack(
+    module: impl IntoReal,
+    teeth: usize,
+    clearance: impl IntoReal,
+    segments_per_flank: usize,
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let module = module.into_real()?;
+    let clearance = clearance.into_real()?;
+    let decisions = GeometryDecisions::new(context);
+    let region =
+        sampled_cycloidal_rack(module, teeth, clearance, segments_per_flank, &decisions)?;
+    Ok(decisions.finish(region))
+}
+
+/// Check the converted dimensions and repeat a single sampled tooth.
+/// Both rolling runs must leave a positive land. All size checks precede
+/// sampling and the ring shares the caller's predicate receipt.
+fn sampled_cycloidal_rack(
     module: Real,
     teeth: usize,
     clearance: Real,
     segments_per_flank: usize,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
-    let decisions = GeometryDecisions::new(context);
+    decisions: &GeometryDecisions,
+) -> Result<CurveRegion2, ValidationError> {
     solid::sample_minimum(teeth, 1, "teeth")?;
     solid::sample_minimum(segments_per_flank, 4, "segments_per_flank")?;
-    positive_with(&module, "module", &decisions)?;
-    nonnegative_with(&clearance, "clearance", &decisions)?;
+    positive_with(&module, "module", decisions)?;
+    nonnegative_with(&clearance, "clearance", decisions)?;
     let sample_capacity = solid::capacity::<[Real; 2]>(segments_per_flank.checked_add(1))?;
     let tooth_capacity = solid::capacity::<[Real; 2]>(
         segments_per_flank
@@ -1850,8 +1794,8 @@ pub fn cycloidal_rack_with_context(
     let run_factor = two.clone() * (flank_sweep.clone() - flank_sweep.clone().sin());
     let face_run = module.clone() * run_factor.clone();
     let root_run = dedendum.clone() * run_factor;
-    if compare_with(&face_run, &quarter_pitch, &decisions)? != Ordering::Less
-        || compare_with(&root_run, &quarter_pitch, &decisions)? != Ordering::Less
+    if compare_with(&face_run, &quarter_pitch, decisions)? != Ordering::Less
+        || compare_with(&root_run, &quarter_pitch, decisions)? != Ordering::Less
     {
         return Err(ValidationError::InvalidArguments);
     }
@@ -1918,7 +1862,7 @@ pub fn cycloidal_rack_with_context(
     points.push([left, backing.clone()]);
     points.push([right, backing]);
     points.extend(top.into_iter().rev());
-    Ok(decisions.finish(ring_with(&points, &decisions)?))
+    ring_with(&points, decisions)
 }
 
 /// Polygon sampling a NACA four-digit airfoil along a positive-X chord from the origin.
@@ -1928,7 +1872,7 @@ pub fn cycloidal_rack_with_context(
 /// thickness fraction. Inputs need not be integers. Camber and position must be
 /// in `[0, 10)`, thickness in `(0, 100)`, chord positive, and `samples >= 10`.
 /// Positive camber requires positive camber position; zero camber selects the
-/// symmetric mean line. Validation uses the strict policy.
+/// symmetric mean line.
 ///
 /// Stations are uniform in normalized chord coordinate, `x = i / samples`,
 /// including both ends. Thickness offsets follow the normal to the piecewise
@@ -1941,29 +1885,6 @@ pub fn cycloidal_rack_with_context(
 /// a straight edge joins the upper trailing edge to the last lower interior
 /// station. The leading-edge endpoint is shared. No analytic-fidelity or exact
 /// chordwise-bounds guarantee follows from this sampled construction.
-pub fn airfoil_naca4(
-    max_camber: impl IntoReal,
-    camber_position: impl IntoReal,
-    thickness: impl IntoReal,
-    chord: impl IntoReal,
-    samples: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let max_camber = max_camber.into_real()?;
-    let camber_position = camber_position.into_real()?;
-    let thickness = thickness.into_real()?;
-    let chord = chord.into_real()?;
-    airfoil_naca4_with_context(
-        max_camber,
-        camber_position,
-        thickness,
-        chord,
-        samples,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`airfoil_naca4`] with explicit predicate policy and local certainty.
 ///
 /// Parameter validation selects cambered versus symmetric mean lines before
 /// checking storage capacities. For normalized fractions `m`, `p`, `t`, the
@@ -1972,28 +1893,54 @@ pub fn airfoil_naca4(
 /// `atan(dy/dx)`. A selected zero camber uses zero height and slope throughout.
 ///
 /// The half-thickness is `5*t*(a0*sqrt(x) - a1*x - a2*x^2 + a3*x^3 - a4*x^4)`
-/// with the binary64 coefficients listed in [`airfoil_naca4`]. Upper/lower points
+/// with the binary64 coefficients above. Upper and lower points
 /// are `(x -/+ yt*sin(theta), yc +/- yt*cos(theta))`, scaled by chord. Camber
 /// selection and per-station comparisons retain their qualification, including
 /// when the resulting ring reuses a strict cache entry. Scalar failures remain typed.
-pub fn airfoil_naca4_with_context(
+pub fn airfoil_naca4(
+    max_camber: impl IntoReal,
+    camber_position: impl IntoReal,
+    thickness: impl IntoReal,
+    chord: impl IntoReal,
+    samples: usize,
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let max_camber = max_camber.into_real()?;
+    let camber_position = camber_position.into_real()?;
+    let thickness = thickness.into_real()?;
+    let chord = chord.into_real()?;
+    let decisions = GeometryDecisions::new(context);
+    let region = sampled_airfoil_naca4(
+        max_camber,
+        camber_position,
+        thickness,
+        chord,
+        samples,
+        &decisions,
+    )?;
+    Ok(decisions.finish(region))
+}
+
+/// Validate the converted digit values and chord before allocating stations.
+/// Select the mean line and its branches under the same policy as ring
+/// admission. Omit the lower trailing endpoint even for a symmetric section.
+fn sampled_airfoil_naca4(
     max_camber: Real,
     camber_position: Real,
     thickness: Real,
     chord: Real,
     samples: usize,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
-    let decisions = GeometryDecisions::new(context);
+    decisions: &GeometryDecisions,
+) -> Result<CurveRegion2, ValidationError> {
     solid::sample_minimum(samples, 10, "samples")?;
-    let cambered = nonnegative_with(&max_camber, "max_camber", &decisions)?
+    let cambered = nonnegative_with(&max_camber, "max_camber", decisions)?
         == hyperreal::RealSign::Positive;
-    nonnegative_with(&camber_position, "camber_position", &decisions)?;
-    positive_with(&thickness, "thickness", &decisions)?;
-    positive_with(&chord, "chord", &decisions)?;
-    if compare_with(&max_camber, &Real::from(10_u8), &decisions)? != Ordering::Less
-        || compare_with(&camber_position, &Real::from(10_u8), &decisions)? != Ordering::Less
-        || compare_with(&thickness, &Real::from(100_u8), &decisions)? != Ordering::Less
+    nonnegative_with(&camber_position, "camber_position", decisions)?;
+    positive_with(&thickness, "thickness", decisions)?;
+    positive_with(&chord, "chord", decisions)?;
+    if compare_with(&max_camber, &Real::from(10_u8), decisions)? != Ordering::Less
+        || compare_with(&camber_position, &Real::from(10_u8), decisions)? != Ordering::Less
+        || compare_with(&thickness, &Real::from(100_u8), decisions)? != Ordering::Less
     {
         return Err(ValidationError::InvalidArguments);
     }
@@ -2001,7 +1948,7 @@ pub fn airfoil_naca4_with_context(
     let p = (camber_position / Real::from(10_u8))?;
     let t = (thickness / Real::from(100_u8))?;
     if cambered {
-        positive_with(&p, "camber_position", &decisions)?;
+        positive_with(&p, "camber_position", decisions)?;
     }
     let coefficient = |value: f64| Real::try_from(value).expect("finite NACA coefficient");
     let sample_capacity = solid::capacity::<[Real; 2]>(samples.checked_add(1))?;
@@ -2022,7 +1969,7 @@ pub fn airfoil_naca4_with_context(
                 + coefficient(0.2843) * x3
                 - coefficient(0.1015) * x4);
         let (yc, dy) = if cambered {
-            let x_ordering = compare_with(&x, &p, &decisions)?;
+            let x_ordering = compare_with(&x, &p, decisions)?;
             if x_ordering == Ordering::Less {
                 let p2 = p.clone() * p.clone();
                 let y_factor = (m.clone() / p2.clone())?;
@@ -2060,14 +2007,15 @@ pub fn airfoil_naca4_with_context(
         ]);
     }
     upper.extend(lower.into_iter().rev().skip(1).take(samples - 1));
-    Ok(decisions.finish(ring_with(&upper, &decisions)?))
+    ring_with(&upper, decisions)
 }
 
 /// Builds one sampled involute tooth, rotates it exactly, and admits the resulting ring.
 ///
-/// The caller validates primary counts and dimensions. This helper checks
-/// per-tooth and total point capacity, derived positive radii and half-thickness,
-/// then compares root radius with base radius to select an optional radial foot.
+/// Checks tooth and flank counts, module, clearance, backlash and pressure
+/// angle before reserving points. Checks per-tooth and total capacity, positive
+/// radii and half-thickness, then compares root and base radii to select an
+/// optional radial foot.
 /// For base radius `b`, the polar involute deflection at radius `r >= b` is
 /// `u - atan(u)` with `u = sqrt((r/b)^2 - 1)`. Adding the pitch deflection to
 /// half the pitch-circle tooth angle fixes both flank rotations.
@@ -2086,6 +2034,15 @@ fn sampled_involute_gear(
     segments_per_flank: usize,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, ValidationError> {
+    solid::sample_minimum(teeth, 4, "teeth")?;
+    solid::sample_minimum(segments_per_flank, 2, "segments_per_flank")?;
+    positive_with(module, "module", decisions)?;
+    nonnegative_with(clearance, "clearance", decisions)?;
+    nonnegative_with(backlash, "backlash", decisions)?;
+    positive_with(pressure_angle_degrees, "pressure_angle_degrees", decisions)?;
+    if compare_with(pressure_angle_degrees, &Real::from(90_u8), decisions)? != Ordering::Less {
+        return Err(ValidationError::InvalidArguments);
+    }
     let tooth_capacity = solid::capacity::<[Real; 2]>(
         segments_per_flank
             .checked_mul(4)
@@ -2180,8 +2137,9 @@ fn sampled_involute_gear(
 
 /// Builds and rotates a tooth from first-lobe epicycloid and hypocycloid samples.
 ///
-/// The caller validates primary counts and dimensions. This helper checks point
-/// capacities, positive root radius, `2*g < R`, and tip reach `R + module <= R + 2*g`,
+/// Checks tooth and flank counts, generating radius, module and clearance
+/// before point capacities. Requires positive root radius, `2*g < R`, and
+/// tip reach `R + module <= R + 2*g`,
 /// where `R` is pitch radius and `g` generating radius. Principal `acos` phases
 /// select the tip radius and `max(root, R - 2*g)` on the first lobes.
 ///
@@ -2205,6 +2163,11 @@ fn sampled_cycloidal_gear(
     segments_per_flank: usize,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, ValidationError> {
+    solid::sample_minimum(teeth, 3, "teeth")?;
+    solid::sample_minimum(segments_per_flank, 2, "segments_per_flank")?;
+    positive_with(generating_radius, "generating_radius", decisions)?;
+    positive_with(module, "module", decisions)?;
+    nonnegative_with(clearance, "clearance", decisions)?;
     let tooth_capacity = solid::capacity::<[Real; 2]>(
         segments_per_flank
             .checked_mul(6)
@@ -5249,6 +5212,7 @@ mod tests {
                 Real::from(12_u8),
                 Real::one(),
                 20,
+                GeometryContext::STRICT
             )
             .is_err()
         );
@@ -5259,6 +5223,7 @@ mod tests {
                 Real::from(12_u8),
                 Real::one(),
                 20,
+                GeometryContext::STRICT
             )
             .is_err()
         );
@@ -5269,6 +5234,7 @@ mod tests {
                 Real::from(100_u8),
                 Real::one(),
                 20,
+                GeometryContext::STRICT
             )
             .is_err()
         );
@@ -5287,10 +5253,20 @@ mod tests {
                 Real::from(20_u8),
                 Real::zero(),
                 Real::zero(),
+                GeometryContext::STRICT
             )
             .is_err()
         );
-        assert!(cycloidal_rack(Real::one(), 1, Real::zero(), usize::MAX).is_err());
+        assert!(
+            cycloidal_rack(
+                Real::one(),
+                1,
+                Real::zero(),
+                usize::MAX,
+                GeometryContext::STRICT
+            )
+            .is_err()
+        );
         assert!(
             cycloidal_gear(
                 Real::one(),
@@ -5298,6 +5274,7 @@ mod tests {
                 (Real::from(3_u8) / Real::from(4_u8)).unwrap(),
                 Real::zero(),
                 usize::MAX,
+                GeometryContext::STRICT
             )
             .is_err()
         );
@@ -5308,6 +5285,7 @@ mod tests {
                 Real::from(12_u8),
                 Real::one(),
                 usize::MAX,
+                GeometryContext::STRICT
             )
             .is_err()
         );
@@ -5361,8 +5339,10 @@ mod tests {
             Real::zero(),
             Real::zero(),
             4,
+            GeometryContext::STRICT,
         )
-        .expect("valid sampled mechanical fixture");
+        .expect("valid sampled mechanical fixture")
+        .value;
         let involute_25 = involute_gear(
             Real::one(),
             16,
@@ -5370,53 +5350,90 @@ mod tests {
             Real::zero(),
             Real::zero(),
             4,
+            GeometryContext::STRICT,
         )
-        .expect("valid sampled mechanical fixture");
+        .expect("valid sampled mechanical fixture")
+        .value;
         assert!(!involute_20.is_empty());
         assert!(!involute_25.is_empty());
         assert_ne!(involute_20, involute_25);
 
-        let cycloidal_a = cycloidal_gear(Real::one(), 16, Real::one(), Real::zero(), 4)
-            .expect("valid sampled mechanical fixture");
+        let cycloidal_a = cycloidal_gear(
+            Real::one(),
+            16,
+            Real::one(),
+            Real::zero(),
+            4,
+            GeometryContext::STRICT,
+        )
+        .expect("valid sampled mechanical fixture")
+        .value;
         let cycloidal_b = cycloidal_gear(
             Real::one(),
             16,
             (Real::from(5_u8) / Real::from(4_u8)).unwrap(),
             Real::zero(),
             4,
+            GeometryContext::STRICT,
         )
-        .expect("valid sampled mechanical fixture");
+        .expect("valid sampled mechanical fixture")
+        .value;
         assert!(!cycloidal_a.is_empty());
         assert!(!cycloidal_b.is_empty());
         assert_ne!(cycloidal_a, cycloidal_b);
 
-        let rack_20 =
-            involute_rack(Real::one(), 4, Real::from(20_u8), Real::zero(), Real::zero())
-                .expect("valid sampled mechanical fixture");
-        let rack_25 =
-            involute_rack(Real::one(), 4, Real::from(25_u8), Real::zero(), Real::zero())
-                .expect("valid sampled mechanical fixture");
+        let rack_20 = involute_rack(
+            Real::one(),
+            4,
+            Real::from(20_u8),
+            Real::zero(),
+            Real::zero(),
+            GeometryContext::STRICT,
+        )
+        .expect("valid sampled mechanical fixture")
+        .value;
+        let rack_25 = involute_rack(
+            Real::one(),
+            4,
+            Real::from(25_u8),
+            Real::zero(),
+            Real::zero(),
+            GeometryContext::STRICT,
+        )
+        .expect("valid sampled mechanical fixture")
+        .value;
         assert!(!rack_20.is_empty());
         assert!(!rack_25.is_empty());
         assert_ne!(rack_20, rack_25);
         assert_ne!(
-            cycloidal_rack(Real::one(), 4, Real::zero(), 4)
-                .expect("valid sampled mechanical fixture"),
-            cycloidal_rack(Real::one(), 4, Real::zero(), 8)
+            cycloidal_rack(Real::one(), 4, Real::zero(), 4, GeometryContext::STRICT)
                 .expect("valid sampled mechanical fixture")
+                .value,
+            cycloidal_rack(Real::one(), 4, Real::zero(), 8, GeometryContext::STRICT)
+                .expect("valid sampled mechanical fixture")
+                .value
         );
 
-        let symmetric =
-            airfoil_naca4(Real::zero(), Real::zero(), Real::from(12_u8), Real::one(), 20)
-                .expect("valid sampled mechanical fixture");
+        let symmetric = airfoil_naca4(
+            Real::zero(),
+            Real::zero(),
+            Real::from(12_u8),
+            Real::one(),
+            20,
+            GeometryContext::STRICT,
+        )
+        .expect("valid sampled mechanical fixture")
+        .value;
         let cambered = airfoil_naca4(
             Real::from(2_u8),
             Real::from(4_u8),
             Real::from(12_u8),
             Real::one(),
             20,
+            GeometryContext::STRICT,
         )
-        .expect("valid sampled mechanical fixture");
+        .expect("valid sampled mechanical fixture")
+        .value;
         assert!(!symmetric.is_empty());
         assert!(!cambered.is_empty());
         assert_ne!(symmetric, cambered);
@@ -5432,8 +5449,10 @@ mod tests {
         let tip = Real::one();
         let pitch_line = Real::zero();
         let root = -(Real::from(5_u8) / Real::from(4_u8)).expect("four is nonzero");
-        let rack = cycloidal_rack(Real::one(), teeth, Real::zero(), 8)
-            .expect("valid sampled mechanical fixture");
+        let rack =
+            cycloidal_rack(Real::one(), teeth, Real::zero(), 8, GeometryContext::STRICT)
+                .expect("valid sampled mechanical fixture")
+                .value;
         let paths = rack.boundary_paths().expect("cycloidal rack exact boundary");
         let paths = paths;
         assert_eq!(paths.len(), 1, "rack must have one closed boundary");
@@ -5516,21 +5535,34 @@ mod tests {
             (Real::from(5_u8) / Real::from(4_u8)).unwrap(),
             Real::zero(),
             8,
+            GeometryContext::STRICT,
         )
-        .expect("valid sampled mechanical fixture");
-        let involute =
-            involute_rack(Real::one(), 6, Real::from(20_u8), Real::zero(), Real::zero())
-                .expect("valid sampled mechanical fixture");
-        let cycloidal_rack_profile = cycloidal_rack(Real::one(), 6, Real::zero(), 12)
-            .expect("valid sampled mechanical fixture");
+        .expect("valid sampled mechanical fixture")
+        .value;
+        let involute = involute_rack(
+            Real::one(),
+            6,
+            Real::from(20_u8),
+            Real::zero(),
+            Real::zero(),
+            GeometryContext::STRICT,
+        )
+        .expect("valid sampled mechanical fixture")
+        .value;
+        let cycloidal_rack_profile =
+            cycloidal_rack(Real::one(), 6, Real::zero(), 12, GeometryContext::STRICT)
+                .expect("valid sampled mechanical fixture")
+                .value;
         let readme_cycloidal = cycloidal_gear(
             Real::try_from(0.22).unwrap(),
             14,
             Real::try_from(0.275).unwrap(),
             Real::try_from(0.02).unwrap(),
             8,
+            GeometryContext::STRICT,
         )
-        .expect("valid sampled mechanical fixture");
+        .expect("valid sampled mechanical fixture")
+        .value;
         assert!(
             cycloidal_gear(
                 Real::one(),
@@ -5538,6 +5570,7 @@ mod tests {
                 (Real::from(3_u8) / Real::from(4_u8)).unwrap(),
                 Real::zero(),
                 8,
+                GeometryContext::STRICT
             )
             .is_err(),
             "overlapping neighboring cycloidal root flanks must be rejected"
@@ -5577,13 +5610,22 @@ mod tests {
         for (name, rack) in [
             (
                 "involute rack",
-                involute_rack(Real::one(), 6, Real::from(20_u8), Real::zero(), Real::zero())
-                    .expect("valid sampled mechanical fixture"),
+                involute_rack(
+                    Real::one(),
+                    6,
+                    Real::from(20_u8),
+                    Real::zero(),
+                    Real::zero(),
+                    GeometryContext::STRICT,
+                )
+                .expect("valid sampled mechanical fixture")
+                .value,
             ),
             (
                 "cycloidal rack",
-                cycloidal_rack(Real::one(), 6, Real::zero(), 12)
-                    .expect("valid sampled mechanical fixture"),
+                cycloidal_rack(Real::one(), 6, Real::zero(), 12, GeometryContext::STRICT)
+                    .expect("valid sampled mechanical fixture")
+                    .value,
             ),
         ] {
             let bounds = bounding_box(&rack)
@@ -5755,16 +5797,43 @@ mod tests {
                 Real::zero(),
                 Real::zero(),
                 4,
+                GeometryContext::STRICT,
             )
-            .expect("valid sampled mechanical fixture"),
-            cycloidal_gear(one.clone(), 16, one.clone(), Real::zero(), 4)
-                .expect("valid sampled mechanical fixture"),
-            involute_rack(one.clone(), 4, Real::from(20_u8), Real::zero(), Real::zero())
-                .expect("valid sampled mechanical fixture"),
-            cycloidal_rack(one.clone(), 4, Real::zero(), 8)
-                .expect("valid sampled mechanical fixture"),
-            airfoil_naca4(Real::from(2_u8), Real::from(4_u8), Real::from(12_u8), one, 20)
-                .expect("valid sampled mechanical fixture"),
+            .expect("valid sampled mechanical fixture")
+            .value,
+            cycloidal_gear(
+                one.clone(),
+                16,
+                one.clone(),
+                Real::zero(),
+                4,
+                GeometryContext::STRICT,
+            )
+            .expect("valid sampled mechanical fixture")
+            .value,
+            involute_rack(
+                one.clone(),
+                4,
+                Real::from(20_u8),
+                Real::zero(),
+                Real::zero(),
+                GeometryContext::STRICT,
+            )
+            .expect("valid sampled mechanical fixture")
+            .value,
+            cycloidal_rack(one.clone(), 4, Real::zero(), 8, GeometryContext::STRICT)
+                .expect("valid sampled mechanical fixture")
+                .value,
+            airfoil_naca4(
+                Real::from(2_u8),
+                Real::from(4_u8),
+                Real::from(12_u8),
+                one,
+                20,
+                GeometryContext::STRICT,
+            )
+            .expect("valid sampled mechanical fixture")
+            .value,
         ];
         for (index, shape) in shapes.into_iter().enumerate() {
             assert!(!shape.is_empty(), "planar catalog entry {index}");

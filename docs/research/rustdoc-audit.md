@@ -64266,6 +64266,141 @@ Local evidence branch `rustdoc-revolve-20261226` at
 `docs/evidence/2026-12-26-revolve`
 (170 files, 589,318 bytes, digest `e1b7f202974e293c529f9db48da1f596ad5978472e63b553543247d934eecfc5`).
 
+## Mechanical profile receipts (26 December 2026)
+
+### API and domain
+
+On `19bb948a9`, each gear, rack and airfoil family in
+`src/curve/native.rs` had a strict constructor that converted ordinary
+inputs and dropped the outcome. The second spelling accepted a policy
+but required preconverted scalars. A compiled caller supplying both
+ordinary inputs and policy failed at all five calls. The strict results
+had no certainty field. The helical solid took a parameter named for a
+helix angle even though it passed that number to twisted extrusion as
+the total rotation. Reviewed the formulas, public exports in
+`src/curve/mod.rs`, solid consumers in `src/solid.rs` and every current
+call site. P1, P6, P8, P9, P19, P30 and P35–P37 apply.
+
+The [pre-release migration](../MIGRATIONS.md#gear-rack-and-airfoil-constructors-2026-12-26)
+keeps one name each for `involute_gear`, `cycloidal_gear`,
+`involute_rack`, `cycloidal_rack` and `airfoil_naca4`.
+Each accepts `impl IntoReal` for scalar dimensions, a final
+`GeometryContext` and returns a fallible `GeometryOutcome<CurveRegion2>`.
+Conversion precedes count and shape validation in the original order.
+The same decision scope covers primary checks, derived choices and
+native admission. The fixed-scalar implementations share the substantial
+work across input types. No alias restores the old projections.
+
+Involute flanks use uniform radius intervals. Cycloidal gears retain
+first-lobe and root-transition rules. Straight rack teeth retain their
+tip-width and root-space guards. Cycloidal racks check lands before
+repeating the sampled tooth. NACA stations keep the binary64 coefficient
+values and omit the lower trailing endpoint. The modeled sets remain
+the admitted polygons. A certified decision does not bound the error
+to an analytic tooth or wing. Checked counts and selected reservations
+leave other storage, work and cancellation unbounded.
+
+The spur and twisted solids consume profile certainty before extrusion.
+The eighth argument of `helical_involute_gear` is `twist_degrees`.
+It is independent of thickness, tooth count and pitch radius. Negative
+thickness reverses the axial direction and winding while preserving
+rotation about +Z. Paired edges alone do not establish embedding.
+
+### Witnesses and callers
+
+In `tests/gear_airfoil_failures.rs` both policies exercise borrowed
+dimensions, integers and binary floats. NaN and both infinities produce
+`InvalidNumber` even alongside a zero count. A warm strict cache still
+requires 40 Hyperlimit decisions across the five fixtures, including
+22 structural signs and nine rational comparisons. An approximate
+zero-camber choice survives cache reuse and a separately certified
+strict extrusion through `GeometryOutcome::and_then`. Strict retries
+remain undecided. All original invalid, capacity, membership, area,
+volume, topology, composition and full-resolution cases remain.
+
+For a five-tooth gear, the new signed half-turn witness checks every
+base vertex against the independently rotated midpoint and end vertices
+of two bands. It covers both signs of twist and both signs of thickness.
+The odd tooth count makes opposite quarter turns distinguishable.
+
+The strict profile timings in `benchmarks/rust/profile_primitives.rs`
+and `benchmarks/rust/feature_pipeline.rs` consume geometry for counts.
+The latter uses both solid spur constructors for extrusion.
+`examples/perf_atlas.rs` checks strict certification before accepting
+the construction or feeding offset and extrusion. The display-only
+`examples/readme_renders.rs` keeps strict profiles and its original
+solid policies. All 73 PNG outputs matched the parent byte for byte.
+The five profile and three gear renders also matched the tracked files.
+Updated `readme.md` and compiled the migration example.
+
+The curve catalog in `fuzz/fuzz_targets/fuzz_curve_shape_catalog.rs`
+uses input parity for profile construction and downstream decisions
+and checks strict receipts. Checked and linted it and
+`fuzz/fuzz_targets/fuzz_mesh_primitive_catalog.rs`. Replayed ten curve
+and six solid inputs through the actual targets. These fixed inputs
+exercise both policies. A rejected input may return early. This was
+a seed replay without a fuzzing campaign.
+
+### Evidence and limitations
+
+A separate paired probe covered all five planar families, two spur
+extrusions and positive and negative thickness under both policies.
+The parent and final 21,541,302-byte streams matched exactly, including
+CBOR scalar definitions of ordered segment endpoints and mesh vertices,
+triangle indices, certainty and mesh construction evidence. All 18
+dispatch and rational-statistics snapshots matched in 208,783 bytes.
+The independent tests address meaning separately from byte equality.
+See the [tradeoff measurements](feature-tradeoffs.md#mechanical-profile-receipts-26-december-2026).
+The feature catalogs and profile timings agreed on counts and checksums.
+All 200 steps in 21 successive-operation chains certified and matched
+on geometric counts, representation measures, allocator calls, allocated
+bytes and peak growth. A one-byte initial live difference tracked the
+raw output path length. The 32-step square-drill control reproduced it
+by adding one character and matched across revisions at equal lengths.
+
+All features passed 109 library, ten mechanical, two renderer and
+eight atlas tests. Curve with tracing passed 67 library and ten
+mechanical tests and five doctests. Curve alone passed nine mechanical
+tests. Five 32-bit WASI cases passed. Clippy with warnings denied
+covered the library and mechanical tests in these three native
+configurations and both examples and benchmarks with all features.
+The two example runner tests and release documentation fixtures passed.
+
+Built public, private, hidden and JSON Rustdoc with warnings denied.
+All-feature and curve-only counts were 2,250/2,250 and 1,411/1,411
+documented non-derived items. Field and link checks passed. Checked
+each constructor signature and private sampler, the removed exports
+and the twist parameter against generated documentation. The ordinary
+private pages omit the generated equality check on 66 and 61 pages.
+The annotated supplements verified all 42 and 37 distinct definitions.
+
+Expanded test documentation matched Cargo's four all-feature lists.
+Standalone private fixture builds documented all non-derived items
+in the integration root (11), profile and feature benchmarks (37 and
+41), renderer (85), atlas (38) and curve fuzz target (3). Derived
+page checks covered the four benchmark methods per root and two renderer
+clones. Expansion shows a fieldwise configuration clone, value copies
+for measurements and projected points, a zero measurement default and
+a three-field debug formatter. The fuzz macro generates three functions
+in an anonymous constant. Its initializer has prose. The input bridge
+writes a debug dump or converts a corpus result and the runner executes
+the byte-slice body. Those last two lack individual dependency-generated
+docs and remain outside the named inventory.
+
+Formatting, 11 scanner and 13 interval tests passed. The nine edited
+Rust files had 497/503 declarations with literal docs. The six external
+modules supply inner docs. Tracked Rust had 1,251/1,251 block-local
+and 100,425/102,190 parsed declarations with literal docs. Residual
+diagnostics matched the parent by path, name and multiplicity. Nine
+interval candidate locations moved and all 532 review records survived.
+Patch replay matched 14 pre-ledger files by SHA-256. Full CI was waived.
+This entry covers the reviewed paths. The stack-wide audit remains open.
+
+Local evidence branch `rustdoc-gears-20261226` at
+`bc5c4ba595fdd3c813128cefad87f8c0482d4224` retains
+`docs/evidence/2026-12-26-gears`
+(188 files, 1,124,336 bytes, digest `05f92e8a27fceda5f47989b57c41eb991e89dedab7d59eaaa67105ca2300aa49`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -64717,8 +64852,11 @@ into shared allocation in `TriangleMesh::new`, inner contour copies
 during profile conversion and `Rational::from_parts_raw` when
 constructing an angle. Review the remaining validation and union
 scratch beyond point interning.
-Check the total twist parameter of `helical_involute_gear` in
-`src/solid.rs` and how callers interpret it. Follow
+Extend [mechanical profile receipts](#mechanical-profile-receipts-26-december-2026)
+to the remaining constructor pairs, starting with circle, ellipse
+and regular polygon counts and the roles of strict session callers.
+Review ring cache key copies and the one-element material list
+in `ring_with` in `src/curve/native.rs`. Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.

@@ -189,27 +189,33 @@ fn render_readme_curves() {
     );
     render_curve(
         "involute_gear",
-        &curve::involute_gear(0.22, 14, 20.0, 0.02, 0.01, 5)
-            .expect("valid sampled mechanical fixture"),
+        &curve::involute_gear(0.22, 14, 20.0, 0.02, 0.01, 5, GeometryContext::STRICT)
+            .expect("valid sampled mechanical fixture")
+            .value,
     );
     render_curve(
         "cycloidal_gear",
-        &curve::cycloidal_gear(0.22, 14, 0.275, 0.02, 8)
-            .expect("valid sampled mechanical fixture"),
+        &curve::cycloidal_gear(0.22, 14, 0.275, 0.02, 8, GeometryContext::STRICT)
+            .expect("valid sampled mechanical fixture")
+            .value,
     );
     render_curve(
         "involute_rack",
-        &curve::involute_rack(0.32, 7, 20.0, 0.02, 0.01)
-            .expect("valid sampled mechanical fixture"),
+        &curve::involute_rack(0.32, 7, 20.0, 0.02, 0.01, GeometryContext::STRICT)
+            .expect("valid sampled mechanical fixture")
+            .value,
     );
     render_curve(
         "cycloidal_rack",
-        &curve::cycloidal_rack(0.32, 7, 0.02, 12).expect("valid sampled mechanical fixture"),
+        &curve::cycloidal_rack(0.32, 7, 0.02, 12, GeometryContext::STRICT)
+            .expect("valid sampled mechanical fixture")
+            .value,
     );
     render_curve(
         "airfoil_naca4",
-        &curve::airfoil_naca4(2.0, 4.0, 12.0, 3.0, 96)
-            .expect("valid sampled mechanical fixture"),
+        &curve::airfoil_naca4(2.0, 4.0, 12.0, 3.0, 96, GeometryContext::STRICT)
+            .expect("valid sampled mechanical fixture")
+            .value,
     );
     render_curve(
         "bezier",

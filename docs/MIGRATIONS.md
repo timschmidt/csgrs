@@ -16,6 +16,36 @@ Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
 spelling have been removed.
 
+## Gear, rack and airfoil constructors (2026-12-26)
+
+Use `curve::involute_gear`, `cycloidal_gear`, `involute_rack`,
+`cycloidal_rack` and `airfoil_naca4` with a final `GeometryContext`.
+Remove the former `_with_context` suffix. For a call that previously
+omitted the policy, pass `GeometryContext::STRICT`. Scalar parameters
+accept `impl IntoReal`. A finite float retains its binary value, so
+use `csgrs::ratio(1, 10)?` for exactly one tenth.
+
+Each successful call returns a `GeometryOutcome<CurveRegion2>`. Keep
+the receipt through later operations, even if a later step uses strict
+predicates. This example carries both decisions into the final claim.
+
+```rust
+use csgrs::{curve, GeometryCertainty, GeometryContext};
+
+let context = GeometryContext::STRICT;
+let rack = curve::involute_rack(1, 2, 30, 0, 0, context)?;
+let solid = rack.and_then(|region| curve::try_extrude(&region, 2.into(), context))?;
+assert_eq!(solid.certainty, GeometryCertainty::Certified);
+assert!(!solid.value.triangles.is_empty());
+# Ok::<(), csgrs::errors::ValidationError>(())
+```
+
+The eighth argument to `solid::helical_involute_gear` is named
+`twist_degrees`. Its position and meaning are unchanged. A value of 30
+over three slices rotates successive sections by 0°, 10°, 20° and 30°
+about +Z for either sign of thickness. Callers starting with a tooth
+helix angle must calculate the desired total rotation separately.
+
 ## Unit directions for rotation (2026-12-26)
 
 `Matrix4::rotation_between_unit_vectors` takes two `&UnitVector3`

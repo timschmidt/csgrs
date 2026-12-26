@@ -1,6 +1,8 @@
 //! Exercise the curve constructor catalog and its finite and mesh consumers.
 //! The first byte selects one of 31 cases modulo 31 and the downstream
-//! policy by parity. Adding 31 switches policy while preserving the tag.
+//! policy by parity. Tags 17–21 also use that policy for the profile
+//! and require a certified receipt in strict mode. Adding 31 switches
+//! policy while preserving the tag.
 //! Cyclic input supplies dimensions, controls and discrete shape parameters.
 //! Some cases deliberately pass invalid parameters through to the constructor.
 //!
@@ -158,32 +160,41 @@ fuzz_target!(|bytes: &[u8]| {
             };
             outcome.into_value()
         },
-        17 => match curve::airfoil_naca4(a, b, real(12.0), positive_a, segments.max(2)) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        18 => match curve::involute_gear(
-            a,
-            teeth,
-            b.clone(),
-            c,
-            real(0.01) * b,
-            segments.clamp(2, 6),
-        ) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        19 => match curve::cycloidal_gear(a, teeth, positive_b, b, segments.clamp(2, 6)) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        20 => match curve::involute_rack(a, teeth, b, c.clone(), real(0.01) * c) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        21 => match curve::cycloidal_rack(a, teeth, c, segments.clamp(4, 8)) {
-            Ok(region) => region,
-            Err(_) => return,
+        17..=21 => {
+            let result = match tag {
+                17 => curve::airfoil_naca4(
+                    a,
+                    b,
+                    real(12.0),
+                    positive_a,
+                    segments.max(2),
+                    context,
+                ),
+                18 => curve::involute_gear(
+                    a,
+                    teeth,
+                    b.clone(),
+                    c,
+                    real(0.01) * b,
+                    segments.clamp(2, 6),
+                    context,
+                ),
+                19 => curve::cycloidal_gear(
+                    a,
+                    teeth,
+                    positive_b,
+                    b,
+                    segments.clamp(2, 6),
+                    context,
+                ),
+                20 => curve::involute_rack(a, teeth, b, c.clone(), real(0.01) * c, context),
+                _ => curve::cycloidal_rack(a, teeth, c, segments.clamp(4, 8), context),
+            };
+            let Ok(outcome) = result else { return };
+            if context == GeometryContext::STRICT {
+                assert_eq!(outcome.certainty, csgrs::GeometryCertainty::Certified);
+            }
+            outcome.value
         },
         22 => {
             if bytes[idx % bytes.len()] & 1 == 0 {

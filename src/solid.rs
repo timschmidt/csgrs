@@ -1054,7 +1054,7 @@ pub fn spur_gear_involute(
     context: crate::GeometryContext,
 ) -> Result<crate::GeometryOutcome<TriangleMesh>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let profile = decisions.consume_geometry(crate::curve::involute_gear_with_context(
+    let profile = decisions.consume_geometry(crate::curve::involute_gear(
         module,
         teeth,
         pressure_angle_degrees,
@@ -1086,7 +1086,7 @@ pub fn spur_gear_cycloid(
     context: crate::GeometryContext,
 ) -> Result<crate::GeometryOutcome<TriangleMesh>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let profile = decisions.consume_geometry(crate::curve::cycloidal_gear_with_context(
+    let profile = decisions.consume_geometry(crate::curve::cycloidal_gear(
         module,
         teeth,
         generating_radius,
@@ -1101,11 +1101,13 @@ pub fn spur_gear_cycloid(
 
 /// Twists a sampled involute gear through a sequence of triangulated sections.
 ///
-/// Profile parameters follow [`crate::curve::involute_gear`]. Despite its name,
-/// `helix_angle_degrees` is passed directly as the **total twist** about +Z,
-/// without conversion from a tooth helix angle or pitch radius. Section `i`
-/// lies at `thickness * i / slices` and is rotated by
-/// `helix_angle_degrees * i / slices`; its XY scale remains one.
+/// Profile parameters follow [`crate::curve::involute_gear`]. The signed
+/// `twist_degrees` specifies the total rotation about +Z from the first
+/// section to the last. Section `i` lies at `thickness * i / slices`
+/// and rotates by `twist_degrees * i / slices` with unit XY scale.
+/// Negative thickness reverses the axial direction and face winding.
+/// It leaves the requested rotation unchanged. No pitch radius or
+/// tooth helix angle enters the rotation calculation.
 ///
 /// Requires nonzero signed thickness and at least one slice. Profile construction
 /// runs first. [`crate::curve::extrude_twisted`] triangulates each section band
@@ -1122,12 +1124,12 @@ pub fn helical_involute_gear(
     backlash: Real,
     segments_per_flank: usize,
     thickness: Real,
-    helix_angle_degrees: Real,
+    twist_degrees: Real,
     slices: usize,
     context: crate::GeometryContext,
 ) -> Result<crate::GeometryOutcome<TriangleMesh>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let region = decisions.consume_geometry(crate::curve::involute_gear_with_context(
+    let region = decisions.consume_geometry(crate::curve::involute_gear(
         module,
         teeth,
         pressure_angle_degrees,
@@ -1139,7 +1141,7 @@ pub fn helical_involute_gear(
     let mesh = decisions.consume_geometry(crate::curve::extrude_twisted(
         &region,
         thickness,
-        helix_angle_degrees,
+        twist_degrees,
         [Real::one(), Real::one()],
         slices,
         context,

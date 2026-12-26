@@ -201,7 +201,17 @@ fn sketching(atlas: &mut Atlas) {
         "spur gear",
         &[4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0],
         |teeth, _| teeth as usize,
-        |&teeth| shaped_region(curve::involute_gear(r(1), teeth, r(20), ratio(1, 4), r(0), 4)),
+        |&teeth| {
+            shaped_region(certified_value(curve::involute_gear(
+                r(1),
+                teeth,
+                r(20),
+                ratio(1, 4),
+                r(0),
+                4,
+                STRICT,
+            )))
+        },
     );
 
     let sizes = segments();
@@ -295,8 +305,16 @@ fn sketching(atlas: &mut Atlas) {
         "outward round",
         &[4.0, 5.0, 6.0, 8.0, 12.0, 16.0],
         |teeth, _| {
-            curve::involute_gear(r(1), teeth as usize, r(20), ratio(1, 4), r(0), 4)
-                .expect("valid gear")
+            certified_value(curve::involute_gear(
+                r(1),
+                teeth as usize,
+                r(20),
+                ratio(1, 4),
+                r(0),
+                4,
+                STRICT,
+            ))
+            .expect("valid gear")
         },
         |gear| shaped_region(gear.offset(ratio(1, 10), &OffsetCornerStyle2::Round)),
     );
@@ -348,8 +366,16 @@ fn construction(atlas: &mut Atlas) {
         "involute gear",
         &[4.0, 6.0, 8.0, 12.0, 16.0, 32.0],
         |teeth, _| {
-            curve::involute_gear(r(1), teeth as usize, r(20), ratio(1, 4), r(0), 4)
-                .expect("valid gear")
+            certified_value(curve::involute_gear(
+                r(1),
+                teeth as usize,
+                r(20),
+                ratio(1, 4),
+                r(0),
+                4,
+                STRICT,
+            ))
+            .expect("valid gear")
         },
         |region| shaped_mesh(certified_value(curve::try_extrude(region, r(5), STRICT))),
     );

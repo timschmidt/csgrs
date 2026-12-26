@@ -148,24 +148,24 @@ fn main() {
             .expect("valid primitive fixture"),
             solid::octahedron(Real::from(4)).expect("valid primitive fixture"),
             solid::icosahedron(Real::from(4)).expect("valid primitive fixture"),
-            curve::try_extrude(
-                &curve::involute_gear(
-                    Real::from(2),
-                    12,
-                    Real::from(20),
-                    Real::zero(),
-                    Real::zero(),
-                    4,
-                )
-                .expect("valid sampled mechanical fixture"),
+            solid::spur_gear_involute(
+                Real::from(2),
+                12,
+                Real::from(20),
+                Real::zero(),
+                Real::zero(),
+                4,
                 Real::from(2),
                 GeometryContext::STRICT,
             )
             .expect("involute extrusion")
             .into_value(),
-            curve::try_extrude(
-                &curve::cycloidal_gear(Real::from(2), 12, Real::from(2), Real::zero(), 4)
-                    .expect("valid sampled mechanical fixture"),
+            solid::spur_gear_cycloid(
+                Real::from(2),
+                12,
+                Real::from(2),
+                Real::zero(),
+                4,
                 Real::from(2),
                 GeometryContext::STRICT,
             )
@@ -237,16 +237,20 @@ fn main() {
                 Real::zero(),
                 Real::zero(),
                 4,
+                GeometryContext::STRICT,
             )
-            .expect("valid sampled mechanical fixture"),
+            .expect("valid sampled mechanical fixture")
+            .value,
             curve::airfoil_naca4(
                 Real::from(2),
                 Real::from(4),
                 Real::from(12),
                 Real::from(20),
                 80,
+                GeometryContext::STRICT,
             )
-            .expect("valid sampled mechanical fixture"),
+            .expect("valid sampled mechanical fixture")
+            .value,
         ];
         let path = curve::bezier_path(
             &[

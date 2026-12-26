@@ -144,33 +144,18 @@ pub use native::trapezoid_with_context;
 /// Sample thickness along mean-line normals and close the airfoil with straight edges.
 ///
 pub use native::airfoil_naca4;
-/// Retain the certainty of validation and admission for the NACA polygon.
-///
-pub use native::airfoil_naca4_with_context;
 /// Join samples of the first cycloidal lobes to form a toothed polygon.
 ///
 pub use native::cycloidal_gear;
-/// Validate rolling radii and report certainty for the sampled gear.
-///
-pub use native::cycloidal_gear_with_context;
 /// Join sampled cycloidal tooth flanks with flat lands and a backing strip.
 ///
 pub use native::cycloidal_rack;
-/// Check the space left for lands and retain the certainty of rack admission.
-///
-pub use native::cycloidal_rack_with_context;
 /// Sample each involute flank at uniform radius increments and join by chords.
 ///
 pub use native::involute_gear;
-/// Check flank separation and retain the certainty of gear polygon construction.
-///
-pub use native::involute_gear_with_context;
 /// Set straight tooth flanks by pressure angle and reduce pitch thickness by backlash.
 ///
 pub use native::involute_rack;
-/// Check tip width and the gap between roots under the chosen rack construction policy.
-///
-pub use native::involute_rack_with_context;
 
 // Retained paths, fills and clipping
 /// Keep the Bézier controls as one native curve regardless of display resolution.

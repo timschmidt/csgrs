@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mechanical profile receipts (26 December 2026)
+
+Keep [one entry point per profile](rustdoc-audit.md#mechanical-profile-receipts-26-december-2026).
+The public functions accept exact conversions and return the certainty of
+the entire profile construction. Each family shares its validation and
+geometry across scalar input types.
+
+A release caller used integers, binary64, owned and borrowed exact values
+with both policies. Putting the sampling loops in generic functions produced
+four copies of each rack and airfoil loop. Moving them behind conversion
+reduced the probe from 25,015,720 to 24,812,736 bytes. The parent
+`19bb948a9` required caller conversions for the same explicit policies.
+Its probe was 5,256 bytes smaller than the final one, with 3,104 fewer
+text bytes. The final binary contains one definition of each of the five
+geometry routines plus the specialized conversion code.
+
+The release shared objects shrank by 464 bytes with curve and tracing
+and 496 bytes with the feature pipeline. The profile, feature and
+successive-operation benchmark executables shrank by 2,264, 1,160
+and 488 bytes respectively. These are local build sizes.
+
+The table gives median microseconds per construction on CPU 6. Ten
+process pairs alternated order with two warmups and seven timed samples
+per process, three calls per sample. All counts and checksums matched.
+
+| Profile | Parent | Final |
+| --- | ---: | ---: |
+| Involute gear | 5,365.08 | 5,351.77 |
+| Cycloidal gear | 4,972.39 | 4,967.45 |
+| Straight-flank rack | 86.66 | 85.69 |
+| Cycloidal rack | 551.10 | 551.22 |
+| NACA airfoil | 2,852.24 | 2,879.36 |
+
+All ranges overlap. In one successive-operations run per revision,
+all 200 steps agreed on allocation calls, bytes requested and peak
+growth. Total step time went from 132.82 to 135.39 seconds on different
+cores under concurrent load. These measurements do not establish
+a speedup or timing equivalence. Recheck input specialization and
+airfoil cost when migrating the other sampled constructors.
+
 ### Revolution wall storage (26 December 2026)
 
 Keep [checked ring reservations and implicit angular indices](rustdoc-audit.md#revolution-wall-storage-26-december-2026).
