@@ -1,4 +1,4 @@
-//! Work limits for bivariate sign replay and shared rational cofactor maps.
+//! Storage refusals and work limits for bivariate sign replay and shared rational cofactor maps.
 
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
@@ -117,6 +117,52 @@ fn cofactor_lift_cache_does_not_retain_exhaustion_and_reuses_complete_evidence()
             WorkKind::RootRefinement
         );
         assert_eq!(cache.as_ref(), Some(&expected));
+    }
+}
+
+/// Decline the four-node cofactor schedule on the cubic fixture.
+/// A detached report keeps the storage reason. The cache must stay
+/// empty, then admit the exact y = 1/2 lift on the same operands.
+#[test]
+fn cofactor_lift_storage_refusal_keeps_cache_retryable() {
+    let ([first, second], retained, lifted) = fixture();
+    let axis = CurveResultantParameter::First;
+    let config = CurveIntersectionResultantConfig {
+        max_resultant_degree: 0,
+        ..Default::default()
+    };
+    let denied = crate::bezier_offset::refuse_matching_row::<Real, _>(4, 0, || {
+        linear_parameter_lifts_bivariate_polynomial_system_complete(&first, &second, axis, config)
+    });
+    assert_eq!(
+        denied.status,
+        CurveIntersectionParameterLiftStatus::StorageUnavailable
+    );
+    assert!(denied.maps.is_empty());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        assert_eq!(
+            parameter_pair_matches_linear_lift(&denied, &retained, &lifted, &policy).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let mut cache = None;
+        let result = crate::bezier_offset::refuse_matching_row::<Real, _>(4, 0, || {
+            cached_linear_parameter_lifts(&first, &second, axis, config, &mut cache).map(|_| ())
+        });
+        assert_eq!(result, Err(UncertaintyReason::StorageUnavailable));
+        assert!(cache.is_none());
+        let retry =
+            cached_linear_parameter_lifts(&first, &second, axis, config, &mut cache).unwrap();
+        assert_eq!(
+            retry.status,
+            CurveIntersectionParameterLiftStatus::Constructed
+        );
+        assert!(matches!(
+            parameter_pair_matches_linear_lift(retry, &retained, &lifted, &policy).unwrap(),
+            Classification::Decided(BivariateParameterPairReplay::LinearLift(
+                CurveResultantParameter::First,
+                _
+            ))
+        ));
     }
 }
 

@@ -939,7 +939,8 @@ fn bivariate_rational_component_recovers_primitive_nonlinear_map() {
                 &reduced[0],
                 &real(-2),
                 CurveResultantParameter::First,
-            ),
+            )
+            .unwrap(),
             &real(-1),
         ),
         real(0)
@@ -950,7 +951,8 @@ fn bivariate_rational_component_recovers_primitive_nonlinear_map() {
                 &reduced[1],
                 &real(-2),
                 CurveResultantParameter::First,
-            ),
+            )
+            .unwrap(),
             &real(-1),
         ),
         real(0)
@@ -1301,11 +1303,13 @@ fn bivariate_rational_component_extracts_repeated_quadratic_factor() {
         multiply_exact_polynomials(
             &first_report.numerator_coefficients,
             &second_report.denominator_coefficients,
-        ),
+        )
+        .unwrap(),
         multiply_exact_polynomials(
             &second_report.numerator_coefficients,
             &first_report.denominator_coefficients,
         )
+        .unwrap()
     );
 }
 
@@ -1660,7 +1664,8 @@ fn exact_univariate_gcd_and_division_replay_axis_content() {
         sqrt_two + Real::one(),
         Real::one(),
     ];
-    let exact_real_dividend = multiply_exact_polynomials(&exact_real_divisor, &exact_real_quotient);
+    let exact_real_dividend =
+        multiply_exact_polynomials(&exact_real_divisor, &exact_real_quotient).unwrap();
     let recovered = divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor)
         .expect("exact-real long division should reuse its leading proof");
     assert_eq!(recovered.len(), exact_real_quotient.len());
@@ -2294,8 +2299,9 @@ fn constrained_trivariate_subresultant_recovers_a_specialized_tangent_gcd() {
                 coefficient,
                 &alpha,
                 CurveResultantParameter::First,
-            )[0]
-            .clone()
+            )
+            .unwrap()[0]
+                .clone()
         })
         .collect::<Vec<_>>();
     assert_ne!(coefficients[1], Real::zero());
@@ -2343,7 +2349,8 @@ fn trivariate_system_subresultant_recovers_tangent_selected_pair_gcd() {
             coefficient,
             &real(1),
             CurveResultantParameter::First,
-        );
+        )
+        .unwrap();
         eval_univariate(&fiber, &real(1))
     };
 
@@ -2483,7 +2490,8 @@ fn trivariate_system_resultant_ignores_trailing_zero_storage() {
         resultant,
         &real(0),
         CurveResultantParameter::First,
-    );
+    )
+    .unwrap();
     let at_zero = eval_univariate(&fiber, &real(0));
     let at_one = eval_univariate(&fiber, &real(1));
     assert_ne!(at_zero, Real::zero());
@@ -2542,7 +2550,8 @@ fn trivariate_system_resultant_eliminates_every_tensor_axis() {
                 resultant,
                 &real(first),
                 CurveResultantParameter::First,
-            );
+            )
+            .unwrap();
             eval_univariate(&fiber, &real(second))
         };
         let forward = evaluate(2, 3);

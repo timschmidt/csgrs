@@ -2485,8 +2485,8 @@ fn tensor_image_reports_refused_norm() {
 }
 
 /// The tagged relation (y − x)² + (z − x)² at x² = 2 needs a
-/// nine-entry tag grid and a 5 by 5 norm. A refusal at either stage
-/// leaves no coefficients. Retry keeps the selected y = √2.
+/// nine-entry tag grid and a 5 by 5 norm. Refusing either grid, its fiber table
+/// or the primitive transpose leaves no coefficients. Retry keeps the selected y = √2.
 #[test]
 fn tagged_norm_reports_refused_rows() {
     use hypersolve::{
@@ -2496,8 +2496,12 @@ fn tagged_norm_reports_refused_rows() {
     let sources = [sqrt2()];
     let relation = DenseTensorPolynomial::try_new(vec![2, 2], ints(&[0, 1, -1, 0])).unwrap();
     let solve = || project_selected_tensor_fiber_via_tagged_norm(&relation, &sources);
-    for slots in [9, 25] {
-        let failed = refuse_row::<Real, _>(slots, solve);
+    for failed in [
+        refuse_row::<Real, _>(9, solve),
+        refuse_row::<Real, _>(25, solve),
+        refuse_row::<Vec<Real>, _>(5, solve),
+        refuse_matching_row::<Vec<Real>, _>(5, 1, solve),
+    ] {
         assert_eq!(
             failed.status,
             AlgebraicFiberProjectionStatus::StorageUnavailable
@@ -4455,9 +4459,15 @@ fn analysis_storage_dispatch() {
 }
 
 /// Count primitive rational scaling and scalar construction after a
-/// retry. The division-free radical determinant uses a different route.
+/// retry. Return the trace for path-specific assertions. The division-free
+/// radical determinant uses a different route.
 #[cfg(feature = "dispatch-trace")]
-fn check_quotient_dispatch<T>(run: impl FnOnce() -> T, scales: u64, zeros: u64, ones: u64) {
+fn check_quotient_dispatch<T>(
+    run: impl FnOnce() -> T,
+    scales: u64,
+    zeros: u64,
+    ones: u64,
+) -> hyperreal::dispatch_trace::TraceSnapshot {
     use hyperreal::dispatch_trace;
     dispatch_trace::reset();
     let _report = dispatch_trace::with_recording(run);
@@ -4469,6 +4479,7 @@ fn check_quotient_dispatch<T>(run: impl FnOnce() -> T, scales: u64, zeros: u64, 
     assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
     assert_eq!(trace.path_count("real", "constructor", "one"), ones);
     assert_eq!(trace.correlation_summary().approximation_events, 0);
+    trace
 }
 
 /// Count successful requests of this layout so earlier coefficient
@@ -5365,3 +5376,7 @@ fn determinant_row_component() {
     assert_eq!(first.coefficients, [ints(&[1])]);
     assert_eq!(second.coefficients, [ints(&[1, 0, 0, 0, 0, 1])]);
 }
+
+/// Refuse exact component, topology and interpolation rows and check fresh retries.
+#[path = "tensor_sign_storage/components.rs"]
+mod components;

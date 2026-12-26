@@ -27,6 +27,21 @@ use crate::root_isolation::{
     polynomial_div_rem_borrowed_divisor, polynomial_gcd,
 };
 
+/// Recover rational maps or primitive implicit factors and certify their residuals.
+mod component;
+/// Recover power coefficients at the original scale on fiber and tensor grids.
+mod interpolation;
+pub(crate) use component::primitive_common_fiber_component;
+use component::{
+    common_fiber_component_report_from_coefficients, component_failure, divide_rational_component,
+    remove_linear_content,
+};
+use interpolation::{
+    InterpolationFailure, interpolate_parameter_values, interpolate_rectangular_tensor_cube,
+    interpolate_rectangular_tensor_grid, interpolate_samples, interpolate_samples_untrimmed,
+    interpolated_rows, trivariate_interpolation_status,
+};
+
 /// Selects which curve parameter remains after exact elimination.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CurveResultantParameter {
@@ -249,6 +264,9 @@ impl TrivariatePolynomialAxis {
 pub enum TrivariateConstraintResultantStatus {
     /// The projected polynomial in the remaining axes was constructed exactly.
     Constructed,
+    /// A checked row or table could not be reserved during
+    /// elimination or interpolation. Retry without partial evidence.
+    StorageUnavailable,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
     /// The tensor or constraint had no stored entries, or the tensor was identically zero.
@@ -289,6 +307,9 @@ pub struct TrivariateConstraintResultantReport {
 pub enum TrivariateConstraintSubresultantStatus {
     /// Every coefficient of the requested subresultant was reconstructed.
     Constructed,
+    /// A checked row or table could not be reserved during
+    /// elimination or interpolation. Retry without partial evidence.
+    StorageUnavailable,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
     /// The coefficient tensor or univariate constraint had no stored scalar entries.
@@ -339,6 +360,9 @@ pub enum TrivariatePolynomialSystemSubresultantStatus {
     /// Every retained-axis coefficient of the requested subresultant was
     /// reconstructed exactly.
     Constructed,
+    /// A checked row or table could not be reserved during
+    /// elimination or interpolation. Retry without partial evidence.
+    StorageUnavailable,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
     /// At least one input had no stored entries or was certified identically zero.
@@ -914,10 +938,22 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
             None,
         );
     }
-    let mut second_axis_polynomials = Vec::with_capacity(degree_bounds[0] + 1);
+    let storage = || {
+        report(
+            TrivariateConstraintResultantStatus::StorageUnavailable,
+            degree_bounds,
+            None,
+            None,
+        )
+    };
+    let Ok(mut second_axis_polynomials) = reserved_row(degree_bounds[0] + 1) else {
+        return storage();
+    };
     for first_sample_index in 0..=degree_bounds[0] {
         let first_value = Real::from(first_sample_index as u64);
-        let mut second_samples = Vec::with_capacity(degree_bounds[1] + 1);
+        let Ok(mut second_samples) = reserved_row(degree_bounds[1] + 1) else {
+            return storage();
+        };
         for second_sample_index in 0..=degree_bounds[1] {
             let second_value = Real::from(second_sample_index as u64);
             let fiber = evaluate_trivariate_at_retained_parameters(
@@ -971,44 +1007,24 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
         second_axis_polynomials.push(interpolated);
     }
 
-    let mut interpolated_columns = Vec::with_capacity(degree_bounds[1] + 1);
-    for second_power in 0..=degree_bounds[1] {
-        let first_samples = second_axis_polynomials
-            .iter()
-            .enumerate()
-            .map(|(sample_index, polynomial)| PolynomialSample {
-                parameter_value: Real::from(sample_index as u64),
-                value: polynomial
-                    .get(second_power)
-                    .cloned()
-                    .unwrap_or_else(Real::zero),
-            })
-            .collect::<Vec<_>>();
-        let interpolated = match interpolate_samples(&first_samples, config.min_precision) {
-            Ok(interpolated) => interpolated,
-            Err(failure) => {
-                return report(
-                    trivariate_interpolation_status(failure),
-                    degree_bounds,
-                    None,
-                    None,
-                );
-            }
-        };
-        interpolated_columns.push(interpolated);
+    match interpolation::interpolate_columns(
+        &second_axis_polynomials,
+        degree_bounds[1] + 1,
+        config.min_precision,
+    ) {
+        Ok(polynomial) => report(
+            TrivariateConstraintResultantStatus::Constructed,
+            degree_bounds,
+            Some(polynomial),
+            None,
+        ),
+        Err(error) => report(
+            trivariate_interpolation_status(error),
+            degree_bounds,
+            None,
+            None,
+        ),
     }
-    let mut coefficients = vec![vec![Real::zero(); degree_bounds[1] + 1]; degree_bounds[0] + 1];
-    for (second_power, column) in interpolated_columns.into_iter().enumerate() {
-        for (row, coefficient) in coefficients.iter_mut().zip(column) {
-            row[second_power] = coefficient;
-        }
-    }
-    report(
-        TrivariateConstraintResultantStatus::Constructed,
-        degree_bounds,
-        Some(canonical_exact_bivariate(coefficients)),
-        None,
-    )
 }
 
 /// Reconstructs one exact subresultant of a trivariate polynomial and a
@@ -1202,7 +1218,15 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
             let coefficients =
                 match subresultant_coefficients(&fiber, &constraint, order, config.min_precision) {
                     Ok(coefficients) => coefficients,
-                    Err(error) => {
+                    Err(MinorFailure::StorageUnavailable) => {
+                        return report(
+                            TrivariateConstraintSubresultantStatus::StorageUnavailable,
+                            degree_bounds,
+                            Vec::new(),
+                            None,
+                        );
+                    }
+                    Err(MinorFailure::Determinant(error)) => {
                         return report(
                             TrivariateConstraintSubresultantStatus::DeterminantError,
                             degree_bounds,
@@ -1216,17 +1240,24 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
             }
         }
     }
-    let Some(coefficients) = samples
-        .iter()
-        .map(|samples| interpolate_rectangular_tensor_grid(samples, config.min_precision))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return report(
-            TrivariateConstraintSubresultantStatus::InterpolationDivisionFailed,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+    let coefficients = match interpolated_rows(
+        samples
+            .iter()
+            .map(|row| interpolate_rectangular_tensor_grid(row, config.min_precision)),
+    ) {
+        Ok(rows) => rows,
+        Err(error) => {
+            return report(
+                if error == InterpolationFailure::StorageUnavailable {
+                    TrivariateConstraintSubresultantStatus::StorageUnavailable
+                } else {
+                    TrivariateConstraintSubresultantStatus::InterpolationDivisionFailed
+                },
+                degree_bounds,
+                Vec::new(),
+                None,
+            );
+        }
     };
     report(
         TrivariateConstraintSubresultantStatus::Constructed,
@@ -1447,7 +1478,15 @@ pub fn subresultant_trivariate_polynomial_system(
                     config.min_precision,
                 ) {
                     Ok(coefficients) => coefficients,
-                    Err(error) => {
+                    Err(MinorFailure::StorageUnavailable) => {
+                        return report(
+                            TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable,
+                            degree_bounds,
+                            Vec::new(),
+                            None,
+                        );
+                    }
+                    Err(MinorFailure::Determinant(error)) => {
                         return report(
                             TrivariatePolynomialSystemSubresultantStatus::DeterminantError,
                             degree_bounds,
@@ -1462,17 +1501,24 @@ pub fn subresultant_trivariate_polynomial_system(
             }
         }
     }
-    let Some(coefficients) = samples
-        .iter()
-        .map(|samples| interpolate_rectangular_tensor_grid(samples, config.min_precision))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::InterpolationDivisionFailed,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+    let coefficients = match interpolated_rows(
+        samples
+            .iter()
+            .map(|row| interpolate_rectangular_tensor_grid(row, config.min_precision)),
+    ) {
+        Ok(rows) => rows,
+        Err(error) => {
+            return report(
+                if error == InterpolationFailure::StorageUnavailable {
+                    TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable
+                } else {
+                    TrivariatePolynomialSystemSubresultantStatus::InterpolationDivisionFailed
+                },
+                degree_bounds,
+                Vec::new(),
+                None,
+            );
+        }
     };
     report(
         TrivariatePolynomialSystemSubresultantStatus::Constructed,
@@ -1627,14 +1673,20 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
             }
         }
     }
-    let Some(resultant) = interpolate_rectangular_tensor_cube(&samples, config.min_precision)
-    else {
-        return report(
-            TrivariateConstraintResultantStatus::InterpolationDivisionFailed,
-            degree_bounds,
-            None,
-            None,
-        );
+    let resultant = match interpolate_rectangular_tensor_cube(&samples, config.min_precision) {
+        Ok(resultant) => resultant,
+        Err(error) => {
+            return report(
+                if error == InterpolationFailure::StorageUnavailable {
+                    TrivariateConstraintResultantStatus::StorageUnavailable
+                } else {
+                    TrivariateConstraintResultantStatus::InterpolationDivisionFailed
+                },
+                degree_bounds,
+                None,
+                None,
+            );
+        }
     };
     report(
         TrivariateConstraintResultantStatus::Constructed,
@@ -1805,7 +1857,15 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
                     config.min_precision,
                 ) {
                     Ok(coefficients) => coefficients,
-                    Err(error) => {
+                    Err(MinorFailure::StorageUnavailable) => {
+                        return report(
+                            TrivariateConstraintSubresultantStatus::StorageUnavailable,
+                            degree_bounds,
+                            Vec::new(),
+                            None,
+                        );
+                    }
+                    Err(MinorFailure::Determinant(error)) => {
                         return report(
                             TrivariateConstraintSubresultantStatus::DeterminantError,
                             degree_bounds,
@@ -1820,17 +1880,24 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
             }
         }
     }
-    let Some(coefficients) = samples
-        .iter()
-        .map(|samples| interpolate_rectangular_tensor_cube(samples, config.min_precision))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return report(
-            TrivariateConstraintSubresultantStatus::InterpolationDivisionFailed,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+    let coefficients = match interpolated_rows(
+        samples
+            .iter()
+            .map(|row| interpolate_rectangular_tensor_cube(row, config.min_precision)),
+    ) {
+        Ok(rows) => rows,
+        Err(error) => {
+            return report(
+                if error == InterpolationFailure::StorageUnavailable {
+                    TrivariateConstraintSubresultantStatus::StorageUnavailable
+                } else {
+                    TrivariateConstraintSubresultantStatus::InterpolationDivisionFailed
+                },
+                degree_bounds,
+                Vec::new(),
+                None,
+            );
+        }
     };
     report(
         TrivariateConstraintSubresultantStatus::Constructed,
@@ -1885,112 +1952,13 @@ fn trivariate_axis_coefficient_bivariate(
     canonical_exact_bivariate(coefficients)
 }
 
-/// Reconstruct a power-basis polynomial from a nonempty rectangular grid on consecutive
-/// integer nodes starting at zero. Interpolate rows, then columns. Return None on shape,
-/// division, or degree failure.
-fn interpolate_rectangular_tensor_grid(
-    samples: &[Vec<Real>],
-    min_precision: i32,
-) -> Option<BivariatePolynomial> {
-    let first_count = samples.len();
-    let second_count = samples.first()?.len();
-    if first_count == 0 || second_count == 0 || samples.iter().any(|row| row.len() != second_count)
-    {
-        return None;
-    }
-    let second_polynomials = samples
-        .iter()
-        .map(|row| {
-            let samples = row
-                .iter()
-                .enumerate()
-                .map(|(second, value)| PolynomialSample {
-                    parameter_value: Real::from(second as u64),
-                    value: value.clone(),
-                })
-                .collect::<Vec<_>>();
-            interpolate_samples(&samples, min_precision).ok()
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut columns = Vec::with_capacity(second_count);
-    for second_power in 0..second_count {
-        let samples = second_polynomials
-            .iter()
-            .enumerate()
-            .map(|(first, polynomial)| PolynomialSample {
-                parameter_value: Real::from(first as u64),
-                value: polynomial
-                    .get(second_power)
-                    .cloned()
-                    .unwrap_or_else(Real::zero),
-            })
-            .collect::<Vec<_>>();
-        columns.push(interpolate_samples(&samples, min_precision).ok()?);
-    }
-    let mut coefficients = vec![vec![Real::zero(); second_count]; first_count];
-    for (second_power, column) in columns.into_iter().enumerate() {
-        for (row, coefficient) in coefficients.iter_mut().zip(column) {
-            row[second_power] = coefficient;
-        }
-    }
-    Some(canonical_exact_bivariate(coefficients))
-}
-
-/// Interpolate each trailing two-axis plane on integer nodes, then interpolate its
-/// coefficients along the first axis. Require a nonempty rectangular cube and successful
-/// exact interpolation throughout.
-fn interpolate_rectangular_tensor_cube(
-    samples: &[Vec<Vec<Real>>],
-    min_precision: i32,
-) -> Option<TrivariatePolynomial> {
-    let first_count = samples.len();
-    let second_count = samples.first()?.len();
-    let third_count = samples.first()?.first()?.len();
-    if first_count == 0
-        || second_count == 0
-        || third_count == 0
-        || samples.iter().any(|plane| {
-            plane.len() != second_count || plane.iter().any(|row| row.len() != third_count)
-        })
-    {
-        return None;
-    }
-    let trailing_polynomials = samples
-        .iter()
-        .map(|plane| interpolate_rectangular_tensor_grid(plane, min_precision))
-        .collect::<Option<Vec<_>>>()?;
-    let mut coefficients = vec![vec![vec![Real::zero(); third_count]; second_count]; first_count];
-    for (second_power, row) in samples[0].iter().enumerate() {
-        for (third_power, _) in row.iter().enumerate() {
-            let first_samples = trailing_polynomials
-                .iter()
-                .enumerate()
-                .map(|(first, polynomial)| PolynomialSample {
-                    parameter_value: Real::from(first as u64),
-                    value: polynomial
-                        .coefficients
-                        .get(second_power)
-                        .and_then(|row| row.get(third_power))
-                        .cloned()
-                        .unwrap_or_else(Real::zero),
-                })
-                .collect::<Vec<_>>();
-            let first_polynomial = interpolate_samples(&first_samples, min_precision).ok()?;
-            for (first_power, coefficient) in first_polynomial.into_iter().enumerate() {
-                coefficients[first_power][second_power][third_power] = coefficient;
-            }
-        }
-    }
-    Some(canonical_exact_trivariate(coefficients))
-}
-
 /// Final status for a curve intersection resultant report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CurveIntersectionResultantStatus {
     /// The retained-parameter resultant polynomial was constructed exactly.
     Constructed,
-    /// A symbolic determinant table or coefficient row could not be
-    /// reserved. No interpolation was attempted after the refusal.
+    /// A checked matrix, sample or interpolation row could not be
+    /// reserved. No fallback was attempted after the refusal.
     StorageUnavailable,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
@@ -2040,6 +2008,9 @@ pub struct CurveIntersectionResultantReport {
 pub enum CurveIntersectionParameterLiftStatus {
     /// Every requested parameter-recovery polynomial was constructed exactly.
     Constructed,
+    /// A checked row or table could not be reserved during
+    /// elimination or interpolation. Retry without partial evidence.
+    StorageUnavailable,
     /// The enclosing operation declined this cofactor interpolation.
     BudgetExhausted,
     /// At least one bivariate equation was empty.
@@ -2093,7 +2064,8 @@ pub struct CurveIntersectionParameterLiftReport {
 /// Final status for one generic positive-dimensional component of a bivariate system.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BivariatePolynomialComponentStatus {
-    /// A fiber coefficient table, row or content GCD workspace could not be reserved.
+    /// A checked sample, interpolation, factor, GCD or quotient
+    /// reservation failed. No component or residual equations are available.
     StorageUnavailable,
     /// The active operation budget declined common-component discovery.
     BudgetExhausted,
@@ -2178,8 +2150,9 @@ pub struct BivariatePolynomialComponentReport {
 /// [`CurveIntersectionResultantStatus::StorageUnavailable`]. A work or
 /// coefficient limit observed during elimination returns
 /// [`CurveIntersectionResultantStatus::BudgetExhausted`]. Neither outcome
-/// publishes coefficients or starts interpolation. Scalar magnitudes
-/// and the separate interpolation schedule have their own allocations.
+/// publishes coefficients or starts a fallback. Storage refusal
+/// during interpolation also gives `StorageUnavailable`. Scalar
+/// magnitudes and individual sampled determinants allocate separately.
 pub fn resultant_bivariate_polynomial_system(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -2315,21 +2288,37 @@ pub fn resultant_bivariate_polynomial_system(
         );
     }
 
-    let mut samples = Vec::with_capacity(degree_bound + 1);
+    let storage = || {
+        curve_resultant_report(
+            CurveIntersectionResultantStatus::StorageUnavailable,
+            retained_parameter,
+            eliminated_parameter,
+            degree_bound,
+            Vec::new(),
+            None,
+        )
+    };
+    let Ok(mut samples) = reserved_row(degree_bound + 1) else {
+        return storage();
+    };
     let mut index = 0_usize;
     while samples.len() <= degree_bound {
         let parameter_value = Real::from(index as u64);
         index += 1;
-        let mut first = evaluate_bivariate_at_retained_parameter(
+        let Ok(mut first) = evaluate_bivariate_at_retained_parameter(
             first_equation,
             &parameter_value,
             retained_parameter,
-        );
-        let mut second = evaluate_bivariate_at_retained_parameter(
+        ) else {
+            return storage();
+        };
+        let Ok(mut second) = evaluate_bivariate_at_retained_parameter(
             second_equation,
             &parameter_value,
             retained_parameter,
-        );
+        ) else {
+            return storage();
+        };
         // Existing curve-resultant callers define both coordinate differences
         // as retained minus eliminated. Preserve that orientation when the
         // second authored parameter is retained.
@@ -2403,6 +2392,9 @@ pub fn resultant_bivariate_polynomial_system(
         Err(failure) => {
             return curve_resultant_report(
                 match failure {
+                    InterpolationFailure::StorageUnavailable => {
+                        CurveIntersectionResultantStatus::StorageUnavailable
+                    }
                     InterpolationFailure::Division => {
                         CurveIntersectionResultantStatus::InterpolationDivisionFailed
                     }
@@ -2463,15 +2455,15 @@ impl crate::bareiss::DeterminantArithmetic<Vec<Real>> for NativePolynomialArithm
     }
     /// Add like powers, dropping provably zero trailing coefficients.
     fn add(&mut self, a: &Vec<Real>, b: &Vec<Real>) -> Result<Vec<Real>, Self::Error> {
-        Ok(add_into(reserved_row(a.len().max(b.len()))?, a, b))
+        add_exact_polynomials(a, b)
     }
     /// Convolve power coefficients for a product in the retained variable.
     fn multiply(&mut self, a: &Vec<Real>, b: &Vec<Real>) -> Result<Vec<Real>, Self::Error> {
-        Ok(multiply_into(reserved_row(product_length(a, b))?, a, b))
+        multiply_exact_polynomials(a, b)
     }
     /// Multiply every stored coefficient by the supplied scalar.
     fn scale(&mut self, value: &Vec<Real>, scale: &Real) -> Result<Vec<Real>, Self::Error> {
-        Ok(scale_into(reserved_row(value.len())?, value, scale))
+        scale_exact_polynomial(value, scale)
     }
     /// Reverse each coefficient sign while preserving the stored powers.
     fn negate(&mut self, value: Vec<Real>) -> Result<Vec<Real>, Self::Error> {
@@ -2481,9 +2473,7 @@ impl crate::bareiss::DeterminantArithmetic<Vec<Real>> for NativePolynomialArithm
 impl crate::resultant::BezoutArithmetic<Vec<Real>> for NativePolynomialArithmetic {
     /// Form the signed polynomial difference required by the Bézout entries.
     fn subtract(&mut self, a: &Vec<Real>, b: &Vec<Real>) -> Result<Vec<Real>, Self::Error> {
-        use crate::bareiss::DeterminantArithmetic;
-        let negative = self.scale(b, &Real::from(-1_i8))?;
-        self.add(a, &negative)
+        subtract_exact_polynomials(a, b)
     }
     /// Accept a zero matrix entry only when every coefficient has a zero proof.
     fn is_zero(&mut self, value: &Vec<Real>) -> Result<bool, Self::Error> {
@@ -2737,23 +2727,43 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
             None,
         );
     }
-    let mut parameters = Vec::with_capacity(degree_bound + 1);
-    let mut numerators = vec![Vec::with_capacity(degree_bound + 1); sylvester_dimension];
-    let mut denominators = vec![Vec::with_capacity(degree_bound + 1); sylvester_dimension];
+    let storage = || {
+        parameter_lift_report(
+            CurveIntersectionParameterLiftStatus::StorageUnavailable,
+            retained_parameter,
+            lifted_parameter,
+            degree_bound,
+            Vec::new(),
+            None,
+        )
+    };
+    let Ok(mut parameters) = reserved_row(degree_bound + 1) else {
+        return storage();
+    };
+    let Ok(mut numerators) = sample_rows(sylvester_dimension, degree_bound + 1) else {
+        return storage();
+    };
+    let Ok(mut denominators) = sample_rows(sylvester_dimension, degree_bound + 1) else {
+        return storage();
+    };
     let mut sample_index = 0_usize;
     while parameters.len() <= degree_bound {
         let parameter = Real::from(sample_index as u64);
         sample_index += 1;
-        let first = evaluate_bivariate_at_retained_parameter(
+        let Ok(first) = evaluate_bivariate_at_retained_parameter(
             first_equation,
             &parameter,
             retained_parameter,
-        );
-        let second = evaluate_bivariate_at_retained_parameter(
+        ) else {
+            return storage();
+        };
+        let Ok(second) = evaluate_bivariate_at_retained_parameter(
             second_equation,
             &parameter,
             retained_parameter,
-        );
+        ) else {
+            return storage();
+        };
         let (Ok(first_sample_degree), Ok(second_sample_degree)) = (
             certified_nonzero_degree(&first, config.min_precision),
             certified_nonzero_degree(&second, config.min_precision),
@@ -2816,35 +2826,39 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
         parameters.push(parameter);
     }
 
-    let mut maps = Vec::with_capacity(sylvester_dimension);
+    let Ok(mut maps) = reserved_row(sylvester_dimension) else {
+        return storage();
+    };
     for cofactor_row in 0..sylvester_dimension {
-        let Some(numerator) = interpolate_parameter_values(
+        let failed = |error| {
+            parameter_lift_report(
+                if error == InterpolationFailure::StorageUnavailable {
+                    CurveIntersectionParameterLiftStatus::StorageUnavailable
+                } else {
+                    CurveIntersectionParameterLiftStatus::InterpolationFailed
+                },
+                retained_parameter,
+                lifted_parameter,
+                degree_bound,
+                Vec::new(),
+                None,
+            )
+        };
+        let numerator = match interpolate_parameter_values(
             &parameters,
             &numerators[cofactor_row],
             config.min_precision,
-        ) else {
-            return parameter_lift_report(
-                CurveIntersectionParameterLiftStatus::InterpolationFailed,
-                retained_parameter,
-                lifted_parameter,
-                degree_bound,
-                Vec::new(),
-                None,
-            );
+        ) {
+            Ok(row) => row,
+            Err(e) => return failed(e),
         };
-        let Some(denominator) = interpolate_parameter_values(
+        let denominator = match interpolate_parameter_values(
             &parameters,
             &denominators[cofactor_row],
             config.min_precision,
-        ) else {
-            return parameter_lift_report(
-                CurveIntersectionParameterLiftStatus::InterpolationFailed,
-                retained_parameter,
-                lifted_parameter,
-                degree_bound,
-                Vec::new(),
-                None,
-            );
+        ) {
+            Ok(row) => row,
+            Err(e) => return failed(e),
         };
         let Ok(denominator_is_zero) = is_zero_polynomial(&denominator, config.min_precision) else {
             return parameter_lift_report(
@@ -2895,8 +2909,10 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
 /// the generic component, while the authored zero residual remains explicit.
 /// One promotion admits discovery after degree-limit checks. The sampled GCD,
 /// subresultant continuation, and exact division share that one attempt.
-/// If regrouping either equation for a proposed rational factor fails
-/// to reserve storage, stop before testing any other factor.
+/// A refused sample, interpolation, content or division row stops
+/// the attempt before any other factor or fallback. Neither a partial
+/// factor nor a partial residual pair is published. Scalar magnitudes
+/// and the underlying determinant solver have separate allocations.
 pub fn parameter_component_bivariate_polynomial_system(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -3036,8 +3052,20 @@ pub fn parameter_component_bivariate_polynomial_system(
             None,
         );
     }
-    if terminal_degree >= 2
-        && let Some(report) = sampled_common_fiber_component_report(
+    let failed = |status, degree, error| {
+        component_report(
+            status,
+            retained_parameter,
+            lifted_parameter,
+            degree,
+            Vec::new(),
+            Vec::new(),
+            None,
+            error,
+        )
+    };
+    if terminal_degree >= 2 {
+        match sampled_common_fiber_component_report(
             first_equation,
             second_equation,
             retained_parameter,
@@ -3048,122 +3076,34 @@ pub fn parameter_component_bivariate_polynomial_system(
             second_lifted_degree,
             terminal_degree,
             config,
-        )
-    {
-        return report;
-    }
-
-    let (mut constant, mut linear) = if terminal_degree == 1 {
-        let equation = if first_lifted_degree <= second_lifted_degree {
-            first_equation
-        } else {
-            second_equation
-        };
-        let Ok(coefficients) = fiber_coefficient_polynomials(equation, retained_parameter) else {
-            return component_report(
-                BivariatePolynomialComponentStatus::StorageUnavailable,
-                retained_parameter,
-                lifted_parameter,
-                degree_bound,
-                Vec::new(),
-                Vec::new(),
-                None,
-                None,
-            );
-        };
-        let mut rows = coefficients.into_iter();
-        (
-            rows.next().unwrap_or_default(),
-            rows.next().unwrap_or_default(),
-        )
-    } else {
-        let mut parameters = Vec::with_capacity(degree_bound + 1);
-        let mut constant_samples = Vec::with_capacity(degree_bound + 1);
-        let mut linear_samples = Vec::with_capacity(degree_bound + 1);
-        let mut sample_index = 0_usize;
-        while parameters.len() <= degree_bound {
-            let parameter = Real::from(sample_index as u64);
-            sample_index += 1;
-            let first = evaluate_bivariate_at_retained_parameter(
-                first_equation,
-                &parameter,
-                retained_parameter,
-            );
-            let second = evaluate_bivariate_at_retained_parameter(
-                second_equation,
-                &parameter,
-                retained_parameter,
-            );
-            let (Ok(first_sample_degree), Ok(second_sample_degree)) = (
-                certified_nonzero_degree(&first, config.min_precision),
-                certified_nonzero_degree(&second, config.min_precision),
-            ) else {
-                return component_report(
-                    BivariatePolynomialComponentStatus::UndecidedCoefficient,
-                    retained_parameter,
-                    lifted_parameter,
-                    degree_bound,
-                    Vec::new(),
-                    Vec::new(),
-                    None,
+        ) {
+            Ok(Some(report)) => return report,
+            Ok(None) => {}
+            Err(status) => {
+                return failed(
+                    status,
+                    first_retained_degree.min(second_retained_degree),
                     None,
                 );
-            };
-            if first_sample_degree != Some(first_lifted_degree)
-                || second_sample_degree != Some(second_lifted_degree)
-            {
-                continue;
             }
-            let coefficients =
-                match first_subresultant_coefficients(&first, &second, config.min_precision) {
-                    Ok(coefficients) => coefficients,
-                    Err(error) => {
-                        return component_report(
-                            BivariatePolynomialComponentStatus::DeterminantError,
-                            retained_parameter,
-                            lifted_parameter,
-                            degree_bound,
-                            Vec::new(),
-                            Vec::new(),
-                            None,
-                            Some(error),
-                        );
-                    }
-                };
-            constant_samples.push(coefficients[0].clone());
-            linear_samples.push(coefficients[1].clone());
-            parameters.push(parameter);
         }
-        let Some(constant) =
-            interpolate_parameter_values(&parameters, &constant_samples, config.min_precision)
-        else {
-            return component_report(
-                BivariatePolynomialComponentStatus::InterpolationFailed,
-                retained_parameter,
-                lifted_parameter,
-                degree_bound,
-                Vec::new(),
-                Vec::new(),
-                None,
-                None,
-            );
-        };
-        let Some(linear) =
-            interpolate_parameter_values(&parameters, &linear_samples, config.min_precision)
-        else {
-            return component_report(
-                BivariatePolynomialComponentStatus::InterpolationFailed,
-                retained_parameter,
-                lifted_parameter,
-                degree_bound,
-                Vec::new(),
-                Vec::new(),
-                None,
-                None,
-            );
-        };
-        (constant, linear)
+    }
+    let (rows, _) = match common_fiber_subresultant_coefficients(
+        first_equation,
+        second_equation,
+        retained_parameter,
+        first_retained_degree,
+        first_lifted_degree,
+        second_retained_degree,
+        second_lifted_degree,
+        1,
+        config,
+    ) {
+        Ok(result) => result,
+        Err((status, degree, error)) => return failed(status, degree, error),
     };
+    let [constant, linear]: [Vec<Real>; 2] =
+        rows.try_into().expect("order one has two coefficients");
 
     if exact_polynomial_is_zero(&linear) {
         if exact_polynomial_is_zero(&constant) && terminal_degree >= 2 {
@@ -3190,43 +3130,20 @@ pub fn parameter_component_bivariate_polynomial_system(
             None,
         );
     }
-    let content = exact_polynomial_gcd(&constant, &linear);
-    if matches!(content, Err(SturmError::StorageUnavailable)) {
-        return component_report(
-            BivariatePolynomialComponentStatus::StorageUnavailable,
-            retained_parameter,
-            lifted_parameter,
-            degree_bound,
-            Vec::new(),
-            Vec::new(),
-            None,
-            None,
-        );
-    }
-    if let Ok(content) = content
-        && !exact_unit_polynomial(&content)
-        && !exact_polynomial_is_zero(&content)
-    {
-        let (Some(reduced_constant), Some(reduced_linear)) = (
-            divide_polynomial_exact(constant.clone(), &content),
-            divide_polynomial_exact(linear.clone(), &content),
-        ) else {
-            return component_report(
-                BivariatePolynomialComponentStatus::InterpolationFailed,
-                retained_parameter,
-                lifted_parameter,
+    let (constant, denominator_coefficients) = match remove_linear_content(constant, linear) {
+        Ok(pair) => pair,
+        Err(error) => {
+            return failed(
+                component_failure(
+                    error,
+                    BivariatePolynomialComponentStatus::InterpolationFailed,
+                ),
                 degree_bound,
-                Vec::new(),
-                Vec::new(),
-                None,
                 None,
             );
-        };
-        constant = reduced_constant;
-        linear = reduced_linear;
-    }
+        }
+    };
     let numerator_coefficients: Vec<Real> = constant.into_iter().map(std::ops::Neg::neg).collect();
-    let denominator_coefficients = linear;
     let reduced = match divide_rational_component(
         [first_equation, second_equation],
         &numerator_coefficients,
@@ -3234,18 +3151,7 @@ pub fn parameter_component_bivariate_polynomial_system(
         retained_parameter,
     ) {
         Ok(reduced) => reduced,
-        Err(status) => {
-            return component_report(
-                status,
-                retained_parameter,
-                lifted_parameter,
-                degree_bound,
-                Vec::new(),
-                Vec::new(),
-                None,
-                None,
-            );
-        }
+        Err(status) => return failed(status, degree_bound, None),
     };
     component_report(
         BivariatePolynomialComponentStatus::Rational,
@@ -3274,16 +3180,17 @@ fn sampled_common_fiber_component_report(
     second_lifted_degree: usize,
     terminal_degree: usize,
     config: CurveIntersectionResultantConfig,
-) -> Option<BivariatePolynomialComponentReport> {
+) -> Result<Option<BivariatePolynomialComponentReport>, BivariatePolynomialComponentStatus> {
+    use BivariatePolynomialComponentStatus::StorageUnavailable;
+    let storage = |_: TryReserveError| StorageUnavailable;
     let (scale_first, interpolation_degree) = if first_retained_degree <= second_retained_degree {
         (true, first_retained_degree)
     } else {
         (false, second_retained_degree)
     };
     let sample_count = interpolation_degree + 1;
-    let mut samples_by_degree = (0..=terminal_degree)
-        .map(|_| Vec::new())
-        .collect::<Vec<Vec<(Real, Vec<Real>)>>>();
+    let mut samples_by_degree = reserved_row(terminal_degree + 1).map_err(storage)?;
+    samples_by_degree.resize_with(terminal_degree + 1, Vec::new);
     let maximum_samples = sample_count
         .saturating_mul(4)
         .saturating_add(terminal_degree)
@@ -3295,12 +3202,14 @@ fn sampled_common_fiber_component_report(
             first_equation,
             &parameter,
             retained_parameter,
-        );
+        )
+        .map_err(storage)?;
         let second = evaluate_bivariate_at_retained_parameter(
             second_equation,
             &parameter,
             retained_parameter,
-        );
+        )
+        .map_err(storage)?;
         let (Ok(Some(first_degree)), Ok(Some(second_degree))) = (
             certified_nonzero_degree(&first, config.min_precision),
             certified_nonzero_degree(&second, config.min_precision),
@@ -3311,53 +3220,62 @@ fn sampled_common_fiber_component_report(
             continue;
         }
         let scale = if scale_first {
-            first.get(first_lifted_degree)?.clone()
+            first[first_degree].clone()
         } else {
-            second.get(second_lifted_degree)?.clone()
+            second[second_degree].clone()
         };
-        let gcd = polynomial_gcd(first, second, hyperlimit::PredicatePolicy::STRICT)?;
+        let gcd = match gcd_for_proof(first, second, hyperlimit::PredicatePolicy::STRICT) {
+            Ok(gcd) => gcd,
+            Err(SturmError::StorageUnavailable) => return Err(StorageUnavailable),
+            Err(_) => return Ok(None),
+        };
         let Ok(Some(gcd_degree)) = certified_nonzero_degree(&gcd, config.min_precision) else {
             continue;
         };
         if gcd_degree == 0 || gcd_degree > terminal_degree {
             continue;
         }
-        let leading = gcd.get(gcd_degree)?.clone();
-        let scaled = if leading == Real::one() {
-            gcd.into_iter()
-                .take(gcd_degree + 1)
-                .map(|coefficient| coefficient * &scale)
-                .collect()
+        let leading = gcd[gcd_degree].clone();
+        let mut scaled = gcd;
+        scaled.truncate(gcd_degree + 1);
+        let reciprocal = if leading == Real::one() {
+            None
         } else {
-            let leading_reciprocal =
-                crate::policy_division::reciprocal_after_certified_nonzero(&leading).ok()?;
-            gcd.into_iter()
-                .take(gcd_degree + 1)
-                .map(|coefficient| coefficient * &scale * &leading_reciprocal)
-                .collect()
+            let Ok(inverse) = crate::policy_division::reciprocal_after_certified_nonzero(&leading)
+            else {
+                return Ok(None);
+            };
+            Some(inverse)
         };
+        for coefficient in &mut scaled {
+            // Ordinary multiplication preserves the zero shortcuts and
+            // canonical representation of the sampled GCD.
+            let product = &*coefficient * &scale;
+            *coefficient = match &reciprocal {
+                Some(inverse) => product * inverse,
+                None => product,
+            };
+        }
         let samples = &mut samples_by_degree[gcd_degree];
         if samples.is_empty() {
-            samples.reserve(sample_count);
+            samples.try_reserve_exact(sample_count).map_err(storage)?;
         }
         samples.push((parameter, scaled));
         if samples.len() < sample_count {
             continue;
         }
 
-        let parameters = samples
-            .iter()
-            .map(|(parameter, _)| parameter.clone())
-            .collect::<Vec<_>>();
-        let coefficients = (0..=gcd_degree)
-            .map(|power| {
-                let values = samples
-                    .iter()
-                    .map(|(_, coefficients)| coefficients[power].clone())
-                    .collect::<Vec<_>>();
-                interpolate_parameter_values(&parameters, &values, config.min_precision)
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let parameters = collect_row(samples.iter().map(|(p, _)| p.clone())).map_err(storage)?;
+        let mut coefficients = reserved_row(gcd_degree + 1).map_err(storage)?;
+        for power in 0..=gcd_degree {
+            let values =
+                collect_row(samples.iter().map(|(_, row)| row[power].clone())).map_err(storage)?;
+            match interpolate_parameter_values(&parameters, &values, config.min_precision) {
+                Ok(row) => coefficients.push(row),
+                Err(InterpolationFailure::StorageUnavailable) => return Err(StorageUnavailable),
+                Err(_) => return Ok(None),
+            }
+        }
         return match common_fiber_component_report_from_coefficients(
             first_equation,
             second_equation,
@@ -3366,21 +3284,11 @@ fn sampled_common_fiber_component_report(
             interpolation_degree,
             coefficients,
         ) {
-            Ok(report) => report,
-            Err(BivariatePolynomialComponentStatus::StorageUnavailable) => Some(component_report(
-                BivariatePolynomialComponentStatus::StorageUnavailable,
-                retained_parameter,
-                lifted_parameter,
-                interpolation_degree,
-                Vec::new(),
-                Vec::new(),
-                None,
-                None,
-            )),
-            Err(_) => None,
+            Err(BivariatePolynomialComponentStatus::DivisionFailed) => Ok(None),
+            result => result,
         };
     }
-    None
+    Ok(None)
 }
 
 /// Try higher subresultants in increasing order to recover a shared fiber component.
@@ -3462,81 +3370,6 @@ fn higher_nullity_component_report(
     )
 }
 
-/// Test rational factors of the supplied fiber polynomial before attempting its primitive
-/// implicit factor. Accept either representation only after exact division of both
-/// equations.
-fn common_fiber_component_report_from_coefficients(
-    first_equation: &BivariatePolynomial,
-    second_equation: &BivariatePolynomial,
-    retained_parameter: CurveResultantParameter,
-    lifted_parameter: CurveResultantParameter,
-    degree_bound: usize,
-    mut coefficients: Vec<Vec<Real>>,
-) -> Result<Option<BivariatePolynomialComponentReport>, BivariatePolynomialComponentStatus> {
-    while coefficients
-        .last()
-        .is_some_and(|coefficient| exact_polynomial_is_zero(coefficient))
-    {
-        coefficients.pop();
-    }
-    if coefficients.is_empty() {
-        return Ok(None);
-    }
-
-    let maps = match coefficients.len() - 1 {
-        1 => vec![(
-            scale_exact_polynomial(&coefficients[0], &Real::from(-1_i8)),
-            coefficients[1].clone(),
-        )],
-        2 => quadratic_rational_maps(
-            coefficients[0].clone(),
-            coefficients[1].clone(),
-            coefficients[2].clone(),
-        ),
-        3 => repeated_cubic_rational_maps(coefficients.clone()),
-        _ => Vec::new(),
-    };
-    for (numerator, denominator) in maps {
-        let (numerator, denominator) = primitive_rational_map(numerator, denominator);
-        let reduced_equations = match divide_rational_component(
-            [first_equation, second_equation],
-            &numerator,
-            &denominator,
-            retained_parameter,
-        ) {
-            Ok(reduced) => reduced,
-            Err(BivariatePolynomialComponentStatus::DivisionFailed) => continue,
-            Err(status) => return Err(status),
-        };
-        return Ok(Some(component_report(
-            BivariatePolynomialComponentStatus::Rational,
-            retained_parameter,
-            lifted_parameter,
-            degree_bound,
-            numerator,
-            denominator,
-            Some(reduced_equations),
-            None,
-        )));
-    }
-
-    let component = primitive_common_fiber_component(coefficients, retained_parameter)
-        .ok_or(BivariatePolynomialComponentStatus::DivisionFailed)?;
-    let (first_reduced, second_reduced) = (
-        divide_bivariate_polynomial_exact(first_equation, &component)
-            .ok_or(BivariatePolynomialComponentStatus::DivisionFailed)?,
-        divide_bivariate_polynomial_exact(second_equation, &component)
-            .ok_or(BivariatePolynomialComponentStatus::DivisionFailed)?,
-    );
-    Ok(Some(implicit_component_report(
-        retained_parameter,
-        lifted_parameter,
-        degree_bound,
-        component,
-        [first_reduced, second_reduced],
-    )))
-}
-
 /// At terminal order use the lower-degree input fiber directly. At intermediate orders
 /// interpolate each Sylvester minor coefficient from degree-preserving samples within the
 /// configured degree bound.
@@ -3553,7 +3386,7 @@ fn common_fiber_subresultant_coefficients(
     config: CurveIntersectionResultantConfig,
 ) -> Result<(Vec<Vec<Real>>, usize), ComponentConstructionError> {
     let terminal_degree = first_lifted_degree.min(second_lifted_degree);
-    debug_assert!(order >= 2 && terminal_degree >= order);
+    debug_assert!(order >= 1 && terminal_degree >= order);
     if terminal_degree == order {
         let (equation, degree_bound) = if first_lifted_degree <= second_lifted_degree {
             (first_equation, first_retained_degree)
@@ -3568,7 +3401,10 @@ fn common_fiber_subresultant_coefficients(
                     None,
                 )
             })?;
-        coefficients.resize_with(order + 1, || vec![Real::zero()]);
+        debug_assert!(
+            coefficients.len() > order,
+            "certified nonzero leading coefficient"
+        );
         coefficients.truncate(order + 1);
         return Ok((coefficients, degree_bound));
     }
@@ -3586,10 +3422,15 @@ fn common_fiber_subresultant_coefficients(
             None,
         ));
     }
-    let mut parameters = Vec::with_capacity(degree_bound + 1);
-    let mut coefficient_samples = (0..=order)
-        .map(|_| Vec::with_capacity(degree_bound + 1))
-        .collect::<Vec<_>>();
+    let storage = |_: TryReserveError| {
+        (
+            BivariatePolynomialComponentStatus::StorageUnavailable,
+            degree_bound,
+            None,
+        )
+    };
+    let mut parameters = reserved_row(degree_bound + 1).map_err(storage)?;
+    let mut coefficient_samples = sample_rows(order + 1, degree_bound + 1).map_err(storage)?;
     let mut sample_index = 0_usize;
     while parameters.len() <= degree_bound {
         let parameter = Real::from(sample_index as u64);
@@ -3598,12 +3439,14 @@ fn common_fiber_subresultant_coefficients(
             first_equation,
             &parameter,
             retained_parameter,
-        );
+        )
+        .map_err(storage)?;
         let second = evaluate_bivariate_at_retained_parameter(
             second_equation,
             &parameter,
             retained_parameter,
-        );
+        )
+        .map_err(storage)?;
         let (Ok(first_sample_degree), Ok(second_sample_degree)) = (
             certified_nonzero_degree(&first, config.min_precision),
             certified_nonzero_degree(&second, config.min_precision),
@@ -3622,7 +3465,14 @@ fn common_fiber_subresultant_coefficients(
         let coefficients =
             match subresultant_coefficients(&first, &second, order, config.min_precision) {
                 Ok(coefficients) => coefficients,
-                Err(error) => {
+                Err(MinorFailure::StorageUnavailable) => {
+                    return Err((
+                        BivariatePolynomialComponentStatus::StorageUnavailable,
+                        degree_bound,
+                        None,
+                    ));
+                }
+                Err(MinorFailure::Determinant(error)) => {
                     return Err((
                         BivariatePolynomialComponentStatus::DeterminantError,
                         degree_bound,
@@ -3635,128 +3485,22 @@ fn common_fiber_subresultant_coefficients(
         }
         parameters.push(parameter);
     }
-    let coefficients = coefficient_samples
-        .into_iter()
-        .map(|samples| {
-            interpolate_parameter_values(&parameters, &samples, config.min_precision).ok_or((
-                BivariatePolynomialComponentStatus::InterpolationFailed,
+    let coefficients =
+        interpolated_rows(coefficient_samples.into_iter().map(|samples| {
+            interpolate_parameter_values(&parameters, &samples, config.min_precision)
+        }))
+        .map_err(|error| {
+            (
+                if error == InterpolationFailure::StorageUnavailable {
+                    BivariatePolynomialComponentStatus::StorageUnavailable
+                } else {
+                    BivariatePolynomialComponentStatus::InterpolationFailed
+                },
                 degree_bound,
                 None,
-            ))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+            )
+        })?;
     Ok((coefficients, degree_bound))
-}
-
-/// Generate the two quadratic-formula numerator/denominator pairs when the discriminant
-/// has a verified polynomial square root. Subsequent division tests their common-factor
-/// status.
-fn quadratic_rational_maps(
-    constant: Vec<Real>,
-    linear: Vec<Real>,
-    quadratic: Vec<Real>,
-) -> Vec<(Vec<Real>, Vec<Real>)> {
-    let discriminant = subtract_exact_polynomials(
-        &multiply_exact_polynomials(&linear, &linear),
-        &scale_exact_polynomial(
-            &multiply_exact_polynomials(&constant, &quadratic),
-            &Real::from(4_i8),
-        ),
-    );
-    let Some(root) = exact_polynomial_square_root(discriminant) else {
-        return Vec::new();
-    };
-    let negative_linear = scale_exact_polynomial(&linear, &Real::from(-1_i8));
-    let denominator = scale_exact_polynomial(&quadratic, &Real::from(2_i8));
-    vec![
-        (
-            add_exact_polynomials(&negative_linear, &root),
-            denominator.clone(),
-        ),
-        (
-            subtract_exact_polynomials(&negative_linear, &root),
-            denominator,
-        ),
-    ]
-}
-
-/// Generate a repeated-root map for a cubic with certified zero discriminant, using the
-/// triple-root formula when the quadratic invariant also vanishes.
-fn repeated_cubic_rational_maps(coefficients: Vec<Vec<Real>>) -> Vec<(Vec<Real>, Vec<Real>)> {
-    let [constant, linear, quadratic, cubic]: [Vec<Real>; 4] = match coefficients.try_into() {
-        Ok(coefficients) => coefficients,
-        Err(_) => return Vec::new(),
-    };
-    if exact_polynomial_is_zero(&cubic) {
-        return Vec::new();
-    }
-    let quadratic_squared = multiply_exact_polynomials(&quadratic, &quadratic);
-    let linear_squared = multiply_exact_polynomials(&linear, &linear);
-    let discriminant = subtract_exact_polynomials(
-        &add_exact_polynomials(
-            &subtract_exact_polynomials(
-                &scale_exact_polynomial(
-                    &multiply_exact_polynomials(
-                        &multiply_exact_polynomials(&cubic, &quadratic),
-                        &multiply_exact_polynomials(&linear, &constant),
-                    ),
-                    &Real::from(18_i8),
-                ),
-                &scale_exact_polynomial(
-                    &multiply_exact_polynomials(
-                        &multiply_exact_polynomials(&quadratic_squared, &quadratic),
-                        &constant,
-                    ),
-                    &Real::from(4_i8),
-                ),
-            ),
-            &multiply_exact_polynomials(&quadratic_squared, &linear_squared),
-        ),
-        &add_exact_polynomials(
-            &scale_exact_polynomial(
-                &multiply_exact_polynomials(
-                    &cubic,
-                    &multiply_exact_polynomials(&linear_squared, &linear),
-                ),
-                &Real::from(4_i8),
-            ),
-            &scale_exact_polynomial(
-                &multiply_exact_polynomials(
-                    &multiply_exact_polynomials(&cubic, &cubic),
-                    &multiply_exact_polynomials(&constant, &constant),
-                ),
-                &Real::from(27_i8),
-            ),
-        ),
-    );
-    if !exact_polynomial_is_zero(&discriminant) {
-        return Vec::new();
-    }
-    let delta = subtract_exact_polynomials(
-        &quadratic_squared,
-        &scale_exact_polynomial(
-            &multiply_exact_polynomials(&cubic, &linear),
-            &Real::from(3_i8),
-        ),
-    );
-    let repeated_numerator = subtract_exact_polynomials(
-        &scale_exact_polynomial(
-            &multiply_exact_polynomials(&cubic, &constant),
-            &Real::from(9_i8),
-        ),
-        &multiply_exact_polynomials(&quadratic, &linear),
-    );
-    if exact_polynomial_is_zero(&delta) {
-        vec![(
-            scale_exact_polynomial(&quadratic, &Real::from(-1_i8)),
-            scale_exact_polynomial(&cubic, &Real::from(3_i8)),
-        )]
-    } else {
-        vec![(
-            repeated_numerator,
-            scale_exact_polynomial(&delta, &Real::from(2_i8)),
-        )]
-    }
 }
 
 /// Component status and retained degree bound, with the underlying Bareiss failure when
@@ -3767,81 +3511,20 @@ type ComponentConstructionError = (
     Option<BareissError>,
 );
 
-/// Remove polynomial GCD content only when both divisions are exact. Keep the original
-/// numerator and denominator when normalization cannot be proved.
-fn primitive_rational_map(numerator: Vec<Real>, denominator: Vec<Real>) -> (Vec<Real>, Vec<Real>) {
-    let Some(content) = polynomial_gcd(
-        numerator.clone(),
-        denominator.clone(),
-        hyperlimit::PredicatePolicy::STRICT,
-    ) else {
-        return (numerator, denominator);
-    };
-    if exact_unit_polynomial(&content) || exact_polynomial_is_zero(&content) {
-        return (numerator, denominator);
-    }
-    match (
-        divide_polynomial_exact(numerator.clone(), &content),
-        divide_polynomial_exact(denominator.clone(), &content),
-    ) {
-        (Some(numerator), Some(denominator)) => (numerator, denominator),
-        _ => (numerator, denominator),
-    }
-}
-
-/// Recover a candidate square root from leading powers downward, then verify its full
-/// square coefficient by coefficient. Return None when division or verification is
-/// inconclusive.
-fn exact_polynomial_square_root(mut polynomial: Vec<Real>) -> Option<Vec<Real>> {
-    while polynomial.len() > 1 && polynomial.last().is_some_and(exact_real_is_zero) {
-        polynomial.pop();
-    }
-    if exact_polynomial_is_zero(&polynomial) {
-        return Some(vec![Real::zero()]);
-    }
-    let degree = polynomial.len() - 1;
-    if !degree.is_multiple_of(2) {
-        return None;
-    }
-    let root_degree = degree / 2;
-    let leading = polynomial.last()?.clone().sqrt().ok()?;
-    if exact_real_is_zero(&leading) {
-        return None;
-    }
-    let twice_leading = Real::from(2_i8) * &leading;
-    let twice_leading_reciprocal = strict_reciprocal(&twice_leading)?;
-    let mut root = vec![Real::zero(); root_degree + 1];
-    root[root_degree] = leading;
-    for power in (0..root_degree).rev() {
-        let product = multiply_exact_polynomials(&root, &root);
-        let known = product
-            .get(root_degree + power)
-            .cloned()
-            .unwrap_or_else(Real::zero);
-        root[power] = (polynomial[root_degree + power].clone() - known) * &twice_leading_reciprocal;
-    }
-    exact_polynomial_is_zero(&subtract_exact_polynomials(
-        &multiply_exact_polynomials(&root, &root),
-        &polynomial,
-    ))
-    .then_some(root)
-}
-
 /// Scale every power coefficient without changing the stored length.
-fn scale_exact_polynomial(polynomial: &[Real], scale: &Real) -> Vec<Real> {
-    scale_into(Vec::with_capacity(polynomial.len()), polynomial, scale)
+fn scale_exact_polynomial(polynomial: &[Real], scale: &Real) -> Result<Vec<Real>, TryReserveError> {
+    let mut row = reserved_row(polynomial.len())?;
+    row.extend(polynomial.iter().map(|c| c * scale));
+    Ok(row)
 }
 
-/// Append each scaled coefficient to an empty row reserved by the caller.
-fn scale_into(mut row: Vec<Real>, polynomial: &[Real], scale: &Real) -> Vec<Real> {
-    row.extend(polynomial.iter().map(|coefficient| coefficient * scale));
-    row
-}
-
-/// Subtract ascending-power coefficient sequences by adding the negated second operand
-/// with implicit zero padding.
-fn subtract_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
-    add_exact_polynomials(first, &scale_exact_polynomial(second, &Real::from(-1_i8)))
+/// Add the negated second operand with implicit zero padding. Refuse
+/// either scratch row before publishing a polynomial difference.
+fn subtract_exact_polynomials(
+    first: &[Real],
+    second: &[Real],
+) -> Result<Vec<Real>, TryReserveError> {
+    add_exact_polynomials(first, &scale_exact_polynomial(second, &Real::from(-1_i8))?)
 }
 
 /// Eliminate one parameter from a pair of 2D polynomial parametric curves.
@@ -4053,6 +3736,27 @@ fn implicit_component_report(
     }
 }
 
+/// Materialize one exact-size sequence after reserving all its slots.
+fn collect_row<T>(values: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, TryReserveError> {
+    let mut row = reserved_row(values.len())?;
+    row.extend(values);
+    Ok(row)
+}
+
+/// Fill a rectangular coefficient table by cloning one exact zero.
+/// Keep the same scalar construction as the dense nested vector
+/// initialization and check every row independently.
+fn zero_grid(rows: usize, columns: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut grid = reserved_row(rows)?;
+    let zero = Real::zero();
+    for _ in 0..rows {
+        let mut row = reserved_row(columns)?;
+        row.resize(columns, zero.clone());
+        grid.push(row);
+    }
+    Ok(grid)
+}
+
 /// Regroup a ragged bivariate power basis by fiber power. Missing coefficients on transposition are exact zeros.
 /// Retaining the second axis keeps the original ragged lengths.
 /// Check the outer table and each owned row before specialization.
@@ -4080,140 +3784,6 @@ pub(crate) fn fiber_coefficient_polynomials(
     }
 }
 
-/// Check both authored equations against D(r)·l − N(r). An inexact
-/// quotient rejects this candidate. A refused fiber row stops the search.
-fn divide_rational_component(
-    [first, second]: [&BivariatePolynomial; 2],
-    numerator: &[Real],
-    denominator: &[Real],
-    retained_parameter: CurveResultantParameter,
-) -> Result<[BivariatePolynomial; 2], BivariatePolynomialComponentStatus> {
-    let divide = |polynomial| {
-        let fibers = fiber_coefficient_polynomials(polynomial, retained_parameter)
-            .map_err(|_| BivariatePolynomialComponentStatus::StorageUnavailable)?;
-        Ok(divide_bivariate_by_rational_component(
-            fibers,
-            numerator,
-            denominator,
-            retained_parameter,
-        ))
-    };
-    match (divide(first)?, divide(second)?) {
-        (Some(a), Some(b)) => Ok([a, b]),
-        _ => Err(BivariatePolynomialComponentStatus::DivisionFailed),
-    }
-}
-
-/// Divide in descending lifted powers by D(r)·l − N(r). Each quotient must exist in the
-/// retained polynomial ring and the constant remainder must vanish.
-fn divide_bivariate_by_rational_component(
-    mut fibers: Vec<Vec<Real>>,
-    numerator: &[Real],
-    denominator: &[Real],
-    retained_parameter: CurveResultantParameter,
-) -> Option<BivariatePolynomial> {
-    while fibers
-        .last()
-        .is_some_and(|fiber| exact_polynomial_is_zero(fiber))
-    {
-        fibers.pop();
-    }
-    if fibers.is_empty() {
-        return Some(BivariatePolynomial::new(vec![vec![Real::zero()]]));
-    }
-    if fibers.len() < 2 || exact_polynomial_is_zero(denominator) {
-        return None;
-    }
-
-    // For C(r,l)=D(r)l-N(r) and E=CQ, coefficient comparison gives
-    // E_m=D Q_(m-1), E_k=D Q_(k-1)-N Q_k, and E_0=-N Q_0.
-    // Descending recurrence avoids fraction-field arithmetic: every division
-    // is exact in the retained-parameter polynomial ring or the report fails.
-    let quotient_degree = fibers.len() - 2;
-    let mut quotient = vec![vec![Real::zero()]; quotient_degree + 1];
-    quotient[quotient_degree] =
-        divide_polynomial_exact(fibers[quotient_degree + 1].clone(), denominator)?;
-    for lifted_power in (1..=quotient_degree).rev() {
-        let dividend = add_exact_polynomials(
-            &fibers[lifted_power],
-            &multiply_exact_polynomials(numerator, &quotient[lifted_power]),
-        );
-        quotient[lifted_power - 1] = divide_polynomial_exact(dividend, denominator)?;
-    }
-    let remainder = add_exact_polynomials(
-        &fibers[0],
-        &multiply_exact_polynomials(numerator, &quotient[0]),
-    );
-    if !exact_polynomial_is_zero(&remainder) {
-        return None;
-    }
-    Some(bivariate_from_fiber_coefficients(
-        quotient,
-        retained_parameter,
-    ))
-}
-
-/// Restore a canonical first-by-second coefficient grid from polynomial coefficients
-/// indexed by lifted power.
-fn bivariate_from_fiber_coefficients(
-    fibers: Vec<Vec<Real>>,
-    retained_parameter: CurveResultantParameter,
-) -> BivariatePolynomial {
-    match retained_parameter {
-        CurveResultantParameter::Second => canonical_exact_bivariate(fibers),
-        CurveResultantParameter::First => {
-            let retained_count = fibers.iter().map(Vec::len).max().unwrap_or(0);
-            let mut coefficients = vec![vec![Real::zero(); fibers.len()]; retained_count];
-            for (lifted_power, fiber) in fibers.into_iter().enumerate() {
-                for (retained_power, coefficient) in fiber.into_iter().enumerate() {
-                    coefficients[retained_power][lifted_power] = coefficient;
-                }
-            }
-            canonical_exact_bivariate(coefficients)
-        }
-    }
-}
-
-/// Remove common retained-variable content from nonzero fiber coefficients and normalize
-/// the leading scalar. Return None when a required quotient, inverse, or nonzero
-/// component is unavailable.
-pub(crate) fn primitive_common_fiber_component(
-    mut fibers: Vec<Vec<Real>>,
-    retained_parameter: CurveResultantParameter,
-) -> Option<BivariatePolynomial> {
-    for fiber in &mut fibers {
-        while fiber.len() > 1 && fiber.last().is_some_and(exact_real_is_zero) {
-            fiber.pop();
-        }
-    }
-    let mut nonzero = fibers
-        .iter()
-        .filter(|fiber| !exact_polynomial_is_zero(fiber));
-    let mut content = nonzero.next()?.clone();
-    for fiber in nonzero {
-        content = polynomial_gcd(content, fiber.clone(), hyperlimit::PredicatePolicy::STRICT)?;
-        if exact_unit_polynomial(&content) {
-            break;
-        }
-    }
-    if !exact_unit_polynomial(&content) && !exact_polynomial_is_zero(&content) {
-        for fiber in &mut fibers {
-            if !exact_polynomial_is_zero(fiber) {
-                *fiber = divide_polynomial_exact(fiber.clone(), &content)?;
-            }
-        }
-    }
-    let mut component = bivariate_from_fiber_coefficients(fibers, retained_parameter);
-    let (_, _, leading) = leading_bivariate_term(&component.coefficients)?;
-    if leading != Real::one() {
-        let reciprocal = strict_reciprocal(&leading)?;
-        for coefficient in component.coefficients.iter_mut().flatten() {
-            *coefficient *= &reciprocal;
-        }
-    }
-    (!exact_bivariate_is_zero(&component)).then_some(component)
-}
-
 /// Removes the greatest univariate content on the retained axis exactly.
 ///
 /// The returned bivariate polynomial has the same non-identically-zero
@@ -4221,7 +3791,8 @@ pub(crate) fn primitive_common_fiber_component(
 /// complete lifted fiber vanish are saturated away. All coefficient GCDs and
 /// divisions are replayed with exact [`Real`] arithmetic under `STRICT`.
 /// This optional interface returns `None` both when construction fails
-/// and when regrouping coefficients cannot reserve a table or row.
+/// and when regrouping coefficients, removing content or restoring
+/// the original axes cannot reserve a table or row.
 pub fn primitive_bivariate_fiber_component_exact(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -4230,6 +3801,7 @@ pub fn primitive_bivariate_fiber_component_exact(
         fiber_coefficient_polynomials(polynomial, retained_parameter).ok()?,
         retained_parameter,
     )
+    .ok()
 }
 
 /// Returns the monic exact GCD of two univariate polynomials.
@@ -4276,16 +3848,31 @@ pub fn divide_bivariate_polynomial_exact(
     dividend: &BivariatePolynomial,
     divisor: &BivariatePolynomial,
 ) -> Option<BivariatePolynomial> {
+    divide_bivariate_for_proof(dividend, divisor).ok().flatten()
+}
+
+/// Collect the exact quotient only on a complete division. An absent
+/// quotient declines divisibility. A refused row stops the caller.
+pub(crate) fn divide_bivariate_for_proof(
+    dividend: &BivariatePolynomial,
+    divisor: &BivariatePolynomial,
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
     let mut quotient = Vec::new();
-    if !divide_bivariate_into(dividend, divisor, Some(&mut quotient)).ok()? {
-        return None;
+    if !divide_bivariate_into(dividend, divisor, Some(&mut quotient))? {
+        return Ok(None);
     }
-    trim_bivariate_rows(&mut quotient);
-    if quotient.is_empty() {
-        quotient.try_reserve_exact(1).ok()?;
-        quotient.push(crate::root_isolation::copy_row(&[Real::zero()]).ok()?);
+    finish_bivariate(quotient).map(Some)
+}
+
+/// Trim certified zero tails and store one scalar for the zero
+/// polynomial. Reserve the replacement row before returning it.
+fn finish_bivariate(mut rows: Vec<Vec<Real>>) -> Result<BivariatePolynomial, TryReserveError> {
+    trim_bivariate_rows(&mut rows);
+    if rows.is_empty() {
+        rows.try_reserve_exact(1)?;
+        rows.push(crate::root_isolation::copy_row(&[Real::zero()])?);
     }
-    Some(BivariatePolynomial::new(quotient))
+    Ok(BivariatePolynomial::new(rows))
 }
 
 /// Cancel leading terms in lexicographic order. Store their scales
@@ -4375,16 +3962,8 @@ fn leading_bivariate_term(coefficients: &[Vec<Real>]) -> Option<(usize, usize, R
 
 /// Add like powers with zero padding and drop trailing certified zeros while retaining a
 /// scalar coefficient for a nonempty zero sum.
-fn add_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
-    add_into(
-        Vec::with_capacity(first.len().max(second.len())),
-        first,
-        second,
-    )
-}
-
-/// Fill the reserved row in operand order and trim certified high zeros.
-fn add_into(mut sum: Vec<Real>, first: &[Real], second: &[Real]) -> Vec<Real> {
+fn add_exact_polynomials(first: &[Real], second: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+    let mut sum = reserved_row(first.len().max(second.len()))?;
     sum.resize(first.len().max(second.len()), Real::zero());
     for (target, coefficient) in sum.iter_mut().zip(first) {
         *target += coefficient;
@@ -4395,35 +3974,24 @@ fn add_into(mut sum: Vec<Real>, first: &[Real], second: &[Real]) -> Vec<Real> {
     while sum.len() > 1 && sum.last().is_some_and(exact_real_is_zero) {
         sum.pop();
     }
-    sum
+    Ok(sum)
 }
 
 /// Convolve the two power-basis sequences and trim provably zero leading terms. An empty
 /// operand produces the zero polynomial.
-fn multiply_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
-    multiply_into(
-        Vec::with_capacity(product_length(first, second)),
-        first,
-        second,
-    )
-}
-
-/// Number of product slots before trimming. Each input slice fits in a
-/// Real allocation, and the zero product occupies one slot.
-fn product_length(first: &[Real], second: &[Real]) -> usize {
-    if first.is_empty() || second.is_empty() {
+fn multiply_exact_polynomials(
+    first: &[Real],
+    second: &[Real],
+) -> Result<Vec<Real>, TryReserveError> {
+    let length = if first.is_empty() || second.is_empty() {
         1
     } else {
-        first.len() + second.len() - 1
-    }
-}
-
-/// Convolve into a previously reserved row, keeping one zero when
-/// either operand is empty.
-fn multiply_into(mut product: Vec<Real>, first: &[Real], second: &[Real]) -> Vec<Real> {
-    product.resize(product_length(first, second), Real::zero());
+        first.len().saturating_add(second.len() - 1)
+    };
+    let mut product = reserved_row(length)?;
+    product.resize(length, Real::zero());
     if first.is_empty() || second.is_empty() {
-        return product;
+        return Ok(product);
     }
     for (first_power, first_coefficient) in first.iter().enumerate() {
         for (second_power, second_coefficient) in second.iter().enumerate() {
@@ -4433,18 +4001,31 @@ fn multiply_into(mut product: Vec<Real>, first: &[Real], second: &[Real]) -> Vec
     while product.len() > 1 && product.last().is_some_and(exact_real_is_zero) {
         product.pop();
     }
-    product
+    Ok(product)
 }
 
-/// Return the constant and linear minors of the order-one subresultant for two fibers of
-/// degree greater than one.
-fn first_subresultant_coefficients(
-    first: &[Real],
-    second: &[Real],
-    min_precision: i32,
-) -> Result<[Real; 2], BareissError> {
-    let coefficients = subresultant_coefficients(first, second, 1, min_precision)?;
-    Ok([coefficients[0].clone(), coefficients[1].clone()])
+/// Reserve the node values of each coefficient before evaluating any
+/// minors. The lengths start at zero and grow together as nodes pass.
+fn sample_rows(height: usize, width: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut rows = reserved_row(height)?;
+    for _ in 0..height {
+        rows.push(reserved_row(width)?);
+    }
+    Ok(rows)
+}
+
+/// Keep a failed matrix reservation distinct from a determinant failure.
+enum MinorFailure {
+    /// Unable to reserve the table or one of its coefficient rows.
+    StorageUnavailable,
+    /// The determinant solver returned a diagnostic.
+    Determinant(#[doc = "Underlying failure of the scalar determinant."] BareissError),
+}
+impl From<TryReserveError> for MinorFailure {
+    /// Stop before using an incomplete minor or coefficient table.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 /// Compute each coefficient of a positive, nonterminal subresultant as a Bareiss
@@ -4454,7 +4035,7 @@ fn subresultant_coefficients(
     second: &[Real],
     order: usize,
     min_precision: i32,
-) -> Result<Vec<Real>, BareissError> {
+) -> Result<Vec<Real>, MinorFailure> {
     let first_degree = first.len() - 1;
     let second_degree = second.len() - 1;
     debug_assert!(order > 0);
@@ -4463,7 +4044,7 @@ fn subresultant_coefficients(
     let column_count = first_degree + second_degree - order;
     let first_row_count = second_degree - order;
     let second_row_count = first_degree - order;
-    let mut matrix = vec![vec![Real::zero(); column_count]; row_count];
+    let mut matrix = zero_grid(row_count, column_count)?;
     for (row, matrix_row) in matrix.iter_mut().take(first_row_count).enumerate() {
         for (power, coefficient) in first.iter().enumerate() {
             matrix_row[row + first_degree - power] = coefficient.clone();
@@ -4480,20 +4061,20 @@ fn subresultant_coefficients(
         }
     }
 
-    let mut coefficients = vec![Real::zero(); order + 1];
+    let mut coefficients = reserved_row(order + 1)?;
+    coefficients.resize(order + 1, Real::zero());
     for (power, coefficient) in coefficients.iter_mut().enumerate() {
         let last_column = column_count - 1 - power;
-        let minor = matrix
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .take(row_count - 1)
-                    .chain(std::iter::once(&row[last_column]))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        *coefficient = determinant_bareiss(&minor, min_precision)?.determinant;
+        let mut minor = reserved_row(row_count)?;
+        for row in &matrix {
+            let mut entries = reserved_row(row_count)?;
+            entries.extend_from_slice(&row[..row_count - 1]);
+            entries.push(row[last_column].clone());
+            minor.push(entries);
+        }
+        *coefficient = determinant_bareiss(&minor, min_precision)
+            .map_err(MinorFailure::Determinant)?
+            .determinant;
     }
     Ok(coefficients)
 }
@@ -4524,27 +4105,6 @@ fn signed_cofactor(
     } else {
         -determinant
     })
-}
-
-/// Pair distinct nodes with their exact ordinates and recover a trimmed polynomial.
-/// Unequal lengths and unsuccessful interpolation give None.
-fn interpolate_parameter_values(
-    parameters: &[Real],
-    values: &[Real],
-    min_precision: i32,
-) -> Option<Vec<Real>> {
-    if parameters.len() != values.len() {
-        return None;
-    }
-    let samples = parameters
-        .iter()
-        .zip(values)
-        .map(|(parameter_value, resultant)| PolynomialSample {
-            parameter_value: parameter_value.clone(),
-            value: resultant.clone(),
-        })
-        .collect::<Vec<_>>();
-    interpolate_samples(&samples, min_precision).ok()
 }
 
 /// Record an unresolved coefficient before a projected degree or polynomial could be
@@ -4754,7 +4314,16 @@ fn trim_bivariate_rows(coefficients: &mut Vec<Vec<Real>>) {
 /// Trim certified zero row tails and trailing empty rows and planes, retaining a scalar
 /// zero tensor if all terms disappear.
 fn canonical_exact_trivariate(mut coefficients: Vec<Vec<Vec<Real>>>) -> TrivariatePolynomial {
-    for plane in &mut coefficients {
+    trim_trivariate_planes(&mut coefficients);
+    if coefficients.is_empty() {
+        coefficients.push(vec![vec![Real::zero()]]);
+    }
+    TrivariatePolynomial::new(coefficients)
+}
+
+/// Remove only proved zero tails from each axis of an owned tensor.
+fn trim_trivariate_planes(coefficients: &mut Vec<Vec<Vec<Real>>>) {
+    for plane in coefficients.iter_mut() {
         for row in plane.iter_mut() {
             while row.last().is_some_and(exact_real_is_zero) {
                 row.pop();
@@ -4767,10 +4336,6 @@ fn canonical_exact_trivariate(mut coefficients: Vec<Vec<Vec<Real>>>) -> Trivaria
     while coefficients.last().is_some_and(Vec::is_empty) {
         coefficients.pop();
     }
-    if coefficients.is_empty() {
-        coefficients.push(vec![vec![Real::zero()]]);
-    }
-    TrivariatePolynomial::new(coefficients)
 }
 
 /// Recognize a zero grid when every stored entry has a zero proof, including the empty
@@ -5256,48 +4821,35 @@ fn certified_nonzero_degree(
 /// Reuse the owned row when a nonzero leading term already fixes the
 /// length. In particular, a complete symbolic determinant needs no copy.
 #[inline]
-fn trim_trailing_zeroes(coefficients: Vec<Real>, min_precision: i32) -> Result<Vec<Real>, ()> {
-    for (index, coefficient) in coefficients.iter().enumerate().rev() {
-        match coefficient.certified_sign_until(min_precision) {
-            CertifiedRealSign::Known {
-                sign: RealSign::Zero,
-                ..
-            } => {}
-            CertifiedRealSign::Known { .. } if index + 1 == coefficients.len() => {
-                return Ok(coefficients);
-            }
-            CertifiedRealSign::Known { .. } => return Ok(coefficients[..=index].to_vec()),
-            CertifiedRealSign::Unknown { .. } => {
-                return trim_trailing_zeroes_strict_fallback(&coefficients, index, min_precision);
+fn trim_trailing_zeroes(mut coefficients: Vec<Real>, min_precision: i32) -> Result<Vec<Real>, ()> {
+    let mut strict = false;
+    for index in (0..coefficients.len()).rev() {
+        let coefficient = &coefficients[index];
+        if !strict {
+            match coefficient.certified_sign_until(min_precision) {
+                CertifiedRealSign::Known {
+                    sign: RealSign::Zero,
+                    ..
+                } => continue,
+                CertifiedRealSign::Known { .. } => {
+                    coefficients.truncate(index + 1);
+                    return Ok(coefficients);
+                }
+                CertifiedRealSign::Unknown { .. } => strict = true,
             }
         }
-    }
-    if coefficients.len() == 1 {
-        let mut zero = coefficients;
-        zero[0] = Real::zero();
-        return Ok(zero);
-    }
-    Ok(vec![Real::zero()])
-}
-
-/// Resume the descending scan at the first unresolved index using strict sign decisions.
-/// Keep every lower coefficient once a leading nonzero is found.
-#[cold]
-fn trim_trailing_zeroes_strict_fallback(
-    coefficients: &[Real],
-    start: usize,
-    min_precision: i32,
-) -> Result<Vec<Real>, ()> {
-    for (index, coefficient) in coefficients[..=start].iter().enumerate().rev() {
         match crate::policy_division::strict_sign_after_refinement(coefficient, min_precision) {
             Some(RealSign::Zero) => {}
-            Some(RealSign::Negative | RealSign::Positive) => {
-                return Ok(coefficients[..=index].to_vec());
+            Some(_) => {
+                coefficients.truncate(index + 1);
+                return Ok(coefficients);
             }
             None => return Err(()),
         }
     }
-    Ok(vec![Real::zero()])
+    coefficients.clear();
+    coefficients.push(Real::zero());
+    Ok(coefficients)
 }
 
 /// Require at least one stored coefficient for each homogeneous numerator and the weight
@@ -5344,38 +4896,37 @@ fn rational_cross_equation(
 }
 
 /// Evaluate one axis by Horner substitution and return the untrimmed polynomial in the
-/// other axis, treating missing ragged entries as zero.
+/// other axis, treating missing ragged entries as zero. Refuse the
+/// output row before evaluating any coefficient.
 fn evaluate_bivariate_at_retained_parameter(
     polynomial: &BivariatePolynomial,
     parameter: &Real,
     retained_parameter: CurveResultantParameter,
-) -> Vec<Real> {
+) -> Result<Vec<Real>, TryReserveError> {
     match retained_parameter {
         CurveResultantParameter::First => {
-            let coefficient_count = polynomial
+            let count = polynomial
                 .coefficients
                 .iter()
                 .map(Vec::len)
                 .max()
                 .unwrap_or(0);
-            (0..coefficient_count)
-                .map(|second_power| {
-                    polynomial
-                        .coefficients
-                        .iter()
-                        .rev()
-                        .fold(Real::zero(), |value, row| {
-                            value * parameter
-                                + row.get(second_power).cloned().unwrap_or_else(Real::zero)
-                        })
-                })
-                .collect()
+            collect_row((0..count).map(|power| {
+                polynomial
+                    .coefficients
+                    .iter()
+                    .rev()
+                    .fold(Real::zero(), |value, row| {
+                        value * parameter + row.get(power).cloned().unwrap_or_else(Real::zero)
+                    })
+            }))
         }
-        CurveResultantParameter::Second => polynomial
-            .coefficients
-            .iter()
-            .map(|row| eval_univariate(row, parameter))
-            .collect(),
+        CurveResultantParameter::Second => collect_row(
+            polynomial
+                .coefficients
+                .iter()
+                .map(|row| eval_univariate(row, parameter)),
+        ),
     }
 }
 
@@ -5389,122 +4940,22 @@ fn eval_univariate(coefficients: &[Real], value: &Real) -> Real {
     result
 }
 
-/// Why exact interpolation could not publish a trimmed polynomial.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InterpolationFailure {
-    /// A divided difference had no exact quotient.
-    Division,
-    /// The interpolant exists, but a trailing coefficient's zero status is
-    /// undecided, so its degree cannot be certified.
-    UndecidedCoefficient,
-}
-
-/// Preserve the distinction between an unavailable divided difference and an undecidable
-/// leading coefficient in the tensor report.
-const fn trivariate_interpolation_status(
-    failure: InterpolationFailure,
-) -> TrivariateConstraintResultantStatus {
-    match failure {
-        InterpolationFailure::Division => {
-            TrivariateConstraintResultantStatus::InterpolationDivisionFailed
-        }
-        InterpolationFailure::UndecidedCoefficient => {
-            TrivariateConstraintResultantStatus::UndecidedCoefficient
-        }
-    }
-}
-
-/// Recover ascending coefficients from distinct nodes, then certify the interpolation
-/// degree by trimming only proved leading zeros.
-fn interpolate_samples(
-    samples: &[PolynomialSample],
-    min_precision: i32,
-) -> Result<Vec<Real>, InterpolationFailure> {
-    trim_trailing_zeroes(interpolate_samples_untrimmed(samples)?, min_precision)
-        .map_err(|_| InterpolationFailure::UndecidedCoefficient)
-}
-
 /// Interpolates exact values at the nodes `0, 1, ..., n - 1` by divided
 /// differences, keeping all `n` coefficients including trailing zeros.
+/// Returns `None` on an unavailable sample or coefficient row or
+/// unproved division. An empty sequence yields an empty row.
 pub fn interpolate_integer_node_samples(values: &[Real]) -> Option<Vec<Real>> {
-    let samples = values
-        .iter()
-        .enumerate()
-        .map(|(node, value)| PolynomialSample {
-            parameter_value: Real::from(node as u64),
-            value: value.clone(),
-        })
-        .collect::<Vec<_>>();
-    interpolate_samples_untrimmed(&samples).ok()
-}
-
-/// Use Newton divided differences on the supplied nodes and restore rational ordinate
-/// content after conversion to powers. Retain trailing zeros and propagate any failed
-/// division.
-fn interpolate_samples_untrimmed(
-    samples: &[PolynomialSample],
-) -> Result<Vec<Real>, InterpolationFailure> {
-    // Divided differences retain the exact sampled polynomial on arbitrary
-    // distinct nodes, including grids with omitted degree-drop fibers. Unlike
-    // rebuilding every Lagrange basis, construction takes quadratic work and
-    // linear live storage. Coefficients remain arbitrary exact Real values.
-    // Interpolation is linear in its ordinates. Remove their common rational
-    // content once instead of carrying it through every divided difference;
-    // restore its signed value only after reconstruction. Arbitrary exact
-    // ordinates retain the same general coefficient-field path.
-    let rational_values = samples
-        .iter()
-        .map(|sample| sample.value.exact_rational_ref())
-        .collect::<Option<Vec<_>>>();
-    let (mut differences, scale) = if let Some(values) = rational_values {
-        let integers = Rational::primitive_bigint_ratio(&values);
-        let scale = values
+    let samples = collect_row(
+        values
             .iter()
-            .zip(&integers)
-            .find(|(value, _)| !value.is_zero())
-            .map(|(value, integer)| Real::from(*value / Rational::from_bigint(integer.clone())));
-        (
-            integers
-                .into_iter()
-                .map(|value| Real::from(Rational::from_bigint(value)))
-                .collect::<Vec<_>>(),
-            scale,
-        )
-    } else {
-        (
-            samples.iter().map(|sample| sample.value.clone()).collect(),
-            None,
-        )
-    };
-    for order in 1..samples.len() {
-        for index in (order..samples.len()).rev() {
-            differences[index] = ((&differences[index] - &differences[index - 1])
-                / (&samples[index].parameter_value - &samples[index - order].parameter_value))
-                .map_err(|_| InterpolationFailure::Division)?;
-        }
-    }
-    let mut result = Vec::new();
-    for (sample, coefficient) in samples.iter().zip(differences).rev() {
-        result = multiply_by_linear_factor(result, -sample.parameter_value.clone());
-        result[0] += coefficient;
-    }
-    if let Some(scale) = scale {
-        for coefficient in &mut result {
-            *coefficient *= &scale;
-        }
-    }
-    Ok(result)
-}
-
-/// Multiply by x plus the supplied constant in ascending powers, reserving one extra
-/// coefficient for the Newton interpolation recurrence.
-fn multiply_by_linear_factor(polynomial: Vec<Real>, constant: Real) -> Vec<Real> {
-    let mut result = vec![Real::zero(); polynomial.len() + 1];
-    for (index, coefficient) in polynomial.into_iter().enumerate() {
-        result[index] += coefficient.clone() * constant.clone();
-        result[index + 1] += coefficient;
-    }
-    result
+            .enumerate()
+            .map(|(node, value)| PolynomialSample {
+                parameter_value: Real::from(node as u64),
+                value: value.clone(),
+            }),
+    )
+    .ok()?;
+    interpolate_samples_untrimmed(&samples).ok()
 }
 
 /// Keeps a bounded resultant as the hot schedule while removing its degree

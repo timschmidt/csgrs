@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Component division and interpolation (2026-12-26)
+
+In Hypersolve 0.4.0 add a `StorageUnavailable` arm to exhaustive
+matches on these enums in `hypersolve::curve_resultant`.
+
+- `CurveIntersectionParameterLiftStatus`
+- `TrivariateConstraintResultantStatus`
+- `TrivariateConstraintSubresultantStatus`
+- `TrivariatePolynomialSystemSubresultantStatus`
+
+This also affects fourth-axis reports that reuse the constraint
+statuses. A checked table or coefficient row could not be reserved.
+Discard the attempt and retry the original equations when storage
+is available. Do not try another order or treat missing coefficients
+as a vanishing polynomial. Check `BudgetExhausted` separately.
+
+The existing component and topology storage outcomes now also cover
+refused quotient proofs. Hypercurve forwards a refused parameter lift
+as `UncertaintyReason::StorageUnavailable` and leaves the cache empty.
+The optional integer-node interpolation helper still returns `None`
+when it cannot construct the complete row.
+
 ## Integer polynomial determinants (2026-12-26)
 
 In Hypersolve 0.4.0 add `CurveIntersectionResultantStatus::StorageUnavailable`

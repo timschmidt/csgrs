@@ -8262,6 +8262,11 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
         );
     }
     let resultant = match resultant.status {
+        TrivariateConstraintResultantStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         TrivariateConstraintResultantStatus::BudgetExhausted => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -8323,6 +8328,11 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
         }
         match report.status {
             TrivariateConstraintSubresultantStatus::Constructed => {}
+            TrivariateConstraintSubresultantStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             TrivariateConstraintSubresultantStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,

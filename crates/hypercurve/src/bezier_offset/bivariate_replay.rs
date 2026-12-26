@@ -729,6 +729,9 @@ fn cached_linear_parameter_lifts<'a>(
         if report.status == CurveIntersectionParameterLiftStatus::BudgetExhausted {
             return Err(UncertaintyReason::BudgetExhausted);
         }
+        if report.status == CurveIntersectionParameterLiftStatus::StorageUnavailable {
+            return Err(UncertaintyReason::StorageUnavailable);
+        }
         *cache = Some(report);
     }
     Ok(cache
@@ -946,6 +949,11 @@ pub(super) fn parameter_pair_matches_linear_lift(
     {
         return Ok(Classification::Uncertain(
             UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    if report.status == CurveIntersectionParameterLiftStatus::StorageUnavailable {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
         ));
     }
     if report.status != CurveIntersectionParameterLiftStatus::Constructed

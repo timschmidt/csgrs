@@ -60769,6 +60769,114 @@ Local evidence branch `rustdoc-integer-determinants-20261226` at
 `docs/evidence/2026-12-26-integer-determinants`
 (126 files, 819,636 bytes, digest `f240ab57bca352b2d8485e7b0f009e05097a5b5af8359273adf091b49b7b3bee`).
 
+## Component division and interpolation (26 December 2026)
+
+**Scope.** Started at `002f12cb292083ea8144b00f3192e129c075c2b8`.
+P6, P10–P11, P14, P19–P20 and P35–P37 govern exact factor
+recovery from finite bivariate coefficient grids, elimination with
+a univariate constraint and the use of this evidence for selected
+parameter pairs. Read the following three files in full.
+
+- `crates/hypersolve/src/curve_resultant/component.rs`
+  (`99e2f430490e60a75fc6bc0418af670ec08c5acf8b4902842248077b5a3228c9`).
+  A candidate map D(r)l = N(r) must divide both inputs in descending
+  powers of l with zero remainder. A declined tentative map permits
+  another sign or an implicit factor. Storage failure stops the attempt.
+  The primitive implicit factor removes retained content, restores
+  axis order and normalizes its leading scalar.
+- `crates/hypersolve/src/curve_resultant/interpolation.rs`
+  (`14771e3698e04828e6f7d5d75e94ed7a4e1dbce2b7849fb87dd8fbfe28db315d`).
+  Newton differences use the actual retained nodes, including gaps
+  at degree drops. Restore the signed rational scale. Keep padding
+  for the integer-node helper and certify the degree before trimming
+  a reported polynomial. The ascending recurrence carries the old
+  coefficient into the next power within one reserved row.
+- `crates/hypersolve/tests/tensor_sign_storage/components.rs`
+  (`7c217dd8bc6137a6ac695e9f6e50762a15f673611a6a5534f82603c628a95c9a`).
+  Refuse individual allocations and require the original exact
+  coefficients on retry, including both residual equations, axis
+  order, scalar signs and padding. For the tangent inputs (v − t)²
+  and v² − 2, elimination gives (t² − 2)² and the first minor
+  polynomial is 2tv − t² − 2.
+
+Other reviews were partial. Traced the sample tables, matrix minors,
+cofactor recovery and public reports in `curve_resultant.rs`, tagged
+norm saturation in `algebraic_tensor_image.rs`, monic GCD, repeated
+factors and event reduction in `bivariate_topology.rs` and its
+multiplicity and vertical children. Followed Hypercurve's selected
+trivariate elimination, recursive quadratic selection, detached lift
+replay and cache insertion.
+
+**Reproduction.** Four parent probes aborted. For u − t and
+(u − t)(1 + u⁵), the quotient table and its transpose needed 144
+and 288 bytes. For (1 + t)(u − t⁵) and u − t⁵, a seven-term copy
+needed 336 bytes and refusal of a six-term quotient instead gave
+`InterpolationFailed`. For u² − t and (u² − t)(1 + u⁵), a Newton
+step needed 48 bytes. Refusing the sampled integer conversion or
+reconstruction separately still yielded an implicit component.
+The reversed linear pair also returned a GCD after a refused
+divisibility check. All eight layouts now give `StorageUnavailable`.
+Some ordinals changed meaning as copies disappeared. Allocation
+backtraces independently locate the final checks. The 32-bit run
+also exposed a refused divisor clone. Return the owned divisor.
+
+The [migration](../MIGRATIONS.md#component-division-and-interpolation-2026-12-26)
+lists four new status cases. A refused cofactor schedule on y = x³
+and y = 1/2 leaves the cache empty under both policies. A fresh
+attempt certifies the pair. The optional interpolation helper still
+returns `None`. Checked rows do not cover all scalar magnitudes,
+raw sample tensors, determinant internals or caller-owned copies.
+The [tradeoff record](feature-tradeoffs.md#component-division-and-interpolation-26-december-2026)
+includes the measured tensor and cofactor cost. An intermediate
+in-place scale changed three dispatch traces. Permanent tests
+distinguish ordinary multiplication from assignment. All ten final
+release reports and complete dispatch traces match the parent.
+
+**Inventory.** Literal documentation moved from 100,145/101,906
+to 100,180/101,941 parsed declarations. All 1,250 block-local
+declarations passed. The unchanged remaining names comprise 1,758
+module references with inner docs in 1,451 files and three README
+inclusions. The 14 changed Rust files have 2,598 literal entries
+and 35 references to documented modules. Repeated interval scans
+agreed on 103 candidates, including five newly indexed functions
+in `algebraic_tensor_image.rs`. Preserved all 440 reviewed records.
+All 13 inventory tests passed.
+
+**Rustdoc checks.** Verified 66 rendered passages and nine expanded
+test descriptions. Private link checks covered 2,358 Hypersolve
+and 4,077 Hypercurve pages with all features, and 2,199 Hypersolve,
+3,913 Hypercurve and 1,694 HyperBREP pages without defaults. Hidden
+test builds passed link checks on 2,456 solver and 68 storage test
+pages. Checked 2,280 and 11 local fields. The expanded test inventories
+found descriptions for all 722 solver, 131 storage and 3,128 curve
+unit or integration tests in the three targets. Among 1,710 solver
+and 15 storage derived methods, raw pages still omit 202 and three
+instances of `core::cmp::Eq::assert_fields_are_eq`. Verified the
+annotated companions separately. Automated checks do not establish
+repository-wide semantic coverage.
+
+**Behavior checks.** All-feature Hypersolve passed 722 unit tests,
+1,444 tests across 114 integration binaries, 14 performance atlas
+example tests and 21 doctests. The modular atlas test passed separately.
+Reran the strengthened storage assertions in debug, release and
+32-bit WASI with 131 tests each, plus 118 without defaults. Targeted
+library tests passed in release (120) and WASI (142).
+Hypercurve passed 140 selected unit tests, four polynomial policy
+tests, the shared-interval crossing test and 230 tests across 16
+integration targets. These include independent quintic endpoint
+incidence, cold replay, retained guards and exact restriction.
+Hyperpath passed 109 tests in `bezier_cells` and `contact_storage`.
+Workspace formatting and patch replay passed. Clippy with warnings
+denied passed for all-feature Hypersolve targets and the Hypercurve
+and HyperBREP libraries and tests. Checked the all-feature Hyperpath,
+HyperBREP and csgrs libraries and all 69 solver and 14 curve fuzz
+binaries. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-component-division-20261226` at
+`15f2656d99a1b78bc9d17b2d654e6648d8437db6` retains
+`docs/evidence/2026-12-26-component-division`
+(179 files, 1,346,503 bytes, digest `d2734454432183c19280f68e5334f0302cb640fa87b5f206b400673ce8115f6e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61261,9 +61369,10 @@ through the parallel coordinate tensor fallbacks, local root cache
 copies and integer interpolation outside the modular filter.
 Follow [selected inverse storage](#selected-inverse-storage-26-december-2026)
 into sign caches, recursive expression copies, positive scaling and
-higher extension inverses. Follow [integer polynomial determinants](#integer-polynomial-determinants-26-december-2026)
-into component content removal, implicit division and output
-conversion in `curve_resultant.rs`. Check optional square-free
+higher extension inverses. Follow [component division and interpolation](#component-division-and-interpolation-26-december-2026)
+into the raw trivariate and quadrivariate sample tensors, axis
+factor division and the scalar cofactor matrix in `curve_resultant.rs`.
+Check optional square-free
 reduction and the constant-image tangent proof in
 `crates/hypercurve/src/polynomial_curve.rs`.
 Check the integer sequence fallback in `root_sign.rs` and storage

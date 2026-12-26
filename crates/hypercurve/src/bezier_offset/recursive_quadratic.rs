@@ -2786,6 +2786,11 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
             config,
         );
         match report.status {
+            TrivariateConstraintResultantStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             TrivariateConstraintResultantStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `StorageUnavailable` on parameter lifts and on trivariate
+  constraint and system elimination reports. Component discovery
+  stops if it cannot reserve a checked content, interpolation or
+  quotient row. Retry the original system after restoring storage.
 - Handle `CurveIntersectionResultantStatus::StorageUnavailable` in
   exhaustive matches. A refused symbolic determinant row stops the
   projection before interpolation. A coefficient limit reached in

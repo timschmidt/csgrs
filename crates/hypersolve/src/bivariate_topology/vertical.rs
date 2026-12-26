@@ -2,8 +2,7 @@
 use super::*;
 use crate::bivariate_arithmetic::{bivariate_multiply, polynomial_derivative};
 use crate::curve_resultant::{
-    BivariatePolynomialAxisFactorStatus, divide_bivariate_polynomial_exact,
-    extract_bivariate_polynomial_system_axis_factors,
+    BivariatePolynomialAxisFactorStatus, extract_bivariate_polynomial_system_axis_factors,
 };
 
 /// One whole closed second-coordinate interval at a selected event parameter.
@@ -97,12 +96,14 @@ pub(super) fn decompose(
     if factor.len() <= 1 {
         return Err(BivariateTopologyError::Undecided);
     }
-    let residual = divide_bivariate_polynomial_exact(&equation, &axis_polynomial(&factor))
+    let residual = checked_quotient(&equation, &axis_polynomial(&factor))?
         .ok_or(BivariateTopologyError::Undecided)?;
     // The exact division authority checks the full reconstruction, including
     // original content powers. Its second-axis extraction is not used here.
-    let support =
-        square_free_part(factor.clone(), STRICT).ok_or(BivariateTopologyError::Undecided)?;
+    let support = square_free_events(
+        crate::root_isolation::copy_row(&factor)
+            .map_err(|_| BivariateTopologyError::StorageUnavailable)?,
+    )?;
     // Every vertical root is a projection event even if it is a regular point
     // of the residual curve. Residual arcs are split there before adjacency.
     let mut topology = decompose_finite(&residual, domain, config, Some(&support))?;

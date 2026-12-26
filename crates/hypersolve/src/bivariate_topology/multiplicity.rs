@@ -73,34 +73,41 @@ type Result<T> = std::result::Result<T, BivariateTopologyError>;
 
 /// Normalize coefficients to rationals and remove trailing zeros on both axes.
 fn canonical(polynomial: &BivariatePolynomial) -> Result<BivariatePolynomial> {
-    let mut rows = polynomial
-        .coefficients
-        .iter()
-        .map(|row| {
-            let mut row = row
-                .iter()
-                .map(|value| {
-                    value
-                        .exact_rational_normal_form()
-                        .map(Real::new)
-                        .ok_or(BivariateTopologyError::Undecided)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            while row.last().is_some_and(Real::definitely_zero) {
-                row.pop();
-            }
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let mut rows = factor_row(polynomial.coefficients.len())?;
+    for source in &polynomial.coefficients {
+        let mut row = factor_row(source.len())?;
+        for value in source {
+            row.push(
+                value
+                    .exact_rational_normal_form()
+                    .map(Real::new)
+                    .ok_or(BivariateTopologyError::Undecided)?,
+            );
+        }
+        while row.last().is_some_and(Real::definitely_zero) {
+            row.pop();
+        }
+        rows.push(row);
+    }
     while rows.last().is_some_and(Vec::is_empty) {
         rows.pop();
     }
     Ok(BivariatePolynomial::new(rows))
 }
 
+/// Reserve a factor table or one of its coefficient rows before normalization.
+fn factor_row<T>(length: usize) -> Result<Vec<T>> {
+    crate::integer_interpolation::reserved_row(length)
+        .map_err(|_| BivariateTopologyError::StorageUnavailable)
+}
+
 /// Multiplicative identity for factor accumulation.
-fn one() -> BivariatePolynomial {
-    BivariatePolynomial::new(vec![vec![Real::one()]])
+fn one() -> Result<BivariatePolynomial> {
+    let mut rows = factor_row(1)?;
+    let mut scalar = factor_row(1)?;
+    scalar.push(Real::one());
+    rows.push(scalar);
+    Ok(BivariatePolynomial::new(rows))
 }
 
 /// Detect a scalar or zero after canonical trimming of both axes.
@@ -135,7 +142,7 @@ fn quotient(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
 ) -> Result<BivariatePolynomial> {
-    crate::divide_bivariate_polynomial_exact(first, second)
+    checked_quotient(first, second)?
         .ok_or(BivariateTopologyError::Undecided)
         .and_then(|result| canonical(&result))
 }
@@ -159,20 +166,23 @@ pub(super) fn gcd(
         .map_err(|_| BivariateTopologyError::BudgetExhausted)?;
     let mut pair = [monic(first)?, monic(second)?];
     if pair[0].coefficients.is_empty() {
-        return Ok(pair[1].clone());
+        let [_, rhs] = pair;
+        return Ok(rhs);
     }
     if pair[1].coefficients.is_empty() {
-        return Ok(pair[0].clone());
+        let [lhs, _] = pair;
+        return Ok(lhs);
     }
     if constant(&pair[0]) || constant(&pair[1]) {
-        return Ok(one());
+        return one();
     }
     for (dividend, divisor) in [(0, 1), (1, 0)] {
-        if crate::divide_bivariate_polynomial_exact(&pair[dividend], &pair[divisor]).is_some() {
-            return Ok(pair[divisor].clone());
+        if checked_quotient(&pair[dividend], &pair[divisor])?.is_some() {
+            let [lhs, rhs] = pair;
+            return Ok(if divisor == 0 { lhs } else { rhs });
         }
     }
-    let mut common = one();
+    let mut common = one()?;
     let bounded = CurveIntersectionResultantConfig {
         max_resultant_degree: config.max_projection_degree,
         ..Default::default()
@@ -301,7 +311,7 @@ pub(super) fn factor(
         return Err(BivariateTopologyError::Undecided);
     }
     let mut rebuilt = BivariatePolynomial::new(vec![vec![scale.clone()]]);
-    let mut support = one();
+    let mut support = one()?;
     for factor in &factors {
         support = product(&support, factor.equation())?;
         for _ in 0..factor.exponent {

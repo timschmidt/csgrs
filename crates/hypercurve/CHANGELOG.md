@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected parameter replay propagates storage refusals from cofactor
+  lifts and trivariate elimination. A refused lift leaves the cache
+  available for a fresh attempt.
 - Polynomial curve intersections and selected parameter projections
   preserve `StorageUnavailable` when the solver cannot reserve a
   symbolic determinant table or coefficient row.

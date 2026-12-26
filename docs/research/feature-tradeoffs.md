@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Component division and interpolation (26 December 2026)
+
+Keep the checked component, cofactor and interpolation rows. Refusal
+stops the proof before it can publish partial coefficients or try a
+different factor. Callers with exhaustive matches need to handle
+[four new status cases](../MIGRATIONS.md#component-division-and-interpolation-2026-12-26).
+
+The [audit](rustdoc-audit.md#component-division-and-interpolation-26-december-2026)
+compares ten completed release fixtures with `002f12cb2`. Every
+report and dispatch trace matched. Each call made 4 to 13 fewer
+allocation requests. Peak and retained heap stayed level or fell.
+The largest peak reduction came from the topology GCD, from 2,592
+to 2,112 bytes. The development probe's text shrank by 23,764 bytes.
+
+Median time for three calls fell from 13.31 to 10.88 µs for that
+GCD. The lift rose from 33.20 to 34.81 µs and the three tensor
+fixtures rose by 2.43 to 6.75 µs. Retain the explicit failure
+diagnosis and revisit tensor scratch reuse at the next release.
+These small cases establish neither a general speedup nor a bound
+on scalar storage.
+
 ### Integer polynomial determinants (26 December 2026)
 
 Reserve the coefficient rows of each integer polynomial product and

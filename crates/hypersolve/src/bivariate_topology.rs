@@ -40,7 +40,7 @@ use crate::curve_resultant::{
 use crate::real_interval::{RealInterval, strict_compare_reals};
 use crate::root_isolation::{
     IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
-    refine_isolated_univariate_polynomial_interval, square_free_part,
+    refine_isolated_univariate_polynomial_interval, square_free_for_proof,
 };
 use crate::work_budget::{self, WorkKind};
 
@@ -107,7 +107,7 @@ impl Default for BivariateTopologyConfig {
 /// a rational normal form or an unestablished factorization return `Undecided`.
 /// The projection degree limit and shared work budget apply; they do not bound
 /// total coefficient arithmetic or memory. No partial divisor is returned.
-/// Failure to reserve a checked content or determinant row returns
+/// Failure to reserve a checked content, quotient or determinant row returns
 /// [`BivariateTopologyError::StorageUnavailable`].
 pub fn bivariate_polynomial_gcd(
     first: &BivariatePolynomial,
@@ -510,6 +510,26 @@ fn rational_equation(
     ))
 }
 
+/// A missing quotient can reject one proposed divisor. An unavailable
+/// quotient row must instead stop the entire factor search.
+fn checked_quotient(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+) -> Result<Option<BivariatePolynomial>, BivariateTopologyError> {
+    crate::curve_resultant::divide_bivariate_for_proof(first, second)
+        .map_err(|_| BivariateTopologyError::StorageUnavailable)
+}
+
+/// Remove repeated event powers without discarding a refused proof row.
+fn square_free_events(row: Vec<Real>) -> Result<Vec<Real>, BivariateTopologyError> {
+    square_free_for_proof(row, STRICT).map_err(|error| match error {
+        crate::root_isolation::SturmError::StorageUnavailable => {
+            BivariateTopologyError::StorageUnavailable
+        }
+        _ => BivariateTopologyError::Undecided,
+    })
+}
+
 /// Require a completed resultant before testing for a repeated or
 /// common component. Storage refusal and work exhaustion remain
 /// retryable even when the projected coefficients are absent.
@@ -765,8 +785,7 @@ fn add_projection(
     {
         return Err(BivariateTopologyError::DegreeLimit);
     }
-    *projection = square_free_part(polynomial_multiply(projection, &factor), STRICT)
-        .ok_or(BivariateTopologyError::Undecided)?;
+    *projection = square_free_events(polynomial_multiply(projection, &factor))?;
     Ok(())
 }
 

@@ -107,27 +107,27 @@ fn primitive_first_parameter_component_from_flat_rows(
     retained_count: usize,
     fiber_count: usize,
     coefficients: Vec<Real>,
-) -> Option<BivariatePolynomial> {
+) -> Result<BivariatePolynomial, SturmError> {
     if retained_count == 0
         || fiber_count == 0
-        || retained_count.checked_mul(fiber_count)? != coefficients.len()
+        || retained_count.checked_mul(fiber_count) != Some(coefficients.len())
     {
-        return None;
+        return Err(SturmError::Undecided);
     }
     // The tensor is already owned and row-major in [retained, fiber] order.
     // Move its scalars into the primitive component's fiber-major input rather
     // than nesting them, cloning a transpose, and discarding the first grid.
     let mut fibers = Vec::new();
-    fibers.try_reserve_exact(fiber_count).ok()?;
+    fibers.try_reserve_exact(fiber_count)?;
     for _ in 0..fiber_count {
         let mut fiber = Vec::new();
-        fiber.try_reserve_exact(retained_count).ok()?;
+        fiber.try_reserve_exact(retained_count)?;
         fibers.push(fiber);
     }
     let mut coefficients = coefficients.into_iter();
     for _ in 0..retained_count {
         for fiber in &mut fibers {
-            fiber.push(coefficients.next()?);
+            fiber.push(coefficients.next().expect("validated rectangular shape"));
         }
     }
     debug_assert!(coefficients.next().is_none());
@@ -162,8 +162,9 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// square-freeing a constraint, lifting the tag, reducing a source axis,
 /// removing an independent axis or eliminating a tensor axis returns
 /// [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
-/// Other optional operations, including primitive component extraction,
-/// can still decline without a specific storage diagnosis.
+/// The same status covers the final transpose and primitive
+/// component extraction, including content removal. An inconclusive
+/// arithmetic proof remains `Undecided`.
 pub fn project_selected_tensor_fiber_via_tagged_norm(
     relation: &DenseTensorPolynomial,
     source_roots: &[AlgebraicRootRepresentation],
@@ -293,10 +294,16 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     let [tag_count, target_count] = dimensions.as_slice() else {
         return projection_report(AlgebraicFiberProjectionStatus::Undecided);
     };
-    let Some(primitive) =
-        primitive_first_parameter_component_from_flat_rows(*tag_count, *target_count, coefficients)
-    else {
-        return projection_report(AlgebraicFiberProjectionStatus::Undecided);
+    let primitive = match primitive_first_parameter_component_from_flat_rows(
+        *tag_count,
+        *target_count,
+        coefficients,
+    ) {
+        Ok(primitive) => primitive,
+        Err(SturmError::StorageUnavailable) => {
+            return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
+        }
+        Err(_) => return projection_report(AlgebraicFiberProjectionStatus::Undecided),
     };
     let first_constraint = constraints
         .into_iter()
@@ -2032,12 +2039,16 @@ mod tests {
         );
         let flat = rows.into_iter().flatten().collect();
         assert_eq!(
-            primitive_first_parameter_component_from_flat_rows(3, 4, flat),
-            expected
+            primitive_first_parameter_component_from_flat_rows(3, 4, flat).unwrap(),
+            expected.unwrap()
         );
-        assert!(primitive_first_parameter_component_from_flat_rows(0, 4, Vec::new()).is_none());
-        assert!(
-            primitive_first_parameter_component_from_flat_rows(2, 2, vec![Real::one()]).is_none()
+        assert_eq!(
+            primitive_first_parameter_component_from_flat_rows(0, 4, Vec::new()),
+            Err(SturmError::Undecided)
+        );
+        assert_eq!(
+            primitive_first_parameter_component_from_flat_rows(2, 2, vec![Real::one()]),
+            Err(SturmError::Undecided)
         );
     }
 
