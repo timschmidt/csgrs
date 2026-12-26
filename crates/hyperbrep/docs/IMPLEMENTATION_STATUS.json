@@ -9,7 +9,7 @@
     "greenfield": true,
     "breaking_changes": true,
     "compatibility_shims": false,
-    "scope": "Original greenfield design. Current public modeling names follow the repository deprecation and migration rules.",
+    "scope": "Before release, update public modeling names and all callers together. Version archive changes separately.",
     "migration_ledger": "../../../docs/MIGRATIONS.md"
   },
   "baseline": {

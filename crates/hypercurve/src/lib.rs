@@ -868,9 +868,6 @@ pub use split::ContourSplitMarkers;
 /// Pair a segment-local cut with its geometric point.
 ///
 pub use split::SegmentSplitMarker;
-/// Order a cut within the local chart of a native segment.
-///
-pub use split::SegmentSplitPoint;
 /// Traverse a completed contour skeleton by its indexed nodes and arcs.
 ///
 pub use straight_skeleton::StraightSkeleton2;

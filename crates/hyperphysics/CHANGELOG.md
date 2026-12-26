@@ -12,17 +12,10 @@
   horizon reports retain Hyperdynamics certificates and typed rejected attempts.
   Existing discrete Euler replay is unchanged.
 
-### Deprecated
-
-- Use `FluidFixture3::particle_totals` and `FluidParticleTotals3` to sum one
-  particle snapshot. The old `conservation_report` method and
-  `FluidConservationReport3` alias remain available for one release.
-- Use `StepReplayReport3::symplectic_euler_replay` for the velocity-first
-  update. The deprecated `explicit_euler_replay` keeps its original policy
-  label and arithmetic for one release.
-
 ### Breaking
 
+- Use `FluidFixture3::particle_totals` and `FluidParticleTotals3` to sum one
+  particle snapshot. Velocity-first steps use `SymplecticEulerReplay`.
 - Handle `PhysicsError::GjkWorkDenied` when the enclosing work scope refuses
   a query at entry, around a later support pair or before publication.
   Projection refusals still use `SimplexProjection(WorkDenied(_))`. Both
@@ -85,8 +78,7 @@
   `hypermesh::TriangleMesh` and returns Hypermesh's error if polygon-soup
   preparation fails.
 - `StepReplayReport3::symplectic_euler_replay` names the velocity-first
-  (symplectic) Euler update that `explicit_euler_replay` has always performed.
-  `explicit_euler_replay` keeps its policy label and results.
+  (symplectic) Euler update.
 - `BeerLambertSlabReport::transmittance` evaluates `exp(-optical_depth)` as an
   exact real on demand after checking the current depth is nonnegative.
 - `dispatch-trace` feature, which forwards the exact-dispatch instrumentation

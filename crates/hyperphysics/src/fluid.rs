@@ -148,13 +148,6 @@ pub struct FluidParticleTotals3 {
     pub status: FluidReportStatus,
 }
 
-/// Historical name for the mass and momentum totals of one snapshot.
-#[deprecated(
-    since = "0.3.0",
-    note = "use FluidParticleTotals3 for one particle snapshot"
-)]
-pub type FluidConservationReport3 = FluidParticleTotals3;
-
 impl FluidMaterial {
     /// Require positive rest density, then nonnegative viscosity. An unresolved
     /// density sign carries its native decision stage and refinement request.
@@ -245,15 +238,6 @@ impl FluidFixture3 {
     pub fn with_boundary(mut self, boundary: FluidBoundary3) -> Self {
         self.boundaries.push(boundary);
         self
-    }
-
-    /// Return the same snapshot totals as [`Self::particle_totals`].
-    #[deprecated(
-        since = "0.3.0",
-        note = "use particle_totals(). This sums one snapshot"
-    )]
-    pub fn conservation_report(&self) -> FluidParticleTotals3 {
-        self.particle_totals()
     }
 
     /// Sum the current particle masses and mass-weighted velocities in stored

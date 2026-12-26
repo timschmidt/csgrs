@@ -17,10 +17,8 @@ use hyperreal::{Rational, Real};
 use rug::{Float, Integer, Rational as GmpRational};
 use std::{collections::BTreeSet, fs, path::Path};
 
-/// Public names with representation-specific contracts or a documented benchmarked alias.
+/// Public names with representation-specific contracts.
 const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
-    // Deprecated forwarding name for the benchmarked is_small_for_square_extraction predicate.
-    "extract_square_will_succeed",
     // Cancellation and formatting-framework hooks.
     "abort",
     "abort_signal",
@@ -70,7 +68,6 @@ const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
     "div_rem_magnitudes_barrett_candidate",
     // Structural facts, retained exact values, and exact-set schedules.
     "affine_plane3_coefficients_known_dyadic",
-    "best_sign",
     "checked_exact_integer_cross_difference_quotient",
     "checked_exact_integer_scaled_difference",
     "checked_exact_integer_quotient",

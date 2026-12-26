@@ -6336,12 +6336,7 @@ mod tests {
 
         let value = Real::irrational_from_computable(opaque_positive);
         assert_eq!(f64::from(value.clone()), 0.0);
-        #[allow(
-            deprecated,
-            reason = "pin the legacy projection during its compatibility release"
-        )]
-        let legacy_sign = value.best_sign();
-        assert_eq!(legacy_sign, num::bigint::Sign::NoSign);
+        assert_eq!(value.certified_sign_until(-2000).sign(), None);
         assert_eq!(
             value.certified_sign_until(-2000),
             CertifiedRealSign::Unknown {

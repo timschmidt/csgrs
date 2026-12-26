@@ -11,7 +11,7 @@
 
 - Handle `GpValidationIssue::DivisionFailed(problem)` in exhaustive matches.
   Both evaluators now distinguish a proved zero divisor from an unresolved
-  nonzero check. They no longer return the deprecated `UnsupportedDivision`.
+  nonzero check.
 
 - `hill_climb_exact` and `evaluate_candidate_with_oracle` now return
   `Result<_, CandidateReportMismatch>`. Both check the subject of each

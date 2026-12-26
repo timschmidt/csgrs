@@ -21,8 +21,6 @@ use crate::{PhysicsError, PhysicsResult};
 /// Solver or co-simulation policy used to generate a step proposal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IntegrationPolicy {
-    /// Legacy label for the velocity-first Euler replay exposed by the original API.
-    ExplicitEulerReplay,
     /// Exact force accumulation plus velocity-first symplectic Euler replay.
     SymplecticEulerReplay,
     /// Symplectic or variational integrator proposal.
@@ -144,34 +142,6 @@ impl ForceAccumulator3 {
 }
 
 impl StepReplayReport3 {
-    /// Builds the legacy exact velocity-first Euler replay for one point mass.
-    ///
-    /// Despite the historical method name and policy label, the retained update
-    /// has always used `v_{n+1}` for the position step and is therefore the
-    /// velocity-first symplectic Euler scheme. New callers should prefer
-    /// [`Self::symplectic_euler_replay`]; this entry point preserves existing
-    /// report identity and numerical behavior.
-    #[deprecated(
-        since = "0.3.0",
-        note = "use symplectic_euler_replay(). Both methods update velocity first"
-    )]
-    pub fn explicit_euler_replay(
-        mass: Real,
-        dt: Real,
-        initial_position: Vector3,
-        initial_velocity: Vector3,
-        forces: &ForceAccumulator3,
-    ) -> PhysicsResult<Self> {
-        Self::velocity_first_euler_replay(
-            IntegrationPolicy::ExplicitEulerReplay,
-            mass,
-            dt,
-            initial_position,
-            initial_velocity,
-            forces,
-        )
-    }
-
     /// Builds an exact velocity-first symplectic Euler replay for one point mass.
     ///
     /// The certified kernel is `v_{n+1} = v_n + (F/m)dt` followed by
@@ -181,25 +151,6 @@ impl StepReplayReport3 {
     /// division retains its scalar cause. The result carries the summed
     /// force. Keep the accumulator for individual source records.
     pub fn symplectic_euler_replay(
-        mass: Real,
-        dt: Real,
-        initial_position: Vector3,
-        initial_velocity: Vector3,
-        forces: &ForceAccumulator3,
-    ) -> PhysicsResult<Self> {
-        Self::velocity_first_euler_replay(
-            IntegrationPolicy::SymplecticEulerReplay,
-            mass,
-            dt,
-            initial_position,
-            initial_velocity,
-            forces,
-        )
-    }
-
-    /// Admit mass and time step before sharing their quotient across the force vector.
-    fn velocity_first_euler_replay(
-        policy: IntegrationPolicy,
         mass: Real,
         dt: Real,
         initial_position: Vector3,
@@ -219,7 +170,7 @@ impl StepReplayReport3 {
         let diagnostics =
             SystemDiagnostics3::from_positive_mass_velocity(&mass, &proposed_velocity)?;
         Ok(Self {
-            policy,
+            policy: IntegrationPolicy::SymplecticEulerReplay,
             couplings: Vec::new(),
             dt,
             initial_position,

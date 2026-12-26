@@ -3,8 +3,7 @@
 ## [0.5.0] - Unreleased
 
 - Added `RingEvenOddReport::replay` for qualified comparison with direct
-  or indexed walks. Deprecated the result-only `validate_against_sources`
-  method on this report. Local validation now checks that neighboring
+  or indexed walks. Local validation now checks that neighboring
   edges agree on the shared endpoint's height relative to the query.
 
 - Added `RingView::turns` and `RingView::report` for direct and indexed
@@ -36,7 +35,7 @@
 
 - Box and plane support-DOP reports now expose `replay` for local evidence
   or source comparison. It preserves uncertainty and qualifies both success
-  and mismatch. The result-only validators are deprecated for one release.
+  and mismatch.
 
 - Halfspace replay checks active-plane incidence and reclassifies the source
   constraints when an infeasible report lacks a certificate. Farkas replay

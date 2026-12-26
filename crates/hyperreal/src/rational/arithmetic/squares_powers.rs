@@ -419,17 +419,6 @@ impl Rational {
             && self.denominator.bits() < Self::EXTRACT_SQUARE_MAX_LEN
     }
 
-    /// Compatibility spelling for [`Self::is_small_for_square_extraction`].
-    /// This tests stored operand widths. Use [`Self::perfect_nth_root`] with
-    /// degree two when the question is whether an exact rational square root exists.
-    #[deprecated(
-        since = "0.14.0",
-        note = "use is_small_for_square_extraction for the size hint or perfect_nth_root(2) for an exact root"
-    )]
-    pub fn extract_square_will_succeed(&self) -> bool {
-        self.is_small_for_square_extraction()
-    }
-
     /// Return an exact rational real `n`th root, if one exists and `n > 0`.
     ///
     /// Both reduced magnitudes must be perfect `n`th powers. Negative inputs

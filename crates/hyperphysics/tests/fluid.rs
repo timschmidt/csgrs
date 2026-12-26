@@ -109,10 +109,6 @@ fn particle_totals_describe_one_snapshot_and_preserve_legacy_reads() {
     assert_eq!(second.total_momentum, v(0, 0, 0));
     assert_eq!(first.status, FluidReportStatus::Exact);
     assert_eq!(second.status, FluidReportStatus::Exact);
-    #[expect(
-        deprecated,
-        reason = "the former type and method must remain usable for one release"
-    )]
-    let legacy: hyperphysics::FluidConservationReport3 = fluid.conservation_report();
-    assert_eq!(legacy, second);
+    let replay: hyperphysics::FluidParticleTotals3 = fluid.particle_totals();
+    assert_eq!(replay, second);
 }

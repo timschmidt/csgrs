@@ -5,17 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Pre-release API changes across the stack (2026-12-26)
+
+Update callers directly. The former names in the entries below identify
+code to change. Remove superseded API names in the same change.
+Versioned data formats keep their own documented replay rules.
+
+Use `SdfPrimitive::scalar_value(point)?` for strict scalar construction.
+Handle `SdfEvaluationError` for invalid domains, undecided branches and
+arithmetic failure. The optional projection and the `try_scalar_value`
+spelling have been removed.
+
 ## Contour events and split evidence (2026-12-26)
 
-Hypercurve 0.4.0 keeps these adapters for one release. The replacement
-constructors return `ExactCurveResult` and work in a function that
+The endpoint constructors return `ExactCurveResult` and work in a function that
 propagates `ExactCurveError`.
 
-| Deprecated call | Replacement |
+| Previous call | Replacement |
 | --- | --- |
 | `event.segment_index(operand)` | `event.source_segment_index(operand)` |
 | `ContourSplitMarkers::with_contour_endpoints(contour)` | `ContourSplitMarkers::endpoints(contour)?` |
 | `ContourSplitMap::with_segment_count(count)` | `ContourSplitMap::endpoints(count)?` |
+| `markers.split_markers()` | `markers.markers()` |
+| `map.split_points()` | `map.parameters()` |
+
+Both iterators borrow their entries. Destructure each parameter entry
+as `(segment_index, param)` with a borrowed `Real`. Use `.count()` for
+the number of visits. Both endpoints of every chart remain visible.
+A preview split line uses its displayed endpoints and carries its source
+range. A collapsed preview chord blocks subdivision with `Unsupported`.
 
 Every event carries both zero-based indices, including an uncertain
 event. Compare the new result directly with an index. When accepting
@@ -36,10 +54,9 @@ overlap still gives a topology error.
 
 ## Retained rational queries (2026-12-26)
 
-Hypercurve 0.4.0 deprecates `CurveParameter2::rational_form_source()`
-for one release. That adapter returns `None` for both a missing recipe
-and a failed copy. Use `parameter.retained_rational_form()?` in a
-function returning `ExactCurveResult`.
+Replace `CurveParameter2::rational_form_source()` with
+`parameter.retained_rational_form()?` in a function returning
+`ExactCurveResult`.
 
 - `None` means the scalar stores no point query. Other representations
   can still denote the same value.
@@ -63,9 +80,7 @@ A missing coefficient definition still fails reference validation.
 
 ## Polynomial identity certificates (2026-12-26)
 
-Hypercurve and Hypersolve 0.4.0 keep the following adapters for one
-release. The Boolean adapters return `false` on any declined proof.
-The substitution adapter returns `None` on any failure.
+Preserve proof failures when changing these calls.
 
 | Replace | With | Meaning of `Classification::Decided` |
 | --- | --- | --- |
@@ -90,8 +105,7 @@ work. Clearing a denominator alone never extends a parameter domain.
 
 ## Guarded rational charts (2026-12-26)
 
-Hypercurve 0.4.0 deprecates two `PolynomialCurveBranch2` queries for
-one release. Both old queries report `None` on resource failure.
+Use the checked `PolynomialCurveBranch2` queries for chart inspection.
 
 | Replace | With | Meaning of a decided result |
 | --- | --- | --- |
@@ -387,9 +401,7 @@ Update exhaustive status matches in Hypersolve 0.4.0 and Hyperpath 0.3.0.
 
 ## Hypersolve independent axes (2026-12-23)
 
-Hypersolve 0.4.0 deprecates
-`DenseTensorPolynomial::remove_certified_independent_axis` for one
-release. Use `remove_independent_axis` on a mutable tensor. Clone the
+Use `DenseTensorPolynomial::remove_independent_axis` on a mutable tensor. Clone the
 input first if the original tensor must remain available after success.
 
 - `Decided(true)` removes the axis. Later axes shift down by one.
@@ -492,8 +504,7 @@ invalid indices. Neither form needs a second edge buffer.
 Handle `PredicateOutcome::Unknown` separately from a decided validation
 error. On a decision, inspect certainty and stage for both `Ok(())` and
 `Err(error)`. Replay only compares retained decisions and cannot recover
-the original receipt. The deprecated method remains for one release and
-maps unresolved replay to `SourceReplayMismatch`.
+the original receipt.
 
 Rebuild inconsistent records from their sources. The two strict-above
 flags for a shared vertex must agree wherever both edges retain them,
@@ -1402,8 +1413,7 @@ Increasing precision cannot fix an unrepresentable buffer length.
 
 ## Mesh edge pairing (2026-12-21)
 
-The following names are deprecated for one release, starting with Hypermesh
-0.1.0 and csgrs 0.23.0. Use the native `TriangleMesh` methods directly.
+Use the native `TriangleMesh` methods directly.
 
 | Previous call | Replacement |
 | --- | --- |
@@ -1506,10 +1516,7 @@ and accounting for exchanges and forces. Update atlas and benchmark filters to
 `fluid particle totals` and `exact_fluid_particle_totals`.
 
 Use `StepReplayReport3::symplectic_euler_replay` for velocity-first replay.
-The result now identifies `IntegrationPolicy::SymplecticEulerReplay` when
-called by that name. Keep matching `ExplicitEulerReplay` for historical
-reports. The deprecated `explicit_euler_replay` method, fluid method and
-fluid type alias remain available for one release.
+The result identifies `IntegrationPolicy::SymplecticEulerReplay`.
 
 Add `PhysicsError::GjkWorkDenied(receipt)` to exhaustive matches. A refusal
 observed by the query itself can prevent publication even after the last
@@ -1539,8 +1546,7 @@ In Hypercircuit 0.3.0 replace reads of
 `euclidean_mst_lower_bound.as_ref()` with `terminal_mst_length()`
 on both `RoutingQualityReport` and `RoutingQualityNetEvidence`.
 The accessor borrows the existing value. Use `.cloned()` for an owned
-copy. The deprecated fields remain available during this release,
-including for struct literals.
+copy. Use `terminal_mst_length` in struct literals.
 
 The metric is unchanged. It measures a Euclidean minimum spanning
 tree on terminal centers. Additional junctions can make a connected
@@ -1724,8 +1730,7 @@ For `GpRealExpr::eval` and `eval_gp_batch`, handle
 `GpValidationIssue::DivisionByZero` for a proved zero divisor and
 `GpValidationIssue::DivisionFailed(problem)` for other scalar failures.
 Exhaustive matches need the new variant. Keep `Problem::UnknownZero`
-unresolved even for a zero numerator. The deprecated `UnsupportedDivision`
-remains available for one release for callers handling older reports.
+unresolved even for a zero numerator.
 
 ## Hypergraphics camera decisions (2026-12-17)
 
@@ -3705,8 +3710,7 @@ from the corresponding static device stamp.
 - Match `AcDeviceLoweringIssue::IndeterminateParameter`, `Admittance`,
   `Diode` and `Mosfet` to retain the failed check or original cause.
   Inspect `CircuitError::LinearDivision` for the scalar failure during
-  real or complex elimination. `LinearSolveArithmetic` remains deprecated
-  for one release. Complex solve and replay propagate `WorkDenied`.
+  real or complex elimination. Complex solve and replay propagate `WorkDenied`.
 - Bind the leading positional pins of linear devices explicitly, even
   when a pin is optional in the model. An auxiliary pin cannot supply its
   missing role. A Shockley diode needs exactly two bindings. Standalone
@@ -3729,9 +3733,8 @@ Update exhaustive matches for the following changes in 0.3.0.
   source parameter cannot replace a failed waveform.
 - Match `SourceWaveformEvaluationError::Scalar` for the original
   `hyperreal::Problem`. Exhaustion while finding the pulse cycle applies
-  to the floor decision schedule. The former `Arithmetic` and
-  `DeviceLoweringIssue::SourceEvaluation` variants remain deprecated for
-  one release. New evaluations emit the detailed diagnostics.
+  to the floor decision schedule. Match `DeviceLoweringIssue::Waveform`
+  to keep the component and its cause together.
 - Handle `IndeterminateTimestep` and inspect `Incomplete` on both
   `TransientStepError` and `DiodeTransientStepError`. A missing non-ground
   voltage in a diode endpoint now produces `DiodeTransientStepError::MissingVoltage`.
@@ -5100,10 +5103,9 @@ the constructed value, refresh counters or a specific validation error.
 Keep the build or refresh receipt when a later step uses its witness choices.
 A stricter replay can independently establish the current bounds.
 
-The associated `from_points` and `from_points_with_expansion` constructors,
-the free witnessed constructor and the result-only validation and refresh
-methods are deprecated for one release.
-They retain their field diagnostics. Both refresh interfaces now restore the
+Use `WitnessedSupportDop3::build` with `None` for zero expansion.
+An unresolved slab order gives `PredicateOutcome::Unknown` with its
+refinement need and stage. A failed refresh restores the
 previous slabs on failure, even if an earlier axis was already rebuilt.
 
 ## Hyperlimit support-DOP box and plane replay (2026-12-12)
@@ -5114,10 +5116,6 @@ also compare against a freshly classified source report. Both a successful check
 and a specific mismatch carry a predicate receipt. Match `PredicateOutcome::Unknown`
 for a comparison that needs further refinement. Keep the original classification
 outcome when its certainty matters to the next operation.
-
-`validate` and `validate_against_sources` on these two reports are deprecated
-for one release. They continue to discard local certainty and use the error
-for the field being checked when its predicate is undecided.
 
 ## Hyperlimit halfspace report replay (2026-12-12)
 
@@ -5523,9 +5521,7 @@ Use `sample_triangle_cube_overlap` for the legacy voxel occupancy decision.
 It can accept a box that crosses the triangle’s supporting plane beyond the
 triangle’s edges. Use `triangle_contains_projection` and
 `quad_contains_projection` for membership of projected points. Off-plane
-points can pass both queries. The former names `triangle_cube_intersection`,
-`point_in_or_on_triangle` and `point_in_quad` forward to these operations
-and are deprecated for one release.
+points can pass both queries.
 
 `Voxelizer::new` measures dense dimensions in chunks. Each extent includes
 the chunk containing the uppermost vertex. The chunk edge must be finite
@@ -6424,8 +6420,7 @@ A proved exclusion still gives `WitnessOutsideInterval`.
 ## Inclusive arc sweep orientation (2026-12-03)
 
 Use `SketchArcLengthSweep::requires_nonnegative_cross` to select the
-orientation test. The deprecated `requires_positive_cross` forwards to it
-for the transition release. Both return true for counterclockwise minor and
+orientation test. It returns true for counterclockwise minor and
 clockwise major sweeps. Either orientation test admits a zero determinant.
 
 ## Sketch distance range forms (2026-12-03)
@@ -7295,8 +7290,7 @@ optional sign of a scientific exponent still have their usual meanings.
 
 Use `Rational::is_small_for_square_extraction` to query the symbolic
 simplifier’s size hint. Use `perfect_nth_root(2)` to test for and obtain an
-exact rational square root. The previous name `extract_square_will_succeed`
-remains available as a deprecated forwarding method during the 0.14 release.
+exact rational square root.
 
 ## Hyperevolution evaluator binding and uncertain hill-climb moves
 
@@ -7584,9 +7578,7 @@ remain responsible for proving its nonzero precondition.
 
 ## Hyperreal sign decisions (2026-11-28)
 
-`Real::best_sign` is deprecated in 0.14. Its `Sign::NoSign` can mean either
-exact zero or an unresolved sign. The method retains its original behavior
-during the compatibility release. Migrate branches that consume a sign to
+Replace `Real::best_sign` with
 `value.certified_sign_until(min_precision)`. Match `CertifiedRealSign::Known`
 to consume a sign and its certificate, and propagate `Unknown` or retry with a
 finer floor. Zero is represented by a known `RealSign::Zero`. The legacy method

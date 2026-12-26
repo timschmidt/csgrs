@@ -421,8 +421,11 @@ Do not restructure these, which are essential rather than redundant:
 
 ### Public modeling API conventions
 
-These conventions guide new and changed csgrs public surface. Existing names
-move only through deprecation for one release, recorded in
+These conventions apply across the stack. Before the first release,
+change the API and update all callers, re-exports, tests, examples and
+documentation together. Remove superseded names and migration-only
+code. Do not add compatibility shims for earlier library versions.
+Record changes to represented geometry or persisted data in
 [`docs/MIGRATIONS.md`](docs/MIGRATIONS.md).
 
 - **One name per operation.**

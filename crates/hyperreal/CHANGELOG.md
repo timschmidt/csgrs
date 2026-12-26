@@ -82,17 +82,14 @@
 - A numerical tolerance probe at `i32::MIN` declines when the guard precision
   cannot fit. Exact structural comparisons at that tolerance remain available.
 
-### Deprecated
+### Breaking
 
 - Use `Rational::is_small_for_square_extraction` in place of
   `extract_square_will_succeed`. The predicate checks the stored widths of
   both magnitudes. Exact square-root recognition uses `perfect_nth_root(2)`.
 
-- `Real::best_sign` collapses an unresolved sign to `Sign::NoSign`.
-  Use `Real::certified_sign_until` to preserve both uncertainty and proof route.
-  The legacy method remains available during the 0.14 release.
-
-### Breaking
+- Use `Real::certified_sign_until` to preserve uncertainty and proof route.
+  The removed `best_sign` mapped an unresolved sign to `Sign::NoSign`.
 
 - `Real::sum_products` reports unequal slice lengths as the new
   `Problem::DimensionMismatch`, replacing the unrelated `ParseError` category.

@@ -224,12 +224,6 @@ fn square_extraction_hint_checks_both_stored_widths() {
         let reciprocal = Rational::from_bigint_fraction(BigInt::from(1), power).unwrap();
         for value in [integer, reciprocal] {
             assert_eq!(value.is_small_for_square_extraction(), small);
-            #[allow(
-                deprecated,
-                reason = "verify the compatibility spelling for the migration release"
-            )]
-            let legacy = value.extract_square_will_succeed();
-            assert_eq!(legacy, small);
             assert_eq!(value.perfect_nth_root(2).is_some(), shift % 2 == 0);
         }
     }

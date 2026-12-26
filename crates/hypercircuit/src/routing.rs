@@ -184,11 +184,7 @@ pub struct RoutingQualityNetEvidence {
     pub routed_length: Option<Real>,
     /// Euclidean minimum spanning tree length on terminal centers alone.
     /// A network with additional junctions can be shorter.
-    #[deprecated(
-        since = "0.3.0",
-        note = "use terminal_mst_length(). A route with shared junctions can be shorter"
-    )]
-    pub euclidean_mst_lower_bound: Option<Real>,
+    pub terminal_mst_length: Option<Real>,
     /// Routed length minus the terminal tree length. May be negative.
     pub excess_length: Option<Real>,
     /// Routed length divided by the tree length when both are available and the divisor is positive.
@@ -207,11 +203,7 @@ pub struct RoutingQualityReport {
     /// Exact aggregate candidate centerline length when every net is measurable.
     pub routed_length: Option<Real>,
     /// Sum of the terminal tree lengths, absent if any tree is unavailable.
-    #[deprecated(
-        since = "0.3.0",
-        note = "use terminal_mst_length(). A route with shared junctions can be shorter"
-    )]
-    pub euclidean_mst_lower_bound: Option<Real>,
+    pub terminal_mst_length: Option<Real>,
     /// Aggregate routed length minus aggregate tree length, possibly negative.
     pub excess_length: Option<Real>,
     /// Ratio of aggregate lengths when defined. Shared branches can give a ratio below one.
@@ -228,8 +220,7 @@ impl RoutingQualityNetEvidence {
     /// Coincident centers can give zero. An unresolved tree gives `None`,
     /// independently of whether the candidate has measurable segments.
     pub const fn terminal_mst_length(&self) -> Option<&Real> {
-        #[expect(deprecated, reason = "borrow the original storage during migration")]
-        self.euclidean_mst_lower_bound.as_ref()
+        self.terminal_mst_length.as_ref()
     }
 }
 
@@ -239,8 +230,7 @@ impl RoutingQualityReport {
     /// undecidable the sum is absent. This baseline neither measures
     /// connectivity nor bounds the length of routes with shared junctions.
     pub const fn terminal_mst_length(&self) -> Option<&Real> {
-        #[expect(deprecated, reason = "borrow the original storage during migration")]
-        self.euclidean_mst_lower_bound.as_ref()
+        self.terminal_mst_length.as_ref()
     }
 }
 
@@ -651,8 +641,7 @@ impl RoutingSolution {
                 terminals: points.len(),
                 routes: routes.len(),
                 routed_length,
-                #[expect(deprecated, reason = "retain the original field for one release")]
-                euclidean_mst_lower_bound: tree_length,
+                terminal_mst_length: tree_length,
                 excess_length,
                 stretch,
                 vias: self.vias.iter().filter(|via| via.net == net).count(),
@@ -690,8 +679,7 @@ impl RoutingSolution {
             status,
             nets,
             routed_length,
-            #[expect(deprecated, reason = "retain the original field for one release")]
-            euclidean_mst_lower_bound: tree_length,
+            terminal_mst_length: tree_length,
             excess_length,
             stretch,
             vias,

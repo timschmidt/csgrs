@@ -463,10 +463,6 @@ fn indexed_closure_and_geometric_fallback_have_explicit_dispatch_counts() {
 /// Two closed cubes share just one indexed corner. All edge uses pair,
 /// but the link at that corner consists of two disjoint cycles.
 #[test]
-#[expect(
-    deprecated,
-    reason = "compare both spellings during the migration release"
-)]
 fn paired_edges_admit_a_pinched_vertex() {
     let first = cube();
     let mut positions = first.positions.to_vec();
@@ -481,11 +477,9 @@ fn paired_edges_admit_a_pinched_vertex() {
         Triangle::new(a, b, c)
     }));
     let pinch = TriangleMesh::new(positions, triangles);
-    assert!(pinch.is_closed_manifold());
     assert!(pinch.has_paired_indexed_edges().unwrap());
     for context in [STRICT, crate::test_support::APPROXIMATE_CONTEXT] {
-        let paired = pinch.is_closed_manifold_geometry(&context).unwrap();
-        assert_eq!(pinch.has_paired_geometric_edges(&context).unwrap(), paired);
+        let paired = pinch.has_paired_geometric_edges(&context).unwrap();
         assert_eq!(
             (paired.value, paired.certainty),
             (true, MeshCertainty::Certified)
@@ -529,25 +523,19 @@ fn indexed_pairing_reports_invalid_indices_and_failed_growth() {
 }
 
 /// The two orientations of one face balance by index, but geometric pairing
-/// rejects the duplicate face. Legacy queries retain the same distinction.
+/// rejects the duplicate face.
 #[test]
-#[expect(
-    deprecated,
-    reason = "compare both spellings during the migration release"
-)]
 fn opposite_faces_only_pair_by_index() {
     let mesh = TriangleMesh::new(
         cube().positions[..3].to_vec(),
         vec![Triangle::new(0, 1, 2), Triangle::new(2, 1, 0)],
     );
     assert!(mesh.has_paired_indexed_edges().unwrap());
-    assert!(mesh.is_closed_manifold());
     for context in [STRICT, crate::test_support::APPROXIMATE_CONTEXT] {
         let paired = mesh.has_paired_geometric_edges(&context).unwrap();
         assert_eq!(
             (paired.value, paired.certainty),
             (false, MeshCertainty::Certified)
         );
-        assert_eq!(mesh.is_closed_manifold_geometry(&context).unwrap(), paired);
     }
 }

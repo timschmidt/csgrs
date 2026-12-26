@@ -69,15 +69,6 @@ pub enum DeviceLoweringIssue {
         /// Component omitted from the generated stamp list.
         ComponentId,
     ),
-    /// Original component-only diagnostic retained for migration.
-    #[deprecated(
-        since = "0.3.0",
-        note = "use Waveform for the component and evaluation cause"
-    )]
-    SourceEvaluation(
-        /// Independent source with no admitted waveform value at this time.
-        ComponentId,
-    ),
     /// Evaluation failed after structural admission. No scalar fallback was used.
     Waveform {
         /// Independent source being sampled.
@@ -161,12 +152,6 @@ pub enum SourceWaveformEvaluationError {
     NonIncreasingTimes,
     /// A timing parameter, knot order or query relative to a transition was undecided.
     IndeterminateTime,
-    /// Original unqualified arithmetic failure retained for migration.
-    #[deprecated(
-        since = "0.3.0",
-        note = "use Scalar for the underlying Hyperreal problem"
-    )]
-    Arithmetic,
     /// A checked scalar operation failed, including certification of the
     /// pulse cycle index. Floor exhaustion describes its decision schedule.
     /// A stopped pulse timing query carries [`hyperreal::Problem::Cancelled`].
@@ -192,8 +177,6 @@ impl Display for SourceWaveformEvaluationError {
             Self::IndeterminateTime => {
                 formatter.write_str("source waveform time ordering is indeterminate")
             }
-            #[expect(deprecated, reason = "display the legacy error during its migration release")]
-            Self::Arithmetic => formatter.write_str("exact source waveform interpolation failed"),
             Self::Scalar(error)=>write!(formatter,"source waveform arithmetic failed: {error}"),
             Self::InvalidPulseTiming => formatter.write_str(
                 "pulse timing must be nonnegative, fit within a strictly positive period, and be exactly ordered",

@@ -2,14 +2,17 @@
 
 ## [0.4.0] - Unreleased
 
+- Split preview lines use their displayed chord without claiming
+  the source line's support. Collapsed chords block the split. Tiny
+  tolerances retain the distinction between zero and a positive distance.
 - Contour sweeps fall back to scanning when strict coordinate
   comparisons cannot establish an order. Unproved chart relations
   and overlap lengths now retain their typed blockers through event,
   marker, split map and fragment admission.
 - Use `ContourIntersection::source_segment_index` for the recorded
   index and `ContourSplitMarkers::endpoints` or `ContourSplitMap::endpoints`
-  for checked endpoint rows. The previous accessors and constructors
-  are deprecated for one release. Failed marker and parameter insertions
+  for checked endpoint rows. Borrow entries with `markers()` or
+  `parameters()`. Failed marker and parameter insertions
   roll back the complete merge, including pending incidence checks.
 - Contour and Boolean sweeps report refused candidate, rank and
   interval tables before visiting pairs. Overlap records and event
@@ -46,21 +49,20 @@
   NURBS and rational Bézier line reductions preserve resource failures
   instead of treating them as a reason to try a circular fit.
 - Use `CurveParameter2::retained_rational_form` to distinguish a missing
-  query from a failed copy. The optional `rational_form_source` adapter is
-  deprecated for one release. `CurvePointRationalForm2::into_recipe` moves
+  query from a failed copy.
+  `CurvePointRationalForm2::into_recipe` moves
   the point and guarded grids into a consumer without copying them.
 - Rational comparisons and arithmetic report refused grids. Selected queries
   share their enclosure across reversals. Refusing a recipe, enclosure
   or binary operand owner leaves the inputs available for retry.
 - Use `PolynomialCurveBranch2::certify_polynomial_identity` and
-  `certify_same_parameterization` to preserve a refused proof. The two
-  Boolean queries are deprecated for one release.
+  `certify_same_parameterization` to preserve a refused proof.
 - Checked rational substitutions, reversed point queries and their affine,
   projective and native SVG consumers report refused coefficient grids.
   Retrying uses the original denominator exclusions.
 - Use `PolynomialCurveBranch2::certify_affine_view` and
   `certify_similarity_view` to distinguish resource failures from an
-  unavailable chart. The old optional queries are deprecated for one release.
+  unavailable chart.
 - A rational map with a certified nonzero weight and nonsingular affine
   quotient can prove injectivity even when the Jacobian enclosure is
   inconclusive. Repeated images use the quotient to tighten the next
@@ -509,8 +511,8 @@
   Scalar, finite and batched chord predicates reuse certified cardinal-support
   evidence before joining selected fields, preserving generated-line overlap,
   restriction and reversal.
-- `CurvePointRationalForm2::parameter` retains a replayable query scalar;
-  `CurveParameter2::rational_form_source` exposes its source recipe. HyperBRep
+- `CurvePointRationalForm2::parameter` retains a replayable query scalar.
+  `CurveParameter2::retained_rational_form` exposes its source recipe. HyperBRep
   native archives preserve these parameters and joint query points, including
   original guards and metadata admission before scalar decoding.
 - Native SVG graphs retain query-pair points and source-bound query parameters.

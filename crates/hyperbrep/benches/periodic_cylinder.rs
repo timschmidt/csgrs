@@ -8,7 +8,8 @@ use hyperbrep::{ArchiveLimits, BuildError, GeometryError, GeometryResult, RawMod
 mod fixture;
 #[path = "../src/topology/validation/rectangular_cover.rs"]
 mod rectangular_cover;
-#[path = "../src/reservation.rs"]
+/// Use the same checked array reservation as the library coverage sweep.
+#[path = "../src/reservation/buffer.rs"]
 mod reservation;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;

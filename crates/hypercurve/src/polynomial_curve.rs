@@ -575,15 +575,6 @@ impl PolynomialCurveBranch2 {
         &self.maps
     }
 
-    /// Legacy proof query. A negative answer includes refused proof storage and work.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use certify_same_parameterization to preserve resource failures"
-    )]
-    pub fn has_same_parameterization(&self, other: &Self) -> bool {
-        self.certify_same_parameterization(other).is_decided()
-    }
-
     /// Certify that two branches evaluate the same source parameter to
     /// the same image point on their shared chart. The slab, ordered root
     /// and topology must agree. The caller checks the active ranges and
@@ -618,18 +609,6 @@ impl PolynomialCurveBranch2 {
             }
             Classification::Decided(())
         })
-    }
-
-    /// Legacy identity query. A negative answer includes refused proof storage and work.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use certify_polynomial_identity to preserve resource failures"
-    )]
-    pub fn certifies_polynomial_identity(
-        &self,
-        equation: &hypersolve::BivariatePolynomial,
-    ) -> bool {
-        self.certify_polynomial_identity(equation).is_decided()
     }
 
     /// Certify that the equation vanishes on this entire image. Pull
@@ -745,20 +724,6 @@ impl PolynomialCurveBranch2 {
         self.endpoints[usize::from(start == self.reversed)].clone()
     }
 
-    /// Legacy similarity query. The outer option discards all failure
-    /// reasons, including refusal of work or storage. The inner option
-    /// distinguishes an explicit similarity from the source chart.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use certify_similarity_view to preserve resource failures"
-    )]
-    pub fn similarity_view(&self) -> Option<Option<Similarity2>> {
-        match self.certify_similarity_view() {
-            Classification::Decided(view) => Some(view),
-            Classification::Uncertain(_) => None,
-        }
-    }
-
     /// Certify the composed similarity from the source plane into the image.
     /// `Decided(None)` denotes the untransformed source. An explicit
     /// identity transform remains `Decided(Some(_))`. Each retained
@@ -783,18 +748,6 @@ impl PolynomialCurveBranch2 {
             }
             Classification::Decided(Some(image))
         })
-    }
-
-    /// Legacy affine query. Absence includes unavailable storage and work.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use certify_affine_view to preserve resource failures"
-    )]
-    pub fn affine_view(&self) -> Option<[Real; 6]> {
-        match self.certify_affine_view() {
-            Classification::Decided(view) => Some(view),
-            Classification::Uncertain(_) => None,
-        }
     }
 
     /// Certify coefficients `[a, b, d, e, x, y]` of the image

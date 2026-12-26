@@ -607,25 +607,6 @@ impl DenseTensorPolynomial {
         Classification::Decided(true)
     }
 
-    /// Return an independent projection without changing the input.
-    /// `None` covers a dependent or invalid axis, unresolved sign, exhausted
-    /// work or refused shape or coefficient storage. Use
-    /// [`Self::remove_independent_axis`] to preserve the reason for a decline.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use remove_independent_axis on an owned tensor to preserve refusal reasons"
-    )]
-    pub fn remove_certified_independent_axis(
-        &self,
-        axis: usize,
-        min_precision: i32,
-    ) -> Option<Self> {
-        match self.independent_axis_projection(axis, min_precision) {
-            Classification::Decided(result) => result,
-            Classification::Uncertain(_) => None,
-        }
-    }
-
     /// Each row-major block fixes the axes preceding `axis`. Its first
     /// stride contains all constant terms, followed by the positive powers
     /// in the original predicate order. Return the stride only after

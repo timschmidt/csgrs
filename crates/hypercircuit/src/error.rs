@@ -39,12 +39,6 @@ pub enum CircuitError {
     SingularLinearSystem,
     /// Exact pivot classification could not decide whether a candidate is zero.
     IndeterminateLinearPivot,
-    /// Original unqualified elimination failure retained during migration.
-    #[deprecated(
-        since = "0.3.0",
-        note = "use LinearDivision for the original scalar failure"
-    )]
-    LinearSolveArithmetic,
     /// Dividing a matrix entry or right-hand side by a pivot failed.
     LinearDivision(
         /// Checked scalar rejection from real or rectangular complex elimination.
@@ -75,11 +69,6 @@ impl Display for CircuitError {
             Self::LinearDivision(error) => {
                 return write!(formatter, "linear MNA division failed: {error}");
             }
-            #[expect(
-                deprecated,
-                reason = "display the legacy failure during its migration release"
-            )]
-            Self::LinearSolveArithmetic => "linear MNA elimination arithmetic failed",
         })
     }
 }

@@ -1661,27 +1661,6 @@ pub fn materialize_finite(mesh: &TriangleMesh) -> Option<TriangleMesh> {
     mesh.materialize_finite()
 }
 
-/// Checks that every indexed edge occurs once in each direction.
-///
-/// Returns false for no triangles, out-of-range indices, repeated indices within
-/// a triangle, or incorrect edge pairing. Uses indices alone: coincident points
-/// are not welded, geometric degeneracy and intersections are not tested, and
-/// vertex links are not checked. A true result is an edge-pairing check, not a
-/// complete geometric or topological manifold certificate.
-/// This legacy function allocates its edge table infallibly. For typed index
-/// and reservation failures use [`TriangleMesh::has_paired_indexed_edges`].
-#[deprecated(
-    since = "0.23.0",
-    note = "use TriangleMesh::has_paired_indexed_edges and handle index and storage errors"
-)]
-#[expect(
-    deprecated,
-    reason = "preserve the Boolean API for one migration release"
-)]
-pub fn is_closed_manifold(mesh: &TriangleMesh) -> bool {
-    mesh.is_closed_manifold()
-}
-
 /// Reverses every triangle's winding while retaining positions and construction evidence.
 ///
 /// Shares the immutable position buffer and creates reversed index rows. No

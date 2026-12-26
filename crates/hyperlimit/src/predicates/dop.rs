@@ -6,7 +6,6 @@
 //! scalar expressions, while selection/classification certainty depends on policy.
 //! Build, refresh, replay and query outcomes carry local receipts. Keep the outcome
 //! alongside its carrier or report when a later operation needs that provenance.
-//! Legacy result-only interfaces map unresolved checks to field errors.
 //!
 //! Box queries test per-axis interval overlap; nonseparation need not imply a
 //! common spatial point. Plane queries use carrier and closed-side halfspace
@@ -172,46 +171,46 @@ impl SupportDopExpansionReport {
         &self,
         policy: PredicatePolicy,
     ) -> PredicateOutcome<Result<(), SupportDopValidationError>> {
-        let mut replay = ReportReplay::default();
+        let mut replay = DecisionTrace::default();
         let result = self.check(policy, &mut replay);
-        replay.finish(result)
-    }
-
-    /// Check the expansion fields, discarding certainty and mapping a refusal to its field diagnostic.
-    #[deprecated(since = "0.5.0", note = "use replay for the predicate receipt")]
-    pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SupportDopValidationError> {
-        self.check(policy, &mut ReportReplay::default())
+        finish_replay(replay, result)
     }
 
     /// Check nonnegativity before the kind-specific consistency rules.
     fn check(
         &self,
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<(), SupportDopValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SupportDopValidationError>> {
         let zero = Real::zero();
-        if replay.inspect(
+        if decided(
             compare_reals_with_policy(&self.expansion, &zero, policy),
-            SupportDopValidationError::NegativeExpansion,
+            replay,
         )? == Ordering::Less
         {
-            return Err(SupportDopValidationError::NegativeExpansion);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::NegativeExpansion,
+            ));
         }
         match self.kind {
             SupportDopExpansionKind::None => {
                 if self.expanded_slabs != 0
-                    || replay.inspect(
+                    || decided(
                         compare_reals_with_policy(&self.expansion, &zero, policy),
-                        SupportDopValidationError::ExpansionKindMismatch,
+                        replay,
                     )? != Ordering::Equal
                 {
-                    return Err(SupportDopValidationError::ExpansionKindMismatch);
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopValidationError::ExpansionKindMismatch,
+                    ));
                 }
             }
             SupportDopExpansionKind::LossyAdapter
             | SupportDopExpansionKind::IntegerGridRounding => {
                 if self.expanded_slabs != self.axis_count {
-                    return Err(SupportDopValidationError::ExpansionKindMismatch);
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopValidationError::ExpansionKindMismatch,
+                    ));
                 }
             }
         }
@@ -326,7 +325,7 @@ impl WitnessedSupportDop3 {
         expansion: Option<SupportDopExpansionReport>,
         policy: PredicatePolicy,
     ) -> PredicateOutcome<Result<Self, SupportDopValidationError>> {
-        let mut replay = ReportReplay::default();
+        let mut replay = DecisionTrace::default();
         let result = Self::build_checked(
             points,
             axes,
@@ -334,27 +333,7 @@ impl WitnessedSupportDop3 {
             policy,
             &mut replay,
         );
-        replay.finish(result)
-    }
-
-    /// Build with explicit expansion metadata and discard the construction receipt.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use build with Some(expansion) for the predicate receipt"
-    )]
-    pub fn from_points_with_expansion(
-        points: &[Point3],
-        axes: &[SupportDopAxis3],
-        expansion: SupportDopExpansionReport,
-        policy: PredicatePolicy,
-    ) -> Result<Self, SupportDopValidationError> {
-        Self::build_checked(
-            points,
-            axes,
-            expansion,
-            policy,
-            &mut ReportReplay::default(),
-        )
+        finish_replay(replay, result)
     }
 
     /// Check dimensions and margin metadata, select candidates, then replay all their evidence.
@@ -363,16 +342,22 @@ impl WitnessedSupportDop3 {
         axes: &[SupportDopAxis3],
         expansion: SupportDopExpansionReport,
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<Self, SupportDopValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<Self, ReplayFailure<SupportDopValidationError>> {
         if points.is_empty() {
-            return Err(SupportDopValidationError::EmptyPointSet);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::EmptyPointSet,
+            ));
         }
         if axes.is_empty() {
-            return Err(SupportDopValidationError::EmptyAxisSet);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::EmptyAxisSet,
+            ));
         }
         if expansion.axis_count != axes.len() {
-            return Err(SupportDopValidationError::ExpansionAxisCountMismatch);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::ExpansionAxisCountMismatch,
+            ));
         }
         expansion.check(policy, replay)?;
         let slabs = axes
@@ -386,25 +371,6 @@ impl WitnessedSupportDop3 {
         };
         support.check(points, policy, replay)?;
         Ok(support)
-    }
-
-    /// Build with zero expansion and discard the construction receipt.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use build with None for the predicate receipt"
-    )]
-    pub fn from_points(
-        points: &[Point3],
-        axes: &[SupportDopAxis3],
-        policy: PredicatePolicy,
-    ) -> Result<Self, SupportDopValidationError> {
-        Self::build_checked(
-            points,
-            axes,
-            SupportDopExpansionReport::exact(axes.len()),
-            policy,
-            &mut ReportReplay::default(),
-        )
     }
 
     /// Convert raw slabs to a predicate carrier without applying expansion margins.
@@ -431,19 +397,9 @@ impl WitnessedSupportDop3 {
         points: &[Point3],
         policy: PredicatePolicy,
     ) -> PredicateOutcome<Result<(), SupportDopValidationError>> {
-        let mut replay = ReportReplay::default();
+        let mut replay = DecisionTrace::default();
         let result = self.check(points, policy, &mut replay);
-        replay.finish(result)
-    }
-
-    /// Check the source points, discarding certainty and mapping unresolved predicates to field errors.
-    #[deprecated(since = "0.5.0", note = "use replay for the predicate receipt")]
-    pub fn validate_against_points(
-        &self,
-        points: &[Point3],
-        policy: PredicatePolicy,
-    ) -> Result<(), SupportDopValidationError> {
-        self.check(points, policy, &mut ReportReplay::default())
+        finish_replay(replay, result)
     }
 
     /// Check structural dimensions and consume every projection needed to establish the extrema.
@@ -451,19 +407,27 @@ impl WitnessedSupportDop3 {
         &self,
         points: &[Point3],
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<(), SupportDopValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SupportDopValidationError>> {
         if points.is_empty() {
-            return Err(SupportDopValidationError::EmptyPointSet);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::EmptyPointSet,
+            ));
         }
         if self.slabs.is_empty() {
-            return Err(SupportDopValidationError::EmptyAxisSet);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::EmptyAxisSet,
+            ));
         }
         if self.vertex_count != points.len() {
-            return Err(SupportDopValidationError::VertexCountMismatch);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::VertexCountMismatch,
+            ));
         }
         if self.expansion.axis_count != self.slabs.len() {
-            return Err(SupportDopValidationError::ExpansionAxisCountMismatch);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::ExpansionAxisCountMismatch,
+            ));
         }
         self.expansion.check(policy, replay)?;
         for slab in &self.slabs {
@@ -487,25 +451,9 @@ impl WitnessedSupportDop3 {
         changed_vertices: &[usize],
         policy: PredicatePolicy,
     ) -> PredicateOutcome<Result<SupportDopRefreshReport, SupportDopValidationError>> {
-        let mut replay = ReportReplay::default();
+        let mut replay = DecisionTrace::default();
         let result = self.refresh_checked(points, changed_vertices, policy, &mut replay);
-        replay.finish(result)
-    }
-
-    /// Update transactionally and return counters without the predicate receipt.
-    #[deprecated(since = "0.5.0", note = "use refresh for the predicate receipt")]
-    pub fn refresh_for_changed_vertices(
-        &mut self,
-        points: &[Point3],
-        changed_vertices: &[usize],
-        policy: PredicatePolicy,
-    ) -> Result<SupportDopRefreshReport, SupportDopValidationError> {
-        self.refresh_checked(
-            points,
-            changed_vertices,
-            policy,
-            &mut ReportReplay::default(),
-        )
+        finish_replay(replay, result)
     }
 
     /// Keep previous values for touched axes until full-source validation has succeeded.
@@ -514,8 +462,8 @@ impl WitnessedSupportDop3 {
         points: &[Point3],
         changed_vertices: &[usize],
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<SupportDopRefreshReport, SupportDopValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<SupportDopRefreshReport, ReplayFailure<SupportDopValidationError>> {
         let mut previous = Vec::new();
         let result = self
             .update_slabs(points, changed_vertices, policy, replay, &mut previous)
@@ -537,18 +485,24 @@ impl WitnessedSupportDop3 {
         points: &[Point3],
         changed_vertices: &[usize],
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
+        replay: &mut DecisionTrace,
         previous: &mut Vec<(usize, WitnessedSupportSlab3)>,
-    ) -> Result<SupportDopRefreshReport, SupportDopValidationError> {
+    ) -> Result<SupportDopRefreshReport, ReplayFailure<SupportDopValidationError>> {
         if self.vertex_count != points.len() {
-            return Err(SupportDopValidationError::VertexCountMismatch);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::VertexCountMismatch,
+            ));
         }
         if self.expansion.axis_count != self.slabs.len() {
-            return Err(SupportDopValidationError::ExpansionAxisCountMismatch);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::ExpansionAxisCountMismatch,
+            ));
         }
         for &vertex in changed_vertices {
             if vertex >= points.len() {
-                return Err(SupportDopValidationError::ChangedVertexOutOfRange);
+                return Err(ReplayFailure::Invalid(
+                    SupportDopValidationError::ChangedVertexOutOfRange,
+                ));
             }
         }
 
@@ -629,7 +583,7 @@ pub struct SupportDopRefreshReport {
 ///
 /// On the receipt-bearing interfaces, rejected inputs and inconsistent evidence
 /// are decided errors. Required unresolved comparisons are returned separately
-/// as `PredicateOutcome::Unknown`. Legacy methods map refusals to field errors.
+/// as `PredicateOutcome::Unknown`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopValidationError {
     /// No source points were supplied.
@@ -646,15 +600,13 @@ pub enum SupportDopValidationError {
     WitnessOutOfRange,
     /// The retained point copy differs under Point3 PartialEq from its indexed source.
     WitnessPointMismatch,
-    /// Recomputed projection is unequal or its equality is undecided under the policy.
+    /// Recomputed projection differs from the recorded value.
     WitnessDistanceMismatch,
     /// A min witness is not minimal for its axis.
     WitnessNotMinimal,
     /// A max witness is not maximal for its axis.
     WitnessNotMaximal,
-    /// A bound or point-versus-extremum comparison did not decide.
-    UnknownSlabOrder,
-    /// Margin comparison is negative or unresolved under the supplied policy.
+    /// Margin comparison is negative under the supplied policy.
     NegativeExpansion,
     /// Expansion kind, slab count, or zero-expansion state is contradictory.
     ExpansionKindMismatch,
@@ -705,55 +657,61 @@ impl SupportSlab3 {
     }
 }
 
-/// Qualification of DOP selection and validation. An unresolved required child ends the check at
-/// the legacy diagnostic for that location. Receipt-bearing callers recover the
-/// original uncertainty instead of interpreting that diagnostic as a mismatch.
-#[derive(Default)]
-struct ReportReplay {
-    /// Aggregate stage and certainty of inspected decisions, including rejections.
-    trace: DecisionTrace,
-    /// First unresolved child, retained across the immediate error return.
-    unknown: Option<UnknownDecision>,
+/// Stop validation at either a proved violation or a required comparison
+/// that did not decide. Both outcomes roll back a pending refresh.
+enum ReplayFailure<E> {
+    /// A structural check or a decided predicate refuted the evidence.
+    Invalid(
+        /// Diagnostic for the rejected input or inconsistent field.
+        E,
+    ),
+    /// Preserve the first required refusal, including its refinement need.
+    Unknown(
+        /// Child refinement need and stage before receipt aggregation.
+        UnknownDecision,
+    ),
 }
 
-impl ReportReplay {
-    /// Join one decision or stop at its legacy diagnostic and retain the original refusal.
-    fn inspect<T, E>(&mut self, outcome: PredicateOutcome<T>, diagnostic: E) -> Result<T, E> {
-        decided(outcome, &mut self.trace).map_err(|unknown| {
-            self.unknown = Some(unknown);
-            diagnostic
-        })
+impl<E> From<UnknownDecision> for ReplayFailure<E> {
+    /// Propagate a child refusal without manufacturing a field error.
+    fn from(unknown: UnknownDecision) -> Self {
+        Self::Unknown(unknown)
     }
+}
 
-    /// Publish the accumulated receipt on success or mismatch, or forward the required refusal.
-    fn finish<T, E>(self, result: Result<T, E>) -> PredicateOutcome<Result<T, E>> {
-        match self.unknown {
-            Some(unknown) => unknown.into_outcome(),
-            None => PredicateOutcome::decided(result, self.trace.certainty, self.trace.stage),
-        }
-    }
+/// Attach the aggregate receipt to success and proved mismatch. A refusal
+/// keeps the stage of the child that blocked this replay.
+fn finish_replay<T, E>(
+    trace: DecisionTrace,
+    result: Result<T, ReplayFailure<E>>,
+) -> PredicateOutcome<Result<T, E>> {
+    let value = match result {
+        Ok(value) => Ok(value),
+        Err(ReplayFailure::Invalid(error)) => Err(error),
+        Err(ReplayFailure::Unknown(unknown)) => return unknown.into_outcome(),
+    };
+    PredicateOutcome::decided(value, trace.certainty, trace.stage)
 }
 
 /// Diagnostics for the retained box report and its source comparison.
 ///
 /// Local validation checks interval relations, not that the intervals were produced
 /// by a particular source box. Source replay recomputes those relations.
-/// The deprecated validators also use these errors for undecided comparisons.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopAabb3ValidationError {
     /// An empty retained DOP did not report the structural degenerate relation.
     EmptyDopRelationMismatch,
     /// A report item is not the next prefix slab tested by the classifier.
     SlabIndexMismatch,
-    /// Bound validity is undecided, or invalid bounds lack a Degenerate relation.
+    /// Invalid bounds lack a Degenerate relation.
     SlabBoundsInvalid,
     /// A valid retained slab is missing its exact query projection interval.
     MissingQueryInterval,
     /// A degenerate retained slab unexpectedly carries a query projection.
     DegenerateSlabHasQueryInterval,
-    /// Retained query order is inverted or undecided.
+    /// Retained query order is inverted.
     QueryIntervalInvalid,
-    /// Interval replay is undecided or yields a different per-slab relation.
+    /// Interval replay yields a different per-slab relation.
     SlabRelationMismatch,
     /// The first separating or degenerate slab does not match the terminal id.
     TerminalSlabMismatch,
@@ -761,7 +719,7 @@ pub enum SupportDopAabb3ValidationError {
     MissingSlabEvidence,
     /// The retained slab relations derive a different coarse relation.
     RelationMismatch,
-    /// Source recomputation is undecided or its report value differs.
+    /// Source recomputation gives a different report.
     SourceReplayMismatch,
 }
 
@@ -821,35 +779,9 @@ impl SupportDopAabb3Report {
         sources: Option<(&SupportDop3, &Point3, &Point3)>,
         policy: PredicatePolicy,
     ) -> PredicateOutcome<Result<(), SupportDopAabb3ValidationError>> {
-        let mut replay = ReportReplay::default();
+        let mut replay = DecisionTrace::default();
         let result = self.check(sources, policy, &mut replay);
-        replay.finish(result)
-    }
-
-    /// Check the retained fields and discard the local receipt. Unresolved
-    /// predicates return the diagnostic for the field being inspected.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use replay(None, policy) for the predicate receipt"
-    )]
-    pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SupportDopAabb3ValidationError> {
-        self.check_local(policy, &mut ReportReplay::default())
-    }
-
-    /// Check the retained fields and recompute from the supplied sources,
-    /// discarding the receipt and mapping unresolved predicates to validation errors.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use replay with sources for the predicate receipt"
-    )]
-    pub fn validate_against_sources(
-        &self,
-        dop: &SupportDop3,
-        min: &Point3,
-        max: &Point3,
-        policy: PredicatePolicy,
-    ) -> Result<(), SupportDopAabb3ValidationError> {
-        self.check(Some((dop, min, max)), policy, &mut ReportReplay::default())
+        finish_replay(replay, result)
     }
 
     /// Run local checks first. When sources are supplied, include their
@@ -858,16 +790,15 @@ impl SupportDopAabb3Report {
         &self,
         sources: Option<(&SupportDop3, &Point3, &Point3)>,
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<(), SupportDopAabb3ValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SupportDopAabb3ValidationError>> {
         self.check_local(policy, replay)?;
         if let Some((dop, min, max)) = sources {
-            let fresh = replay.inspect(
-                dop.classify_aabb3_report(min, max, policy),
-                SupportDopAabb3ValidationError::SourceReplayMismatch,
-            )?;
+            let fresh = decided(dop.classify_aabb3_report(min, max, policy), replay)?;
             if &fresh != self {
-                return Err(SupportDopAabb3ValidationError::SourceReplayMismatch);
+                return Err(ReplayFailure::Invalid(
+                    SupportDopAabb3ValidationError::SourceReplayMismatch,
+                ));
             }
         }
         Ok(())
@@ -877,8 +808,8 @@ impl SupportDopAabb3Report {
     fn check_local(
         &self,
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<(), SupportDopAabb3ValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SupportDopAabb3ValidationError>> {
         if self.slab_count == 0 {
             return if self.relation == SupportDopRelation::Degenerate
                 && self.terminal_slab.is_none()
@@ -886,7 +817,9 @@ impl SupportDopAabb3Report {
             {
                 Ok(())
             } else {
-                Err(SupportDopAabb3ValidationError::EmptyDopRelationMismatch)
+                Err(ReplayFailure::Invalid(
+                    SupportDopAabb3ValidationError::EmptyDopRelationMismatch,
+                ))
             };
         }
 
@@ -894,23 +827,29 @@ impl SupportDopAabb3Report {
         let mut derived_relation = None;
         for (position, slab_report) in self.slab_reports.iter().enumerate() {
             if slab_report.slab_index != position || position >= self.slab_count {
-                return Err(SupportDopAabb3ValidationError::SlabIndexMismatch);
+                return Err(ReplayFailure::Invalid(
+                    SupportDopAabb3ValidationError::SlabIndexMismatch,
+                ));
             }
 
-            let slab_bounds_valid = replay.inspect(
-                validate_slab_bounds(&slab_report.slab, policy),
-                SupportDopAabb3ValidationError::SlabBoundsInvalid,
-            )?;
+            let slab_bounds_valid =
+                decided(validate_slab_bounds(&slab_report.slab, policy), replay)?;
 
             if !slab_bounds_valid {
                 if slab_report.relation != SupportDopRelation::Degenerate {
-                    return Err(SupportDopAabb3ValidationError::SlabBoundsInvalid);
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopAabb3ValidationError::SlabBoundsInvalid,
+                    ));
                 }
                 if slab_report.query_min.is_some() || slab_report.query_max.is_some() {
-                    return Err(SupportDopAabb3ValidationError::DegenerateSlabHasQueryInterval);
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopAabb3ValidationError::DegenerateSlabHasQueryInterval,
+                    ));
                 }
                 if self.terminal_slab != Some(position) || position + 1 != self.slab_reports.len() {
-                    return Err(SupportDopAabb3ValidationError::TerminalSlabMismatch);
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopAabb3ValidationError::TerminalSlabMismatch,
+                    ));
                 }
                 derived_relation = Some(SupportDopRelation::Degenerate);
                 break;
@@ -919,20 +858,26 @@ impl SupportDopAabb3Report {
             let query_min = slab_report
                 .query_min
                 .as_ref()
-                .ok_or(SupportDopAabb3ValidationError::MissingQueryInterval)?;
+                .ok_or(ReplayFailure::Invalid(
+                    SupportDopAabb3ValidationError::MissingQueryInterval,
+                ))?;
             let query_max = slab_report
                 .query_max
                 .as_ref()
-                .ok_or(SupportDopAabb3ValidationError::MissingQueryInterval)?;
-            if replay.inspect(
+                .ok_or(ReplayFailure::Invalid(
+                    SupportDopAabb3ValidationError::MissingQueryInterval,
+                ))?;
+            if decided(
                 compare_reals_with_policy(query_min, query_max, policy),
-                SupportDopAabb3ValidationError::QueryIntervalInvalid,
+                replay,
             )? == Ordering::Greater
             {
-                return Err(SupportDopAabb3ValidationError::QueryIntervalInvalid);
+                return Err(ReplayFailure::Invalid(
+                    SupportDopAabb3ValidationError::QueryIntervalInvalid,
+                ));
             }
 
-            let replayed = replay.inspect(
+            let replayed = decided(
                 classify_interval_overlap(
                     query_min,
                     query_max,
@@ -940,10 +885,12 @@ impl SupportDopAabb3Report {
                     &slab_report.slab.max,
                     policy,
                 ),
-                SupportDopAabb3ValidationError::SlabRelationMismatch,
+                replay,
             )?;
             if replayed != slab_report.relation {
-                return Err(SupportDopAabb3ValidationError::SlabRelationMismatch);
+                return Err(ReplayFailure::Invalid(
+                    SupportDopAabb3ValidationError::SlabRelationMismatch,
+                ));
             }
 
             match slab_report.relation {
@@ -951,7 +898,9 @@ impl SupportDopAabb3Report {
                     if self.terminal_slab != Some(position)
                         || position + 1 != self.slab_reports.len()
                     {
-                        return Err(SupportDopAabb3ValidationError::TerminalSlabMismatch);
+                        return Err(ReplayFailure::Invalid(
+                            SupportDopAabb3ValidationError::TerminalSlabMismatch,
+                        ));
                     }
                     derived_relation = Some(slab_report.relation);
                     break;
@@ -965,10 +914,14 @@ impl SupportDopAabb3Report {
             Some(relation) => relation,
             None => {
                 if self.terminal_slab.is_some() {
-                    return Err(SupportDopAabb3ValidationError::TerminalSlabMismatch);
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopAabb3ValidationError::TerminalSlabMismatch,
+                    ));
                 }
                 if self.slab_reports.len() != self.slab_count {
-                    return Err(SupportDopAabb3ValidationError::MissingSlabEvidence);
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopAabb3ValidationError::MissingSlabEvidence,
+                    ));
                 }
                 if boundary {
                     SupportDopRelation::BoundaryTouch
@@ -981,34 +934,35 @@ impl SupportDopAabb3Report {
         if derived_relation == self.relation {
             Ok(())
         } else {
-            Err(SupportDopAabb3ValidationError::RelationMismatch)
+            Err(ReplayFailure::Invalid(
+                SupportDopAabb3ValidationError::RelationMismatch,
+            ))
         }
     }
 }
 
 /// Diagnostics for the retained plane report and its source comparison.
 ///
-/// The deprecated validators also return the corresponding diagnostic for an
-/// undecided feasibility check. Receipt-bearing replay returns that uncertainty directly.
+/// Undecided feasibility checks propagate their original uncertainty.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopPlane3ValidationError {
     /// An empty retained DOP did not report the structural degenerate relation.
     EmptyDopRelationMismatch,
     /// Halfspace count is not twice the slab count, or the empty sentinel form is inconsistent.
     SlabHalfspaceCountMismatch,
-    /// Carrier evidence is absent, false on validation, or undecided.
+    /// Carrier evidence is absent or false on validation.
     CarrierFeasibilityMismatch,
     /// A side feasibility report was missing for a feasible retained DOP.
     MissingSideFeasibility,
     /// A side feasibility report was present for an infeasible retained DOP.
     UnexpectedSideFeasibility,
-    /// Below-side evidence validation is false or undecided.
+    /// Below-side evidence validation is false.
     BelowFeasibilityMismatch,
-    /// Above-side evidence validation is false or undecided.
+    /// Above-side evidence validation is false.
     AboveFeasibilityMismatch,
     /// The retained feasibility statuses derive a different coarse relation.
     RelationMismatch,
-    /// Source recomputation is undecided or its report value differs.
+    /// Source recomputation gives a different report.
     SourceReplayMismatch,
 }
 
@@ -1059,34 +1013,9 @@ impl SupportDopPlane3Report {
         sources: Option<(&SupportDop3, &Plane3)>,
         policy: PredicatePolicy,
     ) -> PredicateOutcome<Result<(), SupportDopPlane3ValidationError>> {
-        let mut replay = ReportReplay::default();
+        let mut replay = DecisionTrace::default();
         let result = self.check(sources, policy, &mut replay);
-        replay.finish(result)
-    }
-
-    /// Check the retained fields and discard the local receipt. Unresolved
-    /// predicates return the diagnostic for the field being inspected.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use replay(None, policy) for the predicate receipt"
-    )]
-    pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SupportDopPlane3ValidationError> {
-        self.check_local(policy, &mut ReportReplay::default())
-    }
-
-    /// Check the retained fields and recompute from the supplied sources,
-    /// discarding the receipt and mapping unresolved predicates to validation errors.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use replay with sources for the predicate receipt"
-    )]
-    pub fn validate_against_sources(
-        &self,
-        dop: &SupportDop3,
-        plane: &Plane3,
-        policy: PredicatePolicy,
-    ) -> Result<(), SupportDopPlane3ValidationError> {
-        self.check(Some((dop, plane)), policy, &mut ReportReplay::default())
+        finish_replay(replay, result)
     }
 
     /// Run local checks first. When sources are supplied, include their
@@ -1095,16 +1024,15 @@ impl SupportDopPlane3Report {
         &self,
         sources: Option<(&SupportDop3, &Plane3)>,
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<(), SupportDopPlane3ValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SupportDopPlane3ValidationError>> {
         self.check_local(policy, replay)?;
         if let Some((dop, plane)) = sources {
-            let fresh = replay.inspect(
-                dop.classify_plane3_report(plane, policy),
-                SupportDopPlane3ValidationError::SourceReplayMismatch,
-            )?;
+            let fresh = decided(dop.classify_plane3_report(plane, policy), replay)?;
             if &fresh != self {
-                return Err(SupportDopPlane3ValidationError::SourceReplayMismatch);
+                return Err(ReplayFailure::Invalid(
+                    SupportDopPlane3ValidationError::SourceReplayMismatch,
+                ));
             }
         }
         Ok(())
@@ -1114,8 +1042,8 @@ impl SupportDopPlane3Report {
     fn check_local(
         &self,
         policy: PredicatePolicy,
-        replay: &mut ReportReplay,
-    ) -> Result<(), SupportDopPlane3ValidationError> {
+        replay: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SupportDopPlane3ValidationError>> {
         if self.slab_count == 0 {
             return if self.relation == SupportDopPlaneRelation::Degenerate
                 && self.slab_halfspaces.is_empty()
@@ -1125,7 +1053,9 @@ impl SupportDopPlane3Report {
             {
                 Ok(())
             } else {
-                Err(SupportDopPlane3ValidationError::EmptyDopRelationMismatch)
+                Err(ReplayFailure::Invalid(
+                    SupportDopPlane3ValidationError::EmptyDopRelationMismatch,
+                ))
             };
         }
 
@@ -1137,61 +1067,75 @@ impl SupportDopPlane3Report {
             {
                 Ok(())
             } else {
-                Err(SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch)
+                Err(ReplayFailure::Invalid(
+                    SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch,
+                ))
             };
         }
 
         if self.slab_count.checked_mul(2) != Some(self.slab_halfspaces.len()) {
-            return Err(SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch);
+            return Err(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch,
+            ));
         }
 
         let carrier = self
             .carrier_feasibility
             .as_ref()
-            .ok_or(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch)?;
-        if !replay.inspect(
+            .ok_or(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::CarrierFeasibilityMismatch,
+            ))?;
+        if !decided(
             carrier.validate_against_planes(&self.slab_halfspaces, policy),
-            SupportDopPlane3ValidationError::CarrierFeasibilityMismatch,
+            replay,
         )? {
-            return Err(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch);
+            return Err(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::CarrierFeasibilityMismatch,
+            ));
         }
 
         if !carrier.is_feasible() {
             if self.below_feasibility.is_some() || self.above_feasibility.is_some() {
-                return Err(SupportDopPlane3ValidationError::UnexpectedSideFeasibility);
+                return Err(ReplayFailure::Invalid(
+                    SupportDopPlane3ValidationError::UnexpectedSideFeasibility,
+                ));
             }
             return if self.relation == SupportDopPlaneRelation::Degenerate {
                 Ok(())
             } else {
-                Err(SupportDopPlane3ValidationError::RelationMismatch)
+                Err(ReplayFailure::Invalid(
+                    SupportDopPlane3ValidationError::RelationMismatch,
+                ))
             };
         }
 
         let below = self
             .below_feasibility
             .as_ref()
-            .ok_or(SupportDopPlane3ValidationError::MissingSideFeasibility)?;
+            .ok_or(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::MissingSideFeasibility,
+            ))?;
         let above = self
             .above_feasibility
             .as_ref()
-            .ok_or(SupportDopPlane3ValidationError::MissingSideFeasibility)?;
+            .ok_or(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::MissingSideFeasibility,
+            ))?;
 
         let below_planes =
             side_halfspaces(&self.slab_halfspaces, &self.plane, PlaneQuerySide::Below);
-        if !replay.inspect(
-            below.validate_against_planes(&below_planes, policy),
-            SupportDopPlane3ValidationError::BelowFeasibilityMismatch,
-        )? {
-            return Err(SupportDopPlane3ValidationError::BelowFeasibilityMismatch);
+        if !decided(below.validate_against_planes(&below_planes, policy), replay)? {
+            return Err(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::BelowFeasibilityMismatch,
+            ));
         }
 
         let above_planes =
             side_halfspaces(&self.slab_halfspaces, &self.plane, PlaneQuerySide::Above);
-        if !replay.inspect(
-            above.validate_against_planes(&above_planes, policy),
-            SupportDopPlane3ValidationError::AboveFeasibilityMismatch,
-        )? {
-            return Err(SupportDopPlane3ValidationError::AboveFeasibilityMismatch);
+        if !decided(above.validate_against_planes(&above_planes, policy), replay)? {
+            return Err(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::AboveFeasibilityMismatch,
+            ));
         }
 
         let derived_relation = support_dop_plane_relation_from_side_feasibility(
@@ -1201,7 +1145,9 @@ impl SupportDopPlane3Report {
         if derived_relation == self.relation {
             Ok(())
         } else {
-            Err(SupportDopPlane3ValidationError::RelationMismatch)
+            Err(ReplayFailure::Invalid(
+                SupportDopPlane3ValidationError::RelationMismatch,
+            ))
         }
     }
 }
@@ -1707,27 +1653,6 @@ pub fn support_dop3_from_points_with_policy(
     SupportDop3::from_points(axes, points, policy)
 }
 
-/// Forward to [`WitnessedSupportDop3::from_points`] with integer axes and zero-margin metadata.
-///
-/// The Result reports validation errors but carries no predicate certainty receipt.
-#[deprecated(
-    since = "0.5.0",
-    note = "use WitnessedSupportDop3::build with None for the predicate receipt"
-)]
-pub fn witnessed_support_dop3_from_points_with_policy(
-    points: &[Point3],
-    axes: &[SupportDopAxis3],
-    policy: PredicatePolicy,
-) -> Result<WitnessedSupportDop3, SupportDopValidationError> {
-    WitnessedSupportDop3::build_checked(
-        points,
-        axes,
-        SupportDopExpansionReport::exact(axes.len()),
-        policy,
-        &mut ReportReplay::default(),
-    )
-}
-
 /// Scan nonempty points for candidate extrema on a nonzero integer axis.
 ///
 /// Only decided strict improvements replace witnesses; equal or unknown comparisons
@@ -1738,12 +1663,12 @@ fn compute_witnessed_slab(
     points: &[Point3],
     axis: SupportDopAxis3,
     policy: PredicatePolicy,
-    replay: &mut ReportReplay,
-) -> Result<WitnessedSupportSlab3, SupportDopValidationError> {
-    axis.validate()?;
-    let first = points
-        .first()
-        .ok_or(SupportDopValidationError::EmptyPointSet)?;
+    replay: &mut DecisionTrace,
+) -> Result<WitnessedSupportSlab3, ReplayFailure<SupportDopValidationError>> {
+    axis.validate().map_err(ReplayFailure::Invalid)?;
+    let first = points.first().ok_or(ReplayFailure::Invalid(
+        SupportDopValidationError::EmptyPointSet,
+    ))?;
     let first_distance = support_distance_on_integer_axis(first, axis);
     let mut min = support_witness(0, first, first_distance.clone());
     let mut max = support_witness(0, first, first_distance);
@@ -1767,39 +1692,45 @@ fn compute_witnessed_slab(
 
 /// Validate the axis, both source witnesses, bound order, and every point's projection.
 ///
-/// Unknown order becomes UnknownSlabOrder; inverted bounds or an outlying point
+/// Unknown order blocks replay. Inverted bounds or an outlying point
 /// produce the corresponding extremum error. Required comparisons contribute to the replay receipt.
 fn validate_witnessed_slab(
     slab: &WitnessedSupportSlab3,
     points: &[Point3],
     policy: PredicatePolicy,
-    replay: &mut ReportReplay,
-) -> Result<(), SupportDopValidationError> {
-    slab.axis.validate()?;
+    replay: &mut DecisionTrace,
+) -> Result<(), ReplayFailure<SupportDopValidationError>> {
+    slab.axis.validate().map_err(ReplayFailure::Invalid)?;
     validate_support_witness(&slab.min, slab.axis, points, policy, replay)?;
     validate_support_witness(&slab.max, slab.axis, points, policy, replay)?;
-    if replay.inspect(
+    if decided(
         compare_reals_with_policy(&slab.min.distance, &slab.max.distance, policy),
-        SupportDopValidationError::UnknownSlabOrder,
+        replay,
     )? == Ordering::Greater
     {
-        return Err(SupportDopValidationError::WitnessNotMinimal);
+        return Err(ReplayFailure::Invalid(
+            SupportDopValidationError::WitnessNotMinimal,
+        ));
     }
     for point in points {
         let distance = support_distance_on_integer_axis(point, slab.axis);
-        if replay.inspect(
+        if decided(
             compare_reals_with_policy(&distance, &slab.min.distance, policy),
-            SupportDopValidationError::UnknownSlabOrder,
+            replay,
         )? == Ordering::Less
         {
-            return Err(SupportDopValidationError::WitnessNotMinimal);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::WitnessNotMinimal,
+            ));
         }
-        if replay.inspect(
+        if decided(
             compare_reals_with_policy(&distance, &slab.max.distance, policy),
-            SupportDopValidationError::UnknownSlabOrder,
+            replay,
         )? == Ordering::Greater
         {
-            return Err(SupportDopValidationError::WitnessNotMaximal);
+            return Err(ReplayFailure::Invalid(
+                SupportDopValidationError::WitnessNotMaximal,
+            ));
         }
     }
     Ok(())
@@ -1807,28 +1738,31 @@ fn validate_witnessed_slab(
 
 /// Check an indexed point copy with PartialEq, then compare its recomputed projection.
 ///
-/// Unknown projection equality is WitnessDistanceMismatch just like decided
-/// inequality on the compatibility path. Replay distinguishes the original refusal.
+/// Only a proved inequality gives a distance mismatch. A missing proof blocks replay.
 fn validate_support_witness(
     retained: &SupportWitness3,
     axis: SupportDopAxis3,
     points: &[Point3],
     policy: PredicatePolicy,
-    replay: &mut ReportReplay,
-) -> Result<(), SupportDopValidationError> {
-    let point = points
-        .get(retained.vertex)
-        .ok_or(SupportDopValidationError::WitnessOutOfRange)?;
+    replay: &mut DecisionTrace,
+) -> Result<(), ReplayFailure<SupportDopValidationError>> {
+    let point = points.get(retained.vertex).ok_or(ReplayFailure::Invalid(
+        SupportDopValidationError::WitnessOutOfRange,
+    ))?;
     if point != &retained.point {
-        return Err(SupportDopValidationError::WitnessPointMismatch);
+        return Err(ReplayFailure::Invalid(
+            SupportDopValidationError::WitnessPointMismatch,
+        ));
     }
     let replay_distance = support_distance_on_integer_axis(point, axis);
-    if replay.inspect(
+    if decided(
         compare_reals_with_policy(&replay_distance, &retained.distance, policy),
-        SupportDopValidationError::WitnessDistanceMismatch,
+        replay,
     )? != Ordering::Equal
     {
-        return Err(SupportDopValidationError::WitnessDistanceMismatch);
+        return Err(ReplayFailure::Invalid(
+            SupportDopValidationError::WitnessDistanceMismatch,
+        ));
     }
     Ok(())
 }
@@ -1855,13 +1789,9 @@ fn candidate_order(
     left: &Real,
     right: &Real,
     policy: PredicatePolicy,
-    replay: &mut ReportReplay,
+    replay: &mut DecisionTrace,
 ) -> Option<Ordering> {
-    decided(
-        compare_reals_with_policy(left, right, policy),
-        &mut replay.trace,
-    )
-    .ok()
+    decided(compare_reals_with_policy(left, right, policy), replay).ok()
 }
 
 /// Check only `slab.min <= slab.max`, preserving the comparison outcome; axes and witnesses are unchecked.
@@ -2584,7 +2514,18 @@ mod tests {
         );
     }
 
-    /// Check inverted witnessed bounds and unresolved bound/point comparisons map to their expected errors.
+    /// Publish the same receipt as the full replay for a single slab.
+    fn replay_slab(
+        slab: &WitnessedSupportSlab3,
+        points: &[Point3],
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), SupportDopValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = validate_witnessed_slab(slab, points, policy, &mut trace);
+        finish_replay(trace, result)
+    }
+
+    /// Separate proved inversion from undecided bound and point comparisons.
     #[test]
     fn witnessed_slab_validation_preserves_unknown_and_inverted_bounds() {
         let points = [p3(0, 0, 0), p3(1, 0, 0)];
@@ -2595,8 +2536,8 @@ mod tests {
             max: support_witness(0, &points[0], 0.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(&inverted, &points, APPROX, &mut ReportReplay::default()),
-            Err(SupportDopValidationError::WitnessNotMinimal)
+            replay_slab(&inverted, &points, APPROX).value(),
+            Some(Err(SupportDopValidationError::WitnessNotMinimal))
         );
 
         let uncertain_point = Point3::new(terminal_zero(), 0.into(), 0.into());
@@ -2607,13 +2548,8 @@ mod tests {
             max: support_witness(1, &uncertain_points[1], 0.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(
-                &uncertain,
-                &uncertain_points,
-                PredicatePolicy::STRICT,
-                &mut ReportReplay::default()
-            ),
-            Err(SupportDopValidationError::UnknownSlabOrder)
+            replay_slab(&uncertain, &uncertain_points, PredicatePolicy::STRICT),
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
 
         let opaque_point = Point3::new(terminal_zero(), 0.into(), 0.into());
@@ -2624,13 +2560,8 @@ mod tests {
             max: support_witness(1, &points[1], 1.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(
-                &uncertain_min_order,
-                &points,
-                PredicatePolicy::STRICT,
-                &mut ReportReplay::default()
-            ),
-            Err(SupportDopValidationError::UnknownSlabOrder)
+            replay_slab(&uncertain_min_order, &points, PredicatePolicy::STRICT),
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
 
         let opaque_point = Point3::new(terminal_zero(), 0.into(), 0.into());
@@ -2641,13 +2572,8 @@ mod tests {
             max: support_witness(1, &points[1], 0.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(
-                &uncertain_max_order,
-                &points,
-                PredicatePolicy::STRICT,
-                &mut ReportReplay::default()
-            ),
-            Err(SupportDopValidationError::UnknownSlabOrder)
+            replay_slab(&uncertain_max_order, &points, PredicatePolicy::STRICT),
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
     }
 
@@ -2659,23 +2585,16 @@ mod tests {
             validate_slab_bounds(&slab, PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
-        let mut replay = ReportReplay::default();
+        let mut replay = DecisionTrace::default();
         let unknown = PredicateOutcome::<bool>::unknown(
             crate::RefinementNeed::RealRefinement,
             Escalation::Undecided,
         );
-        let result = replay
-            .inspect(
-                unknown,
-                SupportDopAabb3ValidationError::QueryIntervalInvalid,
-            )
-            .map(|_| ());
+        let result: Result<_, ReplayFailure<SupportDopAabb3ValidationError>> =
+            decided(unknown, &mut replay).map_err(ReplayFailure::Unknown);
+        assert!(matches!(result, Err(ReplayFailure::Unknown(_))));
         assert_eq!(
-            result,
-            Err(SupportDopAabb3ValidationError::QueryIntervalInvalid)
-        );
-        assert_eq!(
-            replay.finish(result),
+            finish_replay(replay, result),
             PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
         assert!(matches!(

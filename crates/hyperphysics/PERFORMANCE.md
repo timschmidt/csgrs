@@ -135,8 +135,7 @@ is not silently imposed on a function that returns only shear modulus.
 The [variational-integrator review](https://doi.org/10.1017/S096249290100006X)
 provides background for the discrete mechanics update.
 `symplectic_euler_replay` advances velocity first and uses `v_(n+1)` for
-position. The deprecated `explicit_euler_replay` preserves its policy label
-and identical arithmetic. Continuous enclosures require the separate
+position. Continuous enclosures require the separate
 `certified-flow` feature and a successful Hyperdynamics certificate.
 
 ### Maxwell: electromagnetic field theory

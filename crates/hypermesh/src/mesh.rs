@@ -451,40 +451,6 @@ impl TriangleMesh {
         Ok(!edges.is_empty() && edges.values().all(|uses| *uses == [1, 1]))
     }
 
-    /// Test whether a nonempty index buffer uses each undirected edge once in each direction.
-    /// Out-of-range indices and repeated vertices within a face fail. Coordinates, duplicate
-    /// faces with opposite winding, vertex links and geometric intersections are unchecked.
-    /// This legacy Boolean path uses infallible allocation. The replacement
-    /// reports invalid indices and failed edge table growth separately.
-    #[deprecated(
-        since = "0.1.0",
-        note = "use has_paired_indexed_edges and handle index and storage errors"
-    )]
-    pub fn is_closed_manifold(&self) -> bool {
-        let mut edges = HashMap::<[usize; 2], [usize; 2]>::new();
-        for triangle in self.triangles.iter() {
-            let [a, b, c] = triangle.indices();
-            if [a, b, c]
-                .into_iter()
-                .any(|index| index >= self.positions.len())
-            {
-                return false;
-            }
-            for [start, end] in [[a, b], [b, c], [c, a]] {
-                if start == end {
-                    return false;
-                }
-                let key = if start < end {
-                    [start, end]
-                } else {
-                    [end, start]
-                };
-                edges.entry(key).or_default()[usize::from(start > end)] += 1;
-            }
-        }
-        !self.triangles.is_empty() && edges.values().all(|uses| uses[0] == 1 && uses[1] == 1)
-    }
-
     /// Check each face for valid indices, distinct canonical corners, nonzero
     /// area and uniqueness of its unordered corner triple. An empty face list
     /// passes after position canonicalization. Reversing the winding or giving
@@ -547,19 +513,6 @@ impl TriangleMesh {
         let decisions = DecisionContext::new(context);
         let closed = self.has_paired_geometric_edges_decision(&decisions)?;
         Ok(decisions.finish(closed))
-    }
-
-    /// Compatibility spelling of [`Self::has_paired_geometric_edges`].
-    /// A positive result leaves vertex links and self-intersections unchecked.
-    #[deprecated(
-        since = "0.1.0",
-        note = "use has_paired_geometric_edges; vertex links and embedding are unchecked"
-    )]
-    pub fn is_closed_manifold_geometry(
-        &self,
-        context: &MeshContext,
-    ) -> HypermeshResult<MeshOutcome<bool>> {
-        self.has_paired_geometric_edges(context)
     }
 
     /// Require a nonempty list of unique nondegenerate faces, then count both

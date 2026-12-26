@@ -23,15 +23,6 @@ use crate::{
     CurveContext, CurveError, CurveResult, Point2, UncertaintyReason,
 };
 
-/// A local split parameter on one contour segment.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SegmentSplitPoint {
-    /// Segment index in the source contour.
-    pub segment_index: usize,
-    /// Local segment parameter.
-    pub param: Real,
-}
-
 /// A local split marker with both ordering parameter and geometric point.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SegmentSplitMarker {
@@ -39,7 +30,8 @@ pub struct SegmentSplitMarker {
     pub segment_index: usize,
     /// Local segment ordering parameter.
     pub param: Real,
-    /// Exact split point on the source segment.
+    /// Supplied position. Raw bins still require incidence replay.
+    /// A point accepted in edge preview can be displaced from the source.
     pub point: Point2,
 }
 
@@ -137,21 +129,6 @@ impl ContourSplitMarkers {
             pending: Vec::new(),
             policy: ContourEventPolicy::default(),
         })
-    }
-
-    /// Build endpoint rows without checking the work scope or allocation failures.
-    /// Use [`Self::endpoints`] for a retryable failure.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use endpoints to handle storage and work failures"
-    )]
-    pub fn with_contour_endpoints(contour: &Contour2) -> Self {
-        Self {
-            segment_markers: contour_endpoints(contour).map(Vec::from).collect(),
-            source: Some(contour.source_identity()),
-            pending: Vec::new(),
-            policy: ContourEventPolicy::default(),
-        }
     }
 
     /// Bind the selected operand to this contour. Native events can reuse their
@@ -300,11 +277,7 @@ impl ContourSplitMarkers {
         {
             crate::fragment::validate_marker_incidence(contour, &self.pending, policy)
         } else {
-            crate::fragment::validate_marker_incidence(
-                contour,
-                self.segment_markers.iter().flatten(),
-                policy,
-            )
+            crate::fragment::validate_marker_incidence(contour, self.markers(), policy)
         }
     }
 
@@ -426,15 +399,11 @@ impl ContourSplitMarkers {
         Classification::Decided(())
     }
 
-    /// Returns all markers flattened in segment order.
-    pub fn split_markers(&self) -> Vec<SegmentSplitMarker> {
-        let mut split_markers = Vec::new();
-        for markers in &self.segment_markers {
-            for marker in markers {
-                split_markers.push(marker.clone());
-            }
-        }
-        split_markers
+    /// Borrow markers in source segment order and increasing local parameter
+    /// order within each segment. Both visits to a shared vertex or circle
+    /// seam remain visible. Iteration neither allocates nor checks incidence.
+    pub fn markers(&self) -> impl DoubleEndedIterator<Item = &SegmentSplitMarker> {
+        self.segment_markers.iter().flatten()
     }
 }
 
@@ -480,23 +449,6 @@ impl ContourSplitMap {
                 policy: ContourEventPolicy::default(),
             },
         )
-    }
-
-    /// Build endpoint rows without checking the work scope or allocation failures.
-    /// An oversized count can panic. Use [`Self::endpoints`] for a retryable failure.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use endpoints to handle storage and work failures"
-    )]
-    pub fn with_segment_count(segment_count: usize) -> Self {
-        let mut segment_splits = Vec::with_capacity(segment_count);
-        for _ in 0..segment_count {
-            segment_splits.push(vec![Real::zero(), Real::one()]);
-        }
-        Self {
-            segment_splits,
-            policy: ContourEventPolicy::default(),
-        }
     }
 
     /// Builds a split map from one contour-pair event set.
@@ -597,18 +549,14 @@ impl ContourSplitMap {
         }
     }
 
-    /// Returns all split points flattened in segment order.
-    pub fn split_points(&self) -> Vec<SegmentSplitPoint> {
-        let mut split_points = Vec::new();
-        for (segment_index, params) in self.segment_splits.iter().enumerate() {
-            for param in params {
-                split_points.push(SegmentSplitPoint {
-                    segment_index,
-                    param: param.clone(),
-                });
-            }
-        }
-        split_points
+    /// Borrow each parameter with its zero-based source segment index.
+    /// Visit segments in order, including zero and one in each increasing
+    /// row. An empty map yields no entries. Iteration allocates no storage.
+    pub fn parameters(&self) -> impl DoubleEndedIterator<Item = (usize, &Real)> {
+        self.segment_splits
+            .iter()
+            .enumerate()
+            .flat_map(|(index, row)| row.iter().map(move |param| (index, param)))
     }
 }
 

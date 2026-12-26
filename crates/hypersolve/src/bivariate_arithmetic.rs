@@ -40,25 +40,6 @@ pub fn bivariate_compose(
     result
 }
 
-/// Legacy homogeneous substitution. Absence combines insufficient degree,
-/// refused storage and exhausted work. Preserve the original weight guard.
-#[deprecated(
-    since = "0.4.0",
-    note = "use BivariatePolynomial::compose_homogeneous to distinguish storage refusal from insufficient degree"
-)]
-pub fn bivariate_homogeneous_compose(
-    polynomial: &BivariatePolynomial,
-    x: &BivariatePolynomial,
-    y: &BivariatePolynomial,
-    w: &BivariatePolynomial,
-    degree: usize,
-) -> Option<BivariatePolynomial> {
-    match polynomial.compose_homogeneous(x, y, w, degree) {
-        Classification::Decided(image) => Some(image),
-        Classification::Uncertain(_) => None,
-    }
-}
-
 /// Reserve every power from zero through the requested degree. The
 /// caller has checked that the table length is representable and positive.
 /// Each power keeps the original storage shape, including padding.

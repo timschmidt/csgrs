@@ -472,12 +472,6 @@ impl SketchArcLengthSweep {
     pub const fn requires_nonnegative_cross(self) -> bool {
         matches!(self, Self::CounterClockwiseMinor | Self::ClockwiseMajor)
     }
-
-    /// Original spelling of [`Self::requires_nonnegative_cross`].
-    #[deprecated(since = "0.4.0", note = "use requires_nonnegative_cross")]
-    pub const fn requires_positive_cross(self) -> bool {
-        self.requires_nonnegative_cross()
-    }
 }
 
 /// Explicit retained branch for point-on-circular-arc incidence.

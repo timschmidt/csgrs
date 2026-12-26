@@ -215,13 +215,11 @@ fn split_points_flatten_in_segment_order() {
         panic!("expected decided split map");
     };
 
-    let split_points = split_map.split_points();
-    assert_eq!(split_points.len(), 10);
-    assert_eq!(split_points[0].segment_index, 0);
-    assert_eq!(split_points[0].param, s(0));
-    assert_eq!(split_points[3].segment_index, 0);
-    assert_eq!(split_points[3].param, s(1));
-    assert_eq!(split_points[4].segment_index, 1);
+    let mut parameters = split_map.parameters();
+    assert_eq!(split_map.parameters().count(), 10);
+    assert_eq!(parameters.next(), Some((0, &s(0))));
+    assert_eq!(parameters.nth(2), Some((0, &s(1))));
+    assert_eq!(parameters.next(), Some((1, &s(0))));
     let expected = [
         (0, s(0)),
         (0, q(1, 4)),
@@ -234,9 +232,11 @@ fn split_points_flatten_in_segment_order() {
         (3, s(0)),
         (3, s(1)),
     ];
-    for (point, (segment, parameter)) in split_points.iter().zip(expected) {
-        assert_eq!((point.segment_index, &point.param), (segment, &parameter));
-    }
+    assert!(
+        split_map
+            .parameters()
+            .eq(expected.iter().map(|(index, param)| (*index, param)))
+    );
 }
 
 /// An unresolved suffix rolls back every earlier insertion on either operand.
@@ -278,7 +278,7 @@ fn split_merges_publish_only_completed_event_sets() {
             );
             assert_eq!(map, initial);
             map.merge_intersections(&events, operand).unwrap();
-            assert_eq!(map.split_points().len(), 10);
+            assert_eq!(map.parameters().count(), 10);
         }
         assert_eq!(
             support::under_classified(&policy, || markers.merge_self_intersections(&mixed)),
@@ -404,8 +404,8 @@ fn contour_bound_marker_construction_checks_both_operand_kinds() {
     assert_eq!(
         ContourSplitMarkers::from_intersections(&a, &events, ContourOperand::First)
             .unwrap()
-            .split_markers()
-            .len(),
+            .markers()
+            .count(),
         9
     );
     for result in [
@@ -454,16 +454,16 @@ fn split_merges_preserve_state_on_cancellation() {
             },
         );
         assert_eq!(limited.result.unwrap_err().kind(), WorkKind::Cancellation);
-        assert_eq!(markers.split_markers().len(), 8);
-        assert_eq!(map.split_points().len(), 8);
+        assert_eq!(markers.markers().count(), 8);
+        assert_eq!(map.parameters().count(), 8);
     }
     map.merge_intersections(&events, ContourOperand::First)
         .unwrap();
     markers
         .merge_intersections(&events, ContourOperand::First)
         .unwrap();
-    assert_eq!(markers.split_markers().len(), 10);
-    assert_eq!(map.split_points().len(), 10);
+    assert_eq!(markers.markers().count(), 10);
+    assert_eq!(map.parameters().count(), 10);
 }
 
 /// Native preview evidence is reusable under its original tolerances. A

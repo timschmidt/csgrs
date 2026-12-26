@@ -455,66 +455,11 @@ fn dop_box_and_plane_replay_keep_the_slab_decision() {
     ));
 }
 
-/// The one-release compatibility methods preserve the original field diagnostic
-/// for a refusal and the unqualified success for terminal-enabled validation.
-#[test]
-#[expect(
-    deprecated,
-    reason = "verify the result-only validators during migration"
-)]
-fn legacy_dop_validators_keep_their_field_diagnostics() {
-    use hyperlimit::{
-        SupportDop3, SupportDopAabb3ValidationError, SupportDopPlane3ValidationError, SupportSlab3,
-    };
-    let strict = PredicatePolicy::STRICT;
-    let approx = PredicatePolicy::APPROXIMATE_512;
-    let axis = point(1, 0, 0.into());
-    let dop = SupportDop3::from_slabs(vec![SupportSlab3::new(
-        axis.clone(),
-        terminal_zero(),
-        0.into(),
-    )]);
-    let plane = Plane3::new(axis, 0.into());
-    let origin = point(0, 0, 0.into());
-    let box_report = dop
-        .classify_aabb3_report(&origin, &origin, approx)
-        .value()
-        .unwrap();
-    let plane_report = dop.classify_plane3_report(&plane, approx).value().unwrap();
-    assert_eq!(
-        box_report.validate(strict),
-        Err(SupportDopAabb3ValidationError::SlabBoundsInvalid)
-    );
-    assert_eq!(
-        box_report.validate_against_sources(&dop, &origin, &origin, strict),
-        box_report.validate(strict)
-    );
-    assert_eq!(
-        plane_report.validate(strict),
-        Err(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch)
-    );
-    assert_eq!(
-        plane_report.validate_against_sources(&dop, &plane, strict),
-        plane_report.validate(strict)
-    );
-    assert_eq!(
-        box_report.validate_against_sources(&dop, &origin, &origin, approx),
-        Ok(())
-    );
-    assert_eq!(
-        plane_report.validate_against_sources(&dop, &plane, approx),
-        Ok(())
-    );
-}
-
 /// A symbolic zero margin requires a terminal comparison. A failed refresh must
 /// leave the previously published witnesses available for validation and retry.
 #[test]
-#[expect(deprecated, reason = "exercise compatibility diagnostics and rollback")]
 fn witnessed_refresh_preserves_the_carrier_on_failure() {
-    use hyperlimit::{
-        SupportDopAxis3, SupportDopExpansionReport, SupportDopValidationError, WitnessedSupportDop3,
-    };
+    use hyperlimit::{SupportDopAxis3, SupportDopExpansionReport, WitnessedSupportDop3};
     let initial = [
         point(0, 0, 0.into()),
         point(2, 2, 0.into()),
@@ -524,37 +469,53 @@ fn witnessed_refresh_preserves_the_carrier_on_failure() {
         SupportDopAxis3::new([1, 0, 0]),
         SupportDopAxis3::new([0, 1, 0]),
     ];
-    let mut carrier = WitnessedSupportDop3::from_points_with_expansion(
-        &initial,
-        &axes,
-        SupportDopExpansionReport::integer_grid_rounding(2, terminal_zero()),
-        PredicatePolicy::APPROXIMATE_512,
-    )
-    .unwrap();
     let strict = PredicatePolicy::STRICT;
     let approx = PredicatePolicy::APPROXIMATE_512;
-    let zero_margin = WitnessedSupportDop3::from_points(&initial, &axes, strict).unwrap();
-    assert_eq!(
-        hyperlimit::witnessed_support_dop3_from_points(&initial, &axes, strict),
-        Ok(zero_margin)
-    );
-    assert_eq!(
-        carrier.expansion.validate(strict),
-        Err(SupportDopValidationError::NegativeExpansion)
-    );
-    assert_eq!(
-        carrier.validate_against_points(&initial, strict),
-        Err(SupportDopValidationError::NegativeExpansion)
-    );
-    assert_eq!(carrier.validate_against_points(&initial, approx), Ok(()));
+    let PredicateOutcome::Decided {
+        value: Ok(mut carrier),
+        certainty: Certainty::Approximate,
+        ..
+    } = WitnessedSupportDop3::build(
+        &initial,
+        &axes,
+        Some(SupportDopExpansionReport::integer_grid_rounding(
+            2,
+            terminal_zero(),
+        )),
+        approx,
+    )
+    else {
+        panic!("expected a qualified carrier")
+    };
+    let zero_margin = WitnessedSupportDop3::build(&initial, &axes, None, strict)
+        .value()
+        .unwrap()
+        .unwrap();
+    assert_eq!(zero_margin.slabs, carrier.slabs);
+    assert_eq!(zero_margin.replay(&initial, strict).value(), Some(Ok(())));
+    for outcome in [
+        carrier.expansion.replay(strict),
+        carrier.replay(&initial, strict),
+    ] {
+        assert_eq!(
+            outcome,
+            PredicateOutcome::unknown(
+                hyperlimit::RefinementNeed::RealRefinement,
+                hyperlimit::Escalation::Undecided
+            )
+        );
+    }
+    assert!(matches!(
+        carrier.replay(&initial, approx),
+        PredicateOutcome::Decided {
+            value: Ok(()),
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
     let original = carrier.clone();
     let mut changed = initial.clone();
     changed[2] = point(3, 4, 0.into());
-    assert_eq!(
-        carrier.refresh_for_changed_vertices(&changed, &[2], PredicatePolicy::STRICT),
-        Err(SupportDopValidationError::NegativeExpansion)
-    );
-    assert_eq!(carrier, original);
     assert!(matches!(
         carrier.refresh(&changed, &[2], PredicatePolicy::STRICT),
         PredicateOutcome::Unknown { .. }
@@ -772,27 +733,27 @@ fn parity_replay_qualifies_both_matches_and_mismatches() {
     }
 }
 
-/// The compatibility entry still folds unresolved orientation into
-/// source mismatch and accepts a matching terminal-enabled replay.
+/// Direct replay must preserve a refusal on the lower horizontal edge.
 #[test]
-#[expect(
-    deprecated,
-    reason = "check the original ring validation contract during migration"
-)]
-fn legacy_parity_replay_keeps_its_result_only_diagnostic() {
-    use hyperlimit::{Point2, RingEvenOddValidationError, classify_point_ring_even_odd_report};
+fn direct_parity_replay_keeps_the_terminal_receipt() {
+    use hyperlimit::{Point2, RingView, classify_point_ring_even_odd_report};
     let ring = [(0, 0), (4, 0), (4, 4), (0, 4)].map(|(x, y)| Point2::new(x.into(), y.into()));
     let query = Point2::new(2.into(), terminal_zero());
     let approx = PredicatePolicy::APPROXIMATE_512;
     let report = classify_point_ring_even_odd_report(&ring, &query, approx)
         .value()
         .unwrap();
-    assert_eq!(
-        report.validate_against_sources(&ring, &query, PredicatePolicy::STRICT),
-        Err(RingEvenOddValidationError::SourceReplayMismatch)
-    );
-    assert_eq!(
-        report.validate_against_sources(&ring, &query, approx),
-        Ok(())
-    );
+    let view = RingView::direct(&ring);
+    assert!(matches!(
+        report.replay(view, &query, PredicatePolicy::STRICT),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        report.replay(view, &query, approx),
+        PredicateOutcome::Decided {
+            value: Ok(()),
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
 }

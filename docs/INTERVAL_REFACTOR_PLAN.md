@@ -1081,16 +1081,11 @@ The existing path solver remains a specialized fast path:
 
 Do not replace it with a generic interval ODE solver. The generic solver is a fallback for systems without a stronger closed-form recurrence.
 
-## 10.4 Compatibility
+## 10.4 Caller migration
 
-For at least one coordinated minor release:
-
-- retain old Hyperpath entry points as deprecated wrappers;
-- preserve existing result semantics;
-- update examples and Alumina consumers to import Hyperdynamics directly;
-- add compile tests for old paths;
-- document the migration;
-- do not silently change serialized/evidence forms.
+Update examples, tests and controlled consumers to use Hyperdynamics
+directly. Remove superseded Hyperpath entry points in the same change.
+Preserve result semantics and verify serialized evidence separately.
 
 ## 10.5 General enclosed functions
 

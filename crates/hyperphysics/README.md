@@ -178,8 +178,7 @@ boundaries.
 - `StepReplayReport3::symplectic_euler_replay` requires provably positive
   mass and duration. It uses `v_next = v + F * (dt / mass)`, then
   `x_next = x + v_next * dt`. The report keeps the total force. Keep the
-  accumulator to recover the sources. The deprecated `explicit_euler_replay`
-  performs the same velocity-first step with its original policy label.
+  accumulator to recover the sources.
 - `SystemDiagnostics3::from_mass_velocity` reports exact momentum and kinetic
   energy where supported.
 - `HypersolveResidualReplayReport::replay` evaluates coupled constraints and

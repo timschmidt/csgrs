@@ -145,9 +145,8 @@ fn refused_fragment_row() {
 }
 
 /// Refuse the segment table and each endpoint pair independently on
-/// both public paths. Empty maps and one-release adapters retain their values.
+/// both public paths. Check borrowed visits against the source after retry.
 #[test]
-#[allow(deprecated)]
 fn checked_endpoint_rows() {
     let source = rectangle(0, 0, 4, 4);
     let markers = || ContourSplitMarkers::endpoints(&source);
@@ -169,11 +168,37 @@ fn checked_endpoint_rows() {
         assert_eq!(map().unwrap_err(), denied);
         assert_eq!(ContourSplitMap::endpoints(0).unwrap_err(), denied);
     });
+    let markers = markers().unwrap();
+    let map = map().unwrap();
+    assert_eq!(markers.markers().count(), 8);
+    assert_eq!(map.parameters().count(), 8);
+    for (position, (marker, (index, param))) in markers
+        .markers()
+        .rev()
+        .zip(map.parameters().rev())
+        .enumerate()
+    {
+        let visit = 7 - position;
+        assert_eq!(index, visit / 2);
+        assert_eq!(marker.segment_index, index);
+        assert_eq!(param, &Real::from((visit % 2) as u8));
+        assert_eq!(&marker.param, param);
+        let edge = &source.segments()[index];
+        assert_eq!(
+            &marker.point,
+            if visit % 2 == 0 {
+                edge.start()
+            } else {
+                edge.end()
+            }
+        );
+        assert!(std::ptr::eq(marker, &markers.segments()[index][visit % 2]));
+        assert!(std::ptr::eq(param, &map.segments()[index][visit % 2]));
+    }
     assert_eq!(
-        markers().unwrap(),
-        ContourSplitMarkers::with_contour_endpoints(&source)
+        ContourSplitMap::endpoints(0).unwrap().parameters().next(),
+        None
     );
-    assert_eq!(map().unwrap(), ContourSplitMap::with_segment_count(4));
     assert!(ContourSplitMap::endpoints(0).unwrap().is_empty());
     assert_eq!(ContourSplitMap::endpoints(usize::MAX).unwrap_err(), refused);
 }
@@ -236,4 +261,80 @@ fn pending_evidence_commits_with_bins() {
     for (part, x) in fragments.fragments().iter().zip([1, 2, 5, 6, 8]) {
         assert_eq!(part.segment.end(), &Point2::from_values(x, 0));
     }
+}
+
+/// Insert a supplied point on the first edge of the unit square at the
+/// indicated chart coordinate. The point still needs an incidence check.
+fn preview_cut(param: Real, point: Point2) -> (Contour2, ContourSplitMarkers) {
+    let source = rectangle(0, 0, 1, 1);
+    let mut bins = ContourSplitMarkers::endpoints(&source)
+        .unwrap()
+        .segment_markers;
+    bins[0].insert(
+        1,
+        SegmentSplitMarker {
+            segment_index: 0,
+            param,
+            point,
+        },
+    );
+    (source, ContourSplitMarkers::new(bins).unwrap())
+}
+
+/// A preview tolerance can admit the start point a second time at a
+/// positive parameter. Do not publish the collapsed chord or omit its range.
+#[test]
+fn preview_rejects_collapsed_line_cut() {
+    let (source, markers) = preview_cut(r!(1 / 1024), pt!(0, 0));
+    for preview in [
+        crate::CurvePreviewOptions::try_strict(0.001, 0.0).unwrap(),
+        crate::CurvePreviewOptions::try_approximate_512(0.0, 0.001).unwrap(),
+    ] {
+        let result = preview.evaluate(|| ContourFragmentSet::from_split_markers(&source, &markers));
+        assert!(
+            matches!(result, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+        );
+    }
+}
+
+/// A displaced preview vertex bends the two chords. Neither lies on the
+/// original horizontal support, even when the displacement is admissible.
+#[test]
+fn preview_chords_use_their_own_support() {
+    let point = Point2::new(r!(1 / 2), r!(1 / 1024));
+    let (source, markers) = preview_cut(r!(1 / 2), point.clone());
+    let split = || ContourFragmentSet::from_split_markers(&source, &markers);
+    assert!(split().is_err());
+    let preview = crate::CurvePreviewOptions::try_strict(0.001, 0.0).unwrap();
+    let pieces = preview.evaluate(split).unwrap();
+    assert_eq!(pieces.len(), 5);
+    assert_eq!(pieces.fragments()[0].segment.end(), &point);
+    assert_eq!(pieces.fragments()[1].segment.start(), &point);
+    let crate::Segment2::Line(parent) = &source.segments()[0] else {
+        unreachable!()
+    };
+    for part in &pieces.fragments()[..2] {
+        let crate::Segment2::Line(chord) = &part.segment else {
+            unreachable!()
+        };
+        assert!(!chord.shares_support_line(parent));
+        assert_eq!(chord.directed_support_delta(), chord.delta());
+    }
+}
+
+/// The vertical displacement is representable in binary64 but its
+/// square rounds to zero. A zero or smaller tolerance must still reject it.
+#[test]
+fn preview_line_residual_underflow() {
+    let delta = r!(2).powi_i64(-600).unwrap();
+    let (source, markers) = preview_cut(r!(1 / 2), Point2::new(r!(1 / 2), delta));
+    let split = || ContourFragmentSet::from_split_markers(&source, &markers);
+    for tolerance in [0.0, 2.0_f64.powi(-601)] {
+        let preview = crate::CurvePreviewOptions::try_strict(tolerance, 0.0).unwrap();
+        assert!(
+            matches!(preview.evaluate(split), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+        );
+    }
+    let exact = crate::CurvePreviewOptions::try_strict(2.0_f64.powi(-600), 0.0).unwrap();
+    assert_eq!(exact.evaluate(split).unwrap().len(), 5);
 }

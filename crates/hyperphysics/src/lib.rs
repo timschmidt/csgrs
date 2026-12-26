@@ -89,10 +89,6 @@ pub use fluid::FluidBoundary3;
 /// Names the wall, flow or free-surface condition assigned to a boundary.
 ///
 pub use fluid::FluidBoundaryKind;
-/// Totals mass and momentum for a single particle snapshot.
-///
-#[expect(deprecated, reason = "preserve the legacy root alias during migration")]
-pub use fluid::FluidConservationReport3;
 /// Collects a material, solver choice, particles and boundaries for a fluid setup.
 ///
 pub use fluid::FluidFixture3;

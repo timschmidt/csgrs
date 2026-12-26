@@ -759,18 +759,14 @@ fn route_quality_can_be_shorter_than_the_terminal_spanning_tree() {
         quality.nets[0].terminal_mst_length(),
         quality.terminal_mst_length()
     );
-    #[expect(
-        deprecated,
-        reason = "both new accessors must borrow the legacy fields"
-    )]
     {
         assert!(std::ptr::eq(
             quality.terminal_mst_length().unwrap(),
-            quality.euclidean_mst_lower_bound.as_ref().unwrap()
+            quality.terminal_mst_length.as_ref().unwrap()
         ));
         assert!(std::ptr::eq(
             quality.nets[0].terminal_mst_length().unwrap(),
-            quality.nets[0].euclidean_mst_lower_bound.as_ref().unwrap()
+            quality.nets[0].terminal_mst_length.as_ref().unwrap()
         ));
     }
     assert_eq!(

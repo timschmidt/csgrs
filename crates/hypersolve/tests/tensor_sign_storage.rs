@@ -2657,31 +2657,29 @@ fn bivariate_projection_refused_replay() {
     }
 }
 
-/// The compatibility path still accepts a borrowed tensor. A refused
-/// output shape or seven-term constant row must leave it reusable.
-/// Refusing the old rank-seven scratch row must no longer abort.
+/// Removing an independent axis must leave the tensor reusable on storage
+/// refusal. The rank-seven scratch row is unnecessary even on success.
 #[test]
-#[expect(
-    deprecated,
-    reason = "exercise the borrowed interface during migration"
-)]
 fn independent_axis_refused_rank_row() {
-    let polynomial = on_axis(7, 6, ints(&[1, 0, 0, 0, 0, 0, 1]));
-    let remove = || polynomial.remove_certified_independent_axis(0, -64);
+    let original = on_axis(7, 6, ints(&[1, 0, 0, 0, 0, 0, 1]));
+    let mut polynomial = original.clone();
+    let denied = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    assert_eq!(
+        refuse_row::<usize, _>(6, || polynomial.remove_independent_axis(0, -64)),
+        denied
+    );
+    assert_eq!(polynomial, original);
+    assert_eq!(
+        refuse_row::<Real, _>(7, || polynomial.remove_independent_axis(0, -64)),
+        denied
+    );
+    assert_eq!(polynomial, original);
     let scratch = Some((Layout::array::<usize>(7).unwrap(), 0));
     ROW.set(scratch);
-    let projected = remove();
+    let projected = polynomial.remove_independent_axis(0, -64);
     assert_eq!(ROW.take(), scratch);
-    assert_eq!(
-        projected.unwrap(),
-        on_axis(6, 5, ints(&[1, 0, 0, 0, 0, 0, 1]))
-    );
-    assert!(refuse_row::<usize, _>(6, remove).is_none());
-    assert!(refuse_row::<Real, _>(7, remove).is_none());
-    assert_eq!(
-        remove().unwrap(),
-        on_axis(6, 5, ints(&[1, 0, 0, 0, 0, 0, 1]))
-    );
+    assert_eq!(projected, Classification::Decided(true));
+    assert_eq!(polynomial, on_axis(6, 5, ints(&[1, 0, 0, 0, 0, 0, 1])));
 }
 
 /// Each unit extent needs a compact shape and a constant row. Check

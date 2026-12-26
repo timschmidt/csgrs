@@ -108,10 +108,10 @@ Implementation progress is recorded in
 [IMPLEMENTATION_STATUS.json](IMPLEMENTATION_STATUS.json), linked from the
 project property ledger. The initial design permitted breaking API and
 archive changes. For current changes, follow the [repository rules](../../../AGENTS.md)
-and [admission protocol](../../../docs/admission.md). Deprecate existing
-public modeling names for one release and record moves in the
-[migration ledger](../../../docs/MIGRATIONS.md). Version archive changes
-separately and preserve the documented replay contract.
+and [admission protocol](../../../docs/admission.md). Update public
+modeling names and all callers together. Record archive changes in the
+[migration ledger](../../../docs/MIGRATIONS.md), version them separately
+and preserve the documented replay contract.
 
 ## Agreed direction
 

@@ -154,8 +154,7 @@ including any loss of grouping or via process intent on reconstruction.
 `RoutingSolution::quality_report` sums straight centerline lengths.
 For each net with at least two terminals, `terminal_mst_length()`
 returns the Euclidean minimum spanning tree length using just the
-terminal centers. The report returns their sum. The historical field
-`euclidean_mst_lower_bound` is deprecated.
+terminal centers. The report returns their sum.
 
 For example, take terminals (2,5), (8,5), (5,2) and (5,8). The tree
 uses three sides of length √18. Four spokes meeting at (5,5) have

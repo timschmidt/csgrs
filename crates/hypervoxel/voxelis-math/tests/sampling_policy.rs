@@ -1,4 +1,4 @@
-//! Compatibility of the approximate surface and projection queries.
+//! Behavior of the approximate surface and projection queries.
 use glam::DVec3;
 use voxelis_math::{
     quad_contains_projection, sample_triangle_cube_overlap, triangle_contains_projection,
@@ -24,17 +24,14 @@ fn mixed_lattice_preserves_the_legacy_occupancy_policy() {
     }
 }
 
-/// Compatibility names retain plane-straddling acceptance and off-plane projection.
+/// Check plane-straddling acceptance and off-plane projection.
 #[test]
-#[allow(deprecated, reason = "verify the three public migration wrappers")]
-fn previous_names_replay_the_documented_queries() {
+fn slab_and_projected_membership_accept_off_plane_queries() {
     let triangle = (DVec3::ZERO, 4.0 * DVec3::X, 4.0 * DVec3::Y);
     let cube = (DVec3::new(3.0, 3.0, -0.5), DVec3::new(4.0, 4.0, 0.5));
     let point = DVec3::new(0.5, 0.5, 31.0);
     let quad = (DVec3::ZERO, DVec3::X, DVec3::X + DVec3::Y, DVec3::Y);
-    assert!(voxelis_math::triangle_cube_intersection(triangle, cube));
-    assert!(voxelis_math::point_in_or_on_triangle(point, triangle));
-    assert!(voxelis_math::point_in_quad(point, quad));
+    assert!(sample_triangle_cube_overlap(triangle, cube));
     assert!(triangle_contains_projection(point, triangle));
     assert!(quad_contains_projection(point, quad));
     assert!(!triangle_contains_projection(

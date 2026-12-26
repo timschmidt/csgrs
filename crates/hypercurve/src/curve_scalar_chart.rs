@@ -8,15 +8,6 @@ use crate::{
 };
 
 impl CurveParameter2 {
-    /// Legacy inspection. Absence also covers a refused copy or interrupted work.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use retained_rational_form to distinguish absence from a refused recipe"
-    )]
-    pub fn rational_form_source(&self) -> Option<crate::CurvePointRationalForm2> {
-        self.retained_rational_form().ok().flatten()
-    }
-
     /// Copy the rational query retained by this parameter, if present.
     ///
     /// Only a stored query supplies a recipe. Other scalar representations

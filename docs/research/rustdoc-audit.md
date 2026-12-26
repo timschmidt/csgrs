@@ -62761,6 +62761,139 @@ Local evidence branch `rustdoc-event-order-20261226` at
 `docs/evidence/2026-12-26-event-order`
 (120 files, 923,072 bytes, digest `0a588ca0ca0ac10c18f19915df4d1c73998263f0a41b3a79be2aea040fa8c730`).
 
+## Borrowed contour splits and pre-release APIs (26 December 2026)
+
+**Scope.** The owner confirmed that all callers are controlled before
+release. Updated `AGENTS.md`, the API program, interval plan and HyperBREP
+development plan to require changing callers in the same revision. Checked
+the changed entries in [the migration guide](../MIGRATIONS.md#pre-release-api-changes-across-the-stack-2026-12-26),
+the package guides, changelogs and routing matrix. Earlier entries describe
+their own revisions. The former one-release adapters are gone. This change
+does not alter native archive formats or remove external import support.
+The properties check caught the missing HyperBREP migration guide link
+during the edit. Restored the link and corrected the stale deprecation
+instruction in `crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json`.
+The new regression in `scripts/test-properties-ledger.py` checks the
+caller update rule against all three plans and the status record.
+Both tests failed before the correction and all ten now pass.
+
+**Witnesses.** P6, P8–P11, P14, P19–P20 and P35–P37 apply to the
+evidence and failure boundaries here. On
+`292c6a8140a6770fda4a51ef8b9c31dc0ba3d2b3` all three new line preview
+tests failed on the first edge of the unit square.
+
+- A tolerance of 0.001 admitted a second copy of the start at parameter
+  1/1024. The split marked the zero chord as having distinct ends.
+- At 1/2, displacement by 1/1024 in y left both pieces claiming a
+  horizontal support. The measured endpoints define two different slopes.
+- Displacement by 2⁻⁶⁰⁰ survived conversion to binary64 but its square
+  became zero. Zero tolerance and a tolerance of 2⁻⁶⁰¹ must reject it.
+  A tolerance equal to the displacement admits it.
+
+Reviewed `crates/hypercurve/src/fragment.rs` and the line construction
+and support predicates in `crates/hypercurve/src/segment.rs`. A split
+line in edge preview checks the chord and blocks on collapse. Rebuilding
+from the displayed points keeps the parent index and range without
+transferring line or offset proofs. When squaring a finite threshold
+leaves the normal binary64 range, the residual comparison uses the
+scalar square under STRICT. Normal finite preview comparison remains
+lossy. Exact subdivision continues to reuse certified line support.
+The arc path has a separate radial check and still needs review.
+
+Revisited `crates/hypercurve/src/split.rs`, its admission tests,
+`crates/hypercurve/tests/hypercurve_split.rs`, the event index in
+`crates/hypercurve/src/events.rs` and its tests in
+`crates/hypercurve/src/events/order_tests.rs`. The two double-ended
+iterators expose the stored marker or indexed parameter by reference.
+Forward traversal checks every crossing and endpoint, and reverse tests
+compare both pointer identity and source positions. Empty maps produce
+zero visits. Reading a bin gives no extra proof of incidence. Reviewed
+the removed root export and the retained proof and recipe methods in
+`crates/hypercurve/src/polynomial_curve.rs` and
+`crates/hypercurve/src/curve_scalar_chart.rs`.
+
+**Stack review.** Git found 39 explicit deprecation attributes in
+20 Rust sources on the parent and zero on this revision. The following
+reviews concern the affected methods, fields, tests and exports. They
+do not establish complete semantic coverage of their enclosing files.
+
+- Hyperlimit's `crates/hyperlimit/src/predicates/dop.rs` now carries
+  invalid evidence and missing decisions through separate failure
+  variants. Replay attaches the accumulated receipt to a decided
+  rejection or success. A required refusal preserves its refinement
+  need and stage. Either failure rolls back slab changes. Candidate
+  selection can still defer unknown order to full-source validation.
+  The slab vector and undo log use ordinary allocation. Reviewed
+  `crates/hyperlimit/src/predicates/ring.rs` and the direct and indexed
+  replay checks in `crates/hyperlimit/tests/composite_policy.rs`.
+  Thirteen support interval reviews join the 511 previous entries.
+- Hyperreal's opaque-sign test distinguishes an unresolved sign from
+  a certified zero. The rational oracle keeps the independent width
+  threshold and perfect-root checks. The GMP inventory no longer lists
+  either removed name. In Hypersolve the sketch sweep includes zero
+  cross products. Homogeneous composition preserves proof refusals.
+  The rank-seven tensor regression now checks typed failure, unchanged
+  inputs and successful in-place projection without the old scratch row.
+- Hypermesh's pinched vertex and opposite-face fixtures still distinguish
+  indexed pairing, geometric pairing and stronger topology claims.
+  Reviewed the removed free function in `src/solid.rs`. Hyperphysics
+  now labels the velocity-first position update symplectic Euler. The
+  generated force cases retain independent rational expectations.
+  Particle totals describe one snapshot.
+- Hypercircuit's terminal tree fields carry the same name as their
+  borrowing accessors. Checked the shorter routed tree, missing values
+  and pointer identity. Waveform, division and Hyperevolution errors
+  retain their detailed causes. HyperSDF primitive scalar evaluation
+  now returns its typed result directly. The eight point values and
+  six invalid domains exercise both primitive and expression entry points.
+  The nested Voxelis tests keep the straddling box and off-plane point
+  witnesses under the explicit sampler and projection names.
+- Clippy found 13 unused helpers in the periodic-cylinder benchmark.
+  Reviewed `crates/hyperbrep/src/reservation.rs`, the shared layout
+  and refusal logic in `crates/hyperbrep/src/reservation/buffer.rs` and
+  the import in `crates/hyperbrep/benches/periodic_cylinder.rs`.
+  Only the initial checked buffer and its dependencies enter that
+  benchmark. The library still uses the same checks for table growth.
+
+**Measurements and checks.** The [tradeoff entry](feature-tradeoffs.md#borrowed-contour-splits-and-pre-release-apis-26-december-2026)
+records the two-policy comparison. All 60 values, certainty labels and
+dispatch snapshots matched. Both read workloads fell from three heap
+requests to zero. These cases do not establish a universal cost bound.
+
+Rust 1.95.0 checked 3,485 tracked Rust sources. The literal inventory
+found 100,335 of 102,099 declarations and all 1,250 block locals.
+Resolved 1,761 external module declarations to 1,455 documented
+files and verified three README inclusions. The changed-source subset
+had 3,850 literal declarations out of 3,966. Two missing tuple field
+descriptions were added after the initial scan. Checked 27 rendered
+type pages and the absence of five retired standalone pages.
+Private link checks passed on 13,945 pages across eleven packages,
+including the final HyperBREP and Hyperlimit builds. Hypercurve also
+passed on 3,738 minimal, 604 public and 4,819 hidden test pages.
+Checked 3,466 fields, 3,221 listed tests, 62 rendered passages and
+19 expanded test descriptions. Raw JSON still lacks descriptions on
+1,784 derived members. The 111 raw HTML gaps across 767 inspected
+pages concern generated `Eq::assert_fields_are_eq` methods. Verified
+the annotated companion and index separately.
+
+Passed 145 focused native Hypercurve cases, 141 without defaults,
+143 on wasm32-wasip1 and 200 in twelve release integration targets.
+Hyperlimit passed 287 library and 15 composite tests. HyperBREP
+passed six focused unit and 35 profile cases and ran the periodic
+cylinder benchmark. Passed selected scalar, tensor, mesh, physics,
+evolution, circuit, field, voxel and doctest targets. Checked the
+workspace libraries, all-feature all-target Clippy with warnings
+denied for the eleven packages, nested Hypervoxel targets,
+formatting, whitespace, eleven scanner and thirteen interval tests.
+Replayed 64 files by patch and SHA-256 before adding these audit and
+archive rows. The owner waived full CI. Untagged convenience APIs
+and remaining file reviews stay open.
+
+Local evidence branch `rustdoc-split-charts-20261226` at
+`8fc63b7111a0d27daf67e77fe671c02e44bae520` retains
+`docs/evidence/2026-12-26-split-charts`
+(119 files, 1,019,741 bytes, digest `9a6db6a89c36cd948033b629f767b04203350f46582dc3ffcbaee77e9f3f7aa6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -63186,13 +63319,23 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Check the remaining scaled coordinate and dot
 product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
-Follow [contour ordering and split evidence](#contour-ordering-and-split-evidence-26-december-2026)
-through the outstanding flattening allocations in
-`crates/hypercurve/src/split.rs`. Review the borrowed split iterators
-needed by callers that can avoid owned rows, and source support
-allocation on line and arc reconstruction in
-`crates/hypercurve/src/segment.rs`. Check preview tolerances and
-unresolved incidence at the full circle seam in
+Apply the pre-release rule to every crate. The annotated deprecations
+are removed. Audit remaining unannotated convenience projections before
+editing their consumers. Check receipt loss in
+`crates/hypercircuit/src/layout/board_boundary.rs` and the line
+intersection projections in `crates/hyperlimit/src/predicates/segment.rs`.
+Follow Sturm projections and infallible analysis into their callers
+from `crates/hypersolve/src/root_isolation.rs` and
+`crates/hypersolve/src/analysis.rs`. Check matrix reciprocal aliases in
+`crates/hyperlattice/src/matrix/core.rs` against their benchmarks and
+dispatch expectations. Keep distinct mathematical roles separate.
+Check typed storage refusal for the witnessed slab and rollback rows in
+`crates/hyperlimit/src/predicates/dop.rs`.
+
+Follow [borrowed contour splits and pre-release APIs](#borrowed-contour-splits-and-pre-release-apis-26-december-2026)
+through support allocation on line and arc reconstruction in
+`crates/hypercurve/src/segment.rs`. Review displaced arc markers,
+radial tolerances and unresolved incidence at the full circle seam in
 `crates/hypercurve/src/fragment.rs`. Test work interruption within
 long event, marker and comparison loops. Check the remaining
 sorting callbacks for partial comparisons, including those in

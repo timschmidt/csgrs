@@ -735,10 +735,6 @@ pub use predicates::dop::WitnessedSupportSlab3;
 /// Selects directional bounds from points and keeps the construction outcome.
 ///
 pub use predicates::dop::support_dop3_from_points_with_policy as support_dop3_from_points;
-/// Legacy zero-margin construction returning field diagnostics without the witness-selection receipt.
-///
-#[expect(deprecated, reason = "one-release compatibility re-export")]
-pub use predicates::dop::witnessed_support_dop3_from_points_with_policy as witnessed_support_dop3_from_points;
 /// Tries a ball sign test whose returned decision may still be approximate.
 ///
 pub use predicates::filters::certified_ball_sign_with_policy as certified_ball_sign;

@@ -184,9 +184,8 @@ fn mixed_sweep_ranks() {
 }
 
 /// Both operand indices are present even when the event carries only a diagnostic.
-/// Keep the old optional view equivalent for its deprecation release.
+/// Both operand indices are present even when geometry remains undecided.
 #[test]
-#[allow(deprecated)]
 fn recorded_operand_indices() {
     let contact = ContourIntersection::Point(ContourPointIntersection {
         a_segment_index: 2,
@@ -212,7 +211,6 @@ fn recorded_operand_indices() {
     ] {
         for (operand, index) in [(ContourOperand::First, 2), (ContourOperand::Second, 7)] {
             assert_eq!(event.source_segment_index(operand), index);
-            assert_eq!(event.segment_index(operand), Some(index));
         }
     }
 }

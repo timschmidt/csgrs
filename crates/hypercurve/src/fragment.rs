@@ -61,6 +61,11 @@ impl ContourFragmentSet {
     /// positions on the supplied charts. A refuted incidence is invalid and
     /// an unresolved comparison or incompatible preview scope blocks the split.
     /// Refusal of the fragment row prevents publication of any pieces.
+    ///
+    /// In edge preview, split lines use the displayed endpoints as their
+    /// chord. They carry the source index and range but cannot inherit
+    /// exact support or offset proofs from a tolerance check. A collapsed
+    /// preview chord blocks subdivision with [`UncertaintyReason::Unsupported`].
     pub fn from_split_markers(
         contour: &Contour2,
         markers: &ContourSplitMarkers,
@@ -288,34 +293,40 @@ fn split_marker_matches_source_segment(
     }
 }
 
-/// Test exact coincidence and, in edge preview, allow the configured coordinate-scaled distance.
+/// Check coincidence, allowing coordinate-scaled displacement only in
+/// edge preview. When squaring the finite tolerance would overflow or
+/// lose normal precision, compare the square in the scalar domain.
 fn point_distance_is_zero(
     distance_squared: &Real,
     left: &crate::Point2,
     right: &crate::Point2,
     policy: &CurveContext,
 ) -> Option<bool> {
-    if is_zero(distance_squared, policy) == Some(true) {
-        return Some(true);
+    if !policy.is_edge_preview() {
+        return is_zero(distance_squared, policy);
     }
-
-    if policy.is_edge_preview()
-        && let (Some(distance_squared), Some(left_scale), Some(right_scale)) = (
-            distance_squared.to_f64_lossy(),
-            point_coordinate_scale(left),
-            point_coordinate_scale(right),
-        )
-        && distance_squared.is_finite()
+    let Some(options) = crate::policy::preview_tolerance() else {
+        return is_zero(distance_squared, &CurveContext::STRICT);
+    };
+    let scale = match (point_coordinate_scale(left), point_coordinate_scale(right)) {
+        (Some(a), Some(b)) => a.max(b).max(1.0),
+        _ => return is_zero(distance_squared, &CurveContext::STRICT),
+    };
+    let tolerance = options.absolute.max(options.relative * scale);
+    let squared = tolerance * tolerance;
+    if squared.is_normal()
+        && let Some(distance) = distance_squared.to_f64_lossy()
+        && distance.is_finite()
     {
-        let (absolute, relative) = crate::policy::preview_tolerance()
-            .map(|tolerance| (tolerance.absolute, tolerance.relative))
-            .unwrap_or((1e-12, 1e-12));
-        let scale = left_scale.max(right_scale).max(1.0);
-        let tolerance = absolute.max(relative * scale);
-        return Some(distance_squared <= tolerance * tolerance);
+        return Some(distance <= squared);
     }
-
-    is_zero(distance_squared, policy)
+    let tolerance = Real::try_from(tolerance).ok()?;
+    compare_reals(
+        distance_squared,
+        &(&tolerance * &tolerance),
+        &CurveContext::STRICT,
+    )
+    .map(|order| order != Ordering::Greater)
 }
 
 /// Return the largest absolute Cartesian coordinate when both preview conversions are finite.
@@ -438,16 +449,26 @@ fn append_segment_fragments(
     );
     let unsplit_source_segment = markers.len() == 2;
     let line_support = match source_segment {
-        Segment2::Line(line) if !unsplit_source_segment => Some(line.fragment_support()),
+        Segment2::Line(line) if !unsplit_source_segment && !policy.is_edge_preview() => {
+            Some(line.fragment_support())
+        }
         _ => None,
     };
     for adjacent in markers.windows(2) {
         let start = &adjacent[0];
         let end = &adjacent[1];
 
-        if !ordered_line_markers_are_distinct {
+        // Preview incidence can admit displaced or coincident points at
+        // different parameters. Check the chord before using it below.
+        let preview_chord = !unsplit_source_segment
+            && matches!(source_segment, Segment2::Line(_))
+            && policy.is_edge_preview();
+        if preview_chord || !ordered_line_markers_are_distinct {
             let distance = start.point.distance_squared(&end.point);
             match is_zero(&distance, policy) {
+                Some(true) if preview_chord => {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                }
                 Some(true) => {
                     let Segment2::Arc(arc) = source_segment else {
                         continue;
@@ -507,6 +528,12 @@ fn build_fragment_segment(
     }
 
     match source_segment {
+        // A preview chord can differ in both slope and direction from
+        // the source. Its defining points are the displayed vertices.
+        Segment2::Line(_) if policy.is_edge_preview() => {
+            crate::LineSeg2::try_new(start.point.clone(), end.point.clone())
+                .map(|line| Classification::Decided(Segment2::Line(line)))
+        }
         // `append_segment_fragments` has just certified these endpoints as
         // distinct. Preserve that proof and the shared source support instead
         // of asking exact-real arithmetic to prove it a second time.

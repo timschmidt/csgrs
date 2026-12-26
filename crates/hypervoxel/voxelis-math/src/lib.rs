@@ -232,24 +232,6 @@ pub fn quad_contains_projection(point: DVec3, quad: (DVec3, DVec3, DVec3, DVec3)
     triangle_contains_projection(point, (a, b, c)) || triangle_contains_projection(point, (a, c, d))
 }
 
-/// Compatibility name for [`sample_triangle_cube_overlap`], the legacy occupancy sampler.
-#[deprecated(note = "use sample_triangle_cube_overlap for legacy sampled occupancy")]
-pub fn triangle_cube_intersection(triangle: (DVec3, DVec3, DVec3), cube: (DVec3, DVec3)) -> bool {
-    sample_triangle_cube_overlap(triangle, cube)
-}
-
-/// Compatibility name for [`triangle_contains_projection`]. The point may be off-plane.
-#[deprecated(note = "use triangle_contains_projection")]
-pub fn point_in_or_on_triangle(point: DVec3, triangle: (DVec3, DVec3, DVec3)) -> bool {
-    triangle_contains_projection(point, triangle)
-}
-
-/// Compatibility name for [`quad_contains_projection`], using two projected triangle tests.
-#[deprecated(note = "use quad_contains_projection")]
-pub fn point_in_quad(point: DVec3, quad: (DVec3, DVec3, DVec3, DVec3)) -> bool {
-    quad_contains_projection(point, quad)
-}
-
 // Include the package guide in Cargo's documentation tests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

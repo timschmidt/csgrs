@@ -129,8 +129,7 @@ migrations, including changed serialized output, are listed in
 - Use `TriangleMesh::has_paired_indexed_edges` in place of
   `solid::is_closed_manifold`. The indexed query reports invalid references
   and edge table storage failures. The policy-dependent geometric query is
-  now `TriangleMesh::has_paired_geometric_edges`. Both legacy method names
-  and the free function remain deprecated for one release.
+  now `TriangleMesh::has_paired_geometric_edges`.
 
 - A sweep that places three distinct wall corners on a line now returns a
   geometry error in debug builds. Curve mesh constructors pass every requested

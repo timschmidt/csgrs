@@ -24,7 +24,7 @@
   uses and `TriangleMesh::has_paired_geometric_edges` for geometric pairing
   with unique nondegenerate faces. Neither checks vertex links or embedding.
   The indexed query reports invalid references and edge table storage errors.
-  The previous names remain deprecated for one release. See the
+  See the
   [edge pairing migration](../../docs/MIGRATIONS.md#mesh-edge-pairing-2026-12-21).
 
 - Keep scalar causes when lifting face crossings and report subdivision

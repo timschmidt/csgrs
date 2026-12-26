@@ -109,12 +109,6 @@ pub enum GpValidationIssue {
         /// Original diagnostic from the checked scalar operation.
         Problem,
     ),
-    /// Legacy diagnostic that lost the scalar cause. Evaluation no longer emits it.
-    #[deprecated(
-        since = "0.3.0",
-        note = "handle DivisionByZero and DivisionFailed instead"
-    )]
-    UnsupportedDivision,
 }
 
 impl std::fmt::Display for GpValidationIssue {
@@ -133,8 +127,6 @@ impl std::fmt::Display for GpValidationIssue {
             Self::MissingInput { input } => write!(f, "missing input at index {input}"),
             Self::DivisionByZero => f.write_str("division by zero"),
             Self::DivisionFailed(problem) => write!(f, "division failed ({problem})"),
-            #[expect(deprecated, reason = "format legacy diagnostics during migration")]
-            Self::UnsupportedDivision => f.write_str("division failed without a recorded cause"),
         }
     }
 }

@@ -216,21 +216,12 @@ impl SdfPrimitive {
         }
     }
 
-    /// Compute a retained scalar or sign-equivalent value when cheap.
-    ///
-    /// Sphere values are squared-distance-minus-radius-squared, so they are
-    /// sign-equivalent rather than metric distances. This deliberately avoids
-    /// square-root construction in topology paths.
-    ///
-    /// This compatibility convenience discards failure diagnostics. Use
-    /// [`Self::try_scalar_value`] when the cause must survive downstream use.
-    pub fn scalar_value(&self, point: &Point3) -> Option<Real> {
-        self.try_scalar_value(point).ok()
-    }
-
-    /// Construct a scalar value, preserving invalid domains and undecided branches.
-    /// All construction predicates use the strict policy.
-    pub fn try_scalar_value(&self, point: &Point3) -> Result<Real, SdfEvaluationError> {
+    /// Evaluate this primitive under strict construction predicates.
+    /// Invalid domains, undecided branches and scalar failures remain distinct.
+    /// Consult [`Self::metric_status`] before interpreting the result as a
+    /// distance. For a sphere the value is squared distance to the center
+    /// minus squared radius, so its sign describes membership.
+    pub fn scalar_value(&self, point: &Point3) -> Result<Real, SdfEvaluationError> {
         self.evaluate_scalar(point, &mut ConstructionEvidence::new())
     }
 

@@ -344,10 +344,10 @@ original hard cases with the same inputs.
 
 ## Public modeling API (U)
 
-These packages change csgrs's public surface. Each one is additive first. Old
-names are kept with `#[deprecated]` for one release and recorded in
-[`docs/MIGRATIONS.md`](../MIGRATIONS.md). U02 is the most important, because it
-removes a correctness hazard, not only a style problem.
+Before the first release, update the API and its callers together
+across the stack. Remove superseded names. Keep tests for the underlying
+behavior and for the errors and certainty that callers must handle.
+U02 takes priority because an implicit policy can lose certainty.
 
 ### U01 — One name per operation
 
@@ -526,8 +526,7 @@ the fresh complete pre-push qualification of the final integrated source.
    benchmark is cheap, and its answer changes the scope of K04.
 2. K01 on `bezier_offset` alone. It is mechanical and easy to verify, and it
    makes K04 easier to see.
-3. U02 and U03, additive alongside the existing API, then U01 and U04 with
-   deprecations.
+3. U02 and U03, then U01 and U04. Migrate callers in each change.
 4. K02, K03, K07 and K08, independently.
 5. K04 and K05 under P05's gates. U06 prototype with D02 as its first consumer.
 

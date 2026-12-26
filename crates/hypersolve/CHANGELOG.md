@@ -4,7 +4,6 @@
 
 - Use `BivariatePolynomial::compose_homogeneous` to distinguish insufficient
   degree, refused power tables or coefficient grids, and interrupted work.
-  The optional `bivariate_homogeneous_compose` is deprecated for one release.
 - Use `BivariatePolynomial::exact_quotient` to distinguish a declined
   divisibility proof from unavailable storage or exhausted work.
   The new `sum`, `difference`, `product` and `partial_derivative` methods
@@ -64,8 +63,7 @@
   Tensor images report refused input or substitution rows as
   `StorageUnavailable` and preserve the completed elimination count.
 - `DenseTensorPolynomial::remove_independent_axis` classifies dependence
-  and resource failures before changing the tensor. The borrowed
-  `remove_certified_independent_axis` is deprecated for one release.
+  and resource failures before changing the tensor.
 - Quadratic tensor norms distinguish refused rows from dimension
   overflow. Tensor images retain the failing report. Handle the new
   `AlgebraicFiberProjectionStatus::StorageUnavailable` in exhaustive

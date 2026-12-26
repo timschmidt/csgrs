@@ -74,6 +74,22 @@ class ClosurePlanTests(unittest.TestCase):
         self.assertIn(f"]({migration})", plan)
         self.assertEqual((docs / migration).resolve(), ROOT / "docs/MIGRATIONS.md")
 
+    def test_pre_release_changes_update_callers_directly(self):
+        """Keep the stack and HyperBREP plans aligned with the pre-release API contract."""
+        docs = ROOT / "crates/hyperbrep/docs"
+        status = json.loads((docs / "IMPLEMENTATION_STATUS.json").read_text(encoding="utf-8"))
+        self.assertIs(status["compatibility"]["compatibility_shims"], False)
+        for path in [
+            ROOT / "AGENTS.md",
+            ROOT / "docs/research/simplification-and-api-program.md",
+            docs / status["plan"],
+        ]:
+            with self.subTest(path=path):
+                text = " ".join(path.read_text(encoding="utf-8").split())
+                self.assertRegex(text, r"(?i)\b(?:change|update)\b[^.]{0,90}\bcallers\b[^.]{0,60}\btogether\b")
+                self.assertNotRegex(text, r"(?i)deprecat\w*[^.]{0,70}\bfor one release\b")
+        self.assertNotIn("deprecation", status["compatibility"]["scope"].lower())
+
     def test_plan_preserves_pcurve_errors_and_current_archive_version(self):
         """Keep the documented result types and current format tied to their owners."""
         root = ROOT / "crates/hyperbrep"

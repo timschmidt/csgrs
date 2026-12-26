@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Borrowed contour splits and pre-release APIs (26 December 2026)
+
+Keep [borrowed split traversal](rustdoc-audit.md#borrowed-contour-splits-and-pre-release-apis-26-december-2026).
+On the rectangular crossing fixture, counting ten visits used three
+allocations for either flattened row on `292c6a814`. Traversal now
+borrows the original entries. The debug probe observed zero requests
+for each indexed checksum, saving 1,568 requested bytes for parameters
+and 1,792 for markers per traversal. All thirteen other workloads kept
+their request counts and bytes. Sixty comparisons matched on values,
+certainty and complete dispatch snapshots across STRICT and
+APPROXIMATE_512.
+
+Thirty alternating process pairs on CPU 13 gave these median times
+in nanoseconds. Both programs checked counts before measuring.
+The time for each count includes policy entry and receipt handling.
+
+| Workload | STRICT parent | STRICT current | APPROXIMATE_512 parent | APPROXIMATE_512 current |
+| --- | ---: | ---: | ---: | ---: |
+| Count parameters | 454 | 15 | 484 | 15 |
+| Count markers | 573 | 15 | 601 | 15 |
+| Construct map | 717 | 725 | 735 | 729 |
+| Construct markers | 992 | 981 | 994 | 973 |
+| Construct fragments | 2,197 | 2,157 | 2,233 | 2,169 |
+
+Other median paired changes ranged from −4.09% to +1.92%.
+The linked development probe's text fell from 4,345,855 to 4,321,087
+bytes. Debug test text grew from 72,601,736 to 72,629,024 bytes.
+These measurements include the linked stack changes and exclude
+shipped images. No peak-memory, general speedup or stack-wide
+performance claim follows. Recheck long charts and displaced preview
+chords before specializing traversal or retaining new proof caches.
+
 ### Contour ordering and split evidence (26 December 2026)
 
 Keep the [checked sort and split paths](rustdoc-audit.md#contour-ordering-and-split-evidence-26-december-2026).

@@ -48,6 +48,13 @@ fn primitive_scalar_values_match_independent_integer_geometry() {
         ),
     ];
     for (expr, expected) in cases {
+        let SdfExpr::Primitive(primitive) = &expr else {
+            unreachable!()
+        };
+        assert_eq!(
+            primitive.scalar_value(&p(3, 0, 4)).unwrap(),
+            Real::from(expected)
+        );
         assert_eq!(
             Sdf::new(expr).evaluate_point(&p(3, 0, 4)).unwrap(),
             Real::from(expected)
@@ -109,7 +116,7 @@ fn expression_composition_preserves_exact_scalar_values() {
     }
 }
 
-/// Invalid primitive parameters return a domain error in the fallible API and None through its compatibility wrapper.
+/// Invalid primitive parameters retain their domain error through scalar evaluation.
 #[test]
 fn primitive_domain_rejection_survives_scalar_evaluation() {
     let cases = [
@@ -125,11 +132,13 @@ fn primitive_domain_rejection_survives_scalar_evaluation() {
             unreachable!()
         };
         assert!(matches!(
-            primitive.try_scalar_value(&p(0, 0, 0)),
+            primitive.scalar_value(&p(0, 0, 0)),
             Err(SdfEvaluationError::InvalidDomain { .. })
         ));
-        // The documented compatibility method intentionally erases the cause.
-        assert_eq!(primitive.scalar_value(&p(0, 0, 0)), None);
+        assert!(matches!(
+            Sdf::new(SdfExpr::Primitive(primitive)).evaluate_point(&p(0, 0, 0)),
+            Err(SdfEvaluationError::InvalidDomain { .. })
+        ));
     }
 }
 

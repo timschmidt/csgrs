@@ -418,15 +418,6 @@ impl ContourIntersection {
         }
     }
 
-    /// Return [`Self::source_segment_index`] wrapped in `Some` for every event.
-    #[deprecated(
-        since = "0.4.0",
-        note = "use source_segment_index, which returns usize for every event"
-    )]
-    pub const fn segment_index(&self, operand: ContourOperand) -> Option<usize> {
-        Some(self.source_segment_index(operand))
-    }
-
     /// Returns the retained primitive family on one side of the event.
     pub const fn segment_kind(&self, operand: ContourOperand) -> SegmentKind {
         match self {

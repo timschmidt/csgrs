@@ -121,8 +121,7 @@ pub enum RingEvenOddValidationError {
     CrossingMismatch,
     /// Retained crossing parity derives a different point/ring location.
     LocationMismatch,
-    /// Fresh classification produced a different report value. The deprecated
-    /// result-only validator also uses this error for an unresolved replay.
+    /// Fresh classification produced a different report value.
     SourceReplayMismatch,
 }
 
@@ -169,7 +168,7 @@ impl RingEvenOddEdgeReport {
 
 /// Report-bearing point-in-ring classification under the even-odd rule.
 ///
-/// The coarse [`RingPointLocation`] remains the compatibility result. This
+/// The coarse result is a [`RingPointLocation`]. This
 /// report keeps the per-edge decision values that produced it: boundary
 /// point/segment decisions, y-straddle comparisons, orientation signs, crossing
 /// toggles, and final parity. The standard crossing-number classifier is
@@ -317,27 +316,6 @@ impl RingEvenOddReport {
                 PredicateOutcome::decided(result, certainty, stage)
             }
             PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-        }
-    }
-
-    /// Replay in slice order, discarding certainty and escalation and mapping
-    /// any unresolved predicate to [`RingEvenOddValidationError::SourceReplayMismatch`].
-    /// A successful approximate replay can have consumed terminal decisions.
-    #[deprecated(
-        since = "0.5.0",
-        note = "use replay with a RingView to retain the predicate receipt"
-    )]
-    pub fn validate_against_sources(
-        &self,
-        ring: &[Point2],
-        point: &Point2,
-        policy: PredicatePolicy,
-    ) -> Result<(), RingEvenOddValidationError> {
-        match self.replay(RingView::direct(ring), point, policy) {
-            PredicateOutcome::Decided { value, .. } => value,
-            PredicateOutcome::Unknown { .. } => {
-                Err(RingEvenOddValidationError::SourceReplayMismatch)
-            }
         }
     }
 }

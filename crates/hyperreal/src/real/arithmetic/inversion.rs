@@ -50,60 +50,6 @@ impl Real {
         false
     }
 
-    /// Project available sign information to num::Sign, conflating unknown with zero.
-    ///
-    /// For an admitted nonopaque Class, its basis is positive and the rational scale
-    /// supplies the sign. For Irrational, query the unscaled computable basis to floor
-    /// -2000, map an unresolved result to NoSign, then combine with the scale's sign.
-    /// This can refine shared state even when the outer scale is zero. NoSign therefore
-    /// is not a zero certificate.
-    ///
-    /// Use certificate-bearing APIs for domain, equality, endpoint and quadrant
-    /// decisions. The hard-coded floor is neither a total-work nor memory bound; this
-    /// convenience projection carries no uncertainty reason, resource receipt or proof
-    /// route.
-    ///
-    /// Use [`Real::certified_sign_until`] to distinguish a proved zero from an
-    /// unresolved query. Keep the certificate when another operation consumes the sign.
-    ///
-    /// ```
-    /// use hyperreal::{CertifiedRealSign, Real, RealSign};
-    /// let decision = Real::zero().certified_sign_until(-2000);
-    /// assert!(matches!(decision, CertifiedRealSign::Known { sign: RealSign::Zero, .. }));
-    /// ```
-    ///
-    /// The compatibility method triggers a diagnostic in code that denies deprecated APIs.
-    ///
-    /// ```compile_fail
-    /// #![deny(deprecated)]
-    /// let _ = hyperreal::Real::zero().best_sign();
-    /// ```
-    #[deprecated(
-        since = "0.14.0",
-        note = "use certified_sign_until and handle Unknown explicitly; best_sign maps an unresolved sign to zero"
-    )]
-    pub fn best_sign(&self) -> Sign {
-        if !matches!(self.class, Irrational) {
-            crate::trace_dispatch!("real", "best_sign", "symbolic-or-rational");
-            self.rational.sign()
-        } else {
-            crate::trace_dispatch!("real", "best_sign", "scaled-computable");
-            let computable_sign = self
-                .computable_ref()
-                .sign_until(-2000)
-                .map(num_sign_from_real)
-                .unwrap_or(Sign::NoSign);
-            match (self.rational.sign(), computable_sign) {
-                (Sign::NoSign, _) => Sign::NoSign,
-                (_, Sign::NoSign) => Sign::NoSign,
-                (Sign::Plus, Sign::Plus) => Sign::Plus,
-                (Sign::Plus, Sign::Minus) => Sign::Minus,
-                (Sign::Minus, Sign::Plus) => Sign::Minus,
-                (Sign::Minus, Sign::Minus) => Sign::Plus,
-            }
-        }
-    }
-
     /// Obtain an internal branch sign from certified_sign_until at
     /// PARTIAL_CMP_MIN_PRECISION.
     ///
