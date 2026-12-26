@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected fiber pair correlation propagates a refused subresultant
+  matrix as `UncertaintyReason::StorageUnavailable`. Retry with the
+  original source and image selections.
 - Selected dense root projection and quadratic guides propagate refused
   normalization, guide and isolation rows. Subrange filtering reuses the
   isolated roots and preserves exhausted work.

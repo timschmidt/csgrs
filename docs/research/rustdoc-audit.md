@@ -60119,6 +60119,112 @@ Local evidence branch `rustdoc-solver-scratch-20261225` at
 `docs/evidence/2026-12-25-solver-scratch`
 (186 files, 1,578,457 bytes, digest `d272e32d12c9cfad3e69abaa951ec47588f57b4d1bb4ee47ed6a7225e9df221f`).
 
+## Selected fiber relations and minors (25 December 2026)
+
+**Contract and review.** P4–P6, P8–P11, P19–P20 and P36 apply
+to finite ragged bivariate power bases, selected algebraic base
+roots, source fibers, images and subresultants. Reviewed
+`crates/hypersolve/src/algebraic_fiber/subresultant.rs` including
+the order and degree guards, coefficient reduction, matrix layout,
+determinant signs, denominator scale and tests. In
+`crates/hypersolve/src/algebraic_fiber.rs` followed specialization,
+diagonal division, polynomial and rational image admission, local
+norms, saturation, pivot and division-free determinants, primitive
+content and axis export. Checked the affected cases in
+`algebraic_fiber/tests.rs`, the projection budget fixtures and
+`crates/hypersolve/tests/tensor_sign_storage.rs`. Reviewed the
+correlation branch in Hypercurve's `bezier_offset/fiber_sign.rs`,
+its regression in `bezier_offset/budget_tests.rs` and the projection
+status checks in `bezier_offset/selected_fiber.rs`. These are scoped
+reviews outside the subresultant module.
+
+**Reproduction.** At `88b489130` six isolated allocation refusals
+aborted. Backtraces identified the input transpose, specialized
+coefficient list (twice), retained row and table, and square minor.
+The quotient and Sylvester matrices returned `Undecided`. Skipping
+earlier allocations of the same layout exposed two further
+`Undecided` outcomes in column reduction and the characteristic
+recurrence. Refusing the scalar pivot minor produced a successful
+resultant through division-free fallback.
+
+**Decision.** A reservation failure is terminal for that attempt.
+Use `AlgebraicFiberSubresultantError::StorageUnavailable` for
+checked table size and reservation failure. Preserve this reason
+in selected pair correlation. An inconclusive mathematical pivot
+can still use Berkowitz elimination. See the
+[migration](../MIGRATIONS.md#selected-fiber-relations-and-minors-2026-12-25)
+and the Hypersolve and Hypercurve change histories.
+
+The local quotient writes one complete column per basis element.
+Keep a single matrix, borrow stored addends and share the same
+strict trailing coefficient test with other local polynomials.
+At order zero the only Sylvester minor is the whole square matrix.
+At positive nonmaximal orders, reuse the first columns and select
+the last column for each ascending output power. Preserve one
+denominator scale across the entire subresultant. Refused output
+rows cannot leave partial equations. When global elimination fails,
+a completed local relation can still carry valid candidate evidence,
+subject to the original source and factor checks.
+
+**Regression evidence.** Confirmed 24 solver refusal sites by
+native backtrace. Projecting the retained equation z⁵=x at x³=2
+recovers z¹⁵−2. The wide case preserves the missing middle row
+of z¹³−x². Separate checks cover the denominator in (1+x)z−x²,
+a foreign double component, and diagonal deflation. At orders
+zero and one the independent expected results are 3 and 4z−6
+for the two monic pairs in the fixture. The order-zero probe
+also rules out a second square table. Four Hypercurve traces
+reach the solver matrix with 4u²=4v²=α and α²=1/2. With u
+positive, retrying v³=u³ accepts the positive v and rejects the
+negative v under both policies. The consumer test passed on WASI
+as well.
+
+Eight input reports and dispatch traces match the parent within
+each profile. After revising the first checked implementation,
+six inputs requested fewer bytes and two were unchanged. One of
+16 elapsed medians rose. See the [cost record](feature-tradeoffs.md#selected-fiber-relations-and-minors-25-december-2026).
+Four fiber benchmarks retained their component totals. Scalar
+internals, root copies, field caches and underlying polynomial
+operations can still allocate independently. This evidence
+establishes no total bound on work or storage.
+
+**Coverage.** Literal docs rose from 100,085 of 101,846 to 100,096
+of 101,857 parsed declarations, including all 1,249 block locals.
+The six changed Rust files have 594 literal entries and four
+documented module targets. The same 1,758 declarations resolve
+to 1,451 files with inner docs, plus three README inclusions.
+Two interval scans agreed on 269 candidates, retained 439 reviews
+and passed 13 inventory tests.
+
+The expanded inventory found descriptions for all 717 Hypersolve
+library tests, 101 tensor storage tests and 3,121 Hypercurve library
+tests. Verified 2,279, 11 and 3,464 local fields respectively.
+Annotated companions cover 1,710, 15 and 1,784 derived methods.
+Raw private pages still lack prose for 202, three and 110 compiler
+Eq witnesses respectively.
+
+**Checks.** Hypersolve passed 2,145 all-feature native tests, 21
+doctests, 124 selected release tests, 112 selected default-feature
+tests and 119 selected WASI tests. Hypercurve passed 93 integration
+tests, 31 distinct selected unit tests and the WASI conjugate test.
+Formatting, all-feature Clippy for all Hypersolve targets and the
+Hypercurve library and tests, checks of 69 solver and 14 curve
+fuzz binaries and all-feature downstream library checks for
+Hyperpath, HyperBREP and csgrs passed. The owner waived the full
+workflow matrix.
+
+Checked 76 rendered passages and six expanded regression descriptions.
+All-feature and no-default-feature private Rustdoc builds passed
+with warnings denied. The respective link checks covered 2,338
+and 2,179 Hypersolve pages and 4,077 and 3,724 Hypercurve pages.
+Separate hidden builds passed link checks on 2,436 solver, 4,771
+curve and 64 tensor storage pages.
+
+Local evidence branch `rustdoc-fiber-relations-20261225` at
+`7e5b02245f76ed37a50194a8b9b959d06377b50b` retains
+`docs/evidence/2026-12-25-fiber-relations`
+(142 files, 949,208 bytes, digest `6b18ff6a441105e249681fc5b4778c96da16d58f20371d062d13ae4d5cb27730`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -60134,8 +60240,7 @@ multivariate parameter relations and recursive field matching.
 Review general resultant grid sizing, interpolation scratch and
 canonicalization after the quadratic path. Follow [norm storage](#hypersolve-analysis-and-norm-storage-25-december-2026)
 into integer magnitudes, Bareiss pivots, polynomial products, exact
-division, Sturm and GCD internals, retained relation transposition
-and interpolation scratch. The checked tables provide no total
+division, Sturm and GCD internals and interpolation scratch. The checked tables provide no total
 allocation or work bound. Review storage for retained
 map inputs, boxed reductions and domain evidence. Measure simultaneous
 cold preparation before changing synchronization.
@@ -60605,7 +60710,11 @@ Follow resource refusals through the remaining parallel endpoint and
 conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Continue with mixed selected-fiber and recursive parameter order. Check refusal
+observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Follow [selected fiber relations and minors](#selected-fiber-relations-and-minors-25-december-2026)
+through local root copies, sign and inverse caches and the primitive
+content GCD and division routines. Trace storage outcomes after
+`represented_tensor_ratio` and saturation factor signs in
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers
 of PCB geometry as their owning modules are audited. Review the other interactive demo
 entry points and their handling of startup, projection and context loss.

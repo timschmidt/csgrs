@@ -9,7 +9,7 @@
 //! counts distinct roots, including roots of even multiplicity, without
 //! sampling either algebraic value.
 
-use std::{borrow::Cow, cell::RefCell, cmp::Ordering, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, cmp::Ordering, collections::TryReserveError, sync::Arc};
 
 mod refinement;
 mod subresultant;
@@ -101,7 +101,7 @@ pub enum AlgebraicFieldError {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row or transport cache entry could not be reserved.
+    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -541,7 +541,7 @@ pub enum AlgebraicFiberRootCountStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row or transport cache entry could not be reserved.
+    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -583,7 +583,8 @@ pub enum AlgebraicFiberDiagonalDeflationStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row or transport cache entry could not be reserved.
+    /// A proof, specialization, division or export row could not be
+    /// reserved. The report has zero multiplicity and no residual.
     StorageUnavailable,
 }
 
@@ -623,7 +624,7 @@ pub enum AlgebraicFiberRationalReductionStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row or transport cache entry could not be reserved.
+    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -665,9 +666,10 @@ pub enum AlgebraicFiberPolynomialImageProjectionStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
-    /// A proof row, transport cache entry or quotient matrix could
-    /// not be reserved. A completed local relation can remain available
-    /// when global elimination fails.
+    /// A checked input, proof, transport, elimination or output table
+    /// could not be reserved. A completed local relation can remain available
+    /// when global elimination fails. Failure to export that relation
+    /// leaves both the relation and global coefficients absent.
     StorageUnavailable,
 }
 
@@ -678,7 +680,11 @@ pub enum AlgebraicFiberPolynomialImageProjectionStatus {
 /// On success, [`project_algebraic_fiber_polynomial_image`] returns the global image
 /// polynomial and its retained relation. [`project_algebraic_fiber_polynomial_image_relation`]
 /// and [`project_algebraic_fiber_rational_image_relation`] stop at the retained relation.
-/// They leave `coefficients` empty even on success.
+/// They leave `coefficients` empty even on success. If a global norm
+/// fails, a retained relation still describes local candidates subject
+/// to the same factor and branch checks. Always inspect `status` before
+/// consuming a global polynomial. A denied work scope clears both outputs.
+/// Checked table reservations do not bound scalar and field arithmetic.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicFiberPolynomialImageProjectionReport {
     /// Final projection status.
@@ -780,7 +786,7 @@ pub enum AlgebraicFiberRootIsolationStatus {
     Undecided,
     /// The enclosing operation budget recorded a denial before or during isolation.
     BudgetExhausted,
-    /// A proof row or transport cache entry could not be reserved.
+    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -2022,6 +2028,8 @@ pub fn count_bivariate_common_fiber_roots_at_algebraic_parameter(
 ///
 /// Division is synthetic by a monic linear factor. It therefore introduces no
 /// local-field denominator and does not construct a primitive-element tower.
+/// Checked specialization, quotient and export rows must all fit before
+/// publishing a residual. Scalar and field operations allocate separately.
 pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -2049,19 +2057,26 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
         Err(error) => return diagonal_deflation_error_report(error, field.certainty),
     }
 
-    let diagonal_root =
-        match LocalFieldElement::from_polynomial(vec![Real::zero(), Real::one()], &field) {
-            Ok(root) => root,
-            Err(error) => return diagonal_deflation_error_report(error, field.certainty),
-        };
+    let diagonal_root = match fiber_row([Real::zero(), Real::one()])
+        .map_err(LocalFieldError::from)
+        .and_then(|row| LocalFieldElement::from_polynomial(row, &field))
+    {
+        Ok(root) => root,
+        Err(error) => return diagonal_deflation_error_report(error, field.certainty),
+    };
     let mut multiplicity = 0_usize;
     while fiber.len() > 1 {
         let degree = fiber.len() - 1;
         // Synthetic division produces every quotient coefficient in descending
         // order. Build that order directly so overwritten owning zeros never
         // allocate a numerator vector for each degree.
-        let mut quotient = Vec::with_capacity(degree);
-        quotient.push(fiber[degree].clone());
+        let mut quotient = match reserved_row(degree).and_then(|mut row| {
+            row.push(fiber[degree].copy_coefficients()?);
+            Ok(row)
+        }) {
+            Ok(row) => row,
+            Err(error) => return diagonal_deflation_error_report(error.into(), field.certainty),
+        };
         for power in (1..degree).rev() {
             let product = match diagonal_root.multiply(&quotient[quotient.len() - 1], &field) {
                 Ok(product) => product,
@@ -2093,8 +2108,9 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
     }
 
     let reduced_polynomial = match local_fiber_to_bivariate(fiber, retained_parameter) {
-        Some(polynomial) => polynomial,
-        None => {
+        Ok(Some(polynomial)) => polynomial,
+        Err(error) => return diagonal_deflation_error_report(error.into(), field.certainty),
+        Ok(None) => {
             return AlgebraicFiberDiagonalDeflationReport {
                 status: AlgebraicFiberDiagonalDeflationStatus::UnsupportedCoefficient,
                 multiplicity,
@@ -2340,6 +2356,9 @@ fn algebraic_fiber_rational_reduction_error_report(
 /// A work budget charges one promotion before starting the local norm;
 /// refinements inside it share the enclosing refinement allowance. Exhaustion
 /// returns `BudgetExhausted` without a partial eliminant or retained relation.
+/// A refused local matrix, determinant table or export row gives
+/// [`AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable`].
+/// A refused global norm can leave the complete local relation available.
 pub fn project_algebraic_fiber_polynomial_image(
     fiber_equation: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -2369,6 +2388,8 @@ pub fn project_algebraic_fiber_polynomial_image(
 /// fiber conjugates.
 /// Like the global-image entry point, this charges one promotion when a norm
 /// is needed and returns no construction evidence after budget exhaustion.
+/// A failed reservation for a local matrix or retained row stops the
+/// projection before it can publish an incomplete candidate relation.
 pub fn project_algebraic_fiber_polynomial_image_relation(
     fiber_equation: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -2403,6 +2424,8 @@ pub fn project_algebraic_fiber_polynomial_image_relation(
 /// permission. Degree limits and promotion/refinement budgets have the same
 /// meaning as in [`project_algebraic_fiber_polynomial_image_relation`]. They
 /// do not bound total work, coefficient size, heap bytes or cancellation time.
+/// A refused checked table returns storage failure even if the local
+/// elimination already finished and only the retained rows remain to export.
 pub fn project_algebraic_fiber_rational_image_relation(
     fiber_equation: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -2578,7 +2601,17 @@ fn project_algebraic_fiber_polynomial_image_internal(
             field.certainty,
         );
     }
-    let image_coefficients = image_coefficients.into_field();
+    let image_coefficients = match image_coefficients.into_field() {
+        Ok(rows) => rows,
+        Err(error) => {
+            return algebraic_fiber_polynomial_image_error_report(
+                error.into(),
+                fiber_degree,
+                image_degree_bound,
+                field.certainty,
+            );
+        }
+    };
     let mut norm_fiber = fiber;
     let mut identically_zero_fiber_factor = None;
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
@@ -2668,67 +2701,56 @@ fn project_algebraic_fiber_polynomial_image_internal(
                 );
             }
         };
-    if !construct_global_image {
-        return AlgebraicFiberPolynomialImageProjectionReport {
-            status: AlgebraicFiberPolynomialImageProjectionStatus::Constructed,
-            coefficients: Vec::new(),
-            retained_relation: Some(local_image_retained_relation(primitive_image)),
-            identically_zero_fiber_factor,
-            fiber_degree,
-            image_degree_bound,
-            certainty: field.certainty,
-        };
-    }
-    if primitive_image
+    // Keep the two outcomes separate. Only global elimination may
+    // fail while leaving a complete local candidate equation.
+    use AlgebraicFiberPolynomialImageProjectionStatus as Status;
+    let global = if !construct_global_image {
+        Ok(Some(Vec::new()))
+    } else if primitive_image
         .iter()
         .all(|coefficient| coefficient.len() <= 1)
     {
-        let coefficients = normalize_projective_image_polynomial(
-            primitive_image
-                .iter()
-                .map(|coefficient| coefficient.first().cloned().unwrap_or_else(Real::zero))
-                .collect(),
-        );
-        return AlgebraicFiberPolynomialImageProjectionReport {
-            status: AlgebraicFiberPolynomialImageProjectionStatus::Constructed,
-            coefficients,
-            retained_relation: Some(local_image_retained_relation(primitive_image)),
-            identically_zero_fiber_factor,
-            fiber_degree,
-            image_degree_bound,
-            certainty: field.certainty,
-        };
-    }
-    let coefficients = quotient_ring_fiber_resultant_polynomial(
-        field.modulus(),
-        &primitive_image,
-        config.max_retained_degree,
-        FiberNormScale::RootPolynomial,
-    );
-    let retained_relation = local_image_retained_relation(primitive_image);
-    match coefficients {
-        Ok(Some(coefficients)) => AlgebraicFiberPolynomialImageProjectionReport {
-            status: AlgebraicFiberPolynomialImageProjectionStatus::Constructed,
-            coefficients: normalize_projective_image_polynomial(coefficients),
-            retained_relation: Some(retained_relation),
-            identically_zero_fiber_factor,
-            fiber_degree,
-            image_degree_bound,
-            certainty: field.certainty,
-        },
-        failure => AlgebraicFiberPolynomialImageProjectionReport {
-            status: if failure.is_err() {
-                AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable
-            } else {
-                AlgebraicFiberPolynomialImageProjectionStatus::Undecided
-            },
-            coefficients: Vec::new(),
-            retained_relation: Some(retained_relation),
-            identically_zero_fiber_factor,
-            fiber_degree,
-            image_degree_bound,
-            certainty: field.certainty,
-        },
+        reserved_row(primitive_image.len()).map(|mut row| {
+            row.extend(
+                primitive_image
+                    .iter()
+                    .map(|coefficient| coefficient.first().cloned().unwrap_or_else(Real::zero)),
+            );
+            Some(normalize_projective_image_polynomial(row))
+        })
+    } else {
+        quotient_ring_fiber_resultant_polynomial(
+            field.modulus(),
+            &primitive_image,
+            config.max_retained_degree,
+            FiberNormScale::RootPolynomial,
+        )
+        .map(|polynomial| polynomial.map(normalize_projective_image_polynomial))
+    };
+    let retained_relation = match local_image_retained_relation(primitive_image) {
+        Ok(relation) => relation,
+        Err(error) => {
+            return algebraic_fiber_polynomial_image_error_report(
+                error.into(),
+                fiber_degree,
+                image_degree_bound,
+                field.certainty,
+            );
+        }
+    };
+    let (status, coefficients) = match global {
+        Ok(Some(row)) => (Status::Constructed, row),
+        Ok(None) => (Status::Undecided, Vec::new()),
+        Err(_) => (Status::StorageUnavailable, Vec::new()),
+    };
+    AlgebraicFiberPolynomialImageProjectionReport {
+        status,
+        coefficients,
+        retained_relation: Some(retained_relation),
+        identically_zero_fiber_factor,
+        fiber_degree,
+        image_degree_bound,
+        certainty: field.certainty,
     }
 }
 
@@ -2757,23 +2779,21 @@ impl LocalImageCoefficients {
     }
 
     /// Lift scalar coefficients as constant field elements or move the already specialized rows.
-    fn into_field(self) -> Vec<LocalImagePolynomial> {
-        match self {
-            // Preserve the existing degree guard before allocating a field
-            // element for every coefficient of an ordinary image equation.
-            Self::Scalars(rows) => rows
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(|coefficient| LocalFieldElement {
-                            numerator: vec![coefficient],
-                            denominator: None,
-                        })
-                        .collect()
-                })
-                .collect(),
-            Self::Field(rows) => rows,
+    /// Reserve the lifted tables only after the image degree passes admission.
+    fn into_field(self) -> Result<Vec<LocalImagePolynomial>, TryReserveError> {
+        let rows = match self {
+            Self::Field(rows) => return Ok(rows),
+            Self::Scalars(rows) => rows,
+        };
+        let mut lifted = reserved_row(rows.len())?;
+        for row in rows {
+            let mut coefficients = reserved_row(row.len())?;
+            for coefficient in row {
+                coefficients.push(LocalFieldElement::constant(coefficient)?);
+            }
+            lifted.push(coefficients);
         }
+        Ok(lifted)
     }
 }
 
@@ -2787,7 +2807,7 @@ fn local_image_coefficients(
 ) -> Result<Option<LocalImageCoefficients>, LocalFieldError> {
     match image {
         FiberImageRelation::Polynomial(relation, image_parameter) => {
-            let mut coefficients = fiber_coefficient_polynomials(relation, image_parameter);
+            let mut coefficients = fiber_coefficient_polynomials(relation, image_parameter)?;
             for row in &mut coefficients {
                 trim_strict_exact_zero_storage(row);
             }
@@ -2811,12 +2831,17 @@ fn local_image_coefficients(
             let mut numerator = local_fiber_polynomial(numerator, retained_parameter, field)?;
             let mut denominator = local_fiber_polynomial(denominator, retained_parameter, field)?;
             let length = numerator.len().max(denominator.len());
-            numerator.resize_with(length, LocalFieldElement::zero);
-            denominator.resize_with(length, LocalFieldElement::zero);
-            let mut coefficients = Vec::with_capacity(length);
+            numerator.try_reserve_exact(length - numerator.len())?;
+            denominator.try_reserve_exact(length - denominator.len())?;
+            for row in [&mut numerator, &mut denominator] {
+                while row.len() < length {
+                    row.push(LocalFieldElement::constant(Real::zero())?);
+                }
+            }
+            let mut coefficients = reserved_row(length)?;
             for (mut n, d) in numerator.into_iter().zip(denominator) {
                 n.negate();
-                let mut row = vec![n, d];
+                let mut row = fiber_row([n, d])?;
                 trim_local_polynomial(&mut row, field)?;
                 coefficients.push(row);
             }
@@ -2864,17 +2889,15 @@ fn saturate_identically_zero_image_fiber_factor(
     field: &mut LocalAlgebraicField,
 ) -> Result<Option<(Vec<LocalFieldElement>, BivariatePolynomial)>, LocalFieldError> {
     let image_coefficient_count = image_coefficients.iter().map(Vec::len).max().unwrap_or(1);
-    let mut coefficients = Vec::with_capacity(image_coefficient_count);
+    let mut coefficients = reserved_row(image_coefficient_count)?;
     for image_power in 0..image_coefficient_count {
-        let mut coefficient = image_coefficients
-            .iter()
-            .map(|source_coefficient| {
-                source_coefficient
-                    .get(image_power)
-                    .cloned()
-                    .unwrap_or_else(LocalFieldElement::zero)
-            })
-            .collect::<Vec<_>>();
+        let mut coefficient = reserved_row(image_coefficients.len())?;
+        for source in image_coefficients {
+            coefficient.push(match source.get(image_power) {
+                Some(value) => value.copy_coefficients()?,
+                None => LocalFieldElement::constant(Real::zero())?,
+            });
+        }
         trim_local_polynomial(&mut coefficient, field)?;
         if !local_polynomial_is_zero(&coefficient, field)? {
             coefficients.push(coefficient);
@@ -2884,25 +2907,22 @@ fn saturate_identically_zero_image_fiber_factor(
     // residual source fiber. Compute it once, then intersect each successive
     // residual with that same content so every primary multiplicity is
     // removed even when the image contains the factor only once.
+    let mut coefficients = coefficients.into_iter();
     let mut common_image_factor = coefficients
-        .first_mut()
-        .map(std::mem::take)
-        .unwrap_or_else(|| vec![LocalFieldElement::zero()]);
-    for coefficient in coefficients.iter_mut().skip(1) {
-        common_image_factor = local_polynomial_greatest_common_divisor(
-            common_image_factor,
-            std::mem::take(coefficient),
-            field,
-        )?;
+        .next()
+        .map_or_else(local_image_polynomial_zero, Ok)?;
+    for coefficient in coefficients {
+        common_image_factor =
+            local_polynomial_greatest_common_divisor(common_image_factor, coefficient, field)?;
         if common_image_factor.len() == 1 {
             break;
         }
     }
-    let mut residual = fiber.to_vec();
+    let mut residual = copy_local_polynomial(fiber)?;
     loop {
         let common_factor = local_polynomial_greatest_common_divisor(
-            residual.clone(),
-            common_image_factor.clone(),
+            copy_local_polynomial(&residual)?,
+            copy_local_polynomial(&common_image_factor)?,
             field,
         )?;
         if common_factor.len() == 1 {
@@ -2916,18 +2936,28 @@ fn saturate_identically_zero_image_fiber_factor(
     if residual.len() == fiber.len() {
         return Ok(None);
     }
-    let factor = local_polynomial_divide_exact(fiber.to_vec(), &residual, field)?;
+    let factor = local_polynomial_divide_exact(copy_local_polynomial(fiber)?, &residual, field)?;
     let residual = local_polynomial_clear_denominators(residual, field)?;
     let factor = local_polynomial_clear_denominators(factor, field)?;
     let factor =
-        local_fiber_to_bivariate(factor, retained_parameter).ok_or(LocalFieldError::Undecided)?;
+        local_fiber_to_bivariate(factor, retained_parameter)?.ok_or(LocalFieldError::Undecided)?;
     Ok(Some((residual, factor)))
 }
 
 /// Transpose image-power rows into a bivariate equation with the retained parameter first, trimming proved zero trailing powers.
-fn local_image_retained_relation(image: Vec<Vec<Real>>) -> BivariatePolynomial {
+/// Keep one shared padding zero and reserve each complete row before
+/// moving coefficients. No partial transpose is a candidate relation.
+fn local_image_retained_relation(
+    image: Vec<Vec<Real>>,
+) -> Result<BivariatePolynomial, TryReserveError> {
     let retained_count = image.iter().map(Vec::len).max().unwrap_or(1);
-    let mut coefficients = vec![vec![Real::zero(); image.len()]; retained_count];
+    let mut coefficients = reserved_row(retained_count)?;
+    let zero = Real::zero();
+    for _ in 0..retained_count {
+        let mut row = reserved_row(image.len())?;
+        row.resize(image.len(), zero.clone());
+        coefficients.push(row);
+    }
     for (image_power, coefficient) in image.into_iter().enumerate() {
         for (retained_power, value) in coefficient.into_iter().enumerate() {
             coefficients[retained_power][image_power] = value;
@@ -2943,7 +2973,7 @@ fn local_image_retained_relation(image: Vec<Vec<Real>>) -> BivariatePolynomial {
     {
         coefficients.pop();
     }
-    BivariatePolynomial::new(coefficients)
+    Ok(BivariatePolynomial::new(coefficients))
 }
 
 /// Trim proved trailing zeros and rescale by the leading coefficient’s inverse when available.
@@ -2988,38 +3018,39 @@ fn local_image_polynomial_is_structurally_zero(polynomial: &[LocalFieldElement])
         .all(local_field_element_is_structurally_zero)
 }
 
+/// Reserve a short coefficient row before moving its entries. Even
+/// constant and linear polynomials need storage in the local norm.
+fn fiber_row<T, const N: usize>(entries: [T; N]) -> Result<Vec<T>, TryReserveError> {
+    let mut row = reserved_row(N)?;
+    row.extend(entries);
+    Ok(row)
+}
+
+/// Copy a coefficient sequence without dropping explicit denominators.
+/// Reserve both the sequence and its nested polynomial rows fallibly.
+fn copy_local_polynomial(
+    polynomial: &[LocalFieldElement],
+) -> Result<LocalImagePolynomial, TryReserveError> {
+    let mut row = reserved_row(polynomial.len())?;
+    for coefficient in polynomial {
+        row.push(coefficient.copy_coefficients()?);
+    }
+    Ok(row)
+}
+
 /// Construct the one-coefficient zero in the image variable.
-fn local_image_polynomial_zero() -> LocalImagePolynomial {
-    vec![LocalFieldElement::zero()]
+fn local_image_polynomial_zero() -> Result<LocalImagePolynomial, TryReserveError> {
+    fiber_row([LocalFieldElement::constant(Real::zero())?])
 }
 
 /// Construct the multiplicative identity as a constant of the current field.
 fn local_image_polynomial_one(
     field: &LocalAlgebraicField,
 ) -> Result<LocalImagePolynomial, LocalFieldError> {
-    Ok(vec![LocalFieldElement::from_polynomial(
-        vec![Real::one()],
+    Ok(fiber_row([LocalFieldElement::from_polynomial(
+        fiber_row([Real::one()])?,
         field,
-    )?])
-}
-
-/// Remove trailing image powers whose coefficients vanish on the selected sheet, retaining one zero slot if necessary.
-fn trim_local_image_polynomial(
-    polynomial: &mut LocalImagePolynomial,
-    field: &mut LocalAlgebraicField,
-) -> Result<(), LocalFieldError> {
-    while polynomial.len() > 1
-        && polynomial
-            .last()
-            .ok_or(LocalFieldError::Undecided)?
-            .is_zero(field)?
-    {
-        polynomial.pop();
-    }
-    if polynomial.is_empty() {
-        polynomial.push(LocalFieldElement::zero());
-    }
-    Ok(())
+    )?])?)
 }
 
 /// Combine corresponding image powers over the selected field, using structural zeros before aligning or subtracting coefficients.
@@ -3030,35 +3061,39 @@ fn local_image_polynomial_add(
     field: &mut LocalAlgebraicField,
 ) -> Result<LocalImagePolynomial, LocalFieldError> {
     if local_image_polynomial_is_structurally_zero(second) {
-        return Ok(first.to_vec());
+        return Ok(copy_local_polynomial(first)?);
     }
     if local_image_polynomial_is_structurally_zero(first) {
         return Ok(if subtract {
-            local_image_polynomial_negated(second)
+            local_image_polynomial_negated(second)?
         } else {
-            second.to_vec()
+            copy_local_polynomial(second)?
         });
     }
-    let mut result = Vec::new();
-    result
-        .try_reserve_exact(first.len().max(second.len()))
-        .map_err(|_| LocalFieldError::Undecided)?;
+    let mut result = reserved_row(first.len().max(second.len()))?;
     for power in 0..first.len().max(second.len()) {
-        let first = first
-            .get(power)
-            .cloned()
-            .unwrap_or_else(LocalFieldElement::zero);
-        let second = second
-            .get(power)
-            .cloned()
-            .unwrap_or_else(LocalFieldElement::zero);
+        // At most one side needs padding. Borrow every stored coefficient,
+        // including its selected-field denominator.
+        let padding;
+        let (left, right) = match (first.get(power), second.get(power)) {
+            (Some(left), Some(right)) => (left, right),
+            (Some(left), None) => {
+                padding = LocalFieldElement::constant(Real::zero())?;
+                (left, &padding)
+            }
+            (None, Some(right)) => {
+                padding = LocalFieldElement::constant(Real::zero())?;
+                (&padding, right)
+            }
+            (None, None) => unreachable!("power is below the larger coefficient count"),
+        };
         result.push(if subtract {
-            first.subtract(&second, field)?
+            left.subtract(right, field)?
         } else {
-            first.add(&second, field)?
+            left.add(right, field)?
         });
     }
-    trim_local_image_polynomial(&mut result, field)?;
+    trim_local_polynomial(&mut result, field)?;
     Ok(result)
 }
 
@@ -3071,14 +3106,15 @@ fn local_image_polynomial_multiply(
     if local_image_polynomial_is_structurally_zero(first)
         || local_image_polynomial_is_structurally_zero(second)
     {
-        return Ok(local_image_polynomial_zero());
+        return Ok(local_image_polynomial_zero()?);
     }
     let length = first
         .len()
         .checked_add(second.len())
         .and_then(|length| length.checked_sub(1))
-        .ok_or(LocalFieldError::Undecided)?;
-    let mut result: Vec<Option<LocalFieldElement>> = vec![None; length];
+        .ok_or(LocalFieldError::StorageUnavailable)?;
+    let mut result: Vec<Option<LocalFieldElement>> = reserved_row(length)?;
+    result.resize_with(length, || None);
     for (first_power, first_coefficient) in first.iter().enumerate() {
         if local_field_element_is_structurally_zero(first_coefficient) {
             continue;
@@ -3095,12 +3131,15 @@ fn local_image_polynomial_multiply(
             }
         }
     }
-    let mut result = result
-        .into_iter()
-        .map(|coefficient| coefficient.unwrap_or_else(LocalFieldElement::zero))
-        .collect::<Vec<_>>();
-    trim_local_image_polynomial(&mut result, field)?;
-    Ok(result)
+    let mut product = reserved_row(length)?;
+    for coefficient in result {
+        product.push(match coefficient {
+            Some(value) => value,
+            None => LocalFieldElement::constant(Real::zero())?,
+        });
+    }
+    trim_local_polynomial(&mut product, field)?;
+    Ok(product)
 }
 
 /// Multiply each image coefficient by the same field element and trim the resulting degree on the selected sheet.
@@ -3112,26 +3151,25 @@ fn local_image_polynomial_scale(
     if local_image_polynomial_is_structurally_zero(polynomial)
         || local_field_element_is_structurally_zero(scale)
     {
-        return Ok(local_image_polynomial_zero());
+        return Ok(local_image_polynomial_zero()?);
     }
-    let mut result = polynomial
-        .iter()
-        .map(|coefficient| coefficient.multiply(scale, field))
-        .collect::<Result<Vec<_>, _>>()?;
-    trim_local_image_polynomial(&mut result, field)?;
+    let mut result = reserved_row(polynomial.len())?;
+    for coefficient in polynomial {
+        result.push(coefficient.multiply(scale, field)?);
+    }
+    trim_local_polynomial(&mut result, field)?;
     Ok(result)
 }
 
 /// Clone the coefficient sequence with every numerator negated, retaining its denominators.
-fn local_image_polynomial_negated(polynomial: &[LocalFieldElement]) -> LocalImagePolynomial {
-    polynomial
-        .iter()
-        .cloned()
-        .map(|mut coefficient| {
-            coefficient.negate();
-            coefficient
-        })
-        .collect()
+fn local_image_polynomial_negated(
+    polynomial: &[LocalFieldElement],
+) -> Result<LocalImagePolynomial, TryReserveError> {
+    let mut row = copy_local_polynomial(polynomial)?;
+    for coefficient in &mut row {
+        coefficient.negate();
+    }
+    Ok(row)
 }
 
 /// Builds multiplication by one image relation in the pseudo-quotient ring
@@ -3154,23 +3192,21 @@ fn local_polynomial_quotient_multiplication_matrix(
     let relation_degree = relation.len().saturating_sub(1);
     let matrix_len = degree
         .checked_mul(degree)
-        .ok_or(LocalFieldError::Undecided)?;
-    let mut matrix: Vec<Option<LocalImagePolynomial>> = Vec::new();
-    matrix
-        .try_reserve_exact(matrix_len)
-        .map_err(|_| LocalFieldError::Undecided)?;
-    matrix.resize_with(matrix_len, || None);
+        .ok_or(LocalFieldError::StorageUnavailable)?;
     let product_len = degree
         .checked_add(relation_degree)
-        .ok_or(LocalFieldError::Undecided)?;
+        .ok_or(LocalFieldError::StorageUnavailable)?;
+    let mut matrix = reserved_row(matrix_len)?;
+    // Every column writes exactly one entry per row. The private
+    // placeholders never enter arithmetic or escape on error.
+    matrix.resize_with(matrix_len, Vec::new);
     for column in 0..degree {
-        let mut product = Vec::new();
-        product
-            .try_reserve_exact(product_len)
-            .map_err(|_| LocalFieldError::Undecided)?;
-        product.resize_with(product_len, local_image_polynomial_zero);
+        let mut product = reserved_row(product_len)?;
+        for _ in 0..product_len {
+            product.push(local_image_polynomial_zero()?);
+        }
         for (power, coefficient) in relation.iter().enumerate() {
-            product[column + power].clone_from(coefficient);
+            product[column + power] = copy_local_polynomial(coefficient)?;
         }
         for power in (degree..product_len).rev() {
             let eliminand = std::mem::take(&mut product[power]);
@@ -3186,17 +3222,10 @@ fn local_polynomial_quotient_multiplication_matrix(
             }
         }
         for row in 0..degree {
-            matrix[row * degree + column] = Some(std::mem::take(&mut product[row]));
+            matrix[row * degree + column] = std::mem::take(&mut product[row]);
         }
     }
-    let mut completed = Vec::new();
-    completed
-        .try_reserve_exact(matrix_len)
-        .map_err(|_| LocalFieldError::Undecided)?;
-    for entry in matrix {
-        completed.push(entry.ok_or(LocalFieldError::Undecided)?);
-    }
-    Ok(completed)
+    Ok(matrix)
 }
 
 /// Multiply in the image variable and take the remainder when an additional source modulus is supplied.
@@ -3241,13 +3270,11 @@ fn local_polynomial_matrix_scalar_unit_elimination(
     let pivot_row = index / dimension;
     let pivot_column = index % dimension;
     let inverse = LocalFieldElement::from_polynomial(
-        vec![(Real::one() / pivot).map_err(|_| LocalFieldError::Undecided)?],
+        fiber_row([(Real::one() / pivot).map_err(|_| LocalFieldError::Undecided)?])?,
         field,
     )?;
-    let mut minor = Vec::new();
-    minor
-        .try_reserve_exact((dimension - 1) * (dimension - 1))
-        .map_err(|_| LocalFieldError::Undecided)?;
+    // The caller already checked the enclosing square layout.
+    let mut minor = reserved_row((dimension - 1) * (dimension - 1))?;
     for row in 0..dimension {
         if row == pivot_row {
             continue;
@@ -3283,7 +3310,7 @@ fn local_polynomial_matrix_scalar_unit_elimination(
     };
     Ok(Some(local_image_polynomial_scale(
         &determinant,
-        &LocalFieldElement::from_polynomial(vec![scale], field)?,
+        &LocalFieldElement::from_polynomial(fiber_row([scale])?, field)?,
         field,
     )?))
 }
@@ -3292,7 +3319,8 @@ fn local_polynomial_matrix_scalar_unit_elimination(
 /// Manifest rational units reduce source-quotient matrices first. Otherwise,
 /// division-free Berkowitz arithmetic needs no inverse in the quotient ring.
 /// A failed pivot proof can use that fallback while the work scope remains
-/// live. A denied refinement or cancellation stops the determinant.
+/// live. A refused pivot table, denied refinement or cancellation
+/// stops the determinant before another algorithm can run.
 fn local_polynomial_matrix_determinant(
     entries: &[LocalImagePolynomial],
     dimension: usize,
@@ -3325,7 +3353,7 @@ fn local_polynomial_matrix_determinant(
     }
     let mut determinant = match dimension {
         0 => local_image_polynomial_one(field)?,
-        1 => entries[0].clone(),
+        1 => copy_local_polynomial(&entries[0])?,
         2 => {
             let diagonal =
                 local_image_polynomial_multiply_reduced(&entries[0], &entries[3], modulus, field)?;
@@ -3334,19 +3362,18 @@ fn local_polynomial_matrix_determinant(
             local_image_polynomial_add(&diagonal, &off_diagonal, true, field)?
         }
         _ => {
-            let characteristic =
+            let mut characteristic =
                 local_polynomial_matrix_characteristic(entries, dimension, modulus, field)?;
-            let mut determinant = characteristic
-                .last()
-                .cloned()
-                .ok_or(LocalFieldError::Undecided)?;
+            let mut determinant = characteristic.pop().ok_or(LocalFieldError::Undecided)?;
             if dimension % 2 == 1 {
-                determinant = local_image_polynomial_negated(&determinant);
+                for coefficient in &mut determinant {
+                    coefficient.negate();
+                }
             }
             determinant
         }
     };
-    trim_local_image_polynomial(&mut determinant, field)?;
+    trim_local_polynomial(&mut determinant, field)?;
     Ok(determinant)
 }
 
@@ -3365,42 +3392,33 @@ fn local_polynomial_matrix_characteristic(
         return Err(LocalFieldError::Undecided);
     }
     if dimension == 0 {
-        return Ok(vec![local_image_polynomial_one(field)?]);
+        return Ok(fiber_row([local_image_polynomial_one(field)?])?);
     }
     if dimension == 1 {
-        return Ok(vec![
+        return Ok(fiber_row([
             local_image_polynomial_one(field)?,
-            local_image_polynomial_negated(&entries[0]),
-        ]);
+            local_image_polynomial_negated(&entries[0])?,
+        ])?);
     }
 
     let minor_dimension = dimension - 1;
-    let mut minor = Vec::new();
-    minor
-        .try_reserve_exact(
-            minor_dimension
-                .checked_mul(minor_dimension)
-                .ok_or(LocalFieldError::Undecided)?,
-        )
-        .map_err(|_| LocalFieldError::Undecided)?;
+    let mut minor = reserved_row(minor_dimension * minor_dimension)?;
     for row in 1..dimension {
         for column in 1..dimension {
-            minor.push(entries[row * dimension + column].clone());
+            minor.push(copy_local_polynomial(&entries[row * dimension + column])?);
         }
     }
     let minor_characteristic =
         local_polynomial_matrix_characteristic(&minor, minor_dimension, modulus, field)?;
 
-    let mut first_column = Vec::new();
-    first_column
-        .try_reserve_exact(dimension + 1)
-        .map_err(|_| LocalFieldError::Undecided)?;
+    let mut first_column = reserved_row(dimension + 1)?;
     first_column.push(local_image_polynomial_one(field)?);
-    first_column.push(local_image_polynomial_negated(&entries[0]));
+    first_column.push(local_image_polynomial_negated(&entries[0])?);
     let row = &entries[1..dimension];
-    let mut vector = (1..dimension)
-        .map(|source_row| entries[source_row * dimension].clone())
-        .collect::<Vec<_>>();
+    let mut vector = reserved_row(minor_dimension)?;
+    for source_row in 1..dimension {
+        vector.push(copy_local_polynomial(&entries[source_row * dimension])?);
+    }
     for power in 0..minor_dimension {
         let mut product: Option<LocalImagePolynomial> = None;
         for (left, right) in row.iter().zip(&vector) {
@@ -3415,14 +3433,15 @@ fn local_polynomial_matrix_characteristic(
                 None => term,
             });
         }
-        let product = product.unwrap_or_else(local_image_polynomial_zero);
-        first_column.push(local_image_polynomial_negated(&product));
+        let mut product = product.map_or_else(local_image_polynomial_zero, Ok)?;
+        for coefficient in &mut product {
+            coefficient.negate();
+        }
+        first_column.push(product);
         if power + 1 == minor_dimension {
             break;
         }
-        let mut next = Vec::new();
-        next.try_reserve_exact(minor_dimension)
-            .map_err(|_| LocalFieldError::Undecided)?;
+        let mut next = reserved_row(minor_dimension)?;
         for matrix_row in 0..minor_dimension {
             let mut value: Option<LocalImagePolynomial> = None;
             for matrix_column in 0..minor_dimension {
@@ -3443,15 +3462,12 @@ fn local_polynomial_matrix_characteristic(
                     None => term,
                 });
             }
-            next.push(value.unwrap_or_else(local_image_polynomial_zero));
+            next.push(value.map_or_else(local_image_polynomial_zero, Ok)?);
         }
         vector = next;
     }
 
-    let mut characteristic = Vec::new();
-    characteristic
-        .try_reserve_exact(dimension + 1)
-        .map_err(|_| LocalFieldError::Undecided)?;
+    let mut characteristic = reserved_row(dimension + 1)?;
     for output_power in 0..=dimension {
         let mut coefficient: Option<LocalImagePolynomial> = None;
         for source_power in 0..minor_characteristic.len().min(output_power + 1) {
@@ -3472,7 +3488,7 @@ fn local_polynomial_matrix_characteristic(
                 None => term,
             });
         }
-        characteristic.push(coefficient.unwrap_or_else(local_image_polynomial_zero));
+        characteristic.push(coefficient.map_or_else(local_image_polynomial_zero, Ok)?);
     }
     Ok(characteristic)
 }
@@ -3482,7 +3498,7 @@ fn primitive_local_image_coefficients(
     mut image: LocalImagePolynomial,
     field: &mut LocalAlgebraicField,
 ) -> Result<Option<Vec<Vec<Real>>>, LocalFieldError> {
-    trim_local_image_polynomial(&mut image, field)?;
+    trim_local_polynomial(&mut image, field)?;
     if image.len() == 1 && image[0].is_zero(field)? {
         return Ok(None);
     }
@@ -3498,38 +3514,42 @@ fn primitive_local_image_coefficients(
             continue;
         }
         content = Some(match content {
-            Some(content) => polynomial_gcd(content, coefficient.numerator.clone(), field.policy)
-                .ok_or(LocalFieldError::Undecided)?,
-            None => coefficient.numerator.clone(),
+            Some(content) => polynomial_gcd(
+                content,
+                crate::root_isolation::copy_row(&coefficient.numerator)?,
+                field.policy,
+            )
+            .ok_or(LocalFieldError::Undecided)?,
+            None => crate::root_isolation::copy_row(&coefficient.numerator)?,
         });
         if content.as_ref().is_some_and(|content| content.len() == 1) {
             break;
         }
     }
     let content = content.ok_or(LocalFieldError::Undecided)?;
-    image
-        .into_iter()
-        .map(|coefficient| {
-            if coefficient.is_zero(field)? {
-                return Ok(vec![Real::zero()]);
+    let mut rows = reserved_row(image.len())?;
+    for coefficient in image {
+        if coefficient.is_zero(field)? {
+            rows.push(fiber_row([Real::zero()])?);
+            continue;
+        }
+        if content.len() == 1 && content[0] == Real::one() {
+            rows.push(coefficient.numerator);
+            continue;
+        }
+        let (quotient, remainder) =
+            polynomial_div_rem(coefficient.numerator, &content, field.policy)
+                .ok_or(LocalFieldError::Undecided)?;
+        for coefficient in &remainder {
+            if coefficient.zero_status() != ZeroKnowledge::Zero
+                && field.compare(coefficient, &Real::zero())? != Ordering::Equal
+            {
+                return Err(LocalFieldError::Undecided);
             }
-            if content.len() == 1 && content[0] == Real::one() {
-                return Ok(coefficient.numerator);
-            }
-            let (quotient, remainder) =
-                polynomial_div_rem(coefficient.numerator, &content, field.policy)
-                    .ok_or(LocalFieldError::Undecided)?;
-            for coefficient in &remainder {
-                if coefficient.zero_status() != ZeroKnowledge::Zero
-                    && field.compare(coefficient, &Real::zero())? != Ordering::Equal
-                {
-                    return Err(LocalFieldError::Undecided);
-                }
-            }
-            Ok(quotient)
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
+        }
+        rows.push(quotient);
+    }
+    Ok(Some(rows))
 }
 
 /// Preserve the degree reached and its bound while returning the failure with no image or retained relation.
@@ -3583,7 +3603,9 @@ fn algebraic_fiber_polynomial_image_error_report(
 /// The projection charges one promotion. A denied promotion or exhausted norm
 /// construction returns `BudgetExhausted` with no coefficients. Refused
 /// storage while replaying the retained selection returns `StorageUnavailable`
-/// before degree checks or determinant construction.
+/// before degree checks or determinant construction. A first-axis
+/// projection also checks storage for the transposed input rows.
+/// A second-axis projection borrows the input grid directly.
 pub fn project_bivariate_fiber_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -3622,22 +3644,20 @@ pub fn project_bivariate_fiber_at_algebraic_parameter(
             coefficients: Vec::new(),
         };
     }
-    let coefficients = match retained_parameter {
-        CurveResultantParameter::First => {
-            let fiber_coefficients = fiber_coefficient_polynomials(polynomial, retained_parameter);
-            quotient_ring_fiber_resultant_polynomial(
-                &retained_root.polynomial_coefficients,
-                &fiber_coefficients,
-                max_source_degree,
-                FiberNormScale::RootPolynomial,
-            )
-        }
-        CurveResultantParameter::Second => quotient_ring_fiber_resultant_polynomial(
+    let project = |rows: &[Vec<Real>]| {
+        quotient_ring_fiber_resultant_polynomial(
             &retained_root.polynomial_coefficients,
-            &polynomial.coefficients,
+            rows,
             max_source_degree,
             FiberNormScale::RootPolynomial,
-        ),
+        )
+    };
+    let coefficients = match retained_parameter {
+        CurveResultantParameter::First => {
+            fiber_coefficient_polynomials(polynomial, retained_parameter)
+                .and_then(|rows| project(&rows))
+        }
+        CurveResultantParameter::Second => project(&polynomial.coefficients),
     };
     if crate::work_budget::exhaustion().is_some() {
         return AlgebraicFiberProjectionReport {
@@ -3662,15 +3682,16 @@ pub fn project_bivariate_fiber_at_algebraic_parameter(
 }
 
 /// Return denominator-free numerators in the requested axis order. An explicit field denominator prevents direct polynomial export.
+/// A refused row interrupts export before any coefficient grid is published.
 fn local_fiber_to_bivariate(
     fiber: Vec<LocalFieldElement>,
     retained_parameter: CurveResultantParameter,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
     if fiber
         .iter()
         .any(|coefficient| coefficient.denominator.is_some())
     {
-        return None;
+        return Ok(None);
     }
     let coefficients = match retained_parameter {
         CurveResultantParameter::First => {
@@ -3680,9 +3701,10 @@ fn local_fiber_to_bivariate(
                 .max()
                 .unwrap_or(0);
             let fiber_count = fiber.len();
-            let mut coefficients = (0..retained_count)
-                .map(|_| Vec::with_capacity(fiber_count))
-                .collect::<Vec<_>>();
+            let mut coefficients = reserved_row(retained_count)?;
+            for _ in 0..retained_count {
+                coefficients.push(reserved_row(fiber_count)?);
+            }
             for coefficient in fiber {
                 let mut numerator = coefficient.numerator.into_iter();
                 for retained_row in &mut coefficients {
@@ -3692,12 +3714,13 @@ fn local_fiber_to_bivariate(
             }
             coefficients
         }
-        CurveResultantParameter::Second => fiber
-            .into_iter()
-            .map(|coefficient| coefficient.numerator)
-            .collect(),
+        CurveResultantParameter::Second => {
+            let mut rows = reserved_row(fiber.len())?;
+            rows.extend(fiber.into_iter().map(|coefficient| coefficient.numerator));
+            rows
+        }
     };
-    Some(BivariatePolynomial::new(coefficients))
+    Ok(Some(BivariatePolynomial::new(coefficients)))
 }
 
 /// Return a failed diagonal deflation with zero removed factors and no residual polynomial.
@@ -3897,13 +3920,13 @@ enum LocalFieldError {
     Undecided,
     /// The enclosing resource scope denied work or was already exhausted.
     BudgetExhausted,
-    /// A proof row or transport cache entry could not be reserved.
+    /// A fiber coefficient row, proof table or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
-impl From<std::collections::TryReserveError> for LocalFieldError {
+impl From<TryReserveError> for LocalFieldError {
     /// A refused polynomial or matrix row stops the current proof.
-    fn from(_: std::collections::TryReserveError) -> Self {
+    fn from(_: TryReserveError) -> Self {
         Self::StorageUnavailable
     }
 }
@@ -4098,10 +4121,11 @@ fn local_fiber_polynomial(
     retained_parameter: CurveResultantParameter,
     field: &mut LocalAlgebraicField,
 ) -> Result<Vec<LocalFieldElement>, LocalFieldError> {
-    let mut specialized = fiber_coefficient_polynomials(polynomial, retained_parameter)
-        .into_iter()
-        .map(|coefficient| LocalFieldElement::from_polynomial(coefficient, field))
-        .collect::<Result<Vec<_>, _>>()?;
+    let coefficients = fiber_coefficient_polynomials(polynomial, retained_parameter)?;
+    let mut specialized = reserved_row(coefficients.len().max(1))?;
+    for coefficient in coefficients {
+        specialized.push(LocalFieldElement::from_polynomial(coefficient, field)?);
+    }
     trim_local_polynomial(&mut specialized, field)?;
     Ok(specialized)
 }
@@ -4436,29 +4460,35 @@ fn deflate_local_polynomial_at_point(
 }
 
 /// Regroup a ragged bivariate power basis by fiber power. Missing coefficients on transposition are exact zeros.
+/// Retaining the second axis keeps the original ragged lengths.
+/// Check the outer table and each owned row before specialization.
 fn fiber_coefficient_polynomials(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
-) -> Vec<Vec<Real>> {
+) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let coefficients = &polynomial.coefficients;
     match retained_parameter {
         CurveResultantParameter::First => {
-            let fiber_count = polynomial
-                .coefficients
-                .iter()
-                .map(Vec::len)
-                .max()
-                .unwrap_or(0);
-            (0..fiber_count)
-                .map(|fiber_power| {
-                    polynomial
-                        .coefficients
+            let fiber_count = coefficients.iter().map(Vec::len).max().unwrap_or(0);
+            let mut rows = reserved_row(fiber_count)?;
+            for power in 0..fiber_count {
+                let mut column = reserved_row(coefficients.len())?;
+                column.extend(
+                    coefficients
                         .iter()
-                        .map(|row| row.get(fiber_power).cloned().unwrap_or_else(Real::zero))
-                        .collect()
-                })
-                .collect()
+                        .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero)),
+                );
+                rows.push(column);
+            }
+            Ok(rows)
         }
-        CurveResultantParameter::Second => polynomial.coefficients.clone(),
+        CurveResultantParameter::Second => {
+            let mut rows = reserved_row(coefficients.len())?;
+            for row in coefficients {
+                rows.push(crate::root_isolation::copy_row(row)?);
+            }
+            Ok(rows)
+        }
     }
 }
 
@@ -4531,12 +4561,12 @@ fn local_polynomial_divide_exact(
     // Long division discovers nonzero quotient terms from highest degree to
     // lowest. Retain that order until the end, inserting owning zeros only for
     // degrees genuinely skipped when exact cancellation trims the dividend.
-    let mut quotient = Vec::with_capacity(quotient_len);
+    let mut quotient = reserved_row(quotient_len)?;
     let mut next_quotient_degree = quotient_len;
     while dividend.len() >= divisor.len() && !(dividend.len() == 1 && dividend[0].is_zero(field)?) {
         let degree_delta = dividend.len() - divisor.len();
         while next_quotient_degree > degree_delta + 1 {
-            quotient.push(LocalFieldElement::zero());
+            quotient.push(LocalFieldElement::constant(Real::zero())?);
             next_quotient_degree -= 1;
         }
         let scale = dividend.last().ok_or(LocalFieldError::Undecided)?.divide(
@@ -4557,7 +4587,7 @@ fn local_polynomial_divide_exact(
         return Err(LocalFieldError::Undecided);
     }
     while next_quotient_degree > 0 {
-        quotient.push(LocalFieldElement::zero());
+        quotient.push(LocalFieldElement::constant(Real::zero())?);
         next_quotient_degree -= 1;
     }
     quotient.reverse();
@@ -4579,17 +4609,17 @@ fn local_polynomial_clear_denominators(
     {
         return Ok(polynomial);
     }
-    let mut prefixes = Vec::with_capacity(polynomial.len() + 1);
-    prefixes.push(vec![Real::one()]);
+    let mut prefixes = reserved_row(polynomial.len() + 1)?;
+    prefixes.push(fiber_row([Real::one()])?);
     for coefficient in &polynomial {
         let previous = prefixes.last().ok_or(LocalFieldError::Undecided)?;
         let prefix = match &coefficient.denominator {
             Some(denominator) => field.multiply_polynomials(previous, denominator)?,
-            None => previous.clone(),
+            None => crate::root_isolation::copy_row(previous)?,
         };
         prefixes.push(prefix);
     }
-    let mut suffix = vec![Real::one()];
+    let mut suffix = fiber_row([Real::one()])?;
     for index in (0..polynomial.len()).rev() {
         let scale = field.multiply_polynomials(&prefixes[index], &suffix)?;
         let numerator = field.multiply_polynomials(&polynomial[index].numerator, &scale)?;
@@ -4648,7 +4678,8 @@ fn trim_local_polynomial(
         polynomial.pop();
     }
     if polynomial.is_empty() {
-        polynomial.push(LocalFieldElement::zero());
+        polynomial.try_reserve_exact(1)?;
+        polynomial.push(LocalFieldElement::constant(Real::zero())?);
     }
     Ok(())
 }
@@ -4700,6 +4731,24 @@ struct LocalFieldElement {
 }
 
 impl LocalFieldElement {
+    /// Embed a scalar in the selected coefficient ring with unit denominator.
+    fn constant(value: Real) -> Result<Self, TryReserveError> {
+        Ok(Self {
+            numerator: fiber_row([value])?,
+            denominator: None,
+        })
+    }
+
+    /// Duplicate the two polynomial rows for a matrix entry, retaining
+    /// the implicit unit when the source has no stored denominator.
+    fn copy_coefficients(&self) -> Result<Self, TryReserveError> {
+        use crate::root_isolation::copy_row;
+        Ok(Self {
+            numerator: copy_row(&self.numerator)?,
+            denominator: self.denominator.as_deref().map(copy_row).transpose()?,
+        })
+    }
+
     /// Represent zero by one scalar coefficient and the implicit unit denominator.
     fn zero() -> Self {
         Self {

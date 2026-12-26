@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected fiber relations and minors (25 December 2026)
+
+Keep checked fiber tables and the distinct storage outcome. The
+[regressions](rustdoc-audit.md#selected-fiber-relations-and-minors-25-december-2026)
+cover determinant fallback, coefficient order and exact retry.
+The first checked implementation added 23 allocations and 1,704
+requested bytes to each quintic norm. Borrowing coefficients during
+addition reduced that traffic. At order zero use the complete
+Sylvester matrix directly. For positive orders build the common
+minor columns once.
+
+Each time in µs is the median elapsed time for three completed calls
+including destruction over 30 alternating release pairs on CPU 13.
+Compare `88b489130` to the retained implementation. The last two
+operations have no policy argument. Each was repeated in both loops.
+Heap changes are per call through return on the constructing thread.
+
+| Input | STRICT | APPROXIMATE_512 | Calls | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local quintic image | 292.5 → 283.5 | 284.9 → 276.7 | -62 | -2,424 | -144 |
+| Global degree-15 image | 325.5 → 316.5 | 321.4 → 312.7 | -62 | -2,424 | -144 |
+| Degree-13 image relation | 102.3 → 98.6 | 100.3 → 98.5 | -13 | -1,296 | -480 |
+| Foreign double component | 1,087.1 → 1,055.1 | 1,091.6 → 1,058.2 | -73 | -11,352 | -144 |
+| Rational image relation | 67.9 → 66.2 | 67.6 → 66.0 | -5 | -1,272 | -384 |
+| Diagonal deflation | 54.8 → 54.3 | 54.9 → 54.2 | 0 | 0 | 0 |
+| Order-zero subresultant | 90.6 → 79.9 | 95.4 → 80.6 | -49 | -5,256 | -4,224 |
+| First-axis projection | 42.9 → 42.3 | 43.1 → 46.7 | 0 | 0 | 0 |
+
+Of the 16 elapsed medians, 1 rose. All reports and dispatch traces
+matched the parent within each profile. The development probe lost
+19,512 bytes of text, 64 of data and 896 of BSS. Shipped sizes were
+unmeasured. These small shared-host samples establish no general
+speed change. Recheck larger positive orders and denominator clearing
+before changing the matrix representation further.
+
 ### Hypersolve analysis and norm storage (25 December 2026)
 
 Keep recoverable analysis tables and quotient matrices. Reuse

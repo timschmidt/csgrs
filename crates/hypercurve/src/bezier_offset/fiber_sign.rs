@@ -2733,6 +2733,8 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants(
 /// In the enclosing strict predicate pass, specialize degrees at the selected source
 /// and test the first nonzero subresultant in the image variable. A known incidence
 /// binds source and image directly. Otherwise use the image’s base-dependent equation.
+/// A refused subresultant table stops the sequence at the current order.
+/// No later coefficient can certify this pair after a resource failure.
 pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_strict(
     source: &BezierAlgebraicSelectedFiberParameter2,
     image: &BezierAlgebraicSelectedFiberParameter2,
@@ -2842,6 +2844,11 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
             &retained_root,
         ) {
             Ok(coefficients) => coefficients,
+            Err(hypersolve::AlgebraicFiberSubresultantError::StorageUnavailable) => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             Err(hypersolve::AlgebraicFiberSubresultantError::BudgetExhausted) => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -2853,7 +2860,10 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
             Err(hypersolve::AlgebraicFiberSubresultantError::InvalidEvidence) => {
                 return Err(CurveError::InvalidBezierAlgebraicParameter);
             }
-            Err(_) => return Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
+            Err(
+                hypersolve::AlgebraicFiberSubresultantError::InvalidOrder
+                | hypersolve::AlgebraicFiberSubresultantError::InvalidPolynomial,
+            ) => return Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
         };
         let mut any_nonzero = false;
         let mut uncertainty = None;

@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected fiber relations and minors (2026-12-25)
+
+Hypersolve 0.4.0 adds `StorageUnavailable` to
+`AlgebraicFiberSubresultantError`. Add an arm to exhaustive
+matches. A checked table can exceed its layout limit or fail
+reservation. Stop the current order and retry with the original
+equations and root. An undecided pivot may still use division-free
+elimination. A refused pivot minor stops before that fallback.
+Hypercurve 0.4.0 reports the same refusal during selected pair
+correlation as `UncertaintyReason::StorageUnavailable`.
+
+For a polynomial image, check the projection status before using
+global coefficients. If global elimination fails, a complete
+`retained_relation` can still describe local candidates. Retain
+the selected source and check any `identically_zero_fiber_factor`
+before using those candidates. Failure to export the relation
+leaves both outputs absent. A successful local-only request also
+leaves global coefficients empty. Checked tables do not bound
+all allocations inside scalar or field arithmetic.
+
 ## Hypersolve analysis and norm storage (2026-12-25)
 
 Call `ProblemAnalysis::try_from(&problem)` in Hypersolve 0.4.0 to

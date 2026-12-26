@@ -652,14 +652,14 @@ fn local_fiber_export_moves_ragged_coefficients_in_both_orientations() {
         },
     ];
     assert_eq!(
-        local_fiber_to_bivariate(fiber.clone(), CurveResultantParameter::First),
+        local_fiber_to_bivariate(fiber.clone(), CurveResultantParameter::First).unwrap(),
         Some(BivariatePolynomial::new(vec![
             vec![real(1), real(3)],
             vec![real(2), Real::zero()],
         ]))
     );
     assert_eq!(
-        local_fiber_to_bivariate(fiber, CurveResultantParameter::Second),
+        local_fiber_to_bivariate(fiber, CurveResultantParameter::Second).unwrap(),
         Some(BivariatePolynomial::new(vec![
             vec![real(1), real(2)],
             vec![real(3)],
@@ -673,7 +673,8 @@ fn local_fiber_export_moves_ragged_coefficients_in_both_orientations() {
                 denominator: Some(vec![Real::one()]),
             }],
             CurveResultantParameter::First,
-        ),
+        )
+        .unwrap(),
         None
     );
 }
@@ -1812,7 +1813,8 @@ fn polynomial_fiber_image_trims_only_strictly_exact_zero_degree() {
         vec![Real::one()],
         vec![Real::zero()],
         vec![normalized_zero.clone()],
-    ]);
+    ])
+    .unwrap();
     assert_eq!(retained.coefficients, vec![vec![Real::one()]]);
 
     let report = project_algebraic_fiber_polynomial_image(
@@ -1845,6 +1847,7 @@ fn polynomial_fiber_image_trims_only_strictly_exact_zero_degree() {
             vec![Real::zero()],
             vec![terminal_zero.clone()],
         ])
+        .unwrap()
         .coefficients[0]
             .len(),
         3

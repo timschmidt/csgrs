@@ -4185,3 +4185,306 @@ fn check_quotient_dispatch<T>(run: impl FnOnce() -> T, scales: u64, zeros: u64, 
     assert_eq!(trace.path_count("real", "constructor", "one"), ones);
     assert_eq!(trace.correlation_summary().approximation_events, 0);
 }
+
+/// Count successful requests of this layout so earlier coefficient
+/// scratch cannot intercept a refusal meant for the final export.
+fn refuse_final_row<T, R>(length: usize, run: impl Fn() -> R) -> R {
+    let layout = Layout::array::<T>(length).unwrap();
+    ROW.set(Some((layout, usize::MAX)));
+    let baseline = run();
+    let (_, remaining) = ROW.take().unwrap();
+    drop(baseline);
+    let count = usize::MAX - remaining;
+    assert!(count > 0);
+    refuse_matching_row::<T, _>(length, count - 1, run)
+}
+
+/// Reject the retained fiber grid for u⁵=x at x³=2. Neither the
+/// input transpose, the local multiplication matrix nor its four-row
+/// principal minor may be silently skipped. Reproject the retry's
+/// retained equation z⁵=x to check z¹⁵=2 independently of the local norm.
+#[test]
+fn fiber_storage_quotient() {
+    use hypersolve::{
+        AlgebraicFiberPolynomialImageProjectionConfig as Config,
+        AlgebraicFiberPolynomialImageProjectionStatus as Status, AlgebraicFiberProjectionStatus,
+        BivariatePolynomial,
+        CurveResultantParameter::{First, Second},
+        project_algebraic_fiber_polynomial_image,
+        project_algebraic_fiber_polynomial_image_relation,
+        project_bivariate_fiber_at_algebraic_parameter,
+    };
+    let root = support::cbrt2();
+    let fiber = BivariatePolynomial::new(vec![ints(&[0, 0, 0, 0, 0, 1]), ints(&[-1])]);
+    let image = BivariatePolynomial::new(vec![ints(&[0, 1]), ints(&[-1])]);
+    let config = Config {
+        max_fiber_degree: 5,
+        max_retained_degree: 3,
+        max_image_degree_bound: 5,
+    };
+    let mut expected = vec![Real::zero(); 16];
+    expected[0] = Real::from(-2);
+    expected[15] = Real::one();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let local = || {
+            project_algebraic_fiber_polynomial_image_relation(
+                &fiber, First, &image, Second, &root, config, policy,
+            )
+        };
+        for failed in [
+            refuse_row::<Vec<Real>, _>(6, local),
+            refuse_matching_row::<Vec<Real>, _>(6, 1, local),
+            refuse_row::<Vec<Real>, _>(25, local),
+            refuse_row::<Vec<Real>, _>(16, local),
+        ] {
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert!(failed.coefficients.is_empty());
+            assert!(failed.retained_relation.is_none());
+            assert!(failed.identically_zero_fiber_factor.is_none());
+        }
+        let retry = local();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+        assert!(retry.coefficients.is_empty());
+        let relation = retry.retained_relation.unwrap();
+        assert_eq!(relation, fiber);
+        let project = || project_bivariate_fiber_at_algebraic_parameter(&relation, First, &root, 3);
+        let refused = refuse_row::<Vec<Real>, _>(6, project);
+        assert_eq!(
+            refused.status,
+            AlgebraicFiberProjectionStatus::StorageUnavailable
+        );
+        assert!(refused.coefficients.is_empty());
+        let norm = project();
+        assert_eq!(norm.status, AlgebraicFiberProjectionStatus::Constructed);
+        assert_eq!(norm.coefficients, expected);
+        let global = || {
+            project_algebraic_fiber_polynomial_image(
+                &fiber, First, &image, Second, &root, config, policy,
+            )
+        };
+        let result = global();
+        assert_eq!(result.status, Status::Constructed);
+        assert_eq!(result.coefficients, expected);
+        assert_eq!(result.retained_relation.as_ref(), Some(&fiber));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            check_quotient_dispatch(local, 2, 358, 8);
+            check_quotient_dispatch(global, 4, 358, 9);
+            check_quotient_dispatch(project, 2, 8, 0);
+        }
+    }
+}
+
+/// Refuse the final table and the last fourteen-term output row of
+/// z¹³−u² at u=x. The missing x term must retain its exact zero
+/// slot between the constant and quadratic rows of the retry.
+#[test]
+fn fiber_storage_export() {
+    use hypersolve::{
+        AlgebraicFiberPolynomialImageProjectionConfig as Config,
+        AlgebraicFiberPolynomialImageProjectionStatus as Status, BivariatePolynomial,
+        CurveResultantParameter::{First, Second},
+        project_algebraic_fiber_polynomial_image_relation,
+    };
+    let root = support::cbrt2();
+    let fiber = BivariatePolynomial::new(vec![ints(&[0, 1]), ints(&[-1])]);
+    let mut leading = vec![Real::zero(); 14];
+    leading[13] = Real::one();
+    let image = BivariatePolynomial::new(vec![leading, ints(&[0]), ints(&[-1])]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            project_algebraic_fiber_polynomial_image_relation(
+                &fiber,
+                First,
+                &image,
+                Second,
+                &root,
+                Config {
+                    max_fiber_degree: 1,
+                    max_retained_degree: 3,
+                    max_image_degree_bound: 13,
+                },
+                policy,
+            )
+        };
+        for failed in [
+            refuse_final_row::<Real, _>(14, run),
+            refuse_final_row::<Vec<Real>, _>(3, run),
+        ] {
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert_eq!((failed.fiber_degree, failed.image_degree_bound), (1, 13));
+            assert!(failed.retained_relation.is_none());
+            assert!(failed.coefficients.is_empty());
+            let retry = run();
+            assert_eq!(retry.status, Status::Constructed);
+            assert_eq!(retry.retained_relation.as_ref(), Some(&image));
+            assert!(retry.coefficients.is_empty());
+        }
+        #[cfg(feature = "dispatch-trace")]
+        check_quotient_dispatch(run, 2, 139, 3);
+    }
+}
+
+/// Refuse the Sylvester matrix and the first
+/// unit pivot minor for z²−1 and z³−2. A denied pivot must stop before
+/// Berkowitz fallback. The resultant on retry is (1−2)(−1−2) = 3.
+#[test]
+fn fiber_storage_subresultant() {
+    use hypersolve::{
+        AlgebraicFiberSubresultantError as Error, BivariatePolynomial,
+        subresultant_in_algebraic_fiber,
+    };
+    let root = support::cbrt2();
+    let fiber = BivariatePolynomial::new(vec![ints(&[0, 0, 0, 0, 0, 1]), ints(&[-1])]);
+    let constant = |n| BivariatePolynomial::new(vec![ints(&[n])]);
+    let first = [-1, 0, 1].map(constant);
+    let second = [-2, 0, 0, 1].map(constant);
+    let run = || subresultant_in_algebraic_fiber(&first, &second, 0, &fiber, &root);
+    for failed in [
+        refuse_row::<Vec<Real>, _>(25, run),
+        refuse_row::<Vec<Real>, _>(16, run),
+    ] {
+        assert_eq!(failed, Err(Error::StorageUnavailable));
+        assert_eq!(run().unwrap(), [constant(3)]);
+    }
+    // A second 5×5 table would duplicate the whole order-zero matrix.
+    let layout = Layout::array::<Vec<Real>>(25).unwrap();
+    ROW.set(Some((layout, 1)));
+    let result = run();
+    assert_eq!(ROW.take(), Some((layout, 0)));
+    assert_eq!(result.unwrap(), [constant(3)]);
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(run, 0, 77, 3);
+
+    // Order one for z³−2 and z⁴−3 uses a 5×6 rectangle and a 5×5
+    // minor. Eliminating the first three monic columns leaves
+    // [[2, −3, 0], [0, 2, −3]], giving −6 and 4 in ascending order.
+    let third = [-3, 0, 0, 0, 1].map(constant);
+    let linear = || subresultant_in_algebraic_fiber(&second, &third, 1, &fiber, &root);
+    for failed in [
+        refuse_row::<Vec<Real>, _>(30, linear),
+        refuse_row::<Vec<Real>, _>(25, linear),
+    ] {
+        assert_eq!(failed, Err(Error::StorageUnavailable));
+        assert_eq!(linear().unwrap(), [constant(-6), constant(4)]);
+    }
+}
+
+/// At x³ = 2 the equations (u−x)(u−1)² and (u−1)(z−u)
+/// leave the double foreign component u=1. Retry must distinguish
+/// that factor from z=x and recover the same residual by deflation.
+#[test]
+fn fiber_storage_saturation() {
+    use hypersolve::{
+        AlgebraicFiberDiagonalDeflationStatus as Deflation,
+        AlgebraicFiberPolynomialImageProjectionConfig as Config,
+        AlgebraicFiberPolynomialImageProjectionStatus as Status, BivariatePolynomial,
+        CurveResultantParameter::{First, Second},
+        deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter,
+        project_algebraic_fiber_polynomial_image,
+    };
+    let root = support::cbrt2();
+    let fiber = BivariatePolynomial::new(vec![ints(&[0, 1, -2, 1]), ints(&[-1, 2, -1])]);
+    let image = BivariatePolynomial::new(vec![ints(&[0, -1]), ints(&[1, 1]), ints(&[-1])]);
+    let residual = BivariatePolynomial::new(vec![ints(&[1, -2, 1])]);
+    let retained = BivariatePolynomial::new(vec![ints(&[0, 1]), ints(&[-1])]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            project_algebraic_fiber_polynomial_image(
+                &fiber,
+                First,
+                &image,
+                Second,
+                &root,
+                Config {
+                    max_fiber_degree: 3,
+                    max_retained_degree: 3,
+                    max_image_degree_bound: 3,
+                },
+                policy,
+            )
+        };
+        let failed = refuse_final_row::<Vec<Real>, _>(2, run);
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.coefficients.is_empty());
+        assert!(failed.retained_relation.is_none());
+        assert!(failed.identically_zero_fiber_factor.is_none());
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+        assert_eq!(retry.coefficients, ints(&[-2, 0, 0, 1]));
+        assert_eq!(retry.retained_relation.as_ref(), Some(&retained));
+        assert_eq!(
+            retry.identically_zero_fiber_factor.as_ref(),
+            Some(&residual)
+        );
+
+        let deflate = || {
+            deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
+                &fiber, First, &root, policy,
+            )
+        };
+        let denied = refuse_final_row::<Real, _>(3, deflate);
+        assert_eq!(denied.status, Deflation::StorageUnavailable);
+        assert_eq!(denied.multiplicity, 0);
+        assert!(denied.reduced_polynomial.is_none());
+        let reduced = deflate();
+        assert_eq!(reduced.status, Deflation::Deflated);
+        assert_eq!(reduced.multiplicity, 1);
+        assert_eq!(reduced.reduced_polynomial.as_ref(), Some(&residual));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            check_quotient_dispatch(run, 39, 510, 22);
+            check_quotient_dispatch(deflate, 2, 31, 2);
+        }
+    }
+}
+
+/// Specialize u²/(1+u) at u=x=∛2. A refused relation cannot
+/// discard the denominator or authorize a projected root. Retry
+/// must preserve (1+x)z−x², with the retained axis first.
+#[test]
+fn fiber_storage_rational_relation() {
+    use hypersolve::{
+        AlgebraicFiberPolynomialImageProjectionConfig as Config,
+        AlgebraicFiberPolynomialImageProjectionStatus as Status, BivariatePolynomial,
+        CurveResultantParameter::First, project_algebraic_fiber_rational_image_relation,
+    };
+    let root = support::cbrt2();
+    let fiber = BivariatePolynomial::new(vec![ints(&[0, 1]), ints(&[-1])]);
+    let numerator = BivariatePolynomial::new(vec![ints(&[0, 0, 1])]);
+    let denominator = BivariatePolynomial::new(vec![ints(&[1, 1])]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            project_algebraic_fiber_rational_image_relation(
+                &fiber,
+                First,
+                &numerator,
+                &denominator,
+                &root,
+                Config {
+                    max_fiber_degree: 1,
+                    max_retained_degree: 3,
+                    max_image_degree_bound: 1,
+                },
+                policy,
+            )
+        };
+        let failed = refuse_final_row::<Vec<Real>, _>(3, run);
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.retained_relation.is_none());
+        assert!(failed.coefficients.is_empty());
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+        assert!(retry.coefficients.is_empty());
+        assert!(retry.identically_zero_fiber_factor.is_none());
+        assert_eq!(
+            retry.retained_relation.unwrap().coefficients,
+            [ints(&[0, 1]), ints(&[0, 1]), ints(&[-1])]
+        );
+        #[cfg(feature = "dispatch-trace")]
+        check_quotient_dispatch(run, 2, 45, 3);
+    }
+}

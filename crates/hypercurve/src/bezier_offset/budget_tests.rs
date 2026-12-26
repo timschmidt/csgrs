@@ -313,3 +313,57 @@ fn cold_rational_endpoint_projection() {
         }
     }
 }
+
+/// For 4u²=α and 4v²=α with α²=1/2, the equation v³=u³
+/// selects only the image on the source's side of zero. A refused
+/// five-row Sylvester matrix cannot certify either correspondence.
+#[test]
+fn selected_pair_subresultant_storage_preserves_the_selected_conjugate() {
+    let projected = BivariatePolynomial::new(vec![
+        vec![Real::zero(), Real::zero(), Real::zero(), Real::one()],
+        vec![Real::zero()],
+        vec![Real::zero()],
+        vec![-Real::one()],
+    ]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let BezierParameter2::Algebraic(alpha) = parameter(
+            vec![-fraction(1, 2), Real::zero(), Real::one()],
+            fraction(2, 3),
+            fraction(3, 4),
+        ) else {
+            unreachable!()
+        };
+        let authority = BezierAlgebraicSelectedFiberAuthority2::new(
+            BivariatePolynomial::new(vec![
+                vec![Real::zero(), Real::zero(), Real::from(4)],
+                vec![-Real::one()],
+            ]),
+            alpha,
+            &policy,
+        );
+        let select = |lower: i32| {
+            authority.parameter(IsolatedRootInterval {
+                lower: Real::from(lower),
+                upper: Real::from(lower + 1),
+                exact_root: None,
+                distinct_root_count: 1,
+            })
+        };
+        let source = select(0);
+        for (image, expected) in [(select(-1), false), (select(0), true)] {
+            let correlate = || {
+                algebraic_selected_fiber_pair_projected_root_via_subresultants(
+                    &source, &image, &projected, None, &policy,
+                )
+                .unwrap()
+            };
+            let denied =
+                k06_selected_field_bench::refuse_matching_row::<Vec<Real>, _>(25, 0, correlate);
+            assert_eq!(
+                denied,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(correlate(), Classification::Decided(expected));
+        }
+    }
+}

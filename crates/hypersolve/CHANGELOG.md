@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `AlgebraicFiberSubresultantError::StorageUnavailable` in
+  exhaustive matches. Refused matrices and pivot minors stop the
+  current order. Local images, diagonal deflation and fiber projection
+  also distinguish refused coefficient tables from undecided proofs.
 - Use `ProblemAnalysis::try_from(&problem)` to recover from a refused
   analysis table, dependency row or label copy. `Problem::analyze`
   keeps its allocating behavior.
