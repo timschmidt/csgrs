@@ -65790,6 +65790,81 @@ Local evidence branch `rustdoc-payload-20261226` at
 `docs/evidence/2026-12-26-payload`
 (74 files, 361,656 bytes, digest `a9818cacea563aa38a4d8e797cd66b80825d307054269237687c0c3b7a2f9b44`).
 
+## Native archive tables and retry (26 December 2026)
+
+**Reproduction.** At `7a4c29dcec5f5d275d27134ce3bf202a11a73bc3`,
+27 existing persistence and curve storage tests passed. Three new
+internal cases each returned an archive despite an armed refusal.
+A separate public test refused the allocation for eight cuboid vertex
+flags in `Model::to_json`. The parent process aborted. The same test
+now receives `PersistenceError::Build` with numeric exhaustion and
+retries the original 2 × 3 × 4 model, recovering volume 24 and
+identical bytes after validation.
+
+**Review.** Under P5, P6, P20 and P30, reviewed `ArenaModel::to_raw`
+in `crates/hyperbrep/src/persistence.rs` from the curve identity map
+through both endpoint canonicalization passes and final publication.
+Followed the arena iterators in `topology/model.rs`, typed positions
+in `topology/ids.rs`, occurrence lists in `topology/records.rs`,
+the collection helpers in `reservation.rs` and `reservation/buffer.rs`,
+and the public wrappers in `ownership/mod.rs`. Reviewed the changed
+cases and trace assertions in `persistence/tests.rs` and the complete
+`crates/hyperbrep/tests/archive_limits.rs` harness with its shared
+`crates/hypermesh/src/test_allocation.rs` injector.
+
+The encoder checks all ten arena arrays, both scratch arrays and
+the four kinds of nested topology lists. Fixed arrays reserve before
+population. Fallible iterators resolve the first record before
+reserving, preserving the first unsupported representation error.
+Every arena iterator supplies an exact length. Refusal drops the
+staged data and preserves the trusted revision. The format, traversal
+and public signatures are unchanged.
+
+The unit cube test denies all 12 arrays, each wire's edge-use list
+and the shell's face list. Separate cases deny the two cap lists
+of a prism with two through-holes and the cavity list of a hollow
+cube. Validated retries recover volumes 1, 174 and 98. Save tests
+pin 24, 72 and 48 exact comparisons respectively and both constant
+constructor counts under both ambient policies. Eleven paired fixtures
+matched all dispatch snapshots and 962,771 serialized bytes per policy
+under `STRICT` and `APPROXIMATE_512` on the save and replay paths.
+See the [cost record](feature-tradeoffs.md#checked-native-archive-tables-26-december-2026)
+for allocation, timing and size measurements, including the first
+allocator rounding difference.
+
+**Validation.** All 785 and 7 host library tests, 13 doctests,
+848 release integration cases in 114 binaries, 13 additional feature
+cases and 149 WASI tests passed. Verified names against the release
+binary lists, including the spatial parameter subprocess. Passed bare
+Wasm library checks, formatting, both packages' all-target Clippy,
+HyperBREP fuzz binary checks and lint. All 66 `successive_operations`
+steps were certified with paired edges. This configuration excludes
+HyperBREP. Full CI was waived.
+
+Nightly matched 785/785 expanded library test descriptions, 1,655
+private library fields and 1,657 test-view fields. Rendered checks
+passed for 404 public, 1,203 private and 1,207 test-private derived
+methods. All 171 tracked library source files appeared in the test
+inventory. Direct prose remains missing on 799 library and 803
+test-view derived members. The changed integration harness had 6/6
+expanded test descriptions, 24/25 direct descriptions, one checked
+derived method and no link errors on 15 pages. The missing description
+is the shared allocator request's derived `clone` method. Stable private
+links passed for both packages. The final documentation clarification
+changed no executable lines.
+
+**Limits.** This checks arena storage. Individual planar definitions,
+scalar internals, boxes and JSON still have separate costs. In
+particular, the direct planar Bézier and NURBS encoders, rational
+parallel sources and rational point recipes still copy homogeneous
+controls without checked reservations. Decoding arrays into carrier
+records requires a separate assessment of moves and allocation reuse.
+
+Local evidence branch `rustdoc-tables-20261226` at
+`98765be704335a69f444ecee7a5d9aa74b102bea` retains
+`docs/evidence/2026-12-26-tables`
+(408 files, 1,118,777 bytes, digest `ba1c99c28c4e538e0d5e36bd6643b77735c47eedca0e9d6925375ff00fb8e80f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -65800,11 +65875,12 @@ host builds above. For [field type comparisons](#field-types-in-generated-equali
 investigate how to verify build provenance when external types
 render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.
-Measure [native replay](#native-sweep-replay-and-source-tables-26-december-2026)
-on cuboids as the remaining vertex, pcurve, use-count and topology
-tables in `ArenaModel::to_raw` gain checked reservations. Review
-coordinate conversion from raw control arrays and shared geometry
-exports separately from direct sweep profiles.
+Follow the [native archive tables](#native-archive-tables-and-retry-26-december-2026)
+into the homogeneous control and knot copies in `raw_native_pcurve`,
+`raw_parallel_source` and `GraphEncoder::encode_rational`. Include
+selected points, reversed parallels, periodic NURBS and zero interior
+weights. Review coordinate conversion from raw control arrays and
+shared geometry exports separately from direct sweep profiles.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check

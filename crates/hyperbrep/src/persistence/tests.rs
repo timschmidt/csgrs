@@ -176,8 +176,8 @@ fn raw_import_handles_deep_untrusted_json_on_a_growing_stack() {
         .expect("deep untrusted JSON must use the growing stack adapter");
 }
 
-/// Preserve one internal shell and recover volume 98 for a side-five cube with a side-three
-/// cavity.
+/// Refuse the enclosed shell index, then recover one cavity and volume
+/// 98 for a side-five cube with a side-three void on the same model.
 #[test]
 fn void_shells_round_trip_through_untrusted_exact_persistence() {
     let outer = [
@@ -198,6 +198,9 @@ fn void_shells_round_trip_through_untrusted_exact_persistence() {
     };
     let (model, solid) =
         builder::extrude_with_voids(&outer, Real::zero(), Real::from(5), &[cavity]).unwrap();
+    #[cfg(feature = "dispatch-trace")]
+    check_archive_dispatch(&model, 48, 96);
+    refuse_archive_array::<usize>(&model, 1, 0);
     let json = model.to_json().unwrap();
     let rebuilt = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
         .unwrap()
@@ -439,10 +442,12 @@ fn refuse_archive_array<T>(model: &ArenaModel, count: usize, skip: usize) {
     );
 }
 
-/// Bare nets require no scalar dispatch. The diagonal tensor pcurve
-/// additionally records the two zero and two unit coordinates of the line.
+/// Check both policies against the exact comparison count and the
+/// number of constructors for each of zero and one. Bare nets need
+/// neither. The diagonal contributes two of each constant, and each
+/// full line edge compares both bounds and builds four of each.
 #[cfg(feature = "dispatch-trace")]
-fn check_archive_dispatch(model: &ArenaModel, diagonal: bool) {
+fn check_archive_dispatch(model: &ArenaModel, comparisons: u64, constants: u64) {
     use hyperreal::dispatch_trace as trace;
     for policy in [
         hypercurve::PredicatePolicy::STRICT,
@@ -452,13 +457,19 @@ fn check_archive_dispatch(model: &ArenaModel, diagonal: bool) {
             trace::reset();
             trace::with_recording(|| model.to_raw()).unwrap();
             let snapshot = trace::take_trace();
-            if diagonal {
-                assert_eq!(snapshot.path_count("real", "constructor", "zero"), 2);
-                assert_eq!(snapshot.path_count("real", "constructor", "one"), 2);
-                assert_eq!(snapshot.dispatch.len(), 2);
-            } else {
-                assert!(snapshot.dispatch.is_empty());
-            }
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+            assert_eq!(
+                snapshot.path_count("real", "constructor", "zero"),
+                constants
+            );
+            assert_eq!(snapshot.path_count("real", "constructor", "one"), constants);
+            assert_eq!(
+                snapshot.dispatch.len(),
+                usize::from(comparisons != 0) + 2 * usize::from(constants != 0)
+            );
         })
         .certified()
         .unwrap();
@@ -494,7 +505,7 @@ fn spline_archive_storage_retry() {
         .unwrap();
     let model = builder.finish().unwrap();
     #[cfg(feature = "dispatch-trace")]
-    check_archive_dispatch(&model, false);
+    check_archive_dispatch(&model, 0, 0);
     refuse_archive_array::<RawCurve3>(&model, 2, 0);
     refuse_archive_array::<RawSurface>(&model, 2, 0);
     for skip in 0..4 {
@@ -572,7 +583,7 @@ fn tensor_archive_storage_retry() {
         .unwrap();
     let model = builder.finish().unwrap();
     #[cfg(feature = "dispatch-trace")]
-    check_archive_dispatch(&model, true);
+    check_archive_dispatch(&model, 0, 2);
     for skip in 0..3 {
         refuse_archive_array::<Vec<[Real; 3]>>(&model, 2, skip);
         refuse_archive_array::<Vec<Real>>(&model, 2, skip);
@@ -605,6 +616,72 @@ fn tensor_archive_storage_retry() {
         loaded.curve(image).unwrap().evaluate_real(&half).unwrap(),
         expected
     );
+    assert_eq!(loaded.to_json().unwrap(), json);
+}
+
+/// Refuse every arena table, both endpoint staging arrays and each
+/// boundary list. A retry must recover the original bytes and unit cube.
+#[test]
+fn save_table_retry() {
+    let (model, solid) = builder::cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
+    let json = model.to_json().unwrap();
+    #[cfg(feature = "dispatch-trace")]
+    check_archive_dispatch(&model, 24, 48);
+    refuse_archive_array::<RawVertex>(&model, 8, 0);
+    refuse_archive_array::<RawCurve3>(&model, 12, 0);
+    refuse_archive_array::<bool>(&model, 8, 0);
+    refuse_archive_array::<RawPcurve>(&model, 24, 0);
+    refuse_archive_array::<usize>(&model, 24, 0);
+    refuse_archive_array::<RawSurface>(&model, 6, 0);
+    refuse_archive_array::<RawEdge>(&model, 12, 0);
+    refuse_archive_array::<RawEdgeUse>(&model, 24, 0);
+    refuse_archive_array::<RawWire>(&model, 6, 0);
+    for wire in 0..6 {
+        refuse_archive_array::<usize>(&model, 4, wire);
+    }
+    refuse_archive_array::<RawFace>(&model, 6, 0);
+    refuse_archive_array::<Vec<usize>>(&model, 1, 0);
+    refuse_archive_array::<usize>(&model, 6, 0);
+    refuse_archive_array::<RawSolid>(&model, 1, 0);
+    let saved = model.to_raw().unwrap();
+    assert_eq!(saved.to_json().unwrap(), json);
+    let loaded = saved.validate().unwrap();
+    assert_eq!(loaded.counts(), model.counts());
+    assert_eq!(loaded.solid_volume(solid).unwrap(), Real::one());
+    assert_eq!(loaded.to_json().unwrap(), json);
+}
+
+/// Deny each cap's two inner wire IDs independently. Both through-holes
+/// must survive retry and remove (4 + 9) × 2 from the volume.
+#[test]
+fn save_inner_wires_retry() {
+    let square = |lo, hi| {
+        [(lo, lo), (hi, lo), (hi, hi), (lo, hi)]
+            .map(|(x, y)| Point2::new(Real::from(x), Real::from(y)))
+            .to_vec()
+    };
+    let (model, solid) = builder::extrude_region(
+        &square(0, 10),
+        &[square(1, 3), square(5, 8)],
+        Real::from(-1),
+        Real::one(),
+    )
+    .unwrap();
+    #[cfg(feature = "dispatch-trace")]
+    check_archive_dispatch(&model, 72, 144);
+    for cap in 0..2 {
+        refuse_archive_array::<usize>(&model, 2, cap);
+    }
+    let json = model.to_json().unwrap();
+    let loaded = ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(
+        loaded.faces().filter(|(_, f)| f.inner().len() == 2).count(),
+        2
+    );
+    assert_eq!(loaded.solid_volume(solid).unwrap(), Real::from(174));
     assert_eq!(loaded.to_json().unwrap(), json);
 }
 

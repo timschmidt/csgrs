@@ -320,21 +320,24 @@ impl ArenaModel {
     /// incidence. Full-domain rational Bézier edges and matching extrusion profiles use the
     /// corresponding vertex coordinates. Missing scalar representations, blocked comparisons
     /// and unsupported carriers propagate as errors. Replay must still validate the encoded
-    /// model. A refused curve or surface table, control row, weight or
-    /// knot array returns numeric exhaustion through the build error.
-    /// This check excludes scalar internals, boxes and unrelated tables.
+    /// model. A refused arena table, incidence list, vertex flag array
+    /// or pcurve use counter array returns numeric exhaustion through the
+    /// build error. Spatial control rows, weights and knots also use
+    /// checked reservations. These checks exclude nested planar controls,
+    /// boxes, scalar internals and JSON allocations.
     pub fn to_raw(&self) -> Result<ImportedModel, PersistenceError> {
         crate::context::strict(|| {
             let mut graph = GraphEncoder::new(self)?;
-            let mut vertices = self
-                .vertices()
-                .map(|(_, vertex)| graph.point(vertex.point()))
-                .collect::<Result<Vec<_>, PersistenceError>>()?;
+            let mut vertices = collect_geometry(
+                self.vertices()
+                    .map(|(_, vertex)| graph.point(vertex.point())),
+            )?;
             let mut curves = collect_geometry(
                 self.curves()
                     .map(|(_, curve)| raw_curve3(curve, &mut graph)),
             )?;
-            let mut canonicalized_vertices = vec![false; vertices.len()];
+            let mut canonicalized_vertices =
+                geometry_table(std::iter::repeat_n(false, vertices.len()))?;
             // Split analytic arcs may retain an exact endpoint-incidence proof
             // whose two independently serialized expressions do not replay as a
             // scalar equality. Publish the trusted curve evaluation as the
@@ -364,11 +367,12 @@ impl ArenaModel {
                 canonicalized_vertices[edge.start().index()] = true;
                 canonicalized_vertices[edge.end().index()] = true;
             }
-            let mut pcurves = self
-                .pcurves()
-                .map(|(_, pcurve)| graph.pcurve(pcurve.curve()))
-                .collect::<Result<Vec<_>, PersistenceError>>()?;
-            let mut pcurve_use_counts = vec![0_usize; pcurves.len()];
+            let mut pcurves = collect_geometry(
+                self.pcurves()
+                    .map(|(_, pcurve)| graph.pcurve(pcurve.curve())),
+            )?;
+            let mut pcurve_use_counts =
+                geometry_table(std::iter::repeat_n(0_usize, pcurves.len()))?;
             for (_, edge_use) in self.edge_uses() {
                 pcurve_use_counts[edge_use.pcurve().index()] += 1;
             }
@@ -428,20 +432,17 @@ impl ArenaModel {
                 self.surfaces()
                     .map(|(_, surface)| raw_surface(surface, &mut graph)),
             )?;
-            let edges = self
-                .edges()
-                .map(|(_, edge)| {
-                    Ok(RawEdge {
-                        start: edge.start().index(),
-                        end: edge.end().index(),
-                        curve: edge.curve().index(),
-                        domain: [
-                            graph.parameter(edge.domain().start())?,
-                            graph.parameter(edge.domain().end())?,
-                        ],
-                    })
+            let edges = collect_geometry::<_, PersistenceError>(self.edges().map(|(_, edge)| {
+                Ok(RawEdge {
+                    start: edge.start().index(),
+                    end: edge.end().index(),
+                    curve: edge.curve().index(),
+                    domain: [
+                        graph.parameter(edge.domain().start())?,
+                        graph.parameter(edge.domain().end())?,
+                    ],
                 })
-                .collect::<Result<Vec<_>, PersistenceError>>()?;
+            }))?;
             // A trusted model may retain a stronger endpoint-connectivity proof
             // than two independently represented algebraic coordinates can replay
             // after JSON decoding. Canonicalize full-domain rational endpoints to
@@ -542,63 +543,57 @@ impl ArenaModel {
                     .expect("validated rational Bezier profile has controls") =
                     raw_vertex_coordinates(&vertices[profile_end.index()])?.clone();
             }
-            let edge_uses = self
-                .edge_uses()
-                .map(|(_, edge_use)| RawEdgeUse {
-                    edge: edge_use.edge().index(),
-                    direction: edge_use.direction().into(),
-                    pcurve: edge_use.pcurve().index(),
-                    parameter_correspondence: match edge_use.parameter_correspondence() {
-                        ParameterCorrespondence::Affine { scale, offset, .. } => {
-                            RawParameterCorrespondence::Affine {
-                                scale: scale.clone(),
-                                offset: offset.clone(),
-                            }
-                        }
-                        ParameterCorrespondence::Coordinate {
-                            axis,
-                            scale,
-                            offset,
-                        } => RawParameterCorrespondence::Coordinate {
-                            axis: match axis {
-                                hypercurve::Axis2::X => RawCoordinateAxis::U,
-                                hypercurve::Axis2::Y => RawCoordinateAxis::V,
-                            },
+            let edge_uses = geometry_table(self.edge_uses().map(|(_, edge_use)| RawEdgeUse {
+                edge: edge_use.edge().index(),
+                direction: edge_use.direction().into(),
+                pcurve: edge_use.pcurve().index(),
+                parameter_correspondence: match edge_use.parameter_correspondence() {
+                    ParameterCorrespondence::Affine { scale, offset, .. } => {
+                        RawParameterCorrespondence::Affine {
                             scale: scale.clone(),
                             offset: offset.clone(),
-                        },
-                        ParameterCorrespondence::AngularSweep => {
-                            RawParameterCorrespondence::AngularSweep
                         }
+                    }
+                    ParameterCorrespondence::Coordinate {
+                        axis,
+                        scale,
+                        offset,
+                    } => RawParameterCorrespondence::Coordinate {
+                        axis: match axis {
+                            hypercurve::Axis2::X => RawCoordinateAxis::U,
+                            hypercurve::Axis2::Y => RawCoordinateAxis::V,
+                        },
+                        scale: scale.clone(),
+                        offset: offset.clone(),
                     },
+                    ParameterCorrespondence::AngularSweep => {
+                        RawParameterCorrespondence::AngularSweep
+                    }
+                },
+            }))?;
+            let wires = collect_geometry::<_, GeometryError>(self.wires().map(|(_, wire)| {
+                Ok(RawWire {
+                    edge_uses: geometry_table(wire.edge_uses().iter().map(|id| id.index()))?,
                 })
-                .collect();
-            let wires = self
-                .wires()
-                .map(|(_, wire)| RawWire {
-                    edge_uses: wire.edge_uses().iter().map(|id| id.index()).collect(),
-                })
-                .collect();
-            let faces = self
-                .faces()
-                .map(|(_, face)| RawFace {
+            }))?;
+            let faces = collect_geometry::<_, GeometryError>(self.faces().map(|(_, face)| {
+                Ok(RawFace {
                     surface: face.surface().index(),
                     orientation: face.orientation().into(),
                     outer: face.outer().map(WireId::index),
-                    inner: face.inner().iter().map(|id| id.index()).collect(),
+                    inner: geometry_table(face.inner().iter().map(|id| id.index()))?,
                 })
-                .collect();
-            let shells = self
-                .shells()
-                .map(|(_, shell)| shell.faces().iter().map(|id| id.index()).collect())
-                .collect();
-            let solids = self
-                .solids()
-                .map(|(_, solid)| RawSolid {
+            }))?;
+            let shells = collect_geometry(
+                self.shells()
+                    .map(|(_, shell)| geometry_table(shell.faces().iter().map(|id| id.index()))),
+            )?;
+            let solids = collect_geometry::<_, GeometryError>(self.solids().map(|(_, solid)| {
+                Ok(RawSolid {
                     outer: solid.outer().index(),
-                    voids: solid.voids().iter().map(|id| id.index()).collect(),
+                    voids: geometry_table(solid.voids().iter().map(|id| id.index()))?,
                 })
-                .collect();
+            }))?;
             Ok(ImportedModel {
                 data: RawModelData {
                     version: FORMAT_VERSION,

@@ -14,6 +14,50 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked native archive tables (26 December 2026)
+
+**Keep.** On `7a4c29dce`, the public cuboid export aborted on an
+eight-byte allocation refusal. The [archive audit](rustdoc-audit.md#native-archive-tables-and-retry-26-december-2026)
+covers the typed failure and successful retry. Revisit the planar
+definition buffers and selected replay costs when changing these paths.
+
+Eight process pairs measured the raw save alone on x86-64 Linux.
+The table uses requested bytes. Cumulative requests include growth.
+The peak includes temporary storage and the result. All three models
+released the entire increment on drop.
+
+| Solid | Reallocations before → after | Cumulative before → after | Peak before → after | Retained before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Unit cube | 6 → 0 | 43,920 → 25,872 | 29,808 → 25,872 | 29,192 → 25,256 |
+| Two through-holes | 12 → 0 | 168,464 → 74,960 | 103,664 → 74,960 | 101,448 → 72,744 |
+| One enclosed void | 9 → 0 | 90,584 → 51,704 | 59,576 → 51,704 | 58,360 → 50,488 |
+
+Four fresh worker pairs per fixture constructed each of 11 models,
+saved raw and JSON forms, validated and re-encoded, retained the inputs
+and outputs together, then dropped them and repeated the sequence.
+The first cold through-hole comparison found 35,400 versus 35,432
+allocator-usable bytes after drop. Requested bytes matched at 32,032.
+Across those and 64 further alternating pairs, both builds had median
+35,384 and maximum 35,432 usable bytes after drop. The cold requested
+peak fell from 1,012,042 to 954,634. No combined maximum increased
+for the measured heap counters or worker stack. The largest fill scan
+was 54,776 bytes on a 2 MiB stack in both builds. Process RSS and
+other stacks were outside this probe.
+
+Two series of six alternating pairs timed 500 warm raw saves per
+fixture per process. Median time fell 13.57–15.84% and 10.14–13.00%
+respectively for the four solids. Build activity differed between
+series. All three archive benchmarks retained their checksums.
+Selected rational trim replay took 4.88% and 0.31% longer at the
+median. The archive limits decode/encode case took 4.80% and 1.03%
+longer. These observations do not establish a general replay speedup.
+
+Nightly monomorphized cost rose from 981,692 to 981,861 while
+instantiations fell from 29,611 to 29,521. Release library object
+text fell by 42,800 bytes. Stable section totals changed by +8,252,
+−16 and +4,116 bytes in the spline replay, archive limits and selected
+archive development binaries. No shipped image was measured.
+
 ### Native sweep replay and source tables (26 December 2026)
 
 **Keep.** HyperBREP checks growth of shared definition tables, equation

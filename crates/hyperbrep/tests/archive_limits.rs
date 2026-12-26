@@ -1,4 +1,4 @@
-//! Public archive syntax admission, measured against an independent JSON tree.
+//! Public archive allocation failures and syntax admission against an independent JSON tree.
 
 use hyperbrep::{
     ArchiveLimitExceeded, ArchiveLimits, ArchiveResource, PersistenceError, Point3, RawModel, Real,
@@ -6,17 +6,50 @@ use hyperbrep::{
 };
 use serde_json::{Value, json};
 
-/// Serialize a 2 × 3 × 4 cuboid whose exact volume and canonical bytes can be checked on
-/// retry.
-fn source() -> String {
+/// A 2 × 3 × 4 solid with exact volume 24 and repeatable archive bytes.
+fn cuboid() -> hyperbrep::Model {
     builder::cuboid(
         Point3::origin(),
         Point3::new(Real::from(2), Real::from(3), Real::from(4)),
     )
     .unwrap()
-    .model()
-    .to_json()
-    .unwrap()
+    .into_model()
+}
+
+/// Encode the cuboid before varying byte, depth or token allowances.
+fn source() -> String {
+    cuboid().to_json().unwrap()
+}
+
+/// Install the shared single-thread allocation fault injector in this harness.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// Refuse storage for the cuboid's eight vertex flags during public
+/// export. The original model must still yield the exact solid on retry.
+#[test]
+fn refused_export_preserves_the_model() {
+    use hyperbrep::{BuildError, GeometryError};
+    use std::alloc::Layout;
+
+    let model = cuboid();
+    let flags = Layout::array::<bool>(model.vertices().len()).unwrap();
+    let failure = test_allocation::refuse(Some(flags), 0, || model.to_json()).unwrap_err();
+    assert_eq!(
+        failure,
+        PersistenceError::Build(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    let raw = model.to_raw().unwrap();
+    let json = raw.to_json().unwrap();
+    assert_eq!(json, model.to_json().unwrap());
+    let rebuilt = raw.validate().unwrap();
+    assert_eq!(
+        rebuilt.solids().next().unwrap().volume().unwrap(),
+        Real::from(24)
+    );
+    assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
 /// Count container depth and tokens on a parsed JSON tree independently of the byte

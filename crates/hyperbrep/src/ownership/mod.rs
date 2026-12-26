@@ -128,13 +128,17 @@ impl Model {
     /// source parameters. It does not record which solids or faces a [`BodySet`]
     /// or [`SheetSet`] selected for an operation.
     ///
-    /// A refused spatial curve or surface table, curve identity map,
-    /// control net, weight array or knot vector returns
-    /// [`PersistenceError::Build`] with numeric exhaustion. This also
-    /// covers the shared definition tables, their indices, selected root
-    /// coefficients and polynomial branch equations. The model remains
-    /// usable for retry. Scalar data, boxes, other tables and JSON key
-    /// construction and serialization have separate allocation costs.
+    /// A refused geometry or topology table returns
+    /// [`PersistenceError::Build`] with numeric exhaustion. This covers
+    /// vertex flags, pcurve use counts, wire and shell membership, inner
+    /// boundaries and voids. The same check applies to curve identities,
+    /// spatial control nets, weights and knots, shared definition tables
+    /// and their indices, selected root coefficients and polynomial branch
+    /// equations. The model remains usable for retry.
+    ///
+    /// Nested planar controls and knots, scalar internals, boxes, JSON
+    /// keys and serialization have separate allocation costs. This operation
+    /// does not enforce a total memory limit.
     pub fn to_raw(&self) -> Result<RawModel, PersistenceError> {
         self.inner.to_raw().map(|inner| RawModel { inner })
     }
