@@ -810,6 +810,11 @@ pub struct CurveIntersectionPairBlocker2 {
 /// Check [`Self::is_complete`] before using a missing visit to exclude
 /// an intersection. A geometric blocker may coexist with proved visits.
 /// Work or storage refusal during publication withholds the whole report.
+///
+/// Completeness describes coverage under the active predicate policy.
+/// A [`crate::provisional`] evaluation can resolve every pair using a
+/// terminal approximation. Its [`crate::Provisional`] carries that
+/// qualification separately, including across thread transfers.
 #[derive(Clone, Debug)]
 pub struct CurveIntersectionResult2 {
     /// Shared report including any unresolved span pairs.
@@ -4330,7 +4335,7 @@ impl CurveIntersectionResult2 {
         self.data.span_pair_count
     }
 
-    /// Returns all certified contacts in deterministic promoted-span order.
+    /// Returns resolved contacts in deterministic promoted-span order.
     pub fn contacts(&self) -> &[CurveIntersectionContact2] {
         &self.data.contacts
     }
@@ -4340,7 +4345,7 @@ impl CurveIntersectionResult2 {
         &self.data.blockers
     }
 
-    /// Returns all certified positive-length span overlaps.
+    /// Returns the positive-length span overlaps resolved under the active policy.
     pub fn overlaps(&self) -> &[CurveIntersectionOverlap2] {
         &self.data.overlaps
     }
@@ -4350,12 +4355,13 @@ impl CurveIntersectionResult2 {
         self.data.parameter_components.as_deref().unwrap_or(&[])
     }
 
-    /// Returns true when every promoted span pair was completely replayed.
+    /// Returns true when no promoted span pair has an outstanding blocker.
     pub fn is_complete(&self) -> bool {
         self.data.blockers.is_empty()
     }
 
-    /// Returns true when complete replay certified no intersection.
+    /// Returns true for a complete report with no contacts, overlaps or point-image
+    /// parameter components. False also covers incomplete reports.
     pub fn is_disjoint(&self) -> bool {
         self.is_complete()
             && self.data.contacts.is_empty()

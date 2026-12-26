@@ -321,6 +321,72 @@ fn square(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> CurveRegion2 {
     .unwrap()
 }
 
+/// Nested squares share material without touching. Adjacent squares share
+/// a full edge without sharing regularized material. Check both directions
+/// under both policies and replay the common edge on the source charts.
+#[test]
+fn boundary_intersection_and_filled_intersection_are_independent() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let outer = square(0, 0, 6, 6);
+        let inner = square(2, 2, 4, 4);
+        let adjacent = square(6, 0, 12, 6);
+        for (a, b) in [(&outer, &inner), (&inner, &outer)] {
+            let report = support::under(&policy, || a.intersect_boundaries(b))
+                .unwrap()
+                .into_certified();
+            assert!(report.is_complete());
+            assert!(report.is_disjoint());
+            let common = support::under(&policy, || a.boolean_region(b, BooleanOp::Intersection))
+                .unwrap()
+                .into_certified();
+            assert!(!common.is_empty());
+            assert_location(&common, point(3, 3), RegionPointLocation::Inside);
+            assert_location(&common, point(2, 3), RegionPointLocation::Boundary);
+            assert_location(&common, point(1, 3), RegionPointLocation::Outside);
+            let remainder =
+                support::under(&policy, || common.boolean_region(&inner, BooleanOp::Xor))
+                    .unwrap()
+                    .into_certified();
+            assert!(remainder.is_empty());
+        }
+        for (a, b) in [(&outer, &adjacent), (&adjacent, &outer)] {
+            let report = support::under(&policy, || a.intersect_boundaries(b))
+                .unwrap()
+                .into_certified();
+            assert!(report.is_complete());
+            assert!(!report.is_disjoint());
+            assert_eq!(report.overlaps().len(), 1);
+            assert_report_replays(&report, &policy);
+            // At each endpoint four carrier pairs meet. One pair overlaps
+            // along the shared edge and the other three meet only here.
+            let mut visits = [0; 2];
+            let mut pairs = std::collections::HashSet::new();
+            for contact in report.contacts() {
+                assert!(pairs.insert((
+                    contact.first().carrier_index(),
+                    contact.second().carrier_index()
+                )));
+                let visit = replay_carrier(contact.first(), contact.first_parameter(), &policy);
+                if certified(
+                    support::under(&policy, || visit.coincides_with(&point(6, 0).into())).unwrap(),
+                ) {
+                    visits[0] += 1;
+                } else {
+                    assert_same_point(&visit, &point(6, 6).into(), &policy);
+                    visits[1] += 1;
+                }
+            }
+            assert_eq!(visits, [3, 3]);
+            assert!(
+                support::under(&policy, || a.boolean_region(b, BooleanOp::Intersection))
+                    .unwrap()
+                    .into_certified()
+                    .is_empty()
+            );
+        }
+    }
+}
+
 /// Evaluate a published parameter in its report's retained chart and require certification.
 fn replay_carrier(
     carrier: &hypercurve::CurveRegionCarrier2,
@@ -348,7 +414,7 @@ fn assert_same_point(
 /// overlap. Repeated carrier indices must share storage, including blockers.
 /// Geometric agreement is checked separately by point coincidence.
 fn assert_report_replays(
-    report: &hypercurve::CurveRegionIntersectionResult2,
+    report: &hypercurve::BoundaryIntersectionResult2,
     policy: &PredicatePolicy,
 ) {
     let mut carriers = std::collections::HashMap::new();
@@ -429,18 +495,20 @@ fn region_intersection_carriers_replay_prepared_charts_and_outlive_inputs() {
                 .into_certified();
                 for (first, second) in [(&first, &second), (&second, &first)] {
                     let report =
-                        crate::support::under(&policy, || first.intersect_region(second)).unwrap();
+                        crate::support::under(&policy, || first.intersect_boundaries(second))
+                            .unwrap();
                     assert_eq!(report.certainty, CurveCertainty::Certified);
                     assert!(report.value.is_complete());
                     assert!(!report.value.contacts().is_empty());
                     assert_eq!(!report.value.overlaps().is_empty(), shared_edge);
                     assert_report_replays(&report.value, &policy);
                 }
-                let contact = crate::support::under(&policy, || first.intersect_region(&second))
-                    .unwrap()
-                    .into_certified()
-                    .contacts()[0]
-                    .clone();
+                let contact =
+                    crate::support::under(&policy, || first.intersect_boundaries(&second))
+                        .unwrap()
+                        .into_certified()
+                        .contacts()[0]
+                        .clone();
                 assert_eq!(
                     contact.first().curve().family(),
                     hypercurve::CurveFamily2::Line
@@ -489,7 +557,8 @@ fn region_intersection_removes_authored_internal_and_canceled_boundaries() {
         // The probe crosses both authored interior seams, but lies wholly
         // inside the represented union. Neither seam belongs to its boundary.
         for (first, second) in [(&region, &probe), (&probe, &region)] {
-            let report = crate::support::under(&policy, || first.intersect_region(second)).unwrap();
+            let report =
+                crate::support::under(&policy, || first.intersect_boundaries(second)).unwrap();
             assert_eq!(report.certainty, CurveCertainty::Certified);
             assert!(report.value.is_complete());
             assert!(report.value.contacts().is_empty());
@@ -505,7 +574,8 @@ fn region_intersection_removes_authored_internal_and_canceled_boundaries() {
         .unwrap()
         .into_certified();
         for (first, second) in [(&canceled, &probe), (&probe, &canceled)] {
-            let report = crate::support::under(&policy, || first.intersect_region(second)).unwrap();
+            let report =
+                crate::support::under(&policy, || first.intersect_boundaries(second)).unwrap();
             assert_eq!(report.certainty, CurveCertainty::Certified);
             assert!(report.value.is_complete());
             assert!(report.value.contacts().is_empty());
@@ -599,7 +669,7 @@ fn selected_fillet_region_intersection_closes_through_exterior_cap_booleans() {
             // Let intersection and Boolean preparation handle both admitted regions.
             for (first, second) in [(&region, &cap), (&cap, &region)] {
                 let report =
-                    crate::support::under(&policy, || first.intersect_region(second)).unwrap();
+                    crate::support::under(&policy, || first.intersect_boundaries(second)).unwrap();
                 assert_eq!(report.certainty, CurveCertainty::Certified);
                 assert!(report.value.is_complete(), "{:?}", report.value.blockers());
                 assert!(!report.value.contacts().is_empty());
@@ -611,7 +681,7 @@ fn selected_fillet_region_intersection_closes_through_exterior_cap_booleans() {
                 assert_eq!(result.certainty, CurveCertainty::Certified);
                 assert!(!result.value.is_empty());
                 let reentry =
-                    crate::support::under(&policy, || result.value.intersect_region(first))
+                    crate::support::under(&policy, || result.value.intersect_boundaries(first))
                         .unwrap();
                 assert_eq!(reentry.certainty, CurveCertainty::Certified);
                 assert!(
@@ -901,7 +971,7 @@ fn affine_line_batch_reuses_the_authoritative_arrangement_topology() {
     let first = square(0, 0, 4, 4);
     let second = square(2, 0, 6, 4);
     let policy = PredicatePolicy::STRICT;
-    let contacts = crate::support::under(&policy, || first.intersect_region(&second)).unwrap();
+    let contacts = crate::support::under(&policy, || first.intersect_boundaries(&second)).unwrap();
     assert_eq!(contacts.certainty, CurveCertainty::Certified);
     let contacts = contacts.value;
     assert!(contacts.is_complete());
@@ -1021,7 +1091,7 @@ fn regularized_affine_contacts_discard_lower_dimensional_intersections() {
             ("edge", &edge_touching, point(3, 1), 1_usize),
         ] {
             let evidence =
-                crate::support::under(&policy, || first.intersect_region(second)).unwrap();
+                crate::support::under(&policy, || first.intersect_boundaries(second)).unwrap();
             assert_eq!(evidence.certainty, CurveCertainty::Certified, "{label}");
             assert!(evidence.value.is_complete(), "{label}");
             assert!(!evidence.value.contacts().is_empty(), "{label}");
@@ -1086,7 +1156,8 @@ fn regularized_conic_tangencies_preserve_regions_but_not_point_intersections() {
 
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let external_evidence =
-            crate::support::under(&policy, || external.0.intersect_region(&external.1)).unwrap();
+            crate::support::under(&policy, || external.0.intersect_boundaries(&external.1))
+                .unwrap();
         assert_eq!(external_evidence.certainty, CurveCertainty::Certified);
         assert!(external_evidence.value.is_complete());
         assert!(!external_evidence.value.contacts().is_empty());
@@ -1105,7 +1176,8 @@ fn regularized_conic_tangencies_preserve_regions_but_not_point_intersections() {
         }
 
         let internal_evidence =
-            crate::support::under(&policy, || internal.0.intersect_region(&internal.1)).unwrap();
+            crate::support::under(&policy, || internal.0.intersect_boundaries(&internal.1))
+                .unwrap();
         assert_eq!(internal_evidence.certainty, CurveCertainty::Certified);
         assert!(internal_evidence.value.is_complete());
         assert!(!internal_evidence.value.contacts().is_empty());
@@ -2336,7 +2408,8 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
         );
         assert!(narrow.has_algebraic_fragments());
 
-        let evidence = crate::support::under(&policy, || narrow.intersect_region(&wide)).unwrap();
+        let evidence =
+            crate::support::under(&policy, || narrow.intersect_boundaries(&wide)).unwrap();
         assert_eq!(evidence.certainty, CurveCertainty::Certified);
         assert!(evidence.value.is_complete());
         assert_eq!(evidence.value.contacts().len(), 2);

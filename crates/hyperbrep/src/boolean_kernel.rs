@@ -188,7 +188,7 @@ pub enum FacePairTrim {
         /// Evaluate parameters on the reported planar carriers. Loop and
         /// fragment indices refer to the prepared regions, which can combine
         /// several visits to a point on a folded surface.
-        boundary: hypercurve::CurveRegionIntersectionResult2,
+        boundary: hypercurve::BoundaryIntersectionResult2,
     },
     /// Exact curve fragments lie in the interiors or boundaries of both faces.
     CurveFragments(
@@ -3123,7 +3123,7 @@ fn planar_boundary_contact(
     second: &CurveRegion2,
     parameterized_on: SurfaceIntersectionOperand,
 ) -> Result<FacePairTrim, GeometryError> {
-    let boundary = match crate::error::classified(first.intersect_region(second))? {
+    let boundary = match crate::error::classified(first.intersect_boundaries(second))? {
         Classification::Decided(boundary) => boundary,
         Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
     };

@@ -849,7 +849,7 @@ fn correlated_chord_pair_endpoints_survive_transform_and_offset() {
         })
         .expect("the translated selected-field rectangle must remain exact")
         .into_value();
-        let evidence = crate::support::under(&policy, || first.intersect_region(&second))
+        let evidence = crate::support::under(&policy, || first.intersect_boundaries(&second))
             .expect("the two retained chord regions must intersect exactly");
         assert_eq!(evidence.certainty, CurveCertainty::Certified);
         assert!(
@@ -2437,9 +2437,10 @@ fn unified_region_chamfer_joins_two_algebraic_bezier_cuts() {
             })
             .map(certified)
             .unwrap();
-            let evidence = crate::support::under(&policy, || chamfered.intersect_region(&distant))
-                .map(certified)
-                .unwrap();
+            let evidence =
+                crate::support::under(&policy, || chamfered.intersect_boundaries(&distant))
+                    .map(certified)
+                    .unwrap();
             assert!(evidence.is_disjoint());
             assert_eq!(evidence.candidate_carrier_pair_count(), 0);
             let batch = crate::support::under(&policy, || chamfered.boolean_regions(&distant))
@@ -2503,7 +2504,7 @@ fn algebraic_chamfer_participates_in_a_disjoint_boolean_batch() {
         .unwrap()
         .into_value();
 
-        let evidence = crate::support::under(&policy, || chamfered.intersect_region(&distant))
+        let evidence = crate::support::under(&policy, || chamfered.intersect_boundaries(&distant))
             .unwrap()
             .into_value();
         assert!(evidence.is_disjoint());
@@ -3545,7 +3546,7 @@ fn translated_algebraic_round_regions_boolean_through_cusp_chord_contacts() {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
         let intersection_work =
-            || crate::support::under(&policy, || first.intersect_region(&second));
+            || crate::support::under(&policy, || first.intersect_boundaries(&second));
         #[cfg(feature = "dispatch-trace")]
         let evidence = hyperreal::dispatch_trace::with_recording(intersection_work);
         #[cfg(not(feature = "dispatch-trace"))]
@@ -3659,7 +3660,7 @@ fn rotated_algebraic_round_regions_boolean_through_oblique_three_field_contacts(
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
         let intersection_work =
-            || crate::support::under(&policy, || first.intersect_region(&second));
+            || crate::support::under(&policy, || first.intersect_boundaries(&second));
         #[cfg(feature = "dispatch-trace")]
         let evidence = hyperreal::dispatch_trace::with_recording(intersection_work);
         #[cfg(not(feature = "dispatch-trace"))]
@@ -3915,7 +3916,7 @@ fn one_chord_orders_contacts_from_two_selected_round_corners() {
 
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
-        let intersect = || crate::support::under(&policy, || rounded.intersect_region(&cutter));
+        let intersect = || crate::support::under(&policy, || rounded.intersect_boundaries(&cutter));
         #[cfg(feature = "dispatch-trace")]
         let evidence = hyperreal::dispatch_trace::with_recording(intersect);
         #[cfg(not(feature = "dispatch-trace"))]
@@ -3984,7 +3985,10 @@ fn one_chord_orders_contacts_from_two_selected_round_corners() {
         .unwrap()
         .into_value();
         let replay_evidence = crate::support::under(&policy, || {
-            batch.value.intersection().intersect_region(&replay_clip)
+            batch
+                .value
+                .intersection()
+                .intersect_boundaries(&replay_clip)
         })
         .expect("the retained strict-interior contacts must enter a later intersection");
         let replay_certainty = CurveCertainty::Certified;
@@ -4039,7 +4043,10 @@ fn one_chord_orders_contacts_from_two_selected_round_corners() {
         .unwrap()
         .into_value();
         let collinear_evidence = crate::support::under(&policy, || {
-            batch.value.intersection().intersect_region(&collinear_clip)
+            batch
+                .value
+                .intersection()
+                .intersect_boundaries(&collinear_clip)
         })
         .expect("the retained correlated chord must overlap a later exact line");
         assert_eq!(collinear_evidence.certainty, replay_certainty);
@@ -6230,14 +6237,15 @@ fn exact_support_cutter_reenters_correlated_chord_collinearly() {
         assert!(!mapped_replay.value.union().is_empty());
         assert!(!mapped_replay.value.intersection().is_empty());
         let full_replay_evidence =
-            crate::support::under(&policy, || first.intersect_region(&replay_clip))
+            crate::support::under(&policy, || first.intersect_boundaries(&replay_clip))
                 .expect("the complete retained intersection must replay the exact support");
         assert_eq!(full_replay_evidence.certainty, CurveCertainty::Certified);
         assert!(full_replay_evidence.value.is_complete());
         assert_eq!(full_replay_evidence.value.overlaps().len(), 1);
-        let replay_evidence =
-            crate::support::under(&policy, || retained_region.intersect_region(&replay_clip))
-                .expect("the retained correlated chord must overlap its exact support line");
+        let replay_evidence = crate::support::under(&policy, || {
+            retained_region.intersect_boundaries(&replay_clip)
+        })
+        .expect("the retained correlated chord must overlap its exact support line");
         assert_eq!(replay_evidence.certainty, CurveCertainty::Certified);
         let replay_blockers = replay_evidence
             .value
@@ -6299,7 +6307,7 @@ fn exact_support_cutter_reenters_correlated_chord_collinearly() {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
         let touch_intersection =
-            || crate::support::under(&policy, || first.intersect_region(&touch_region));
+            || crate::support::under(&policy, || first.intersect_boundaries(&touch_region));
         #[cfg(feature = "dispatch-trace")]
         let touch_evidence = hyperreal::dispatch_trace::with_recording(touch_intersection);
         #[cfg(not(feature = "dispatch-trace"))]

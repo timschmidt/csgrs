@@ -466,11 +466,14 @@ exact signatures.
   Unordered segment admission returns the region through the same exact-result
   contract. Unresolved endpoint assembly or topology remains an exact blocker;
   native views and structural counts are computed when requested.
-- `CurveRegion2::{intersect_region, boolean_region, boolean_regions}` returns
-  intersection topology between regularized boundaries, or regularized union,
-  intersection, difference, and xor results. Authored winding and canceled
-  seams are resolved first. `BooleanOp` selects an operation; batched
-  `CurveRegionBooleanResults2` exposes all four from one evaluation.
+- `CurveRegion2::intersect_boundaries` reports boundary contacts, shared
+  spans and unresolved pairs after resolving winding and canceled seams.
+  A strictly nested square has no boundary contact with its container.
+  Adjacent squares can share a whole edge.
+- `a.boolean_region(&b, BooleanOp::Intersection)` returns the regularized
+  common material. This gives the inner square for strict nesting and an
+  empty region for edge-only contact. Use `a.boolean_regions(&b)` for union,
+  intersection, difference and symmetric difference in one evaluation.
 - `Contour2::straight_skeleton`, `CurvePath2::straight_skeleton`, and the
   `Contour2::straight_skeleton_*_events` methods expose staged skeleton construction and
   blockers. `translation_obstacle_convex` constructs the exact translational

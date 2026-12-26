@@ -66,7 +66,7 @@ pub enum CurveRegionBooleanOperand2 {
 #[derive(Clone, PartialEq)]
 pub struct CurveRegionCarrier2 {
     /// Shared curve and provenance used by every result entry for this carrier.
-    data: Arc<CurveRegionCarrierData2>,
+    data: triomphe::Arc<CurveRegionCarrierData2>,
 }
 
 /// Owns the prepared curve that interprets report parameters and its location in the prepared operand.
@@ -101,7 +101,7 @@ impl std::fmt::Debug for CurveRegionCarrier2 {
 
 /// One exact contact between retained carriers from two curved regions.
 #[derive(Clone, Debug, PartialEq)]
-pub struct CurveRegionIntersectionContact2 {
+pub struct BoundaryIntersectionContact2 {
     /// Carrier interpreting the first parameter chart of this pair.
     first: CurveRegionCarrier2,
     /// Carrier interpreting the second parameter chart of this pair.
@@ -115,7 +115,7 @@ pub struct CurveRegionIntersectionContact2 {
 /// The two ranges pair corresponding endpoints: both starts identify the same
 /// point, as do both ends. Either range may descend in its source chart.
 #[derive(Clone, Debug, PartialEq)]
-pub struct CurveRegionIntersectionOverlap2 {
+pub struct BoundaryIntersectionOverlap2 {
     /// Carrier interpreting the first parameter chart of this pair.
     first: CurveRegionCarrier2,
     /// Carrier interpreting the second parameter chart of this pair.
@@ -126,7 +126,7 @@ pub struct CurveRegionIntersectionOverlap2 {
 
 /// One incomplete retained carrier pair in a curved-region intersection result.
 #[derive(Clone, Debug, PartialEq)]
-pub struct CurveRegionIntersectionBlocker2 {
+pub struct BoundaryIntersectionBlocker2 {
     /// Carrier interpreting the first parameter chart of this pair.
     first: CurveRegionCarrier2,
     /// Carrier interpreting the second parameter chart of this pair.
@@ -135,26 +135,31 @@ pub struct CurveRegionIntersectionBlocker2 {
     blocker: RegionPairBlocker,
 }
 
-/// Clone-shared exact contact, overlap, and blocker result for two curved regions.
+/// Contacts, overlaps and unresolved pairs on two regularized region boundaries.
+///
+/// Clones share the carrier charts needed to replay the reported parameters.
+/// A complete report describes boundary incidence under the active policy.
+/// Keep any enclosing [`crate::Provisional`] receipt for numerical certainty.
+/// Use [`CurveRegion2::boolean_region`] to compute a filled intersection.
 #[derive(Clone, Debug)]
-pub struct CurveRegionIntersectionResult2 {
+pub struct BoundaryIntersectionResult2 {
     /// Immutable counts and evidence shared by clones of the report.
-    data: Arc<CurveRegionIntersectionResultData>,
+    data: triomphe::Arc<BoundaryIntersectionResultData>,
 }
 
 /// Published evidence for one prepared region intersection. Any outstanding blocker makes the report incomplete.
 #[derive(Debug)]
-struct CurveRegionIntersectionResultData {
+struct BoundaryIntersectionResultData {
     /// Number of pairs before candidate separation.
     authored_carrier_pair_count: usize,
     /// Number of scheduled pairs after certified broad-phase pruning.
     candidate_carrier_pair_count: usize,
     /// Isolated contacts retained in both finite carrier domains.
-    contacts: Arc<[CurveRegionIntersectionContact2]>,
+    contacts: triomphe::Arc<[BoundaryIntersectionContact2]>,
     /// Positive-length shared spans with both carrier charts.
-    overlaps: Arc<[CurveRegionIntersectionOverlap2]>,
+    overlaps: triomphe::Arc<[BoundaryIntersectionOverlap2]>,
     /// Unresolved pair contributions retained alongside available evidence.
-    blockers: Arc<[CurveRegionIntersectionBlocker2]>,
+    blockers: triomphe::Arc<[BoundaryIntersectionBlocker2]>,
 }
 
 /// The four exact regularized Boolean results for one region pair.
@@ -1689,7 +1694,7 @@ impl CurveRegionCarrier2 {
     }
 }
 
-impl CurveRegionIntersectionContact2 {
+impl BoundaryIntersectionContact2 {
     /// Returns the first-region carrier identity.
     pub const fn first(&self) -> &CurveRegionCarrier2 {
         &self.first
@@ -1712,9 +1717,9 @@ impl CurveRegionIntersectionContact2 {
 
     /// Returns retained affine point evidence when the pair kernel constructs it.
     ///
-    /// Analytic-parallel pairs deliberately retain the two exact parameters as
-    /// the point construction and therefore return `None` without demoting the
-    /// contact to rounded coordinates.
+    /// Some kernels, including analytic parallel intersections, retain the
+    /// two carrier parameters as the point construction. In that case this
+    /// returns `None`. The contact can still be evaluated on either chart.
     pub const fn point(&self) -> Option<&CurvePoint2> {
         self.evidence.point()
     }
@@ -1725,7 +1730,7 @@ impl CurveRegionIntersectionContact2 {
     }
 }
 
-impl CurveRegionIntersectionOverlap2 {
+impl BoundaryIntersectionOverlap2 {
     /// Returns the first-region carrier identity.
     pub const fn first(&self) -> &CurveRegionCarrier2 {
         &self.first
@@ -1743,7 +1748,7 @@ impl CurveRegionIntersectionOverlap2 {
     }
 }
 
-impl CurveRegionIntersectionBlocker2 {
+impl BoundaryIntersectionBlocker2 {
     /// Returns the first-region carrier identity.
     pub const fn first(&self) -> &CurveRegionCarrier2 {
         &self.first
@@ -1889,7 +1894,7 @@ impl RegionPairContactEvidence {
     }
 }
 
-impl CurveRegionIntersectionResult2 {
+impl BoundaryIntersectionResult2 {
     /// Returns the full Cartesian carrier-pair count before broad-phase pruning.
     pub fn authored_carrier_pair_count(&self) -> usize {
         self.data.authored_carrier_pair_count
@@ -1900,18 +1905,22 @@ impl CurveRegionIntersectionResult2 {
         self.data.candidate_carrier_pair_count
     }
 
-    /// Returns exact contacts clipped to both retained carrier ranges.
-    pub fn contacts(&self) -> &[CurveRegionIntersectionContact2] {
+    /// Point visits clipped to both retained carrier ranges. Each record
+    /// identifies a carrier pair. Several pairs can meet at one vertex, so
+    /// the length need not equal the number of distinct geometric points.
+    /// For example, at each end of a shared square edge, three pairs meet
+    /// at a point and the fourth contributes the edge to [`Self::overlaps`].
+    pub fn contacts(&self) -> &[BoundaryIntersectionContact2] {
         &self.data.contacts
     }
 
     /// Returns exact positive-length overlaps clipped to both carrier ranges.
-    pub fn overlaps(&self) -> &[CurveRegionIntersectionOverlap2] {
+    pub fn overlaps(&self) -> &[BoundaryIntersectionOverlap2] {
         &self.data.overlaps
     }
 
     /// Returns incomplete carrier pairs with retained exact evidence.
-    pub fn blockers(&self) -> &[CurveRegionIntersectionBlocker2] {
+    pub fn blockers(&self) -> &[BoundaryIntersectionBlocker2] {
         &self.data.blockers
     }
 
@@ -1922,7 +1931,7 @@ impl CurveRegionIntersectionResult2 {
         if let Some(reason) = self
             .blockers()
             .iter()
-            .filter_map(CurveRegionIntersectionBlocker2::uncertainty_reason)
+            .filter_map(BoundaryIntersectionBlocker2::uncertainty_reason)
             .find(|reason| reason.is_resource_failure())
         {
             return Some(reason);
@@ -1937,12 +1946,14 @@ impl CurveRegionIntersectionResult2 {
         })
     }
 
-    /// Returns true when every retained carrier pair completed exact replay.
+    /// Returns true when no retained boundary pair has an outstanding blocker.
     pub fn is_complete(&self) -> bool {
         self.data.blockers.is_empty()
     }
 
-    /// Returns true when complete replay found no contact or overlap.
+    /// Returns true when the boundary report is complete and contains no contact
+    /// or overlap. This can hold when one filled region lies strictly inside
+    /// the other. A false result can also indicate an incomplete report.
     pub fn is_disjoint(&self) -> bool {
         self.is_complete() && self.data.contacts.is_empty() && self.data.overlaps.is_empty()
     }
@@ -2196,36 +2207,45 @@ impl CurveRegion2 {
         context.build_regularized_region_preserving_native_lines(preserve_native_lines)
     }
 
-    /// Collects exact contacts and overlaps between regularized region boundaries.
+    /// Collect contacts and overlaps between regularized region boundaries.
+    ///
+    /// For the regularized filled intersection, use [`Self::boolean_region`]
+    /// with [`BooleanOp::Intersection`]. Adjacent squares can share an entire
+    /// edge while their filled intersection is empty. Nested squares can
+    /// share material while their boundaries are disjoint.
+    ///
     /// Authored winding and canceled seams are resolved before intersection.
-    /// Check [`CurveRegionIntersectionResult2::is_complete`] before relying on
+    /// Check [`BoundaryIntersectionResult2::is_complete`] before relying on
     /// the absence of a contact. A pair can retain geometric blockers alongside
-    /// certified contacts. A work or storage refusal stops the query with an
-    /// error before it publishes a partial report.
-    pub fn intersect_region(
+    /// resolved contacts. Work exhaustion or a refused reservation for the
+    /// carrier table or report evidence returns an error without a partial
+    /// report. These checks do not bound allocations inside scalar arithmetic.
+    pub fn intersect_boundaries(
         &self,
         other: &Self,
-    ) -> crate::ExactCurveResult<CurveRegionIntersectionResult2> {
-        self.intersect_region_with_policy(other, &crate::policy::principal_context())
+    ) -> crate::ExactCurveResult<BoundaryIntersectionResult2> {
+        self.intersect_boundaries_with_policy(other, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
     }
 
-    /// [`Self::intersect_region`] under an explicit predicate policy.
-    pub(crate) fn intersect_region_with_policy(
+    /// [`Self::intersect_boundaries`] under an explicit predicate policy.
+    pub(crate) fn intersect_boundaries_with_policy(
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> ExactCurveResult<CurveOutcome<CurveRegionIntersectionResult2>> {
-        resolve_certified_operation(policy, |attempt| self.intersect_region_raw(other, attempt))
+    ) -> ExactCurveResult<CurveOutcome<BoundaryIntersectionResult2>> {
+        resolve_certified_operation(policy, |attempt| {
+            self.intersect_boundaries_raw(other, attempt)
+        })
     }
 
     /// Regularize both operands, then collect boundary contacts, overlaps
     /// and pair blockers. A refused search cannot certify disjointness.
-    pub(crate) fn intersect_region_raw(
+    pub(crate) fn intersect_boundaries_raw(
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> ExactCurveResult<CurveRegionIntersectionResult2> {
+    ) -> ExactCurveResult<BoundaryIntersectionResult2> {
         crate::curve::curve_operation_with_work(CurveOperation2::Intersection, None, || {
             let (first, second) = self.regularized_pair(other, policy)?;
             CurveRegionBooleanContext::try_new(&first, &second, policy)?
@@ -2646,7 +2666,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         &self,
         probe: crate::BezierAlgebraicChord2,
         endpoint_incidence: Option<(usize, &CurveParameter2)>,
-    ) -> ExactCurveResult<CurveRegionIntersectionResult2> {
+    ) -> ExactCurveResult<BoundaryIntersectionResult2> {
         self.intersect_algebraic_probe_carriers(
             probe,
             self.data.first,
@@ -2664,7 +2684,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         boundary_region: &CurveRegion2,
         boundary_carriers: &[RegionCarrier],
         endpoint_incidence: Option<(usize, &CurveParameter2)>,
-    ) -> ExactCurveResult<CurveRegionIntersectionResult2> {
+    ) -> ExactCurveResult<BoundaryIntersectionResult2> {
         #[cfg(test)]
         if let Some(reason) = certified_successor_tests::INJECTED_PROBE_FAILURE.take() {
             return Err(self.blocked(0, reason));
@@ -2776,13 +2796,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Clip contacts and overlaps to both carrier domains and publish each reported
     /// chart once. Geometric blockers remain in the report. A failed pair query,
     /// range decision or chart reconstruction returns its error before publication.
+    /// Attribute chart storage to its carrier and list growth to the current
+    /// pair. The lookup table and final shared lists belong to the whole query.
     pub(crate) fn build_intersection_evidence(
         &self,
-    ) -> ExactCurveResult<CurveRegionIntersectionResult2> {
+    ) -> ExactCurveResult<BoundaryIntersectionResult2> {
         let mut contacts = Vec::new();
         let mut overlaps = Vec::new();
         let mut blockers = Vec::new();
-        let mut carriers: Vec<Option<CurveRegionCarrier2>> = vec![None; self.data.carriers.len()];
+        let mut carriers: Vec<Option<CurveRegionCarrier2>> =
+            boolean_workspace(self.data.carriers.len())?;
+        carriers.resize_with(self.data.carriers.len(), || None);
         let mut publish = |index: usize| -> ExactCurveResult<CurveRegionCarrier2> {
             if let Some(carrier) = &carriers[index] {
                 return Ok(carrier.clone());
@@ -2798,25 +2822,31 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 )
                 .map_err(|error| error.with_operation(CurveOperation2::Boolean))?;
             let published = CurveRegionCarrier2 {
-                data: Arc::new(CurveRegionCarrierData2 {
+                data: crate::storage::share(CurveRegionCarrierData2 {
                     curve: Curve2::from_retained_fragment(fragment),
                     carrier_index: index,
                     operand: carrier.operand,
                     loop_index: carrier.loop_index,
                     fragment_index: carrier.fragment_index,
-                }),
+                })
+                .map_err(|cause| self.invalid(index, cause))?,
             };
             carriers[index] = Some(published.clone());
             Ok(published)
         };
         for pair in &self.data.pairs {
             let result = self.pair_result(pair)?;
+            let append = |status| match status {
+                Classification::Decided(()) => Ok(()),
+                Classification::Uncertain(reason) => Err(self.blocked_pair(pair, reason)),
+            };
             for blocker in result.blockers {
-                blockers.push(CurveRegionIntersectionBlocker2 {
+                let entry = BoundaryIntersectionBlocker2 {
                     first: publish(pair.first_carrier_index)?,
                     second: publish(pair.second_carrier_index)?,
                     blocker,
-                });
+                };
+                append(crate::storage::push(&mut blockers, entry))?;
             }
             for contact in result.contacts {
                 if parameter_in_carrier(
@@ -2828,11 +2858,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     &self.data.carriers[pair.second_carrier_index],
                     &self.data.policy,
                 )? {
-                    contacts.push(CurveRegionIntersectionContact2 {
+                    let entry = BoundaryIntersectionContact2 {
                         first: publish(pair.first_carrier_index)?,
                         second: publish(pair.second_carrier_index)?,
                         evidence: contact,
-                    });
+                    };
+                    append(crate::storage::push(&mut contacts, entry))?;
                 }
             }
             for overlap in result.overlaps {
@@ -2841,7 +2872,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 };
                 let (first_range, second_range) =
                     self.paired_overlap_ranges(pair, overlap.orientation, ranges)?;
-                overlaps.push(CurveRegionIntersectionOverlap2 {
+                let entry = BoundaryIntersectionOverlap2 {
                     first: publish(pair.first_carrier_index)?,
                     second: publish(pair.second_carrier_index)?,
                     overlap: match overlap
@@ -2853,18 +2884,31 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             return Err(self.blocked_pair(pair, reason));
                         }
                     },
-                });
+                };
+                append(crate::storage::push(&mut overlaps, entry))?;
             }
         }
-        Ok(CurveRegionIntersectionResult2 {
-            data: Arc::new(CurveRegionIntersectionResultData {
-                authored_carrier_pair_count: self.data.authored_carrier_pair_count,
-                candidate_carrier_pair_count: self.data.pairs.len(),
-                contacts: contacts.into(),
-                overlaps: overlaps.into(),
-                blockers: blockers.into(),
-            }),
+        let data = crate::storage::share(BoundaryIntersectionResultData {
+            authored_carrier_pair_count: self.data.authored_carrier_pair_count,
+            candidate_carrier_pair_count: self.data.pairs.len(),
+            contacts: ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::share_slice(contacts),
+            )?,
+            overlaps: ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::share_slice(overlaps),
+            )?,
+            blockers: ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::share_slice(blockers),
+            )?,
         })
+        .map_err(|cause| ExactCurveError::invalid_unattributed(CurveOperation2::Boolean, cause))?;
+        ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            crate::policy::decided_after_work(BoundaryIntersectionResult2 { data }),
+        )
     }
 
     /// Collect pair events, resolve shared vertices and split each carrier in

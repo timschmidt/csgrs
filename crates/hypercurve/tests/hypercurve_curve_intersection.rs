@@ -2,6 +2,8 @@
 //! parameters. Keep isolated contacts distinct from shared components and
 //! check both source charts when reversing or restricting a curve.
 
+#[path = "support/semicircle.rs"]
+mod semicircle;
 mod support;
 use hypercurve::{
     BezierParameter2, CurveCertainty, CurveFamily2, CurveOperation2, ExactCurveError,
@@ -3002,17 +3004,7 @@ fn top_level_arc_dispatch_filters_circle_witnesses_and_retains_exact_parameters(
 /// after approximate use of the arc.
 #[test]
 fn curve_and_path_intersections_report_terminal_use_without_upgrading_arc_caches() {
-    let undecidable_zero = support::terminally_unresolved_zero();
-    let arc = Curve2::from(
-        CircularArc2::try_from_center(
-            p(3, 0),
-            p(3, 2),
-            Point2::new(Real::from(3_i8) + undecidable_zero, Real::one()),
-            false,
-        )
-        .unwrap(),
-    );
-    let line = Curve2::from(LineSeg2::try_new(p(2, 1), p(5, 1)).unwrap());
+    let (arc, line) = semicircle::ambiguous_semicircle_and_line();
 
     let approximate = crate::support::under(&PredicatePolicy::APPROXIMATE_512, || {
         arc.intersect_curve(&line)

@@ -264,7 +264,7 @@ fn check_radial_trim(
 /// coincide with the hole, traversed oppositely. The reported parameters
 /// evaluate on the carriers in the common plane chart.
 fn check_rim(
-    boundary: &hypercurve::CurveRegionIntersectionResult2,
+    boundary: &hypercurve::BoundaryIntersectionResult2,
     plane: SurfaceIntersectionOperand,
 ) {
     use hypercurve::{CurveOverlapOrientation2, CurveRegionBooleanOperand2};

@@ -10084,7 +10084,8 @@ fn recursive_selected_radial_crosses_a_nonlinear_quadratic() {
         let cutter = recursive_selected_radial_nonlinear_cutter(&policy);
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
-        let intersection_work = || recursive_disk.intersect_region_with_policy(&cutter, &policy);
+        let intersection_work =
+            || recursive_disk.intersect_boundaries_with_policy(&cutter, &policy);
         #[cfg(feature = "dispatch-trace")]
         let intersections = hyperreal::dispatch_trace::with_recording(intersection_work);
         #[cfg(not(feature = "dispatch-trace"))]
@@ -10169,7 +10170,7 @@ fn recursive_selected_radial_cap_crosses_a_nonlinear_quadratic() {
         let cutter = recursive_selected_radial_nonlinear_cutter(&policy);
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
-        let intersection_work = || recursive_cap.intersect_region_with_policy(&cutter, &policy);
+        let intersection_work = || recursive_cap.intersect_boundaries_with_policy(&cutter, &policy);
         #[cfg(feature = "dispatch-trace")]
         let intersections = hyperreal::dispatch_trace::with_recording(intersection_work);
         #[cfg(not(feature = "dispatch-trace"))]
@@ -10536,7 +10537,7 @@ fn independent_pair_native_fillet_crosses_a_boolean_cutter() {
             for analytic_bottom in [false, true] {
                 let cutter = pair_native_crossing_cutter(&filleted, analytic_bottom, &policy);
                 let evidence = filleted
-                    .intersect_region_with_policy(&cutter, &policy)
+                    .intersect_boundaries_with_policy(&cutter, &policy)
                     .expect("the crossing carrier pairs return retained evidence");
                 assert!(
                     evidence.value.is_complete(),
@@ -13337,7 +13338,7 @@ fn independent_field_chord_publishes_nonzero_parallel_line_overlap() {
             .unwrap();
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::reset();
-            let work = || region.intersect_region_with_policy(&cutter, &policy);
+            let work = || region.intersect_boundaries_with_policy(&cutter, &policy);
             #[cfg(feature = "dispatch-trace")]
             let evidence = hyperreal::dispatch_trace::with_recording(work);
             #[cfg(not(feature = "dispatch-trace"))]
@@ -13492,7 +13493,7 @@ fn independent_field_chord_crosses_a_genuine_analytic_parallel_boolean() {
             )
             .expect("the analytic cutter has authored topology");
             let evidence = triangle
-                .intersect_region_with_policy(&cutter, &policy)
+                .intersect_boundaries_with_policy(&cutter, &policy)
                 .expect("the retained chord/analytic carrier pair remains exact");
             assert!(
                 evidence.value.is_complete(),

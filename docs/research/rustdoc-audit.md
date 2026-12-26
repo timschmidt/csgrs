@@ -66307,7 +66307,96 @@ Local evidence branch `rustdoc-targets-20261226` at
 `docs/evidence/2026-12-26-targets`
 (110 files, 2,080,479 bytes, digest `5672976bd8c20a0a247c7a77dd5f7ee6d0acc8ea27f7d6f4104dc6c9c7679251`).
 
+## Boundary intersections and worker receipts (26 December 2026)
+
+**Scope.** P6, P12, P14–P15, P17–P20 and P35–P37 on `9ef3ecb28`.
+Reviewed Hypercurve's crate guide, the intersection report contracts
+in `src/curve_intersection.rs`, `src/curve_path_intersection.rs` and
+`src/curve_region_boolean.rs`, the boundary query through publication,
+the storage helpers it calls and the affected exports. Checked the
+planar contact consumer in `crates/hyperbrep/src/boolean_kernel.rs`
+and the Boolean caller in the Hypercurve UI. The former can need
+evidence of touching after the common area is empty. This is a scoped
+review of those files. Read the complete worker fixture in
+`crates/hypercurve/tests/curve_carrier_traits.rs` and the shared
+`crates/hypercurve/tests/support/semicircle.rs`.
+
+**Meaning.** `CurveRegion2::intersect_boundaries` and the four
+`BoundaryIntersection…2` exports distinguish boundary incidence from
+regularized intersection. Updated callers directly, including benchmarks.
+On the parent and the revised code, nested and adjacent rectangles in
+both orders under both policies distinguish the two operations.
+The inner square survives filled intersection and cancels by XOR.
+An edge shared by adjacent squares yields three distinct pairs at
+each endpoint and one overlapping pair. Replayed their charts and
+checked the empty common material. A complete report can still depend
+on terminal decisions. The worker starts strict, consumes a terminal
+on an ambiguous semicircle under its own provisional scope, returns its
+receipt and leaves the parent's strict retry blocked.
+
+**Failure and cost.** Before the storage change, both private tests
+missed the requested reservations. Checked the carrier table, per-pair
+growth, shared chart and report owners and three immutable lists.
+The regression in `curve_region_boolean/certified_successor_tests.rs`
+refuses the table, first blocker and completed contact list, then
+replays both charts at (2,1) and (1,2). A second test cancels at the
+last empty list, checks both failure channels and retries. Single
+owner allocation failure was reviewed in source. The injection hook
+exercises slot reservations. This does not cover every allocation
+inside a chart reconstruction, scalar or pair kernel.
+
+Requested live heap in bytes on x86-64 Linux, Rust 1.95.0 all features,
+debug with symbols off. Three repeats per policy after warmup gave the
+same counts. Each attempt returned to baseline after drop. Inputs were
+already constructed. These are small allocation probes, with no timing
+or whole-workload performance claim.
+
+| Squares | Parent peak | Revised peak | Parent with report | Revised with report |
+| --- | ---: | ---: | ---: | ---: |
+| Crossing | 15,648 | 15,608 | 4,848 | 4,784 |
+| Adjacent | 21,376 | 21,328 | 7,640 | 7,560 |
+| Disjoint | 10,096 | 10,096 | 128 | 96 |
+
+**Validation.** The rename stage passed 66 curve intersection tests.
+After the storage change, passed 42 region, 12 resource and refusal,
+5 carrier, 12 work budget, 1 map sharing, 4 README, 13 doctests,
+3 saved fuzz, 2 promotion, 1 analytic parallel, 16 HyperBREP face
+chart and 86 UI tests. Four benchmark fixture checks passed. The
+67-cell stress fixture passed all 268 strict Boolean operations with
+the revised library in a disposable parallel driver. It preserves the
+dataset and assertions and changes the schedule. Stopped an older
+serial run of the stress case on the rename-only build after the
+revised run passed.
+Workspace and UI formatting passed. Stable all-target all-feature
+Clippy with warnings denied passed for both libraries. Cargo separately
+flagged the two comparative benchmark dependencies. Nightly all-feature
+public and private Rustdoc passed with warnings denied. Checked 6,876
+pages for links, the crate guide anchors, library and test JSON, public
+exports and renamed methods. Used Cargo's test dependencies for test
+Rustdoc. Full CI was waived.
+
+**Open diagnostics.** Reproduced the nightly recursion warnings in
+Hypercurve and HyperDRC on the parent. Eleven isolated consumer
+`Send` checks passed with warnings denied on 1.95.0 and 1.100.0 but
+hit the recursion diagnostic on nightly `8006091eb`. In separate
+disposable probes the first passing recursion limits for `CurvePoint2`,
+`Curve2`, `CurveRegion2` and `CurveIntersectionResult2` were 184, 195,
+209 and 215. Erasing both weak and strong parallel data pointers still
+needed 157, 168, 182 and 188. Kept the default limit, concrete types
+and compiler trait checks. No blanket proof or waiver was added.
+
+Local evidence branch `rustdoc-thread-20261226` at
+`f55e4eb20cd3d54df65ad173c684fb427eac9457` retains
+`docs/evidence/2026-12-26-thread`
+(223 files, 497,063 bytes, digest `bd3f5932cb307e51aaa43dd4342a25f3cc2f9413f4a6aae9139662d4ea5bb11d`).
+
 ## Next work
+
+Check whether a resource refusal can disappear in cusp and parallel
+endpoint tangency handling in `curve_region_boolean/pair_kernels.rs`.
+Trace the optional topology and tangent-side checks through the published
+report and the next arrangement. Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
+when investigating compiler trait depth.
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item

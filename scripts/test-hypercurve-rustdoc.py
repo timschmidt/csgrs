@@ -12,7 +12,10 @@ from check_rustdoc_tests import test_coverage
 
 
 REVIEWED_EXPORTS = {
+    "BoundaryIntersectionBlocker2", "BoundaryIntersectionContact2",
+    "BoundaryIntersectionOverlap2", "BoundaryIntersectionResult2",
     "CurveFillet2", "CurveFilletContact2", "CurveParallelFidelity2",
+    "CurveIntersectionResult2", "CurvePathIntersectionResult2",
     "CurveParameter2", "CurveParameterRange2",
     "CurveParallelFidelityMetric2", "CurveParallelFidelityTransform2",
     "CurvePoint2", "CurvePointAffineForm2", "CurvePointDefinition2",

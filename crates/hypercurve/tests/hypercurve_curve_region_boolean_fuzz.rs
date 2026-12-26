@@ -383,7 +383,7 @@ fn exact_boolean_results(
     compare_individual_calls: bool,
 ) -> Result<CurveRegionBooleanResults2, String> {
     let policy = PredicatePolicy::STRICT;
-    let evidence = support::under(&policy, || first.intersect_region(second))
+    let evidence = support::under(&policy, || first.intersect_boundaries(second))
         .map_err(|error| format!("{label}: exact intersection failed: {error}"))?
         .into_certified();
     if !evidence.blockers().is_empty() {
@@ -1379,7 +1379,7 @@ fn coincident_circle_booleans_preserve_the_disk_and_canonical_empty() {
 fn algebraic_polyline_contacts_preserve_exact_contact_distinction() {
     let case = retired_algebraic_polyline_case();
     let report = support::under(&PredicatePolicy::STRICT, || {
-        case.first.intersect_region(&case.second)
+        case.first.intersect_boundaries(&case.second)
     })
     .unwrap()
     .into_certified();
@@ -1517,9 +1517,11 @@ fn assert_selected_family_pair_contact(
     second_family: u8,
     endpoint: bool,
 ) {
-    let evidence = support::under(&PredicatePolicy::STRICT, || first.intersect_region(second))
-        .expect("deterministic fixture must have contact evidence")
-        .into_certified();
+    let evidence = support::under(&PredicatePolicy::STRICT, || {
+        first.intersect_boundaries(second)
+    })
+    .expect("deterministic fixture must have contact evidence")
+    .into_certified();
     assert!(evidence.is_complete(), "{label}");
     let corner = point(4, -4).into();
     let selected = evidence
@@ -1786,10 +1788,11 @@ fn deterministic_tangent_curve_family_pair_matrix_completes() {
         for second_family in 0_u8..8 {
             let second = tangent_family_region(second_family, false, -8);
             let label = format!("deterministic tangent family pair {first_family}/{second_family}");
-            let evidence =
-                support::under(&PredicatePolicy::STRICT, || first.intersect_region(&second))
-                    .unwrap_or_else(|error| panic!("{label}: exact intersection failed: {error}"))
-                    .into_certified();
+            let evidence = support::under(&PredicatePolicy::STRICT, || {
+                first.intersect_boundaries(&second)
+            })
+            .unwrap_or_else(|error| panic!("{label}: exact intersection failed: {error}"))
+            .into_certified();
             if first_family == 0 && second_family == 0 {
                 assert!(
                     evidence.overlaps().iter().any(|overlap| {
@@ -1857,9 +1860,11 @@ fn deterministic_coincident_curve_family_images_complete() {
         let first = tangent_family_region(first_family, true, 8);
         let second = tangent_family_region(second_family, true, 10);
         let label = format!("deterministic coincident family image {first_family}/{second_family}");
-        let evidence = support::under(&PredicatePolicy::STRICT, || first.intersect_region(&second))
-            .unwrap_or_else(|error| panic!("{label}: exact intersection failed: {error}"))
-            .into_certified();
+        let evidence = support::under(&PredicatePolicy::STRICT, || {
+            first.intersect_boundaries(&second)
+        })
+        .unwrap_or_else(|error| panic!("{label}: exact intersection failed: {error}"))
+        .into_certified();
         assert!(
             evidence.overlaps().iter().any(|overlap| {
                 overlap.first().fragment_index() == 0
@@ -1955,7 +1960,7 @@ fn saved_control_on_rectangle_leaves_a_strict_gap() {
     let second = generated_region(&arch);
     let vertical = |y| Point2::new(fraction(9, 2), y);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let hits = support::under(&policy, || first.intersect_region(&second))
+        let hits = support::under(&policy, || first.intersect_boundaries(&second))
             .unwrap()
             .into_certified();
         assert!(hits.blockers().is_empty());
@@ -2009,7 +2014,7 @@ fn saved_uniform_cubic_preserves_the_cap_and_cancels_shared_sides() {
     .unwrap();
     let expected_cap = CurveRegion2::try_from_boundary_paths(&[cap], FillRule::EvenOdd).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let hits = support::under(&policy, || case.first.intersect_region(&case.second))
+        let hits = support::under(&policy, || case.first.intersect_boundaries(&case.second))
             .unwrap()
             .into_certified();
         assert!(hits.is_complete());

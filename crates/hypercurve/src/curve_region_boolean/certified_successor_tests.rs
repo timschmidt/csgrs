@@ -2570,7 +2570,7 @@ fn independent_field_collinear_chord_overlap_enters_all_boolean_topology() {
         .expect("valid source rectangle");
 
         let intersections = chord_region
-            .intersect_region_with_policy(&source_region, &policy)
+            .intersect_boundaries_with_policy(&source_region, &policy)
             .expect("collinear chord/source intersection must complete")
             .into_value();
         assert!(intersections.is_complete(), "{intersections:?}");
@@ -3465,7 +3465,7 @@ fn chord_parallel_pair_evidence(
     parallel: BezierParallel2,
     range: CurveParameterRange2,
     policy: CurveContext,
-) -> (RegionPairResult, CurveRegionIntersectionResult2) {
+) -> (RegionPairResult, BoundaryIntersectionResult2) {
     let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
     let context = chord_parallel_context(&operands, chord, parallel, range, policy);
     let result = context
@@ -3958,7 +3958,7 @@ fn circle_parallel_refusal_precedes_analytic_fallback() {
 /// Evaluate both carriers at the reported contact and overlap parameters and
 /// require certified point equality for the reported correspondence.
 fn assert_chord_parallel_evidence_replays(
-    evidence: &CurveRegionIntersectionResult2,
+    evidence: &BoundaryIntersectionResult2,
     policy: &CurveContext,
 ) {
     let replay = |first, second| {
@@ -3985,7 +3985,7 @@ fn assert_chord_parallel_evidence_replays(
 
 /// Evaluate the chosen operand in its retained chart and require a certified receipt.
 fn evidence_carrier_point(
-    evidence: &CurveRegionIntersectionResult2,
+    evidence: &BoundaryIntersectionResult2,
     first: bool,
     parameter: &CurveParameter2,
     policy: &CurveContext,
@@ -4946,7 +4946,7 @@ fn strict_interior_algebraic_chord_pair_contact_splits_both_carriers() {
         let first_region = region(first_loop);
         let second_region = region(second_loop);
         let intersections = first_region
-            .intersect_region_with_policy(&second_region, &policy)
+            .intersect_boundaries_with_policy(&second_region, &policy)
             .expect("public strict interior chord intersection must complete");
         assert_eq!(intersections.certainty, crate::CurveCertainty::Certified);
         assert!(intersections.value.is_complete(), "{intersections:?}");
@@ -5234,7 +5234,7 @@ fn noninjective_preimages_survive_curve_queries_and_cancel_from_regions() {
         assert_eq!(contact_count, 4);
 
         let intersections = chord_region
-            .intersect_region_with_policy(&source_region, &policy)
+            .intersect_boundaries_with_policy(&source_region, &policy)
             .expect("the retraced spur must cancel from the filled boundary");
         assert_eq!(
             intersections.certainty,
@@ -7854,7 +7854,7 @@ fn retained_aabb_candidates_match_cartesian_pairs_in_authored_order() {
             complete_unary
         );
         let evidence = first
-            .intersect_region_with_policy(&second, &policy)
+            .intersect_boundaries_with_policy(&second, &policy)
             .unwrap();
         assert_eq!(evidence.certainty, crate::CurveCertainty::Certified);
         assert!(evidence.value.is_complete());
@@ -8934,7 +8934,7 @@ fn normalized_and_empty_region_queries_observe_work_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for region in [&empty, &square] {
             let normalize = || region.regularized_region_with_policy(&policy);
-            let contacts = || region.intersect_region_with_policy(&empty, &policy);
+            let contacts = || region.intersect_boundaries_with_policy(&empty, &policy);
             let warm = normalize().unwrap();
             assert!(contacts().unwrap().value.is_disjoint());
             crate::test_support::after_denial(|| {
@@ -8967,7 +8967,7 @@ fn raw_boolean_and_normalization_replay_respect_work_refusal() {
         let regularize = || square.regularized_region_raw(&policy);
         let single = || square.boolean_region_raw(&empty, BooleanOp::Union, &policy);
         let batch = || square.boolean_regions_raw(&square, &policy);
-        let evidence = || square.intersect_region_raw(&empty, &policy);
+        let evidence = || square.intersect_boundaries_raw(&empty, &policy);
         crate::test_support::after_denial(|| {
             assert_eq!(
                 [
@@ -9360,7 +9360,7 @@ fn pair_resource_refusal_precedes_partial_region_evidence() {
 fn exterior_probe_obstruction_checks_all_pairs() {
     let region = square_region(0, 0, 4, 4);
     let mut report = region
-        .intersect_region_with_policy(&region, &CurveContext::STRICT)
+        .intersect_boundaries_with_policy(&region, &CurveContext::STRICT)
         .unwrap()
         .value;
     assert!(report.is_complete());
@@ -9371,7 +9371,7 @@ fn exterior_probe_obstruction_checks_all_pairs() {
     let overlap = &report.overlaps()[0];
     let first = overlap.first().clone();
     let second = overlap.second().clone();
-    let blocker = |reason| CurveRegionIntersectionBlocker2 {
+    let blocker = |reason| BoundaryIntersectionBlocker2 {
         first: first.clone(),
         second: second.clone(),
         blocker: RegionPairBlocker::Uncertain(reason),
@@ -9380,8 +9380,11 @@ fn exterior_probe_obstruction_checks_all_pairs() {
         UncertaintyReason::BudgetExhausted,
         UncertaintyReason::StorageUnavailable,
     ] {
-        Arc::get_mut(&mut report.data).unwrap().blockers =
-            Arc::from([blocker(UncertaintyReason::Ordering), blocker(reason)]);
+        triomphe::Arc::get_mut(&mut report.data).unwrap().blockers =
+            decided(crate::storage::share_slice([
+                blocker(UncertaintyReason::Ordering),
+                blocker(reason),
+            ]));
         assert_eq!(report.probe_obstruction(), Some(reason));
     }
 }
@@ -10589,5 +10592,99 @@ fn boolean_sweep_storage_retry() {
             assert_eq!(i / 4, j / 4);
             assert!(matches!((i % 4, j % 4), (1, 0) | (2, 3)));
         }
+    }
+}
+
+/// The two translated squares cross at (2,1) and (1,2). Refuse the
+/// report's carrier table, first blocker and final contact list in turn.
+/// No prefix may escape, even after the pair kernels have succeeded.
+#[test]
+fn boundary_report_storage_retry() {
+    use crate::storage::with_refused_workspace;
+    use crate::test_support::{assert_same_point, certified};
+    let first = square_region(0, 0, 2, 2);
+    let second = square_region(1, 1, 3, 3);
+    let storage = UncertaintyReason::StorageUnavailable;
+    let refused = ExactCurveError::blocked_unattributed(CurveOperation2::Boolean, storage);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&first, &second, &policy).unwrap();
+        let report = || context.build_intersection_evidence();
+        assert_eq!(with_refused_workspace(8, 0, report).unwrap_err(), refused);
+        INJECTED_PAIR_BLOCKERS.set(vec![RegionPairBlocker::Uncertain(
+            UncertaintyReason::Ordering,
+        )]);
+        assert_eq!(
+            with_refused_workspace(1, 0, report).unwrap_err(),
+            context.blocked_pair(&context.data.pairs[0], storage)
+        );
+        assert_eq!(with_refused_workspace(2, 0, report).unwrap_err(), refused);
+        let retry = report().unwrap();
+        assert!(retry.is_complete());
+        assert_eq!(retry.contacts().len(), 2);
+        assert!(retry.overlaps().is_empty());
+        assert_eq!(retry.authored_carrier_pair_count(), 16);
+        assert_eq!(retry.candidate_carrier_pair_count(), 2);
+        let mut remaining = vec![CurvePoint2::from(pt!(2, 1)), CurvePoint2::from(pt!(1, 2))];
+        for contact in retry.contacts() {
+            let replay = |carrier: &CurveRegionCarrier2, parameter: &CurveParameter2| {
+                certified(
+                    carrier
+                        .curve()
+                        .point_at_with_policy(parameter, &policy)
+                        .unwrap(),
+                )
+            };
+            let first = replay(contact.first(), contact.first_parameter());
+            let second = replay(contact.second(), contact.second_parameter());
+            assert_same_point(&first, &second, &policy);
+            if let Some(point) = contact.point() {
+                assert_same_point(&first, point, &policy);
+            }
+            let index = remaining
+                .iter()
+                .position(|expected| {
+                    decided(certified(
+                        first.coincides_with_with_policy(expected, &policy),
+                    ))
+                })
+                .expect("unexpected or repeated crossing");
+            remaining.swap_remove(index);
+        }
+        assert!(remaining.is_empty());
+    }
+}
+
+/// Cancel while allocating the last empty list. Even a disjoint report
+/// must observe the stop before returning, and a fresh scope may retry.
+#[test]
+fn boundary_report_cancellation_at_publication() {
+    let first = square_region(0, 0, 2, 2);
+    let second = square_region(4, 4, 6, 6);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&first, &second, &policy).unwrap();
+        assert!(context.data.pairs.is_empty());
+        let report = || context.build_intersection_evidence();
+        let token = crate::CancellationToken::new();
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let error = crate::storage::interrupt_workspace(0, 2, Some(token.clone()), report)
+                    .unwrap_err();
+                assert_eq!(
+                    error,
+                    ExactCurveError::blocked_unattributed(
+                        CurveOperation2::Boolean,
+                        UncertaintyReason::BudgetExhausted
+                    )
+                );
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        assert!(report().unwrap().is_disjoint());
     }
 }

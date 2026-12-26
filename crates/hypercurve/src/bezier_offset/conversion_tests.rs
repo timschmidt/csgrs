@@ -9402,7 +9402,7 @@ fn retained_offset_chord_rational_intersections_select_the_physical_support() {
         )
         .unwrap();
         let intersections = retained_region
-            .intersect_region_with_policy(&rational_region, &policy)
+            .intersect_boundaries_with_policy(&rational_region, &policy)
             .unwrap();
         assert_eq!(intersections.certainty, CurveCertainty::Certified);
         assert!(
@@ -14776,7 +14776,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         )
         .unwrap();
         let rational_evidence = cusp_region
-            .intersect_region_with_policy(&rational_region, &policy)
+            .intersect_boundaries_with_policy(&rational_region, &policy)
             .expect("a rational coincident circle must publish selected overlap evidence")
             .into_value();
         assert!(rational_evidence.blockers().is_empty());
@@ -14827,7 +14827,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert!(!rational_booleans.xor().is_empty());
 
         let partial_rational_evidence = partial_cusp_region
-            .intersect_region_with_policy(&rational_region, &policy)
+            .intersect_boundaries_with_policy(&rational_region, &policy)
             .expect("a shortened cusp must clip the rational circle component")
             .into_value();
         assert!(partial_rational_evidence.blockers().is_empty());
@@ -14853,7 +14853,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert!(!partial_rational_booleans.union().is_empty());
         assert!(!partial_rational_booleans.intersection().is_empty());
         let swapped_rational_evidence = rational_region
-            .intersect_region_with_policy(&partial_cusp_region, &policy)
+            .intersect_boundaries_with_policy(&partial_cusp_region, &policy)
             .expect("rational component clipping must be operand-order independent")
             .into_value();
         assert!(swapped_rational_evidence.blockers().is_empty());
@@ -14908,7 +14908,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         )
         .unwrap();
         let cross_field_rational_evidence = cross_field_cusp_region
-            .intersect_region_with_policy(&rational_region, &policy)
+            .intersect_boundaries_with_policy(&rational_region, &policy)
             .expect("a mapped rational cusp cut must survive a rebuilt rational map")
             .into_value();
         assert!(cross_field_rational_evidence.blockers().is_empty());
@@ -15594,7 +15594,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         );
 
         let cross_field_parallel_evidence = cross_field_cusp_region
-            .intersect_region_with_policy(&parallel_region, &policy)
+            .intersect_boundaries_with_policy(&parallel_region, &policy)
             .expect("a rational-authored cusp cut must clip an analytic overlap")
             .into_value();
         assert!(cross_field_parallel_evidence.blockers().is_empty());
@@ -15617,12 +15617,12 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert!(!cross_field_parallel_booleans.union().is_empty());
         assert!(!cross_field_parallel_booleans.intersection().is_empty());
         let swapped_cross_field_parallel_evidence = parallel_region
-            .intersect_region_with_policy(&cross_field_cusp_region, &policy)
+            .intersect_boundaries_with_policy(&cross_field_cusp_region, &policy)
             .expect("cross-field clipping must be operand-order independent")
             .into_value();
         assert!(swapped_cross_field_parallel_evidence.blockers().is_empty());
         let evidence = cusp_region
-            .intersect_region_with_policy(&parallel_region, &policy)
+            .intersect_boundaries_with_policy(&parallel_region, &policy)
             .unwrap()
             .into_value();
         assert!(evidence.blockers().is_empty());
@@ -15644,7 +15644,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert!(!booleans.xor().is_empty());
 
         let clipped_evidence = partial_cusp_region
-            .intersect_region_with_policy(&parallel_region, &policy)
+            .intersect_boundaries_with_policy(&parallel_region, &policy)
             .expect("an exact cusp-side cut must clip the shared circle component")
             .into_value();
         assert!(clipped_evidence.blockers().is_empty());
@@ -15689,7 +15689,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert!(!partial_booleans.intersection().is_empty());
 
         let swapped_evidence = parallel_region
-            .intersect_region_with_policy(&partial_cusp_region, &policy)
+            .intersect_boundaries_with_policy(&partial_cusp_region, &policy)
             .expect("cusp/parallel clipping must be operand-order independent")
             .into_value();
         assert!(swapped_evidence.blockers().is_empty());
@@ -15751,7 +15751,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         )
         .unwrap();
         let reversed_clipped_evidence = partial_cusp_region
-            .intersect_region_with_policy(&reversed_parallel_region, &policy)
+            .intersect_boundaries_with_policy(&reversed_parallel_region, &policy)
             .expect("partial clipping must transport through analytic-source reversal")
             .into_value();
         assert!(reversed_clipped_evidence.blockers().is_empty());
@@ -15779,7 +15779,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
             Classification::Decided(true),
         );
         let cross_field_reversed_evidence = cross_field_cusp_region
-            .intersect_region_with_policy(&reversed_parallel_region, &policy)
+            .intersect_boundaries_with_policy(&reversed_parallel_region, &policy)
             .expect("a mapped rational cusp cut must transport through analytic reversal")
             .into_value();
         assert!(cross_field_reversed_evidence.blockers().is_empty());
@@ -15797,7 +15797,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         );
 
         let reversed_evidence = cusp_region
-            .intersect_region_with_policy(&reversed_parallel_region, &policy)
+            .intersect_boundaries_with_policy(&reversed_parallel_region, &policy)
             .expect("the full reversed overlap must retain corresponding endpoints")
             .into_value();
         assert!(reversed_evidence.blockers().is_empty());
@@ -23167,7 +23167,7 @@ fn curve_region_boolean_clips_correlated_partial_cusp_overlaps() {
         let second_region = segment_region(second, second_start.clone(), second_end.clone());
 
         let intersections = first_region
-            .intersect_region_with_policy(&second_region, &policy)
+            .intersect_boundaries_with_policy(&second_region, &policy)
             .unwrap()
             .into_value();
         assert!(intersections.is_complete(), "{intersections:?}");
@@ -28309,7 +28309,7 @@ fn assert_rank_independent_chord_normal_circle_overlap_completes_public_booleans
     };
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::reset();
-    let intersection_work = || first.intersect_region_with_policy(second, &policy);
+    let intersection_work = || first.intersect_boundaries_with_policy(second, &policy);
     #[cfg(feature = "dispatch-trace")]
     let evidence = hyperreal::dispatch_trace::with_recording(intersection_work);
     #[cfg(not(feature = "dispatch-trace"))]
@@ -32923,7 +32923,8 @@ fn assert_recursive_selected_radial_diameter_chord_intersects_a_rational_quadrat
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::reset();
     debug_stage("arrangement-start");
-    let arrangement_work = || chord_region.intersect_region_with_policy(&rational_region, &policy);
+    let arrangement_work =
+        || chord_region.intersect_boundaries_with_policy(&rational_region, &policy);
     #[cfg(feature = "dispatch-trace")]
     let arrangement = hyperreal::dispatch_trace::with_recording(arrangement_work);
     #[cfg(not(feature = "dispatch-trace"))]
@@ -52582,7 +52583,7 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
         )
         .unwrap();
         let evidence = selected_region
-            .intersect_region_with_policy(&analytic_region, &policy)
+            .intersect_boundaries_with_policy(&analytic_region, &policy)
             .expect("a selected analytic carrier must re-enter overlap clipping")
             .into_value();
         assert!(evidence.blockers().is_empty());
@@ -54579,7 +54580,7 @@ fn selected_fiber_genuinely_analytic_contacts_complete_region_booleans() {
         .unwrap();
 
         let evidence = selected_region
-            .intersect_region_with_policy(&target_region, &policy)
+            .intersect_boundaries_with_policy(&target_region, &policy)
             .expect("a selected circle must intersect a genuinely analytic region")
             .into_value();
         assert!(evidence.blockers().is_empty());
@@ -54755,7 +54756,7 @@ fn selected_fiber_rational_circle_overlaps_complete_region_booleans() {
         .unwrap();
 
         let evidence = selected_region
-            .intersect_region_with_policy(&rational_region, &policy)
+            .intersect_boundaries_with_policy(&rational_region, &policy)
             .expect("selected-fiber circle overlaps must publish complete evidence")
             .into_value();
         assert!(evidence.blockers().is_empty());
@@ -54933,7 +54934,7 @@ fn selected_fiber_analytic_circle_overlaps_complete_region_booleans() {
         .unwrap();
 
         let evidence = selected_region
-            .intersect_region_with_policy(&analytic_region, &policy)
+            .intersect_boundaries_with_policy(&analytic_region, &policy)
             .expect("selected-fiber analytic overlaps must publish complete evidence")
             .into_value();
         assert!(evidence.blockers().is_empty());

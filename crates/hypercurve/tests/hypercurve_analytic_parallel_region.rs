@@ -551,7 +551,7 @@ fn check_policy(policy: PredicatePolicy) {
     assert!(!contacts[0].is_certified_transverse());
 
     let shifted = analytic_rectangle(2, 6, &policy);
-    let evidence = crate::support::under(&policy, || region.intersect_region(&shifted))
+    let evidence = crate::support::under(&policy, || region.intersect_boundaries(&shifted))
         .unwrap()
         .value;
     assert!(evidence.is_complete(), "{:#?}", evidence.blockers());
@@ -576,7 +576,7 @@ fn check_policy(policy: PredicatePolicy) {
 
     let curved = curved_parallel_cap(&policy);
     let cutter = analytic_rectangle(1, 5, &policy);
-    let evidence = crate::support::under(&policy, || curved.intersect_region(&cutter))
+    let evidence = crate::support::under(&policy, || curved.intersect_boundaries(&cutter))
         .unwrap()
         .value;
     assert!(evidence.is_complete(), "{:#?}", evidence.blockers());

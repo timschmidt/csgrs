@@ -73,7 +73,10 @@ pub struct CurvePathIntersectionBlocker2 {
     blocker: CurveIntersectionPairBlocker2,
 }
 
-/// Evidence for a path pair. An incomplete report retains its span-pair blockers alongside any contacts.
+/// Evidence for a path pair. An incomplete report retains its span-pair
+/// blockers alongside any contacts. Completeness concerns pair coverage.
+/// Check the enclosing [`crate::Provisional`] receipt separately when
+/// provisional decisions are permitted.
 #[derive(Clone, Debug)]
 pub struct CurvePathIntersectionResult2 {
     /// Shared pair evidence and broad-phase counts for this observation.
@@ -572,7 +575,7 @@ impl CurvePathIntersectionResult2 {
         &self.data.contacts
     }
 
-    /// Returns certified positive-length overlaps.
+    /// Returns positive-length overlaps resolved under the active policy.
     pub fn overlaps(&self) -> &[CurvePathIntersectionOverlap2] {
         &self.data.overlaps
     }
@@ -587,12 +590,13 @@ impl CurvePathIntersectionResult2 {
         self.data.parameter_components.as_deref().unwrap_or(&[])
     }
 
-    /// Returns true when every authored curve pair has complete replay.
+    /// Returns true when no span pair has an outstanding blocker after filtering.
     pub fn is_complete(&self) -> bool {
         self.data.blockers.is_empty()
     }
 
     /// Returns true when complete replay found no shared point or span.
+    /// False also covers incomplete reports.
     pub fn is_disjoint(&self) -> bool {
         self.is_complete()
             && self.data.contacts.is_empty()

@@ -255,7 +255,7 @@ fn bench_sparse_region_events(
 
     for _ in 0..iterations {
         let evidence =
-            crate::support::under(&policy, || region.intersect_region(&cutter))?.into_value();
+            crate::support::under(&policy, || region.intersect_boundaries(&cutter))?.into_value();
         if !evidence.is_complete() {
             panic!("sparse unified-region benchmark returned incomplete evidence");
         }

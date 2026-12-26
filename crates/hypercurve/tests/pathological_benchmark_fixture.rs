@@ -124,7 +124,7 @@ fn pathological_cell_reaches_curved_intersections_and_decidable_polygon_booleans
     let policy = PredicatePolicy::STRICT;
     {
         let evidence =
-            crate::support::under(&policy, || cell.source.intersect_region(&cell.rotated))
+            crate::support::under(&policy, || cell.source.intersect_boundaries(&cell.rotated))
                 .expect("all-family intersections are evidenceable")
                 .into_certified();
         assert!(evidence.blockers().is_empty());
@@ -160,9 +160,10 @@ fn pathological_pi_weight_conic_decides_native_booleans_without_projection() {
     // through the rational-coefficient algebraic-number image package.
     let cell = build_native_cell(2);
     let policy = PredicatePolicy::STRICT;
-    let evidence = crate::support::under(&policy, || cell.source.intersect_region(&cell.rotated))
-        .expect("pi-weight conic/cubic intersections retain exact evidence")
-        .into_certified();
+    let evidence =
+        crate::support::under(&policy, || cell.source.intersect_boundaries(&cell.rotated))
+            .expect("pi-weight conic/cubic intersections retain exact evidence")
+            .into_certified();
     assert!(evidence.blockers().is_empty(), "{:#?}", evidence.blockers());
 
     let results = crate::support::under(&policy, || cell.source.boolean_regions(&cell.rotated))
@@ -195,7 +196,7 @@ fn full_pathological_native_workload_decides_all_268_exact_booleans() {
 
     for (cell_index, cell) in dataset.cells.iter().enumerate() {
         let evidence =
-            crate::support::under(&policy, || cell.source.intersect_region(&cell.rotated))
+            crate::support::under(&policy, || cell.source.intersect_boundaries(&cell.rotated))
                 .unwrap_or_else(|error| {
                     panic!("pathological cell {cell_index} failed exact intersections: {error}")
                 })

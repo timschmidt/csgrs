@@ -487,7 +487,7 @@ fn batch_weight(first: &CurveRegion2, second: &CurveRegion2) -> usize {
 /// The extra unit distinguishes complete disjointness from no work in one call.
 fn evidence_weight(first: &CurveRegion2, second: &CurveRegion2) -> usize {
     let result = completed(crate::support::under(&PredicatePolicy::STRICT, || {
-        first.intersect_region(second)
+        first.intersect_boundaries(second)
     }));
     assert!(
         result.is_complete(),

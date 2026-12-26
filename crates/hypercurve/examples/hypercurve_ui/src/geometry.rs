@@ -1279,7 +1279,7 @@ impl Shape {
         let second = other.to_curve_region()?;
         let result = first.boolean_region(&second, op).map_err(|error| {
             first
-                .intersect_region(&second)
+                .intersect_boundaries(&second)
                 .ok()
                 .and_then(|result| result.blockers().first().cloned())
                 .map_or_else(

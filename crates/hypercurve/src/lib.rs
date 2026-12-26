@@ -8,12 +8,47 @@
     clippy::type_complexity
 )]
 
-//! Curve primitives built on the hyper geometry stack.
+//! Planar curves, connected paths and regularized filled regions.
 //!
-//! This crate starts with a line/circular-arc core using [`hyperreal::Real`]
-//! coordinates and the `hyperlimit` predicate policy model. The core topology
-//! follows the robust-computation principle of deciding predicates before
-//! branching.
+//! [`Point2`] holds two [`Real`] coordinates. A generated [`CurvePoint2`] can
+//! instead keep a common selected root or a construction that relates both
+//! coordinates. Use [`CurvePoint2::coincides_with`] for geometric equality,
+//! including when [`CurvePoint2::coordinates`] returns `None`.
+//!
+//! - [`Curve2::intersect_curve`] reports visits in both curves' parameter
+//!   charts. Inspect contacts, shared spans and point images of whole ranges.
+//! - [`CurvePath2::intersect_path`] also records the contributing curve indices.
+//! - [`CurveRegion2::intersect_boundaries`] compares regularized boundaries.
+//!   For the common filled region, use [`CurveRegion2::boolean_region`] with
+//!   [`BooleanOp::Intersection`]. Strict containment can give disjoint
+//!   boundaries and a nonempty filled intersection.
+//!
+//! # Reading a result
+//!
+//! Principal queries use strict predicates by default. An [`ExactCurveError`]
+//! can report invalid input or a blocked operation. A successful intersection
+//! report can still list unresolved pairs. Check its completeness before
+//! inferring that missing visits exclude an intersection.
+//!
+//! [`evaluate_under`] returns a [`Provisional`] receipt for decisions on the
+//! calling thread. A complete report can depend on an authorized approximate
+//! decision. Keep the receipt with the report, including when a worker sends
+//! it to another thread. [`evaluate_with_budget`] also reports exhaustion of
+//! instrumented work counters. Inspect that outer result first.
+//!
+//! ```
+//! use hypercurve::{Curve2, LineSeg2, Point2, PredicatePolicy, evaluate_under};
+//!
+//! let a = Curve2::from(LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(2, 2))?);
+//! let b = Curve2::from(LineSeg2::try_new(Point2::from_values(0, 2), Point2::from_values(2, 0))?);
+//! let attempt = evaluate_under(PredicatePolicy::APPROXIMATE_512, || a.intersect_curve(&b));
+//! let report = attempt.certified().expect("integer diagonals need no terminal decision")?;
+//! assert!(report.is_complete());
+//! assert_eq!(report.contacts().len(), 1);
+//! let crossing = report.contacts()[0].point();
+//! assert!(crossing.coincides_with(&Point2::from_values(1, 1).into())?);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 // `decided!` is the shared exact pass-through for `Classification`.
 #[macro_use]
@@ -551,6 +586,18 @@ pub use curve_point::CurvePointDefinition2;
 /// Compare a rational expression to a scalar where its weight is nonzero.
 ///
 pub use curve_point::CurvePointRationalForm2;
+/// Trace an unresolved intersection to its pair of retained boundaries.
+///
+pub use curve_region_boolean::BoundaryIntersectionBlocker2;
+/// Inspect a point shared by two region boundary carriers.
+///
+pub use curve_region_boolean::BoundaryIntersectionContact2;
+/// Pair corresponding endpoints across a shared boundary span.
+///
+pub use curve_region_boolean::BoundaryIntersectionOverlap2;
+/// Inspect contacts, shared spans and unresolved pairs before using boundary topology.
+///
+pub use curve_region_boolean::BoundaryIntersectionResult2;
 /// Identify which input supplied a boundary carrier.
 ///
 pub use curve_region_boolean::CurveRegionBooleanOperand2;
@@ -562,18 +609,6 @@ pub use curve_region_boolean::CurveRegionBooleanResults2;
 /// provenance.
 ///
 pub use curve_region_boolean::CurveRegionCarrier2;
-/// Trace an unresolved intersection to its pair of retained boundaries.
-///
-pub use curve_region_boolean::CurveRegionIntersectionBlocker2;
-/// Inspect a point shared by two region boundary carriers.
-///
-pub use curve_region_boolean::CurveRegionIntersectionContact2;
-/// Pair corresponding endpoints across a shared boundary span.
-///
-pub use curve_region_boolean::CurveRegionIntersectionOverlap2;
-/// Inspect contacts, shared spans and unresolved pairs before using boundary topology.
-///
-pub use curve_region_boolean::CurveRegionIntersectionResult2;
 /// Follow a maximal connected portion of a clipped path.
 ///
 pub use curve_region_trim::CurvePathRegionTrim2;

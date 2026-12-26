@@ -11,6 +11,12 @@ Update callers directly. The former names in the entries below identify
 code to change. Remove superseded API names in the same change.
 Versioned data formats keep their own documented replay rules.
 
+Replace `CurveRegion2::intersect_region` with `intersect_boundaries`.
+The report and its contact, overlap and blocker types now use the
+`BoundaryIntersection` prefix in place of `CurveRegionIntersection`.
+A complete report with disjoint boundaries permits strict containment.
+For the common filled set call `a.boolean_region(&b, BooleanOp::Intersection)`.
+
 Use `SdfPrimitive::scalar_value(point)?` for strict scalar construction.
 Handle `SdfEvaluationError` for invalid domains, undecided branches and
 arithmetic failure. The optional projection and the `try_scalar_value`
