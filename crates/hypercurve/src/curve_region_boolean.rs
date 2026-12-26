@@ -5405,10 +5405,21 @@ fn split_fragment_is_affine_line(fragment: &BezierSplitFragment2) -> bool {
     }
 }
 
-/// Require a positive strict line-image fit for the whole subcurve. A failed or
-/// uncertain fit supplies no certificate.
+/// Only a positive certificate can enable optional line reconstruction.
+/// Pair discovery consumes the full fit result to distinguish a refusal.
 fn subcurve_is_strict_line_image(curve: &BezierSubcurve2) -> bool {
-    let fit = match curve {
+    matches!(
+        subcurve_strict_line_fit(curve),
+        Ok(Classification::Decided(BezierLineImageFitRelation::Fit(_)))
+    )
+}
+
+/// Fit the whole Bézier chart under strict predicates, retaining the
+/// distinction between geometric uncertainty, refusal and invalid input.
+fn subcurve_strict_line_fit(
+    curve: &BezierSubcurve2,
+) -> CurveResult<Classification<BezierLineImageFitRelation>> {
+    match curve {
         BezierSubcurve2::Quadratic(curve) => {
             curve.fit_exact_line_image_with_policy(&CurveContext::STRICT)
         }
@@ -5421,11 +5432,7 @@ fn subcurve_is_strict_line_image(curve: &BezierSubcurve2) -> bool {
         BezierSubcurve2::Rational(curve) => {
             curve.fit_exact_line_image_with_policy(&CurveContext::STRICT)
         }
-    };
-    matches!(
-        fit,
-        Ok(Classification::Decided(BezierLineImageFitRelation::Fit(_)))
-    )
+    }
 }
 
 /// Read the signed direction of a nondegenerate horizontal or vertical segment. Decline

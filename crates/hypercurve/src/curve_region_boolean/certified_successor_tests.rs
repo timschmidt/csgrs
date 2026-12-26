@@ -1,5 +1,7 @@
 //! Split contacts and reconstruct outgoing branches under Boolean and unary fill rules.
 
+mod chord_shortcuts;
+
 use super::*;
 use crate::bezier_offset::{
     BezierAlgebraicChordAxisDirection2, BezierAlgebraicCuspSemicircle2,
@@ -2681,6 +2683,15 @@ fn algebraic_chord_pair_overlap_enters_region_intersection_evidence() {
                 operand_bounds: std::array::from_fn(|_| OnceLock::new()),
             },
         };
+        assert_eq!(
+            crate::storage::with_refused_workspace(1, 0, || context
+                .pair_result(&context.data.pairs[0]))
+            .unwrap_err(),
+            context.blocked_pair(
+                &context.data.pairs[0],
+                UncertaintyReason::StorageUnavailable
+            )
+        );
         let pair_result = context
             .pair_result(&context.data.pairs[0])
             .expect("algebraic chord pair overlap must complete");
@@ -4888,6 +4899,11 @@ fn strict_interior_algebraic_chord_pair_contact_splits_both_carriers() {
                 operand_bounds: std::array::from_fn(|_| OnceLock::new()),
             },
         };
+        assert_eq!(
+            crate::storage::with_refused_workspace(1, 0, || context.pair_result(&pair))
+                .unwrap_err(),
+            context.blocked_pair(&pair, UncertaintyReason::StorageUnavailable)
+        );
         let result = context
             .pair_result(&pair)
             .expect("strict interior chord pair must complete");

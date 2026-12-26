@@ -66462,12 +66462,83 @@ Local evidence branch `rustdoc-side-20261226` at
 `docs/evidence/2026-12-26-side`
 (64 files, 228,496 bytes, digest `a4430d6417ba74098d86d804f6698840a526c6213f9b39c14c93b3922c626928`).
 
+## Chord endpoint replay and refusal attribution (26 December 2026)
+
+**Scope.** Reviewed the new
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests/chord_shortcuts.rs`
+in full. From `08613c9c3`, the other files below received a focused
+review under P6, P14–P15, P17–P20 and P35–P37. No public API changed.
+
+**Discovery.** In `curve_region_boolean/pair_kernels.rs` denied work
+could produce an empty result on adjacent chords or a declined
+shared-image proof on a chord against a quadratic. Reproduced both.
+Traced strict line fitting in `curve_region_boolean.rs`, the retained
+tangent and axis predicates in `bezier_offset/algebraic_chord.rs`
+and the endpoint side proof in its `chord_kernel.rs`. Pair discovery
+now reads the line fit before deciding whether another proof applies.
+It preserves refusals through tangent, axis, line, circle-bound and
+rational hull comparisons. The two consumers of the noncollinearity
+proof distinguish a proved common support from an undecided one.
+
+For shared images, checked overlap correspondence and supporting-line
+incidence in `rational_bezier_general.rs`, finite carrier membership
+and the one-to-one contact match. The parabola (2t−1, −4t(1−t)) and
+its closing segment have exactly two contacts. The tests refuse
+each of eight two-slot reservations, then verify point identity,
+opposite parameter order, both tangent cross signs and empty XOR.
+The triangle tests isolate axis order even when the tangent settles
+the actual pair earlier. Checked dispatch counts for the successful
+shared-image, tangent and oblique line paths under both policies.
+
+**Attribution.** The direct chord crossing and overlap conversions
+bypassed fallible reservation. Reproduced both misses and extended the
+selected-field fixtures in `curve_region_boolean/certified_successor_tests.rs`
+to refuse output storage before replay. An initial patch assigned both
+families to a single quadratic promotion. The existing orientation test
+caught the change. Restored the source-only diagnostic and added an
+assertion for the neighboring source. A refused joint comparison or
+pair table still names both carriers. The storage tests cover the
+specified reservations, excluding allocations inside elements and
+the lower chord kernel.
+
+**Documentation.** Extended `scripts/test-hypercurve-rustdoc.py` to
+require both the pair kernel and the new module in the private test
+inventory and expanded registrations. Negative controls removed
+five descriptions individually and each source's registrations.
+The checker caught every removal. Matched all 3,235 documented
+Hypercurve library tests to the executable. The all-feature private
+inventory counted direct prose on 13,012 library declarations and
+14,121 with test helpers, including 3,450 and 3,466 fields respectively.
+Checked 2,321 private and 671 public rendered derived methods including
+copies. Nightly public and private Rustdoc passed with warnings denied.
+Checked 6,877 linked pages across Hypercurve and HyperBREP. These are
+inventory results. The repository-wide reading remains open.
+
+**Checks.** Passed 155 host unit cases with all features, five selected
+default-feature regressions, 42 Boolean integration tests, 12 selected
+integration cases covering promotion, intersections, parallels and the
+family matrix, 16 HyperBREP face chart tests and 13 doctests. Passed
+workspace formatting, stable all-target Clippy for the two crates,
+Hypercurve WASI test compilation and ten nightly inventory tests.
+Cargo still reports two comparative dependencies and nightly check
+still warns about three trait-depth proofs. Full CI was waived.
+No WASI execution, performance comparison or general closure claim.
+
+Local evidence branch `rustdoc-chords-20261226` at
+`6279f957677bb90755a0d1ca05b44b568f6981ef` retains
+`docs/evidence/2026-12-26-chords`
+(66 files, 265,133 bytes, digest `1684674668c2cf7227aecff3d13280ada6520f9bcf5a87bd9cbcab23bb451c43`).
+
 ## Next work
 
-Follow [circle and parallel contacts](#tangent-contacts-and-refused-comparisons-26-december-2026)
-through the chord pair shortcuts in `curve_region_boolean/pair_kernels.rs`.
-Check axis order and exact-line noncollinearity for resource failures
-before proof fallback. Review contact vector reservations in pair discovery.
+Follow [chord endpoint replay](#chord-endpoint-replay-and-refusal-attribution-26-december-2026)
+into the singleton contact and overlap allocations in
+`bezier_offset/algebraic_chord/chord_kernel.rs`. Before changing those
+allocations, check the strict tangent and chord consumers in
+`bezier_offset/cusp_semicircle/fragment.rs` for discarded refusals.
+Review the remaining vectors and endpoint append in
+`curve_region_boolean/pair_kernels.rs`, including the linear Bézier,
+rational and circle paths. Check line-fit refusal outside pair discovery.
 Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
 when investigating compiler trait depth.
 

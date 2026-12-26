@@ -299,6 +299,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
         self.optional_pair_decision(pair, decision)
     }
 
+    /// Reserve slots for a single pair before retaining a prefix of its evidence.
+    /// Element internals may need further storage.
+    fn pair_workspace<T>(
+        &self,
+        pair: &RegionCarrierPair,
+        count: usize,
+    ) -> ExactCurveResult<Vec<T>> {
+        match crate::storage::workspace(count) {
+            Classification::Decided(values) => Ok(values),
+            Classification::Uncertain(reason) => Err(self.blocked_pair(pair, reason)),
+        }
+    }
+
     /// Try the retained line image of a rational parallel over its exact finite trim.
     /// Reuse native line or arc contacts and map each local parameter back to that trim.
     /// Overlaps, incomplete images and undecided geometry pass to general discovery.
@@ -1264,6 +1277,62 @@ impl<'a> CurveRegionBooleanContext<'a> {
         certified
     }
 
+    /// Test both endpoints against the constant coordinate of an axis support.
+    /// One strict difference proves distinct lines. An undecided coordinate can
+    /// leave the other endpoint usable, but a refusal stops the pair immediately.
+    pub(super) fn axis_supports_differ(
+        &self,
+        pair: &RegionCarrierPair,
+        axis_index: usize,
+        axis_chord: &crate::BezierAlgebraicChord2,
+        candidate: &crate::BezierAlgebraicChord2,
+    ) -> ExactCurveResult<bool> {
+        let Some(direction) = axis_chord.certified_axis_direction() else {
+            return Ok(false);
+        };
+        let constant_axis = match direction.axis() {
+            Axis2::X => Axis2::Y,
+            Axis2::Y => Axis2::X,
+        };
+        for endpoint in [candidate.start(), candidate.end()] {
+            let order = self.data.policy.strict_predicate_pass(|| {
+                crate::BezierAlgebraicChord2::point_axis_order(
+                    axis_chord.start(),
+                    endpoint,
+                    constant_axis,
+                    &self.data.policy,
+                )
+            });
+            if matches!(
+                self.optional_carrier_predicate(pair, axis_index, order)?,
+                Some(Ordering::Less | Ordering::Greater)
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Compare the chord's retained support with an exact line under strict
+    /// predicates. A proof of coincidence can route a parallel to the overlap
+    /// kernel. Distinct supports settle an authored adjacent pair. A geometric
+    /// decline proves neither, and a resource failure blocks both uses.
+    pub(super) fn chord_line_noncollinearity(
+        &self,
+        pair: &RegionCarrierPair,
+        chord: &crate::BezierAlgebraicChord2,
+        line: &LineSeg2,
+        line_index: usize,
+    ) -> ExactCurveResult<Option<bool>> {
+        self.optional_carrier_predicate(
+            pair,
+            line_index,
+            self.data.policy.strict_predicate_pass(|| {
+                chord.has_non_collinear_support_with_exact_line(line, &self.data.policy)
+            }),
+        )
+    }
+
     /// Intersect represented line segments when the Bézier chart has an affine parameter.
     /// An authored adjacent pair already owns its isolated endpoint contact. A shared
     /// subsegment retains both parameter ranges, their relative traversal and the chord
@@ -1440,7 +1509,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// comparing independently adjoined point-coordinate fields.  The
     /// supporting-line kernel remains the completeness authority: this path
     /// succeeds only when its complete finite contact set matches those
-    /// transported endpoints one-to-one.
+    /// transported endpoints one-to-one. A geometric miss leaves the
+    /// general kernel in charge. Refused work or storage ends discovery
+    /// for this pair before any partial contact list can escape.
     pub(super) fn algebraic_chord_shared_image_endpoint_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -1482,7 +1553,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
             })
         };
 
-        let mut mapped_endpoints = Vec::with_capacity(2);
+        let in_target = |parameter: &CurveParameter2| {
+            self.optional_carrier_predicate(
+                pair,
+                target_index,
+                ExactCurveError::classify_result(parameter_in_carrier(
+                    parameter,
+                    target_carrier,
+                    &self.data.policy,
+                )),
+            )
+        };
+        let mut mapped_endpoints = self.pair_workspace(pair, 2)?;
         for (fragment_index, source_parameter, chord_parameter, point) in [
             (
                 predecessor_fragment,
@@ -1513,59 +1595,52 @@ impl<'a> CurveRegionBooleanContext<'a> {
             };
             let source = RationalBezier2::try_from_subcurve(source_curve)
                 .map_err(|cause| self.invalid(source_index, cause))?;
-            let target_parameter =
-                match RationalBezierOverlapParameterCorrespondence2::map_parameter_between_curves(
+            let Some(Some(target_parameter)) = self.optional_carrier_predicate(
+                pair,
+                source_index,
+                RationalBezierOverlapParameterCorrespondence2::map_parameter_between_curves(
                     &source,
                     target,
                     source_parameter,
                     &self.data.policy,
-                )
-                .map_err(|cause| self.invalid(source_index, cause))?
-                {
-                    Classification::Decided(Some(parameter)) => parameter,
-                    Classification::Decided(None) | Classification::Uncertain(_) => continue,
-                };
-            let target_region_parameter = CurveParameter2::from(target_parameter.clone());
-            match parameter_in_carrier(&target_region_parameter, target_carrier, &self.data.policy)
-            {
-                Ok(true) => mapped_endpoints.push((
-                    target_parameter,
-                    chord_parameter.clone(),
-                    point.clone(),
-                )),
-                Ok(false) | Err(ExactCurveError::Blocked(_)) => {}
-                Err(error) => return Err(error),
+                ),
+            )?
+            else {
+                continue;
+            };
+            if in_target(&CurveParameter2::from(target_parameter.clone()))? == Some(true) {
+                mapped_endpoints.push((target_parameter, chord_parameter.clone(), point.clone()));
             }
         }
         if mapped_endpoints.is_empty() {
             return Ok(None);
         }
 
-        let Some(support_line) = chord
+        let support_line = chord
             .exact_line()
-            .or_else(|| chord.strict_provenance_support_line(&self.data.policy))
+            .or_else(|| chord.strict_provenance_support_line(&self.data.policy));
+        let Some(support_line) = self
+            .optional_pair_decision(pair, Classification::Decided(support_line))?
+            .flatten()
         else {
             return Ok(None);
         };
-        let line_contacts = match target
-            .relation_to_line_with_contacts(&support_line, &self.data.policy)
-        {
-            Classification::Decided(
-                BezierLineContactRelation::ControlHullDisjoint { .. }
-                | BezierLineContactRelation::NoContact,
-            ) => Vec::new(),
-            Classification::Decided(BezierLineContactRelation::Contacts { contacts }) => contacts,
-            Classification::Decided(BezierLineContactRelation::OnSupportingLine)
-            | Classification::Uncertain(_) => return Ok(None),
+        let Some(BezierLineContactRelation::Contacts {
+            contacts: line_contacts,
+        }) = self.optional_pair_decision(
+            pair,
+            target.relation_to_line_with_contacts(&support_line, &self.data.policy),
+        )?
+        else {
+            return Ok(None);
         };
-        let mut finite_contacts = Vec::with_capacity(line_contacts.len());
+        let mut finite_contacts = self.pair_workspace(pair, line_contacts.len())?;
         for contact in line_contacts {
             let parameter = CurveParameter2::from(contact.parameter().clone());
-            match parameter_in_carrier(&parameter, target_carrier, &self.data.policy) {
-                Ok(true) => finite_contacts.push(contact),
-                Ok(false) => {}
-                Err(ExactCurveError::Blocked(_)) => return Ok(None),
-                Err(error) => return Err(error),
+            match in_target(&parameter)? {
+                Some(true) => finite_contacts.push(contact),
+                Some(false) => {}
+                None => return Ok(None),
             }
         }
         if finite_contacts.len() != mapped_endpoints.len() {
@@ -1573,25 +1648,23 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
 
         let chord_is_first = chord_index == pair.first_carrier_index;
-        let mut matched = vec![false; mapped_endpoints.len()];
-        let mut contacts = Vec::with_capacity(finite_contacts.len());
+        // Each neighboring fragment contributes at most one endpoint.
+        let matched = &mut [false; 2][..mapped_endpoints.len()];
+        let mut contacts = self.pair_workspace(pair, finite_contacts.len())?;
         for contact in finite_contacts {
             let mut match_index = None;
             for (index, (parameter, _, _)) in mapped_endpoints.iter().enumerate() {
                 if matched[index] {
                     continue;
                 }
-                match parameter
-                    .same_value(contact.parameter(), &self.data.policy)
-                    .map_err(|cause| self.invalid(target_index, cause))?
-                {
-                    Classification::Decided(true) if match_index.is_none() => {
-                        match_index = Some(index);
-                    }
-                    Classification::Decided(true) | Classification::Uncertain(_) => {
-                        return Ok(None);
-                    }
-                    Classification::Decided(false) => {}
+                match self.optional_carrier_predicate(
+                    pair,
+                    target_index,
+                    parameter.same_value(contact.parameter(), &self.data.policy),
+                )? {
+                    Some(true) if match_index.is_none() => match_index = Some(index),
+                    Some(true) | None => return Ok(None),
+                    Some(false) => {}
                 }
             }
             let Some(match_index) = match_index else {
@@ -1683,14 +1756,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let collinear_support = if let Some(line) =
             regular_component.and_then(BezierParallelRationalComponent2::support_line)
         {
-            let non_collinear = self
-                .data
-                .policy
-                .strict_predicate_pass(|| {
-                    chord.has_non_collinear_support_with_exact_line(line, &self.data.policy)
-                })
-                .map_err(|cause| self.invalid(other_index, cause))?;
-            self.optional_pair_decision(pair, non_collinear)? == Some(false)
+            self.chord_line_noncollinearity(pair, chord, line, other_index)? == Some(false)
         } else {
             false
         };
@@ -3964,9 +4030,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 }
                                 for endpoint in [candidate.start(), candidate.end()] {
                                     if matches!(
-                                        support
-                                            .certified_tangent_side(endpoint, &self.data.policy,),
-                                        Classification::Decided(
+                                        self.optional_pair_decision(
+                                            pair,
+                                            support.certified_tangent_side(
+                                                endpoint,
+                                                &self.data.policy
+                                            )
+                                        )?,
+                                        Some(
                                             crate::classify::LineSide::Left
                                                 | crate::classify::LineSide::Right
                                         )
@@ -3995,7 +4066,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             let tangent_cross = &first_tangent.0 * &second_tangent.1
                                 - &first_tangent.1 * &second_tangent.0;
                             if matches!(
-                                real_sign(&tangent_cross, &self.data.policy),
+                                self.optional_pair_decision(
+                                    pair,
+                                    crate::classify::classified_real_sign(
+                                        &tangent_cross,
+                                        &self.data.policy
+                                    )
+                                )?,
                                 Some(RealSign::Positive | RealSign::Negative)
                             ) {
                                 // Nonparallel straight supports meet exactly
@@ -4012,42 +4089,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             }
                         }
                         if self.authored_carriers_are_adjacent(pair) {
-                            for (axis_chord, candidate) in
-                                [(chord, other_chord), (other_chord, chord)]
-                            {
-                                let Some(direction) = axis_chord.certified_axis_direction() else {
-                                    continue;
-                                };
-                                let constant_axis = match direction.axis() {
-                                    Axis2::X => Axis2::Y,
-                                    Axis2::Y => Axis2::X,
-                                };
-                                let mut certified_noncollinear = false;
-                                for endpoint in [candidate.start(), candidate.end()] {
-                                    match self
-                                        .data
-                                        .policy
-                                        .strict_predicate_pass(|| {
-                                            crate::BezierAlgebraicChord2::point_axis_order(
-                                                axis_chord.start(),
-                                                endpoint,
-                                                constant_axis,
-                                                &self.data.policy,
-                                            )
-                                        })
-                                        .map_err(|cause| self.invalid(chord_index, cause))?
-                                    {
-                                        Classification::Decided(
-                                            std::cmp::Ordering::Less | std::cmp::Ordering::Greater,
-                                        ) => {
-                                            certified_noncollinear = true;
-                                            break;
-                                        }
-                                        Classification::Decided(std::cmp::Ordering::Equal)
-                                        | Classification::Uncertain(_) => {}
-                                    }
-                                }
-                                if certified_noncollinear {
+                            for (index, axis_chord, candidate) in [
+                                (chord_index, chord, other_chord),
+                                (other_index, other_chord, chord),
+                            ] {
+                                if self.axis_supports_differ(pair, index, axis_chord, candidate)? {
                                     #[cfg(feature = "dispatch-trace")]
                                     hyperreal::dispatch_trace::record(
                                         "hypercurve",
@@ -4058,30 +4104,27 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 }
                             }
                         }
-                        let strictly_one_sided = if let Some(line) = other_chord.exact_line() {
-                            self.data
-                                .policy
-                                .strict_predicate_pass(|| {
-                                    chord.is_strictly_one_sided_of_exact_line(
-                                        &line,
-                                        &self.data.policy,
-                                    )
-                                })
-                                .map_err(|cause| self.invalid(chord_index, cause))?
+                        let strictly_one_sided =
+                            |index, candidate: &crate::BezierAlgebraicChord2, line: LineSeg2| {
+                                self.optional_carrier_predicate(
+                                    pair,
+                                    index,
+                                    self.data.policy.strict_predicate_pass(|| {
+                                        candidate.is_strictly_one_sided_of_exact_line(
+                                            &line,
+                                            &self.data.policy,
+                                        )
+                                    }),
+                                )
+                            };
+                        let disjoint = if let Some(line) = other_chord.exact_line() {
+                            strictly_one_sided(chord_index, chord, line)?
                         } else if let Some(line) = chord.exact_line() {
-                            self.data
-                                .policy
-                                .strict_predicate_pass(|| {
-                                    other_chord.is_strictly_one_sided_of_exact_line(
-                                        &line,
-                                        &self.data.policy,
-                                    )
-                                })
-                                .map_err(|cause| self.invalid(other_index, cause))?
+                            strictly_one_sided(other_index, other_chord, line)?
                         } else {
-                            Classification::Decided(false)
+                            None
                         };
-                        if strictly_one_sided == Classification::Decided(true) {
+                        if disjoint == Some(true) {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
                                 "hypercurve",
@@ -4090,95 +4133,72 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             );
                             return Ok(RegionPairResult::empty());
                         }
-                        let intersections = match chord
+                        let relation = chord
                             .chord_intersections(other_chord, &self.data.policy)
-                            .map_err(|cause| self.invalid(chord_index, cause))?
-                        {
-                            Classification::Decided(intersections) => intersections,
+                            .map_err(|cause| self.invalid(chord_index, cause))?;
+                        let mut contacts = Vec::new();
+                        let mut overlaps = Vec::new();
+                        match self.pair_classification(pair, relation)? {
                             Classification::Uncertain(reason) => {
+                                let mut blockers = self.pair_workspace(pair, 1)?;
+                                blockers.push(RegionPairBlocker::Uncertain(reason));
                                 return Ok(RegionPairResult {
-                                    contacts: Vec::new(),
-                                    overlaps: Vec::new(),
-                                    blockers: vec![RegionPairBlocker::Uncertain(reason)],
+                                    contacts,
+                                    overlaps,
+                                    blockers,
                                 });
                             }
-                        };
-                        let (mut contacts, overlaps) = match intersections {
-                            BezierAlgebraicChordPairIntersections2::Contacts(contacts) => (
-                                contacts
-                                    .into_iter()
-                                    .map(|contact| {
-                                        RegionPairContactEvidence::direct(
-                                            CurveParameter2::from_algebraic_chord(
-                                                contact.first_parameter().clone(),
-                                            ),
-                                            CurveParameter2::from_algebraic_chord(
-                                                contact.second_parameter().clone(),
-                                            ),
-                                            Some(contact.point().clone()),
-                                            contact.tangent_cross_sign() != RealSign::Zero,
-                                            Some(contact.tangent_cross_sign()),
-                                        )
-                                    })
-                                    .collect(),
-                                Vec::new(),
-                            ),
-                            BezierAlgebraicChordPairIntersections2::Overlaps(overlaps) => (
-                                Vec::new(),
-                                overlaps
-                                    .into_iter()
-                                    .map(|overlap| {
-                                        let [first_start, first_end] = overlap.first_range();
-                                        let [second_start, second_end] = overlap.second_range();
-                                        CurveIntersectionOverlap2 {
-                                            first_span_index: 0,
-                                            second_span_index: 0,
-                                            endpoint_inclusion: [true, true],
-                                            parameter_correspondence:
-                                                CurveOverlapCorrespondence2::Chords {
-                                                    first: chord.clone(),
-                                                    second: other_chord.clone(),
-                                                    first_range:
-                                                        CurveParameterRange2::new_validated(
-                                                            CurveParameter2::from_algebraic_chord(
-                                                                first_start.clone(),
-                                                            ),
-                                                            CurveParameter2::from_algebraic_chord(
-                                                                first_end.clone(),
-                                                            ),
-                                                        ),
-                                                    second_range:
-                                                        CurveParameterRange2::new_validated(
-                                                            CurveParameter2::from_algebraic_chord(
-                                                                second_start.clone(),
-                                                            ),
-                                                            CurveParameter2::from_algebraic_chord(
-                                                                second_end.clone(),
-                                                            ),
-                                                        ),
-                                                },
-                                            first_range: CurveParameterRange2::new_validated(
-                                                CurveParameter2::from_algebraic_chord(
-                                                    first_start.clone(),
-                                                ),
-                                                CurveParameter2::from_algebraic_chord(
-                                                    first_end.clone(),
-                                                ),
-                                            ),
-                                            second_range: CurveParameterRange2::new_validated(
-                                                CurveParameter2::from_algebraic_chord(
-                                                    second_start.clone(),
-                                                ),
-                                                CurveParameter2::from_algebraic_chord(
-                                                    second_end.clone(),
-                                                ),
-                                            ),
-                                            orientation: overlap.orientation(),
-                                        }
-                                    })
-                                    .collect(),
-                            ),
-                        };
+                            Classification::Decided(
+                                BezierAlgebraicChordPairIntersections2::Contacts(points),
+                            ) => {
+                                contacts = self.pair_workspace(pair, points.len())?;
+                                for contact in points {
+                                    contacts.push(RegionPairContactEvidence::direct(
+                                        CurveParameter2::from_algebraic_chord(
+                                            contact.first_parameter().clone(),
+                                        ),
+                                        CurveParameter2::from_algebraic_chord(
+                                            contact.second_parameter().clone(),
+                                        ),
+                                        Some(contact.point().clone()),
+                                        contact.tangent_cross_sign() != RealSign::Zero,
+                                        Some(contact.tangent_cross_sign()),
+                                    ));
+                                }
+                            }
+                            Classification::Decided(
+                                BezierAlgebraicChordPairIntersections2::Overlaps(spans),
+                            ) => {
+                                overlaps = self.pair_workspace(pair, spans.len())?;
+                                for overlap in spans {
+                                    let [first_start, first_end] = overlap.first_range();
+                                    let [second_start, second_end] = overlap.second_range();
+                                    let first_range = CurveParameterRange2::new_validated(
+                                        CurveParameter2::from_algebraic_chord(first_start.clone()),
+                                        CurveParameter2::from_algebraic_chord(first_end.clone()),
+                                    );
+                                    let second_range = CurveParameterRange2::new_validated(
+                                        CurveParameter2::from_algebraic_chord(second_start.clone()),
+                                        CurveParameter2::from_algebraic_chord(second_end.clone()),
+                                    );
+                                    overlaps.push(CurveIntersectionOverlap2 {
+                                        first_span_index: 0,
+                                        second_span_index: 0,
+                                        endpoint_inclusion: [true, true],
+                                        parameter_correspondence:
+                                            CurveOverlapCorrespondence2::Chords {
+                                                first: chord.clone(),
+                                                second: other_chord.clone(),
+                                                first_range: first_range.clone(),
+                                                second_range: second_range.clone(),
+                                            },
+                                        first_range,
+                                        second_range,
+                                        orientation: overlap.orientation(),
+                                    });
+                                }
+                            }
+                        }
                         if self.authored_carriers_are_adjacent(pair) && overlaps.is_empty() {
                             // Adjacent straight chords have only their already
                             // seeded authored endpoint in common unless they
@@ -4220,16 +4240,25 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                     == Some(boundary.fragments().len())
                                     && other_carrier.fragment_index == 0)
                         });
-                        if subcurve_is_strict_line_image(curve)
+                        let has_line_image = || {
+                            self.optional_carrier_predicate(
+                                pair,
+                                other_index,
+                                subcurve_strict_line_fit(curve),
+                            )
+                            .map(|fit| matches!(fit, Some(BezierLineImageFitRelation::Fit(_))))
+                        };
+                        if has_line_image()?
                             && let (Some(start), Some(end)) = (
                                 self.pair_endpoint(pair, other_carrier, &other_carrier.start)?,
                                 self.pair_endpoint(pair, other_carrier, &other_carrier.end)?,
                             )
                             && let Ok(line) = LineSeg2::try_new(start, end)
-                            && chord
-                                .is_strictly_one_sided_of_exact_line(&line, &self.data.policy)
-                                .map_err(|cause| self.invalid(other_index, cause))?
-                                == Classification::Decided(true)
+                            && self.optional_carrier_predicate(
+                                pair,
+                                other_index,
+                                chord.is_strictly_one_sided_of_exact_line(&line, &self.data.policy),
+                            )? == Some(true)
                         {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
@@ -4244,20 +4273,19 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 other_carrier,
                                 &self.data.policy,
                             )?
-                            && subcurve_is_strict_line_image(curve)
+                            && has_line_image()?
                             && let (Some(start), Some(end)) = (
                                 self.pair_endpoint(pair, other_carrier, &other_carrier.start)?,
                                 self.pair_endpoint(pair, other_carrier, &other_carrier.end)?,
                             )
                             && let Ok(line) = LineSeg2::try_new(start, end)
                         {
-                            if let (
-                                Classification::Decided(Some(chord_direction)),
-                                Some(line_direction),
-                            ) = (
-                                chord
-                                    .axis_direction(&self.data.policy)
-                                    .map_err(|cause| self.invalid(chord_index, cause))?,
+                            if let (Some(Some(chord_direction)), Some(line_direction)) = (
+                                self.optional_carrier_predicate(
+                                    pair,
+                                    chord_index,
+                                    chord.axis_direction(&self.data.policy),
+                                )?,
                                 exact_axis_aligned_line_direction(&line),
                             ) && chord_direction.axis() != line_direction.axis()
                             {
@@ -4269,27 +4297,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 );
                                 return Ok(RegionPairResult::empty());
                             }
-                            match self
-                                .data
-                                .policy
-                                .strict_predicate_pass(|| {
-                                    chord.has_non_collinear_support_with_exact_line(
-                                        &line,
-                                        &self.data.policy,
-                                    )
-                                })
-                                .map_err(|cause| self.invalid(other_index, cause))?
+                            if self.chord_line_noncollinearity(pair, chord, &line, other_index)?
+                                == Some(true)
                             {
-                                Classification::Decided(true) => {
-                                    #[cfg(feature = "dispatch-trace")]
-                                    hyperreal::dispatch_trace::record(
-                                        "hypercurve",
-                                        "algebraic-chord-pair",
-                                        "adjacent-exact-line-complete",
-                                    );
-                                    return Ok(RegionPairResult::empty());
-                                }
-                                Classification::Decided(false) | Classification::Uncertain(_) => {}
+                                #[cfg(feature = "dispatch-trace")]
+                                hyperreal::dispatch_trace::record(
+                                    "hypercurve",
+                                    "algebraic-chord-pair",
+                                    "adjacent-exact-line-complete",
+                                );
+                                return Ok(RegionPairResult::empty());
                             }
                         }
                         if let Some(result) = self.algebraic_chord_linear_bezier_pair_result(
@@ -4302,14 +4319,15 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             return Ok(result);
                         }
                         if let Some((_, circle)) = retained_circular_support(curve)
-                            && chord
-                                .certifiably_disjoint_from_circle_bounds(
+                            && self.optional_carrier_predicate(
+                                pair,
+                                other_index,
+                                chord.certifiably_disjoint_from_circle_bounds(
                                     &circle.center,
                                     &circle.radius_squared,
                                     &self.data.policy,
-                                )
-                                .map_err(|cause| self.invalid(other_index, cause))?
-                                == Classification::Decided(true)
+                                ),
+                            )? == Some(true)
                         {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
@@ -4356,14 +4374,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         })? {
                             return Ok(result);
                         }
-                        let one_sided = chord
-                            .rational_control_hull_is_strictly_one_sided(
+                        if self.optional_carrier_predicate(
+                            pair,
+                            other_index,
+                            chord.rational_control_hull_is_strictly_one_sided(
                                 &rational,
                                 &other_carrier.range(),
                                 &self.data.policy,
-                            )
-                            .map_err(|cause| self.invalid(other_index, cause))?;
-                        if one_sided == Classification::Decided(true) {
+                            ),
+                        )? == Some(true)
+                        {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
                                 "hypercurve",
