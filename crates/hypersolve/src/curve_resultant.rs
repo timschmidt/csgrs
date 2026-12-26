@@ -74,6 +74,41 @@ impl BivariatePolynomial {
         Self { coefficients }
     }
 
+    /// Copy each row without padding or removing high zeros.
+    /// A refused table or row drops the entire partial copy.
+    pub(crate) fn copy_coefficients(
+        &self,
+    ) -> Result<Vec<Vec<Real>>, std::collections::TryReserveError> {
+        let mut rows = reserved_row(self.coefficients.len())?;
+        for row in &self.coefficients {
+            rows.push(crate::root_isolation::copy_row(row)?);
+        }
+        Ok(rows)
+    }
+
+    /// Prove that this polynomial is a multiple of a nonzero divisor
+    /// under STRICT, without storing the quotient. A proof lets a caller
+    /// certify zero on every selected branch of the divisor.
+    ///
+    /// A zero divisor, unresolved inverse or failed division gives
+    /// `Predicate`. This gives no sign at a particular root. Unavailable
+    /// coefficient rows give `StorageUnavailable`. An exhausted scope
+    /// gives `BudgetExhausted`. Scalar allocations are separate.
+    pub fn certify_multiple_of(&self, divisor: &Self) -> Classification<()> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        let proof = divide_bivariate_into(self, divisor, None);
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        match proof {
+            Ok(true) => Classification::Decided(()),
+            Ok(false) => Classification::Uncertain(UncertaintyReason::Predicate),
+            Err(_) => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+        }
+    }
+
     /// Substitutes independent affine maps into both parameter axes.
     ///
     /// Returns `P(first_scale*x + first_offset, second_scale*y + second_offset)`
@@ -4116,16 +4151,15 @@ pub fn primitive_bivariate_fiber_component_exact(
 /// Returns the monic exact GCD of two univariate polynomials.
 ///
 /// Coefficients are in ascending power order. The Euclidean/subresultant
-/// package uses only exact `Real` arithmetic and the `STRICT` zero predicate;
-/// a coefficient that cannot be decided exactly makes the operation
-/// unsupported rather than approximate.
+/// package uses exact `Real` arithmetic and the `STRICT` zero predicate.
+/// `None` includes both undecided coefficients and unavailable work rows.
 pub fn greatest_common_divisor_univariate_polynomials_exact(
     left: &[Real],
     right: &[Real],
 ) -> Option<Vec<Real>> {
     polynomial_gcd(
-        left.to_vec(),
-        right.to_vec(),
+        crate::root_isolation::copy_row(left).ok()?,
+        crate::root_isolation::copy_row(right).ok()?,
         hyperlimit::PredicatePolicy::STRICT,
     )
 }
@@ -4134,12 +4168,13 @@ pub fn greatest_common_divisor_univariate_polynomials_exact(
 ///
 /// Coefficients are in ascending power order. Division uses the canonical
 /// exact `Real` field and accepts the quotient only when every remainder
-/// coefficient is certified zero under `STRICT`.
+/// coefficient is certified zero under `STRICT`. A zero divisor,
+/// undecided or nonzero remainder, or unavailable row gives `None`.
 pub fn divide_univariate_polynomial_exact(
     dividend: &[Real],
     divisor: &[Real],
 ) -> Option<Vec<Real>> {
-    divide_polynomial_exact(dividend.to_vec(), divisor)
+    divide_polynomial_exact(crate::root_isolation::copy_row(dividend).ok()?, divisor)
 }
 
 /// Returns the exact quotient when one bivariate polynomial divides another.
@@ -4150,36 +4185,73 @@ pub fn divide_univariate_polynomial_exact(
 /// ordinary inverse first, then a `STRICT` nonzero proof when needed. Each
 /// leading coefficient cancels by construction, so long division cannot
 /// repeatedly expand the same exact zero. A zero divisor is rejected; a zero
-/// dividend has the canonical zero quotient.
+/// dividend has the canonical zero quotient. An unavailable input or
+/// work row also gives `None`. To test a multiple without collecting
+/// a quotient, use [`BivariatePolynomial::certify_multiple_of`].
 pub fn divide_bivariate_polynomial_exact(
     dividend: &BivariatePolynomial,
     divisor: &BivariatePolynomial,
 ) -> Option<BivariatePolynomial> {
-    let divisor = canonical_exact_bivariate(divisor.coefficients.clone());
-    let (divisor_first_power, divisor_second_power, divisor_leading) =
-        leading_bivariate_term(&divisor.coefficients)?;
-    let divisor_leading_reciprocal = strict_reciprocal(&divisor_leading)?;
-    let mut remainder = canonical_exact_bivariate(dividend.coefficients.clone()).coefficients;
-    let mut quotient = Vec::<Vec<Real>>::new();
+    let mut quotient = Vec::new();
+    if !divide_bivariate_into(dividend, divisor, Some(&mut quotient)).ok()? {
+        return None;
+    }
+    trim_bivariate_rows(&mut quotient);
+    if quotient.is_empty() {
+        quotient.try_reserve_exact(1).ok()?;
+        quotient.push(crate::root_isolation::copy_row(&[Real::zero()]).ok()?);
+    }
+    Some(BivariatePolynomial::new(quotient))
+}
+
+/// Cancel leading terms in lexicographic order. Store their scales
+/// only for a requested quotient. A false result declines the proof,
+/// including when the leading inverse cannot be certified. The caller
+/// discards the partial quotient on every unsuccessful exit.
+fn divide_bivariate_into(
+    dividend: &BivariatePolynomial,
+    divisor: &BivariatePolynomial,
+    mut quotient: Option<&mut Vec<Vec<Real>>>,
+) -> Result<bool, std::collections::TryReserveError> {
+    let mut divisor = divisor.copy_coefficients()?;
+    trim_bivariate_rows(&mut divisor);
+    let Some((divisor_first_power, divisor_second_power, divisor_leading)) =
+        leading_bivariate_term(&divisor)
+    else {
+        return Ok(false);
+    };
+    let Some(divisor_leading_reciprocal) = strict_reciprocal(&divisor_leading) else {
+        return Ok(false);
+    };
+    let mut remainder = dividend.copy_coefficients()?;
+    trim_bivariate_rows(&mut remainder);
     while let Some((first_power, second_power, leading)) = leading_bivariate_term(&remainder) {
         if first_power < divisor_first_power || second_power < divisor_second_power {
-            return None;
+            return Ok(false);
         }
         let quotient_first_power = first_power - divisor_first_power;
         let quotient_second_power = second_power - divisor_second_power;
         let scale = leading * &divisor_leading_reciprocal;
-        if quotient.len() <= quotient_first_power {
-            quotient.resize_with(quotient_first_power + 1, Vec::new);
+        if let Some(quotient) = quotient.as_deref_mut() {
+            if quotient.len() <= quotient_first_power {
+                quotient.try_reserve(quotient_first_power + 1 - quotient.len())?;
+                quotient.resize_with(quotient_first_power + 1, Vec::new);
+            }
+            let row = &mut quotient[quotient_first_power];
+            if row.len() <= quotient_second_power {
+                row.try_reserve(quotient_second_power + 1 - row.len())?;
+                row.resize_with(quotient_second_power + 1, Real::zero);
+            }
+            row[quotient_second_power] += &scale;
         }
-        if quotient[quotient_first_power].len() <= quotient_second_power {
-            quotient[quotient_first_power].resize_with(quotient_second_power + 1, Real::zero);
-        }
-        quotient[quotient_first_power][quotient_second_power] += &scale;
-        for (divisor_first, row) in divisor.coefficients.iter().enumerate() {
+        for (divisor_first, row) in divisor.iter().enumerate() {
+            // A trailing row may have acquired a zero proof since trimming.
             let target_first = quotient_first_power + divisor_first;
             if remainder.len() <= target_first {
+                remainder.try_reserve(target_first + 1 - remainder.len())?;
                 remainder.resize_with(target_first + 1, Vec::new);
             }
+            let target = &mut remainder[target_first];
             for (divisor_second, coefficient) in row.iter().enumerate() {
                 if (divisor_first, divisor_second) == (divisor_first_power, divisor_second_power)
                     || exact_real_is_zero(coefficient)
@@ -4187,17 +4259,18 @@ pub fn divide_bivariate_polynomial_exact(
                     continue;
                 }
                 let target_second = quotient_second_power + divisor_second;
-                if remainder[target_first].len() <= target_second {
-                    remainder[target_first].resize_with(target_second + 1, Real::zero);
+                if target.len() <= target_second {
+                    target.try_reserve(target_second + 1 - target.len())?;
+                    target.resize_with(target_second + 1, Real::zero);
                 }
-                remainder[target_first][target_second] -= &scale * coefficient;
+                target[target_second] -= &scale * coefficient;
             }
         }
         // This coefficient cancels by construction. Publishing that identity
         // avoids re-proving `(a / b) * b == a` from an expanded exact DAG.
         remainder[first_power][second_power] = Real::zero();
     }
-    Some(canonical_exact_bivariate(quotient))
+    Ok(true)
 }
 
 /// Find the greatest exponent pair in lexicographic order whose coefficient has no zero
@@ -4522,18 +4595,40 @@ fn divide_bivariate_by_axis(
 
 /// Return the strict field quotient only after the full remainder has a zero proof.
 fn divide_polynomial_exact(dividend: Vec<Real>, divisor: &[Real]) -> Option<Vec<Real>> {
+    divide_polynomial_for_proof(dividend, divisor).ok()
+}
+
+/// Divide in ascending powers, preserving a refused quotient row for
+/// callers that must stop before fallback. An unproved or nonzero
+/// remainder declines the exact quotient.
+pub(crate) fn divide_polynomial_for_proof(
+    dividend: Vec<Real>,
+    divisor: &[Real],
+) -> Result<Vec<Real>, SturmError> {
     let (quotient, remainder) = polynomial_div_rem_borrowed_divisor(
         dividend,
         divisor,
         hyperlimit::PredicatePolicy::STRICT,
     )?;
-    exact_polynomial_is_zero(&remainder).then_some(quotient)
+    exact_polynomial_is_zero(&remainder)
+        .then_some(quotient)
+        .ok_or(SturmError::Undecided)
 }
 
 /// Trim certified zero row tails and trailing empty rows, preserving a single stored zero
 /// for the identically zero grid.
 fn canonical_exact_bivariate(mut coefficients: Vec<Vec<Real>>) -> BivariatePolynomial {
-    for row in &mut coefficients {
+    trim_bivariate_rows(&mut coefficients);
+    if coefficients.is_empty() {
+        coefficients.push(vec![Real::zero()]);
+    }
+    BivariatePolynomial::new(coefficients)
+}
+
+/// Remove proved zero tails in both variables. An empty vector
+/// denotes zero during long division and needs no replacement row.
+fn trim_bivariate_rows(coefficients: &mut Vec<Vec<Real>>) {
+    for row in coefficients.iter_mut() {
         while row.last().is_some_and(exact_real_is_zero) {
             row.pop();
         }
@@ -4541,10 +4636,6 @@ fn canonical_exact_bivariate(mut coefficients: Vec<Vec<Real>>) -> BivariatePolyn
     while coefficients.last().is_some_and(Vec::is_empty) {
         coefficients.pop();
     }
-    if coefficients.is_empty() {
-        coefficients.push(vec![Real::zero()]);
-    }
-    BivariatePolynomial::new(coefficients)
 }
 
 /// Trim certified zero row tails and trailing empty rows and planes, retaining a scalar

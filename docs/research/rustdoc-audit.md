@@ -60225,6 +60225,138 @@ Local evidence branch `rustdoc-fiber-relations-20261225` at
 `docs/evidence/2026-12-25-fiber-relations`
 (142 files, 949,208 bytes, digest `6b18ff6a441105e249681fc5b4778c96da16d58f20371d062d13ae4d5cb27730`).
 
+## Selected fiber images and quotient proofs (25 December 2026)
+
+**Scope.** At `5aeec71f192bfc315fd7a3c39e85f99d3d7ecc72` followed
+the selected fiber ratio and saturation paths through Hypersolve
+and their Hypercurve consumers under P4–P6, P8–P11, P14, P19–P20
+and P35–P37. This covers the changed functions and tests in
+`represented_root.rs`, `curve_resultant.rs`, `root_isolation.rs`,
+`algebraic_fiber.rs`, `tensor_sign_storage.rs`, `selected_fiber.rs`,
+`fiber_sign.rs`, the two solver test modules, the selected fiber
+budget tests and the allocation probe in `k06_selected_field_bench.rs`.
+Read the corresponding coordinate and factor uses in
+`parallel/point.rs`, `parallel.rs` and `cusp_overlap.rs`. These
+are partial reviews.
+
+**Reproduction.** A cancelled constant ratio returned one. The
+output product and padded difference could report unsupported
+geometry after a storage refusal, as could a coefficient limit.
+Failed GCD preparation could silently select the general eliminator.
+A saturation sign refusal after a successful global projection
+could become `Decided(None)`.
+On the native saturation fixture, refusing successive matching
+allocations also exposed aborts during rational subresultant import
+and incidence copying. On WASI the same investigation reached an
+allocating derivative. The tests measure preceding matching requests
+when the projection or proof prefix varies with pointer width.
+
+**Contract.** Preserve both independent division attempts on ordinary
+algebraic decline. Propagate refused GCD inputs, quotient rows and
+tensor construction, including the output axis. Validate a cancelled
+factor at the original selected root before using either quotient.
+Move reduced rows into tensors of shape `[length, 1]`. Stop on a
+refused singleton, candidate list or saturation sign. A zero or
+unresolved factor still rules out using the saturated eliminant at
+that selection. A declined rational specialization still permits the
+general local algorithm. A refused import, derivative or checked
+Sturm row stops the attempt.
+
+`BivariatePolynomial::certify_multiple_of` shares strict lexicographic
+division with the exact quotient API. Only a proved multiple of a
+nonzero divisor certifies incidence at an admitted root. A zero
+divisor or unproved remainder leaves the ordinary sign path available.
+The proof skips storing quotient coefficients. The optional quotient
+and GCD APIs still return `None` when their work rows are unavailable.
+Scalar arithmetic, normalization, integer subresultant output, shared
+owners and caches can allocate separately. There is no total memory
+or work bound.
+
+**Permanent witnesses.** Eight `ratio_relation_*` tests cover the
+two seventh-power images at x⁷ = 2, the nine-bit guard for 256z = x²
+at x³ = 2, cancellation and output rank, the original pole guard,
+GCD and quotient storage, rational import, the Sturm derivative and
+the strict multiple proof. Retries check z⁷ = 32, 32z⁷ = 1 and
+4,194,304z³ = 1. The count witnesses use x⁶ − 1 and x⁵ − 1 with
+one common positive root and two real roots of the first polynomial.
+Two existing generators now check the proof on exact products and
+constant perturbations as well as the quotient.
+
+Three `selected_image_storage_*` tests exercise z = α⁵ for 2α⁷ = 1,
+the saturated relation (u + 1)(z − u) and the singleton image 1/1.
+For (u − α)(u + 1)² with 2α² = 1 the relation vanishes identically
+at −1, while the α branch retains 2z² − 1. A refused factor sign
+must remain distinguishable from the proved exceptional branch.
+
+**Cost.** The release comparison matched complete debug reports
+and dispatch traces for six strict tensor ratios, a full quotient
+and both policies on a common-root count and a saturated projection.
+On the separate positive multiple witness the result stayed true.
+Omitting quotient assembly removed two exact rational additions and
+five zero constructors. See the [tradeoff entry](feature-tradeoffs.md#selected-fiber-images-and-quotient-proofs-25-december-2026)
+for allocation and development probe sizes.
+
+Median µs for three completed calls including destruction over 30
+alternating pairs on CPU 13 follow. Other builds ran concurrently.
+These observations do not establish a speedup.
+
+| Workload | Parent | Revised |
+| --- | ---: | ---: |
+| Constant | 24.33 | 25.13 |
+| Fifth power | 326.70 | 325.14 |
+| Reciprocal | 328.66 | 326.03 |
+| Common factor | 477.76 | 476.47 |
+| Exact reduction | 939.89 | 935.97 |
+| Pole | 269.64 | 270.05 |
+| Common root, strict | 194.41 | 192.82 |
+| Projection, strict | 759.55 | 742.17 |
+| Common root, approximate policy | 191.64 | 189.59 |
+| Projection, approximate policy | 741.50 | 722.27 |
+| Full quotient | 4.76 | 4.67 |
+| Multiple proof | 4.60 | 3.60 |
+
+**Inventory.** Literal documentation rose from 100,096 of 101,857
+parsed declarations to 100,114 of 101,875. All 1,249 local declarations
+passed. The changed files contain 1,517 literal entries and 12 module
+targets. The unchanged 1,761 exceptions comprise 1,758 module links to
+1,451 files with inner docs and three README inclusions. Removing
+`polynomial_div_rem_trimmed` reduced the candidate count in these files
+from 457 to 456. Two scans agreed, retaining all 439 manual reviews. All 13
+interval inventory tests passed.
+
+Expanded inventories found documented descriptions for all 717
+Hypersolve library tests, 109 tensor storage tests and 3,124
+Hypercurve library tests. Field checks covered 2,279, 11 and 3,464
+local fields respectively. The raw private pages still lack prose
+for 202, three and 110 compiler-generated Eq witnesses. Annotated
+companions cover 1,710, 15 and 1,784 derived methods respectively.
+Checked 78 rendered passages and 11 expanded test descriptions.
+
+**Checks.** Used
+`cargo test --frozen --all-features -p hypersolve --lib --tests` and the corresponding `--doc` run. The scripts
+`locked-curve.sh`, `locked-release.sh`, `locked-minimal.sh`,
+`locked-lint.sh` and `wasi-check.sh` in the evidence record give the
+remaining commands and filters. Hypersolve passed 2,153 all-feature native tests, 21
+doctests, 114 selected release tests, 97 default-feature storage
+tests and 109 WASI storage tests. Hypercurve passed 105 integration
+tests and 36 distinct selected unit tests with all features. The
+three new unit tests also passed with default features and on WASI.
+Formatting, all-feature Clippy for all Hypersolve targets and the
+Hypercurve library and tests, checks of 69 solver and 14 curve fuzz
+binaries and all-feature library checks for Hyperpath, HyperBREP and
+csgrs passed. The owner waived the full workflow matrix.
+
+Private Rustdoc with warnings denied passed with all features and
+without default features. Link checks covered 2,341 and 2,182
+Hypersolve pages and 4,077 and 3,724 Hypercurve pages respectively.
+The hidden builds passed link checks on 2,439 solver, 4,773 curve
+and 64 tensor storage pages.
+
+Local evidence branch `rustdoc-fiber-images-20261225` at
+`11136748ac15ee56970ba2bae49e5c2d9ce58403` retains
+`docs/evidence/2026-12-25-fiber-images`
+(156 files, 1,384,398 bytes, digest `50fa44f282f17c33293e7e5feacf49c5407d6fcb649de3430621da504056fabc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -60712,9 +60844,9 @@ outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Follow [selected fiber relations and minors](#selected-fiber-relations-and-minors-25-december-2026)
 through local root copies, sign and inverse caches and the primitive
-content GCD and division routines. Trace storage outcomes after
-`represented_tensor_ratio` and saturation factor signs in
-`crates/hypercurve/src/bezier_offset/selected_fiber.rs`. Continue with mixed selected-fiber and recursive parameter order. Check refusal
+content GCD and division routines. Follow [selected fiber images](#selected-fiber-images-and-quotient-proofs-25-december-2026)
+through the parallel coordinate tensor fallbacks, local root cache
+copies, integer subresultant output and interpolation scratch. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers
 of PCB geometry as their owning modules are audited. Review the other interactive demo
 entry points and their handling of startup, projection and context loss.

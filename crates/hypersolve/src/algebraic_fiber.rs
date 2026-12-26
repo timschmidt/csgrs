@@ -837,7 +837,8 @@ pub struct AlgebraicFiberRootIsolationReport {
 /// selected root, reduced modulo its defining polynomial after every
 /// operation. Sturm's theorem then counts distinct roots, so an isolated root
 /// of even multiplicity is retained instead of being missed by an endpoint
-/// sign-change test.
+/// sign-change test. A refused derivative or specialized subresultant row
+/// leaves the count absent with status `StorageUnavailable`.
 pub fn count_bivariate_fiber_roots_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -4216,60 +4217,86 @@ fn prepare_local_open_interval_root_count(
 /// its leading coefficients. Exact polynomial division commutes with this
 /// specialization while its divisors remain nonzero; a whole zero row proves
 /// termination. A nonzero row losing degree retains the general field path.
+/// Refused rows and work limits stop before the field fallback. Merge
+/// strict sign evidence only after accepting the entire required prefix.
 fn rational_local_subresultant_rows(
     first: &[LocalFieldElement],
     second: &[LocalFieldElement],
     field: &mut LocalAlgebraicField,
-) -> Option<Vec<Vec<LocalFieldElement>>> {
+) -> Result<Option<Vec<Vec<LocalFieldElement>>>, LocalFieldError> {
     if first
         .iter()
         .chain(second)
         .any(|coefficient| coefficient.denominator.is_some())
     {
-        return None;
+        return Ok(None);
     }
-    let coefficients = |polynomial: &[LocalFieldElement]| {
-        polynomial
-            .iter()
-            .map(|coefficient| coefficient.numerator.clone())
-            .collect::<Vec<_>>()
-    };
-    let mut proof = LocalAlgebraicField::new(&field.root, PredicatePolicy::STRICT).ok()?;
-    if first.last()?.is_zero(&mut proof).ok()? {
-        return None;
-    }
-    let mut sequence = Vec::new();
-    crate::integer_interpolation::rational_fiber_subresultants(
-        &coefficients(first),
-        &coefficients(second),
-        |row| {
-            let degree = row.len();
-            let mut row = row
-                .into_iter()
-                .map(|coefficient| LocalFieldElement::from_polynomial(coefficient, &proof))
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
-            trim_local_polynomial(&mut row, &mut proof).ok()?;
-            if local_polynomial_is_zero(&row, &mut proof).ok()? {
-                return (!sequence.is_empty()).then_some(false);
+    let mut build = || {
+        let mut proof = LocalAlgebraicField::new(&field.root, PredicatePolicy::STRICT)?;
+        if first
+            .last()
+            .ok_or(LocalFieldError::Undecided)?
+            .is_zero(&mut proof)?
+        {
+            return Err(LocalFieldError::Undecided);
+        }
+        let coefficients = |polynomial: &[LocalFieldElement]| -> Result<_, TryReserveError> {
+            let mut rows = reserved_row(polynomial.len())?;
+            for coefficient in polynomial {
+                rows.push(crate::root_isolation::copy_row(&coefficient.numerator)?);
+            }
+            Ok(rows)
+        };
+        let mut sequence = Vec::new();
+        let mut retain = |coefficients: Vec<Vec<Real>>| {
+            let degree = coefficients.len();
+            let mut row = reserved_row(degree)?;
+            for coefficient in coefficients {
+                row.push(LocalFieldElement::from_polynomial(coefficient, &proof)?);
+            }
+            trim_local_polynomial(&mut row, &mut proof)?;
+            if local_polynomial_is_zero(&row, &mut proof)? {
+                return (!sequence.is_empty())
+                    .then_some(false)
+                    .ok_or(LocalFieldError::Undecided);
             }
             if row.len() != degree {
-                return None;
+                return Err(LocalFieldError::Undecided);
             }
+            sequence.try_reserve(1)?;
             sequence.push(row);
-            Some(true)
-        },
-    )?;
-    // Keep prior inverses and sign evidence; place the new STRICT decisions
-    // first when an earlier policy-dependent query used the same polynomial.
-    proof
-        .signed_polynomials
-        .append(&mut field.signed_polynomials);
-    field.signed_polynomials = proof.signed_polynomials;
-    field.root = proof.root;
-    field.refinement_steps += proof.refinement_steps;
-    field.observe_certainty(proof.certainty);
-    Some(sequence)
+            Ok(true)
+        };
+        // Integer interpolation distinguishes stopping from declining.
+        // Preserve the field's reason when the callback declines a row.
+        let mut failure = LocalFieldError::Undecided;
+        crate::integer_interpolation::rational_fiber_subresultants(
+            &coefficients(first)?,
+            &coefficients(second)?,
+            |row| retain(row).inspect_err(|error| failure = *error).ok(),
+        )
+        .ok_or(failure)?;
+        proof
+            .signed_polynomials
+            .try_reserve(field.signed_polynomials.len())?;
+        // Keep prior inverses and sign evidence; place the new STRICT decisions
+        // first when an earlier policy-dependent query used the same polynomial.
+        proof
+            .signed_polynomials
+            .append(&mut field.signed_polynomials);
+        field.signed_polynomials = proof.signed_polynomials;
+        field.root = proof.root;
+        field.refinement_steps += proof.refinement_steps;
+        field.observe_certainty(proof.certainty);
+        Ok(sequence)
+    };
+    match build() {
+        Ok(sequence) => Ok(Some(sequence)),
+        Err(error @ (LocalFieldError::StorageUnavailable | LocalFieldError::BudgetExhausted)) => {
+            Err(error)
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// Build a signed Sturm chain in the selected field, trying a rational subresultant sequence before local division.
@@ -4278,7 +4305,7 @@ fn local_sturm_sequence(
     field: &mut LocalAlgebraicField,
 ) -> Result<Vec<Vec<LocalFieldElement>>, LocalFieldError> {
     let second = derivative_local_polynomial(&first, field)?;
-    if let Some(mut rows) = rational_local_subresultant_rows(&first, &second, field) {
+    if let Some(mut rows) = rational_local_subresultant_rows(&first, &second, field)? {
         // With consecutive degrees, every Brown PRS divisor is a square.
         // The signed Sturm rows therefore have signs +,-,-,+,+,-,-,...
         // after F. Degree gaps retain the general signed field sequence.
@@ -4294,12 +4321,13 @@ fn local_sturm_sequence(
                     }
                 }
             }
-            let mut sequence = vec![first];
+            let mut sequence = reserved_row(rows.len() + 1)?;
+            sequence.push(first);
             sequence.extend(rows);
             return Ok(sequence);
         }
     }
-    let mut sequence = vec![first, second];
+    let mut sequence = fiber_row([first, second])?;
     loop {
         let Some(last) = sequence.last() else {
             return Err(LocalFieldError::Undecided);
@@ -4307,10 +4335,7 @@ fn local_sturm_sequence(
         if last.len() == 1 {
             break;
         }
-        let previous = sequence
-            .get(sequence.len() - 2)
-            .cloned()
-            .ok_or(LocalFieldError::Undecided)?;
+        let previous = copy_local_polynomial(&sequence[sequence.len() - 2])?;
         let mut remainder = local_polynomial_remainder(previous, last, field)?;
         if remainder.len() == 1 && remainder[0].is_zero(field)? {
             break;
@@ -4327,6 +4352,7 @@ fn local_sturm_sequence(
             Ordering::Greater => Real::one(),
             Ordering::Equal => return Err(LocalFieldError::DivisionByZero),
         };
+        sequence.try_reserve(1)?;
         sequence.push(normalize_local_polynomial(remainder, leading, field)?);
     }
     Ok(sequence)
@@ -4482,29 +4508,23 @@ fn fiber_coefficient_polynomials(
             }
             Ok(rows)
         }
-        CurveResultantParameter::Second => {
-            let mut rows = reserved_row(coefficients.len())?;
-            for row in coefficients {
-                rows.push(crate::root_isolation::copy_row(row)?);
-            }
-            Ok(rows)
-        }
+        CurveResultantParameter::Second => polynomial.copy_coefficients(),
     }
 }
 
-/// Differentiate in the fiber parameter, leaving coefficients in the selected base field. A constant gives one zero coefficient.
+/// Differentiate in the fiber parameter, keeping the selected base
+/// field. Reserve the derivative before scaling. A constant gives a
+/// single zero. A refused row stops the Sturm proof before counting.
 fn derivative_local_polynomial(
     polynomial: &[LocalFieldElement],
     field: &LocalAlgebraicField,
 ) -> Result<Vec<LocalFieldElement>, LocalFieldError> {
-    let mut derivative = polynomial
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(power, coefficient)| coefficient.scale(&Real::from(power as u64), field))
-        .collect::<Result<Vec<_>, _>>()?;
-    if derivative.is_empty() {
-        derivative.push(LocalFieldElement::zero());
+    if polynomial.len() <= 1 {
+        return local_image_polynomial_zero().map_err(Into::into);
+    }
+    let mut derivative = reserved_row(polynomial.len() - 1)?;
+    for (power, coefficient) in polynomial.iter().enumerate().skip(1) {
+        derivative.push(coefficient.scale(&Real::from(power as u64), field)?);
     }
     Ok(derivative)
 }
@@ -4526,7 +4546,7 @@ fn local_polynomial_greatest_common_divisor(
     if first.len() < second.len() {
         std::mem::swap(&mut first, &mut second);
     }
-    if let Some(mut rows) = rational_local_subresultant_rows(&first, &second, field)
+    if let Some(mut rows) = rational_local_subresultant_rows(&first, &second, field)?
         && let Some(last) = rows.pop()
     {
         return Ok(last);

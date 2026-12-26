@@ -1186,6 +1186,290 @@ fn rational_horner_dispatch_counts() {
     }
 }
 
+/// For x⁷ = 2, z = x⁵ and z = 1/x⁵ require twelve slots
+/// in the padded difference and the product, respectively.
+/// The unique real solutions satisfy z⁷ = 32 and 32z⁷ = 1.
+#[test]
+fn ratio_relation_storage_stops_before_elimination() {
+    let sources = [support::root(
+        &[-2, 0, 0, 0, 0, 0, 0, 1],
+        Real::one(),
+        Real::from(2),
+    )];
+    let fifth = on_axis(2, 0, ints(&[0, 0, 0, 0, 0, 1]));
+    let one = on_axis(2, 0, ints(&[1]));
+    for (n, d, constant, leading) in [(&fifth, &one, 32, 1), (&one, &fifth, 1, 32)] {
+        let run = || hypersolve::represented_tensor_ratio(n, d, &sources);
+        assert_eq!(
+            refuse_row::<Real, _>(12, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let Classification::Decided(image) = run() else {
+            panic!("a fresh attempt must select the real seventh root")
+        };
+        support::assert_selects_root_of(
+            &image,
+            &support::q(constant, leading).root_n(7).unwrap(),
+            &[-constant, 0, 0, 0, 0, 0, 0, leading as i64],
+        );
+    }
+}
+
+/// For x = ∛2, the relation (256z − x²) has a ten-bit
+/// denominator multiplier. The coefficient guard precedes elimination.
+#[test]
+fn ratio_relation_coefficient_limit_is_explicit() {
+    use hypersolve::work_budget::{WorkKind, with_coefficient_bit_limit};
+    let sources = [support::cbrt2()];
+    let n = on_axis(2, 0, ints(&[0, 0, 1]));
+    let d = on_axis(2, 0, ints(&[256]));
+    let run = || hypersolve::represented_tensor_ratio(&n, &d, &sources);
+    let denied = with_coefficient_bit_limit(9, || {
+        assert_eq!(
+            run(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::CoefficientGrowth
+    );
+    let Classification::Decided(image) = run() else {
+        panic!("the unrestricted image must exist")
+    };
+    support::assert_selects_root_of(
+        &image,
+        &support::q(1, 4_194_304).root_n(3).unwrap(),
+        &[-1, 0, 0, 4_194_304],
+    );
+}
+
+/// A cancelled scope cannot certify 1/1 by scalar cancellation.
+/// With six source axes the same ratio needs a seventh axis for z.
+#[test]
+fn ratio_relation_constant_guards() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let token = CancellationToken::new();
+    let sources = [sqrt2()];
+    let one = on_axis(2, 0, ints(&[1]));
+    let run = || hypersolve::represented_tensor_ratio(&one, &one, &sources);
+    token.cancel();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert_eq!(
+            run(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let expected = Classification::Decided(support::exact(&Real::one()));
+    assert_eq!(run(), expected);
+    let sources = vec![sqrt2(); 6];
+    let one = on_axis(7, 0, ints(&[1]));
+    let run = || hypersolve::represented_tensor_ratio(&one, &one, &sources);
+    assert_eq!(
+        refuse_row::<usize, _>(7, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let Classification::Decided(value) = run() else {
+        panic!("missing constant image")
+    };
+    assert_eq!(value.exact_point_witness(), Some(&Real::one()));
+}
+
+/// Cancelling x + 1 at positive √2 requires a nonzero proof.
+/// A refusal while lifting the common factor leaves the pole guard intact.
+#[test]
+fn ratio_relation_common_factor_needs_storage() {
+    let sources = [sqrt2()];
+    let factor = on_axis(2, 0, ints(&[1, 1]));
+    let run = || hypersolve::represented_tensor_ratio(&factor, &factor, &sources);
+    assert_eq!(
+        refuse_row::<usize, _>(2, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    for skip in 0..2 {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(2, skip, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    assert_eq!(run(), Classification::Decided(support::exact(&Real::one())));
+    let vanishing = on_axis(2, 0, ints(&[-2, 0, 1]));
+    assert_eq!(
+        hypersolve::represented_tensor_ratio(&vanishing, &vanishing, &sources),
+        Classification::Uncertain(UncertaintyReason::Boundary)
+    );
+}
+
+/// Refuse the input copies for GCD and division, then the five-entry
+/// quotient of (x⁵ + x⁴)/(x + 1). At x = √2 a retry must recover 4.
+#[test]
+fn ratio_relation_exact_division_rows() {
+    let left = ints(&[0, 0, 0, 0, 1, 1]);
+    let right = ints(&[1, 1]);
+    let gcd = || hypersolve::greatest_common_divisor_univariate_polynomials_exact(&left, &right);
+    let divide = || hypersolve::divide_univariate_polynomial_exact(&left, &right);
+    assert_eq!(refuse_row::<Real, _>(6, gcd), None);
+    assert_eq!(refuse_row::<Real, _>(2, gcd), None);
+    assert_eq!(refuse_row::<Real, _>(6, divide), None);
+    assert_eq!(refuse_row::<Real, _>(5, divide), None);
+    assert_eq!(gcd(), Some(right.clone()));
+    assert_eq!(divide(), Some(ints(&[0, 0, 0, 0, 1])));
+    let sources = [sqrt2()];
+    let numerator = on_axis(2, 0, left);
+    let denominator = on_axis(2, 0, right);
+    let ratio = || hypersolve::represented_tensor_ratio(&numerator, &denominator, &sources);
+    assert_eq!(
+        refuse_row::<Real, _>(5, ratio),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let Classification::Decided(value) = ratio() else {
+        panic!("missing fourth power")
+    };
+    support::assert_selects_root_of(&value, &Real::from(4), &[-4, 1]);
+}
+
+/// For x⁶−1 and x⁵−1 the only common root in (0,2) is 1.
+/// The degree-five local polynomial is specialized and then
+/// imported again as the first rational subresultant.
+#[test]
+fn ratio_relation_subresultant_import() {
+    use hypersolve::{
+        AlgebraicFiberRootCountStatus, BivariatePolynomial, CurveResultantParameter,
+        count_bivariate_common_fiber_roots_at_algebraic_parameter,
+    };
+    let first = BivariatePolynomial::new(vec![ints(&[-1, 0, 0, 0, 0, 0, 1])]);
+    let second = BivariatePolynomial::new(vec![ints(&[-1, 0, 0, 0, 0, 1])]);
+    let root = sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let count = || {
+            count_bivariate_common_fiber_roots_at_algebraic_parameter(
+                &first,
+                &second,
+                CurveResultantParameter::First,
+                &root,
+                &Real::zero(),
+                &Real::from(2),
+                policy,
+            )
+        };
+        for skip in 0..2 {
+            let refused = refuse_matching_row::<Vec<Real>, _>(12, skip, count);
+            assert_eq!(
+                refused.status,
+                AlgebraicFiberRootCountStatus::StorageUnavailable
+            );
+            assert_eq!(refused.distinct_root_count, None);
+        }
+        let retry = count();
+        assert_eq!(retry.status, AlgebraicFiberRootCountStatus::Counted);
+        assert_eq!(retry.distinct_root_count, Some(1));
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+    }
+}
+
+/// The derivative of x⁶−1 needs six local coefficients before
+/// Sturm replay can count the two distinct roots in (−2,2).
+#[test]
+fn ratio_relation_sturm_derivative() {
+    use hypersolve::{
+        AlgebraicFiberRootCountStatus, BivariatePolynomial, CurveResultantParameter,
+        count_bivariate_fiber_roots_at_algebraic_parameter,
+    };
+    let first = BivariatePolynomial::new(vec![ints(&[-1, 0, 0, 0, 0, 0, 1])]);
+    let root = sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let count = || {
+            count_bivariate_fiber_roots_at_algebraic_parameter(
+                &first,
+                CurveResultantParameter::First,
+                &root,
+                &Real::from(-2),
+                &Real::from(2),
+                policy,
+            )
+        };
+        let refused = refuse_row::<Vec<Real>, _>(12, count);
+        assert_eq!(
+            refused.status,
+            AlgebraicFiberRootCountStatus::StorageUnavailable
+        );
+        assert_eq!(refused.distinct_root_count, None);
+        let retry = count();
+        assert_eq!(retry.status, AlgebraicFiberRootCountStatus::Counted);
+        assert_eq!(retry.distinct_root_count, Some(2));
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+    }
+}
+
+/// The factor t + u³ divides t² − u⁶ with quotient t − u³.
+/// Reject the divisor and dividend copies independently. A perturbed
+/// constant or a zero divisor cannot certify incidence.
+#[test]
+fn ratio_relation_multiple_proof() {
+    use hypersolve::{BivariatePolynomial, divide_bivariate_polynomial_exact};
+    let factor = BivariatePolynomial::new(vec![ints(&[0, 0, 0, 1]), ints(&[1])]);
+    let mut product =
+        BivariatePolynomial::new(vec![ints(&[0, 0, 0, 0, 0, 0, -1]), vec![], ints(&[1])]);
+    let proof = || product.certify_multiple_of(&factor);
+    let token = hypersolve::work_budget::CancellationToken::new();
+    token.cancel();
+    let cancelled = hypersolve::work_budget::with_cancellable_budget(
+        hypersolve::work_budget::WorkBudget::UNLIMITED,
+        &token,
+        || {
+            assert_eq!(
+                proof(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        },
+    );
+    assert_eq!(
+        cancelled.result.unwrap_err().kind(),
+        hypersolve::work_budget::WorkKind::Cancellation
+    );
+    for slots in [4, 7] {
+        assert_eq!(
+            refuse_row::<Real, _>(slots, proof),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert!(
+            refuse_row::<Real, _>(slots, || divide_bivariate_polynomial_exact(
+                &product, &factor
+            ))
+            .is_none()
+        );
+    }
+    assert_eq!(proof(), Classification::Decided(()));
+    let quotient = BivariatePolynomial::new(vec![ints(&[0, 0, 0, -1]), ints(&[1])]);
+    assert_eq!(
+        divide_bivariate_polynomial_exact(&product, &factor),
+        Some(quotient)
+    );
+    let zero = BivariatePolynomial::new(vec![]);
+    let zero_quotient = || divide_bivariate_polynomial_exact(&zero, &factor);
+    assert!(refuse_final_row::<Real, _>(1, zero_quotient).is_none());
+    assert_eq!(
+        zero_quotient(),
+        Some(BivariatePolynomial::new(vec![ints(&[0])]))
+    );
+    assert_eq!(
+        zero.certify_multiple_of(&factor),
+        Classification::Decided(())
+    );
+    assert_eq!(
+        product.certify_multiple_of(&zero),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+    product.coefficients[0][0] = Real::one();
+    assert_eq!(
+        product.certify_multiple_of(&factor),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+}
+
 /// For −x/1, reversing the interval excludes the zero at the old
 /// lower bound. A refused proof must stop the tensor fallback.
 #[test]

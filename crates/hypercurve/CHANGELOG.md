@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected fiber images propagate failures in checked ratio, factor
+  sign and root storage. Retry with the original selection after
+  restoring resources. A declined divisibility proof still permits
+  the general sign test.
 - Selected fiber pair correlation propagates a refused subresultant
   matrix as `UncertaintyReason::StorageUnavailable`. Retry with the
   original source and image selections.

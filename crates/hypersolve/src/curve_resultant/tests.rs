@@ -2902,6 +2902,7 @@ proptest! {
         let quotient = polynomial(quotient_coefficients);
         let dividend = multiply_bivariate(&divisor, &quotient);
 
+        prop_assert_eq!(dividend.certify_multiple_of(&divisor), Classification::Decided(()));
         prop_assert_eq!(
             divide_bivariate_polynomial_exact(&dividend, &divisor),
             Some(quotient)
@@ -2938,6 +2939,10 @@ proptest! {
         }
         perturbed.coefficients[0][0] += real(1);
 
+        prop_assert_eq!(
+            perturbed.certify_multiple_of(&divisor),
+            Classification::Uncertain(UncertaintyReason::Predicate)
+        );
         prop_assert!(divide_bivariate_polynomial_exact(&perturbed, &divisor).is_none());
     }
 

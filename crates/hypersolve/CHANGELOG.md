@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `BivariatePolynomial::certify_multiple_of` for a strict proof
+  when the quotient is unnecessary. A declined proof leaves
+  divisibility open. Tensor ratios and local fiber projections now
+  preserve more storage and work failures, including cancellation
+  before the constant ratio shortcut.
 - Handle `AlgebraicFiberSubresultantError::StorageUnavailable` in
   exhaustive matches. Refused matrices and pivot minors stop the
   current order. Local images, diagonal deflation and fiber projection

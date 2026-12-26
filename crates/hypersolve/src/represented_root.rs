@@ -2391,7 +2391,43 @@ pub fn represented_tensor_nested_ratio(
     )
 }
 
-/// Materializes one exact quotient of two retained tensor values.
+/// Reduce a single-source quotient under STRICT. Return the common
+/// factor alongside both quotients so the caller can exclude its zeros
+/// on the selected branch. A declined algebraic proof permits the
+/// unreduced tensor path. A refused row stops this attempt.
+fn reduced_tensor_ratio_rows(
+    numerator: &[Real],
+    denominator: &[Real],
+) -> Classification<Option<[Vec<Real>; 3]>> {
+    use crate::curve_resultant::divide_polynomial_for_proof;
+    use crate::root_isolation::{SturmError, copy_row, gcd_for_proof};
+    let optional = |result: Result<Vec<Real>, SturmError>| match result {
+        Ok(row) => Classification::Decided(Some(row)),
+        Err(SturmError::StorageUnavailable) => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
+        Err(_) => Classification::Decided(None),
+    };
+    let gcd = || {
+        gcd_for_proof(
+            copy_row(numerator)?,
+            copy_row(denominator)?,
+            PredicatePolicy::STRICT,
+        )
+    };
+    let Some(common) = crate::decided!(optional(gcd())) else {
+        return Classification::Decided(None);
+    };
+    // Preserve both quotient checks on an ordinary algebraic decline.
+    let divide = |row: &[Real]| divide_polynomial_for_proof(copy_row(row)?, &common);
+    let n = crate::decided!(optional(divide(numerator)));
+    let d = crate::decided!(optional(divide(denominator)));
+    Classification::Decided(n.zip(d).map(|(n, d)| [common, n, d]))
+}
+
+/// Materialize a quotient at a strictly validated source tuple. Each
+/// tensor has one axis per source and a final axis of extent one.
+/// A mismatched shape or invalid source gives `Unsupported`.
 ///
 /// The numerator and denominator stay in their common selected-root tensor
 /// until the output relation is constructed.  This is important for
@@ -2399,12 +2435,20 @@ pub fn represented_tensor_nested_ratio(
 /// eliminating the two values independently can discard the cancellation
 /// which proves that the denominator is nonzero on the authored tuple.
 /// A proved pole of a reduced linear-fractional map returns boundary
-/// uncertainty. A denied refinement stops the quotient before tensor elimination.
+/// uncertainty. A cancelled or exhausted scope stops even a constant
+/// shortcut. The product in `denominator * z - numerator` observes the
+/// coefficient bit limit. Its refusal gives `BudgetExhausted`. A failed
+/// reservation for a GCD input, quotient, common factor, output axis,
+/// product or padded difference gives `StorageUnavailable`. Scalar
+/// arithmetic and normalization can still allocate independently.
 pub fn represented_tensor_ratio(
     numerator: &DenseTensorPolynomial,
     denominator: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Classification<AlgebraicRootRepresentation> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     if !sources_replay_strictly(sources) {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
@@ -2421,22 +2465,14 @@ pub fn represented_tensor_ratio(
     // the affine/Mobius image avoids manufacturing a high-degree resultant
     // for a value already carried by the source field.
     if sources.len() == 1
-        && numerator.dimensions().len() == 2
-        && numerator.dimensions()[1] == 1
-        && denominator.dimensions().len() == 2
-        && denominator.dimensions()[1] == 1
-        && let Some(common) = greatest_common_divisor_univariate_polynomials_exact(
+        && let Some([common, numerator, denominator]) = crate::decided!(reduced_tensor_ratio_rows(
             numerator.coefficients(),
             denominator.coefficients(),
-        )
-        && let (Some(numerator), Some(denominator)) = (
-            divide_univariate_polynomial_exact(numerator.coefficients(), &common),
-            divide_univariate_polynomial_exact(denominator.coefficients(), &common),
-        )
+        ))
     {
         if common.len() > 1 {
             let Some(common) = DenseTensorPolynomial::from_axis_polynomial(2, 0, &common) else {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
             };
             if let Classification::Uncertain(reason) = represented_dense_nonzero(&common, sources) {
                 return Classification::Uncertain(reason);
@@ -2476,18 +2512,25 @@ pub fn represented_tensor_ratio(
             }
         }
     }
+    // The appended output axis is valid for every admitted input.
+    // Multiplication and subtraction have equal ranks. Only multiplication
+    // can also stop on a work limit, including coefficient growth.
     let Some(output) = DenseTensorPolynomial::from_axis_polynomial(
         rank,
         sources.len(),
         &[Real::zero(), Real::one()],
     ) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
     let Some(relation) = denominator
         .multiply(&output)
         .and_then(|product| product.subtract(numerator))
     else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+        return Classification::Uncertain(if crate::work_budget::exhaustion().is_some() {
+            UncertaintyReason::BudgetExhausted
+        } else {
+            UncertaintyReason::StorageUnavailable
+        });
     };
     for refinement_steps in [0, 4, 8, 16, 32, 64, 128] {
         let refined_sources = crate::decided!(refine_source_tuple(sources, refinement_steps));

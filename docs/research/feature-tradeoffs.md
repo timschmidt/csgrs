@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected fiber images and quotient proofs (25 December 2026)
+
+Keep the strict proof of divisibility for a sign at an admitted
+fiber root. It uses the same long division as the quotient API.
+On `(t² − u⁶)/(t + u³)` the caller needs only a zero remainder.
+Skipping quotient assembly took 7 allocations and 936 requested
+bytes versus 10 and 1,416 for the full quotient. Peak additional
+live bytes fell by 480. The full quotient retained its original
+counts. Both paths require an exact nonzero divisor for success.
+
+In three calling-thread samples per policy, the common-root count
+requested 744 fewer bytes and the saturated projection requested
+528 fewer bytes. Their peak additional live bytes fell by 192 and
+zero respectively. The development probe grew from 4,240,521 to
+4,252,813 bytes across text, data and BSS. These samples describe
+specific operations and exclude other threads and allocator overhead.
+
+The [audit](rustdoc-audit.md#selected-fiber-images-and-quotient-proofs-25-december-2026)
+records the comparisons and dispatch change. Recheck long divisions
+with many nonzero quotient rows and the cost of failed proofs before
+extending the shortcut.
+
 ### Selected fiber relations and minors (25 December 2026)
 
 Keep checked fiber tables and the distinct storage outcome. The

@@ -49,6 +49,14 @@ pub(super) fn refuse_seven_word_row<T>(skip: usize, query: impl FnOnce() -> T) -
     refuse_matching_row::<&hyperreal::Rational, _>(7, skip, query)
 }
 
+/// Count a completed prefix on the calling thread so a refusal can
+/// target the next matching request across different pointer widths.
+pub(super) fn matching_rows<T>(len: usize, prefix: impl FnOnce()) -> usize {
+    REFUSE_ROW.set(Some((Layout::array::<T>(len).unwrap(), usize::MAX)));
+    prefix();
+    usize::MAX - REFUSE_ROW.take().unwrap().1
+}
+
 /// Reject one fallible allocation matching the array layout on this
 /// thread. Count only matching requests and require the target to occur.
 pub(super) fn refuse_matching_row<T, R>(len: usize, skip: usize, query: impl FnOnce() -> R) -> R {

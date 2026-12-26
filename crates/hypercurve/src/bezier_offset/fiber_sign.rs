@@ -1967,6 +1967,8 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
 /// Evaluate a polynomial after the caller has admitted the selected root's
 /// construction evidence. A projective chart can then require strict arithmetic
 /// for its denominator while retaining the qualification of the input selection.
+/// A divisibility proof certifies zero on the whole incidence. A declined
+/// proof permits selection-specific tests. Refused rows stop before replay.
 pub(super) fn sign_at_admitted_fiber_root(
     authority: &BezierAlgebraicSelectedFiberAuthority2,
     predicate: &BivariatePolynomial,
@@ -1974,7 +1976,13 @@ pub(super) fn sign_at_admitted_fiber_root(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     let incidence = &authority.data.incidence;
-    if predicate == incidence || divide_bivariate_polynomial_exact(predicate, incidence).is_some() {
+    if predicate == incidence
+        || decided!(
+            crate::policy::optional_predicate(predicate.certify_multiple_of(incidence)),
+            Ok
+        )
+        .is_some()
+    {
         return Ok(Classification::Decided(RealSign::Zero));
     }
     let independent_of_base = |polynomial: &BivariatePolynomial| {

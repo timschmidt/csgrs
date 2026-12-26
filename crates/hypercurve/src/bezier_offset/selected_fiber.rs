@@ -293,7 +293,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
 
     /// Selects one finite rational image in the same coefficient field.
     /// The local norm only enumerates candidates. Outward enclosures of this
-    /// particular source select the unique image; no midpoint becomes a value.
+    /// particular source select the unique image. A point enclosure still
+    /// requires a checked root. A refused candidate or result list stops
+    /// before publication. A pole on this source gives a division error.
     pub(crate) fn rational_image_in_retained_field(
         &self,
         numerator: &BivariatePolynomial,
@@ -385,12 +387,15 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                     .and_then(|(n, d)| n.divide(&d));
                 if let Some(bounds) = image_bounds {
                     let roots = if bounds.lower == bounds.upper {
-                        vec![IsolatedRootInterval {
-                            lower: bounds.lower.clone(),
-                            upper: bounds.upper,
-                            exact_root: Some(bounds.lower),
-                            distinct_root_count: 1,
-                        }]
+                        decided!(
+                            crate::storage::singleton(IsolatedRootInterval {
+                                lower: bounds.lower.clone(),
+                                upper: bounds.upper,
+                                exact_root: Some(bounds.lower),
+                                distinct_root_count: 1,
+                            }),
+                            Ok
+                        )
                     } else {
                         match selected_fiber_root_intervals_in_interval(
                             &incidence,
@@ -440,8 +445,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
 
     /// Replay each supplied isolator at zero refinement steps and share one
     /// defining equation and coefficient field among the admitted roots.
-    /// Invalid input fails the batch. Unresolved or exhausted replay returns
-    /// uncertainty before publishing any of the selected parameters.
+    /// Invalid input fails the batch. Reserve all result slots before
+    /// replay. A refused list, unresolved proof or exhausted scope returns
+    /// uncertainty without a prefix. Shared owners allocate separately.
     pub(crate) fn from_checked_roots(
         incidence: BivariatePolynomial,
         retained_parameter: BezierAlgebraicParameter2,
@@ -479,7 +485,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         };
         let authority =
             BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained_parameter, policy);
-        let mut parameters = Vec::with_capacity(roots.len());
+        let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
         for root in roots {
             let mut report = refiner.refine(root, 0);
             if matches!(
@@ -513,7 +519,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 ),
             );
         }
-        Ok(Classification::Decided(parameters))
+        Ok(crate::policy::decided_after_work(parameters))
     }
 
     /// Borrow the incidence in (base, fiber) order and the base selection it depends on.
@@ -693,6 +699,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// residue is then represented directly as a rational image of `alpha`,
     /// avoiding both the global projection of `u` and subsequent degree
     /// multiplication by the source expression.
+    ///
+    /// The caller must prove the denominator nonzero at the selection.
+    /// Transfer each reduced row to an axis of shape `[length, 1]`.
+    /// An ordinary decline permits projection. Refused shape storage,
+    /// quotient storage or work stops the attempt before that fallback.
     pub(super) fn represented_retained_field_rational_value(
         &self,
         numerator: &[Real],
@@ -728,25 +739,21 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         {
             return Ok(Classification::Decided(None));
         }
+        let tensor = |coefficients: Vec<Real>| {
+            let dimensions = decided!(crate::storage::copy(&[coefficients.len(), 1]));
+            Classification::Decided(DenseTensorPolynomial::try_new(dimensions, coefficients))
+        };
         let (Some(numerator), Some(denominator)) = (
-            DenseTensorPolynomial::from_axis_polynomial(2, 0, &report.numerator_coefficients),
-            DenseTensorPolynomial::from_axis_polynomial(2, 0, &report.denominator_coefficients),
+            decided!(tensor(report.numerator_coefficients), Ok),
+            decided!(tensor(report.denominator_coefficients), Ok),
         ) else {
             return Ok(Classification::Decided(None));
         };
-        Ok(
-            match represented_tensor_ratio(
-                &numerator,
-                &denominator,
-                std::slice::from_ref(&retained_root),
-            ) {
-                Classification::Decided(value) => Classification::Decided(Some(value)),
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-                }
-                Classification::Uncertain(_) => Classification::Decided(None),
-            },
-        )
+        Ok(crate::policy::optional_predicate(represented_tensor_ratio(
+            &numerator,
+            &denominator,
+            std::slice::from_ref(&retained_root),
+        )))
     }
 
     /// Projects one final polynomial image of the selected scalar without
@@ -756,8 +763,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// must isolate `z` from bounds that retain the authored branch. This
     /// method supplies only exact construction evidence and deliberately
     /// treats degree-limited or approximate outcomes as a declined fast path.
-    /// Resource exhaustion remains explicit so callers can stop without
-    /// attempting another construction under the same exhausted budget.
+    /// A factor removed during saturation must be strictly nonzero at
+    /// this selection. A zero or unresolved sign declines the eliminant.
+    /// Refused sign storage or exhausted work stops before any fallback.
     pub(super) fn represented_polynomial_image_eliminant(
         &self,
         relation: &BivariatePolynomial,
@@ -796,16 +804,12 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             return Ok(Classification::Decided(None));
         }
         if let Some(factor) = &report.identically_zero_fiber_factor {
-            match self.predicate_sign(factor, &policy.strict_counterpart())? {
-                Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
-                }
-                Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
-                    return Ok(Classification::Decided(None));
-                }
+            let sign = self.predicate_sign(factor, &policy.strict_counterpart())?;
+            if !matches!(
+                decided!(crate::policy::optional_predicate(sign), Ok),
+                Some(RealSign::Positive | RealSign::Negative)
+            ) {
+                return Ok(Classification::Decided(None));
             }
         }
         match report.status {

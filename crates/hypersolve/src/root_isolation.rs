@@ -3662,28 +3662,19 @@ pub(crate) fn divide_for_proof(
     divide_trimmed(dividend, &divisor, policy)
 }
 
-/// Divides while policy-trimming the divisor in borrowed storage. This is most
-/// useful when nonrational coefficient handles are expensive to clone.
+/// Trim the divisor by borrowing its certified prefix before trimming
+/// the owned dividend. An unresolved trim or zero divisor gives
+/// `Undecided`. Failure to reserve the quotient gives `StorageUnavailable`.
 #[inline]
 pub(crate) fn polynomial_div_rem_borrowed_divisor(
     dividend: Vec<Real>,
     divisor: &[Real],
     policy: PredicatePolicy,
-) -> Option<(Vec<Real>, Vec<Real>)> {
+) -> Result<(Vec<Real>, Vec<Real>), SturmError> {
     let policy = policy.certified_only();
-    let divisor = trim_polynomial_slice(divisor, policy)?;
-    let dividend = trim_polynomial(dividend, policy)?;
-    polynomial_div_rem_trimmed(dividend, divisor, policy)
-}
-
-/// Divides two already-trimmed polynomials without cloning or recertifying the
-/// divisor. The returned quotient and remainder are also trimmed.
-fn polynomial_div_rem_trimmed(
-    remainder: Vec<Real>,
-    divisor: &[Real],
-    policy: PredicatePolicy,
-) -> Option<(Vec<Real>, Vec<Real>)> {
-    divide_trimmed(remainder, divisor, policy).ok()
+    let divisor = trim_polynomial_slice(divisor, policy).ok_or(SturmError::Undecided)?;
+    let dividend = trim_polynomial(dividend, policy).ok_or(SturmError::Undecided)?;
+    divide_trimmed(dividend, divisor, policy)
 }
 
 /// Divide canonical ascending rows. Keep an unavailable quotient distinct

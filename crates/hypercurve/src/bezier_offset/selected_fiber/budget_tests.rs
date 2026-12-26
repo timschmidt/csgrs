@@ -44,14 +44,166 @@ fn selected_parameter(policy: &CurveContext) -> BezierAlgebraicSelectedFiberPara
     .parameter(interval)
 }
 
-/// Deny projection and then replay the eliminant or the saturated relation on the same selection.
-#[test]
-fn selected_image_helpers_stop_on_exhaustion_and_retry_with_exact_saturation_evidence() {
-    let image = BivariatePolynomial::new(vec![
+/// (u + 1)(z − u) vanishes for every z at the foreign double root.
+fn saturated_image() -> BivariatePolynomial {
+    BivariatePolynomial::new(vec![
         vec![Real::zero(), Real::one()],
         vec![Real::from(-1), Real::one()],
         vec![Real::from(-1)],
-    ]);
+    ])
+}
+
+/// At u = α with 2α⁷ = 1, materializing z = u⁵ requires the
+/// twelve coefficients of z − α⁵. The unique real image has 32z⁷ = 1.
+#[test]
+fn selected_image_storage_ratio() {
+    let alpha = BezierAlgebraicParameter2::try_isolate(
+        BezierParameterPolynomial::try_new_power_basis(
+            [-1, 0, 0, 0, 0, 0, 0, 2].map(Real::from).to_vec(),
+        )
+        .unwrap(),
+        BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+    )
+    .unwrap();
+    let relation =
+        BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let selected =
+            BezierAlgebraicSelectedFiberAuthority2::new(relation.clone(), alpha.clone(), &policy)
+                .parameter(IsolatedRootInterval {
+                    lower: Real::zero(),
+                    upper: Real::one(),
+                    exact_root: None,
+                    distinct_root_count: 1,
+                });
+        let materialize = |attempt: &CurveContext| {
+            selected
+                .represented_retained_field_rational_value(
+                    &[0, 0, 0, 0, 0, 1].map(Real::from),
+                    &[Real::one()],
+                    attempt,
+                )
+                .unwrap()
+        };
+        let ratio = || materialize(&policy);
+        for row in 0..2 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(2, row, ratio),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            k06_selected_field_bench::refuse_matching_row::<Real, _>(12, 0, ratio),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let retry = crate::policy::resolve_certified_value(&policy, materialize);
+        assert_eq!(retry.certainty, crate::CurveCertainty::Certified);
+        let Classification::Decided(Some(image)) = retry.value else {
+            panic!("missing seventh root")
+        };
+        assert!(image.has_valid_local_evidence());
+        assert_eq!(
+            image.polynomial_coefficients,
+            [-1, 0, 0, 0, 0, 0, 0, 32].map(Real::from)
+        );
+        assert!(image.interval.lower > Real::zero());
+        assert!(image.interval.upper <= Real::one());
+    }
+}
+
+/// The selected double root u = −1 makes (u+1)(z−u) identically zero.
+/// Only a completed factor check permits declining the eliminant.
+#[test]
+fn selected_image_storage_saturation() {
+    let image = saturated_image();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = selected_parameter(&policy);
+        let root = source.data.authority.parameter(IsolatedRootInterval {
+            lower: Real::from(-2),
+            upper: Real::zero(),
+            exact_root: None,
+            distinct_root_count: 1,
+        });
+        let run = || {
+            root.represented_polynomial_image_eliminant(&image, &policy)
+                .unwrap()
+        };
+        // Count the same global projection before refusing the
+        // incidence copy and then the common-root specialization.
+        assert_eq!(run(), Classification::Decided(None));
+        let project = || {
+            let Classification::Decided(Some(projected)) = root
+                .retained_polynomial_image_relation(&image, &policy)
+                .unwrap()
+            else {
+                panic!("missing saturation evidence")
+            };
+            projected.identically_zero_source_factor.unwrap()
+        };
+        let copy = k06_selected_field_bench::matching_rows::<Real>(4, || drop(project()));
+        assert_eq!(
+            k06_selected_field_bench::refuse_matching_row::<Real, _>(4, copy, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(run(), Classification::Decided(None));
+        let specialize = k06_selected_field_bench::matching_rows::<Vec<Real>>(8, || {
+            assert_eq!(
+                project().certify_multiple_of(root.defining_fiber().0),
+                Classification::Uncertain(UncertaintyReason::Predicate)
+            );
+        });
+        assert_eq!(
+            k06_selected_field_bench::refuse_matching_row::<Vec<Real>, _>(8, specialize, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(run(), Classification::Decided(None));
+        let Classification::Decided(Some((coefficients, _))) = source
+            .represented_polynomial_image_eliminant(&image, &policy)
+            .unwrap()
+        else {
+            panic!("the other selection retains z = α")
+        };
+        assert_eq!(coefficients.len(), 3);
+        assert!(coefficients[1].definitely_zero());
+        assert!(!coefficients[2].definitely_zero());
+        assert_eq!(&coefficients[0] * Real::from(2), -&coefficients[2]);
+    }
+}
+
+/// Both the candidate list and the checked selection are required
+/// for the constant image 1/1. Retry on the original positive root.
+#[test]
+fn selected_image_storage_singleton() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = selected_parameter(&policy);
+        let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+        let run = || {
+            source
+                .rational_image_in_retained_field(&one, &one, &policy)
+                .unwrap()
+        };
+        for skip in 0..2 {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, skip, run),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        let Classification::Decided(image) = run() else {
+            panic!("lost the constant image")
+        };
+        assert_eq!(image.root().exact_root.as_ref(), Some(&Real::one()));
+        assert_eq!(image.defining_fiber().1, source.defining_fiber().1);
+        assert_eq!(
+            image.order_to_real(&Real::one(), &policy).unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
+    }
+}
+
+/// Deny projection and then replay the eliminant or the saturated relation on the same selection.
+#[test]
+fn selected_image_helpers_stop_on_exhaustion_and_retry_with_exact_saturation_evidence() {
+    let image = saturated_image();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let fresh = || {
             let construction = crate::policy::resolve_certified_value(&policy, selected_parameter);

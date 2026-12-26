@@ -2536,7 +2536,9 @@ fn rational_sturm_preserves_selected_multiplicity_and_negative_scales() {
                         .unwrap();
                 let derivative = derivative_local_polynomial(&local, &field).unwrap();
                 assert!(
-                    rational_local_subresultant_rows(&local, &derivative, &mut field).is_some()
+                    rational_local_subresultant_rows(&local, &derivative, &mut field)
+                        .unwrap()
+                        .is_some()
                 );
                 let report = count_bivariate_fiber_roots_at_algebraic_parameter(
                     &fiber,
@@ -2923,7 +2925,9 @@ fn rational_subresultants_preserve_selected_degree_changes_and_exact_coefficient
                 local_fiber_polynomial(&second, CurveResultantParameter::First, &mut field)
                     .unwrap();
             assert!(
-                rational_local_subresultant_rows(&local_first, &local_second, &mut field).is_none()
+                rational_local_subresultant_rows(&local_first, &local_second, &mut field)
+                    .unwrap()
+                    .is_none()
             );
             let report = count_bivariate_common_fiber_roots_at_algebraic_parameter(
                 &first,

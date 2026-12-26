@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected fiber images and quotient proofs (2026-12-25)
+
+In Hypersolve and Hypercurve 0.4.0, callers that previously tried
+another projection after an unsupported ratio or absent image may now
+receive `StorageUnavailable` or `BudgetExhausted`. Keep the original
+numerator, denominator and root selections for a fresh attempt.
+A common factor that vanishes at the selected root still prevents
+evaluation of the original ratio.
+
+Use `BivariatePolynomial::certify_multiple_of` when a positive proof
+of divisibility suffices. Only `Decided(())` certifies the identity.
+A zero divisor, a nonzero remainder or an undecided coefficient can
+all yield `Uncertain(Predicate)`. Continue with the original predicate
+in that case. Keep using `divide_bivariate_polynomial_exact` when
+the quotient itself is needed.
+
 ## Selected fiber relations and minors (2026-12-25)
 
 Hypersolve 0.4.0 adds `StorageUnavailable` to
