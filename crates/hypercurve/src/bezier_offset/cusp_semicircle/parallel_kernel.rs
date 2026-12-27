@@ -1285,6 +1285,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// finite and incident roots. Test the original normal sheets and retain
     /// the selected parameters for replay. A zero projection can require a
     /// component decision. A missing center parameter is a topology error.
+    /// A refused diagonal quotient blocks both reflected and ordinary
+    /// incidence before a local-field fallback can replace the proof.
     pub(in crate::bezier_offset) fn selected_parallel_normal_parallel_intersections(
         &self,
         other: &BezierParallel2,
@@ -1395,7 +1397,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
         let mut deflated_candidates = None;
         if reflected_diagonal
-            && let Some(residual) = deflate_bivariate_parameter_diagonal_exact(&incidence)
+            && let Some(residual) =
+                decided!(deflate_bivariate_parameter_diagonal_exact(&incidence), Ok)
         {
             let residual = decided!(
                 reduce_bivariate_in_selected_parameter(
@@ -1424,7 +1427,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             // exact multivariate division works over arbitrary `Real`
             // coefficients and therefore avoids constructing Q(alpha) when
             // the center polynomial itself has non-rational coefficients.
-            let exact_diagonal = deflate_bivariate_parameter_diagonal_exact(&incidence);
+            let exact_diagonal =
+                decided!(deflate_bivariate_parameter_diagonal_exact(&incidence), Ok);
             let residual = if let Some(residual) = exact_diagonal {
                 residual
             } else {

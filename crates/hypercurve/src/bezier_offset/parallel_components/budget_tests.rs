@@ -447,8 +447,8 @@ fn zero_selector_factor_reduction_preserves_nonzero_branches() {
             let Classification::Decided(Some(remaining)) = remove(&selector) else {
                 panic!("missing exact common-factor quotient");
             };
-            assert!(divide_bivariate_polynomial_exact(&remaining, &other).is_some());
-            assert!(divide_bivariate_polynomial_exact(&other, &remaining).is_some());
+            assert!(remaining.exact_quotient(&other).is_decided());
+            assert!(other.exact_quotient(&remaining).is_decided());
         }
         let Classification::Decided(Some(unit)) = remove(&component) else {
             panic!("selector vanishes on the entire component");
@@ -943,6 +943,7 @@ fn rational_component_certification_preserves_denial_and_the_isolated_event() {
                 &map.numerator_coefficients,
                 &map.denominator_coefficients,
             )
+            .unwrap()
             .unwrap();
             let mismatched = [support.clone(), positive.clone()];
             let certify = |equations, selector| {
@@ -1404,4 +1405,83 @@ fn reversed_diameter_storage() {
         Err(CurveError::StorageUnavailable)
     ));
     assert!(compare().unwrap());
+}
+
+/// Split s²−t² at s−t. Refusal on either division or the retained
+/// boundary copy must block both children. A retry keeps the orientation
+/// and the complete selector, including a selector that vanishes everywhere.
+#[test]
+fn selector_division_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::storage::refuse_workspace_for;
+    let component = polynomial(&[&[0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], &[], &[1]]);
+    let factor = polynomial(&[&[0, -1], &[1]]);
+    let other = polynomial(&[&[0, 1], &[1]]);
+    for axis in [
+        CurveResultantParameter::First,
+        CurveResultantParameter::Second,
+    ] {
+        let split = || {
+            split_parameter_component_at_selector_boundary(
+                &component,
+                std::slice::from_ref(&factor),
+                axis,
+                Default::default(),
+            )
+        };
+        for denied in [
+            refuse_matching_row::<Real, _>(13, 0, split),
+            refuse_matching_row::<Real, _>(13, 1, split),
+            refuse_workspace_for::<Real, _>(2, split),
+        ] {
+            assert_eq!(
+                denied,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            split(),
+            Classification::Decided(Some([factor.clone(), other.clone()]))
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let fallback = || {
+                certify_regular_implicit_parameter_component_fallback(
+                    &component,
+                    &component,
+                    axis,
+                    &policy,
+                    Default::default(),
+                    Classification::Decided(None),
+                )
+                .unwrap()
+            };
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(13, 0, fallback),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            let Some(evidence) = crate::test_support::decided(fallback()) else {
+                panic!("the positive selector vanishes")
+            };
+            assert!(evidence.overlaps.is_empty());
+            assert!(evidence.component_pairs.is_empty());
+        }
+    }
+}
+
+/// The original selector stays valid when a boundary copy fails.
+/// Retrying extraction must recover all stored high zero coefficients.
+#[test]
+fn selector_boundary_storage() {
+    let branch = polynomial(&[&[1, 0, 0, 0, 0], &[1]]);
+    let selector = ParameterComponentSelector2::Positive(&branch, None);
+    let run = || selector.boundary_polynomials();
+    assert_eq!(
+        crate::storage::refuse_workspace_for::<Real, _>(5, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        crate::storage::refuse_workspace_for::<BivariatePolynomial, _>(1, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(run(), Classification::Decided(vec![branch.clone()]));
 }

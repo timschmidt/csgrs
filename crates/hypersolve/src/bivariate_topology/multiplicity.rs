@@ -1,8 +1,6 @@
 //! Checked square-free factors for a previously repeated finite-fiber source.
 use super::*;
-use crate::bivariate_arithmetic::{
-    bivariate_multiply, bivariate_outer_product, bivariate_storage_bidegree_sum,
-};
+use crate::bivariate_arithmetic::{bivariate_outer_product, bivariate_storage_bidegree_sum};
 use crate::bivariate_components::rational_parameter_component_support;
 use crate::curve_resultant::{
     BivariatePolynomialAxisFactorStatus, BivariatePolynomialComponentStatus,
@@ -73,9 +71,9 @@ type Result<T> = std::result::Result<T, BivariateTopologyError>;
 
 /// Normalize coefficients to rationals and remove trailing zeros on both axes.
 fn canonical(polynomial: &BivariatePolynomial) -> Result<BivariatePolynomial> {
-    let mut rows = factor_row(polynomial.coefficients.len())?;
+    let mut rows = topology_row(polynomial.coefficients.len())?;
     for source in &polynomial.coefficients {
-        let mut row = factor_row(source.len())?;
+        let mut row = topology_row(source.len())?;
         for value in source {
             row.push(
                 value
@@ -95,16 +93,10 @@ fn canonical(polynomial: &BivariatePolynomial) -> Result<BivariatePolynomial> {
     Ok(BivariatePolynomial::new(rows))
 }
 
-/// Reserve a factor table or one of its coefficient rows before normalization.
-fn factor_row<T>(length: usize) -> Result<Vec<T>> {
-    crate::integer_interpolation::reserved_row(length)
-        .map_err(|_| BivariateTopologyError::StorageUnavailable)
-}
-
 /// Multiplicative identity for factor accumulation.
 fn one() -> Result<BivariatePolynomial> {
-    let mut rows = factor_row(1)?;
-    let mut scalar = factor_row(1)?;
+    let mut rows = topology_row(1)?;
+    let mut scalar = topology_row(1)?;
     scalar.push(Real::one());
     rows.push(scalar);
     Ok(BivariatePolynomial::new(rows))
@@ -147,17 +139,23 @@ fn quotient(
         .and_then(|result| canonical(&result))
 }
 
-/// Multiply and trim the exact result before comparing or measuring its powers.
+/// Reserve the full convolution before multiplication, then trim the
+/// exact result before comparing or measuring its powers.
 fn product(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
 ) -> Result<BivariatePolynomial> {
-    canonical(&bivariate_multiply(first, second))
+    canonical(
+        &first
+            .product(second)
+            .map_err(|_| BivariateTopologyError::StorageUnavailable)?,
+    )
 }
 
 /// Accumulate common axis content and checked generic components until the residuals are coprime.
 /// Require exact division and degree progress for each generic component.
-/// Refusing the joint axis factor grid stops before either quotient.
+/// A refused joint axis factor or rational lift stops before either quotient.
+/// Failure to accumulate a later factor discards the earlier product.
 pub(super) fn gcd(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -233,7 +231,8 @@ pub(super) fn gcd(
                 FIRST,
                 &report.numerator_coefficients,
                 &report.denominator_coefficients,
-            ),
+            )
+            .map_err(|_| BivariateTopologyError::StorageUnavailable)?,
             BivariatePolynomialComponentStatus::Implicit => report.implicit_component,
             BivariatePolynomialComponentStatus::StorageUnavailable => {
                 return Err(BivariateTopologyError::StorageUnavailable);
@@ -269,6 +268,8 @@ pub(super) fn gcd(
 
 /// Group repeated factors by exponent using both partial derivatives. Verify the full
 /// scaled reconstruction and strict degree reduction before returning the support.
+/// Checked rows cover derivatives, factors and products. Shared polynomial
+/// owners and individual scalar values have separate allocation costs.
 pub(super) fn factor(
     original: &BivariatePolynomial,
     config: BivariateTopologyConfig,
@@ -281,8 +282,12 @@ pub(super) fn factor(
         .cloned()
         .ok_or(BivariateTopologyError::ZeroPolynomial)?;
     let normalized = monic(original)?;
-    let dx = bivariate_parameter_derivative(&normalized, FIRST);
-    let dy = bivariate_parameter_derivative(&normalized, CurveResultantParameter::Second);
+    let dx = normalized
+        .partial_derivative(FIRST)
+        .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
+    let dy = normalized
+        .partial_derivative(CurveResultantParameter::Second)
+        .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
     let mut repeated = gcd(&gcd(&normalized, &dy, config)?, &dx, config)?;
     let mut remaining = quotient(&normalized, &repeated)?;
     let mut exponent = 1_usize;
@@ -291,6 +296,9 @@ pub(super) fn factor(
         let common = gcd(&remaining, &repeated, config)?;
         let factor = quotient(&remaining, &common)?;
         if !constant(&factor) {
+            factors
+                .try_reserve(1)
+                .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
             factors.push(BivariateMultiplicityFactor {
                 equation: Arc::new(factor),
                 exponent,
@@ -312,7 +320,11 @@ pub(super) fn factor(
     if !constant(&repeated) || factors.is_empty() {
         return Err(BivariateTopologyError::Undecided);
     }
-    let mut rebuilt = BivariatePolynomial::new(vec![vec![scale.clone()]]);
+    let mut rows = topology_row(1)?;
+    let mut leading = topology_row(1)?;
+    leading.push(scale.clone());
+    rows.push(leading);
+    let mut rebuilt = BivariatePolynomial::new(rows);
     let mut support = one()?;
     for factor in &factors {
         support = product(&support, factor.equation())?;
@@ -341,50 +353,50 @@ pub(super) fn factor(
 /// Bind each selected root to the retained multiplicity factors. Every factor
 /// divides the reduced support. A factor root in an interval isolating one
 /// support root therefore selects that same root. Multiple groups can meet at an event.
+/// A refused index row or a failed count drops all memberships for this fiber.
 pub(super) fn root_factors(
     evidence: &BivariateRepeatedFactorization,
     parameter: &AlgebraicRootRepresentation,
     roots: &[IsolatedRootInterval],
 ) -> Result<Vec<Vec<usize>>> {
-    if evidence.factors.len() == 1 {
-        return Ok(roots.iter().map(|_| vec![0]).collect());
-    }
-    roots
-        .iter()
-        .map(|root| {
-            let mut indices = Vec::new();
+    let mut memberships = topology_row(roots.len())?;
+    for root in roots {
+        let mut indices = topology_row(1)?;
+        if evidence.factors.len() == 1 {
+            indices.push(0);
+        } else {
             for (index, factor) in evidence.factors.iter().enumerate() {
-                if let Some(exact) = &root.exact_root {
-                    if fiber_sign(factor.equation(), parameter, exact)? == Ordering::Equal {
-                        indices.push(index);
+                let belongs = if let Some(exact) = &root.exact_root {
+                    fiber_sign(factor.equation(), parameter, exact)? == Ordering::Equal
+                } else {
+                    let report = count_bivariate_fiber_roots_at_algebraic_parameter_closed(
+                        factor.equation(),
+                        FIRST,
+                        parameter,
+                        &root.lower,
+                        &root.upper,
+                        STRICT,
+                    );
+                    match require_fiber_count(&report)? {
+                        1 => true,
+                        0 => false,
+                        _ => return Err(BivariateTopologyError::Undecided),
                     }
-                    continue;
-                }
-                let report = count_bivariate_fiber_roots_at_algebraic_parameter_closed(
-                    factor.equation(),
-                    FIRST,
-                    parameter,
-                    &root.lower,
-                    &root.upper,
-                    STRICT,
-                );
-                if report.status != AlgebraicFiberRootCountStatus::Counted
-                    || report.certainty != Certainty::Exact
-                {
-                    return Err(BivariateTopologyError::Undecided);
-                }
-                match report.distinct_root_count {
-                    Some(1) => indices.push(index),
-                    Some(0) => {}
-                    _ => return Err(BivariateTopologyError::Undecided),
+                };
+                if belongs {
+                    indices
+                        .try_reserve(1)
+                        .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
+                    indices.push(index);
                 }
             }
             if indices.is_empty() {
                 return Err(BivariateTopologyError::Undecided);
             }
-            Ok(indices)
-        })
-        .collect()
+        }
+        memberships.push(indices);
+    }
+    Ok(memberships)
 }
 
 /// Attach all meeting factor groups to each event root and require one group per open branch.

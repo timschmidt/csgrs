@@ -30863,7 +30863,7 @@ fn bilinear_factorization_tolerates_one_specialization_degree_drop() {
     let polynomial = bivariate_multiply(&factor, &cofactor);
     let factorizations = bivariate_bilinear_factorizations(&polynomial);
     assert!(factorizations.iter().any(|(recovered, quotient)| {
-        divide_bivariate_polynomial_exact(&factor, recovered).is_some()
+        factor.exact_quotient(recovered).is_decided()
             && bivariate_multiply(recovered, quotient) == polynomial
     }));
 }
@@ -41572,10 +41572,16 @@ fn closed_source_diagonal_is_removed_before_residual_component_scan() {
         max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
     };
     let equations = parallel_source_equality_equations(&parallel, &parallel).unwrap();
-    let diagonal = structural_parallel_source_parameter_component(&parallel, &parallel)
-        .expect("self pairs have a structural diagonal");
-    let residual = divide_bivariate_system_component(&equations, &diagonal)
-        .expect("the source diagonal divides both coordinate equations");
+    let Classification::Decided(Some(diagonal)) =
+        structural_parallel_source_parameter_component(&parallel, &parallel)
+    else {
+        panic!("self pairs have a structural diagonal");
+    };
+    let Classification::Decided(Some(residual)) =
+        divide_bivariate_system_component(&equations, &diagonal)
+    else {
+        panic!("the source diagonal divides both coordinate equations");
+    };
     assert!(matches!(
         parallel_source_parameter_components_from_equations(residual, config),
         Classification::Decided(components) if components.is_empty()
@@ -41615,13 +41621,13 @@ fn radical_component_saturation_retains_norm_intersections() {
         .iter()
         .zip([first_residual, second_residual].iter())
     {
-        assert!(divide_bivariate_polynomial_exact(residual, expected).is_some());
-        assert!(divide_bivariate_polynomial_exact(expected, residual).is_some());
+        assert!(residual.exact_quotient(expected).is_decided());
+        assert!(expected.exact_quotient(residual).is_decided());
     }
     let support = saturation
         .support
         .expect("the removed radical support must be replayed against the norm");
-    assert!(divide_bivariate_polynomial_exact(&support, &common).is_some());
+    assert!(support.exact_quotient(&common).is_decided());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let pairs =
             match bivariate_system_unit_square_solution_pairs(&support, &norm, &policy, config)
@@ -55349,6 +55355,7 @@ fn rational_component_common_denominator_root_keeps_the_exceptional_fiber() {
                     &map.numerator_coefficients,
                     &map.denominator_coefficients,
                 )
+                .unwrap()
                 .unwrap();
                 let fiber = match axis {
                     CurveResultantParameter::First => bivariate_specialize_first(&support, &hole),
@@ -58153,11 +58160,12 @@ fn bounded_component_extraction_rejoins_the_uncapped_authority() {
         &complete.numerator_coefficients,
         &complete.denominator_coefficients,
     )
+    .unwrap()
     .expect("the exact identity component must have a rational support");
     assert!(
         equations
             .iter()
-            .all(|equation| divide_bivariate_polynomial_exact(equation, &support).is_some())
+            .all(|equation| equation.exact_quotient(&support).is_decided())
     );
 
     let positive_branch = BivariatePolynomial::new(vec![vec![Real::one()]]);

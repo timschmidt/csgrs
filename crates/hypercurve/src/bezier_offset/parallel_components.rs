@@ -1,6 +1,7 @@
 //! Parallel-pair candidate systems, parameter components and implicit cells.
 
 use super::*;
+use crate::policy::optional_predicate;
 
 /// Check that failed component and parameter-box proofs preserve the shared work receipt.
 #[cfg(test)]
@@ -240,38 +241,45 @@ impl ParameterComponentSelector2<'_> {
 
     /// Collect the polynomials whose zeros can change branch selection. Include filter and
     /// derivative boundaries so subdivision can isolate changes before classifying a cell.
-    pub(super) fn boundary_polynomials(&self) -> Vec<BivariatePolynomial> {
+    /// A refused copy or list growth discards the complete partition input.
+    pub(super) fn boundary_polynomials(&self) -> Classification<Vec<BivariatePolynomial>> {
+        use crate::storage::{copy_bivariate, push};
         let mut boundaries = match self {
-            Self::Positive(branch, _) => vec![(*branch).clone()],
+            Self::Positive(branch, _) => {
+                decided!(crate::storage::singleton(decided!(copy_bivariate(branch))))
+            }
             Self::ParallelPair {
                 system,
                 parameter_filter,
                 ..
             } => {
-                let mut boundaries = vec![
-                    system.weight_product.clone(),
-                    system.tangent_cross.clone(),
-                    system.first_projection.clone(),
-                    system.second_projection.clone(),
-                    system.tangent_dot.clone(),
-                    system.norm_residual.clone(),
-                    system.first_normal_projection.clone(),
+                let terms = [
+                    &system.weight_product,
+                    &system.tangent_cross,
+                    &system.first_projection,
+                    &system.second_projection,
+                    &system.tangent_dot,
+                    &system.norm_residual,
+                    &system.first_normal_projection,
                 ];
-                if let Some(filter) = parameter_filter {
-                    boundaries.push((*filter).clone());
+                let mut rows = decided!(crate::storage::workspace(
+                    terms.len() + usize::from(parameter_filter.is_some())
+                ));
+                for boundary in terms.into_iter().chain(*parameter_filter) {
+                    decided!(push(&mut rows, decided!(copy_bivariate(boundary))));
                 }
-                boundaries
+                rows
             }
         };
         if let Some(constraints) = self.normal_constraints() {
-            boundaries.extend(
-                constraints
-                    .iter()
-                    .flat_map(|constraint| constraint.boundary_polynomials())
-                    .cloned(),
-            );
+            for boundary in constraints
+                .iter()
+                .flat_map(|constraint| constraint.boundary_polynomials())
+            {
+                decided!(push(&mut boundaries, decided!(copy_bivariate(boundary))));
+            }
         }
-        boundaries
+        Classification::Decided(boundaries)
     }
 
     /// Restore the original axis order, apply derivative constraints, then test the branch
@@ -2019,7 +2027,7 @@ pub(super) fn certify_parallel_pair_implicit_parameter_component(
     policy: &CurveContext,
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<Option<ParameterComponentEvidence2>>> {
-    let boundaries = selector.boundary_polynomials();
+    let boundaries = decided!(selector.boundary_polynomials(), Ok);
     let [first, second] = match split_parameter_component_at_selector_boundary(
         component,
         &boundaries,
@@ -2073,6 +2081,8 @@ pub(super) fn certify_parallel_pair_implicit_parameter_component(
 /// exact GCD quotient when the boundary has additional factors. Both axis
 /// orientations are attempted, and every accepted split is replayed through
 /// exact bivariate division before topology sees either child.
+/// A missing proof permits another axis. A refused quotient or
+/// boundary copy stops the split before publishing either child.
 pub(super) fn split_parameter_component_at_selector_boundary(
     component: &BivariatePolynomial,
     boundaries: &[BivariatePolynomial],
@@ -2092,14 +2102,18 @@ pub(super) fn split_parameter_component_at_selector_boundary(
     };
     for boundary in boundaries {
         let boundary_degree = bivariate_storage_bidegree_sum(boundary);
-        if boundary_degree == 0 || divide_bivariate_polynomial_exact(boundary, component).is_some()
+        if boundary_degree == 0
+            || decided!(optional_predicate(boundary.exact_quotient(component))).is_some()
         {
             continue;
         }
-        if let Some(quotient) = divide_bivariate_polynomial_exact(component, boundary)
+        if let Some(quotient) = decided!(optional_predicate(component.exact_quotient(boundary)))
             && proper_parameter_component_split(component_degree, boundary, &quotient)
         {
-            return Classification::Decided(Some([boundary.clone(), quotient]));
+            return Classification::Decided(Some([
+                decided!(crate::storage::copy_bivariate(boundary)),
+                quotient,
+            ]));
         }
         for parameter in [retained_parameter, alternate_parameter] {
             let report = parameter_component_bivariate_polynomial_system_complete(
@@ -2121,7 +2135,8 @@ pub(super) fn split_parameter_component_at_selector_boundary(
             let Some([quotient, _]) = report.reduced_equations else {
                 continue;
             };
-            let Some(factor) = divide_bivariate_polynomial_exact(component, &quotient) else {
+            let Some(factor) = decided!(optional_predicate(component.exact_quotient(&quotient)))
+            else {
                 continue;
             };
             if proper_parameter_component_split(component_degree, &factor, &quotient) {
@@ -2180,7 +2195,7 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
     if initial.is_resource_failure() {
         return Ok(initial);
     }
-    if divide_bivariate_polynomial_exact(branch, component).is_some() {
+    if decided!(optional_predicate(branch.exact_quotient(component)), Ok).is_some() {
         return Ok(Classification::Decided(Some(
             ParameterComponentEvidence2::default(),
         )));
@@ -2271,6 +2286,7 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
 /// when its stored bidegree sum decreases. Return the last quotient after any
 /// progress, or `None` when neither axis supplies a reduction. The caller tests
 /// the original selector on the surviving support, including negative branches.
+/// Storage and work failures discard earlier reductions.
 #[cold]
 #[inline(never)]
 pub(super) fn remove_implicit_parameter_component_zero_branch_factors(
@@ -2286,13 +2302,11 @@ pub(super) fn remove_implicit_parameter_component_zero_branch_factors(
         CurveResultantParameter::First => CurveResultantParameter::Second,
         CurveResultantParameter::Second => CurveResultantParameter::First,
     };
-    let mut reduced = component.clone();
+    let mut reduced = decided!(crate::storage::copy_bivariate(component));
     let mut changed = false;
     loop {
-        if divide_bivariate_polynomial_exact(branch, &reduced).is_some() {
-            return Classification::Decided(Some(BivariatePolynomial::new(vec![
-                vec![Real::one()],
-            ])));
+        if decided!(optional_predicate(branch.exact_quotient(&reduced))).is_some() {
+            return crate::storage::first_variable(&[Real::one()]).map(Some);
         }
         let degree = bivariate_storage_bidegree_sum(&reduced);
         let mut next = None;
@@ -2336,7 +2350,7 @@ pub(super) fn remove_implicit_parameter_component_zero_branch_factors(
 /// extractor finds no supported factor, return the current equation, possibly
 /// the input. This result alone does not certify global square-freeness.
 /// A missing or nondecreasing residual declines the reduction. Exhausted work
-/// is reported even after a prior successful division.
+/// or refused coefficient storage is reported even after a prior successful division.
 #[cold]
 #[inline(never)]
 pub(super) fn reduce_implicit_parameter_component_multiplicity(
@@ -2351,9 +2365,11 @@ pub(super) fn reduce_implicit_parameter_component_multiplicity(
         CurveResultantParameter::First => CurveResultantParameter::Second,
         CurveResultantParameter::Second => CurveResultantParameter::First,
     };
-    let mut reduced = component.clone();
+    let mut reduced = decided!(crate::storage::copy_bivariate(component));
     loop {
-        let derivative = bivariate_parameter_derivative(&reduced, differentiated_parameter);
+        let derivative = decided!(coefficient_storage(
+            reduced.partial_derivative(differentiated_parameter)
+        ));
         let report = parameter_component_bivariate_polynomial_system_complete(
             &reduced,
             &derivative,
@@ -2423,18 +2439,23 @@ pub(super) fn certify_implicit_parameter_component_once_with_selector(
             &swapped_component
         }
     };
-    let mut selection_boundaries = selector.boundary_polynomials();
+    let mut selection_boundaries = decided!(selector.boundary_polynomials(), Ok);
     if retained_parameter == CurveResultantParameter::Second {
         for boundary in &mut selection_boundaries {
             *boundary = decided!(coefficient_storage(bivariate_swap_parameters(boundary)), Ok);
         }
     }
-    selection_boundaries.retain(|boundary| {
-        // An identically zero selector term cannot partition this support. It
-        // remains visible to `selected_at`, where the other exact predicates
-        // decide the tangent-parallel or strict-positive case.
-        divide_bivariate_polynomial_exact(boundary, component).is_none()
-    });
+    // Retain the original order. An identically zero term cannot partition
+    // the support but remains visible to the full selector at each event.
+    let mut kept = 0;
+    for index in 0..selection_boundaries.len() {
+        let quotient = selection_boundaries[index].exact_quotient(component);
+        if decided!(optional_predicate(quotient), Ok).is_none() {
+            selection_boundaries.swap(kept, index);
+            kept += 1;
+        }
+    }
+    selection_boundaries.truncate(kept);
 
     let graph = certify_regular_implicit_parameter_graph_with_selector(
         component,
@@ -4382,6 +4403,7 @@ pub(super) fn certify_rational_parameter_component_map(
 /// intersection at selector events. Keep isolated pairs and endpoint inclusion
 /// alongside selected ranges. A declined chart leaves the component for another
 /// method. A certified empty partition permits removal of this component.
+/// An unavailable support or boundary grid blocks the partition.
 pub(super) fn certify_rational_parameter_component_map_with_selector(
     equations: &[BivariatePolynomial; 2],
     selector: &ParameterComponentSelector2<'_>,
@@ -4394,10 +4416,13 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
             UncertaintyReason::BudgetExhausted,
         ));
     }
-    let Some(support) = rational_parameter_component_support(
-        retained_parameter,
-        &map.numerator_coefficients,
-        &map.denominator_coefficients,
+    let Some(support) = decided!(
+        coefficient_storage(rational_parameter_component_support(
+            retained_parameter,
+            &map.numerator_coefficients,
+            &map.denominator_coefficients,
+        )),
+        Ok
     ) else {
         return Ok(Classification::Decided(None));
     };
@@ -4448,7 +4473,7 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
         )));
     }
     let mut selection_events = Vec::new();
-    for boundary in selector.boundary_polynomials() {
+    for boundary in decided!(selector.boundary_polynomials(), Ok) {
         let (coefficients, _) = decided!(
             coefficient_storage(bivariate_on_parameter_lift_cleared(
                 &boundary,
@@ -5860,6 +5885,10 @@ pub(super) fn parallel_source_parameter_components_from_equations(
     loop {
         match extract_bivariate_axis_components(&residual) {
             Classification::Decided(Some(axis)) => {
+                decided!(crate::storage::reserve_for_append(
+                    &mut components,
+                    axis.supports.len()
+                ));
                 components.extend(axis.supports);
                 residual = axis.residual_equations;
                 continue;
@@ -5894,19 +5923,21 @@ pub(super) fn parallel_source_parameter_components_from_equations(
                 }
                 BivariatePolynomialComponentStatus::Rational => {
                     let (Some(component), Some(reduced)) = (
-                        rational_parameter_component_support(
+                        decided!(coefficient_storage(rational_parameter_component_support(
                             retained_parameter,
                             &report.numerator_coefficients,
                             &report.denominator_coefficients,
-                        ),
+                        ))),
                         report.reduced_equations,
                     ) else {
                         blocker = Some(UncertaintyReason::Boundary);
                         continue;
                     };
-                    if residual.iter().all(|equation| {
-                        divide_bivariate_polynomial_exact(equation, &component).is_some()
-                    }) {
+                    if decided!(optional_predicate(residual[0].exact_quotient(&component)))
+                        .is_some()
+                        && decided!(optional_predicate(residual[1].exact_quotient(&component)))
+                            .is_some()
+                    {
                         next = Some((component, reduced));
                         break;
                     }
@@ -5954,7 +5985,7 @@ pub(super) fn parallel_source_parameter_components_from_equations(
         if next_degree >= previous_degree {
             return Classification::Uncertain(UncertaintyReason::Boundary);
         }
-        components.push(component);
+        decided!(crate::storage::push(&mut components, component));
         residual = next_residual;
     }
 }
@@ -5972,24 +6003,26 @@ pub(super) fn parallel_source_parameter_components(
     ))
 }
 
-/// Return the t − s diagonal for structurally identical sources or the s + t − 1
-/// correspondence for reversed sources. Distances and normal-side selection are checked elsewhere.
+/// Return the t − s diagonal for identical sources or the s + t − 1
+/// correspondence for reversed sources. Other sources give no structural
+/// factor. A refused grid stops the search. Distances and normal side
+/// are checked elsewhere.
 pub(super) fn structural_parallel_source_parameter_component(
     first: &BezierParallel2,
     second: &BezierParallel2,
-) -> Option<BivariatePolynomial> {
+) -> Classification<Option<BivariatePolynomial>> {
+    use crate::storage::bivariate_rows;
     if first.source() == second.source() {
-        return Some(BivariatePolynomial::new(vec![
-            vec![Real::zero(), Real::one()],
-            vec![Real::from(-1_i8)],
-        ]));
+        return bivariate_rows(
+            [&[Real::zero(), Real::one()][..], &[Real::from(-1_i8)]].into_iter(),
+        )
+        .map(Some);
     }
-    (first.source() == &second.source().reversed()).then(|| {
-        BivariatePolynomial::new(vec![
-            vec![Real::from(-1_i8), Real::one()],
-            vec![Real::one()],
-        ])
-    })
+    if first.source() == &second.source().reversed() {
+        return bivariate_rows([&[Real::from(-1_i8), Real::one()][..], &[Real::one()]].into_iter())
+            .map(Some);
+    }
+    Classification::Decided(None)
 }
 
 /// Common parameter components and separately projected residual candidates for a support
@@ -6004,6 +6037,7 @@ pub(super) struct ParameterDomainConstraint2 {
 /// Remove shared axis factors and project the residual on both operand domains.
 /// A degenerate projection triggers general component extraction and another projection.
 /// A second degeneracy leaves the boundary undecided. Isolated candidates retain the equations for replay.
+/// A refused constraint copy or support product blocks projection.
 pub(super) fn parameter_domain_constraint(
     support: BivariatePolynomial,
     constraint: &BivariatePolynomial,
@@ -6011,14 +6045,20 @@ pub(super) fn parameter_domain_constraint(
     policy: &CurveContext,
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<ParameterDomainConstraint2>> {
-    let mut residual_equations = [support, constraint.clone()];
+    let mut residual_equations = [
+        support,
+        decided!(crate::storage::copy_bivariate(constraint), Ok),
+    ];
     let mut component_support = None;
     let project = |equations: &[BivariatePolynomial; 2]| {
         project_parallel_intersection_system(&equations[0], &equations[1], domains, policy)
     };
     match extract_bivariate_axis_components(&residual_equations) {
         Classification::Decided(Some(axis)) => {
-            component_support = parameter_component_union_support(&axis.supports);
+            component_support = decided!(
+                coefficient_storage(parameter_component_union_support(&axis.supports)),
+                Ok
+            );
             residual_equations = axis.residual_equations;
         }
         Classification::Decided(None) => {}
@@ -6035,7 +6075,13 @@ pub(super) fn parameter_domain_constraint(
             extract_bivariate_system_components(residual_equations, config),
             Ok
         );
-        component_support = merge_parameter_component_support(component_support, extracted.support);
+        component_support = decided!(
+            coefficient_storage(merge_parameter_component_support(
+                component_support,
+                extracted.support
+            )),
+            Ok
+        );
         residual_equations = extracted.residual_equations;
         decided!(project(&residual_equations)?, Ok)
     } else {
@@ -6120,22 +6166,28 @@ pub(super) fn retain_parameter_component_pairs(
 }
 
 /// Remove the structural identity or reversal correspondence when present, then extract
-/// other common source supports. Failure to divide a known correspondence leaves the boundary undecided.
+/// other common source supports. Failure to prove the correspondence divides
+/// leaves the boundary undecided. Resource failures retain their own reason.
 pub(super) fn parallel_nonstructural_source_parameter_components(
     first: &BezierParallel2,
     second: &BezierParallel2,
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<Vec<BivariatePolynomial>>> {
     let equations = parallel_source_equality_equations(first, second)?;
-    let residual =
-        if let Some(structural) = structural_parallel_source_parameter_component(first, second) {
-            let Some(residual) = divide_bivariate_system_component(&equations, &structural) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            };
-            residual
-        } else {
-            equations
+    let residual = if let Some(structural) = decided!(
+        structural_parallel_source_parameter_component(first, second),
+        Ok
+    ) {
+        let Some(residual) = decided!(
+            divide_bivariate_system_component(&equations, &structural),
+            Ok
+        ) else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
         };
+        residual
+    } else {
+        equations
+    };
     Ok(parallel_source_parameter_components_from_equations(
         residual, config,
     ))
@@ -6143,6 +6195,7 @@ pub(super) fn parallel_nonstructural_source_parameter_components(
 
 /// Remove source correspondences only by exact division of both offset equations.
 /// An inconclusive source factorization leaves the original pair available for projection.
+/// A resource failure on either pair or on a later factor forbids that fallback.
 fn parallel_pair_equations_without_source_components(
     equations: &[BivariatePolynomial; 2],
     first: &BezierParallel2,
@@ -6153,18 +6206,23 @@ fn parallel_pair_equations_without_source_components(
         max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
     };
     let source_equations = parallel_source_equality_equations(first, second)?;
-    let (mut residual_equations, source_residual_equations) =
-        if let Some(component) = structural_parallel_source_parameter_component(first, second) {
-            let (Some(pair_residual), Some(source_residual)) = (
-                divide_bivariate_system_component(equations, &component),
+    let (mut residual_equations, source_residual_equations) = if let Some(component) = decided!(
+        structural_parallel_source_parameter_component(first, second),
+        Ok
+    ) {
+        let (Some(pair_residual), Some(source_residual)) = (
+            decided!(divide_bivariate_system_component(equations, &component), Ok),
+            decided!(
                 divide_bivariate_system_component(&source_equations, &component),
-            ) else {
-                return Ok(Classification::Decided(None));
-            };
-            (Some(pair_residual), source_residual)
-        } else {
-            (None, source_equations)
+                Ok
+            ),
+        ) else {
+            return Ok(Classification::Decided(None));
         };
+        (Some(pair_residual), source_residual)
+    } else {
+        (None, source_equations)
+    };
     let source_components = match parallel_source_parameter_components_from_equations(
         source_residual_equations,
         config,
@@ -6174,7 +6232,9 @@ fn parallel_pair_equations_without_source_components(
     };
     for component in source_components {
         let remaining = residual_equations.as_ref().unwrap_or(equations);
-        if let Some(reduced) = divide_bivariate_system_component(remaining, &component) {
+        if let Some(reduced) =
+            decided!(divide_bivariate_system_component(remaining, &component), Ok)
+        {
             residual_equations = Some(reduced);
         }
     }
@@ -6927,7 +6987,7 @@ pub(super) fn select_axis_parameter_components_on_chart(
             BezierParameter2::Exact(Real::zero()),
             BezierParameter2::Exact(Real::one()),
         ];
-        for boundary in selector.boundary_polynomials() {
+        for boundary in decided!(selector.boundary_polynomials(), Ok) {
             let boundary = match fixed_axis {
                 CurveResultantParameter::First => boundary,
                 CurveResultantParameter::Second => decided!(
@@ -7538,7 +7598,10 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
     let mut residual_was_saturated = false;
     match extract_bivariate_axis_components(&residual_equations) {
         Classification::Decided(Some(axis)) => {
-            pair_component_support = parameter_component_union_support(&axis.supports);
+            pair_component_support = decided!(
+                coefficient_storage(parameter_component_union_support(&axis.supports)),
+                Ok
+            );
             residual_equations = axis.residual_equations;
             residual_was_saturated = true;
         }
@@ -7560,8 +7623,13 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
         if extracted.support.is_none() {
             return Ok(Classification::Decided(None));
         }
-        pair_component_support =
-            merge_parameter_component_support(pair_component_support, extracted.support);
+        pair_component_support = decided!(
+            coefficient_storage(merge_parameter_component_support(
+                pair_component_support,
+                extracted.support
+            )),
+            Ok
+        );
         residual_equations = extracted.residual_equations;
         residual_was_saturated = true;
         match project(&residual_equations)? {

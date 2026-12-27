@@ -1430,6 +1430,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Preserve selected fibers for an algebraic center. For a scalar center filter the
     /// candidates by the original normal and half selection and recover whole components
     /// through the represented frame.
+    /// Keep one proved diagonal factor for contact replay. A refused
+    /// quotient or reconstruction grid blocks candidate isolation.
     pub(in crate::bezier_offset) fn selected_parallel_normal_rational_intersections_internal(
         &self,
         other: &RationalBezier2,
@@ -1506,17 +1508,20 @@ impl BezierAlgebraicCuspSemicircle2 {
         // Keep one copy, preserving every contact, and isolate the same zero
         // set without forcing local-field square-free reconstruction. Contact
         // tangency still comes from the original geometric tangent predicate.
-        let incidence = deflate_bivariate_parameter_diagonal_exact(&system.incidence)
-            .map(|residual| {
-                bivariate_multiply(
-                    &residual,
-                    &BivariatePolynomial::new(vec![
-                        vec![Real::zero(), Real::from(-1_i8)],
-                        vec![Real::one()],
-                    ]),
-                )
-            })
-            .unwrap_or(system.incidence);
+        let incidence = if let Some(residual) = decided!(
+            deflate_bivariate_parameter_diagonal_exact(&system.incidence),
+            Ok
+        ) {
+            let diagonal = decided!(
+                crate::storage::bivariate_rows(
+                    [&[Real::zero(), Real::from(-1_i8)][..], &[Real::one()]].into_iter()
+                ),
+                Ok
+            );
+            decided!(coefficient_storage(residual.product(&diagonal)), Ok)
+        } else {
+            system.incidence
+        };
         let incidence = decided!(
             reduce_bivariate_in_selected_parameter(incidence, &center_parameter, policy)?,
             Ok
@@ -3888,6 +3893,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Dispatch by the center and normal representation. Replay candidate
     /// roots against the selected half and retain coincidence as an overlap.
     /// The consuming pair owns final clipping to the original endpoints.
+    /// A refused coefficient division ends diagonal removal before
+    /// the selected-field alternative can run.
     fn admitted_rational_intersections(
         &self,
         other: &RationalBezier2,
@@ -4324,7 +4331,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
             });
         let incidence_source = if diagonal_location.is_some() {
-            if let Some(residual) = deflate_bivariate_parameter_diagonal_exact(&system.incidence) {
+            if let Some(residual) = decided!(
+                deflate_bivariate_parameter_diagonal_exact(&system.incidence),
+                Ok
+            ) {
                 residual
             } else {
                 let report = deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(

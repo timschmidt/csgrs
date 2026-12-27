@@ -5,10 +5,13 @@
 //! residual equations for further solving.
 
 use hyperreal::Real;
+use std::collections::TryReserveError;
+
+use crate::integer_interpolation::reserved_row;
+use crate::root_isolation::{SturmError, copy_row, square_free_for_proof};
 
 use crate::bivariate_arithmetic::{
-    bivariate_multiply, bivariate_outer_product, bivariate_storage_bidegree_sum,
-    divide_bivariate_system_component,
+    bivariate_outer_product, bivariate_storage_bidegree_sum, divide_bivariate_system_component,
 };
 use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_resultant::*;
@@ -23,35 +26,40 @@ pub struct BivariateSystemComponents {
 
 /// The bivariate support `denominator(t)*u - numerator(t)` of a rational
 /// component `u = numerator(t)/denominator(t)` on the retained parameter `t`.
-/// Both coefficient slices must be nonempty. The resulting equation does not
-/// enforce a nonzero denominator or a parameter domain. The caller retains those guards.
+/// An empty coefficient slice gives `Ok(None)`. With the first parameter
+/// retained, pad unequal powers with zeros. With the second retained,
+/// preserve both row lengths. A refused table or row returns an error.
+/// The caller must still enforce the denominator and domain guards.
 pub fn rational_parameter_component_support(
     retained_parameter: CurveResultantParameter,
     numerator: &[Real],
     denominator: &[Real],
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
     if numerator.is_empty() || denominator.is_empty() {
-        return None;
+        return Ok(None);
     }
     let support = match retained_parameter {
-        // lifted = numerator(retained) / denominator(retained)
         CurveResultantParameter::First => {
             let count = numerator.len().max(denominator.len());
-            (0..count)
-                .map(|power| {
-                    vec![
-                        -numerator.get(power).cloned().unwrap_or_else(Real::zero),
-                        denominator.get(power).cloned().unwrap_or_else(Real::zero),
-                    ]
-                })
-                .collect()
+            let mut rows = reserved_row(count)?;
+            for power in 0..count {
+                let mut row = reserved_row(2)?;
+                row.push(-numerator.get(power).cloned().unwrap_or_else(Real::zero));
+                row.push(denominator.get(power).cloned().unwrap_or_else(Real::zero));
+                rows.push(row);
+            }
+            rows
         }
-        CurveResultantParameter::Second => vec![
-            numerator.iter().map(|coefficient| -coefficient).collect(),
-            denominator.to_vec(),
-        ],
+        CurveResultantParameter::Second => {
+            let mut rows = reserved_row(2)?;
+            let mut constant = reserved_row(numerator.len())?;
+            constant.extend(numerator.iter().map(|coefficient| -coefficient));
+            rows.push(constant);
+            rows.push(copy_row(denominator)?);
+            rows
+        }
     };
-    Some(BivariatePolynomial::new(support))
+    Ok(Some(BivariatePolynomial::new(support)))
 }
 
 /// Common components fixed on one parameter axis.
@@ -68,9 +76,9 @@ pub struct BivariateAxisComponents {
 /// lifted subresultant need not publish it. Hypersolve's axis-content report
 /// discovers those factors; exact division here remains the authorization for
 /// saturation. Square-free reduction keeps one copy of each geometric fiber
-/// whenever strict exact arithmetic can prove it. A refused grid
-/// for either the support or the full divisor returns storage
-/// uncertainty before attempting division.
+/// whenever strict exact arithmetic can prove it. An ordinary decline
+/// retains the full factor. Storage refusal during reduction, lifting
+/// or division and exhausted work stop before publishing any support.
 pub fn extract_bivariate_axis_components(
     equations: &[BivariatePolynomial; 2],
 ) -> Classification<Option<BivariateAxisComponents>> {
@@ -93,8 +101,10 @@ pub fn extract_bivariate_axis_components(
         };
     }
 
-    let mut residual = equations.clone();
-    let mut supports = Vec::with_capacity(2);
+    let mut residual = None;
+    let Ok(mut supports) = reserved_row(2) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
     for (factor, axis) in [
         (
             report.first_parameter_factor,
@@ -108,32 +118,43 @@ pub fn extract_bivariate_axis_components(
         if factor.len() <= 1 {
             continue;
         }
-        let square_free = crate::square_free_part(factor.clone(), crate::PredicatePolicy::STRICT)
-            .unwrap_or_else(|| factor.clone());
+        let Ok(input) = copy_row(&factor) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        let square_free = square_free_for_proof(input, crate::PredicatePolicy::STRICT);
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        if matches!(square_free, Err(SturmError::StorageUnavailable)) {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        }
         let lift = |coefficients: &[Real]| match axis {
             CurveResultantParameter::First => bivariate_outer_product(coefficients, &[Real::one()]),
             CurveResultantParameter::Second => {
                 bivariate_outer_product(&[Real::one()], coefficients)
             }
         };
-        let Ok(support) = lift(&square_free) else {
+        let Ok(support) = lift(square_free.as_deref().unwrap_or(&factor)) else {
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         let Ok(division_support) = lift(&factor) else {
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
-        let Some(reduced) = divide_bivariate_system_component(&residual, &division_support) else {
+        let Some(reduced) = crate::decided!(divide_bivariate_system_component(
+            residual.as_ref().unwrap_or(equations),
+            &division_support
+        )) else {
             return Classification::Uncertain(UncertaintyReason::Boundary);
         };
         supports.push(support);
-        residual = reduced;
+        residual = Some(reduced);
     }
-    if supports.is_empty() {
+    let Some(residual_equations) = residual else {
         return Classification::Uncertain(UncertaintyReason::Boundary);
-    }
+    };
     Classification::Decided(Some(BivariateAxisComponents {
         supports,
-        residual_equations: residual,
+        residual_equations,
     }))
 }
 
@@ -145,6 +166,8 @@ pub fn extract_bivariate_axis_components(
 /// support is retained, a declined further extraction can leave an unresolved
 /// component in the residual. A successful report alone does not certify that
 /// the residual has dimension zero or that the support product is square-free.
+/// A refused support, quotient or product grid returns storage uncertainty
+/// even if earlier factors were removed. Work exhaustion also stops extraction.
 pub fn extract_bivariate_system_components(
     mut residual_equations: [BivariatePolynomial; 2],
     config: CurveIntersectionResultantConfig,
@@ -154,10 +177,11 @@ pub fn extract_bivariate_system_components(
         match extract_bivariate_axis_components(&residual_equations) {
             Classification::Decided(Some(axis)) => {
                 for component in axis.supports {
-                    support = Some(match support {
-                        Some(support) => bivariate_multiply(&support, &component),
-                        None => component,
-                    });
+                    let Ok(merged) = merge_parameter_component_support(support, Some(component))
+                    else {
+                        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                    };
+                    support = merged;
                 }
                 residual_equations = axis.residual_equations;
                 continue;
@@ -191,11 +215,14 @@ pub fn extract_bivariate_system_components(
                     return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
                 }
                 BivariatePolynomialComponentStatus::Rational => {
-                    rational_parameter_component_support(
+                    let Ok(component) = rational_parameter_component_support(
                         retained_parameter,
                         &report.numerator_coefficients,
                         &report.denominator_coefficients,
-                    )
+                    ) else {
+                        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                    };
+                    component
                 }
                 BivariatePolynomialComponentStatus::Implicit => report.implicit_component,
                 BivariatePolynomialComponentStatus::UndecidedCoefficient => {
@@ -223,8 +250,10 @@ pub fn extract_bivariate_system_components(
                 }
                 continue;
             };
-            let Some(reduced) = divide_bivariate_system_component(&residual_equations, &component)
-            else {
+            let Some(reduced) = crate::decided!(divide_bivariate_system_component(
+                &residual_equations,
+                &component
+            )) else {
                 if support.is_none() {
                     blocker = Some(UncertaintyReason::Boundary);
                 }
@@ -250,25 +279,26 @@ pub fn extract_bivariate_system_components(
         if next_degree >= previous_degree {
             return Classification::Uncertain(UncertaintyReason::Boundary);
         }
-        support = Some(match support {
-            Some(support) => bivariate_multiply(&support, &component),
-            None => component,
-        });
+        let Ok(merged) = merge_parameter_component_support(support, Some(component)) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        support = merged;
         residual_equations = reduced;
     }
 }
 
 /// Form an equation for the union of the two zero sets. Multiplying both
 /// equations preserves their factors, including duplicates. A missing input
-/// contributes no component.
+/// contributes no component. Move a lone support without copying.
+/// A refused product grid returns an error instead of either input.
 pub fn merge_parameter_component_support(
     first: Option<BivariatePolynomial>,
     second: Option<BivariatePolynomial>,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
     match (first, second) {
-        (Some(first), Some(second)) => Some(bivariate_multiply(&first, &second)),
-        (Some(support), None) | (None, Some(support)) => Some(support),
-        (None, None) => None,
+        (Some(first), Some(second)) => first.product(&second).map(Some),
+        (Some(support), None) | (None, Some(support)) => Ok(Some(support)),
+        (None, None) => Ok(None),
     }
 }
 

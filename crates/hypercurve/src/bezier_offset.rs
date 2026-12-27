@@ -228,8 +228,8 @@ use hypersolve::{
     CurveIntersectionParameterLiftMap, CurveIntersectionParameterLiftReport,
     CurveIntersectionParameterLiftStatus, CurveIntersectionResultantConfig,
     CurveIntersectionResultantStatus, CurveResultantParameter, RationalParametricCurve2,
-    divide_bivariate_polynomial_exact, extract_bivariate_polynomial_system_axis_factors,
-    resultant_bivariate_polynomial_system, subresultant_chain_univariate_polynomials,
+    extract_bivariate_polynomial_system_axis_factors, resultant_bivariate_polynomial_system,
+    subresultant_chain_univariate_polynomials,
 };
 use hypersolve::{
     TrivariateConstraintResultantStatus, TrivariateConstraintSubresultantStatus,

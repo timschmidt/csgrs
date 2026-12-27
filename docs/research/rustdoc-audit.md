@@ -61736,6 +61736,104 @@ Local evidence branch `rustdoc-basis-20261227` at
 `docs/evidence/2026-12-27-basis`
 (125 files, 857,267 bytes, digest `f462e8eae77bc5f0d9e31cc7f98d1f8d9adfd275b069da522dc017dc963568bd`).
 
+## Component deflation and fiber incidence (27 December 2026)
+
+On `33a067623` a common-factor search could publish an earlier quotient
+when a later division ran out of storage. Checked P6, P8–9, P11, P14–15,
+P17–20 and P35–37 for finite ragged bivariate grids, rational lifts and
+selected fibers. The archive records the exact paths in `paths.txt`.
+The changes to five Hypersolve interfaces are in `docs/MIGRATIONS.md`.
+
+### Proof and consumer review
+
+Read `crates/hypersolve/src/bivariate_components.rs` throughout,
+including axis extraction, both retained orientations, generic discovery
+and the degree-bound continuation. Reviewed the division and support
+paths in `crates/hypersolve/src/bivariate_arithmetic.rs` against
+`BivariatePolynomial::exact_quotient`. Borrow the input until the
+first successful removal. Each further step needs decreasing stored
+degree and exact division. The pair path keeps the second check on
+an ordinary first decline. A refused quotient on either equation
+discards all progress. A previous quotient proves the corresponding
+factor identity, without a claim that no further factor can divide.
+
+A rational graph still needs its original domain and denominator
+guards. Checked both power orders, unequal padding, empty inputs,
+lone supports and products that retain multiplicity. An ordinary
+square-free decline can retain the full axis factor. A refused
+square-free row blocks extraction. The generic extractor can still
+report a partial factorization after geometric declines.
+
+Read `crates/hypersolve/src/bivariate_topology/multiplicity.rs`
+throughout, including rational normalization, GCD, exponent groups,
+reconstruction, root membership and assignment. Followed the changed
+code in `crates/hypersolve/src/bivariate_topology.rs` through the
+derivative resultant, rational slices, exterior separators and
+connection strips. Three count consumers previously mapped all
+non-counted reports to undecided. They now preserve storage and budget
+failures and require an exact count before using it. Several exponent
+groups can meet at an event. An open branch must belong to exactly one.
+
+Checked 25 pre-existing direct calls and two new uses of the support
+merger, plus tests using local aliases. Followed the changed Hypercurve
+selector, pair, cusp, selected fiber and rational correspondence paths
+into their fallback decisions. Hypercurve uses classified quotients
+throughout. A missing geometric proof can permit another route.
+A resource refusal cannot certify an empty selector, discard a
+boundary, trigger a fiber fallback or classify a correspondence as
+unsupported. These are focused reviews of the caller files.
+
+### Reproduction and checks
+
+Both equations in the reduced witness are `(s−t)²`. On the parent,
+refusing the first divisor returned absence. Refusing the third
+divisor copy returned two residuals equal to `s−t`. Refusing the
+last single-equation diagonal check returned a unit. All three now
+report storage uncertainty. The new tests also cover rejection on
+the second equation after the first declines, cancellation, exact
+unit retries and a certified split of `s²−t²`.
+
+Isolated parent processes aborted on a rational denominator, a
+support convolution, the initial topology coefficient row and both
+levels of the membership table. The revised paths return typed
+failures. The machine-word probe required warming the scalar caches
+before counting the final matching allocation. The original missed
+attempts and corrected runs are retained. Successful coefficients,
+topology, memberships and dispatch traces matched the parent after
+accounting for the new result constructors. In a standalone warmed
+run, pair and diagonal stripping plus support multiplication used
+84 allocation requests versus 104, retaining 2,304 bytes in both.
+Topology retained 5,928 versus 6,240 bytes. The fiber retained 736
+bytes in both. All measured live deltas returned to zero after drop.
+These fixture measurements do not bound peak memory or runtime.
+
+Ten regressions were added. Native runs passed 252 solver cases, six
+focused curve tests and 40 doctests. Optimized runs passed 130 curve
+unit cases and 150 Hypercurve and 48 HyperBREP integration cases.
+Filters overlap. Rust 1.95 default and WASI all-feature runs passed
+10 and 11 focused cases. Formatting, all-target all-feature Clippy
+for both edited crates, 11 registration tests and 99 repository
+checks passed. Removing just the ten new test comments in memory
+exposed exactly those gaps. Native expansions matched 723 solver
+unit tests, 162 storage tests, 3,332 curve and 794 BREP unit tests.
+Checked the default and WASI lists separately.
+
+All-feature inventories for Hypersolve, Hypercurve and HyperBREP
+covered 6,939, 13,057 and 5,089 declarations and 2,276, 3,450 and
+1,655 local fields. Verified 34 private and 10 public rendered
+contracts, 12 glob sources, derived methods and test helpers. Link
+checks covered 8,236 private, 2,130 public and 9,809 test-mode
+pages. The workspace scan located 100,799 literal declarations,
+1,776 inner docs, three README inclusions and 1,253 documented
+block-local declarations. These inventories leave semantic review
+open. Scalar allocations, shared owners and several projection and
+event buffers remain outside the checked reservations.
+
+Local evidence branch `rustdoc-deflation-20261227` at
+`547cbd74bdf1c668b9c56606f3e9fadf1c4d3899` retains
+`docs/evidence/2026-12-27-deflation`
+(120 files, 622,490 bytes, digest `08706e5c9a51bb4069ed9f2a42e5f93f7894323860acbe1ae4d4c8f2738efe27`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61750,15 +61848,13 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Trace component supports after
-[chart exchange](#polynomial-chart-storage-and-axis-exchange-27-december-2026).
-Follow [separable products](#separable-products-spline-spans-and-numeric-brackets-27-december-2026)
-into rational component supports, residual copies and products,
-including deflation after a previously successful division. Trace
-remaining unchecked sums, univariate squares and tangent products
-in replay and cusp systems.
-Preserve the distinction between exact division failure and a refused
-quotient in component deflation.
+Follow [component deflation](#component-deflation-and-fiber-incidence-27-december-2026)
+into trivariate linear-axis division and normalization, including the
+fallback after raw division, and bounded bilinear factor proposals.
+Trace remaining projection rows, vertical supports, separator and
+slab tables, local field failures and shared multiplicity owners.
+Check the original pair copy before source projection, then unchecked
+sums, univariate squares and tangent products in replay and cusp systems.
 Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)
 into infallible native and retained-fragment conversion, including
 shared restrictions. Separate the cost of extending a guarded map list

@@ -12,9 +12,8 @@ use crate::integer_interpolation::reserved_row;
 use hyperreal::{Real, ZeroKnowledge};
 use std::collections::TryReserveError;
 
-use crate::curve_resultant::{
-    BivariatePolynomial, CurveResultantParameter, divide_bivariate_polynomial_exact,
-};
+use crate::curve_resultant::{BivariatePolynomial, CurveResultantParameter};
+use crate::root_isolation::copy_row;
 
 /// Composes a polynomial with two polynomial coordinate maps.
 ///
@@ -967,33 +966,46 @@ pub fn bivariate_first_active_degree(polynomial: &BivariatePolynomial) -> usize 
         .unwrap_or(0)
 }
 
-/// Repeatedly remove `first_parameter - second_parameter` while exact division succeeds
-/// and lowers the stored bidegree sum. Return `None` if no such step is proved.
+/// Remove copies of `first_parameter - second_parameter` by exact division.
 ///
-/// This coefficient-level path is intentionally independent of an algebraic
-/// fiber representation: a geometric construction can own the full diagonal
-/// even when its coefficients do not fit in one rational local field.
+/// Stop at the last proved quotient with a strictly smaller stored
+/// bidegree sum. `Decided(None)` means no such step succeeded. A
+/// declined division does not establish the absence of another copy.
+/// Work exhaustion or refused coefficient storage discards all progress,
+/// including when checking whether a further copy divides.
+///
+/// This coefficient proof needs no local algebraic field for a selected
+/// fiber. It makes no claim about contacts remaining on the diagonal.
 pub fn deflate_bivariate_parameter_diagonal_exact(
     polynomial: &BivariatePolynomial,
-) -> Option<BivariatePolynomial> {
-    let diagonal = BivariatePolynomial::new(vec![
-        vec![Real::zero(), Real::from(-1_i8)],
-        vec![Real::one()],
-    ]);
-    let mut reduced = polynomial.clone();
-    let mut changed = false;
+) -> Classification<Option<BivariatePolynomial>> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    let build = || -> Result<_, TryReserveError> {
+        let mut rows = reserved_row(2)?;
+        rows.push(copy_row(&[Real::zero(), Real::from(-1_i8)])?);
+        rows.push(copy_row(&[Real::one()])?);
+        Ok(BivariatePolynomial::new(rows))
+    };
+    let Ok(diagonal) = build() else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
+    let mut reduced = None;
     loop {
-        let degree = bivariate_storage_bidegree_sum(&reduced);
-        let Some(next) = divide_bivariate_polynomial_exact(&reduced, &diagonal) else {
-            break;
+        let current = reduced.as_ref().unwrap_or(polynomial);
+        let degree = bivariate_storage_bidegree_sum(current);
+        let next = match current.exact_quotient(&diagonal) {
+            Classification::Decided(next) => next,
+            Classification::Uncertain(UncertaintyReason::Predicate) => break,
+            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
         };
         if bivariate_storage_bidegree_sum(&next) >= degree {
             break;
         }
-        reduced = next;
-        changed = true;
+        reduced = Some(next);
     }
-    changed.then_some(reduced)
+    Classification::Decided(reduced)
 }
 
 /// Exact univariate derivative in ascending power coefficients.
@@ -1051,47 +1063,67 @@ pub fn proper_parameter_component_split(
     })
 }
 
-/// Strip common copies of a component while both exact divisions succeed. Return the
-/// residual pair after at least one removal, or `None` if the storage measure fails to decrease.
+/// Strip a common component from both equations as long as both
+/// quotients are certified and the combined stored bidegree decreases.
+///
+/// Return the last proved pair when another division declines. This
+/// does not certify coprimality. No successful step, or a step without
+/// a strict decrease, gives `Decided(None)`. Work exhaustion or a
+/// refused coefficient row in either equation returns uncertainty,
+/// even after earlier removals. The input grids are borrowed for the
+/// first step. Each division owns its remainder and quotient storage.
 pub fn divide_bivariate_system_component(
     equations: &[BivariatePolynomial; 2],
     component: &BivariatePolynomial,
-) -> Option<[BivariatePolynomial; 2]> {
-    let mut residual = equations.clone();
-    let mut removed = false;
+) -> Classification<Option<[BivariatePolynomial; 2]>> {
+    let mut residual = None;
     loop {
-        let (Some(first), Some(second)) = (
-            divide_bivariate_polynomial_exact(&residual[0], component),
-            divide_bivariate_polynomial_exact(&residual[1], component),
-        ) else {
-            break;
+        let current = residual.as_ref().unwrap_or(equations);
+        let first = current[0].exact_quotient(component);
+        if let Classification::Uncertain(reason) = first
+            && reason.is_resource_failure()
+        {
+            return Classification::Uncertain(reason);
+        }
+        // An ordinary decline on the first equation still requires checking
+        // the second equation in the established predicate order.
+        let next = match first.zip(current[1].exact_quotient(component)) {
+            Classification::Decided((first, second)) => [first, second],
+            Classification::Uncertain(UncertaintyReason::Predicate) => break,
+            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
         };
-        let next = [first, second];
         if next
             .iter()
             .map(bivariate_storage_bidegree_sum)
             .sum::<usize>()
-            >= residual
+            >= current
                 .iter()
                 .map(bivariate_storage_bidegree_sum)
                 .sum::<usize>()
         {
-            return None;
+            return Classification::Decided(None);
         }
-        residual = next;
-        removed = true;
+        residual = Some(next);
     }
-    removed.then_some(residual)
+    Classification::Decided(residual)
 }
 
-/// Multiply the components to represent the union of their zero sets. An empty list gives `None`.
+/// Form the union of zero sets by multiplying supports in slice order.
+/// An empty list gives `Ok(None)`. A single grid keeps its ragged rows.
+/// A refused copy or convolution discards the entire product. Duplicate
+/// factors retain multiplicity, and scalar storage is separate.
 pub fn parameter_component_union_support(
     components: &[BivariatePolynomial],
-) -> Option<BivariatePolynomial> {
-    components
-        .iter()
-        .cloned()
-        .reduce(|support, component| bivariate_multiply(&support, &component))
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
+    let (mut support, rest) = match components {
+        [] => return Ok(None),
+        [only] => return Ok(Some(BivariatePolynomial::new(only.copy_coefficients()?))),
+        [first, second, rest @ ..] => (first.product(second)?, rest),
+    };
+    for component in rest {
+        support = support.product(component)?;
+    }
+    Ok(Some(support))
 }
 
 /// Substitutes the lifted parameter `numerator(t)/denominator(t)` into a

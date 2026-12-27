@@ -6160,3 +6160,244 @@ fn separable_product_dispatch() {
         );
     }
 }
+
+/// The same double diagonal in both equations. Padding only the divisor
+/// isolates its copies from the shorter dividend and quotient rows.
+fn double_diagonal() -> (
+    [hypersolve::BivariatePolynomial; 2],
+    hypersolve::BivariatePolynomial,
+) {
+    use hypersolve::BivariatePolynomial as P;
+    let square = P::new(vec![ints(&[0, 0, 1]), ints(&[0, -2]), ints(&[1])]);
+    let factor = P::new(vec![
+        ints(&[0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ints(&[1]),
+    ]);
+    ([square.clone(), square], factor)
+}
+
+/// Withhold either quotient before, between or after the two removals.
+/// The first two divisions prove the unit residuals. An ordinary
+/// decline on the third attempt leaves those proofs intact.
+/// No partial pair can substitute for the retry, even if one equation
+/// already declined a factor or the work scope was cancelled.
+#[test]
+fn component_deflation_storage() {
+    use hypersolve::{
+        BivariatePolynomial as P,
+        bivariate_arithmetic::{
+            deflate_bivariate_parameter_diagonal_exact as diagonal,
+            divide_bivariate_system_component as strip,
+        },
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let (pair, factor) = double_diagonal();
+    let run = || strip(&pair, &factor);
+    for skip in 0..6 {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(13, skip, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let unit = P::new(vec![ints(&[1])]);
+    let units = [unit.clone(), unit.clone()];
+    let mismatch = [unit.clone(), pair[1].clone()];
+    assert_eq!(
+        refuse_matching_row::<Real, _>(13, 1, || strip(&mismatch, &factor)),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(strip(&mismatch, &factor), Classification::Decided(None));
+    assert_eq!(strip(&units, &unit), Classification::Decided(None));
+    let single = || diagonal(&pair[0]);
+    for result in [
+        refuse_row::<Real, _>(2, single),
+        refuse_final_row::<Real, _>(2, single),
+    ] {
+        assert_eq!(
+            result,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let denied = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+        assert_eq!(
+            run(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(
+            single(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(run(), Classification::Decided(Some(units.clone())));
+    assert_eq!(strip(&units, &factor), Classification::Decided(None));
+    assert_eq!(single(), Classification::Decided(Some(unit.clone())));
+    assert_eq!(diagonal(&unit), Classification::Decided(None));
+}
+
+/// A failed rational lift cannot erase a denominator or a missing power.
+/// Check both orientations of (2−t)u−(1+t²) with unequal row lengths.
+#[test]
+fn rational_component_storage() {
+    use hypersolve::{
+        CurveResultantParameter::*,
+        bivariate_components::rational_parameter_component_support as lift,
+    };
+    let numerator = ints(&[1, 0, 1]);
+    let denominator = ints(&[2, -1]);
+    for axis in [First, Second] {
+        assert_eq!(lift(axis, &[], &denominator).unwrap(), None);
+        assert_eq!(lift(axis, &numerator, &[]).unwrap(), None);
+    }
+    let first = || lift(First, &numerator, &denominator);
+    let second = || lift(Second, &numerator, &denominator);
+    assert!(refuse_row::<Vec<Real>, _>(3, first).is_err());
+    assert!(refuse_matching_row::<Real, _>(2, 2, first).is_err());
+    assert!(refuse_row::<Real, _>(3, second).is_err());
+    assert!(refuse_final_row::<Real, _>(2, second).is_err());
+    let long = ints(&[1; 17]);
+    assert!(refuse_row::<Real, _>(17, || lift(Second, &numerator, &long)).is_err());
+    assert_eq!(
+        first().unwrap().unwrap().coefficients,
+        [ints(&[-1, 2]), ints(&[0, -1]), ints(&[-1, 0])]
+    );
+    assert_eq!(
+        second().unwrap().unwrap().coefficients,
+        [ints(&[-1, 0, -1]), denominator]
+    );
+}
+
+/// The support product must retain all four copies of s−t. Refuse
+/// both ends of the convolution and the single-support ownership copy.
+#[test]
+fn component_union_storage() {
+    use hypersolve::{
+        BivariatePolynomial as P, bivariate_arithmetic::parameter_component_union_support as union,
+        bivariate_components::merge_parameter_component_support as merge,
+    };
+    let (pair, factor) = double_diagonal();
+    assert_eq!(union(&[]).unwrap(), None);
+    assert_eq!(merge(None, None).unwrap(), None);
+    let lone = || union(std::slice::from_ref(&factor));
+    assert!(refuse_row::<Real, _>(13, lone).is_err());
+    assert_eq!(lone().unwrap(), Some(factor.clone()));
+    assert_eq!(merge(None, Some(factor.clone())).unwrap(), Some(factor));
+    let product = || union(&pair);
+    for skip in [0, 4] {
+        assert!(refuse_matching_row::<Real, _>(5, skip, product).is_err());
+        let [a, b] = pair.clone();
+        assert!(refuse_matching_row::<Real, _>(5, skip, || merge(Some(a), Some(b))).is_err());
+    }
+    let fourth = P::new(vec![
+        ints(&[0, 0, 0, 0, 1]),
+        ints(&[0, 0, 0, -4, 0]),
+        ints(&[0, 0, 6, 0, 0]),
+        ints(&[0, -4, 0, 0, 0]),
+        ints(&[1, 0, 0, 0, 0]),
+    ]);
+    assert_eq!(product().unwrap(), Some(fourth.clone()));
+    let [a, b] = pair;
+    assert_eq!(merge(Some(a), Some(b)).unwrap(), Some(fourth));
+}
+
+/// A denied square-free row or late quotient cannot turn x¹⁰+1 into
+/// missing axis content. Retry both extraction layers on the same data.
+#[test]
+fn axis_component_storage() {
+    use hypersolve::bivariate_components::{
+        extract_bivariate_axis_components as axes, extract_bivariate_system_components as extract,
+    };
+    let pair = axis_equations(&Real::one());
+    let run = || axes(&pair);
+    for denied in [
+        refuse_final_row::<&hyperreal::Rational, _>(11, run),
+        refuse_final_row::<Vec<Real>, _>(11, run),
+    ] {
+        assert!(matches!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    let Classification::Decided(Some(axis)) = run() else {
+        panic!("common x content")
+    };
+    let expected = [1, 2].map(|n| hypersolve::BivariatePolynomial::new(vec![ints(&[n, 1])]));
+    assert_eq!(axis.residual_equations, expected);
+    assert_eq!(axis.supports.len(), 1);
+    let support = &axis.supports[0];
+    assert_eq!(support.coefficients.len(), 11);
+    for (i, row) in support.coefficients.iter().enumerate() {
+        assert_eq!(row, &ints(&[i64::from(i == 0 || i == 10)]));
+    }
+    let Classification::Decided(result) = extract(pair, Default::default()) else {
+        panic!("exact extraction")
+    };
+    assert_eq!(result.support.as_ref(), Some(support));
+    assert_eq!(result.residual_equations, expected);
+}
+
+/// Preserve the constructor counts of repeated division, support
+/// products and both orientations of the denominator-cleared lift.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn component_deflation_dispatch() {
+    use hypersolve::{
+        CurveResultantParameter::*,
+        bivariate_arithmetic::{
+            deflate_bivariate_parameter_diagonal_exact as diagonal,
+            divide_bivariate_system_component as strip, parameter_component_union_support as union,
+        },
+        bivariate_components::rational_parameter_component_support as lift,
+    };
+    let (pair, factor) = double_diagonal();
+    let n = ints(&[1; 13]);
+    let d = ints(&[1; 17]);
+    check_quotient_dispatch(|| strip(&pair, &factor), 0, 18, 0);
+    check_quotient_dispatch(|| diagonal(&pair[0]), 0, 10, 1);
+    check_quotient_dispatch(|| union(&pair).unwrap(), 0, 28, 0);
+    check_quotient_dispatch(|| lift(First, &n, &d).unwrap(), 0, 4, 0);
+    check_quotient_dispatch(|| lift(Second, &n, &d).unwrap(), 0, 0, 0);
+}
+
+/// The repeated diagonal has one root per slice and one multiplicity
+/// group of exponent two. Refuse the original normalized coefficient
+/// row and both levels of the retained membership table independently.
+#[test]
+fn repeated_component_storage() {
+    use hypersolve::bivariate_topology::{
+        BivariateCurveDomain, BivariateTopologyError, decompose_bivariate_curve,
+    };
+    let ([square, _], _) = double_diagonal();
+    let domain = BivariateCurveDomain {
+        first: [(-1).into(), 1.into()],
+        second: [(-2).into(), 2.into()],
+    };
+    let build = || decompose_bivariate_curve(&square, &domain, Default::default());
+    assert_eq!(
+        refuse_row::<Real, _>(3, build),
+        Err(BivariateTopologyError::StorageUnavailable)
+    );
+    let topology = build().unwrap();
+    let evidence = topology.repeated_factorization().unwrap();
+    assert_eq!(evidence.factors().len(), 1);
+    assert_eq!(evidence.factors()[0].exponent(), 2);
+    let slice = || topology.rational_fiber(&Real::zero(), Default::default());
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(|| (build().unwrap(), slice().unwrap()), 19, 210, 65);
+    // Warm the scalar caches before counting allocations of one machine word.
+    for _ in 0..8 {
+        drop(slice().unwrap());
+    }
+    for failed in [
+        refuse_final_row::<usize, _>(1, slice),
+        refuse_final_row::<Vec<usize>, _>(1, slice),
+    ] {
+        assert_eq!(failed, Err(BivariateTopologyError::StorageUnavailable));
+    }
+    let fiber = slice().unwrap();
+    assert_eq!(fiber.roots().len(), 1);
+    assert_eq!(fiber.roots()[0].exact_root, Some(Real::zero()));
+    assert_eq!(fiber.repeated_factor_indices().unwrap(), &[vec![0]]);
+}

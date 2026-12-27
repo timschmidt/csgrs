@@ -916,6 +916,7 @@ impl BezierParallel2 {
     /// Shares finite/incident projection and component replay with retained
     /// regular frames. Equations keep their original source parameters;
     /// every residual projection and selected family uses the same domains.
+    /// Failure to form the source support product stops projection.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::bezier_offset) fn parallel_intersections_from_system_in_domain(
         &self,
@@ -977,7 +978,10 @@ impl BezierParallel2 {
                 parallel_source_parameter_components(self, other, config)?,
                 Ok
             );
-            let source_constraint = match parameter_component_union_support(&components) {
+            let source_constraint = match decided!(
+                coefficient_storage(parameter_component_union_support(&components)),
+                Ok
+            ) {
                 Some(support) => match parameter_domain_constraint(
                     support,
                     &system.norm_equation,
@@ -1079,6 +1083,8 @@ impl BezierParallel2 {
     /// The second operand has certified zero displacement. Its exact source
     /// supplies the rational equations and a cheap retained point witness;
     /// finite cuts and incident rays still share the common domain selector.
+    /// Off the diagonal, a refused divisor, quotient or exclusion
+    /// product stops the search before any contacts are published.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::bezier_offset) fn zero_distance_pair_intersections_in_domain(
         &self,
@@ -1180,18 +1186,25 @@ impl BezierParallel2 {
         };
         if off_diagonal {
             debug_assert_eq!(distance_sign, RealSign::Zero);
-            let diagonal =
-                BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]);
+            let diagonal = decided!(
+                crate::storage::bivariate_rows(
+                    [&[Real::zero(), Real::one()][..], &[-Real::one()]].into_iter()
+                ),
+                Ok
+            );
             // Two rational images may select opposite normal sheets of one
             // source. Exclude equal source parameters in either case, but
             // remove the diagonal factor only when exact division proves it.
-            if let Some(residual) = divide_bivariate_system_component(&equations, &diagonal) {
+            if let Some(residual) =
+                decided!(divide_bivariate_system_component(&equations, &diagonal), Ok)
+            {
                 equations = residual;
             }
             // Removing the identity factor does not exclude diagonal points
             // where another component meets it, such as a stationary fold.
             // Keep that exclusion in the component cell predicate itself.
-            branch = bivariate_multiply(&branch, &bivariate_multiply(&diagonal, &diagonal));
+            let square = decided!(coefficient_storage(diagonal.product(&diagonal)), Ok);
+            branch = decided!(coefficient_storage(branch.product(&square)), Ok);
         }
         let config = CurveIntersectionResultantConfig {
             min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
@@ -1340,6 +1353,7 @@ impl BezierParallel2 {
     /// `regular_sources` selects one-sided endpoint frames only for domains
     /// already partitioned into regular source cells, with same-sheet rays.
     /// General domains keep their pointwise normal selector across singularities.
+    /// A refused source support product blocks the remaining projection.
     pub(crate) fn self_intersections_in_domain(
         &self,
         domains: [CurveParameterDomain2<'_>; 2],
@@ -1430,7 +1444,10 @@ impl BezierParallel2 {
             parallel_nonstructural_source_parameter_components(self, self, config)?,
             Ok
         );
-        let source_constraint = match parameter_component_union_support(&source_components) {
+        let source_constraint = match decided!(
+            coefficient_storage(parameter_component_union_support(&source_components)),
+            Ok
+        ) {
             Some(support) => match parameter_domain_constraint(
                 support,
                 &system.norm_equation,

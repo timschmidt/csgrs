@@ -26,7 +26,7 @@ use hypersolve::{
     AlgebraicRootRepresentation, BivariatePolynomial, CurveIntersectionResultantConfig,
     CurveIntersectionResultantReport, CurveIntersectionResultantStatus, CurveResultantParameter,
     RationalParametricCurve2, compose_univariate_polynomial_linear_fractional,
-    divide_bivariate_polynomial_exact, resultant_rational_parametric_curve_intersection,
+    resultant_rational_parametric_curve_intersection,
 };
 
 use crate::bezier_algebraic_image::quotient;
@@ -1241,10 +1241,9 @@ fn resultant_rational_parametric_curve_intersection_complete(
 fn rational_self_intersection_residual_system(
     basis: &RationalParametricCurve2,
 ) -> Classification<[BivariatePolynomial; 2]> {
-    let diagonal = BivariatePolynomial::new(vec![
-        vec![Real::zero(), Real::one()],
-        vec![Real::from(-1_i8)],
-    ]);
+    let diagonal = decided!(crate::storage::bivariate_rows(
+        [&[Real::zero(), Real::one()][..], &[Real::from(-1_i8)]].into_iter()
+    ));
     let x = decided!(bivariate_determinant(
         &basis.x_numerator,
         &basis.weight,
@@ -1262,18 +1261,22 @@ fn rational_self_intersection_residual_system(
 
 /// Remove the same-parameter component from both coordinate equations.
 /// A failed exact division leaves the residual system unsupported.
-/// A shared work refusal prevents either quotient from being used.
+/// Work exhaustion or a refused coefficient row prevents either quotient from being used.
 fn divide_parameter_diagonal(
     x: &BivariatePolynomial,
     y: &BivariatePolynomial,
     diagonal: &BivariatePolynomial,
 ) -> Classification<[BivariatePolynomial; 2]> {
     crate::policy::classify_with_work(|| {
-        let Some(x) = divide_bivariate_polynomial_exact(x, diagonal) else {
+        let Some(x) = decided!(crate::policy::optional_predicate(
+            x.exact_quotient(diagonal)
+        )) else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
         decided!(decided_after_work(()));
-        let Some(y) = divide_bivariate_polynomial_exact(y, diagonal) else {
+        let Some(y) = decided!(crate::policy::optional_predicate(
+            y.exact_quotient(diagonal)
+        )) else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
         Classification::Decided([x, y])
@@ -7514,6 +7517,36 @@ mod tests {
                 Some(&true)
             );
         }
+    }
+
+    /// A missing quotient on either coordinate must not classify a rational
+    /// correspondence as unsupported. On retry remove exactly one diagonal
+    /// from (t−s)² and t−s, preserving the remaining diagonal for replay.
+    #[test]
+    fn correspondence_division_storage() {
+        use crate::bezier_offset::refuse_matching_row;
+        let diagonal = BivariatePolynomial::new(vec![
+            [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                .map(Real::from)
+                .to_vec(),
+            vec![Real::from(-1)],
+        ]);
+        let linear =
+            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![Real::from(-1)]]);
+        let square = linear.product(&linear).unwrap();
+        let unit = BivariatePolynomial::new(vec![vec![Real::one()]]);
+        let run = || divide_parameter_diagonal(&square, &linear, &diagonal);
+        for skip in 0..2 {
+            assert_eq!(
+                refuse_matching_row::<Real, _>(13, skip, run),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            divide_parameter_diagonal(&unit, &linear, &diagonal),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(run(), Classification::Decided([linear, unit]));
     }
 
     /// No self-contact result may escape when the first axis refused storage.

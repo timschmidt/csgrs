@@ -24,14 +24,14 @@ use hyperreal::Real;
 
 use crate::algebraic::{AlgebraicRootRepresentation, validate_algebraic_root_representation};
 use crate::algebraic_fiber::{
-    AlgebraicFiberRootCountStatus, AlgebraicFiberRootIsolationConfig,
-    AlgebraicFiberRootIsolationStatus, AlgebraicFiberRootRefiner, AlgebraicField,
+    AlgebraicFiberRootCountReport, AlgebraicFiberRootCountStatus,
+    AlgebraicFiberRootIsolationConfig, AlgebraicFiberRootIsolationStatus,
+    AlgebraicFiberRootRefiner, AlgebraicField,
     count_bivariate_fiber_roots_at_algebraic_parameter_closed,
     isolate_bivariate_fiber_roots_at_algebraic_parameter,
 };
 use crate::bivariate_arithmetic::{
-    bivariate_parameter_derivative, bivariate_specialize_second, polynomial_multiply,
-    polynomial_trim_structural_zeros,
+    bivariate_specialize_second, polynomial_multiply, polynomial_trim_structural_zeros,
 };
 use crate::curve_resultant::{
     BivariatePolynomial, CurveIntersectionResultantConfig, CurveIntersectionResultantStatus,
@@ -107,7 +107,7 @@ impl Default for BivariateTopologyConfig {
 /// a rational normal form or an unestablished factorization return `Undecided`.
 /// The projection degree limit and shared work budget apply; they do not bound
 /// total coefficient arithmetic or memory. No partial divisor is returned.
-/// Failure to reserve a checked content, quotient or determinant row returns
+/// Failure to reserve a checked content, support, quotient, product or determinant row returns
 /// [`BivariateTopologyError::StorageUnavailable`].
 pub fn bivariate_polynomial_gcd(
     first: &BivariatePolynomial,
@@ -120,7 +120,7 @@ pub fn bivariate_polynomial_gcd(
 /// A construction that did not publish a partial topology as a complete result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BivariateTopologyError {
-    /// A required axis-factor or polynomial workspace could not be reserved.
+    /// A required polynomial, fiber or incidence workspace could not be reserved.
     StorageUnavailable,
     /// At least one axis has equal or reversed endpoints. Each axis must have positive width.
     InvalidDomain,
@@ -418,6 +418,8 @@ impl BivariateCurveTopology {
     /// their midpoints must not be used as authoritative coordinates.
     /// At a vertical component this finite query returns `VerticalComponent`;
     /// its whole interval is retained in [`Self::vertical_components`].
+    /// A refused multiplicity table or root count prevents publication
+    /// of the entire fiber, including roots already matched.
     pub fn rational_fiber(
         &self,
         parameter: &Real,
@@ -497,17 +499,27 @@ fn rational(value: &Real) -> Result<Real, BivariateTopologyError> {
         .ok_or(BivariateTopologyError::UnsupportedCoefficient)
 }
 
-/// Normalize each stored coefficient over the rational field while preserving its power indices.
+/// Reserve all slots of a coefficient row or incidence table before
+/// filling it. Scalar payloads and shared owners allocate separately.
+fn topology_row<T>(length: usize) -> Result<Vec<T>, BivariateTopologyError> {
+    crate::integer_interpolation::reserved_row(length)
+        .map_err(|_| BivariateTopologyError::StorageUnavailable)
+}
+
+/// Normalize each stored coefficient over the rational field while preserving
+/// its power indices. Discard the grid on a refused row or nonrational value.
 fn rational_equation(
     equation: &BivariatePolynomial,
 ) -> Result<BivariatePolynomial, BivariateTopologyError> {
-    Ok(BivariatePolynomial::new(
-        equation
-            .coefficients
-            .iter()
-            .map(|row| row.iter().map(rational).collect())
-            .collect::<Result<_, _>>()?,
-    ))
+    let mut rows = topology_row(equation.coefficients.len())?;
+    for source in &equation.coefficients {
+        let mut row = topology_row(source.len())?;
+        for value in source {
+            row.push(rational(value)?);
+        }
+        rows.push(row);
+    }
+    Ok(BivariatePolynomial::new(rows))
 }
 
 /// A missing quotient can reject one proposed divisor. An unavailable
@@ -602,7 +614,9 @@ fn decompose_finite(
     // First-coordinate-only equations also need the closed projection census.
     // A live root yields an identically zero fiber below; no roots means empty.
     if degree > 1 {
-        let derivative = bivariate_parameter_derivative(&equation, CurveResultantParameter::Second);
+        let derivative = equation
+            .partial_derivative(CurveResultantParameter::Second)
+            .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
         let resultant = resultant_bivariate_polynomial_system(
             &equation,
             &derivative,
@@ -878,6 +892,26 @@ fn fiber_sign(
         .map_err(|_| BivariateTopologyError::Undecided)
 }
 
+/// Require an exact distinct-root count before attributing an incidence
+/// or choosing a separator. Neither a provisional count nor a non-counted
+/// status proves emptiness. Preserve the two retryable resource failures.
+fn require_fiber_count(
+    report: &AlgebraicFiberRootCountReport,
+) -> Result<usize, BivariateTopologyError> {
+    match report.status {
+        AlgebraicFiberRootCountStatus::StorageUnavailable => {
+            Err(BivariateTopologyError::StorageUnavailable)
+        }
+        AlgebraicFiberRootCountStatus::BudgetExhausted => {
+            Err(BivariateTopologyError::BudgetExhausted)
+        }
+        AlgebraicFiberRootCountStatus::Counted if report.certainty == Certainty::Exact => report
+            .distinct_root_count
+            .ok_or(BivariateTopologyError::Undecided),
+        _ => Err(BivariateTopologyError::Undecided),
+    }
+}
+
 /// Use a root-free domain edge directly. At a boundary root, search for an exterior
 /// level with only that root in the intervening closed interval, starting one unit away.
 fn outer_separator(
@@ -905,12 +939,7 @@ fn outer_separator(
         let report = count_bivariate_fiber_roots_at_algebraic_parameter_closed(
             equation, FIRST, parameter, lo, hi, STRICT,
         );
-        if report.status != AlgebraicFiberRootCountStatus::Counted
-            || report.certainty != Certainty::Exact
-        {
-            return Err(BivariateTopologyError::Undecided);
-        }
-        if report.distinct_root_count == Some(1)
+        if require_fiber_count(&report)? == 1
             && fiber_sign(equation, parameter, &candidate)? != Ordering::Equal
         {
             return Ok(candidate);
@@ -1026,7 +1055,7 @@ fn connect(
             // No branch can cross a separator anywhere in this strip. Root
             // counts on the rational side therefore give exact event incidence.
             let parameter = AlgebraicRootRepresentation::from_exact_value(&candidate);
-            let mut root_counts = Vec::with_capacity(event.roots.len());
+            let mut root_counts = topology_row(separators.len().saturating_sub(1))?;
             for pair in separators.windows(2) {
                 let lower = if order(&pair[0], &domain.second[0])? == Ordering::Less {
                     &domain.second[0]
@@ -1041,16 +1070,7 @@ fn connect(
                 let report = count_bivariate_fiber_roots_at_algebraic_parameter_closed(
                     equation, FIRST, &parameter, lower, upper, STRICT,
                 );
-                if report.status != AlgebraicFiberRootCountStatus::Counted
-                    || report.certainty != Certainty::Exact
-                {
-                    return Err(BivariateTopologyError::Undecided);
-                }
-                root_counts.push(
-                    report
-                        .distinct_root_count
-                        .ok_or(BivariateTopologyError::Undecided)?,
-                );
+                root_counts.push(require_fiber_count(&report)?);
             }
             if root_counts
                 .iter()
@@ -1085,4 +1105,43 @@ fn connect(
         }
     }
     Err(BivariateTopologyError::RefinementLimit)
+}
+
+/// A separator may consume zero only from a completed exact count.
+/// Preserve the failure status even if an inconsistent report carries
+/// a numeric payload. The retry counts the two roots of y²−1.
+#[test]
+fn fiber_count_requires_exact_completion() {
+    use AlgebraicFiberRootCountStatus as Status;
+    use BivariateTopologyError as Error;
+    let equation = BivariatePolynomial::new(vec![vec![Real::from(-1), Real::zero(), Real::one()]]);
+    let parameter = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let count = || {
+        count_bivariate_fiber_roots_at_algebraic_parameter_closed(
+            &equation,
+            FIRST,
+            &parameter,
+            &Real::from(-1),
+            &Real::one(),
+            STRICT,
+        )
+    };
+    let mut report = count();
+    assert_eq!(require_fiber_count(&report), Ok(2));
+    for (status, expected) in [
+        (Status::StorageUnavailable, Error::StorageUnavailable),
+        (Status::BudgetExhausted, Error::BudgetExhausted),
+        (Status::Undecided, Error::Undecided),
+        (Status::IdenticallyZeroFiber, Error::Undecided),
+    ] {
+        report.status = status;
+        assert_eq!(require_fiber_count(&report), Err(expected));
+    }
+    report.status = Status::Counted;
+    report.certainty = Certainty::Approximate;
+    assert_eq!(require_fiber_count(&report), Err(Error::Undecided));
+    report.certainty = Certainty::Exact;
+    report.distinct_root_count = None;
+    assert_eq!(require_fiber_count(&report), Err(Error::Undecided));
+    assert_eq!(require_fiber_count(&count()), Ok(2));
 }

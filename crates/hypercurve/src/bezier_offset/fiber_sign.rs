@@ -398,6 +398,7 @@ pub(crate) fn selected_fiber_parameters(
 /// may belong to a different root of the same defining polynomial. A zero
 /// first-axis content value proves the whole target fiber is present. Otherwise
 /// divide out exactly that content, keeping all target factors and their powers.
+/// A refused quotient row blocks replay even if the content is known.
 fn selected_fiber_without_vertical_content(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -436,13 +437,7 @@ fn selected_fiber_without_vertical_content(
         return Ok(Classification::Decided(None));
     }
     let divisor = bivariate_outer_product(&factor, &[Real::one()])?;
-    match divide_bivariate_polynomial_exact(incidence, &divisor) {
-        Some(residual) => Ok(Classification::Decided(Some(residual))),
-        None if hypersolve::work_budget::exhaustion().is_some() => Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        )),
-        None => Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
-    }
+    Ok(incidence.exact_quotient(&divisor).map(Some))
 }
 
 /// Project the cusp incidence into the supplied parameter domain and replay each isolated

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Common components and diagonal division (2026-12-27)
+
+Match the `Classification` returned by `divide_bivariate_system_component`
+and `deflate_bivariate_parameter_diagonal_exact` before inspecting the
+optional residual. An ordinary decline gives no new quotient. A refused
+row or exhausted work scope discards earlier progress. Retry from the
+original equations. A returned residual certifies the divisions made
+and does not establish that every common factor was removed.
+
+Propagate `TryReserveError` from `rational_parameter_component_support`,
+`parameter_component_union_support` and `merge_parameter_component_support`.
+Only a successful call can report an absent support. Keep the original
+denominator guards, parameter ranges and selector predicates for replay.
+
 ## Separable products and native spline spans (2026-12-27)
 
 Propagate `TryReserveError` from `bivariate_outer_product`,
