@@ -21,6 +21,11 @@ fn vtm_flags_preserve_the_header_word_and_reject_reserved_bits() {
         assert_eq!(flags.bits(), word);
         assert_eq!(Flags::from_bits(word), (word <= 1).then_some(flags));
         assert_eq!(Flags::from_bits_truncate(word).bits(), word & 1);
+        assert_eq!(
+            Flags::from_bits(word),
+            <Flags as bitflags::Flags>::from_bits(word)
+        );
+        assert_eq!(<Flags as bitflags::Flags>::bits(&flags), word);
         assert!(flags.contains(Flags::NONE));
         assert_eq!(flags == Flags::NONE, word == 0);
         assert_eq!(flags | Flags::NONE, flags);
@@ -42,6 +47,7 @@ fn vtm_flags_preserve_the_header_word_and_reject_reserved_bits() {
 /// iteration item. An unknown high bit survives numeric formatting.
 #[test]
 fn vtm_flags_distinguish_declared_names_and_iteration() {
+    use bitflags::Flags as _;
     use voxelis::io::Flags;
 
     let names = <Flags as bitflags::Flags>::FLAGS
@@ -70,6 +76,56 @@ fn vtm_flags_distinguish_declared_names_and_iteration() {
     assert_eq!(format!("{flags:X}"), "A001");
     let raw = Flags::from_bits_retain(0x000f);
     assert_eq!(format!("{raw:b} {raw:o} {raw:x} {raw:X}"), "1111 17 f F");
+}
+
+/// Compound operations work on the complete diagnostic word. In particular,
+/// subtraction must clear matching reserved bits without truncating the others.
+#[test]
+fn vtm_flag_assignments_preserve_unrelated_bits() {
+    use voxelis::io::Flags;
+
+    for word in 0..=u16::MAX {
+        let flags = Flags::from_bits_retain(word);
+        let mask = word.rotate_left(7) ^ 0xa001;
+        let other = Flags::from_bits_retain(mask);
+        let mut combined = flags;
+        combined |= other;
+        assert_eq!(combined.bits(), word | mask);
+        assert_eq!(combined, flags | other);
+        let mut common = flags;
+        common &= other;
+        assert_eq!(common.bits(), word & mask);
+        assert_eq!(common, flags & other);
+        let mut unique = flags;
+        unique ^= other;
+        assert_eq!(unique.bits(), word ^ mask);
+        assert_eq!(unique, flags ^ other);
+        let mut remaining = flags;
+        remaining -= other;
+        assert_eq!(remaining.bits(), word & !mask);
+        assert_eq!(remaining, flags - other);
+        let mut extended = flags;
+        extended.extend([other, Flags::NONE]);
+        assert_eq!(extended, combined);
+        assert_eq!([flags, other].into_iter().collect::<Flags>(), combined);
+    }
+}
+
+/// Debug output distinguishes the empty word from a reserved bit and names
+/// the compression bit only once. Numeric formatting preserves width and prefix.
+#[test]
+fn vtm_flag_diagnostics_distinguish_empty_named_and_reserved_bits() {
+    use voxelis::io::Flags;
+
+    assert_eq!(format!("{:?}", Flags::NONE), "Flags(0x0)");
+    assert_eq!(format!("{:?}", Flags::DEFAULT), "Flags(COMPRESSED)");
+    let reserved = Flags::from_bits_retain(0xa000);
+    assert_eq!(format!("{reserved:?}"), "Flags(0xa000)");
+    let mixed = reserved | Flags::COMPRESSED;
+    assert_eq!(format!("{mixed:?}"), "Flags(COMPRESSED | 0xa000)");
+    assert_eq!(format!("{mixed:#?}"), "Flags(\n    COMPRESSED | 0xa000,\n)");
+    assert_eq!(format!("{mixed:#08X}"), "0x00A001");
+    assert_eq!(format!("{mixed:#020b}"), "0b001010000000000001");
 }
 
 /// Reject each reserved flag at the 16-byte header boundary, even when

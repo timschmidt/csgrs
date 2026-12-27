@@ -514,36 +514,38 @@ The companion uses each actual member name and identifies empty bodies
 on fieldless derives. A compiler that inherits the default method
 instead emits no local assertion to document for that owner.
 
-### Checking the generated VTM flag reference
+### Checking the VTM flag reference
 
 Run from the repository root with the locked Hypervoxel dependencies
-available. The checker reads the private tuple field and generated trait
-members from JSON. It checks their explanations on the public and private
-`Flags` pages. Overloaded formatters and operator outputs link to their
-implementations because Rustdoc can number the signatures differently
-across compiler versions. The private field has no public anchor.
+available. Keep the source tree fixed through both builds. Pair the
+private HTML with its JSON, then build the public pages separately.
 
 ```sh
 (
     set -eu
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    export CARGO_TARGET_DIR="$work/target"
+    export CARGO_TARGET_DIR="$work/target" RUSTUP_TOOLCHAIN=nightly
     export RUSTDOCFLAGS="-Dwarnings"
     set -- --frozen --manifest-path crates/hypervoxel/Cargo.toml -p voxelis --lib --all-features
-    cargo +nightly rustdoc "$@" -- -Zunstable-options --document-private-items --output-format json
-    cp "$CARGO_TARGET_DIR/doc/voxelis.json" "$work/voxelis.json"
-    cargo +nightly doc "$@" --no-deps --document-private-items
+    mkdir "$work/json"
+    RUSTDOC="$PWD/scripts/paired_rustdoc.py" RUSTDOC_INVENTORIES="$work/json" \
+        cargo doc "$@" --no-deps --document-private-items
     mv "$CARGO_TARGET_DIR/doc" "$work/private"
-    cargo +nightly doc "$@" --no-deps
-    python3 -B scripts/test-voxelis-rustdoc.py "$work/voxelis.json" \
+    cargo doc "$@" --no-deps
+    python3 -B scripts/test-voxelis-rustdoc.py "$work/json/voxelis.json" \
         "$CARGO_TARGET_DIR/doc/voxelis" "$work/private/voxelis"
 )
 ```
 
-This checks the table, visibility and destinations. Review the text
-against the locked generator and the file reader separately. The
-direct item and field inventories still report missing attachments.
+The checker compares attached descriptions with rendered text for
+the private word and each local, non-derived member of `Flags`.
+The descriptions use plain text and inline code. The public page
+must omit the field. Both pages must also link the guide entries
+to the right signatures or enclosing implementations. Rustdoc can
+number overloaded formatters and operator results differently across
+releases. The public check compares the visible content only.
+Review the meaning against the VTM reader and writer separately.
 
 ### Checking expanded test functions
 
@@ -63770,6 +63772,77 @@ Local evidence branch `rustdoc-paired-rustdoc-20261227` at
 `docs/evidence/2026-12-27-paired-rustdoc`
 (55 files, 238,917 bytes, digest `396c5012e9be5ff8fd6dee7edd18ce667623e96d42127c90ac5718cb85ae8403`).
 
+## Direct VTM flag documentation (27 December 2026)
+
+At `2cc703d45`, the type-level tables explained 19 members, but
+the private inventory lacked attached prose on the tuple field
+and 18 trait members. Reviewed the complete
+`crates/hypervoxel/voxelis/src/io/flags.rs`, the corresponding
+bitflags 2.11.1 expansion, header validation, compression selection
+and the affected cases in `crates/hypervoxel/voxelis/tests/vtm.rs`.
+This concerns the VTM 1.0 word, diagnostics and documentation
+(P6, P26–P27, P35–P37). It changes no geometric predicate,
+policy, dispatch or certainty receipt.
+
+The private field now holds the host-order word. The two private
+macro projections disappeared. The four required trait members,
+iteration, operator results and numeric formatters have local prose.
+The [migration](../MIGRATIONS.md#vtm-header-flags-2026-12-27) separates
+constant header operations from generic runtime methods provided by
+`bitflags::Flags`. A scratch caller without the import failed at both
+iterator methods. Updated name lookup and iteration at their source
+caller. The reader and writer already use the header operations.
+
+### Documentation checks
+
+Reviewed `scripts/test-voxelis-rustdoc.py` and the affected fixtures in
+`scripts/test-rustdoc-fields.py`. The [procedure](#checking-the-vtm-flag-reference)
+passed in a fresh directory. Both nightly all-feature pages and Rust
+1.88 VTM-only pages passed the 17 guide checks and matched the
+descriptions at 36 public signatures and the extra private field.
+The checker rejected all 37 single omissions in JSON and 146 in
+HTML, the previous storage shape and a mismatched private digest.
+The public and Rust 1.88 comparisons used the nightly descriptions.
+Only the paired nightly private pages carry the inventory digest.
+
+The nightly all-feature library inventory went from 742 of 800 to
+748 of 786 named items with direct prose. All 133 local fields and
+the separate glob had documentation. All source files under the
+library root appeared. The remaining 38 direct gaps are derived
+members. The rendered checks passed for 52 derived methods on
+25 private pages and 33 on 14 public pages. These counts include
+documented members and use different visibility scopes. They give
+no direct attachment credit. The expanded VTM target matched all
+18 test registrations and descriptions.
+
+### Behavior and costs
+
+The original implementation passed the new assignment and diagnostic
+tests. Checked all 65,536 words for validation, retention, truncation,
+operator behavior and iteration. The reader advances beyond the flags
+only for zero and one. Compared the parent and revised release probes
+byte for byte on 14,570,438 bytes of formatting, operations, iteration
+and validation results and the 376-byte compressed two-chunk fixture.
+The fixture also checks the decoded payload, checksum, site values and
+a subsequent edit. These comparisons do not exhaust all pairs of words.
+
+Stable all-feature tests and doctests passed (191), as did formatting,
+all-target all-feature Voxelis Clippy with warnings denied, VTM with
+defaults, default unit tests, Rust 1.88 VTM-only tests and doctests
+(93), the voxelizer and both CLI suites. All six headless viewer tests
+passed after supplying ALSA development metadata and linking the
+installed shared library inside temporary storage. No graphical session
+was exercised. The [size record](feature-tradeoffs.md#vtm-flag-descriptions-27-december-2026)
+distinguishes CLI binaries, compiler estimates and the development
+probe. No runtime or memory improvement is claimed. Budget, evidence,
+property, field and scope checks passed. The owner waived full CI.
+The repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-flag-members-20261227` at
+`3432c06612e7baf3174a3a8a3f1931cf1da58569` retains
+`docs/evidence/2026-12-27-flag-members`
+(57 files, 473,481 bytes, digest `6bc16d3996b85c646ae7f7df7a26e26c40e36cfd94867c8340f2ac196a3ab2b3`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63827,8 +63900,9 @@ to other feature and cross-target configurations.
 See [demo and worker checks](#demo-startup-projection-and-worker-receipts-26-december-2026)
 for the missing SynapsCAD API needed to compile the OpenSCAD worker.
 Follow [paired inventories](#pairing-generated-member-pages-with-private-inventories-27-december-2026)
-into the standalone flag and binding guides. Check the remaining
-direct attachment gaps separately from the supplementary notes.
+into the standalone binding guides. Investigate direct attachment
+for generated methods separately from rendered prose, including
+the remaining [Voxelis derives](#direct-vtm-flag-documentation-27-december-2026).
 Review the extra scalar allocations during mixed face partition.
 Follow the [image guard review](#selected-root-witnesses-and-image-guards-26-december-2026)
 into optional recursive field arithmetic, source refinement caches and

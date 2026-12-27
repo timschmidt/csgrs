@@ -115,18 +115,21 @@ class IntroductionTests(unittest.TestCase):
         """Rust 1.88 and 1.100 assign the same Output anchor to different operators."""
         script = Path(__file__).with_name("test-voxelis-rustdoc.py")
         check = runpy.run_path(str(script))["check_page"]
-        expected = {"BitAnd::Output": "associatedtype.Output", "BitOr::Output": "associatedtype.Output"}
+        expected = {"BitAnd::Output": ("associatedtype.Output", "Intersection."),
+                    "BitOr::Output": ("associatedtype.Output", "Union.")}
         intro = '<details class="top-doc"><p>VTM encoding.</p><table>'
         first = '<tr><td><a href="#impl-BitAnd-for-Flags">BitAnd::Output</a></td><td>Both bits.</td></tr>'
         second = '<tr><td><a href="#impl-BitOr-for-Flags">BitOr::Output</a></td><td>Either bit.</td></tr>'
         body = ('</table></details><details><section class="impl" id="impl-BitAnd-for-Flags"></section>'
-                '<section class="associatedtype trait-impl" id="associatedtype.Output-2"></section></details>'
+                '<section class="associatedtype trait-impl" id="associatedtype.Output-2"></section>'
+                '<div class="docblock"><p>Intersection.</p></div></details>'
                 '<details><section class="impl" id="impl-BitOr-for-Flags"></section>'
-                '<section class="associatedtype trait-impl" id="associatedtype.Output"></section></details>')
+                '<section class="associatedtype trait-impl" id="associatedtype.Output"></section>'
+                '<div class="docblock"><p>Union.</p></div></details>')
         with tempfile.TemporaryDirectory() as folder:
             page = Path(folder) / "struct.Flags.html"
             page.write_text(intro + first + second + body)
-            check(page, expected, private=False)
+            check(page, expected, private=False, guide=set(expected))
             for broken in [
                 first.replace("#impl-BitAnd-for-Flags", "#associatedtype.Output"),
                 first.replace("#impl-BitAnd-for-Flags", "#impl-BitOr-for-Flags"),
@@ -134,10 +137,37 @@ class IntroductionTests(unittest.TestCase):
             ]:
                 with self.subTest(broken=broken), self.assertRaises(ValueError):
                     page.write_text(intro + broken + second + body)
-                    check(page, expected, private=False)
+                    check(page, expected, private=False, guide=set(expected))
             page.write_text(intro + first + second + body.replace("associatedtype.Output-2", "method.fmt"))
             with self.assertRaisesRegex(ValueError, "signature"):
-                check(page, expected, private=False)
+                check(page, expected, private=False, guide=set(expected))
+
+            for broken in ("", "Union.", "Read more"):
+                with self.subTest(prose=broken), self.assertRaisesRegex(ValueError, "direct prose"):
+                    page.write_text(intro + first + second + body.replace("Intersection.", broken))
+                    check(page, expected, private=False, guide=set(expected))
+
+    def test_flags_field_requires_its_own_prose(self):
+        """The guide cannot replace the private word's source or rendered documentation."""
+        script = runpy.run_path(str(Path(__file__).with_name("test-voxelis-rustdoc.py")))
+        for missing in (None, " ", "``"):
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "Flags.0"):
+                script["direct_docs"]({"docs": missing}, "Flags.0")
+        expected = {"Flags.0": ("structfield.0", "Word in host order.")}
+        intro = ('<details class="top-doc"><p>VTM encoding.</p><table>'
+                 '<tr><td>Flags.0</td><td>Word in host order.</td></tr></table></details>')
+        field = '<span id="structfield.0">0: u16</span>'
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "struct.Flags.html"
+            page.write_text(intro)
+            script["check_page"](page, expected, private=False, guide=set(expected))
+            page.write_text(intro + field)
+            with self.assertRaisesRegex(ValueError, "direct prose"):
+                script["check_page"](page, expected, private=True, guide=set(expected))
+            page.write_text(intro + field + '<div class="docblock">Word in host order.</div>')
+            script["check_page"](page, expected, private=True, guide=set(expected))
+            with self.assertRaisesRegex(ValueError, "visibility"):
+                script["check_page"](page, expected, private=False, guide=set(expected))
 
     def test_export_with_intra_doc_link(self):
         """A linked code span contributes just its visible text to the summary."""

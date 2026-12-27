@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### VTM flag descriptions (27 December 2026)
+
+**Keep the documented word and trait implementation.** Callers can
+inspect the validation and reserved-bit rules at each local signature.
+Generic set methods now require the trait in scope and run at runtime.
+The [flag audit](rustdoc-audit.md#direct-vtm-flag-documentation-27-december-2026)
+compared the release CLI files against `2cc703d45`. The local
+`vtm-export` and `vtm-voxelize` files shrank by 1,016 and 520 bytes.
+The development VTM test executable with the comparison probe grew by
+4,328 bytes. The nightly Voxelis library estimate fell from 12,768
+to 11,807 compiler units. These are separate builds and measures.
+They establish no timing or peak memory improvement. Recheck the
+method set and the word mask before adding a second encoding bit.
+
 ### Native base witnesses (27 December 2026)
 
 **Keep the checked witness table.** The constructor can now report a

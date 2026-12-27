@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## VTM header flags (2026-12-27)
+
+With Voxelis's `vtm` feature, use `voxelis::io::Flags` for the header
+word. Its encoding constants and the `bits`, `from_bits`,
+`from_bits_retain`, `from_bits_truncate` and `contains` methods remain
+available in constant expressions. Use `from_bits` to reject reserved
+bits before choosing a decoder.
+
+Import `bitflags::Flags as _` from bitflags 2 for name lookup,
+`iter`, `iter_names`, and the other named set operations. These trait
+methods run at runtime. For constant empty and full VTM 1.0 masks,
+use `Flags::NONE` and `Flags::COMPRESSED`. The wire encoding is unchanged.
+
 ## Native base witnesses (2026-12-27)
 
 Match the result of `RecursiveQuadraticField::base` before using a
