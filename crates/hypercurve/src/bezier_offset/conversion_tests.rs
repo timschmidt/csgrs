@@ -31876,6 +31876,51 @@ fn multiplicative_cubic_three_field_zero_is_exact_in_every_axis_order() {
     }
 }
 
+/// Adding zero preserves the positive cube root of 1/2. The different
+/// target ∛(1/3) starts in the same interval. Reject the identity only
+/// after the comparison can separate the two selected parameters.
+#[test]
+fn root_comparison_binary_relation_retries_denied_refinement() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let selected = |constant| {
+        BezierParameter2::Algebraic(crate::test_support::strict_parameter(
+            vec![constant, r!(0), r!(0), r!(1)],
+            r!(0),
+            r!(1),
+        ))
+    };
+    let first = selected(r!(-1 / 2));
+    let other = selected(r!(-1 / 3));
+    let zero = BezierParameter2::Exact(Real::zero());
+    let run = || {
+        exact_parameter_binary_relation(
+            &first,
+            &zero,
+            &other,
+            hypersolve::AlgebraicRootArithmeticOp::Add,
+        )
+    };
+    for refinements in [0, 1] {
+        let denied = with_budget(
+            WorkBudget {
+                refinements,
+                ..WorkBudget::UNLIMITED
+            },
+            || {
+                assert_eq!(
+                    run(),
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                );
+            },
+        );
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(denied.usage.refinements, refinements);
+    }
+    assert_eq!(run(), Ok(false));
+}
+
 /// Reject a multiplication relation when the selected target root differs from the
 /// actual product.
 #[test]

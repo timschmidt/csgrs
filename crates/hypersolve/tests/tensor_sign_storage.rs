@@ -2109,6 +2109,247 @@ fn refused_shared_root_comparison() {
     }
 }
 
+/// A stopped scope cannot publish even known equality or separated
+/// bounds. The shifted pair needs the translation proof after overlap.
+/// All three orders cost zero bisections on an unexhausted retry.
+#[test]
+fn root_comparison_stops_before_direct_order() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus as Status, AlgebraicRootRefinementComparisonConfig as Config,
+        compare_algebraic_root_representations as direct,
+        compare_algebraic_root_representations_by_difference as difference,
+        compare_algebraic_root_representations_with_refinement as refine,
+        work_budget::{
+            CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+        },
+    };
+    use std::cmp::Ordering::{Equal, Less};
+    use support::{int, root};
+    let left = root(&[-2, 0, 0, 0, 0, 0, 1], int(1), int(2));
+    let shift = root(&[-127, -12, 60, -160, 240, -192, 64], int(1), int(2));
+    let twice = root(&[-128, 0, 0, 0, 0, 0, 1], int(2), int(3));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let config = Config {
+            policy,
+            max_refinement_rounds: 0,
+            ..Default::default()
+        };
+        for (right, expected, order) in [
+            (&left, Status::SameRepresentation, Equal),
+            (&shift, Status::OverlappingIntervals, Less),
+            (&twice, Status::Compared, Less),
+        ] {
+            let check = || {
+                let initial = direct(&left, right, policy);
+                let refined = refine(&left, right, config.clone());
+                let report = difference(&left, right, config.clone());
+                for comparison in [
+                    &initial,
+                    &refined.comparison,
+                    &report.refinement.comparison,
+                    &report.comparison,
+                ] {
+                    assert_eq!(comparison.status, Status::BudgetExhausted);
+                    assert_eq!(comparison.ordering, None);
+                }
+                for history in [&refined, &report.refinement] {
+                    assert_eq!(history.refinement_rounds, 0);
+                    assert!(
+                        history.left_refinements.is_empty() && history.right_refinements.is_empty()
+                    );
+                    assert!(std::ptr::eq(history.refined_left.as_ref(), &left));
+                    assert!(std::ptr::eq(history.refined_right.as_ref(), right));
+                }
+                assert!(report.difference.is_none());
+            };
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                check();
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let token = CancellationToken::new();
+            let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                token.cancel();
+                check();
+            });
+            assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+            with_budget(WorkBudget::ZERO, || {
+                let initial = direct(&left, right, policy);
+                assert_eq!(initial.status, expected);
+                assert_eq!(
+                    initial.ordering,
+                    (expected != Status::OverlappingIntervals).then_some(order)
+                );
+                assert_eq!(refine(&left, right, config.clone()).comparison, initial);
+                assert_eq!(
+                    difference(&left, right, config.clone()).comparison.ordering,
+                    Some(order)
+                );
+            })
+            .result
+            .unwrap();
+        }
+    }
+}
+
+/// One bisection of each bracket at 3/2 separates the sixth root of
+/// two from its translate by 1/2. A denied left step must leave the
+/// right history empty. A denied right step preserves the left bracket.
+#[test]
+fn root_comparison_stops_at_the_first_denied_step() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus as Status, AlgebraicRootRefinementComparisonConfig,
+        compare_algebraic_root_representations_by_difference,
+        work_budget::{WorkBudget, WorkKind, with_budget},
+    };
+    use support::{int, q, root};
+    let left = root(&[-2, 0, 0, 0, 0, 0, 1], int(1), int(2));
+    let right = root(&[-127, -12, 60, -160, 240, -192, 64], int(1), int(2));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            compare_algebraic_root_representations_by_difference(
+                &left,
+                &right,
+                AlgebraicRootRefinementComparisonConfig {
+                    policy,
+                    steps_per_round: 1,
+                    max_refinement_rounds: 1,
+                },
+            )
+        };
+        for refinements in [0, 1] {
+            let stopped = with_budget(
+                WorkBudget {
+                    refinements,
+                    promotions: 0,
+                },
+                || {
+                    let report = run();
+                    let history = report.refinement;
+                    assert_eq!(report.comparison.status, Status::BudgetExhausted);
+                    assert_eq!(history.comparison, report.comparison);
+                    assert!(report.comparison.ordering.is_none() && report.difference.is_none());
+                    assert_eq!(history.refinement_rounds, 1);
+                    assert_eq!(history.left_refinements.len(), 1);
+                    assert_eq!(history.right_refinements.len(), refinements);
+                    assert_eq!(history.refined_right.as_ref(), &right);
+                    let last = if refinements == 0 {
+                        assert_eq!(history.refined_left.as_ref(), &left);
+                        &history.left_refinements[0]
+                    } else {
+                        assert_eq!(history.refined_left.interval.upper, q(3, 2));
+                        assert_eq!(history.left_refinements[0].refinement_steps, 1);
+                        &history.right_refinements[0]
+                    };
+                    assert_eq!(last.refinement_steps, 0);
+                    assert!(last.refined_interval.is_none());
+                },
+            );
+            assert_eq!(stopped.usage.refinements, refinements);
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        }
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 2,
+                promotions: 0,
+            },
+            run,
+        );
+        assert_eq!(retry.usage.refinements, 2);
+        let report = retry.result.unwrap();
+        assert_eq!(report.comparison.ordering, Some(std::cmp::Ordering::Less));
+        assert_eq!(report.refinement.refined_left.interval.upper, q(3, 2));
+        assert_eq!(report.refinement.refined_right.interval.lower, q(3, 2));
+        assert!(report.difference.is_none());
+    }
+}
+
+/// With no bisection rounds the order of ∛2 and √2 requires an
+/// arithmetic image. A denied promotion must preserve the earlier
+/// overlap and the stopped subtraction without publishing an order.
+#[test]
+fn root_comparison_reports_denied_difference() {
+    use hypersolve::{
+        AlgebraicRootArithmeticStatus as Arithmetic, AlgebraicRootComparisonStatus as Status,
+        AlgebraicRootRefinementComparisonConfig,
+        compare_algebraic_root_representations_by_difference,
+        work_budget::{WorkBudget, WorkKind, with_budget},
+    };
+    let left = support::cbrt2();
+    let right = sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            compare_algebraic_root_representations_by_difference(
+                &left,
+                &right,
+                AlgebraicRootRefinementComparisonConfig {
+                    policy,
+                    max_refinement_rounds: 0,
+                    ..Default::default()
+                },
+            )
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            let report = run();
+            assert_eq!(
+                report.refinement.comparison.status,
+                Status::OverlappingIntervals
+            );
+            assert_eq!(report.comparison.status, Status::BudgetExhausted);
+            assert!(report.comparison.ordering.is_none());
+            let difference = report.difference.unwrap();
+            assert_eq!(difference.status, Arithmetic::BudgetExhausted);
+            assert!(
+                difference.exact_result.is_none() && difference.result_representation.is_none()
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 2,
+                promotions: 1,
+            },
+            run,
+        )
+        .result
+        .unwrap();
+        assert_eq!(retry.comparison.ordering, Some(std::cmp::Ordering::Less));
+        assert_eq!(
+            retry.difference.unwrap().status,
+            Arithmetic::ComputedRepresentation
+        );
+    }
+}
+
+/// Neither the field's own generator nor a cold or cached copy of
+/// √2 selected from a cubic may bypass a prior scope refusal.
+#[test]
+fn root_comparison_stops_cached_transport() {
+    use hypersolve::{
+        algebraic_fiber::{AlgebraicField, AlgebraicFieldError},
+        work_budget::{WorkBudget, WorkKind, consume, with_budget},
+    };
+    let source = sqrt2();
+    let other = support::sqrt2_from_cubic();
+    let mut field = AlgebraicField::new(&source).unwrap();
+    for root in [&source, &other] {
+        for _ in 0..2 {
+            let mut query = || field.rational_function(root, ints(&[0, 1]), ints(&[1]));
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert!(matches!(query(), Err(AlgebraicFieldError::BudgetExhausted)));
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let value = query().unwrap();
+            assert_eq!(value.coefficients(), (ints(&[0, 1]).as_slice(), None));
+            assert_eq!(value.selected_root(), &source);
+        }
+    }
+}
+
 /// Refuse the transformed polynomial and the first common-root copy.
 /// Translating by 1/2 gives a difference of −1/2. Doubling needs the
 /// centered coefficient proof because translation alone cannot certify it.
@@ -2469,7 +2710,10 @@ fn shared_root_dispatch_counts() {
         );
         for (left, right, rounds, expected, comparisons, rows) in [
             (&other, &fifth, 16, Equal, 11, 6),
+            (&base, &base, 0, Equal, 0, 0),
+            (&base, &twice, 0, Less, 0, 0),
             (&base, &shift, 0, Less, 19, 8),
+            (&base, &shift, 1, Less, 14, 2),
             (&base, &fifth, 16, Less, 34, 2),
         ] {
             dispatch_trace::reset();

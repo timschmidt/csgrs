@@ -64073,6 +64073,116 @@ Local evidence branch `rustdoc-affine-proof-20261227` at
 `docs/evidence/2026-12-27-affine-proof`
 (77 files, 692,027 bytes, digest `3fc3b3ed63db1b7ba9c75ce10e2b376247c5b1939e9338ee486819da2e34efd2`).
 
+## Comparing selected roots under a work budget (27 December 2026)
+
+**P6, P8, P10, P11, P14, P19, P35–P37.** On `29f266cb3` the
+positive sixth root of two still compared equal to itself and
+less than its double after a denial or cancellation under both
+policies. The translate by ½ gave an undecided difference with
+zero rounds. Comparing ∛2 with √2 lost a promotion denial in the
+final status even though subtraction reported it. The enclosing
+scope retained its failure in each case.
+
+### Comparing and reusing a selection
+
+In [Hypersolve](../../crates/hypersolve/src/algebraic.rs),
+checked the direct, refining and difference paths from input
+replay through publication. `BudgetExhausted` suppresses the
+order and stops the search. The first refused bisection stays
+in the attempt history. With a limit of zero the right operand
+is untouched. With one unit the left split survives the second
+refusal. With two units the midpoint 3/2 separates the root
+and its translate. Exhausting the round count still allows
+subtraction. A fresh scope with zero allowance permits proofs
+that need no charge.
+
+Checked [represented order](../../crates/hypersolve/src/represented_root.rs)
+and [field transport](../../crates/hypersolve/src/algebraic_fiber.rs)
+through identity, foreign generators, cache hits and insertion.
+The same field can retry. Followed comparison into
+[Bézier ordering](../../crates/hypercurve/src/bezier_parameter.rs)
+and [binary substitution](../../crates/hypercurve/src/bezier_offset/multivariate_sign.rs).
+Adding zero to ∛(1/2) and comparing with ∛(1/3) previously
+returned false even after refusal. The successful retry took
+four refinement units with both isolators set to (0,1].
+
+Reviewed [contact roots](../../crates/hyperpath/src/bezier_arrangement/roots.rs)
+throughout, including direct points, disjoint intervals and
+overlapping selectors. Followed their use in mixed arrangements
+and ray tests. Contact ordering checks the scope before a
+shortcut. The line witness search still clones a root and
+bounds its small rational search and extra bisections. This
+review covers selected paths in the larger solver and curve
+files. It gives no general allocation guarantee.
+
+### Regression tests and evidence
+
+Added four [storage and work regressions](../../crates/hypersolve/tests/tensor_sign_storage.rs),
+two curve regressions including the
+[binary relation](../../crates/hypercurve/src/bezier_offset/conversion_tests.rs)
+and one path regression. Pinned exact rational comparison and
+common-scale dispatch at 0/0 for identity and separated roots,
+14/2 for the one-round split.
+
+The [fuzz driver](../../crates/hypersolve/fuzz/fuzz_targets/algebraic_difference_comparison.rs)
+previously reached no order assertions across its 225 pairs.
+Both policies on each build returned 450 undecided results in
+total. The [workload](../../crates/hypersolve/fuzz/fuzz_targets/support/algebraic_difference_comparison.rs)
+now checks the zero-round outcome and requires certified order
+within seven halvings per root. Total remaining width is at most
+7/64, below √17 − 4. The eighth regression runs every pair
+through the [registry](../../crates/hypersolve/tests/retained_fuzz_registry.rs).
+All 450 refined orders were less, without subtraction.
+
+Passed 773 native debug tests, 365 further solver integration
+tests, four registry tests, 472 path integration tests and
+52 doctests. The release selection passed 824 curve tests
+including the separately invoked analytic contact Boolean,
+and 22 path tests. Rust 1.95 and WASI passed 40 and 41
+selected tests respectively, plus the grid and all 22 path
+tests on each. Counts overlap. Formatting, affected Clippy
+targets and downstream checks through Hyperbrep and csgrs
+passed. Cargo warned of unused csgrs dependencies
+`csgrs-wasm-docs` and `doc-image-embed`. The full workflow
+matrix was waived.
+
+Public and private Rustdoc passed for 6,960 solver, 13,064
+curve and 3,437 path declarations. Checked fields, rendered
+links and derived methods. Test builds included the 22, 109
+and one additional source files respectively. Checked the fuzz
+driver, its generated signature and registry support. Native
+expansions matched 218 storage, 726 solver, 3,367 curve, 22
+path and four registry tests. Checked registrations on Rust
+1.95 and WASI too. Removing each new test comment separately
+identified just its test.
+
+Across 3,505 tracked Rust files, 100,976 of 102,756 parsed
+declarations carried literal docs. Resolved the others to
+1,777 module comments and three README inclusions. All 1,253
+block-local declarations had literal docs. Refreshed 415
+interval candidates in seven owners. Automated counts leave
+the wider semantic review open.
+
+The [tradeoff ledger](feature-tradeoffs.md#comparing-selected-roots-under-a-work-budget-27-december-2026)
+records the 72 paired comparisons, extra requests on the first
+strict split following denials, executable sizes and timing
+variation. Both quieter runs showed higher cost for exact-point
+common-root comparison.
+
+**Open standalone issue.** Both builds under both policies
+returned a replacement interval marked `Refined` for √2 on
+(1,2] with zero steps after denial. Two requested steps under
+limits zero and one gave `Undecided` with zero and one accepted.
+A denied quadratic isolation followed by linear isolation could
+still report an isolated root. The enclosing receipt failed.
+The comparison changes above protect comparison consumers.
+The separate isolation and refinement APIs still need review.
+
+Local evidence branch `rustdoc-root-comparison-20261227` at
+`48777df6526c6b76749329c51c63f46943684195` retains
+`docs/evidence/2026-12-27-root-comparison`
+(145 files, 1,188,867 bytes, digest `54033c24b1b53a163a538f92fe2bc91800d31d49be7ac0282b3d16be15872425`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64098,11 +64208,11 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [affine proofs](#affine-proofs-for-selected-roots-27-december-2026)
-into comparison reports after work denial, refinement history,
-retained evidence clones and optional sign and basis queries. Check
-both direct comparison and difference construction, including field
-transport and path consumers.
+Follow [root comparisons](#comparing-selected-roots-under-a-work-budget-27-december-2026)
+into standalone root isolation, interval refinement and consumers
+of their reports, including retained subdivision attempts.
+Check retained evidence clones, optional sign and basis queries,
+and rational witness replacement for line contacts.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

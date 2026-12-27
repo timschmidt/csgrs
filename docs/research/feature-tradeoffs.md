@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Comparing selected roots under a work budget (27 December 2026)
+
+**Keep the explicit exhaustion status and stop at the first denied
+step.** The [comparison audit](rustdoc-audit.md#comparing-selected-roots-under-a-work-budget-27-december-2026)
+paired identity, disjoint, translation and refinement queries under
+both policies. Three processes per build each ran three passes.
+The 72 pairs matched in reports, dispatch and allocation counts
+when run without earlier denials. After exercising budgets of zero,
+one and two steps, the first strict refinement took 98 requests
+instead of 91 in each process. All other counts and all completed
+reports matched. The isolated debug test executable including the
+probe and new regressions grew by 93,688 bytes.
+
+The optimized all-feature certification benchmark grew from
+17,102,088 to 17,104,072 bytes. On CPU 15, the first two paired
+runs overlapped other builds and median changes ranged from
+−42.5% to +117.4%. Reversing the run order without those builds
+gave −5.7% to +11.0% across 15 cases (20 samples per case per
+pass). In particular, comparing an exact point with a common
+root by difference rose from 545 to 602 ns and 546 to 606 ns.
+Keep the checks for cancellation and denial. Investigate that
+cost on further changes to the comparison path. These short
+runs establish neither overall speed nor shipped size or peak
+memory.
+
 ### Affine proofs for selected roots (27 December 2026)
 
 **Keep the typed proof failures.** The

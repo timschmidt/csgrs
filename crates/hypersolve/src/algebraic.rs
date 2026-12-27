@@ -71,9 +71,14 @@ pub enum AlgebraicRootComparisonStatus {
     Undecided,
     /// A shared-root, translation, refinement or difference proof could not reserve a required row.
     StorageUnavailable,
+    /// The active work scope recorded a denial or observed cancellation.
+    /// Its receipt identifies the limiting resource. Retry in a fresh scope.
+    BudgetExhausted,
 }
 
 /// Certified or conservative comparison report for represented algebraic roots.
+/// Only a completed comparison supplies an ordering. In particular, an
+/// interrupted proof cannot justify an equality or a different fallback.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootComparisonReport {
     /// Final comparison status.
@@ -631,7 +636,9 @@ pub fn validate_algebraic_root_representation(
 /// [`AlgebraicRootComparisonStatus::OverlappingIntervals`] instead of sampling
 /// a primitive approximation. This follows the exact construction/decision
 /// separation and the Collins-Loos isolating-interval model cited in the module
-/// docs.
+/// docs. A recorded work denial or observed cancellation suppresses
+/// even an identity ordering. A zero allowance still permits direct
+/// comparisons that require no charged work.
 pub fn compare_algebraic_root_representations(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -773,6 +780,9 @@ fn compare_admitted_algebraic_root_representations(
 /// Reaching the round limit can leave `OverlappingIntervals`. A failed
 /// geometric refinement gives `Undecided`. A refused history or selection
 /// copy gives `StorageUnavailable` and retains the earlier completed evidence.
+/// A denied bisection or observed cancellation gives `BudgetExhausted`.
+/// Preserve attempts through the stop, including the accepted step count
+/// of an interrupted attempt. Do not start the other operand after denial.
 /// Unchanged operands borrow the inputs for the lifetime of the report.
 pub fn compare_algebraic_root_representations_with_refinement<'a>(
     left: &'a AlgebraicRootRepresentation,
@@ -840,17 +850,23 @@ fn compare_admitted_algebraic_root_representations_with_refinement<'a>(
         let advance = |root: &mut Cow<'_, AlgebraicRootRepresentation>,
                        history: &mut Vec<IsolatedRootRefinementReport>,
                        point: bool| {
+            crate::work_budget::check_work()
+                .map_err(|_| AlgebraicRootComparisonStatus::BudgetExhausted)?;
             if point || root.exact_point_witness().is_some() {
                 return Ok(true);
             }
-            history.try_reserve(1).map_err(|_| ())?;
+            history
+                .try_reserve(1)
+                .map_err(|_| AlgebraicRootComparisonStatus::StorageUnavailable)?;
             let attempt =
                 crate::root_isolation::refine_owned_isolated_univariate_polynomial_interval(
                     &root.polynomial_coefficients,
                     &root.interval,
                     root_config.clone(),
                 );
-            let progress = apply_refined_interval(root, &attempt, config.policy);
+            let progress = crate::work_budget::check_work()
+                .map_err(|_| AlgebraicRootComparisonStatus::BudgetExhausted)
+                .and_then(|()| apply_refined_interval(root, &attempt, config.policy));
             history.push(attempt);
             progress
         };
@@ -867,13 +883,12 @@ fn compare_admitted_algebraic_root_representations_with_refinement<'a>(
             )
             .map(|right| (left, right))
         });
-        let Ok((left_progress, right_progress)) = progress else {
-            comparison = algebraic_comparison_report(
-                AlgebraicRootComparisonStatus::StorageUnavailable,
-                None,
-                None,
-            );
-            break;
+        let (left_progress, right_progress) = match progress {
+            Ok(pair) => pair,
+            Err(status) => {
+                comparison = algebraic_comparison_report(status, None, None);
+                break;
+            }
         };
 
         if !left_progress || !right_progress {
@@ -907,11 +922,15 @@ fn compare_admitted_algebraic_root_representations_with_refinement<'a>(
 }
 
 /// Only a positive shared-root proof decides equality. A refused reservation
-/// stops comparison. A negative or inconclusive proof leaves ordering open.
+/// or interrupted work stops comparison. A negative or inconclusive proof
+/// leaves ordering open only while the active scope can continue.
 fn shared_root_comparison(
     proof: Result<bool, SturmError>,
 ) -> Option<AlgebraicRootComparisonReport> {
     match proof {
+        _ if crate::work_budget::exhaustion().is_some() => Some(algebraic_comparison_report(
+            AlgebraicRootComparisonStatus::BudgetExhausted, None, None,
+        )),
         Ok(true) => Some(algebraic_comparison_report(
             AlgebraicRootComparisonStatus::Compared,
             Some(Ordering::Equal),
@@ -936,7 +955,10 @@ fn shared_root_comparison(
 /// construct and sign the difference. Inspect the final comparison for the
 /// order and the optional arithmetic report for construction evidence.
 /// A refused shared-root or translation proof stops the attempt without
-/// an ordering or subtraction. Earlier refinement evidence survives.
+/// an ordering or subtraction. A work denial or cancellation yields
+/// `BudgetExhausted` even if observed during difference construction.
+/// Earlier refinement evidence survives. Reaching the configured round
+/// count alone permits the next proof and does not exhaust the work scope.
 /// Borrow original selections until a bracket changes. Refused history
 /// or equation storage stops the comparison. Diagnostic strings and
 /// arbitrary-precision arithmetic can still allocate.
@@ -968,7 +990,9 @@ pub fn compare_algebraic_root_representations_by_difference<'a>(
     let direct = compare_admitted_algebraic_root_representations(left, right, config.policy);
     if matches!(
         direct.status,
-        AlgebraicRootComparisonStatus::Compared | AlgebraicRootComparisonStatus::SameRepresentation
+        AlgebraicRootComparisonStatus::Compared
+            | AlgebraicRootComparisonStatus::SameRepresentation
+            | AlgebraicRootComparisonStatus::BudgetExhausted
     ) {
         let refinement = algebraic_refinement_comparison_report(
             direct.clone(),
@@ -1004,6 +1028,7 @@ pub fn compare_algebraic_root_representations_by_difference<'a>(
         AlgebraicRootComparisonStatus::Compared
             | AlgebraicRootComparisonStatus::SameRepresentation
             | AlgebraicRootComparisonStatus::StorageUnavailable
+            | AlgebraicRootComparisonStatus::BudgetExhausted
     ) {
         return algebraic_difference_comparison_report(
             refinement.comparison.clone(),
@@ -1039,6 +1064,9 @@ pub fn compare_algebraic_root_representations_by_difference<'a>(
                 UncertaintyReason::StorageUnavailable => {
                     AlgebraicRootComparisonStatus::StorageUnavailable
                 }
+                UncertaintyReason::BudgetExhausted => {
+                    AlgebraicRootComparisonStatus::BudgetExhausted
+                }
                 _ => AlgebraicRootComparisonStatus::Undecided,
             };
             return algebraic_difference_comparison_report(
@@ -1051,17 +1079,17 @@ pub fn compare_algebraic_root_representations_by_difference<'a>(
     if let Some(difference_value) = translation
         && let Some(ordering) = algebraic_value_sign(&difference_value, config.policy)
     {
-        let comparison = algebraic_comparison_report(
-            AlgebraicRootComparisonStatus::Compared,
-            Some(ordering),
-            Some("comparison decided by an exact translated-root difference".to_owned()),
-        );
         let difference = algebraic_arithmetic_report(
             AlgebraicRootArithmeticOp::Subtract,
             AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
             Some(difference_value),
             None,
             Some("selected roots are exact translates of one another".to_owned()),
+        );
+        let comparison = algebraic_comparison_report(
+            AlgebraicRootComparisonStatus::Compared,
+            Some(ordering),
+            Some("comparison decided by an exact translated-root difference".to_owned()),
         );
         return algebraic_difference_comparison_report(comparison, refinement, Some(difference));
     }
@@ -1135,8 +1163,12 @@ pub fn compare_algebraic_root_representations_by_difference<'a>(
             None,
             None,
         ),
+        AlgebraicRootArithmeticStatus::BudgetExhausted => algebraic_comparison_report(
+            AlgebraicRootComparisonStatus::BudgetExhausted,
+            None,
+            difference.message.clone(),
+        ),
         AlgebraicRootArithmeticStatus::NonRationalInput
-        | AlgebraicRootArithmeticStatus::BudgetExhausted
         | AlgebraicRootArithmeticStatus::Undecided => algebraic_comparison_report(
             AlgebraicRootComparisonStatus::Undecided,
             None,
@@ -1594,11 +1626,13 @@ pub(super) fn strict_root_payload_validity(root: &AlgebraicRootRepresentation) -
 
 #[inline]
 /// Check both saved admissions, then replay the left and right payloads in order.
+/// Stop before inspecting either payload on an already denied scope.
 /// A refuted payload and an unresolved strict proof have distinct comparison outcomes.
 fn replay_root_comparison_inputs(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
 ) -> Result<(), AlgebraicRootComparisonStatus> {
+    crate::work_budget::check_work().map_err(|_| AlgebraicRootComparisonStatus::BudgetExhausted)?;
     if !left.is_valid() || !right.is_valid() {
         return Err(AlgebraicRootComparisonStatus::InvalidEvidence);
     }
@@ -4250,9 +4284,9 @@ fn apply_refined_interval(
     root: &mut Cow<'_, AlgebraicRootRepresentation>,
     refinement: &IsolatedRootRefinementReport,
     policy: PredicatePolicy,
-) -> Result<bool, ()> {
+) -> Result<bool, AlgebraicRootComparisonStatus> {
     if refinement.status == IsolatedRootRefinementStatus::StorageUnavailable {
-        return Err(());
+        return Err(AlgebraicRootComparisonStatus::StorageUnavailable);
     }
     if !matches!(
         refinement.status,
@@ -4266,7 +4300,8 @@ fn apply_refined_interval(
     let root = match root {
         Cow::Owned(root) => root,
         Cow::Borrowed(original) => {
-            let copy = crate::represented_root::copy_represented_root(original).map_err(|_| ())?;
+            let copy = crate::represented_root::copy_represented_root(original)
+                .map_err(|_| AlgebraicRootComparisonStatus::StorageUnavailable)?;
             *root = Cow::Owned(copy);
             root.to_mut()
         }
@@ -4350,12 +4385,20 @@ pub(crate) fn represented_root_sign_admitted(
     None
 }
 
-/// Pair the comparison outcome with its optional ordering and diagnostic.
+/// Publish a comparison only while its work scope is live. A denial
+/// supersedes any proposed ordering or unrelated predicate diagnostic.
 fn algebraic_comparison_report(
     status: AlgebraicRootComparisonStatus,
     ordering: Option<Ordering>,
     message: Option<String>,
 ) -> AlgebraicRootComparisonReport {
+    if let Some(error) = crate::work_budget::exhaustion() {
+        return AlgebraicRootComparisonReport {
+            status: AlgebraicRootComparisonStatus::BudgetExhausted,
+            ordering: None,
+            message: Some(error.to_string()),
+        };
+    }
     AlgebraicRootComparisonReport {
         status,
         ordering,

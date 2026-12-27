@@ -288,12 +288,14 @@ fn selected_in_bounds(
 /// For touching or overlapping isolators ask Hypersolve to replay the
 /// selections, check for a common root and refine before signing their
 /// difference. An undecided comparison leaves the pair unordered.
-/// A refused proof must interrupt the schedule.
+/// Denial stops the schedule before even a direct witness lookup.
+/// A refused proof row and an exhausted work scope remain distinct.
 pub(crate) fn compare_contact_roots(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Result<Option<Ordering>, BezierContactFailure> {
+    check_work()?;
     if let (Some(a), Some(b)) = (left.exact_point_witness(), right.exact_point_witness()) {
         return Ok(compare_reals(a, b, policy).value());
     }
@@ -316,9 +318,60 @@ pub(crate) fn compare_contact_roots(
         },
     )
     .comparison;
-    if comparison.status == AlgebraicRootComparisonStatus::StorageUnavailable {
-        return Err(BezierContactFailure::StorageUnavailable);
+    match comparison.status {
+        AlgebraicRootComparisonStatus::StorageUnavailable => {
+            return Err(BezierContactFailure::StorageUnavailable);
+        }
+        AlgebraicRootComparisonStatus::BudgetExhausted => {
+            return Err(BezierContactFailure::WorkDenied);
+        }
+        _ => {}
     }
     check_work()?;
     Ok(comparison.ordering)
+}
+
+/// A prior denial or cancellation must block direct contact order.
+/// Comparing √2 in (1,2] with 3/2 needs a refinement, while two
+/// witnesses or disjoint bounds can complete with no charged work.
+#[test]
+fn root_comparison_contact_order_and_retry() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_budget, with_cancellable_budget,
+    };
+    let point = |value: Real| AlgebraicRootRepresentation::from_exact_value(&value).unwrap();
+    let one = point(Real::one());
+    let three = point(Real::from(3));
+    let middle = point((Real::from(3) / Real::from(2)).unwrap());
+    let mut interval = point(Real::from(2).sqrt().unwrap());
+    interval.interval.exact_root = None;
+    interval.interval.lower = Real::one();
+    interval.interval.upper = Real::from(2);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let direct = || compare_contact_roots(&one, &three, policy);
+        let disjoint = || compare_contact_roots(&three, &interval, policy);
+        let overlapping = || compare_contact_roots(&interval, &middle, policy);
+        let check = || {
+            assert_eq!(direct(), Err(BezierContactFailure::WorkDenied));
+            assert_eq!(disjoint(), Err(BezierContactFailure::WorkDenied));
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(overlapping(), Err(BezierContactFailure::WorkDenied));
+            check();
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let token = CancellationToken::new();
+        let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            check();
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        with_budget(WorkBudget::ZERO, || {
+            assert_eq!(direct(), Ok(Some(Ordering::Less)));
+            assert_eq!(disjoint(), Ok(Some(Ordering::Greater)));
+        })
+        .result
+        .unwrap();
+        assert_eq!(overlapping(), Ok(Some(Ordering::Less)));
+    }
 }

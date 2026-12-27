@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Bézier parameter ordering and arithmetic relation checks preserve
+  work denial during comparison. Retry the same selectors after
+  leaving the exhausted scope.
 - Bézier sign queries now stop if a translation or affine proof
   cannot reserve its image or common-root row. Retry with the original
   parameters after restoring storage.

@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `AlgebraicRootComparisonStatus::BudgetExhausted` in
+  exhaustive matches. A work denial or cancellation stops comparison
+  before another proof and suppresses the order. Earlier refinement
+  attempts remain available. Field transport checks the active scope
+  even when reusing an identity or a cached substitution.
 - Handle the outer `Result` from `translated_algebraic_root_difference`
   and `algebraic_root_affine_relation`. Refused proof storage and
   interrupted work stop the search. `Ok(None)` leaves the relation open.

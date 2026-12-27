@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Comparing selected roots under a work budget (2026-12-27)
+
+Handle `AlgebraicRootComparisonStatus::BudgetExhausted` in direct,
+refining and difference comparisons. Stop the current search and
+inspect the enclosing work receipt for the denied resource or
+cancellation. Retry with the original selections in a fresh scope.
+A field can retry with the same generator.
+
+Use the final comparison status to decide whether an order is
+available. A difference report may retain a completed refinement
+pass even when subtraction was denied. A failed left bisection
+can leave the right history empty. Reaching the configured round
+count alone still permits a difference proof. A zero work allowance
+still permits comparisons with no new charges.
+
 ## Affine proofs for selected roots (2026-12-27)
 
 Handle the outer `Result` from `translated_algebraic_root_difference`

@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Ordering Bézier contacts now reports `WorkDenied` on a stopped
+scope even when point witnesses or disjoint bounds would suffice.
+Retry the same selections in a fresh scope.
+
 Read the contact class once from each line or line/arc event.
 Line pair errors distinguish an outstanding refinement request, a scalar
 failure and a missing witness for a decided contact. See the

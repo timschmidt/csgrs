@@ -225,12 +225,14 @@ impl AlgebraicField {
     }
 
     /// Reuse a proved substitution, or establish equality or an affine relation to the foreign parameter under strict policy.
-    /// A refused comparison or substitution proof leaves the cache unchanged.
+    /// Poll the active scope before consulting a cached relation and before
+    /// retaining a new one. A refused proof leaves the cache unchanged.
     /// Only a completed search without a certificate permits trying another presentation.
     fn parameter_transport(
         &self,
         root: &AlgebraicRootRepresentation,
     ) -> Result<Option<AlgebraicRootAffineRelation>, AlgebraicFieldError> {
+        crate::work_budget::check_work().map_err(|_| AlgebraicFieldError::BudgetExhausted)?;
         if self.source.as_ref() == root {
             return Ok(None);
         }
@@ -256,6 +258,7 @@ impl AlgebraicField {
         let relation = match comparison.comparison.status {
             Status::InvalidEvidence => return Err(AlgebraicFieldError::InvalidEvidence),
             Status::StorageUnavailable => return Err(AlgebraicFieldError::StorageUnavailable),
+            Status::BudgetExhausted => return Err(AlgebraicFieldError::BudgetExhausted),
             Status::Compared | Status::SameRepresentation
                 if comparison.comparison.ordering == Some(Ordering::Equal) =>
             {
@@ -290,6 +293,7 @@ impl AlgebraicField {
         source: Arc<AlgebraicRootRepresentation>,
         relation: Option<AlgebraicRootAffineRelation>,
     ) -> Result<(), AlgebraicFieldError> {
+        crate::work_budget::check_work().map_err(|_| AlgebraicFieldError::BudgetExhausted)?;
         let mut transports = self.transports.borrow_mut();
         transports
             .try_reserve(1)
@@ -394,7 +398,10 @@ impl AlgebraicField {
     /// Sharing a polynomial is insufficient. In particular, zero over zero is rejected.
     /// A refused comparison, affine proof, transport table, integer scratch
     /// row, inverse cache entry or reduced coefficient row returns
-    /// [`AlgebraicFieldError::StorageUnavailable`]. The same field can retry.
+    /// [`AlgebraicFieldError::StorageUnavailable`]. A denied transport,
+    /// including reuse under a cancelled scope, returns
+    /// [`AlgebraicFieldError::BudgetExhausted`]. Retry on the same field
+    /// after leaving the exhausted scope.
     pub fn rational_function(
         &mut self,
         parameter: &AlgebraicRootRepresentation,

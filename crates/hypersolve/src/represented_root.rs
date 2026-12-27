@@ -1138,6 +1138,9 @@ pub fn represented_order(
         },
     );
     match report.comparison.status {
+        AlgebraicRootComparisonStatus::BudgetExhausted => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        }
         AlgebraicRootComparisonStatus::StorageUnavailable => {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         }

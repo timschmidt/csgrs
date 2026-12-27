@@ -4447,6 +4447,8 @@ fn exact_difference_or_uncertain(
 
 /// Replay the selected parameters as algebraic roots and compare their
 /// difference under strict policy, without further bisection rounds.
+/// The approximate policy skips this exact fallback. Refused work or
+/// storage stops the strict search even if the order is still open.
 #[cold]
 #[inline(never)]
 fn compare_parameters_by_exact_difference(
@@ -4487,6 +4489,9 @@ fn compare_parameters_by_exact_difference(
         AlgebraicRootComparisonStatus::Compared
         | AlgebraicRootComparisonStatus::SameRepresentation => {
             Classification::Decided(comparison.ordering)
+        }
+        AlgebraicRootComparisonStatus::BudgetExhausted => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }
         AlgebraicRootComparisonStatus::StorageUnavailable => {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
@@ -7228,6 +7233,41 @@ mod conversion_tests {
             let retry = with_budget(WorkBudget::ZERO, isolate);
             assert_eq!(retry.result.unwrap(), Classification::Decided(Vec::new()));
         }
+    }
+
+    /// Strict subtraction of ∛2 and √2 needs a promotion when both
+    /// brackets are (1,2]. Refusal cannot become a missing order.
+    #[test]
+    fn root_comparison_preserves_difference_denial() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+        let select = |row| {
+            BezierParameter2::Algebraic(crate::test_support::strict_parameter(
+                row,
+                Real::one(),
+                Real::from(2),
+            ))
+        };
+        let left = select(vec![
+            Real::from(-2),
+            Real::zero(),
+            Real::zero(),
+            Real::one(),
+        ]);
+        let right = select(vec![Real::from(-2), Real::zero(), Real::one()]);
+        let run = || {
+            compare_parameters_by_exact_difference(&left, &right, None, None, &CurveContext::STRICT)
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                run(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        assert_eq!(run(), Classification::Decided(Some(Ordering::Less)));
     }
 
     /// An already refused scope cannot publish cheap equality or inequality.

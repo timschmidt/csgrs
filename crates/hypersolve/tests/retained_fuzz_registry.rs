@@ -37,3 +37,18 @@ fn seed_seven_replays_the_same_packet_across_input_shapes() {
         cases::lookup(name).unwrap()(&bytes);
     }
 }
+
+/// Cover all 225 radicand pairs. The old zero-round check reached no
+/// ordering assertions on this grid. Fill the tail with the right residue
+/// so the typed array decoder reads it again for the last element.
+#[test]
+fn root_comparison_covers_every_square_root_pair() {
+    let compare = cases::lookup("algebraic_difference_comparison").unwrap();
+    for left in 0..15 {
+        for right in 0..15 {
+            let mut packet = [right; 32];
+            packet[0] = left;
+            compare(&packet);
+        }
+    }
+}

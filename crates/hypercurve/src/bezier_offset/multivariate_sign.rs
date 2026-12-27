@@ -197,7 +197,8 @@ pub(super) fn exact_parameter_affine_relation(
 /// Hypersolve constructs the arithmetic image as an exact represented root;
 /// the separate difference comparison then proves that the image is the
 /// selected result root rather than a foreign conjugate.
-/// Failure to prove a relation declines this substitution. Refused storage stops the search.
+/// An unproved relation declines this substitution. Refused storage,
+/// denied work or observed cancellation in either proof stops the search.
 pub(super) fn exact_parameter_binary_relation(
     left: &BezierParameter2,
     right: &BezierParameter2,
@@ -243,14 +244,17 @@ pub(super) fn exact_parameter_binary_relation(
         },
     )
     .comparison;
-    if comparison.status == hypersolve::AlgebraicRootComparisonStatus::StorageUnavailable {
-        return Err(CurveError::StorageUnavailable);
+    use hypersolve::AlgebraicRootComparisonStatus as Status;
+    match comparison.status {
+        Status::StorageUnavailable => Err(CurveError::StorageUnavailable),
+        Status::BudgetExhausted => Err(crate::storage::proof_error(
+            UncertaintyReason::BudgetExhausted,
+        )),
+        Status::Compared | Status::SameRepresentation => {
+            Ok(comparison.ordering == Some(std::cmp::Ordering::Equal))
+        }
+        Status::InvalidEvidence | Status::Undecided | Status::OverlappingIntervals => Ok(false),
     }
-    Ok(matches!(
-        comparison.status,
-        hypersolve::AlgebraicRootComparisonStatus::Compared
-            | hypersolve::AlgebraicRootComparisonStatus::SameRepresentation
-    ) && comparison.ordering == Some(std::cmp::Ordering::Equal))
 }
 
 /// Arithmetic to replay when substituting one selected parameter in terms of two
