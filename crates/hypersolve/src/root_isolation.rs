@@ -6268,7 +6268,7 @@ mod tests {
         }
     }
 
-    /// The midpoint split of (x−1)(x−2)(x−3) on [0,4] discovers 2.
+    /// The midpoint split of `(x−1)(x−2)(x−3)` on `[0, 4]` discovers 2.
     /// Each half needs one more split beside that endpoint. A refusal
     /// on the right must discard both previously discovered witnesses.
     #[test]

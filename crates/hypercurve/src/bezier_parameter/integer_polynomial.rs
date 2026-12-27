@@ -180,7 +180,7 @@ mod tests {
         }
     }
 
-    /// (3t − 1)(1 + t¹⁵) has exactly one root in [0,1]. Refuse
+    /// `(3t − 1)(1 + t¹⁵)` has exactly one root in `[0, 1]`. Refuse
     /// each 17-slot sieve row on a fresh selection. Neither a witness
     /// nor a completed miss may be shared until a successful retry.
     #[test]

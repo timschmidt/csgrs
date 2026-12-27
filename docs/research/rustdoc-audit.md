@@ -143,10 +143,18 @@ python3 scripts/check_rustdoc_fields.py "$CARGO_TARGET_DIR/doc/hypercurve.json"
 
 The checker reports undocumented local struct, union and enum fields, including
 numbered tuple payloads. Repeat `--source PATH` to limit a batch to exact compiler
-span paths. The checker requires a private-items inventory and fails if a requested
-source is absent. Test the checker with `python3 scripts/test-rustdoc-fields.py`.
-Review macro expansions and configurations omitted by the supplied inventory
-separately.
+span paths. Both the field and item checkers require private items and
+report absent sources. Include hidden items even when checking a single
+file. A private build can omit a field or variant while retaining its
+owner. Both checkers exit 2 before filtering sources if a local owner
+indicates stripping, has a missing tuple slot or refers to a field or
+variant that cannot be resolved in the same crate. An entirely omitted
+item can leave no such evidence.
+
+Run `python3 scripts/test-rustdoc-fields.py` for the synthetic cases and
+`RUSTUP_TOOLCHAIN=nightly python3 scripts/test-rustdoc-tests.py PayloadInventoryTests`
+for the [compiler regression](#rustdoc-payloads-across-all-libraries-27-december-2026).
+Review macro expansions and omitted configurations separately.
 
 ### Checking documentation on all emitted items
 
@@ -66225,6 +66233,94 @@ Local evidence branch `rustdoc-trig-residuals-20261227` at
 `ddfe7236d44e5d19cdb55fbe0c0b0ed96a3645ab` retains
 `docs/evidence/2026-12-27-trig-residuals`
 (168 files, 1,346,927 bytes, digest `fc89154516a9d2d646f94af8164d8c4e39f6396090f50b1c73bc88e218fe8216`).
+
+## Rustdoc payloads across all libraries (27 December 2026)
+
+Reviewed the item and field checkers, the generated equality field
+walk, the affected regression tests and the three Rust test comments
+below against `72a1478f3` under P35–P37. These changes affect evidence
+collection and test documentation. Runtime code and caller APIs are
+unchanged.
+
+- `crates/hypercurve/src/bezier_parameter/bracket_sign/rational_bernstein_sign_regression.rs`
+- `crates/hypercurve/src/bezier_parameter/integer_polynomial.rs`
+- `crates/hypersolve/src/root_isolation.rs`
+- `scripts/check_rustdoc_fields.py`
+- `scripts/check_rustdoc_items.py`
+- `scripts/document_rustdoc_generated.py`
+- `scripts/test-rustdoc-fields.py`
+- `scripts/test-rustdoc-tests.py`
+
+**False pass.** Both checkers accepted a private inventory with
+11/11 documented items and three fields. Including hidden members
+revealed six undocumented fields and an undocumented variant.
+Reproduced on Rust 1.88.0, 1.95.0, 1.98.1, 1.100.0 and nightly
+`8006091eb`. On all five, the new checks reject the stripped
+inventory as invalid (exit 2) and report the full gaps (exit 1).
+The synthetic cases produced 23 failing assertions on the parent.
+The compiler fixture deliberately hides members to test this failure.
+
+**Scope.** Both inventory paths and the generated Eq companion use
+one resolver for fields and variants. It checks stripping flags,
+null tuple slots, positions, repeated IDs within one owner and
+expected local member kinds. A field can have a different span
+from its owner. Reject incomplete local payloads before selecting
+sources and count the selected items only once. There is no proof
+of absence for a whole declaration omitted without a marker.
+
+**Library results.** Nightly private JSON with hidden items and
+warnings denied covered all 46 [library roots](#library-audit-scope).
+The parent and revised reports matched on all 92 complete inputs.
+No non-derived direct prose gaps or undocumented exports appeared.
+Fields are included in declarations. The last column counts derived
+members with no attached docs. Configurations overlap.
+
+| Features | Declarations | Fields | Trait impl members excluding derives | Named exports | Glob or underscore exports | Derived gaps / members |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 53,764 | 16,829 | 1,730 | 3,966 | 33 | 11,650 / 11,650 |
+| All | 64,271 | 21,019 | 2,366 | 4,675 | 34 | 14,952 / 15,048 |
+
+The nested host builds used temporary copies of Interface
+`ef5061183`, firmware `2d68e82b7`, MPFR 4.2.2 and exactCorelib
+`e9b4e4af4` after checking all 85 pinned oracle inputs. The first
+attempt lacked the oracle and compared a Cargo path before resolving
+a parent component. Both retries succeeded with an external atomic
+deprecation warning. Host documentation of WASM guests does not
+establish guest behavior.
+
+**Rendered output.** Checked all-feature public and paired private
+builds for the 26 root workspace libraries with ten focused consumer
+checks. The hidden private Hypercurve view omitted 24 inline root
+pages. Its ordinary private view passed the original check. Keep
+these builds separate. The raw private derive check with exports
+covered 14,249 methods and 148 associated types. The documentation
+support crate had no derived members. Rebuilding HyperDRC with
+`clap_builder` pages resolved 17 unmatched trait links. The remaining
+1,006 hidden Eq signatures lacked their own prose. The companion
+matched the parent byte for byte and verified all 1,102 entries
+including 96 binding entries against the annotated pages and rendered
+index. The notes do not count as attached documentation.
+
+**Test sources.** The existing numeric bracket regression caught
+four lines Rustdoc treated as links. Quoted the polynomial bounds,
+Bernstein controls and intervals. Only four comment lines changed
+in Rust. All three owning tests passed with all features. The
+Hypercurve and Hypersolve test builds accounted for every Rust source
+under their respective `src` directories, 21,424 declarations and
+5,769 fields. Matched all 3,447 and 733 expanded registrations to
+their native lists and checked their comments. The 52 root library
+JSON artifacts remained byte-identical after the comment changes.
+
+Passed focused Rustfmt, 64 field and 15 Rustdoc integration tests,
+14 interval inventory tests, repository scope, ledger, evidence
+and budget checks. Full CI was waived. Neither these counts nor
+the generated notes establish semantic review of every declaration,
+test target, platform or intermediate feature set.
+
+Local evidence branch `rustdoc-items-20261227` at
+`093056f42e50ccb982ee8b933699c7b10735c033` retains
+`docs/evidence/2026-12-27-rustdoc-items`
+(96 files, 435,008 bytes, digest `337f6a16c876e37e6f69f2ba01c43925adc183c76c997978866113b464ec2277`).
 
 ## Next work
 

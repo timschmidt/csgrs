@@ -3,8 +3,11 @@
 
 Both named and tuple fields, including enum payloads, have the struct_field
 item kind. Optional --source paths are exact span filenames from this inventory.
-The check covers emitted items in the supplied build configuration. It does
-not establish prose quality, macro or configuration completeness, or file review.
+Build with --document-hidden-items as well as --document-private-items.
+Stripped or unresolved local payload references invalidate the inventory
+before source selection. The check covers emitted items in the supplied
+build configuration. It does not establish prose quality, macro or
+configuration completeness, or file review.
 """
 
 import argparse

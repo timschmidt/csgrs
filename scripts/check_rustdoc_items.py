@@ -6,6 +6,9 @@ when a test and an example share a name and compile the same module.
 Repeat --source to select exact compiler span paths. Use --require-source-tree
 on a configuration expected to cover every Rust file beneath the crate root.
 This checks file presence without excluding generated or unlocated items.
+Before selecting spans, reject stripped or unresolved field and variant
+references on local owners. Build with --document-hidden-items too. Rustdoc
+can omit entire hidden declarations without leaving a detectable marker.
 --json groups counts by source,
 kind, declared visibility and role. It lists missing docs and identifies the
 crate and Rustdoc format. Exit 1 for missing docs or absent source selectors,
@@ -51,6 +54,54 @@ def source_tree_paths(root, directory):
                 yield (entry.parent / relative / name).as_posix()
 
 
+def payload_members(index, owner):
+    """Resolve one local type's direct fields or variants in declaration order.
+
+    A private build may still strip hidden members. Named records carry
+    a flag, while tuples retain null slots. Require the indicated local
+    declarations even when the owner and its members have different spans.
+    """
+    name = owner.get("name") or "<unnamed>"
+    expected = "struct_field"
+    positional = False
+    match owner["inner"]:
+        case {"struct": {"kind": "unit"}} | {"variant": {"kind": "plain"}}:
+            return []
+        case {"enum": data}:
+            if data["has_stripped_variants"] is not False:
+                raise ValueError(f"{name}: incomplete variants, rebuild with --document-hidden-items")
+            ids = data["variants"]
+            expected = "variant"
+        case {"struct": {"kind": {"tuple": ids}}} | {"variant": {"kind": {"tuple": ids}}}:
+            positional = True
+        case ({"struct": {"kind": {"plain": record}}}
+              | {"variant": {"kind": {"struct": record}}}
+              | {"union": record}):
+            if record["has_stripped_fields"] is not False:
+                raise ValueError(f"{name}: incomplete fields, rebuild with --document-hidden-items")
+            ids = record["fields"]
+        case _:
+            raise ValueError(f"{name}: unknown payload shape")
+
+    if not isinstance(ids, list):
+        raise ValueError(f"{name}: invalid {expected} list")
+    members = []
+    seen = set()
+    for key in ids:
+        if key is None:
+            raise ValueError(f"{name}: incomplete fields, rebuild with --document-hidden-items")
+        key = str(key)
+        item = index.get(key)
+        if (not item or item["crate_id"] != owner["crate_id"] or not isinstance(item["inner"], dict)
+                or expected not in item["inner"] or not item.get("name") or key in seen):
+            raise ValueError(f"{name}: invalid {expected} reference {key}")
+        if positional and item["name"] != str(len(members)):
+            raise ValueError(f"{name}: invalid tuple field position for {key}")
+        seen.add(key)
+        members.append(item)
+    return members
+
+
 def item_coverage(report, sources, *, fields_only=False, source_tree=None, require_root=None):
     """Check the root before filtering spans and attribute trait members via impl item IDs."""
     if report["includes_private"] is not True:
@@ -85,17 +136,19 @@ def item_coverage(report, sources, *, fields_only=False, source_tree=None, requi
     unnamed_reexports = []
     missing = []
     for key, item in local.items():
+        inner = item["inner"]
+        if isinstance(inner, str):
+            kind = inner  # Unit variants such as extern_type have no JSON payload.
+        else:
+            kind, = inner
+        if kind in ("struct", "enum", "variant", "union"):
+            payload_members(index, item)
         span = item.get("span")
         source = span.get("filename") if span else None
         if sources and source not in sources:
             continue
         if source is not None:
             seen.add(source)
-        inner = item["inner"]
-        if isinstance(inner, str):
-            kind = inner  # Unit variants such as extern_type have no JSON payload.
-        else:
-            kind, = inner
         if fields_only and kind != "struct_field":
             continue
         source_label = source or "<unknown>"

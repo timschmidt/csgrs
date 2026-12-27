@@ -37,6 +37,7 @@ import tomllib
 from urllib.parse import quote
 
 from paired_rustdoc import INVENTORY_META
+from check_rustdoc_items import payload_members
 from check_rustdoc_derived import (
     DESCRIBE, DESCRIPTORS, EQ_CHECKS, MemberDocs, derived_definitions, export_targets, unlisted_eq_errors,
 )
@@ -52,42 +53,13 @@ MEMBERS = {
 }
 
 
-def fields(index, shape):
-    """Read the positional or named fields of one struct or enum variant."""
-    if shape in ("unit", "plain"):
-        return []
-    if "tuple" in shape:
-        ids = shape["tuple"]
-    else:
-        record = shape["plain"] if "plain" in shape else shape["struct"]
-        if record["has_stripped_fields"]:
-            raise ValueError("incomplete fields")
-        ids = record["fields"]
-    result = []
-    for key in ids:
-        item = index.get(str(key))
-        if not item or "struct_field" not in item["inner"] or not item.get("name"):
-            raise ValueError(f"invalid field reference {key}")
-        if "tuple" in shape and item["name"] != str(len(result)):
-            raise ValueError(f"invalid tuple field position for {key}")
-        result.append((item["name"], item["inner"]["struct_field"]))
-    return result
-
-
 def eq_fields(index, owner):
     """List the fields subject to the compile-time Eq bound, including payloads."""
-    body = owner["inner"]
-    if "struct" in body:
-        return fields(index, body["struct"]["kind"])
-    data = body["enum"]
-    if data["has_stripped_variants"]:
-        raise ValueError("incomplete variants")
-    result = []
-    for key in data["variants"]:
-        variant = index[str(key)]
-        for field, ty in fields(index, variant["inner"]["variant"]["kind"]):
-            result.append((variant["name"] + "." + field, ty))
-    return result
+    members = payload_members(index, owner)
+    if "struct" in owner["inner"]:
+        return [(field["name"], field["inner"]["struct_field"]) for field in members]
+    return [(variant["name"] + "." + field["name"], field["inner"]["struct_field"])
+            for variant in members for field in payload_members(index, variant)]
 
 
 def check_eq_assertion(title, member):

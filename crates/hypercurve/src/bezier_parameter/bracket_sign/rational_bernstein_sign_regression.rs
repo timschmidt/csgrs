@@ -164,8 +164,8 @@ fn integer_bernstein_sign_decides_as_the_rational_basis_change() {
     }
 }
 
-/// On [0,1], 4 − 6t + 6t² has Horner bounds [−2,4] but degree-two
-/// Bernstein controls [4,1,4]. Elevation preserves positivity. Deny
+/// On `[0, 1]`, `4 − 6t + 6t²` has Horner bounds `[−2, 4]` but degree-two
+/// Bernstein controls `[4, 1, 4]`. Elevation preserves positivity. Deny
 /// each of the three retained 17-slot rows before any sign can escape.
 #[test]
 fn bracket_storage_cancellation_and_retry() {

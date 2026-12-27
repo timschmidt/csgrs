@@ -1314,8 +1314,8 @@ class DerivedMethodTests(unittest.TestCase):
 
     def test_eq_reference_rejects_missing_and_unrelated_fields(self):
         """A tuple position needs a real field declaration from the inventory."""
-        owner = {"inner": {"struct": {"kind": {"tuple": [4]}}}}
-        index = {"4": {"name": "0", "inner": {"struct_field": {"primitive": "u32"}}}}
+        owner = {"crate_id": 0, "inner": {"struct": {"kind": {"tuple": [4]}}}}
+        index = {"4": {"crate_id": 0, "name": "0", "inner": {"struct_field": {"primitive": "u32"}}}}
         self.assertEqual(eq_fields(index, owner), [("0", {"primitive": "u32"})])
         index["4"]["inner"] = {"function": {}}
         with self.assertRaisesRegex(ValueError, "field"):
@@ -1515,9 +1515,77 @@ class FieldCoverageTests(unittest.TestCase):
                 "2": item("struct_field", "x", "Horizontal displacement."),
                 "3": item("struct_field", "0", "  "),
                 "4": item("struct_field", "0", None, 8),
-                "5": item("variant", "Arc", "A directed arc."),
+                "5": dict(item("variant", "Arc", "A directed arc."), inner={"variant": {"kind": "plain"}}),
             },
         }
+
+    def test_stripped_payloads_invalidate_both_inventories(self):
+        """A private build can still omit hidden fields, tuple slots or whole variants."""
+        index = self.report["index"]
+        index["1"]["docs"] = "Geometry operations."
+        index["3"]["docs"] = "Selected root."
+        record = {"fields": [2], "has_stripped_fields": True}
+        for inner in [
+            {"struct": {"kind": {"plain": record}}},
+            {"struct": {"kind": {"tuple": [3, None]}}},
+            {"variant": {"kind": {"struct": record}}},
+            {"variant": {"kind": {"tuple": [None]}}},
+            {"union": record},
+            {"enum": {"variants": [5], "has_stripped_variants": True}},
+        ]:
+            index["6"] = dict(index["5"], name="Shape", inner=inner, span=None)
+            for check in (item_coverage, field_coverage):
+                with self.subTest(inner=inner, check=check.__name__):
+                    with self.assertRaisesRegex(ValueError, "Shape.*--document-hidden-items"):
+                        check(self.report, {"src/lib.rs"})
+                    # A dependency's public inventory can legitimately omit its internals.
+                    index["6"]["crate_id"] = 1
+                    check(self.report, set())
+                    index["6"]["crate_id"] = 0
+
+    def test_payload_references_must_resolve_to_local_declarations(self):
+        """A wrong kind, repeated ID, foreign field or shifted tuple index cannot supply prose."""
+        index = self.report["index"]
+        for inner in [
+            {"enum": {"variants": [2], "has_stripped_variants": False}},
+            {"enum": {"variants": [5, 5], "has_stripped_variants": False}},
+            {"struct": {"kind": {"tuple": [2]}}},
+            {"union": {"fields": [4], "has_stripped_fields": False}},
+            {"variant": {"kind": {"struct": {"fields": [99], "has_stripped_fields": False}}}},
+        ]:
+            index["6"] = dict(index["5"], name="Shape", inner=inner)
+            for check in (item_coverage, field_coverage):
+                with self.subTest(inner=inner, check=check.__name__):
+                    with self.assertRaisesRegex(ValueError, "Shape"):
+                        check(self.report, set())
+
+    def test_complete_payloads_count_once_and_report_the_field_source(self):
+        """A generated payload can live in another file and still contribute its own gap."""
+        index = self.report["index"]
+        index["1"]["docs"] = "Geometry operations."
+        index["3"]["span"]["filename"] = "generated.rs"
+        index["5"]["inner"] = {"variant": {"kind": {"tuple": [3]}}}
+        index["6"] = dict(index["5"], name="Shape", inner={"enum": {
+            "variants": [5], "has_stripped_variants": False}})
+        index["7"] = dict(index["5"], name="Storage", inner={"union": {
+            "fields": [2], "has_stripped_fields": False}})
+        self.assertEqual(field_coverage(self.report, set()), (2, ["generated.rs:4: undocumented field 0"]))
+        self.assertEqual(field_coverage(self.report, {"src/lib.rs"}), (1, []))
+        result = item_coverage(self.report, set())
+        self.assertEqual(sum(g["total"] for g in result["groups"]), 6)
+        self.assertEqual([m["source"] for m in result["missing"]], ["generated.rs"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inventory.json"
+            index["5"]["inner"]["variant"]["kind"]["tuple"] = [None]
+            del index["3"]
+            path.write_text(json.dumps(self.report))
+            for kind in ("fields", "items"):
+                script = Path(__file__).with_name(f"check_rustdoc_{kind}.py")
+                result = subprocess.run([sys.executable, script, path], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("Arc", result.stderr)
+                self.assertIn("--document-hidden-items", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_tuple_payload_must_have_its_own_docs(self):
         """Variant prose cannot cover an undocumented numbered payload."""
@@ -1723,7 +1791,7 @@ class FieldCoverageTests(unittest.TestCase):
         index = self.report["index"]
         self.report["paths"] = {"5": {"kind": "enum", "path": ["example", "model", "Side"], "crate_id": 0},
                                 "90": {"kind": "trait", "path": ["other", "Locate"], "crate_id": 1}}
-        index["5"] = dict(index["5"], name="Side", inner={"enum": {}})
+        index["5"] = dict(index["5"], name="Side", inner={"enum": {"variants": [], "has_stripped_variants": False}})
         for key, path, name, target, glob, docs in [
             ("6", "model::Side", "Side", 5, True, "Expose the side cases."),
             ("7", "other::Locate", "_", 90, False, None),

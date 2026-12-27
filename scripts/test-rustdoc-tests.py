@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+from check_rustdoc_fields import field_coverage
+from check_rustdoc_items import item_coverage
 from check_rustdoc_tests import libtest_names, test_coverage
 from document_rustdoc_generated import reference
 
@@ -296,6 +298,66 @@ EXTERNAL = OWNER.replace("USE_SLOT", """
     #[cfg(not(left))]
     use axis::right::Slot;
 """)
+
+
+class PayloadInventoryTests(unittest.TestCase):
+    """Exercise the compiler's omission markers and the full declarations together."""
+
+    def test_hidden_fields_and_variants(self):
+        """Without hidden items both checkers once passed despite seven missing comments."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "payload.rs"
+            source.write_text("""//! Inventory controls.
+/// Named record.
+pub struct Named {
+    /// Lower endpoint.
+    pub lo: u32,
+    #[doc(hidden)]
+    pub hi: u32,
+}
+/// Tuple record.
+pub struct Edges(#[doc(hidden)] u8, /// Exposed endpoint.
+                 u8);
+/// Alternative storage.
+pub union Word {
+    /// Full value.
+    pub bits: u64,
+    #[doc(hidden)]
+    pub low: u32,
+}
+/// Tagged descriptor.
+pub enum Tag {
+    /// Visible tag.
+    Visible,
+    #[doc(hidden)]
+    Missing(u8),
+    /// Named form.
+    Record { #[doc(hidden)] key: u8 },
+    /// Tuple form.
+    Other(#[doc(hidden)] u8),
+}
+""")
+            build = ["rustdoc", "--edition=2024", "--crate-type=lib", "--document-private-items",
+                     "-Zunstable-options", "--output-format=json", source, "-o", root]
+            subprocess.run(build, check=True)
+            report = root / "payload.json"
+            partial = json.loads(report.read_bytes())
+            for check in (item_coverage, field_coverage):
+                with self.assertRaisesRegex(ValueError, "--document-hidden-items"):
+                    check(partial, set())
+
+            report.unlink()
+            subprocess.run([*build, "--document-hidden-items"], check=True)
+            complete = json.loads(report.read_bytes())
+            fields, errors = field_coverage(complete, set())
+            self.assertEqual((fields, len(errors)), (9, 6))
+            coverage = item_coverage(complete, set())
+            self.assertCountEqual(
+                [(row["kind"], row["name"]) for row in coverage["missing"]],
+                [("struct_field", name) for name in ("0", "0", "0", "hi", "low", "key")]
+                + [("variant", "Missing")],
+            )
 
 
 class BuildPairTests(unittest.TestCase):
