@@ -498,7 +498,16 @@ impl CurveRegion2 {
                 ExactCurveError::invalid(CurveOperation2::Transformation, CurveFamily2::Line, cause)
             })?;
             return Self::try_from_line_arc_region_raw(&transformed, policy)
-                .map(|region| region.with_consumed_topology_policy(policy))
+                .and_then(|region| {
+                    region
+                        .with_consumed_topology_policy(policy)
+                        .map_err(|cause| {
+                            ExactCurveError::invalid_unattributed(
+                                CurveOperation2::Transformation,
+                                cause,
+                            )
+                        })
+                })
                 .map_err(|error| error.with_operation(CurveOperation2::Transformation));
         }
         self.transform_affine_raw(

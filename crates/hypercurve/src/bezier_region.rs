@@ -46,8 +46,10 @@ pub(crate) use point_location::{
 use crate::CurvePointData2;
 use crate::classify::product_sign;
 use crate::policy::optional_predicate as optional_query_evidence;
+use once_cell::sync::OnceCell;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use triomphe::Arc as Shared;
 
 use hyperreal::{Real, RealSign};
 use hypersolve::{
@@ -117,10 +119,11 @@ pub struct CurveRegionBoundaryLoop2 {
     connectivity_policy: Option<CurveContext>,
     /// Source-preserving public curve views in fragment order.
     curves: OnceLock<Arc<[Curve2]>>,
-    /// Rationalized retained Bézier sources by fragment index, or the conversion error.
-    rational_evaluators: OnceLock<CurveResult<Vec<Option<RationalBezier2>>>>,
+    /// Completed rational views in fragment order. A failed conversion leaves
+    /// the cell open for retry. Other fragment families occupy empty slots.
+    rational_evaluators: OnceCell<Vec<Option<RationalBezier2>>>,
     /// First reusable fragment-box pass and its actual certainty, shared by repeated ray queries.
-    query_bounds: once_cell::sync::OnceCell<(CurveContext, CurveOutcome<LoopQueryBounds>)>,
+    query_bounds: OnceCell<(CurveContext, CurveOutcome<LoopQueryBounds>)>,
     /// Arrangement and source indices of the retained fragments when supplied by a face walk.
     arrangement_sources: Option<Vec<CurveRegionFragmentSource2>>,
 }
@@ -191,7 +194,7 @@ impl CurveRegionFragmentSource2 {
 #[derive(Clone)]
 pub struct CurveRegion2 {
     /// Shared boundary definitions, topology certificates and lazy query results.
-    data: Arc<CurveRegionData2>,
+    data: Shared<CurveRegionData2>,
 }
 
 /// Keep an ordered loop collection and its semantic state together.
@@ -200,7 +203,7 @@ struct CurveRegionData2 {
     /// Retained traversals in the indexing order for all per-loop evidence.
     boundary_loops: Vec<CurveRegionBoundaryLoop2>,
     /// Material or hole ownership where already proved. Absence leaves nesting open.
-    certified_loop_roles: Option<Arc<[CurveRegionLoopRole]>>,
+    certified_loop_roles: Option<Shared<[CurveRegionLoopRole]>>,
     /// Winding rules before normalization or the policy used to select filled faces.
     state: CurveRegionState2,
     /// First certified normalization for reuse without repeating arrangement work.
@@ -210,7 +213,7 @@ struct CurveRegionData2 {
     /// One material-side decision per oriented loop. The shared
     /// slice is complete before publication. Normalized carriers retain
     /// a certified all-left slice under their inherited topology policy.
-    filled_side_is_left: PolicyClassificationCache<triomphe::Arc<[bool]>>,
+    filled_side_is_left: PolicyClassificationCache<Shared<[bool]>>,
     /// Complete native conversion or a cached absence if any loop lacks that view.
     native_boundary_loops: OnceLock<Option<Arc<[BezierBoundaryLoop2]>>>,
     /// Conservative boxes in native loop order for rejecting distant candidates.
@@ -234,7 +237,7 @@ enum CurveRegionState2 {
     /// regularization evaluates them.
     Authored(
         /// One rule per boundary in retained loop order.
-        Arc<[FillRule]>,
+        Shared<[FillRule]>,
     ),
     /// A certified regularized, filled-left boundary under this policy.
     Normalized(
@@ -244,6 +247,23 @@ enum CurveRegionState2 {
 }
 
 impl CurveRegionData2 {
+    /// Install authored semantics only after both tables are complete.
+    /// The constructor must validate counts and supply nonpanicking
+    /// iterators in boundary order before normalizing the region.
+    fn set_authored_semantics(
+        &mut self,
+        roles: impl ExactSizeIterator<Item = CurveRegionLoopRole>,
+        fill_rules: impl ExactSizeIterator<Item = FillRule>,
+    ) -> CurveResult<()> {
+        debug_assert_eq!(roles.len(), self.boundary_loops.len());
+        debug_assert_eq!(fill_rules.len(), self.boundary_loops.len());
+        let roles = require_slots(storage::share_slice(roles))?;
+        let rules = require_slots(storage::share_slice(fill_rules))?;
+        self.certified_loop_roles = Some(roles);
+        self.state = CurveRegionState2::Authored(rules);
+        Ok(())
+    }
+
     /// Borrow per-loop winding rules only while evaluating authored boundaries.
     fn authored_fill_rules(&self) -> Option<&[FillRule]> {
         match &self.state {
@@ -281,9 +301,9 @@ impl CurveRegionData2 {
         } else {
             let proof = require_slots(storage::share_slice(sides))?;
             cache.certify(proof.clone());
-            cache.certified().is_some_and(|existing| {
-                triomphe::Arc::ptr_eq(existing, &proof) || *existing == proof
-            })
+            cache
+                .certified()
+                .is_some_and(|existing| Shared::ptr_eq(existing, &proof) || *existing == proof)
         };
         if !agrees {
             return Err(CurveError::Topology(
@@ -296,8 +316,13 @@ impl CurveRegionData2 {
     /// Copy the boundaries with fresh region caches. A change of retained
     /// policy or roles on an already normalized region preserves its
     /// oriented loops, so share the complete filled-left proof.
-    fn copy_with_state(&self, state: CurveRegionState2) -> Self {
-        let mut data = Self::new(self.boundary_loops.clone());
+    fn copy_with_state(&self, state: CurveRegionState2) -> CurveResult<Self> {
+        let loops = require_slots(storage::collect_exact(
+            self.boundary_loops
+                .iter()
+                .map(CurveRegionBoundaryLoop2::copy_for_publication),
+        )?)?;
+        let mut data = Self::new(loops);
         data.state = state;
         if data.normalized_policy().is_some() {
             let sides = self
@@ -306,7 +331,13 @@ impl CurveRegionData2 {
                 .expect("normalized boundaries carry their filled-left proof");
             data.filled_side_is_left.certify(sides.clone());
         }
-        data
+        Ok(data)
+    }
+
+    /// Publish a fully assembled region under one immutable owner. Refusal
+    /// or interrupted work drops the unpublished tables and their evidence.
+    fn publish(self) -> CurveResult<Shared<Self>> {
+        crate::policy::curve_result_with_work(|| storage::share(self))
     }
 
     /// Start raw with empty caches and check native endpoint equality once.
@@ -359,18 +390,18 @@ fn retained_region_has_strict_materialized_connectivity(
 
 /// Share the strictly normalized empty set, including its empty ownership,
 /// side and line-image proofs. Qualified empty results need their own state.
-fn shared_empty_curve_region_data() -> Arc<CurveRegionData2> {
+fn shared_empty_curve_region_data() -> Shared<CurveRegionData2> {
     /// Initialize the strict empty region once. Clones share its empty
     /// role, side and line-image certificates.
-    static EMPTY: OnceLock<Arc<CurveRegionData2>> = OnceLock::new();
-    Arc::clone(EMPTY.get_or_init(|| {
+    static EMPTY: OnceLock<Shared<CurveRegionData2>> = OnceLock::new();
+    Shared::clone(EMPTY.get_or_init(|| {
         let mut data = CurveRegionData2::new(Vec::new());
         data.state = CurveRegionState2::Normalized(CurveContext::STRICT);
-        data.certified_loop_roles = Some(Arc::from(Vec::new()));
+        data.certified_loop_roles = Some(Vec::new().into());
         data.filled_side_is_left.certify(Vec::new().into());
         data.line_image_region
             .certify(Some(LineArcRegion2::empty()));
-        Arc::new(data)
+        Shared::new(data)
     }))
 }
 
@@ -650,7 +681,7 @@ impl PartialEq for CurveRegion2 {
     /// Compare the stored loops, roles and topology state, using shared data as a
     /// shortcut. This structural comparison does not decide equality of filled sets.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        Shared::ptr_eq(&self.data, &other.data)
             || (self.data.boundary_loops == other.data.boundary_loops
                 && self.data.certified_loop_roles == other.data.certified_loop_roles
                 && self.data.state == other.data.state)
@@ -675,38 +706,31 @@ pub enum CurveRegionLoopRole {
     Hole,
 }
 
-/// Share the common outer-loop and hole pair, preserving all other role sequences.
-fn shared_curve_region_loop_roles(roles: Vec<CurveRegionLoopRole>) -> Arc<[CurveRegionLoopRole]> {
-    /// Intern only the ordered pair of material followed by a hole.
-    /// Reversing the order changes which loop owns each role.
-    static MATERIAL_HOLE: OnceLock<Arc<[CurveRegionLoopRole]>> = OnceLock::new();
-    match roles.as_slice() {
-        [CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole] => MATERIAL_HOLE
-            .get_or_init(|| Arc::from([CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole]))
-            .clone(),
-        _ => roles.into(),
-    }
-}
+/// Share an ordered role certificate. Only the three common material-led
+/// sequences of length one or two are interned for the process lifetime.
+/// Their values are independent of geometry and policy. Concurrent callers
+/// can retry failed initialization. Other lists live with their owners.
+/// Supply a trusted, nonpanicking iterator over completed roles.
+fn shared_loop_roles(
+    roles: impl ExactSizeIterator<Item = CurveRegionLoopRole> + Clone,
+) -> CurveResult<Shared<[CurveRegionLoopRole]>> {
+    use CurveRegionLoopRole::{Hole, Material};
+    /// Single exterior.
+    static ONE: OnceCell<Shared<[CurveRegionLoopRole]>> = OnceCell::new();
+    /// Two exteriors.
+    static TWO: OnceCell<Shared<[CurveRegionLoopRole]>> = OnceCell::new();
+    /// Exterior followed by a hole in boundary order.
+    static PAIR: OnceCell<Shared<[CurveRegionLoopRole]>> = OnceCell::new();
 
-/// Reuse one- and two-component material certificates and allocate larger lists on demand.
-fn shared_all_material_curve_region_loop_roles(role_count: usize) -> Arc<[CurveRegionLoopRole]> {
-    /// Share the role list for one certified material loop.
-    static ONE_MATERIAL: OnceLock<Arc<[CurveRegionLoopRole]>> = OnceLock::new();
-    /// Reuse both material entries when neither loop bounds a hole.
-    static TWO_MATERIAL: OnceLock<Arc<[CurveRegionLoopRole]>> = OnceLock::new();
-    match role_count {
-        1 => ONE_MATERIAL
-            .get_or_init(|| Arc::from([CurveRegionLoopRole::Material]))
-            .clone(),
-        2 => TWO_MATERIAL
-            .get_or_init(|| {
-                Arc::from([CurveRegionLoopRole::Material, CurveRegionLoopRole::Material])
-            })
-            .clone(),
-        _ => std::iter::repeat_n(CurveRegionLoopRole::Material, role_count)
-            .collect::<Vec<_>>()
-            .into(),
-    }
+    crate::policy::check_curve_work()?;
+    let cell = match roles.len() {
+        1 if roles.clone().eq([Material]) => &ONE,
+        2 if roles.clone().eq([Material, Material]) => &TWO,
+        2 if roles.clone().eq([Material, Hole]) => &PAIR,
+        _ => return require_slots(storage::share_slice(roles)),
+    };
+    cell.get_or_try_init(|| require_slots(storage::share_slice(roles)))
+        .cloned()
 }
 
 /// One exact retained material boundary and the hole boundaries it owns.
@@ -904,7 +928,7 @@ impl From<BezierBoundaryLoop2> for CurveRegionBoundaryLoop2 {
             arrangement_sources: None,
             connectivity_policy: None,
             curves: OnceLock::new(),
-            rational_evaluators: OnceLock::new(),
+            rational_evaluators: OnceCell::new(),
             query_bounds: Default::default(),
         }
     }
@@ -1131,22 +1155,49 @@ impl CurveRegionBoundaryLoop2 {
             })
     }
 
-    /// Memoize rational evaluation of retained Bézier charts. Other carriers keep their own evaluators.
+    /// Keep one rational evaluator per retained Bézier source. The immutable
+    /// fragment sequence fixes the key independently of predicate policy.
+    /// Concurrent readers share the first complete row until the loop drops.
+    /// A refusal or cancellation leaves no partial row or cached error.
     fn rational_evaluators(&self) -> CurveResult<&[Option<RationalBezier2>]> {
-        match self.rational_evaluators.get_or_init(|| {
-            self.fragments
-                .iter()
-                .map(|fragment| match fragment {
-                    BezierSplitFragment2::RetainedBezier { source_curve, .. } => {
-                        rationalize_retained_subcurve(source_curve).map(Some)
-                    }
-                    _ => Ok(None),
+        crate::policy::check_curve_work()?;
+        self.rational_evaluators
+            .get_or_try_init(|| {
+                crate::policy::curve_result_with_work(|| {
+                    require_slots(storage::collect_exact(self.fragments.iter().map(
+                        |fragment| match fragment {
+                            BezierSplitFragment2::RetainedBezier { source_curve, .. } => {
+                                rationalize_retained_subcurve(source_curve).map(Some)
+                            }
+                            _ => Ok(None),
+                        },
+                    ))?)
                 })
-                .collect()
-        }) {
-            Ok(evaluators) => Ok(evaluators),
-            Err(error) => Err(error.clone()),
-        }
+            })
+            .map(Vec::as_slice)
+    }
+
+    /// Duplicate loop tables for a new region owner. Keep completed evidence
+    /// for the unchanged traversal. Fragment payloads may allocate separately.
+    fn copy_for_publication(&self) -> CurveResult<Self> {
+        let fragments = require_slots(storage::copy(&self.fragments))?;
+        let arrangement_sources = self
+            .arrangement_sources
+            .as_deref()
+            .map(|sources| require_slots(storage::copy(sources)))
+            .transpose()?;
+        let rational_evaluators = match self.rational_evaluators.get() {
+            Some(row) => OnceCell::with_value(require_slots(storage::copy(row))?),
+            None => OnceCell::new(),
+        };
+        Ok(Self {
+            fragments,
+            arrangement_sources,
+            rational_evaluators,
+            curves: self.curves.clone(),
+            connectivity_policy: self.connectivity_policy,
+            query_bounds: self.query_bounds.clone(),
+        })
     }
 
     /// Classify an exact Cartesian point against this retained loop using its boundary
@@ -1212,7 +1263,7 @@ impl CurveRegionBoundaryLoop2 {
                 arrangement_sources: None,
                 connectivity_policy: Some(policy.retained_object_policy()),
                 curves: OnceLock::new(),
-                rational_evaluators: OnceLock::new(),
+                rational_evaluators: OnceCell::new(),
                 query_bounds: Default::default(),
             })
         })
@@ -1259,7 +1310,7 @@ impl CurveRegionBoundaryLoop2 {
             arrangement_sources: Some(arrangement_sources),
             connectivity_policy: Some(policy.retained_object_policy()),
             curves: OnceLock::new(),
-            rational_evaluators: OnceLock::new(),
+            rational_evaluators: OnceCell::new(),
             query_bounds: Default::default(),
         }
     }
@@ -1303,7 +1354,7 @@ impl CurveRegionBoundaryLoop2 {
                 arrangement_sources,
                 connectivity_policy: Some(policy.retained_object_policy()),
                 curves: OnceLock::new(),
-                rational_evaluators: OnceLock::new(),
+                rational_evaluators: OnceCell::new(),
                 query_bounds: Default::default(),
             })
         })
@@ -2428,8 +2479,12 @@ fn arrange_unordered_native_segments_raw(
         .collect::<Vec<_>>();
     let mut raw = CurveRegion2::try_from_boundary_paths_raw(&paths, policy)?;
     if !raw.is_empty() {
-        raw.data_mut_for_construction().state =
-            CurveRegionState2::Authored(Arc::from(vec![fill_rule; paths.len()]));
+        raw.data_mut_for_construction()
+            .map_err(curve_region_promotion_error)?
+            .state = CurveRegionState2::Authored(ExactCurveError::decided(
+            CurveOperation2::Construction,
+            storage::share_slice(std::iter::repeat_n(fill_rule, paths.len())),
+        )?);
     }
     raw.finish_construction(policy)
 }
@@ -2461,8 +2516,8 @@ impl CurveRegion2 {
     /// Borrow unique construction storage, detaching a shared empty value
     /// before writing. A shared nonempty region is already published and
     /// violates the ownership precondition of this constructor path.
-    fn data_mut_for_construction(&mut self) -> &mut CurveRegionData2 {
-        if Arc::get_mut(&mut self.data).is_none() {
+    fn data_mut_for_construction(&mut self) -> CurveResult<&mut CurveRegionData2> {
+        if Shared::get_mut(&mut self.data).is_none() {
             assert!(
                 self.data.boundary_loops.is_empty(),
                 "nonempty CurveRegion2 construction must own its data"
@@ -2470,9 +2525,10 @@ impl CurveRegion2 {
             let mut data = CurveRegionData2::new(Vec::new());
             data.certified_loop_roles = self.data.certified_loop_roles.clone();
             data.state = self.data.state.clone();
-            self.data = Arc::new(data);
+            self.data = data.publish()?;
         }
-        Arc::get_mut(&mut self.data).expect("CurveRegion2 construction data is uniquely owned")
+        Ok(Shared::get_mut(&mut self.data)
+            .expect("CurveRegion2 construction data is uniquely owned"))
     }
 
     /// Constructs an empty unified region.
@@ -2519,7 +2575,9 @@ impl CurveRegion2 {
     /// loop with every span intact under strict predicates, the native view
     /// can retain arcs that span multiple rational charts. Traversal places
     /// material on the left. In general the result can have different loops
-    /// and junctions from the supplied contours.
+    /// and junctions from the supplied contours. An undecided merge leaves
+    /// the contour intact. Storage refusal or exhausted work during
+    /// compaction blocks admission, including for a hole.
     pub fn try_from_native_contours(
         material_contours: Vec<Contour2>,
         hole_contours: Vec<Contour2>,
@@ -2542,14 +2600,22 @@ impl CurveRegion2 {
             // Region admission may discard authored subdivision vertices.
             // Compact certified codirected line runs before building carriers;
             // unresolved collinearity leaves the original contour intact.
-            let compact = |contour: Contour2| match contour
-                .merge_adjacent_collinear_lines_with_policy(&CurveContext::STRICT)
-            {
-                Ok(Classification::Decided(compact)) => compact,
-                _ => contour,
-            };
-            let material_contours = material_contours.into_iter().map(compact).collect();
-            let hole_contours = hole_contours.into_iter().map(compact).collect();
+            let mut material_contours = material_contours;
+            let mut hole_contours = hole_contours;
+            for contour in material_contours.iter_mut().chain(&mut hole_contours) {
+                let merged = match contour
+                    .merge_adjacent_collinear_lines_with_policy(&CurveContext::STRICT)
+                {
+                    Ok(value) => value,
+                    Err(error) => crate::policy::projection_failure(error),
+                };
+                if let Some(replacement) = ExactCurveError::decided(
+                    CurveOperation2::Construction,
+                    crate::policy::optional_predicate(merged),
+                )? {
+                    *contour = replacement;
+                }
+            }
             Self::try_from_native_contours_raw(material_contours, hole_contours, attempt)?
                 .finish_construction(attempt)
         })
@@ -2565,29 +2631,31 @@ impl CurveRegion2 {
         if material_contours.is_empty() && hole_contours.is_empty() {
             return Ok(Self::default());
         }
-        let paths = material_contours
-            .iter()
-            .chain(&hole_contours)
-            .map(|contour| curve_path_from_native_contour(contour, policy))
-            .collect::<ExactCurveResult<Vec<_>>>()?;
-        let roles = std::iter::repeat_n(CurveRegionLoopRole::Material, material_contours.len())
-            .chain(std::iter::repeat_n(
-                CurveRegionLoopRole::Hole,
-                hole_contours.len(),
-            ))
-            .collect::<Vec<_>>();
-        let fill_rules = material_contours
-            .iter()
-            .chain(&hole_contours)
-            .map(Contour2::fill_rule)
-            .collect::<Vec<_>>();
+        let count = material_contours.len().saturating_add(hole_contours.len());
+        let op = CurveOperation2::Construction;
+        let mut paths = ExactCurveError::decided(op, storage::workspace(count))?;
+        let mut roles = ExactCurveError::decided(op, storage::workspace(count))?;
+        let mut fill_rules = ExactCurveError::decided(op, storage::workspace(count))?;
+        for (contours, role) in [
+            (&material_contours, CurveRegionLoopRole::Material),
+            (&hole_contours, CurveRegionLoopRole::Hole),
+        ] {
+            for contour in contours {
+                paths.push(curve_path_from_native_contour(contour, policy)?);
+                roles.push(role);
+                fill_rules.push(contour.fill_rule());
+            }
+        }
         let mut promoted = Self::try_from_boundary_paths_with_loop_semantics_raw(
             &paths,
             &roles,
             &fill_rules,
             policy,
         )?;
-        promoted.data_mut_for_construction().line_image_region = PolicyClassificationCache::new();
+        promoted
+            .data_mut_for_construction()
+            .map_err(curve_region_promotion_error)?
+            .line_image_region = PolicyClassificationCache::new();
         promoted
             .data
             .line_image_region
@@ -2612,13 +2680,12 @@ impl CurveRegion2 {
             return Ok(Self::default());
         }
 
-        let mut boundary_loops =
-            Vec::with_capacity(material_contours.len().saturating_add(hole_contours.len()));
+        let mut boundary_loops = require_slots(storage::workspace(
+            material_contours.len().saturating_add(hole_contours.len()),
+        ))?;
         for contour in material_contours.iter().chain(&hole_contours) {
-            let fragments = contour
-                .segments()
-                .iter()
-                .map(|segment| {
+            let fragments = require_slots(storage::collect_exact(contour.segments().iter().map(
+                |segment| {
                     let Segment2::Line(line) = segment else {
                         return Err(CurveError::Topology(
                             "certified affine-line Boolean output contains a nonlinear segment"
@@ -2632,25 +2699,26 @@ impl CurveRegion2 {
                             line.clone(),
                         )),
                     })
-                })
-                .collect::<CurveResult<Vec<_>>>()?;
+                },
+            ))?)?;
             boundary_loops.push(CurveRegionBoundaryLoop2 {
                 fragments,
                 arrangement_sources: None,
                 connectivity_policy: Some(policy.retained_object_policy()),
                 curves: OnceLock::new(),
-                rational_evaluators: OnceLock::new(),
+                rational_evaluators: OnceCell::new(),
                 query_bounds: Default::default(),
             });
         }
 
         let loop_count = boundary_loops.len();
-        let roles = std::iter::repeat_n(CurveRegionLoopRole::Material, material_contours.len())
-            .chain(std::iter::repeat_n(
-                CurveRegionLoopRole::Hole,
-                hole_contours.len(),
-            ))
-            .collect::<Arc<[_]>>();
+        let roles = shared_loop_roles((0..loop_count).map(|index| {
+            if index < material_contours.len() {
+                CurveRegionLoopRole::Material
+            } else {
+                CurveRegionLoopRole::Hole
+            }
+        }))?;
         let mut data = CurveRegionData2::new(boundary_loops);
         data.certified_loop_roles = Some(roles);
         // The caller's arrangement already certified these oriented, merged
@@ -2664,7 +2732,7 @@ impl CurveRegion2 {
         data.line_image_region
             .certify(Some(LineArcRegion2::new(material_contours, hole_contours)));
         Ok(Self {
-            data: Arc::new(data),
+            data: data.publish()?,
         })
     }
 
@@ -2765,7 +2833,9 @@ impl CurveRegion2 {
     /// +1 for material or -1 for a hole; positive total depth selects the set.
     /// The arrangement certifies the interior side from exact winding;
     /// callers do not supply orientation hints. Construction returns the
-    /// regularized boundary, with material on the left.
+    /// regularized boundary, with material on the left. A mismatched
+    /// count is invalid input. Failure to store either ordered table
+    /// blocks construction before the region can be used.
     pub fn try_from_boundary_paths_with_loop_semantics(
         paths: &[CurvePath2],
         roles: &[CurveRegionLoopRole],
@@ -2816,11 +2886,14 @@ impl CurveRegion2 {
             ));
         }
         let mut region = Self::try_from_boundary_paths_raw(paths, policy)?;
-        {
-            let data = region.data_mut_for_construction();
-            data.certified_loop_roles = Some(Arc::from(roles));
-            data.state = CurveRegionState2::Authored(Arc::from(fill_rules));
-        }
+        region
+            .data_mut_for_construction()
+            .and_then(|data| {
+                data.set_authored_semantics(roles.iter().copied(), fill_rules.iter().copied())
+            })
+            .map_err(|cause| {
+                ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
+            })?;
         if let Some(native) = native_region_from_curve_paths(paths, roles, fill_rules)
             .map_err(curve_region_promotion_error)?
         {
@@ -2889,14 +2962,21 @@ impl CurveRegion2 {
         paths: &[CurvePath2],
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        let mut boundary_loops = Vec::with_capacity(paths.len());
+        let mut boundary_loops = ExactCurveError::decided(
+            CurveOperation2::Construction,
+            storage::workspace(paths.len()),
+        )?;
         let mut next_arrangement_fragment_index = 0;
         for path in paths {
             let mut boundary_loop = match path
                 .boundary_loop_raw(policy)
                 .map_err(|error| error.with_operation(CurveOperation2::Construction))?
             {
-                Classification::Decided(boundary) => boundary.clone(),
+                Classification::Decided(boundary) => {
+                    boundary.copy_for_publication().map_err(|cause| {
+                        ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
+                    })?
+                }
                 Classification::Uncertain(reason) => {
                     return Err(ExactCurveError::blocked(
                         CurveOperation2::Construction,
@@ -2905,15 +2985,16 @@ impl CurveRegion2 {
                     ));
                 }
             };
-            boundary_loop.arrangement_sources = Some(
-                (0..boundary_loop.len())
-                    .map(|_| {
-                        let index = next_arrangement_fragment_index;
-                        next_arrangement_fragment_index += 1;
-                        CurveRegionFragmentSource2::new(index, index, 0)
-                    })
-                    .collect(),
-            );
+            let mut sources = ExactCurveError::decided(
+                CurveOperation2::Construction,
+                storage::workspace(boundary_loop.len()),
+            )?;
+            for _ in 0..boundary_loop.len() {
+                let index = next_arrangement_fragment_index;
+                next_arrangement_fragment_index += 1;
+                sources.push(CurveRegionFragmentSource2::new(index, index, 0));
+            }
+            boundary_loop.arrangement_sources = Some(sources);
             boundary_loops.push(boundary_loop);
         }
         Self::new(boundary_loops).map_err(|cause| {
@@ -3064,7 +3145,9 @@ impl CurveRegion2 {
         }
         let mut transformed = Self::new(loops).map_err(affine_region_error)?;
         {
-            let data = transformed.data_mut_for_construction();
+            let data = transformed
+                .data_mut_for_construction()
+                .map_err(affine_region_error)?;
             data.certified_loop_roles = self.data.certified_loop_roles.clone();
             data.state = if retained_regularized_topology {
                 CurveRegionState2::Normalized(policy.retained_object_policy())
@@ -3120,7 +3203,7 @@ impl CurveRegion2 {
             return Ok(Self::default());
         }
         validate_retained_region_loops(&boundary_loops)?;
-        Ok(Self::from_certified_boundary_loops(boundary_loops))
+        Self::from_certified_boundary_loops(boundary_loops)
     }
 
     /// Attaches authored role, fill, and interior-side hints before normalization.
@@ -3144,11 +3227,9 @@ impl CurveRegion2 {
             ));
         }
         let mut region = Self::new(boundary_loops)?;
-        {
-            let data = region.data_mut_for_construction();
-            data.certified_loop_roles = Some(Arc::from(roles));
-            data.state = CurveRegionState2::Authored(Arc::from(fill_rules));
-        }
+        region
+            .data_mut_for_construction()?
+            .set_authored_semantics(roles.into_iter(), fill_rules.into_iter())?;
         region.with_certified_filled_side_is_left(
             interior_sides
                 .into_iter()
@@ -3158,13 +3239,15 @@ impl CurveRegion2 {
 
     /// Install previously validated loops without repeating admission. An empty vector
     /// reuses the canonical empty region.
-    fn from_certified_boundary_loops(boundary_loops: Vec<CurveRegionBoundaryLoop2>) -> Self {
+    fn from_certified_boundary_loops(
+        boundary_loops: Vec<CurveRegionBoundaryLoop2>,
+    ) -> CurveResult<Self> {
         if boundary_loops.is_empty() {
-            return Self::default();
+            return Ok(Self::default());
         }
-        Self {
-            data: Arc::new(CurveRegionData2::new(boundary_loops)),
-        }
+        Ok(Self {
+            data: CurveRegionData2::new(boundary_loops).publish()?,
+        })
     }
 
     /// Attach proved material sides in boundary order. Reject a wrong
@@ -3206,10 +3289,12 @@ impl CurveRegion2 {
         if loop_count == 0 && self.data.normalized_policy() == Some(retained) {
             return Ok(self);
         }
-        let data = self.data_mut_for_construction();
+        let data = self.data_mut_for_construction()?;
         data.certify_filled_sides(std::iter::repeat_n(true, loop_count))?;
         if loop_count == 1 && data.certified_loop_roles.is_none() {
-            data.certified_loop_roles = Some(shared_all_material_curve_region_loop_roles(1));
+            data.certified_loop_roles = Some(shared_loop_roles(std::iter::once(
+                CurveRegionLoopRole::Material,
+            ))?);
         }
         // Filled-left normalized loops have winding 0 or +/-1 everywhere, so
         // every per-loop fill rule selects the same set. Authored rules are
@@ -3221,22 +3306,23 @@ impl CurveRegion2 {
     /// Retains newly consumed dependencies on an otherwise unchanged normalized
     /// result. Exact identities keep their shared carrier. A changed policy
     /// gets independent caches while retaining the same boundary definitions,
-    /// incidence, ownership, and filled-left normalization proof.
-    pub(crate) fn with_consumed_topology_policy(self, policy: &CurveContext) -> Self {
+    /// incidence, ownership, and filled-left normalization proof. A
+    /// refusal during the copy fails the operation that consumed it.
+    pub(crate) fn with_consumed_topology_policy(self, policy: &CurveContext) -> CurveResult<Self> {
         let Some(previous) = self.data.normalized_policy() else {
-            return self;
+            return Ok(self);
         };
         let retained = policy.retained_object_policy_with_dependencies([previous]);
         if retained == previous {
-            return self;
+            return Ok(self);
         }
         let mut data = self
             .data
-            .copy_with_state(CurveRegionState2::Normalized(retained));
+            .copy_with_state(CurveRegionState2::Normalized(retained))?;
         data.certified_loop_roles = self.data.certified_loop_roles.clone();
-        Self {
-            data: Arc::new(data),
-        }
+        Ok(Self {
+            data: data.publish()?,
+        })
     }
 
     /// Reuse normalized topology only when its retained policy is admissible.
@@ -3296,57 +3382,65 @@ impl CurveRegion2 {
         let outcome = resolve_certified_value(policy, |_| normalize());
         let region = outcome.value?;
         if outcome.certainty == CurveCertainty::Certified && !policy.is_edge_preview() {
-            debug_assert!(!Arc::ptr_eq(&self.data, &region.data));
+            debug_assert!(!Shared::ptr_eq(&self.data, &region.data));
             let _ = self.data.certified_regularization.set(region);
             return Ok(self.data.certified_regularization.get().unwrap().clone());
         }
         Ok(region)
     }
 
-    /// Attach one proved role per loop to a possibly shared Boolean result.
-    /// Repeated certificates keep the existing caches. New evidence on a
-    /// shared region belongs solely to the returned handle.
-    fn install_certified_loop_roles(&mut self, roles: Arc<[CurveRegionLoopRole]>) {
-        debug_assert_eq!(roles.len(), self.data.boundary_loops.len());
-        if self.data.certified_loop_roles.as_ref() == Some(&roles) {
-            return;
-        }
-        if let Some(data) = Arc::get_mut(&mut self.data) {
-            data.certified_loop_roles = Some(roles);
-        } else {
-            let mut data = self.data.copy_with_state(self.data.state.clone());
-            data.certified_loop_roles = Some(roles);
-            self.data = Arc::new(data);
-        }
-    }
-
-    /// Retain roles proved by the caller in boundary order. A mismatched
-    /// count is a topology error even if roles were already available.
-    pub(crate) fn with_certified_loop_roles(
-        mut self,
-        roles: Vec<CurveRegionLoopRole>,
-    ) -> CurveResult<Self> {
-        if roles.len() != self.data.boundary_loops.len() {
+    /// Attach proved roles in boundary order. A second certificate must
+    /// agree with the retained one. Equal evidence keeps all caches. New
+    /// roles on a shared region require a separate owner and loop tables.
+    fn install_certified_loop_roles(
+        &mut self,
+        roles: impl ExactSizeIterator<Item = CurveRegionLoopRole> + Clone,
+    ) -> CurveResult<()> {
+        if roles.len() != self.len() {
             return Err(CurveError::Topology(
                 "curved-region loop roles must match the boundary-loop count".into(),
             ));
         }
-        self.install_certified_loop_roles(shared_curve_region_loop_roles(roles));
+        crate::policy::check_curve_work()?;
+        if let Some(existing) = &self.data.certified_loop_roles {
+            if existing.iter().copied().eq(roles) {
+                return Ok(());
+            }
+            return Err(CurveError::Topology(
+                "conflicting material and hole roles for the same boundary loops".into(),
+            ));
+        }
+        let roles = shared_loop_roles(roles)?;
+        if let Some(data) = Shared::get_mut(&mut self.data) {
+            data.certified_loop_roles = Some(roles);
+        } else {
+            let mut data = self.data.copy_with_state(self.data.state.clone())?;
+            data.certified_loop_roles = Some(roles);
+            self.data = data.publish()?;
+        }
+        Ok(())
+    }
+
+    /// Retain one proved role per loop. Reject a mismatched count or a
+    /// contradiction with an earlier certificate before allocating a copy.
+    pub(crate) fn with_certified_loop_roles(
+        mut self,
+        roles: Vec<CurveRegionLoopRole>,
+    ) -> CurveResult<Self> {
+        self.install_certified_loop_roles(roles.iter().copied())?;
         Ok(self)
     }
 
-    /// Record the caller's proof that every boundary encloses material.
-    /// Reject a count that would leave missing or surplus roles.
+    /// Certify that every loop encloses material. A retained hole or
+    /// mismatched count invalidates this claim.
     pub(crate) fn with_certified_all_material_loop_roles(
         mut self,
         role_count: usize,
     ) -> CurveResult<Self> {
-        if role_count != self.data.boundary_loops.len() {
-            return Err(CurveError::Topology(
-                "curved-region material roles must match the boundary-loop count".into(),
-            ));
-        }
-        self.install_certified_loop_roles(shared_all_material_curve_region_loop_roles(role_count));
+        self.install_certified_loop_roles(std::iter::repeat_n(
+            CurveRegionLoopRole::Material,
+            role_count,
+        ))?;
         Ok(self)
     }
 
@@ -3360,9 +3454,9 @@ impl CurveRegion2 {
     /// An ordinary bounds decline leaves the roles for nesting to decide.
     /// A resource failure stops Boolean publication and leaves this proof retryable.
     pub(crate) fn with_pairwise_disjoint_material_loop_roles(
-        mut self,
+        self,
         policy: &CurveContext,
-    ) -> Result<Self, UncertaintyReason> {
+    ) -> CurveResult<Self> {
         if self.data.certified_loop_roles.is_none() && self.data.boundary_loops.len() > 1 {
             let proof = policy.strict_predicate_pass(|| {
                 retained_loops_have_pairwise_disjoint_bounds(&self.data.boundary_loops, policy)
@@ -3370,12 +3464,12 @@ impl CurveRegion2 {
             match optional_query_evidence(proof) {
                 Classification::Decided(Some(true)) => {
                     let role_count = self.data.boundary_loops.len();
-                    self.install_certified_loop_roles(shared_all_material_curve_region_loop_roles(
-                        role_count,
-                    ));
+                    return self.with_certified_all_material_loop_roles(role_count);
                 }
                 Classification::Decided(_) => {}
-                Classification::Uncertain(reason) => return Err(reason),
+                Classification::Uncertain(reason) => {
+                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                }
             }
         }
         Ok(self)
@@ -3434,7 +3528,7 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
         rational_quadratic_cache: &mut RationalQuadraticAreaIntegralCache,
-    ) -> CurveResult<Classification<triomphe::Arc<[bool]>>> {
+    ) -> CurveResult<Classification<Shared<[bool]>>> {
         if let Some(roles) = self.data.certified_loop_roles.as_deref() {
             let mut signed_areas = decided!(storage::workspace(self.len()), Ok);
             for boundary_loop in &self.data.boundary_loops {
@@ -3516,14 +3610,14 @@ impl CurveRegion2 {
     ) -> Classification<Self> {
         decided!(crate::policy::decided_after_work(()));
         let validation_policy = validate.then_some(policy);
-        let mut loops = Vec::with_capacity(traversal.chains().len());
+        let mut loops = decided!(storage::workspace(traversal.chains().len()));
         for chain in traversal.chains() {
             if !chain.is_closed() {
                 return Classification::Uncertain(UncertaintyReason::Boundary);
             }
 
-            let mut fragments = Vec::with_capacity(chain.len());
-            let mut arrangement_sources = Vec::with_capacity(chain.len());
+            let mut fragments = decided!(storage::workspace(chain.len()));
+            let mut arrangement_sources = decided!(storage::workspace(chain.len()));
             for index in chain.fragment_indices() {
                 let Some(fragment) = graph.fragments().get(*index) else {
                     return Classification::Uncertain(UncertaintyReason::Unsupported);
@@ -3590,13 +3684,14 @@ impl CurveRegion2 {
             loops.push(loop_);
         }
 
-        crate::policy::classification_after_work(if validation_policy.is_some() {
-            match Self::new(loops) {
-                Ok(region) => Classification::Decided(region),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
-            }
+        let result = if validation_policy.is_some() {
+            Self::new(loops)
         } else {
-            Classification::Decided(Self::from_certified_boundary_loops(loops))
+            Self::from_certified_boundary_loops(loops)
+        };
+        crate::policy::classification_after_work(match result {
+            Ok(region) => Classification::Decided(region),
+            Err(error) => crate::policy::projection_failure(error),
         })
     }
 
@@ -3782,7 +3877,8 @@ impl CurveRegion2 {
     /// fast paths. Already-regularized higher carriers retain their point
     /// evidence and enter the Boolean carrier-pair probe. Any genuinely
     /// unsupported carrier remains explicit uncertainty; authored orientation
-    /// never overrides a topology blocker.
+    /// never overrides a topology blocker. Even when the certificate is
+    /// cached, copying the output can fail with a storage blocker.
     pub fn loop_roles(&self) -> crate::ExactCurveResult<Vec<CurveRegionLoopRole>> {
         crate::ExactCurveError::principal_query(
             crate::CurveOperation2::Classification,
@@ -4000,8 +4096,8 @@ impl CurveRegion2 {
     /// decomposition does not reconstruct endpoints or intersect the boundary
     /// again after normalization and exact hole ownership have been decided.
     /// The empty region yields no components. Failure to reserve a component
-    /// or its boundary tables blocks the entire construction. Cloning retained
-    /// fragments and allocating shared owners have separate storage costs.
+    /// owner, boundary table or evidence row blocks the entire construction.
+    /// The payloads of individual fragments can allocate separately.
     pub fn material_components(&self) -> crate::ExactCurveResult<Vec<Self>> {
         self.material_components_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -4051,25 +4147,35 @@ impl CurveRegion2 {
                 let loop_count = 1 + profile.holes.len();
                 let mut boundaries =
                     ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
-                let mut roles =
-                    ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
+                let roles = ExactCurveError::decided(
+                    operation,
+                    storage::share_slice((0..loop_count).map(|i| {
+                        if i == 0 {
+                            CurveRegionLoopRole::Material
+                        } else {
+                            CurveRegionLoopRole::Hole
+                        }
+                    })),
+                )?;
                 let sides = ExactCurveError::decided(
                     operation,
                     storage::share_slice(std::iter::repeat_n(true, loop_count)),
                 )?;
-                ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
-                boundaries.push(profile.material.clone());
-                boundaries.extend(profile.holes.into_iter().cloned());
-                roles.push(CurveRegionLoopRole::Material);
-                roles.resize(loop_count, CurveRegionLoopRole::Hole);
+                for boundary in std::iter::once(profile.material).chain(profile.holes) {
+                    boundaries.push(boundary.copy_for_publication().map_err(|cause| {
+                        ExactCurveError::invalid_unattributed(operation, cause)
+                    })?);
+                }
                 let mut data = CurveRegionData2::new(boundaries);
-                data.certified_loop_roles = Some(roles.into());
+                data.certified_loop_roles = Some(roles);
                 // Removing complete components preserves each surviving boundary.
                 // Normalization and ownership remain decision dependencies.
                 data.state = CurveRegionState2::Normalized(retained_policy);
                 data.filled_side_is_left.certify(sides);
                 components.push(Self {
-                    data: Arc::new(data),
+                    data: data
+                        .publish()
+                        .map_err(|cause| ExactCurveError::invalid_unattributed(operation, cause))?,
                 });
             }
             Ok(components)
@@ -4555,24 +4661,28 @@ impl CurveRegion2 {
                 ));
             }
         };
-        let fill_rules = self.data.authored_fill_rules().map_or_else(
-            || vec![FillRule::EvenOdd; self.data.boundary_loops.len()],
-            <[_]>::to_vec,
-        );
+        let mut fill_rules = ExactCurveError::decided(operation, storage::workspace(self.len()))?;
+        if let Some(rules) = self.data.authored_fill_rules() {
+            fill_rules.extend_from_slice(rules);
+        } else {
+            fill_rules.resize(self.len(), FillRule::EvenOdd);
+        }
         let interior_sides = match self
             .filled_side_is_left_raw(policy)
             .map_err(|cause| curve_region_edit_error(operation, cause))?
         {
-            Classification::Decided(sides) => sides
-                .iter()
-                .map(|left| {
+            Classification::Decided(sides) => {
+                let mut interior =
+                    ExactCurveError::decided(operation, storage::workspace(sides.len()))?;
+                interior.extend(sides.iter().map(|left| {
                     if *left {
                         CurveBoundaryInteriorSide2::Left
                     } else {
                         CurveBoundaryInteriorSide2::Right
                     }
-                })
-                .collect(),
+                }));
+                interior
+            }
             Classification::Uncertain(reason) => {
                 return Err(ExactCurveError::blocked(
                     operation,
@@ -4581,8 +4691,20 @@ impl CurveRegion2 {
                 ));
             }
         };
-        let mut loops = self.data.boundary_loops.clone();
-        loops[loop_index] = edited_loop;
+        let mut loops = ExactCurveError::decided(operation, storage::workspace(self.len()))?;
+        let (before, rest) = self.boundary_loops().split_at(loop_index);
+        let copy = |boundary: &CurveRegionBoundaryLoop2| {
+            boundary
+                .copy_for_publication()
+                .map_err(|cause| curve_region_edit_error(operation, cause))
+        };
+        for boundary in before {
+            loops.push(copy(boundary)?);
+        }
+        loops.push(edited_loop);
+        for boundary in &rest[1..] {
+            loops.push(copy(boundary)?);
+        }
         let edited = Self::try_new_with_loop_topology(loops, roles, fill_rules, interior_sides)
             .map_err(|cause| curve_region_edit_error(operation, cause))?;
         edited
@@ -5079,7 +5201,9 @@ impl CurveRegion2 {
                 && self.boundary_fits_strip_narrower_than(&(Real::zero() - &distance), policy)
             {
                 return Ok(Classification::Decided(
-                    Self::empty().with_consumed_topology_policy(policy),
+                    Self::empty()
+                        .with_consumed_topology_policy(policy)
+                        .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?,
                 ));
             }
         }
@@ -5184,9 +5308,7 @@ impl CurveRegion2 {
         // face more than once around a fold; parity would incorrectly turn
         // that face into a hole. Retain its nonzero oriented coverage until
         // the arrangement selects the regularized boundary.
-        let fill_rules = vec![FillRule::NonZero; self.data.boundary_loops.len()];
         if roles.len() != self.data.boundary_loops.len()
-            || fill_rules.len() != self.data.boundary_loops.len()
             || filled_sides.len() != self.data.boundary_loops.len()
         {
             return Err(curve_region_edit_error(
@@ -5201,7 +5323,7 @@ impl CurveRegion2 {
             && roles[0] == CurveRegionLoopRole::Material
             && filled_sides[0]
             && self.has_regularized_filled_left_topology(policy);
-        let mut offset_loops = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut offset_loops = decided!(storage::workspace(self.len()), Ok);
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
             if certified_convex_filled_left_dilation {
                 for fragment in boundary_loop.fragments() {
@@ -5311,11 +5433,14 @@ impl CurveRegion2 {
 
         let mut raw = Self::new(offset_loops)
             .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
-        {
-            let data = raw.data_mut_for_construction();
-            data.certified_loop_roles = Some(Arc::from(roles));
-            data.state = CurveRegionState2::Authored(Arc::from(fill_rules));
-        }
+        raw.data_mut_for_construction()
+            .and_then(|data| {
+                data.set_authored_semantics(
+                    roles.into_iter(),
+                    std::iter::repeat_n(FillRule::NonZero, self.len()),
+                )
+            })
+            .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
         raw = raw
             .with_certified_filled_side_is_left(filled_sides.iter().copied())
             .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
@@ -5329,10 +5454,8 @@ impl CurveRegion2 {
             raw = raw
                 .with_regularized_filled_left_topology(policy)
                 .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
-            let data = raw.data_mut_for_construction();
-            data.certified_loop_roles = Some(shared_all_material_curve_region_loop_roles(
-                data.boundary_loops.len(),
-            ));
+            // The convex certificate required the single material role
+            // already retained above.
             return Ok(Classification::Decided(raw));
         }
         let regularized = raw.regularized_region_raw(policy);
@@ -6352,9 +6475,11 @@ impl CurveRegion2 {
         &self.data.boundary_loops
     }
 
-    /// Consumes the region and returns retained boundary loops.
+    /// Return the retained loops in evidence order. A unique region moves
+    /// out its table. A shared region clones the loops and their populated
+    /// caches, which can allocate without a recoverable storage error.
     pub fn into_boundary_loops(self) -> Vec<CurveRegionBoundaryLoop2> {
-        match Arc::try_unwrap(self.data) {
+        match Shared::try_unwrap(self.data) {
             Ok(data) => data.boundary_loops,
             Err(data) => data.boundary_loops.clone(),
         }
@@ -7073,7 +7198,7 @@ fn filled_sides_from_roles_and_areas(
     roles: &[CurveRegionLoopRole],
     signed_areas: &[Real],
     policy: &CurveContext,
-) -> CurveResult<Classification<triomphe::Arc<[bool]>>> {
+) -> CurveResult<Classification<Shared<[bool]>>> {
     if roles.len() != signed_areas.len() {
         return Err(CurveError::Topology(
             "curved-region role and orientation evidence counts differ".into(),

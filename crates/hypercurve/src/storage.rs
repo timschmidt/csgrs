@@ -18,6 +18,10 @@ pub(crate) fn require_slots<T>(value: Classification<T>) -> CurveResult<T> {
 /// Allocate a single immutable owner, with no weak references. A refused
 /// allocation drops the supplied value before it can enter any proof cache.
 pub(crate) fn share<T>(value: T) -> crate::CurveResult<triomphe::Arc<T>> {
+    #[cfg(test)]
+    if refuse(Allocation::Owner(std::any::type_name::<T>())) {
+        return Err(CurveError::StorageUnavailable);
+    }
     triomphe::Arc::try_new(value).map_err(|_| crate::CurveError::StorageUnavailable)
 }
 
@@ -124,17 +128,8 @@ fn allocate_slots<T, E>(
     allocate: impl FnOnce(usize) -> Result<T, E>,
 ) -> Classification<T> {
     #[cfg(test)]
-    if let Some(mut request) = INTERRUPT.take() {
-        if request.len != len {
-            INTERRUPT.set(Some(request));
-        } else if request.skip != 0 {
-            request.skip -= 1;
-            INTERRUPT.set(Some(request));
-        } else if let Some(token) = request.cancel {
-            token.cancel();
-        } else {
-            return Classification::Uncertain(StorageUnavailable);
-        }
+    if refuse(Allocation::Slots(len)) {
+        return Classification::Uncertain(StorageUnavailable);
     }
     match allocate(len) {
         Ok(value) => Classification::Decided(value),
@@ -198,11 +193,47 @@ pub(crate) fn compose_column(
     crate::policy::decided_after_work(coefficients)
 }
 
+/// Keep a shared owner distinct from a one-element collection so a
+/// targeted fault cannot intercept an unrelated reservation first.
+#[cfg(test)]
+#[derive(PartialEq)]
+enum Allocation {
+    /// Reserve or grow a collection.
+    Slots(
+        /// Requested element count, independent of element size.
+        usize,
+    ),
+    /// Publish one immutable shared value.
+    Owner(
+        /// Diagnostic type name used only within this test binary.
+        &'static str,
+    ),
+}
+
+/// Apply the pending test fault only to the selected allocation.
+/// Cancellation signals the token and allows allocation to complete.
+#[cfg(test)]
+fn refuse(target: Allocation) -> bool {
+    if let Some(mut request) = INTERRUPT.take() {
+        if request.target != target {
+            INTERRUPT.set(Some(request));
+        } else if request.skip != 0 {
+            request.skip -= 1;
+            INTERRUPT.set(Some(request));
+        } else if let Some(token) = request.cancel {
+            token.cancel();
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
 /// A single pending interruption for a test of fallible storage.
 #[cfg(test)]
 struct WorkspaceInterrupt {
-    /// Match the number of requested slots, independent of element size.
-    len: usize,
+    /// Allocation class selected by the test.
+    target: Allocation,
     /// Let this many matching requests proceed before intervening.
     skip: usize,
     /// Signal this token or refuse storage when absent.
@@ -232,9 +263,40 @@ pub(crate) fn interrupt_workspace<T>(
     cancel: Option<crate::CancellationToken>,
     query: impl FnOnce() -> T,
 ) -> T {
+    interrupt(Allocation::Slots(len), skip, cancel, query)
+}
+
+/// Deny or cancel one shared owner of the selected type. The type name
+/// distinguishes the owners in this test binary and is never persisted.
+#[cfg(test)]
+pub(crate) fn interrupt_owner<T, R>(
+    skip: usize,
+    cancel: Option<crate::CancellationToken>,
+    query: impl FnOnce() -> R,
+) -> R {
+    interrupt(
+        Allocation::Owner(std::any::type_name::<T>()),
+        skip,
+        cancel,
+        query,
+    )
+}
+
+/// Require the query to reach the specified allocation on this thread.
+#[cfg(test)]
+fn interrupt<T>(
+    target: Allocation,
+    skip: usize,
+    cancel: Option<crate::CancellationToken>,
+    query: impl FnOnce() -> T,
+) -> T {
     assert!(
         INTERRUPT
-            .replace(Some(WorkspaceInterrupt { len, skip, cancel }))
+            .replace(Some(WorkspaceInterrupt {
+                target,
+                skip,
+                cancel
+            }))
             .is_none()
     );
     let value = query();

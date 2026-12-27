@@ -498,9 +498,19 @@ pub(super) fn regularized_exact_offset_band_arrangement(
     let mut band = CurveRegion2::new(boundary_loops)
         .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
     {
-        let data = band.data_mut_for_construction();
-        data.certified_loop_roles = Some(shared_all_material_curve_region_loop_roles(band_count));
-        data.state = CurveRegionState2::Authored(Arc::from(vec![FillRule::NonZero; band_count]));
+        let offset_error = |cause| curve_region_edit_error(CurveOperation2::Offset, cause);
+        let data = band.data_mut_for_construction().map_err(offset_error)?;
+        data.certified_loop_roles = Some(
+            shared_loop_roles(std::iter::repeat_n(
+                CurveRegionLoopRole::Material,
+                band_count,
+            ))
+            .map_err(offset_error)?,
+        );
+        data.state = CurveRegionState2::Authored(ExactCurveError::decided(
+            CurveOperation2::Offset,
+            storage::share_slice(std::iter::repeat_n(FillRule::NonZero, band_count)),
+        )?);
     }
     band = band
         .with_certified_filled_side_is_left(filled_sides_are_left)

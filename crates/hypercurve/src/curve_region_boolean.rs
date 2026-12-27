@@ -1680,7 +1680,16 @@ impl CurveRegion2 {
             if let Some(region) = boolean_trivial_region(self, other, operation, policy)? {
                 return region
                     .regularized_region_raw(policy)
-                    .map(|region| region.with_consumed_topology_policy(policy))
+                    .and_then(|region| {
+                        region
+                            .with_consumed_topology_policy(policy)
+                            .map_err(|cause| {
+                                ExactCurveError::invalid_unattributed(
+                                    CurveOperation2::Boolean,
+                                    cause,
+                                )
+                            })
+                    })
                     .map_err(|error| error.with_operation(CurveOperation2::Boolean));
             }
             let (first, second) = self.regularized_pair(other, policy)?;
@@ -3781,7 +3790,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         .map_err(|cause| self.invalid(0, cause))?;
         region = region
             .with_pairwise_disjoint_material_loop_roles(&self.data.policy)
-            .map_err(|reason| self.blocked(0, reason))?;
+            .map_err(|cause| self.invalid(0, cause))?;
         if affine_line_output || self.strict_line_image_only()? {
             return self.compact_line_image_result_or_retain(region);
         }
@@ -4105,7 +4114,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             .map_err(|cause| self.invalid(0, cause))?;
         region = region
             .with_pairwise_disjoint_material_loop_roles(&self.data.policy)
-            .map_err(|reason| self.blocked(0, reason))?;
+            .map_err(|cause| self.invalid(0, cause))?;
         region = self.coalesce_certified_boolean_line_runs(region)?;
         if affine_line_output || self.strict_line_image_only()? {
             self.compact_line_image_result_or_retain(region)
@@ -5167,7 +5176,10 @@ fn boolean_trivial_region(
     } else {
         return Ok(None);
     };
-    Ok(Some(region.with_consumed_topology_policy(policy)))
+    region
+        .with_consumed_topology_policy(policy)
+        .map(Some)
+        .map_err(|cause| ExactCurveError::invalid_unattributed(CurveOperation2::Boolean, cause))
 }
 
 /// Try coarse and twice-refined strict enclosures. A false result leaves

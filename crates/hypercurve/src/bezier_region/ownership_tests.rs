@@ -163,7 +163,7 @@ fn retained_role_tables() {
 }
 
 /// Two disjoint exteriors force the general component path. Deny the
-/// result list, then the boundary, role and side tables of both outputs.
+/// result list, then the boundary, role and side tables and both shared owners.
 /// Each recovered component retains its source and is itself reusable.
 #[test]
 fn component_tables() {
@@ -186,6 +186,12 @@ fn component_tables() {
             for skip in 0..6 {
                 assert_eq!(with_refused_workspace(1, skip, query), Err(denied.clone()));
             }
+            for skip in 0..2 {
+                assert_eq!(
+                    storage::interrupt_owner::<CurveRegionData2, _>(skip, None, query),
+                    Err(denied.clone())
+                );
+            }
             let components = query().unwrap();
             assert_eq!(components.len(), 2);
             for (part, source) in components.iter().zip(expected) {
@@ -194,7 +200,7 @@ fn component_tables() {
                 assert_eq!(part.filled_side_is_left().unwrap(), [true]);
                 let again = part.material_components().unwrap();
                 assert_eq!(again.len(), 1);
-                assert!(Arc::ptr_eq(&part.data, &again[0].data));
+                assert!(Shared::ptr_eq(&part.data, &again[0].data));
                 assert_eq!(
                     with_refused_workspace(1, 2, || part.material_components()),
                     Err(denied.clone())
@@ -264,7 +270,7 @@ fn ownership_bound_refusal() {
         let selected = decided_ok(line.point_at_algebraic_parameter(&sqrt_half_parameter(), &ctx));
         let predicate = decided_ok(selected.predicate_evaluator(&ctx));
         let outside = || algebraic_point_outside_loop_bounds(&predicate, &cap, &ctx);
-        let native = CurveRegion2::from_certified_boundary_loops(vec![cap.clone()]);
+        let native = CurveRegion2::from_certified_boundary_loops(vec![cap.clone()]).unwrap();
         let bounds = || native.native_boundary_bounds(&ctx);
         let triangle =
             CurveRegion2::try_from_boundary_paths(&[triangle_path(4, 3)], crate::FillRule::EvenOdd)
@@ -272,7 +278,8 @@ fn ownership_bound_refusal() {
         let pair = CurveRegion2::from_certified_boundary_loops(vec![
             cap.clone(),
             triangle.boundary_loops()[0].clone(),
-        ]);
+        ])
+        .unwrap();
         let roles = || pair.regularized_retained_loop_roles_raw(&ctx);
         let refused = UncertaintyReason::StorageUnavailable;
         assert_eq!(

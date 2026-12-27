@@ -128,7 +128,9 @@ fn point_query_map_refusal() {
 }
 
 /// Three coefficients of t² − 2 share a point, including the zero
-/// coefficient. Refuse their reference list, then verify the same root.
+/// coefficient. Refuse the definition copy before any record and then
+/// the reference list after the source. Neither can publish the root.
+/// Retry with the same source and verify its exact positive selector.
 #[test]
 fn point_coefficient_reference_slots() {
     use crate::Point2;
@@ -156,7 +158,19 @@ fn point_coefficient_reference_slots() {
     .into_point()
     .unwrap();
     let mut graph = prepared();
-    refused(storage::with_refused_workspace(3, 0, || graph.point(&root)));
+    assert_eq!(
+        storage::with_refused_workspace(3, 0, || graph.point(&root)),
+        Err(SvgError::Exact(ExactCurveError::blocked_unattributed(
+            CurveOperation2::Evaluation,
+            crate::UncertaintyReason::StorageUnavailable,
+        )))
+    );
+    assert_eq!(graph.count, 0);
+    assert!(graph.point_index(&root).is_err());
+    let mut graph = prepared();
+    refused(storage::with_refused_workspace(3, 1, || graph.point(&root)));
+    assert_eq!(graph.count, 1);
+    assert_eq!(graph.point_index(&source).unwrap(), 0);
     assert!(graph.point_index(&root).is_err());
     let mut graph = prepared();
     graph.writer.write_len(2).unwrap();

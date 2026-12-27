@@ -60585,11 +60585,138 @@ Local evidence branch `rustdoc-sides-20261226` at
 `docs/evidence/2026-12-26-sides`
 (106 files, 491,684 bytes, digest `83b336dcb710cded378f42b0fadc87b1c11a9d492f35b6eecba1176fe0087c55`).
 
+## Loop roles, region owners and retained evaluators (26 December 2026)
+
+**Manual scope.** Traced Hypercurve role and rule publication on
+e23346c50 through native contour admission, arrangement reconstruction,
+normalization, component extraction, corner replacement, affine and
+similarity transport, Boolean identities and exact offsets (P4, P6,
+P12–P15, P17–P20, P35–P37). The relevant changes are in
+`crates/hypercurve/src/bezier_region.rs`,
+`crates/hypercurve/src/bezier_region/offset_joins.rs`,
+`crates/hypercurve/src/curve_region_boolean.rs`,
+`crates/hypercurve/src/transform.rs` and
+`crates/hypercurve/src/storage.rs`. No public signature changed.
+
+A role is attached to a loop index. Authored roles and fill rules
+determine coverage before normalization. On a normalized boundary,
+a hole can have material to its left just as an exterior does.
+The old installation path accepted a contradictory second role list.
+A mismatched count or a conflicting certificate now fails as topology.
+Equal roles keep the original owner and query caches. New roles on a
+shared result require a detached copy. Process-wide cells intern only
+material, material/material and material/hole in that order. These
+three values contain no geometry or decision policy, have no eviction
+and retry failed initialization. Other role slices live with their owners.
+
+Both authored tables must be complete before attachment. New region
+owners and the copied loop, fragment, arrangement source and warm
+evaluator tables now have fallible allocation. Detaching normalized
+loops shares the side proof under the retained policy and resets
+region query caches. A refused owner while retaining an approximate
+dependency fails the operation. Retry retains the qualification and
+strict replay still declines. A unique owner can release its loops by
+move. The shared public consuming accessor still clones infallibly.
+The static empty initializer, individual fragment and scalar payloads,
+some native views, offset spans and line compaction buffers remain
+outside the checked tables. There is no total memory bound.
+
+**Failure witnesses.** The 15 initial controls passed. Seven tests in
+`crates/hypercurve/src/bezier_region/tests/loop_roles.rs` cover
+contradiction, authored tables, shared and unique owners, cancellation,
+policy replay, evaluator retry and public compaction. A refused control
+row used to poison subsequent rational evaluator lookups, including
+on a clone. The immutable loop now retains at most one completed row
+in traversal order. Only retained Bézier sources require a rational
+view. Other indices stay vacant. Concurrent callers share the first
+successful row without policy or precision keys. Clones copy completed
+rows. Dropping the loop releases its row. A failed initialization leaves
+the cell open. Retry recovered exact boundary incidence at (2,1).
+
+The public native constructor previously ignored a refused optional
+line merge. Denial of either adjacency or output storage on either
+square now blocks construction. Retry recovers material outside the
+inner square and excludes its interior under both policies.
+Extended `crates/hypercurve/src/bezier_region/ownership_tests.rs`
+to refuse each component owner. In `crates/hypercurve/src/bezier_region/tests.rs`
+the normalized image must remain usable after unwrapping the last
+source owner. This checks the absence of a retained reference with
+the new owner type, which has no weak handles.
+
+A first test hook treated all shared owners like one-slot rows.
+Seven existing injections then hit different sites. Collection and
+single-owner requests now have separate targets. The owner selector
+uses a diagnostic type name only within the test process.
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+checks the new one-path construction reservation, all six original
+Boolean rows and cancellation on the last winding vector.
+
+A scan of direct fault calls found one further failure, reproduced
+on the parent. In `crates/hypercurve/src/svg/exact/graph/points/tests.rs`,
+the selected positive root of t² − 2 needs two three-entry allocations.
+Refusing the definition copy reports Evaluation and emits nothing.
+Refusing the writer's reference list reports Construction and leaves
+only the source. Both exclude the root. The same input then round-trips
+with its zero coefficient, selector and source relationship.
+
+**Allocation diagnostic.** Unoptimized paired runs compared five
+corresponding repetitions of eight workloads under both policies.
+All certified results met the same checks and dispatch traces matched
+per repetition. Final calling-thread request counts and requested
+bytes follow. The first six rows agreed across policies. Raw logs
+retain cold samples. No elapsed-time or peak-storage claim follows.
+
+| Workload | Parent requests / bytes | Revised requests / bytes |
+| --- | ---: | ---: |
+| Normalize analytic pair and read roles | 104 / 11268 | 104 / 11260 |
+| Attach roles to shared pair | 9 / 3524 | 9 / 3500 |
+| Attach roles to unique triple | 5 / 41 | 4 / 30 |
+| Detach triple with warm evaluator rows | 16 / 5193 | 15 / 5150 |
+| Reuse equal triple roles | 5 / 41 | 3 / 14 |
+| Extract two components | 19 / 4182 | 17 / 4132 |
+| Admit native square with hole, STRICT | 734 / 99655 | 734 / 99559 |
+| Same admission, APPROXIMATE_512 | 749 / 100775 | 749 / 100679 |
+| Admission and two point queries, STRICT | 811 / 107401 | 811 / 107305 |
+| Same queries, APPROXIMATE_512 | 826 / 108521 | 826 / 108425 |
+
+**Automated coverage.** The first private inventory caught two missing
+tuple-field descriptions on the test fault selector. Rebuilt the
+harnesses and expansions together after edits. Hypercurve covered
+3,283/3,283 native and 3,279/3,279 WASI all-feature test registrations
+and 3,181/3,181 default native registrations. Three layout tests and
+one depth test differ. The all-feature private libraries each covered
+13,039 declarations, 314 named exports, 175 implementation members
+and 3,450 fields. With test helpers the native and WASI views covered
+14,165 and 14,162 declarations, 182 members and 3,468 fields.
+All 24 default omissions were present with all features. Two unnamed
+exports and generated members remain separate. Native derived checks
+passed for 2,320 private and 671 public methods. Hypercurve and HyperBREP
+Rustdoc with warnings denied and link checks passed across 6,889 native
+and 5,858 WASI pages. Inventory coverage leaves manual work open.
+
+**Validation.** Passed 782 distinct all-feature native Hypercurve
+unit tests including 231 selected by direct fault calls, 121 default
+tests, 32 WASI tests, 124 Hypercurve integration cases, 13 doctests,
+16 HyperBREP face-chart and six retained extrusion cases, and 34 csgrs
+tests with svg-io and no default features. The regional and integration
+groups ran on the final production code before the SVG test correction
+and tuple-field docs. Passed formatting, stable all-feature all-target
+Clippy for Hypercurve and HyperBREP with warnings denied, WASI test
+compilation, 99 repository checks and ten registration checker tests.
+Cargo still warns about curvo and i_overlay. Nightly still reports
+trait-depth warnings in polynomial map sharing and curve carrier traits
+and, on native, work budget tests. Full CI was waived.
+
+Local evidence branch `rustdoc-roles-20261226` at
+`7799fe1aec5a9667b897aa45dbc6bd26a2dda929` retains
+`docs/evidence/2026-12-26-roles`
+(121 files, 634,393 bytes, digest `50026d6d43a1e382fdf5594154be3a4a0d5de8824184cf649d8569c1687c46a7`).
+
 ## Next work
 
-Follow [region side certificates](#region-side-certificates-and-shared-readers-26-december-2026)
-into deep fragment and loop clones, role and region owners, signed
-integral and nesting caches. Check separate comparison and
+Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
+into fragment payloads, native segment and path buffers, compact line
+reconstruction, signed integrals and nesting caches. Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)

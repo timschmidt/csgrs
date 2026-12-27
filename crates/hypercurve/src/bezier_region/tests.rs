@@ -6,6 +6,7 @@
 use super::*;
 
 mod filled_sides;
+mod loop_roles;
 mod query_bounds;
 use std::cmp::Ordering;
 
@@ -1127,7 +1128,7 @@ fn material_component_reentry_shares_single_region_evidence() {
             assert_eq!(outcome.certainty, CurveCertainty::Certified);
             assert_eq!(outcome.value.len(), 1);
             current = outcome.into_value().pop().unwrap();
-            assert!(Arc::ptr_eq(&region.data, &current.data));
+            assert!(Shared::ptr_eq(&region.data, &current.data));
         }
     }
 }
@@ -16508,7 +16509,7 @@ fn shared_disjoint_loops() -> CurveRegion2 {
 /// topology still certifies both left sides under the same policy.
 fn assert_shared_roles(original: &CurveRegion2, result: CurveRegion2) {
     assert!(original.data.certified_loop_roles.is_none());
-    assert!(!Arc::ptr_eq(&original.data, &result.data));
+    assert!(!Shared::ptr_eq(&original.data, &result.data));
     assert_eq!(result.data.state, original.data.state);
     assert_eq!(result.filled_side_is_left().unwrap(), &[true, true]);
     assert_eq!(
@@ -16519,7 +16520,7 @@ fn assert_shared_roles(original: &CurveRegion2, result: CurveRegion2) {
         .clone()
         .with_certified_all_material_loop_roles(2)
         .unwrap();
-    assert!(Arc::ptr_eq(&result.data, &replay.data));
+    assert!(Shared::ptr_eq(&result.data, &replay.data));
 }
 
 /// Explicit role lists must match the number of retained boundaries.
@@ -16606,7 +16607,9 @@ fn regularized_analytic_loop_roles_follow_exact_nesting() {
             disjoint
                 .clone()
                 .with_pairwise_disjoint_material_loop_roles(&policy),
-            Err(UncertaintyReason::BudgetExhausted)
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
         ));
     });
     assert!(denied.result.is_err());
@@ -16858,7 +16861,7 @@ fn curve_region_is_one_word_and_empty_data_is_process_shared() {
         core::mem::size_of::<CurveRegion2>(),
         core::mem::size_of::<usize>()
     );
-    assert!(Arc::ptr_eq(&first.data, &second.data));
+    assert!(Shared::ptr_eq(&first.data, &second.data));
     assert!(first.clone().into_boundary_loops().is_empty());
 }
 
@@ -16877,22 +16880,20 @@ fn authored_region_clones_share_certified_normalization_without_retaining_the_in
             &CurveContext::STRICT,
         )
         .unwrap();
-        let source = Arc::downgrade(&authored.data);
         let cloned = authored.clone();
         let normalized = authored
             .regularized_region_with_policy(&first_policy)
             .unwrap();
         assert_eq!(normalized.certainty, CurveCertainty::Certified);
-        assert!(!Arc::ptr_eq(&normalized.value.data, &authored.data));
+        assert!(!Shared::ptr_eq(&normalized.value.data, &authored.data));
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let replay = cloned.regularized_region_with_policy(&policy).unwrap();
             assert_eq!(replay.certainty, CurveCertainty::Certified);
-            assert!(Arc::ptr_eq(&normalized.value.data, &replay.value.data));
+            assert!(Shared::ptr_eq(&normalized.value.data, &replay.value.data));
         }
         drop(cloned);
-        drop(authored);
         assert!(
-            source.upgrade().is_none(),
+            Shared::try_unwrap(authored.data).is_ok(),
             "normalization must not retain its input region"
         );
         assert_eq!(
@@ -17323,7 +17324,7 @@ fn curve_region_clones_share_geometry_and_lazy_caches() {
     let clone = region.clone();
     let policy = CurveContext::STRICT;
 
-    assert!(Arc::ptr_eq(&region.data, &clone.data));
+    assert!(Shared::ptr_eq(&region.data, &clone.data));
     assert!(region.data.signed_area_cache.is_empty());
     let clone_area = clone
         .signed_area_with_policy(&policy)

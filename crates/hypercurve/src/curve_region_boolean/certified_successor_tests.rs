@@ -10569,8 +10569,16 @@ fn orientation_line_storage_retry() {
                 .certified()
                 .unwrap()
         };
+        // The raw one-path region must first reserve its boundary table.
+        assert_eq!(
+            crate::storage::with_refused_workspace(1, 0, query),
+            Err(ExactCurveError::blocked_unattributed(
+                CurveOperation2::Construction,
+                UncertaintyReason::StorageUnavailable,
+            ))
+        );
         // Four uncut line rows precede the two winding vectors.
-        for skip in 0..6 {
+        for skip in 1..7 {
             assert_eq!(
                 crate::storage::with_refused_workspace(1, skip, query),
                 Err(ExactCurveError::blocked(
@@ -10590,7 +10598,7 @@ fn orientation_line_storage_retry() {
             crate::WorkBudget::UNLIMITED,
             &token,
             || {
-                let result = crate::storage::interrupt_workspace(1, 5, Some(token.clone()), || {
+                let result = crate::storage::interrupt_workspace(1, 6, Some(token.clone()), || {
                     path.simple_loop_orientation()
                 });
                 assert_eq!(
