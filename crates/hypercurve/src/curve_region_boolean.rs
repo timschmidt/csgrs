@@ -1703,7 +1703,9 @@ impl CurveRegion2 {
 
     /// Compute union, intersection, first-minus-second difference and symmetric
     /// difference of the regularized operands. Nontrivial results share a single
-    /// arrangement. A preparation or topology error fails the batch.
+    /// arrangement. Preparation, topology and storage failures withhold
+    /// the whole batch, including when empty or identical operands
+    /// bypass the arrangement and only the final result box is refused.
     /// The active evaluation scope determines certainty as for [`Self::boolean_region`].
     pub fn boolean_regions(
         &self,
@@ -1749,12 +1751,13 @@ impl CurveRegion2 {
                     boolean_trivial_region(&first, &second, operations[2], policy)?,
                     boolean_trivial_region(&first, &second, operations[3], policy)?,
                 ];
+                let regions = immediate
+                    .map(|region| region.expect("all immediate Boolean results were checked"));
                 return Ok(CurveRegionBooleanResults2 {
-                    regions: Box::new(
-                        immediate.map(|region| {
-                            region.expect("all immediate Boolean results were checked")
-                        }),
-                    ),
+                    regions: ExactCurveError::decided(
+                        CurveOperation2::Boolean,
+                        storage::boxed(regions),
+                    )?,
                     authored_carrier_pair_count: region_carrier_count(self)
                         .saturating_mul(region_carrier_count(other)),
                     candidate_carrier_pair_count: 0,
@@ -3545,7 +3548,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let topology_fragment_count = topology.split_fragments.iter().map(Vec::len).sum();
         let topology_point_classification_count = topology.point_classification_count;
         Ok(CurveRegionBooleanResults2 {
-            regions: Box::new(regions),
+            regions: ExactCurveError::decided(CurveOperation2::Boolean, storage::boxed(regions))?,
             authored_carrier_pair_count: self.data.authored_carrier_pair_count,
             candidate_carrier_pair_count: self.data.pairs.len(),
             topology_fragment_count,
@@ -4380,7 +4383,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Recover affine contours and classify their roles by signed area.
     /// Only exact cancellation permits dropping a zero-area chain. If no
     /// edges disappeared, move the input into the result with its new
-    /// role evidence. An empty input needs no replacement.
+    /// role evidence and retain any newly consumed qualification. An
+    /// empty input needs no replacement. Reserve the mixed role table
+    /// only at the first hole. Any refused table blocks publication.
     fn compact_line_image_result(
         &self,
         region: &mut CurveRegion2,
@@ -4390,32 +4395,31 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
         let mut material = Vec::new();
         let mut holes = Vec::new();
-        let mut mixed_roles = None::<Vec<crate::CurveRegionLoopRole>>;
+        let mut mixed_roles = None::<Vec<CurveRegionLoopRole>>;
         let mut reduced_fragment_count = false;
         for (loop_index, boundary) in region.boundary_loops().iter().enumerate() {
-            let segments = boundary
-                .fragments()
-                .iter()
-                .map(|fragment| {
-                    if let BezierSplitFragment2::Materialized {
-                        curve: BezierSubcurve2::Quadratic(curve),
-                        ..
-                    } = fragment
-                        && let Some(line) = curve.retained_exact_line_image()
-                    {
-                        return Ok(crate::Segment2::Line(line.clone()));
-                    }
+            let mut segments = boolean_workspace(boundary.len())?;
+            for fragment in boundary.fragments() {
+                let line = if let BezierSplitFragment2::Materialized {
+                    curve: BezierSubcurve2::Quadratic(curve),
+                    ..
+                } = fragment
+                    && let Some(line) = curve.retained_exact_line_image()
+                {
+                    line.clone()
+                } else {
                     match crate::bezier_region::retained_line_fragment_segment(
                         fragment,
                         &self.data.policy,
                     )
                     .map_err(|cause| self.invalid(0, cause))?
                     {
-                        Classification::Decided(line) => Ok(crate::Segment2::Line(line)),
-                        Classification::Uncertain(reason) => Err(self.blocked(0, reason)),
+                        Classification::Decided(line) => line,
+                        Classification::Uncertain(reason) => return Err(self.blocked(0, reason)),
                     }
-                })
-                .collect::<ExactCurveResult<Vec<_>>>()?;
+                };
+                segments.push(Segment2::Line(line));
+            }
             let contour = boundary.native_contour_from_segments(
                 segments,
                 FillRule::NonZero,
@@ -4433,23 +4437,28 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .signed_area_with_policy(&self.data.policy)
                 .map_err(|cause| self.invalid(0, cause))?
                 .expect("line contours always have an exact signed area");
-            match crate::classify::compare_reals(&area, &crate::Real::zero(), &self.data.policy) {
+            let sign = compare_reals(&area, &Real::zero(), &self.data.policy);
+            Self::check_reconstruction_work()?;
+            match sign {
                 Some(Ordering::Greater) => {
                     if let Some(roles) = &mut mixed_roles {
-                        roles.push(crate::CurveRegionLoopRole::Material);
+                        roles.push(CurveRegionLoopRole::Material);
                     }
-                    material.push(contour);
+                    append(&mut material, contour)?;
                 }
                 Some(Ordering::Less) => {
-                    mixed_roles
-                        .get_or_insert_with(|| {
-                            vec![crate::CurveRegionLoopRole::Material; loop_index]
-                        })
-                        .push(crate::CurveRegionLoopRole::Hole);
-                    holes.push(contour);
+                    let roles = if let Some(roles) = &mut mixed_roles {
+                        roles
+                    } else {
+                        let mut roles = boolean_workspace(region.len())?;
+                        roles.resize(loop_index, CurveRegionLoopRole::Material);
+                        mixed_roles.insert(roles)
+                    };
+                    roles.push(CurveRegionLoopRole::Hole);
+                    append(&mut holes, contour)?;
                 }
                 Some(Ordering::Equal) => {
-                    if affine_contour_is_exact_zero_chain(&contour) {
+                    if affine_contour_is_exact_zero_chain(&contour)? {
                         reduced_fragment_count = true;
                         #[cfg(feature = "dispatch-trace")]
                         hyperreal::dispatch_trace::record(
@@ -4471,7 +4480,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
         if !reduced_fragment_count {
             let loop_count = region.len();
-            let region = std::mem::take(region);
+            let region = std::mem::take(region)
+                .with_consumed_topology_policy(&self.data.policy)
+                .map_err(|cause| self.invalid(0, cause))?;
             return match mixed_roles {
                 Some(roles) => region.with_certified_loop_roles(roles),
                 None => region.with_certified_all_material_loop_roles(loop_count),
@@ -4531,24 +4542,27 @@ impl<'a> CurveRegionBooleanContext<'a> {
 /// area alone is not a sufficient deletion certificate: a self-intersecting
 /// contour can also have zero area. Pairwise reverse incidence proves the
 /// stronger statement that the complete oriented boundary chain is zero.
-fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> bool {
+/// Pairing needs one flag per segment and up to quadratic work. Poll
+/// between searches so cancellation cannot masquerade as a missing mate.
+fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> ExactCurveResult<bool> {
     let segments = contour.segments();
     if !segments.len().is_multiple_of(2) {
-        return false;
+        return Ok(false);
     }
     let exact_point_equal = |first: &crate::Point2, second: &crate::Point2| {
         compare_reals(first.x(), second.x(), &CurveContext::STRICT) == Some(Ordering::Equal)
             && compare_reals(first.y(), second.y(), &CurveContext::STRICT) == Some(Ordering::Equal)
     };
-    let mut paired = vec![false; segments.len()];
+    let mut paired = filled(segments.len(), false)?;
     for first_index in 0..segments.len() {
+        CurveRegionBooleanContext::check_reconstruction_work()?;
         if paired[first_index] {
             continue;
         }
         let crate::Segment2::Line(first) = &segments[first_index] else {
-            return false;
+            return Ok(false);
         };
-        let Some(second_index) = ((first_index + 1)..segments.len()).find(|second_index| {
+        let mate = ((first_index + 1)..segments.len()).find(|second_index| {
             if paired[*second_index] {
                 return false;
             }
@@ -4557,13 +4571,15 @@ fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> bool {
             };
             exact_point_equal(first.start(), second.end())
                 && exact_point_equal(first.end(), second.start())
-        }) else {
-            return false;
+        });
+        CurveRegionBooleanContext::check_reconstruction_work()?;
+        let Some(second_index) = mate else {
+            return Ok(false);
         };
         paired[first_index] = true;
         paired[second_index] = true;
     }
-    true
+    Ok(true)
 }
 
 /// Reserve a complete arrangement table. Its slots describe the whole

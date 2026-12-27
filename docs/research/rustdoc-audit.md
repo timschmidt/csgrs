@@ -66322,11 +66322,103 @@ Local evidence branch `rustdoc-items-20261227` at
 `docs/evidence/2026-12-27-rustdoc-items`
 (96 files, 435,008 bytes, digest `337f6a16c876e37e6f69f2ba01c43925adc183c76c997978866113b464ec2277`).
 
+## Boolean line compaction and batch publication (27 December 2026)
+
+**Manual review.** Followed [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
+on `720c6faa1` under P4, P6, P8–P9, P12–P15, P17–P20 and P35–P37.
+Reviewed the changed paths and consumers in
+`crates/hypercurve/src/curve_region_boolean.rs`,
+`crates/hypercurve/src/bezier_region.rs` and
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`.
+Read the line-run tests and the affected chord fixture in
+`crates/hypercurve/src/curve_region_boolean/line_run_tests.rs` and
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`.
+HyperBREP uses the batch for cap ownership in
+`crates/hyperbrep/src/topology/validation/axial_shell.rs`.
+Public signatures and operand order are unchanged.
+
+**Qualification.** A Boolean arrangement may already have normalized
+its boundary when a later proof consumes approximation permission.
+On the parent, strict replay accepted both the unchanged square and
+the empty result of removing two reversed edges. The regression
+injects the observation between initial certification and compaction.
+It checks how the proof travels, independently of which scalar
+expression might trigger the terminal. Both outputs now decline
+strict reuse and report consumption on permitted reuse. The original
+square and shared empty remain usable under STRICT.
+
+**Storage and geometry.** Either a trivial batch or one shared arrangement
+must publish union, intersection, difference and symmetric difference
+together. A refused result box now blocks the batch. Retry checks emptiness
+and areas, then distinguishes equal-area results by the three strips of
+overlapping squares. Segment rows, material and hole lists, the role
+table allocated at the first hole and reverse-pair flags now report
+storage refusal. A frame recovers its ordered roles, exact area 48
+and empty intersection with the removed square. Cancellation during
+pairing reports exhausted work. A fresh attempt cancels opposite
+edges. A bow tie has zero signed area and no reverse mates, so the
+same proof cannot discard it. Matching can take quadratic work.
+These reservations do not bound scalar payloads, total work, the
+static empty initializer or infallible clones.
+
+**Pair attribution.** The wider suite found one failure among 202
+tests. Reproduced it in an isolated parent build. A refusal inside
+a retained chord intersection reported one line. Both projection
+errors and uncertain classifications now send resource failures
+through the same ordered pair check. Carrier validation errors retain
+their source. Kept the original fault and added a separate refusal
+of the one-contact table. Retry still splits both chords at the
+shared vertex under both policies. A distinct test continues to
+attribute a refused rational control row to its individual carrier.
+
+**Allocation diagnostic.** Compared five unoptimized repetitions
+of each batch under STRICT and APPROXIMATE_512. All 40 paired runs
+agreed on dispatch records, certification and the fixture checks.
+On the last repetition, nested squares went from 873 requests for
+126,251 bytes to 871 for 126,237 under STRICT and from 862 for
+122,403 to 860 for 122,389 under APPROXIMATE_512. Empty, identical
+and overlapping squares had unchanged final request counts and bytes.
+These are calling-thread requests during batch construction.
+They do not measure peak memory or elapsed time.
+
+**Rustdoc.** Rebuilt the harness before pairing it with expansion
+after an initial run selected the previous executable. All 3,452
+all-feature native registrations matched, as did 3,352 default
+native and 3,446 all-feature WASI registrations. The raw item check reported generated
+trait members without literal comments. Separate counts showed
+documentation on all 13,118 library declarations, 314 named exports
+and 178 handwritten implementation members. Including test helpers
+gave 14,279 declarations and 186 members. Private JSON including
+hidden items covered 3,466 and 3,488 fields respectively. The generated
+method checker passed on 2,320 private and 671 public methods. Two
+unnamed exports remain separate. Hypercurve and HyperBREP public
+and private HTML passed link checks on 6,918 pages. These inventories
+do not establish whole-file review or coverage of every configuration.
+
+**Validation.** Passed 202 all-feature native Hypercurve unit tests,
+25 default native and 25 all-feature WASI tests, 116 distinct final
+integration cases, 19 doctests, seven HyperBREP axial-shell and 16
+face-chart tests. The ellipse disappearance case also passed before
+the chord diagnostic correction. Passed formatting, all-feature
+all-target Hypercurve Clippy with warnings denied, 14 interval
+inventory tests and 104 repository tests. Refreshed 22 local interval
+candidate locations in `interval-inventory.tsv`. Full CI was waived.
+The first revised probe failed to link during a dependency rebuild.
+It ran successfully against the same dependency configuration as the
+parent after the rebuild.
+Direct rustc probes reported four unused dev dependencies.
+
+Local evidence branch `rustdoc-region-payloads-20261227` at
+`c9580c1a6224239cddf8c7337328017750be0a68` retains
+`docs/evidence/2026-12-27-region-payloads`
+(76 files, 240,221 bytes, digest `67911917b9ecb3d1761193a3e75c2d4080223194db4acd6357f88ab92698fe02`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
-into fragment payloads, native segment and path buffers, compact line
-reconstruction, signed integrals and nesting caches. Check separate comparison and
+into fragment payloads, native segment and path buffers, signed
+integrals and nesting caches. Follow [Boolean line compaction](#boolean-line-compaction-and-batch-publication-27-december-2026)
+into unresolved endpoint comparisons in the reverse-pair search. Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
 Follow [the pair converters](#boolean-pair-lists-and-shared-overlap-maps-26-december-2026)

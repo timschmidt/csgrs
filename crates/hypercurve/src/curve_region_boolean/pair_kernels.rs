@@ -357,25 +357,34 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
     }
 
-    /// Read an optional carrier predicate in its owning pair. Both the projection error
-    /// channel and the classification can carry a refusal. Other projection errors
-    /// identify the offending carrier and keep their original blocking or invalid status.
+    /// Recover a pair predicate from a fallible kernel. Resource refusals
+    /// from either channel go through the same pair classification. Other
+    /// projection errors identify the offending carrier and retain their
+    /// original blocking or invalid status.
+    fn pair_predicate_input<T>(
+        &self,
+        carrier_index: usize,
+        result: CurveResult<Classification<T>>,
+    ) -> ExactCurveResult<Classification<T>> {
+        match result {
+            Ok(decision) => Ok(decision),
+            Err(cause) => match self.invalid(carrier_index, cause) {
+                ExactCurveError::Blocked(blocker) if blocker.reason().is_resource_failure() => {
+                    Ok(Classification::Uncertain(blocker.reason()))
+                }
+                error => Err(error),
+            },
+        }
+    }
+
+    /// Decline an optional pair proof only for geometric uncertainty.
     fn optional_carrier_predicate<T>(
         &self,
         pair: &RegionCarrierPair,
         carrier_index: usize,
         result: CurveResult<Classification<T>>,
     ) -> ExactCurveResult<Option<T>> {
-        let decision = match result {
-            Ok(decision) => decision,
-            Err(cause) => match self.invalid(carrier_index, cause) {
-                ExactCurveError::Blocked(blocker) if blocker.reason().is_resource_failure() => {
-                    Classification::Uncertain(blocker.reason())
-                }
-                error => return Err(error),
-            },
-        };
-        self.optional_pair_decision(pair, decision)
+        self.optional_pair_decision(pair, self.pair_predicate_input(carrier_index, result)?)
     }
 
     /// Reserve slots for a single pair before retaining a prefix of its evidence.
@@ -4408,9 +4417,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             );
                             return Ok(RegionPairResult::empty());
                         }
-                        let relation = chord
-                            .chord_intersections(other_chord, &self.data.policy)
-                            .map_err(|cause| self.invalid(chord_index, cause))?;
+                        let relation = self.pair_predicate_input(
+                            chord_index,
+                            chord.chord_intersections(other_chord, &self.data.policy),
+                        )?;
                         let mut contacts = Vec::new();
                         let mut overlaps = Vec::new();
                         match self.pair_classification(pair, relation)? {

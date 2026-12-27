@@ -2674,13 +2674,15 @@ impl CurveRegion2 {
     /// and material/hole role; every input contour has already merged adjacent
     /// codirected line runs. Keeping this constructor private to the crate
     /// prevents unproved authored contours from bypassing ordinary validation.
+    /// If every chain cancelled, the empty result still carries the policy
+    /// consumed by the arrangement. Detaching that proof can fail for storage.
     pub(crate) fn from_certified_oriented_line_contours(
         material_contours: Vec<Contour2>,
         hole_contours: Vec<Contour2>,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
         if material_contours.is_empty() && hole_contours.is_empty() {
-            return Ok(Self::default());
+            return Self::empty().with_consumed_topology_policy(policy);
         }
 
         let mut boundary_loops = require_slots(storage::workspace(

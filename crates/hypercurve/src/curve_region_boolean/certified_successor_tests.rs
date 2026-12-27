@@ -4861,6 +4861,7 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
 
 /// Intersect the strict interiors of two selected chords. Use one shared point and
 /// topology vertex for both cuts, retaining two chord fragments per support.
+/// Refusals in the kernel and in the final contact table both name the pair.
 #[test]
 fn strict_interior_algebraic_chord_pair_contact_splits_both_carriers() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4968,6 +4969,13 @@ fn strict_interior_algebraic_chord_pair_contact_splits_both_carriers() {
         assert_eq!(
             crate::storage::with_refused_workspace(1, 0, || context.pair_result(&pair))
                 .unwrap_err(),
+            context.blocked_pair(&pair, UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            storage::refuse_workspace_for::<RegionPairContactEvidence, _>(1, || {
+                context.pair_result(&pair)
+            })
+            .unwrap_err(),
             context.blocked_pair(&pair, UncertaintyReason::StorageUnavailable)
         );
         let result = context

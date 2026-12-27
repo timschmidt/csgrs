@@ -256,3 +256,203 @@ fn mixed_weight_line_fit_declines_without_a_negative_certificate() {
         assert_eq!(context.data.strict_line_image_only.get(), None);
     }
 }
+
+/// A batch or contour table belongs to the whole operation, even when its
+/// first element happens to be a quadratic.
+#[track_caller]
+fn expect_storage<T>(result: ExactCurveResult<T>) {
+    assert_eq!(
+        result.err(),
+        Some(ExactCurveError::blocked_unattributed(
+            CurveOperation2::Boolean,
+            UncertaintyReason::StorageUnavailable,
+        ))
+    );
+}
+
+/// Refusing the last allocation must withhold all four outputs, including
+/// on the two fast paths. Check the operation order on retry.
+#[test]
+fn batch_publication() {
+    let first = square_region(0, 0, 4, 4);
+    for (second, areas) in [
+        (CurveRegion2::empty(), [16, 0, 16, 16]),
+        (first.clone(), [16, 16, 0, 0]),
+        (square_region(2, 0, 6, 4), [24, 8, 8, 16]),
+    ] {
+        let query = || first.boolean_regions(&second);
+        expect_storage(storage::refuse_box_for::<[CurveRegion2; 4], _>(query));
+        let batch = query().unwrap();
+        // The two middle results can have equal area. Only the difference
+        // can contain the left strip without the right strip in that case.
+        if areas == [24, 8, 8, 16] {
+            use RegionPointLocation::{Inside, Outside};
+            for (x, expected) in [
+                (1, [Inside, Outside, Inside, Inside]),
+                (3, [Inside, Inside, Outside, Outside]),
+                (5, [Inside, Outside, Outside, Inside]),
+            ] {
+                let point = Point2::from_values(x, 2).into();
+                assert_eq!(
+                    [
+                        batch.union(),
+                        batch.intersection(),
+                        batch.difference(),
+                        batch.xor()
+                    ]
+                    .map(|region| region.classify_point(&point).unwrap()),
+                    expected
+                );
+            }
+        }
+        for (region, area) in [
+            batch.union(),
+            batch.intersection(),
+            batch.difference(),
+            batch.xor(),
+        ]
+        .into_iter()
+        .zip(areas)
+        {
+            assert_eq!(region.is_empty(), area == 0);
+            assert_eq!(region.filled_area().unwrap(), Some(Real::from(area)));
+        }
+    }
+}
+
+/// Recover a frame whose inner square is a hole. Refusing either contour
+/// list, the segment row or the lazy role table cannot return the input.
+#[test]
+fn mixed_contour_storage() {
+    let outer = square_region(0, 0, 8, 8);
+    let inner = square_region(2, 2, 6, 6);
+    let frame = outer.boolean_region(&inner, BooleanOp::Difference).unwrap();
+    let context = CurveRegionBooleanContext::try_new_unary(&frame, &CurveContext::STRICT).unwrap();
+    let query = || context.compact_line_image_result_or_retain(frame.clone());
+    expect_storage(storage::refuse_workspace_for::<Segment2, _>(4, query));
+    for skip in 0..2 {
+        expect_storage(storage::interrupt_growth::<crate::Contour2, _>(
+            skip, None, query,
+        ));
+    }
+    expect_storage(storage::refuse_workspace_for::<CurveRegionLoopRole, _>(
+        2, query,
+    ));
+    let result = query().unwrap();
+    assert_eq!(
+        result.loop_roles().unwrap(),
+        [CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole]
+    );
+    assert_eq!(result.filled_area().unwrap(), Some(Real::from(48)));
+    assert!(
+        result
+            .boolean_region(&inner, BooleanOp::Intersection)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// The lobes of a bow tie cancel in the area integral, but their edges
+/// have no reverse mates. Compaction cannot discard either lobe.
+#[test]
+fn zero_area_requires_reverse_incidence() {
+    let points = [pt!(0, 0), pt!(2, 2), pt!(0, 2), pt!(2, 0), pt!(0, 0)];
+    let contour = crate::Contour2::try_new(
+        points
+            .windows(2)
+            .map(|pair| {
+                Segment2::Line(LineSeg2::try_new(pair[0].clone(), pair[1].clone()).unwrap())
+            })
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(
+        contour
+            .signed_area_with_policy(&CurveContext::STRICT)
+            .unwrap(),
+        Some(Real::zero())
+    );
+    assert!(!affine_contour_is_exact_zero_chain(&contour).unwrap());
+}
+
+/// Opposite traversals have zero winding but still require a pairing proof.
+fn retrace() -> CurveRegion2 {
+    CurveRegion2::new(vec![
+        crate::CurveRegionBoundaryLoop2::new(
+            vec![piece(0, 1, false), piece(1, 0, false)],
+            &CurveContext::STRICT,
+        )
+        .unwrap(),
+    ])
+    .unwrap()
+}
+
+/// After the input, adjacency and merged segment tables, refuse the two
+/// pairing flags. Exhaustion cannot stand in for a missing reverse mate.
+#[test]
+fn cancellation_storage() {
+    let square = square_region(0, 0, 4, 4);
+    let context = CurveRegionBooleanContext::try_new_unary(&square, &CurveContext::STRICT).unwrap();
+    let chain = retrace();
+    let query = || context.compact_line_image_result_or_retain(chain.clone());
+    expect_storage(storage::with_refused_workspace(2, 3, query));
+    let token = crate::CancellationToken::new();
+    let attempt = crate::evaluate_with_cancellable_budget(
+        crate::PredicatePolicy::STRICT,
+        crate::WorkBudget::UNLIMITED,
+        &token,
+        || {
+            assert_eq!(
+                storage::interrupt_workspace(2, 3, Some(token.clone()), query).unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::BudgetExhausted
+                )
+            );
+        },
+    );
+    assert_eq!(
+        attempt.result.unwrap_err().kind(),
+        crate::WorkKind::Cancellation
+    );
+    assert!(query().unwrap().is_empty());
+}
+
+/// Simulate qualification after the input was certified, before the final
+/// role proof. Reusing either output must still consume permission.
+#[test]
+fn late_compaction_qualification() {
+    let square = square_region(0, 0, 4, 4);
+    let policy = CurveContext::APPROXIMATE_512;
+    let context = CurveRegionBooleanContext::try_new_unary(&square, &policy).unwrap();
+    for (input, empty) in [(square.clone(), false), (retrace(), true)] {
+        let result = crate::evaluate_under(crate::PredicatePolicy::APPROXIMATE_512, || {
+            policy.observe_approximate_512();
+            context.compact_line_image_result_or_retain(input)
+        });
+        assert_eq!(
+            result.certainty(),
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        let output = result.into_unverified().unwrap();
+        assert_eq!(output.is_empty(), empty);
+        assert!(
+            matches!(output.regularized_region(), Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::Predicate)
+        );
+        let replay = crate::evaluate_under(crate::PredicatePolicy::APPROXIMATE_512, || {
+            output.regularized_region()
+        });
+        assert_eq!(
+            replay.certainty(),
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        assert_eq!(replay.into_unverified().unwrap().is_empty(), empty);
+    }
+    assert!(square.regularized_region().is_ok());
+    assert!(
+        CurveRegion2::empty()
+            .regularized_region()
+            .unwrap()
+            .is_empty()
+    );
+}
