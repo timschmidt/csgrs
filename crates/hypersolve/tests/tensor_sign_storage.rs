@@ -3710,7 +3710,7 @@ fn owned_root_conversion_retry() {
 /// preserves both conjugates of (x² − 1)³ and never certifies a zero row.
 #[test]
 fn owned_root_endpoints_and_square_free_retry() {
-    use hypersolve::root_isolation::{prove_one_owned_root, square_free_for_proof};
+    use hypersolve::root_isolation::{prove_one_owned_root, square_free_part};
     let p = ints(&[0, 1, -2, 1]);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for lower in [false, true] {
@@ -3725,16 +3725,13 @@ fn owned_root_endpoints_and_square_free_retry() {
         let repeated = || ints(&[-1, 0, 3, 0, -3, 0, 1]);
         let row = repeated();
         assert_eq!(
-            refuse_row::<&hyperreal::Rational, _>(7, || square_free_for_proof(row, policy)),
+            refuse_row::<&hyperreal::Rational, _>(7, || square_free_part(row, policy)),
             Err(SturmError::StorageUnavailable)
         );
+        assert_eq!(square_free_part(repeated(), policy), Ok(ints(&[-1, 0, 1])));
+        assert_eq!(square_free_part(Vec::new(), policy), Ok(ints(&[0])));
         assert_eq!(
-            square_free_for_proof(repeated(), policy),
-            Ok(ints(&[-1, 0, 1]))
-        );
-        assert_eq!(square_free_for_proof(Vec::new(), policy), Ok(ints(&[0])));
-        assert_eq!(
-            square_free_for_proof(vec![Real::one(), support::unknown_zero()], policy),
+            square_free_part(vec![Real::one(), support::unknown_zero()], policy),
             Err(SturmError::Undecided)
         );
     }
@@ -5262,11 +5259,11 @@ fn integer_fiber_modular_extension_storage() {
 /// separately. No failed reservation permits a fresh division path.
 #[test]
 fn integer_fiber_square_free_storage() {
-    use hypersolve::root_isolation::square_free_for_proof;
+    use hypersolve::root_isolation::square_free_part;
     use num::BigInt;
     let polynomial = ints(&[1, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1]);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let run = || square_free_for_proof(polynomial.clone(), policy);
+        let run = || square_free_part(polynomial.clone(), policy);
         for failed in [
             refuse_row::<BigInt, _>(6, run),
             refuse_row::<(BigInt, BigInt), _>(6, run),
@@ -6775,4 +6772,108 @@ fn quotient_storage_bivariate_axes() {
             P::new(vec![ints(&[1])])
         ]
     );
+}
+
+/// Refusing the derivative of x¹²−1 must not turn a square-free
+/// equation into an inconclusive proof. A repeated linear factor
+/// still gives a single root, independently of the requested policy.
+#[test]
+fn reduction_storage_square_free() {
+    use hypersolve::square_free_part;
+    let f = ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let row = f.clone();
+        assert_eq!(
+            refuse_row::<Real, _>(12, || square_free_part(row, policy)),
+            Err(SturmError::StorageUnavailable)
+        );
+        assert_eq!(square_free_part(f.clone(), policy).unwrap(), f);
+        assert_eq!(
+            square_free_part(ints(&[1, -2, 1]), policy).unwrap(),
+            ints(&[-1, 1])
+        );
+    }
+}
+
+/// Remove z−1 from z¹²−1 + y(z−1) in each storage orientation.
+/// At z=1 the original whole fiber disappears, leaving y+12.
+/// Refuse regrouping and a late quotient row before the retry.
+#[test]
+fn reduction_storage_primitive_fiber() {
+    use hypersolve::{
+        BivariatePolynomial as P, CurveResultantParameter as Axis,
+        primitive_bivariate_fiber_component_exact,
+    };
+    let f = ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let g = ints(&[-1, 1]);
+    let mut columns = vec![ints(&[0]); 13];
+    columns[0] = ints(&[-1, -1]);
+    columns[1] = ints(&[0, 1]);
+    columns[12] = ints(&[1]);
+    let mut sum = vec![ints(&[1]); 12];
+    sum[0] = ints(&[1, 1]);
+    for (axis, source, expected) in [
+        (Axis::First, P::new(columns), P::new(sum)),
+        (
+            Axis::Second,
+            P::new(vec![f, g]),
+            P::new(vec![vec![Real::one(); 12], ints(&[1])]),
+        ),
+    ] {
+        let project = || primitive_bivariate_fiber_component_exact(&source, axis);
+        assert_eq!(
+            refuse_row::<Real, _>(13, project),
+            Err(SturmError::StorageUnavailable)
+        );
+        assert_eq!(
+            refuse_final_row::<Real, _>(12, project),
+            Err(SturmError::StorageUnavailable)
+        );
+        assert_eq!(project().unwrap(), expected);
+        assert_eq!(
+            primitive_bivariate_fiber_component_exact(&P::new(vec![]), axis),
+            Err(SturmError::Undecided)
+        );
+    }
+}
+
+/// Add selected roots of (x−1)¹² to themselves and to the root of
+/// (x−2)⁵. Refuse the copy and derivative on each distinct carrier.
+/// Retry must recover the exact linear eliminant and point witness.
+#[test]
+fn reduction_storage_binary_sources() {
+    use hypersolve::{
+        AlgebraicRootArithmeticOp, AlgebraicRootBinaryTransformStatus as Status,
+        transform_algebraic_roots_binary,
+    };
+    let f = support::point_isolator(
+        &[
+            1, -12, 66, -220, 495, -792, 924, -792, 495, -220, 66, -12, 1,
+        ],
+        Real::one(),
+    );
+    let g = support::point_isolator(&[-32, 80, -80, 40, -10, 1], Real::from(2));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (right, sum, lengths) in [(&f, 2, &[13, 12][..]), (&g, 3, &[13, 12, 6, 5][..])] {
+            let run = || {
+                transform_algebraic_roots_binary(&f, right, AlgebraicRootArithmeticOp::Add, policy)
+            };
+            for &len in lengths {
+                let denied = refuse_row::<Real, _>(len, run);
+                assert_eq!(denied.status, Status::StorageUnavailable);
+                assert!(denied.representation.is_none());
+            }
+            let report = run();
+            assert_eq!(report.status, Status::Transformed);
+            let result = report.representation.unwrap();
+            assert_eq!(result.polynomial_coefficients, ints(&[-sum, 1]));
+            assert_eq!(result.exact_point_witness(), Some(&Real::from(sum)));
+            #[cfg(feature = "dispatch-trace")]
+            if sum == 2 {
+                check_quotient_dispatch(run, 10, 13, 6);
+            } else {
+                check_quotient_dispatch(run, 16, 12, 7);
+            }
+        }
+    }
 }

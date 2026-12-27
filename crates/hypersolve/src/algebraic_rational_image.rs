@@ -56,7 +56,7 @@ use crate::root_isolation::{
     IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
     certify_algebraic_image_interval, copy_row, derivative_row, divide_for_proof,
     polynomial_vanishes_at_owned_root, refine_isolated_univariate_polynomial_interval,
-    square_free_for_proof,
+    square_free_part,
 };
 
 /// Maximum combined degree admitted by the direct nonlinear rational-image elimination.
@@ -1388,7 +1388,7 @@ fn promote_linear_square_free_image_root(
     }
     let row = copy_row(&representation.polynomial_coefficients)
         .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable)?;
-    let square_free = match square_free_for_proof(row, policy) {
+    let square_free = match square_free_part(row, policy) {
         Ok(row) => row,
         Err(SturmError::StorageUnavailable) => {
             return Err(AlgebraicRootRationalImageStatus::StorageUnavailable);

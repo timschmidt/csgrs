@@ -1962,6 +1962,7 @@ impl BezierParallel2 {
     /// `None` means the selected relation is identically zero on at least one
     /// requested cell. Keeping that outcome distinct lets the caller descend
     /// to an unsquared lower equation instead of promoting the selected center.
+    /// Refused reduction storage blocks both isolation schedules.
     pub(super) fn selected_fiber_image_parameters(
         &self,
         center: &BezierAlgebraicSelectedFiberParameter2,
@@ -1974,13 +1975,7 @@ impl BezierParallel2 {
         policy.strict_predicate_pass(|| {
             let retained = &center.data.authority.data.retained_parameter;
             let candidates = if let Some(coefficients) = global_schedule {
-                let (coefficients, square_free) = match hypersolve::square_free_part(
-                    coefficients.clone(),
-                    hypersolve::PredicatePolicy::STRICT,
-                ) {
-                    Some(square_free) => (square_free, true),
-                    None => (coefficients, false),
-                };
+                let (coefficients, square_free) = decided!(isolation_equation(coefficients), Ok);
                 let polynomial = decided!(
                     BezierParameterPolynomial::try_new_power_basis_with_policy(
                         coefficients,

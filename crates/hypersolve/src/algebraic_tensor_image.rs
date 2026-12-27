@@ -29,7 +29,7 @@ use crate::curve_resultant::{
 use crate::root_isolation::{
     IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
     SturmError, copy_row, divide_for_proof, polynomial_has_no_distinct_root_in_closed_interval,
-    refine_interval_with_ownership, square_free_for_proof,
+    refine_interval_with_ownership, square_free_part,
 };
 use crate::tensor_resultant::{
     DenseTensorPolynomial, TensorConstraintResultantReport, TensorConstraintResultantStatus,
@@ -213,7 +213,7 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
         }
         match copy_row(&source.polynomial_coefficients)
             .map_err(SturmError::from)
-            .and_then(|row| square_free_for_proof(row, PredicatePolicy::STRICT))
+            .and_then(|row| square_free_part(row, PredicatePolicy::STRICT))
         {
             Ok(row) => constraints.push(compact_exact_coefficients(row)),
             Err(SturmError::StorageUnavailable) => {
@@ -839,7 +839,7 @@ pub(crate) fn select_tensor_image(
         }
         let constraint = match copy_row(&source.polynomial_coefficients)
             .map_err(SturmError::from)
-            .and_then(|row| square_free_for_proof(row, PredicatePolicy::STRICT))
+            .and_then(|row| square_free_part(row, PredicatePolicy::STRICT))
         {
             Ok(row) => row,
             Err(SturmError::StorageUnavailable) => {
@@ -969,7 +969,7 @@ pub(crate) fn select_tensor_image(
     debug_assert_eq!(eliminated_source_count, original_source_count);
     let (_, relation_coefficients) = relation.into_parts();
     let polynomial_coefficients =
-        match square_free_for_proof(relation_coefficients, PredicatePolicy::STRICT) {
+        match square_free_part(relation_coefficients, PredicatePolicy::STRICT) {
             Ok(row) => row,
             Err(SturmError::StorageUnavailable) => {
                 return unavailable_image_storage(original_source_count);

@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Square-free reduction and primitive fibers (2026-12-27)
+
+Use `hypersolve::square_free_part` for ascending coefficient rows.
+It replaces `root_isolation::square_free_for_proof` and now returns
+`Result<Vec<Real>, root_isolation::SturmError>`. A successful zero
+row represents zero and supplies no certificate of finitely many roots.
+For nonzero input, retain the original equation for multiplicity and
+the isolator for root selection.
+
+`primitive_bivariate_fiber_component_exact` also returns a result
+with `SturmError`. Its normalized equation omits common factors in
+the retained parameter. Track whole fibers from those factors
+separately when the original zero set matters.
+
+Match `StorageUnavailable` before considering another proof.
+`Undecided` leaves the arithmetic open. Check the enclosing work
+scope before using a fallback or publishing a reduced carrier.
+
 ## Exact polynomial proofs (2026-12-27)
 
 Handle `hypersolve::PolynomialProofError` wherever a factor search

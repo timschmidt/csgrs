@@ -2750,6 +2750,7 @@ pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
 /// a whole component from conjugate degeneracy. Isolated candidates still
 /// require replay in the original equation.
 /// A refused linear slice precludes a general projection retry.
+/// Refused square-free storage stops independent-axis isolation.
 pub(super) fn selected_trivariate_third_axis_parameters_bounded(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -2922,9 +2923,7 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
     // authored-sheet replay below still owns admission. Preserve the existing
     // global schedule for genuinely two-field projections.
     let coefficients = if first_axis_is_independent {
-        let coefficients =
-            hypersolve::square_free_part(coefficients.clone(), hypersolve::PredicatePolicy::STRICT)
-                .unwrap_or(coefficients);
+        let (coefficients, _) = decided!(isolation_equation(coefficients), Ok);
         // Resultant interpolation can retain a large arithmetic DAG even when
         // a coefficient has a bounded exact rational normal form. Collapse
         // only those proven rationals before local fiber isolation; all other

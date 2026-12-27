@@ -36,7 +36,7 @@ use crate::resultant::{
 };
 use crate::root_isolation::{
     AlgebraicImageEnclosure, IsolatedRootInterval, SturmError, certify_algebraic_image_interval,
-    copy_row, square_free_for_proof,
+    copy_row, square_free_part,
 };
 
 /// Largest sum of source and image degrees admitted by the bounded nonlinear resultant after source reduction.
@@ -245,7 +245,7 @@ pub fn transform_algebraic_root_polynomial_image(
         let Ok(row) = copy_row(&source_polynomial) else {
             return unavailable_image(image);
         };
-        source_polynomial = match square_free_for_proof(row, PredicatePolicy::STRICT) {
+        source_polynomial = match square_free_part(row, PredicatePolicy::STRICT) {
             Ok(reduced) => Cow::Owned(reduced),
             Err(SturmError::StorageUnavailable) => return unavailable_image(image),
             Err(_) => {

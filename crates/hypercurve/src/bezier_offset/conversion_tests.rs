@@ -63408,3 +63408,74 @@ fn quotient_storage_selected_sign() {
     assert!(matches!(original, std::borrow::Cow::Borrowed(_)));
     assert_eq!(sign, Some(RealSign::Zero));
 }
+
+/// The only unit root of (2t²−1)(t+2) remains selected after
+/// restricting to 2t²−1. Refuse the derivative and then the first
+/// root-count row. Neither failure can return the old cubic as success.
+#[test]
+fn reduction_storage_selected_constraint() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row};
+    let original = [-2, -1, 4, 2].map(Real::from);
+    let constraint = [-1, 0, 2].map(Real::from);
+    let interval = BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap();
+    let selected = BezierParameter2::Algebraic(
+        BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(original.to_vec()).unwrap(),
+            interval.clone(),
+        )
+        .unwrap(),
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let simple = || selected_parameter_simple_constraint(&selected, &policy).unwrap();
+        for denied in [
+            crate::storage::with_refused_workspace(4, 0, simple),
+            refuse_matching_row::<Real, _>(3, 0, simple),
+        ] {
+            assert_eq!(
+                denied,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                simple(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(crate::test_support::decided(simple()), original);
+    }
+    let common = || {
+        greatest_common_divisor_univariate_polynomials_exact(&original, &constraint)
+            .unwrap()
+            .unwrap()
+    };
+    let reduce = || selected_parameter_reduced_by_constraint(&selected, &constraint);
+    let derivative = matching_rows::<Real>(2, || {
+        let _ = common();
+    });
+    let count = matching_rows::<Real>(3, || {
+        let _ = crate::test_support::decided(square_free_projection(common())).unwrap();
+    });
+    for refused in [
+        refuse_matching_row::<Real, _>(2, derivative, reduce),
+        refuse_matching_row::<Real, _>(3, count, reduce),
+    ] {
+        assert!(matches!(
+            refused,
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::StorageUnavailable
+            })
+        ));
+    }
+    let BezierParameter2::Algebraic(root) = reduce().unwrap() else {
+        panic!("expected a selected quadratic")
+    };
+    assert_eq!(root.polynomial().coefficients(), constraint);
+    assert_eq!(root.interval(), &interval);
+    let BezierParameter2::Algebraic(unchanged) =
+        selected_parameter_reduced_by_constraint(&selected, &[Real::from(2), Real::one()]).unwrap()
+    else {
+        panic!("expected the original selection")
+    };
+    assert_eq!(unchanged.polynomial().coefficients(), original);
+}

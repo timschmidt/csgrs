@@ -353,8 +353,9 @@ fn square_free_degree_requires_certified_leading_zeros() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let reduce = |lead| hypersolve::square_free_part(vec![Real::one(), lead], policy);
         assert_eq!(reduce(Real::one()).unwrap().len(), 2);
-        if let Some(square_free) = reduce(hidden_positive()) {
-            assert_eq!(square_free.len(), 2);
+        match reduce(hidden_positive()) {
+            Ok(square_free) => assert_eq!(square_free.len(), 2),
+            Err(error) => assert_eq!(error, hypersolve::root_isolation::SturmError::Undecided),
         }
     }
 }

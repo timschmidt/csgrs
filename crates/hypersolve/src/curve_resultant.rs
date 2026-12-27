@@ -3807,24 +3807,25 @@ pub(crate) fn fiber_coefficient_polynomials(
     }
 }
 
-/// Removes the greatest univariate content on the retained axis exactly.
+/// Remove common univariate content in the retained parameter under `STRICT`.
 ///
-/// The returned bivariate polynomial has the same non-identically-zero
-/// selected fibers as `polynomial`, while retained-axis factors that make a
-/// complete lifted fiber vanish are saturated away. All coefficient GCDs and
-/// divisions are replayed with exact [`Real`] arithmetic under `STRICT`.
-/// This optional interface returns `None` both when construction fails
-/// and when regrouping coefficients, removing content or restoring
-/// the original axes cannot reserve a table or row.
+/// Group coefficients by powers of the other parameter, treating missing
+/// entries as zero. Divide nonzero rows by their common factor, restore
+/// the original axes and normalize the leading term to one. Away from
+/// zeros of the removed content the two equations define the same fiber
+/// roots. A whole fiber supplied by that content can disappear.
+///
+/// A zero equation or an uncertified division or normalization gives
+/// [`SturmError::Undecided`]. Refused regrouping, GCD, quotient or
+/// reconstruction storage gives [`SturmError::StorageUnavailable`].
 pub fn primitive_bivariate_fiber_component_exact(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
-) -> Option<BivariatePolynomial> {
+) -> Result<BivariatePolynomial, SturmError> {
     primitive_common_fiber_component(
-        fiber_coefficient_polynomials(polynomial, retained_parameter).ok()?,
+        fiber_coefficient_polynomials(polynomial, retained_parameter)?,
         retained_parameter,
     )
-    .ok()
 }
 
 /// Resource failure during exact polynomial division, GCD or factor discovery.

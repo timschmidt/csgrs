@@ -442,7 +442,7 @@ fn selected_fiber_without_vertical_content(
 
 /// Project the cusp incidence into the supplied parameter domain and replay each isolated
 /// candidate against the selected cusp. A declined quotient specialization permits the
-/// bounded general resultant. Work exhaustion or refused selection storage ends the attempt.
+/// bounded general resultant. Work exhaustion or refused reduction or selection storage ends the attempt.
 pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -550,9 +550,7 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
     {
         return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
     }
-    let coefficients =
-        hypersolve::square_free_part(coefficients.clone(), hypersolve::PredicatePolicy::STRICT)
-            .unwrap_or(coefficients);
+    let (coefficients, _) = decided!(isolation_equation(coefficients), Ok);
     let polynomial = decided!(
         BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)?,
         Ok
@@ -1187,7 +1185,7 @@ pub(super) fn isolate_polynomial_roots_in_range_envelope(
 /// Project using a quotient matrix bounded by the caller. Return a degenerate projection for
 /// a certified zero norm and isolate finite root candidates in the range otherwise. A source
 /// over the matrix limit declines this path. Large norms use selected-fiber isolation.
-/// Refused selection storage propagates before any attempt to isolate roots.
+/// Refused reduction or selection storage propagates before isolation.
 pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
     incidence: &BivariatePolynomial,
     cusp_root: &hypersolve::AlgebraicRootRepresentation,
@@ -1246,11 +1244,7 @@ pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
     // scalar field so squared eliminants do not inflate every later replay.
     // STRICT owns the reduction even under APPROXIMATE_512; if the exact GCD
     // cannot be certified, retaining the original norm is still exact.
-    let coefficients = hypersolve::square_free_part(
-        report.coefficients.clone(),
-        hypersolve::PredicatePolicy::STRICT,
-    )
-    .unwrap_or(report.coefficients);
+    let (coefficients, _) = decided!(isolation_equation(report.coefficients), Ok);
     let polynomial = decided!(
         BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)?,
         Ok

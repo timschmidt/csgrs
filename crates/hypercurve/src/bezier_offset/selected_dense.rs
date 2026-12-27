@@ -390,17 +390,6 @@ fn projected_power_coefficients(projection: DenseTensorPolynomial) -> Vec<Real> 
     coefficients
 }
 
-/// Try to remove multiplicities before checking projected isolators.
-/// Only an inconclusive proof permits reuse of the original equation.
-fn square_free_projection(coefficients: Vec<Real>) -> Classification<Option<Vec<Real>>> {
-    crate::policy::optional_predicate(crate::bezier_parameter::sturm_evidence(
-        hypersolve::root_isolation::square_free_for_proof(
-            coefficients,
-            hypersolve::PredicatePolicy::STRICT,
-        ),
-    ))
-}
-
 /// Eliminates every already-selected source axis into one reusable exact
 /// univariate authority. Isolation domains must not repeat this projection or
 /// its potentially expensive square-free normalization. Checked storage
@@ -506,11 +495,7 @@ pub(super) fn selected_dense_last_axis_univariate(
             return Ok(Classification::Uncertain(reason));
         }
     }
-    let row = decided!(crate::storage::copy(&coefficients), Ok);
-    let (coefficients, square_free) = match decided!(square_free_projection(row), Ok) {
-        Some(coefficients) => (coefficients, true),
-        None => (coefficients, false),
-    };
+    let (coefficients, square_free) = decided!(isolation_equation(coefficients), Ok);
     let polynomial = decided!(
         BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)?,
         Ok

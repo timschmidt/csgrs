@@ -35,7 +35,8 @@ use crate::bezier_algebraic_image::{
     rational_derivative_images_from_power_basis, rational_point_image_from_power_basis,
 };
 use crate::bezier_parameter::{
-    BezierParameterRefinement2, bernstein_to_power_coefficients, signed_coefficients_at_parameter,
+    BezierParameterRefinement2, bernstein_to_power_coefficients, isolation_equation,
+    signed_coefficients_at_parameter, square_free_projection,
 };
 use crate::bezier_split::CurveParameterDomain2;
 use crate::bezier_topology::{
@@ -6507,7 +6508,7 @@ fn candidate_parameter_is_simple_root(
 /// Translate the elimination report into a root polynomial, with `None` for an
 /// identically zero projection. Keep the original polynomial when strict square-free
 /// reduction is algebraically inconclusive. Refusal of the working
-/// coefficient copy blocks projection before the solver can consume it.
+/// coefficient copy or any reduction row blocks projection.
 pub(crate) fn resultant_parameter_polynomial(
     evidence: CurveIntersectionResultantReport,
     policy: &CurveContext,
@@ -6557,11 +6558,7 @@ pub(crate) fn resultant_parameter_polynomial(
     // an unbounded incident ray to a compact chart. STRICT owns this algebraic
     // reduction under both public policies; retaining the original polynomial
     // remains exact when the GCD cannot be certified.
-    let coefficients = hypersolve::square_free_part(
-        decided!(crate::storage::copy(&evidence.resultant_coefficients), Ok),
-        hypersolve::PredicatePolicy::STRICT,
-    )
-    .unwrap_or(evidence.resultant_coefficients);
+    let (coefficients, _) = decided!(isolation_equation(evidence.resultant_coefficients), Ok);
     crate::policy::classify_result_with_work(|| {
         Ok(
             BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)?
@@ -6688,10 +6685,9 @@ fn rational_square_free_polynomial(
     {
         return decided_after_work(None);
     }
-    let Some(square_free) = hypersolve::square_free_part(
-        decided!(crate::storage::copy(coefficients)),
-        hypersolve::PredicatePolicy::STRICT,
-    ) else {
+    let Some(square_free) = decided!(square_free_projection(decided!(crate::storage::copy(
+        coefficients
+    )))) else {
         return decided_after_work(None);
     };
     crate::policy::optional_coordinate_proof(
@@ -8908,6 +8904,28 @@ mod tests {
                 crate::storage::with_refused_workspace(3, 0, polynomial),
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
             ));
+            let equation = BezierParameterPolynomial::try_new_power_basis(
+                report.resultant_coefficients.clone(),
+            )
+            .unwrap();
+            for denied in [
+                crate::bezier_offset::refuse_matching_row::<Real, _>(2, 0, polynomial).map(|_| ()),
+                crate::bezier_offset::refuse_matching_row::<Real, _>(2, 0, || {
+                    rational_square_free_polynomial(&equation, &policy)
+                })
+                .map(|_| ()),
+            ] {
+                assert_eq!(
+                    denied,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            }
+            assert_eq!(
+                crate::test_support::decided(rational_square_free_polynomial(&equation, &policy))
+                    .unwrap()
+                    .coefficients(),
+                equation.coefficients()
+            );
             for skip in 0..2 {
                 let denied = crate::storage::with_refused_workspace(3, skip, project);
                 assert!(matches!(

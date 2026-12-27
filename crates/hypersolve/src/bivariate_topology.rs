@@ -40,7 +40,7 @@ use crate::curve_resultant::{
 use crate::real_interval::{RealInterval, strict_compare_reals};
 use crate::root_isolation::{
     IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
-    refine_isolated_univariate_polynomial_interval, square_free_for_proof,
+    refine_isolated_univariate_polynomial_interval, square_free_part,
 };
 use crate::work_budget::{self, WorkKind};
 
@@ -534,7 +534,7 @@ fn checked_quotient(
 
 /// Remove repeated event powers without discarding a refused proof row.
 fn square_free_events(row: Vec<Real>) -> Result<Vec<Real>, BivariateTopologyError> {
-    square_free_for_proof(row, STRICT).map_err(|error| match error {
+    square_free_part(row, STRICT).map_err(|error| match error {
         crate::root_isolation::SturmError::StorageUnavailable => {
             BivariateTopologyError::StorageUnavailable
         }

@@ -62163,6 +62163,144 @@ Local evidence branch `rustdoc-quotient-20261227` at
 `docs/evidence/2026-12-27-quotient`
 (110 files, 697,242 bytes, digest `a6c6ec8069c767ecd391639edac04176d83af5ed07b2e74548f9493b9e8cb95b`).
 
+## Square-free reduction and primitive fibers (27 December 2026)
+
+### What the reductions establish
+
+Continued [the quotient review](#polynomial-quotients-and-separable-tensor-content-27-december-2026)
+at `1a8f806781b98cdf41bbaedeeb940383d7f3d6c8`. This pass covers
+P5, P6, P8–P11, P14, P17–P20 and P35–P37 on the changed paths.
+
+Checked `crates/hypersolve/src/root_isolation.rs` from coefficient
+trimming through primitive integer conversion, differentiation, GCD
+and exact division. The single `square_free_part` entry point now
+reports `SturmError`. Preserve the distinct roots of a nonzero
+polynomial under the certified part of the requested policy. Zero
+gives a canonical zero row and supplies no finite root count.
+Multiplicity, orientation and the choice among roots require separate
+evidence. Checked the exports in `crates/hypersolve/src/lib.rs` and
+recorded the direct migration in `docs/MIGRATIONS.md`.
+
+In `crates/hypersolve/src/curve_resultant.rs` and
+`crates/hypersolve/src/curve_resultant/component.rs`, group a ragged
+equation by powers of the other variable, divide by common retained
+content and restore axis order. The primitive component is normalized
+to leading coefficient one. A whole fiber supplied by removed content
+can disappear. Keep such factors separately for the original zero set.
+The public operation now carries refused storage through regrouping,
+division and reconstruction. The zero equation is undecided.
+
+Checked the strict callers in
+`crates/hypersolve/src/algebraic_polynomial_image.rs`,
+`crates/hypersolve/src/algebraic_rational_image.rs`,
+`crates/hypersolve/src/algebraic_tensor_image.rs`,
+`crates/hypersolve/src/bivariate_components.rs` and
+`crates/hypersolve/src/bivariate_topology.rs`. A projection can use
+a simpler carrier without losing the original equation needed for
+incidence or division. The direct method names replaced the retired
+proof spelling. No Rust reference to that spelling remains.
+
+In `crates/hypersolve/src/algebraic_binary.rs`, a degree product over
+nine triggers strict source reduction. Preserve the order of the two
+independent attempts on an ordinary decline. A refused row stops
+construction. Equal equations can borrow one reduced row while keeping
+independent isolators. Recheck the degree limit after reduction and any
+admissible divisor deflation. The interval still has to isolate the
+resultant root.
+
+### Selection, fallback and refusal
+
+Reviewed `crates/hypercurve/src/bezier_parameter.rs` and
+`crates/hypercurve/src/polynomial_curve.rs` with the scheduling
+paths in `crates/hypercurve/src/bezier_offset.rs` and
+`crates/hypercurve/src/rational_bezier_general.rs`. The shared
+strict reduction distinguishes an ordinary proof decline from
+unavailable storage and denied work. Preserve the full equation
+for general isolation only after a decline. A required section can
+instead remain blocked. A lower-degree constraint must still own
+one root in the original interval. Check the reason before falling
+back at normalization, root count or third-axis projection.
+
+Followed this through the norm and incidence schedules in
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs`,
+`crates/hypercurve/src/bezier_offset/parallel.rs`,
+`crates/hypercurve/src/bezier_offset/recursive_quadratic.rs` and
+`crates/hypercurve/src/bezier_offset/selected_dense.rs`.
+A successful reduction permits shortcuts that assume a simple root.
+Replay the original selected equation to establish which sheet owns
+a candidate. A refused reduction cannot authorize general isolation.
+
+### Evidence and remaining limits
+
+On the parent, refusing the derivative of `x¹²−1` or a retained
+coefficient row of `z¹²−1 + y(z−1)` returned `None`. The checked
+interfaces now identify storage refusal. The second example retains
+`1 + z + … + z¹¹ + y` in either orientation. At z equal to one the
+primitive equation is `12+y`. The original equation vanishes for
+every y there. For the sum of the roots of `(x−1)¹²` and either
+itself or `(x−2)⁵`, refusing the source copy aborted the parent
+and refusing the derivative produced an undecided report. The new
+failures retain no image. Retry returns the linear eliminant and
+point witness for two or three.
+
+Checked the regressions in
+`crates/hypersolve/tests/tensor_sign_storage.rs`,
+`crates/hypersolve/tests/root_predicate_evidence.rs`,
+`crates/hypersolve/tests/square_free_growth.rs` and
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+The selected unit root of `(2t²−1)(t+2)` keeps its bracket and
+reduces to `2t²−1`. Refusal of either the derivative or the later
+count blocks the attempt. Selecting just the exterior linear factor
+leaves the original cubic authoritative.
+
+Under both policies, exact output and dispatch snapshots matched
+the parent on the two sums and 36 generated cases with repeated
+factors. The latter use independent integer expansion and explicit
+coefficient expectations. The two sums used ten and sixteen primitive
+common-scale calls respectively and no approximation events. After
+16 warmups the equal-carrier sum used 684 allocation requests versus
+685. The independent sum, square-free and primitive probes stayed
+at 998, 564 and 132. Retained requested bytes stayed at 512, 632,
+336 and 672 respectively and returned to baseline after drop. No
+peak, scalar-allocation or latency bound follows from these probes.
+
+All 723 solver unit tests, 357 solver integration tests and 14 atlas
+tests passed. Optimized curve tests passed 227 unit and 357
+integration cases, including repeated offsets and fresh-process
+replay. All 40 doctests passed. The default Rust 1.95 and all-feature
+WASI filters each passed ten tests. Filters overlap. Three Criterion
+smoke cases and 30 quick atlas points completed. The standalone
+comparison build initially lacked its external oracle. Verified all
+85 pinned inputs at `e9b4e4af404e657d74741d0e1e6fb18ab19e0838`
+and used MPFR 4.2.2 from temporary storage. The 21 active polynomial
+comparisons passed with four existing ignores. The square-free
+comparison checks degree. The coefficient checks are separate.
+
+Formatting, all-feature all-target Clippy for the two changed crates,
+11 registration tests and 99 repository tests passed. The native
+inventories cover 6,946 and 13,058 declarations and 2,276 and 3,450
+fields. Checked three glob sources, 18 private contract descriptions
+and four public ones. Checked links on 6,487 private, 1,702 public
+and 7,782 test-mode pages. Matched the expanded 723 solver and 3,339
+curve unit tests and 173 storage, eleven root predicate and one
+growth tests to their native registrations. Removing just the four
+new comments exposed exactly those gaps. Default and WASI lists
+matched their own expansions. The tracked scan accounts for 100,831
+literal declarations, 1,776 inner module docs, three README inclusions
+and all 1,253 block-local declarations. Semantic review remains open.
+
+A separate witness for `x⁵−1` on `(−1,2]` returned `UndecidedSign`
+when the square-root operation could not reserve a six-entry Sturm
+row. The retry returned `x¹⁰−1` on the positive branch. The
+straddling-interval split still uses the optional chain constructor.
+The derivative fallback after an inconclusive constraint proof also
+retains an infallible buffer. Neither was counted as checked storage.
+
+Local evidence branch `rustdoc-fiber-20261227` at
+`5b7450da78f62fdd3931b2665f0dc7634b8fb2cd` retains
+`docs/evidence/2026-12-27-fiber`
+(101 files, 573,700 bytes, digest `234db28033163a0d3d6c82990a582d2ef4c6fd5564561a70d1eaeb34b1d0cdb4`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62177,11 +62315,12 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [quotient proofs](#polynomial-quotients-and-separable-tensor-content-27-december-2026)
-into the optional square-free and primitive fiber interfaces. Start
-with the refused derivative of `x¹²−1` and the refused 13-entry
-retained row. Check selected-root restriction, interval counting and
-fallback with unresolved or refused polynomial normalization.
+Follow [square-free equations](#square-free-reduction-and-primitive-fibers-27-december-2026)
+into the Sturm constructor, point, count and nonnegativity wrappers.
+Start with the refused sign split for `x⁵−1` on `(−1,2]`. Check
+the copy of the split source, repeated roots at owned endpoints,
+both square-root branches and consumers in the comparison and fuzz
+manifests. Trace the derivative fallback on selected constraints.
 Check linear and quadratic constraint resultants, interval composition
 and weight deflation buffers. Check the sum and product substitutions, embedding
 of bivariate axes, rectangularization, defining-polynomial reduction,

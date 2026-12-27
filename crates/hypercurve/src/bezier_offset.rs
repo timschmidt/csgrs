@@ -175,8 +175,9 @@ use crate::bezier_parameter::{
     BezierParameterRay2, BezierParameterRefinement2, bernstein_to_power_coefficients,
     coefficients_value_interval_on_parameter_interval,
     coefficients_value_interval_on_real_interval, deep_exact_coefficients_sign_at_parameter,
-    power_to_bernstein_coefficients, signed_coefficients_at_parameter,
-    strict_coefficients_sign_on_parameter_interval, univariate_unit_interval_strict_bernstein_sign,
+    isolation_equation, power_to_bernstein_coefficients, signed_coefficients_at_parameter,
+    square_free_projection, strict_coefficients_sign_on_parameter_interval,
+    univariate_unit_interval_strict_bernstein_sign,
 };
 use crate::bezier_split::CurveParameterDomain2;
 use crate::classify::{classify_oriented_line, compare_reals, in_closed_unit_interval, real_sign};
@@ -3003,7 +3004,8 @@ fn represented_quadratic_conic_inverse(
 /// selected algebraic roots. Eliminating the affine relation before
 /// interpolation keeps the final degree at `deg(x)*deg(y)`; independently
 /// materializing numerator and denominator would square that degree and lose
-/// their shared-source correlation.
+/// their shared-source correlation. A refused square-free row stops
+/// construction before any refinement of the source isolators.
 fn represented_biaffine_ratio(
     x: &AlgebraicRootRepresentation,
     y: &AlgebraicRootRepresentation,
@@ -3076,10 +3078,7 @@ fn represented_biaffine_ratio(
             _ => UncertaintyReason::Unsupported,
         });
     }
-    let Some(coefficients) = hypersolve::square_free_part(
-        report.resultant_coefficients,
-        hypersolve::PredicatePolicy::STRICT,
-    ) else {
+    let Some(coefficients) = decided!(square_free_projection(report.resultant_coefficients)) else {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
 
@@ -8016,41 +8015,35 @@ fn projected_selected_trivariate_candidate_has_box_root(
     Ok(false)
 }
 
-/// Returns a defining polynomial whose selected root is simple.
-///
-/// A resultant carrier may retain an even-multiplicity factor. Exact
-/// square-free reduction removes that multiplicity in one step; derivative
-/// replay is retained only as an exact fallback when the generic reduction is
-/// unavailable. No approximate equality is allowed to choose this construction
-/// polynomial.
+/// Return a defining polynomial whose selected root is simple.
+/// An exact linear equation suffices for a scalar. For a selected root,
+/// try strict square-free reduction before testing successive derivatives
+/// at that same root. A refused copy or reduction row blocks replay.
 fn selected_parameter_simple_constraint(
     parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<Real>>> {
-    let BezierParameter2::Algebraic(parameter) = parameter else {
-        let BezierParameter2::Exact(parameter) = parameter else {
-            unreachable!()
-        };
-        return Ok(Classification::Decided(vec![
-            -parameter.clone(),
-            Real::one(),
-        ]));
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let original = match parameter {
+        BezierParameter2::Exact(value) => {
+            let mut linear = decided!(crate::storage::workspace(2), Ok);
+            linear.extend([-value.clone(), Real::one()]);
+            return Ok(Classification::Decided(linear));
+        }
+        BezierParameter2::Algebraic(root) => root.polynomial().coefficients(),
     };
-    let selected = BezierParameter2::Algebraic(parameter.clone());
     let strict = policy.strict_counterpart();
-    let original = parameter.polynomial().coefficients().to_vec();
-    if let Some(square_free) =
-        hypersolve::square_free_part(original.clone(), hypersolve::PredicatePolicy::STRICT)
-    {
+    let row = decided!(crate::storage::copy(original), Ok);
+    if let Some(square_free) = decided!(square_free_projection(row), Ok) {
         return Ok(Classification::Decided(square_free));
     }
-    let mut constraint = original;
+    let mut constraint = decided!(crate::storage::copy(original), Ok);
     loop {
         if constraint.len() <= 1 {
             return Err(CurveError::InvalidBezierAlgebraicParameter);
         }
         let derivative = polynomial_derivative(&constraint);
-        match signed_coefficients_at_parameter(&derivative, &selected, &strict)? {
+        match signed_coefficients_at_parameter(&derivative, parameter, &strict)? {
             Classification::Decided(RealSign::Positive | RealSign::Negative) => {
                 return Ok(Classification::Decided(constraint));
             }
@@ -8068,8 +8061,8 @@ fn selected_parameter_simple_constraint(
 /// The proposal is accepted only after exact GCD construction, exact
 /// square-free reduction, and a STRICT singleton root count in the original
 /// isolating interval. Failure to find a smaller carrier is only a scheduling
-/// miss. The original parameter remains authoritative. Unavailable
-/// GCD storage stops the attempt before square-free reduction.
+/// miss. The original parameter remains authoritative. Refused work
+/// or storage at any proof step blocks reuse of the input as a result.
 fn selected_parameter_reduced_by_constraint(
     parameter: &BezierParameter2,
     constraint: &[Real],
@@ -8082,80 +8075,65 @@ fn selected_parameter_reduced_by_constraint(
     else {
         return Ok(BezierParameter2::Algebraic(parameter.clone()));
     };
-    let Some(common) = hypersolve::square_free_part(common, hypersolve::PredicatePolicy::STRICT)
-    else {
+    let Some(common) = crate::policy::require_projection(square_free_projection(common))? else {
         return Ok(BezierParameter2::Algebraic(parameter.clone()));
     };
     if common.len() <= 1 || common.len() >= original.len() {
         return Ok(BezierParameter2::Algebraic(parameter.clone()));
     }
-    let polynomial = match BezierParameterPolynomial::try_new_power_basis_with_policy(
-        common,
-        &CurveContext::STRICT,
-    )? {
-        Classification::Decided(polynomial) => polynomial,
-        Classification::Uncertain(_) => {
-            return Ok(BezierParameter2::Algebraic(parameter.clone()));
-        }
+    let Some(polynomial) = crate::policy::require_projection(crate::policy::optional_predicate(
+        BezierParameterPolynomial::try_new_power_basis_with_policy(common, &CurveContext::STRICT)?,
+    ))?
+    else {
+        return Ok(BezierParameter2::Algebraic(parameter.clone()));
     };
-    match polynomial
-        .root_count_in_interval_with_policy(parameter.interval(), &CurveContext::STRICT)?
-    {
-        Classification::Decided(0) | Classification::Uncertain(_) => {
-            Ok(BezierParameter2::Algebraic(parameter.clone()))
-        }
-        Classification::Decided(1) => Ok(BezierParameter2::Algebraic(
+    match crate::policy::require_projection(crate::policy::optional_predicate(
+        polynomial
+            .root_count_in_interval_with_policy(parameter.interval(), &CurveContext::STRICT)?,
+    ))? {
+        Some(0) | None => Ok(BezierParameter2::Algebraic(parameter.clone())),
+        Some(1) => Ok(BezierParameter2::Algebraic(
             BezierAlgebraicParameter2::from_certified_singleton(
                 polynomial,
                 parameter.interval().clone(),
             ),
         )),
-        Classification::Decided(_) => Err(CurveError::Topology(
+        Some(_) => Err(CurveError::Topology(
             "an exact common factor introduced multiple roots into a singleton interval".into(),
         )),
     }
 }
 
-/// Returns a square-free univariate carrier for the algebraic roots of one
-/// selected-pair trivariate projection. This is optional scheduling evidence:
-/// exact projection or isolation uncertainty leaves the caller's existing
-/// carrier unchanged.
+/// Recover a square-free equation from the first algebraic parameter
+/// of the unit-range projection. A degenerate fiber, a scalar-only list
+/// or an inconclusive proof supplies no constraint. Work and storage
+/// failures prevent the caller from falling back to the earlier carrier.
 fn selected_trivariate_third_axis_constraint(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
 ) -> CurveResult<Option<Vec<Real>>> {
-    let projection = match selected_trivariate_third_axis_parameters(
+    let projection = selected_trivariate_third_axis_parameters(
         polynomial,
         first_parameter,
         second_parameter,
         SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
         &CurveContext::STRICT,
-    )? {
-        Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(parameters)) => {
-            parameters
-        }
-        Classification::Decided(
-            BezierAlgebraicFiberProjection2::IdenticallyZero
-            | BezierAlgebraicFiberProjection2::Degenerate,
-        )
-        | Classification::Uncertain(_) => return Ok(None),
-    };
-    let Some(coefficients) = projection
-        .into_iter()
-        .find_map(|parameter| match parameter {
-            BezierParameter2::Algebraic(parameter) => {
-                Some(parameter.polynomial().coefficients().to_vec())
-            }
-            BezierParameter2::Exact(_) => None,
-        })
+    )?;
+    let Some(BezierAlgebraicFiberProjection2::Parameters(parameters)) =
+        crate::policy::require_projection(crate::policy::optional_predicate(projection))?
     else {
         return Ok(None);
     };
-    Ok(hypersolve::square_free_part(
-        coefficients,
-        hypersolve::PredicatePolicy::STRICT,
-    ))
+    for parameter in parameters {
+        if let BezierParameter2::Algebraic(root) = parameter {
+            let row = crate::storage::require_slots(crate::storage::copy(
+                root.polynomial().coefficients(),
+            ))?;
+            return crate::policy::require_projection(square_free_projection(row));
+        }
+    }
+    Ok(None)
 }
 
 /// Lift the second parameter’s defining polynomial, or its linear equation for an exact

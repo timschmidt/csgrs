@@ -39,6 +39,6 @@ fn wide_repeated_factors_preserve_the_exact_square_free_scale() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let reduced = square_free_part(input.clone(), policy).unwrap();
         assert_eq!(reduced, expected);
-        assert_eq!(square_free_part(reduced, policy).as_ref(), Some(&expected));
+        assert_eq!(square_free_part(reduced, policy).as_ref(), Ok(&expected));
     }
 }

@@ -2738,7 +2738,7 @@ pub(crate) fn polynomials_share_one_root_in_interval(
     if gcd.len() <= 1 {
         return Ok(false);
     }
-    let square_free = square_free_for_proof(gcd, policy)?;
+    let square_free = square_free_part(gcd, policy)?;
     let sturm = UnivariateSturmSequence::from_coefficients(&square_free, policy)?;
     match sturm.root_count(lower, upper, policy)? {
         0 => Ok(false),
@@ -2990,7 +2990,7 @@ pub fn prove_one_owned_root(
     {
         return Ok(has_one_root);
     }
-    let square_free = square_free_for_proof(copy_row(polynomial)?, policy)?;
+    let square_free = square_free_part(copy_row(polynomial)?, policy)?;
     // Equal length leaves the degree unchanged. Removing rational content
     // preserves variations, so a new bound is useful only if the degree fell.
     if square_free.len() != polynomial.len()
@@ -3074,7 +3074,7 @@ pub(crate) fn polynomial_has_no_distinct_root_in_closed_interval(
     if polynomial_interval_excludes_zero(polynomial, lower, upper, policy) == Some(true) {
         return Ok(true);
     }
-    let square_free = square_free_for_proof(copy_row(polynomial)?, policy)?;
+    let square_free = square_free_part(copy_row(polynomial)?, policy)?;
     let sturm = UnivariateSturmSequence::from_coefficients(&square_free, policy)?;
     Ok(sturm.root_count(lower, upper, policy)? == 0)
 }
@@ -3567,18 +3567,6 @@ fn exact_rational_polynomial_interval_bernstein_variations(
     Ok(Some(variations))
 }
 
-/// Returns the exact square-free part of a nonzero polynomial.
-///
-/// The result has the same distinct roots as `polynomial`. Rational input
-/// discards its common denominator and integer content. `None` means that
-/// coefficient classification, GCD construction, or exact division could not
-/// be certified under `policy`, or a required row could not be reserved.
-/// Every returned polynomial is exact. Use [`square_free_for_proof`]
-/// when a resource failure must stop a later proof.
-pub fn square_free_part(polynomial: Vec<Real>, policy: PredicatePolicy) -> Option<Vec<Real>> {
-    square_free_for_proof(polynomial, policy).ok()
-}
-
 /// Remove repeated factors from a nonzero ascending coefficient row.
 /// The result preserves every distinct root, including conjugates.
 /// Rational inputs can change scale. This does not select a particular
@@ -3591,7 +3579,7 @@ pub fn square_free_part(polynomial: Vec<Real>, policy: PredicatePolicy) -> Optio
 /// yield [`SturmError::Undecided`]. Checked integer reconstruction
 /// and exact quotient rows also propagate storage refusal. Scalar
 /// operations and integer magnitudes allocate independently.
-pub fn square_free_for_proof(
+pub fn square_free_part(
     mut polynomial: Vec<Real>,
     policy: PredicatePolicy,
 ) -> Result<Vec<Real>, SturmError> {

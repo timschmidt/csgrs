@@ -4835,6 +4835,31 @@ pub(crate) fn sturm_evidence<T>(
     }
 }
 
+/// Remove repeated factors from an ascending root carrier under STRICT.
+/// A proof decline leaves isolation on the original equation available.
+/// A refused row or a denied work scope blocks that fallback. Geometric
+/// multiplicities must be established on the original incidence.
+pub(crate) fn square_free_projection(coefficients: Vec<Real>) -> Classification<Option<Vec<Real>>> {
+    crate::policy::classify_with_work(|| {
+        crate::policy::optional_predicate(sturm_evidence(hypersolve::square_free_part(
+            coefficients,
+            hypersolve::PredicatePolicy::STRICT,
+        )))
+    })
+}
+
+/// Prepare a nonzero projection for isolation. The flag authorizes
+/// square-free shortcuts only when reduction succeeded. Keep the
+/// original equation on an ordinary decline and discard both on refusal.
+pub(crate) fn isolation_equation(coefficients: Vec<Real>) -> Classification<(Vec<Real>, bool)> {
+    decided!(crate::policy::decided_after_work(()));
+    let row = decided!(crate::storage::copy(&coefficients));
+    square_free_projection(row).map(|reduced| match reduced {
+        Some(row) => (row, true),
+        None => (coefficients, false),
+    })
+}
+
 /// Build a shared root-count chain under the current work and predicate policies.
 fn sturm_sequence(
     coefficients: &[Real],

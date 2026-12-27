@@ -699,7 +699,7 @@ pub use curve_resultant::linear_parameter_lifts_bivariate_polynomial_system;
 /// Extracts a generic common component while retaining the two residual equations.
 ///
 pub use curve_resultant::parameter_component_bivariate_polynomial_system;
-/// Divides out univariate content along the retained parameter axis.
+/// Remove retained-axis content or report an undecided proof or refused row.
 ///
 pub use curve_resultant::primitive_bivariate_fiber_component_exact;
 /// Projects two bivariate equations onto one chosen parameter axis.
@@ -1418,7 +1418,7 @@ pub use root_isolation::polynomial_has_one_distinct_root_in_open_interval;
 /// Narrows a supplied isolator using the original polynomial and refinement controls.
 ///
 pub use root_isolation::refine_isolated_univariate_polynomial_interval;
-/// Removes repeated factors while retaining the distinct roots of a nonzero polynomial.
+/// Preserve distinct roots of a nonzero polynomial and report proof or storage failure.
 ///
 pub use root_isolation::square_free_part;
 /// Splits a single expression's interval using Bernstein variation bounds.

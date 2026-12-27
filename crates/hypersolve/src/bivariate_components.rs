@@ -8,7 +8,7 @@ use hyperreal::Real;
 use std::collections::TryReserveError;
 
 use crate::integer_interpolation::reserved_row;
-use crate::root_isolation::{SturmError, copy_row, square_free_for_proof};
+use crate::root_isolation::{SturmError, copy_row, square_free_part};
 
 use crate::bivariate_arithmetic::{
     bivariate_outer_product, bivariate_storage_bidegree_sum, divide_bivariate_system_component,
@@ -121,7 +121,7 @@ pub fn extract_bivariate_axis_components(
         let Ok(input) = copy_row(&factor) else {
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
-        let square_free = square_free_for_proof(input, crate::PredicatePolicy::STRICT);
+        let square_free = square_free_part(input, crate::PredicatePolicy::STRICT);
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }

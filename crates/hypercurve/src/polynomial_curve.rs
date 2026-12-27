@@ -1624,15 +1624,8 @@ impl PolynomialCurveBranch2 {
         if substituted.len() <= 1 {
             return Ok(Vec::new());
         }
-        let polynomial = decided(crate::policy::optional_predicate(
-            crate::bezier_parameter::sturm_evidence(
-                hypersolve::root_isolation::square_free_for_proof(
-                    substituted,
-                    hyperlimit::PredicatePolicy::STRICT,
-                ),
-            ),
-        ))?
-        .ok_or_else(|| blocked(UncertaintyReason::Predicate))?;
+        let polynomial = decided(crate::bezier_parameter::square_free_projection(substituted))?
+            .ok_or_else(|| blocked(UncertaintyReason::Predicate))?;
         let equation =
             hypersolve::BivariatePolynomial::new(decided(storage::singleton(polynomial))?);
         let domain = &self.topology().domain().first;

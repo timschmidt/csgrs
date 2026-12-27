@@ -68,7 +68,7 @@ pub enum AlgebraicRootBinaryTransformStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
-    /// A proof row for the selected image interval could not be reserved.
+    /// A source reduction or selected image interval proof row was refused.
     StorageUnavailable,
 }
 
@@ -102,7 +102,11 @@ pub struct AlgebraicRootBinaryTransformReport {
 /// preserving a replayable elimination certificate.  Quotient construction is
 /// still not a total field API: it refuses divisors whose isolating interval
 /// may contain zero.
-/// After the existing oversized-carrier square-free reduction, division may
+/// If the input degree product exceeds nine, remove repeated factors
+/// under `STRICT` before applying the limit again. Equal carriers share
+/// a reduced row while retaining independent isolators. A refused copy
+/// or reduction row stops construction with no image.
+/// After this reduction, division may
 /// remove an exact factor `x^k` from `Q` when the divisor interval excludes zero
 /// under STRICT. This preserves the selected divisor and avoids an identically
 /// zero resultant caused by an unused zero root in both carriers. For an
@@ -182,25 +186,46 @@ pub fn transform_algebraic_roots_binary(
         .checked_mul(right_degree)
         .is_none_or(|degree| degree > MAX_BINARY_RESULTANT_DEGREE)
     {
-        let square_free_polynomials =
-            if left.polynomial_coefficients == right.polynomial_coefficients {
-                square_free_part(left_polynomial.into_owned(), PredicatePolicy::STRICT)
-                    .map(|polynomial| (polynomial.clone(), polynomial))
-            } else {
-                square_free_part(left_polynomial.into_owned(), PredicatePolicy::STRICT).zip(
-                    square_free_part(right_polynomial.into_owned(), PredicatePolicy::STRICT),
-                )
-            };
-        let Some((square_free_left, square_free_right)) = square_free_polynomials else {
-            return binary_report(
-                operation,
-                AlgebraicRootBinaryTransformStatus::Undecided,
-                None,
-                Some("could not square-free oversized binary source carriers".to_owned()),
-            );
+        let reduce = |coefficients: &[Real]| {
+            let row = crate::root_isolation::copy_row(coefficients)?;
+            square_free_part(row, PredicatePolicy::STRICT)
         };
-        left_polynomial = Cow::Owned(square_free_left);
-        right_polynomial = Cow::Owned(square_free_right);
+        let failed = |error| {
+            let (status, message) = match error {
+                crate::root_isolation::SturmError::StorageUnavailable => (
+                    AlgebraicRootBinaryTransformStatus::StorageUnavailable,
+                    "could not reserve an oversized binary source row",
+                ),
+                _ => (
+                    AlgebraicRootBinaryTransformStatus::Undecided,
+                    "could not square-free oversized binary source carriers",
+                ),
+            };
+            binary_report(operation, status, None, Some(message.to_owned()))
+        };
+        let shared = left.polynomial_coefficients == right.polynomial_coefficients;
+        let reduced_left = reduce(&left_polynomial);
+        if let Err(error @ crate::root_isolation::SturmError::StorageUnavailable) = reduced_left {
+            return failed(error);
+        }
+        // An ordinary decline still permits the independent second proof.
+        // Equal carriers share one reduction, even for distinct isolators.
+        let reduced_right = if shared {
+            None
+        } else {
+            match reduce(&right_polynomial) {
+                Ok(row) => Some(row),
+                Err(error) => return failed(error),
+            }
+        };
+        left_polynomial = match reduced_left {
+            Ok(row) => Cow::Owned(row),
+            Err(error) => return failed(error),
+        };
+        right_polynomial = match reduced_right {
+            Some(row) => Cow::Owned(row),
+            None => Cow::Borrowed(&left_polynomial),
+        };
     }
     let removed_zero_factors = if operation == AlgebraicRootArithmeticOp::Divide {
         remove_certified_divisor_zero_factors(&mut right_polynomial, &right.interval)
