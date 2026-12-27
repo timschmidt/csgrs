@@ -535,6 +535,8 @@ pub struct BezierParallel2 {
     data: Arc<BezierParallelData2>,
 }
 
+carrier_traits!(BezierParallel2 { data });
+
 /// Shared rational functions for a center and its unit normal at one selected algebraic parameter.
 ///
 /// The frame retains the source point `P`, unit left normal `N`, and common
@@ -5835,6 +5837,8 @@ pub(crate) struct BezierAlgebraicCuspSemicircleFragment2 {
     /// Shared selected circle, ascending local range and traversal flag.
     data: Arc<BezierAlgebraicCuspSemicircleFragmentData2>,
 }
+
+carrier_traits!(BezierAlgebraicCuspSemicircleFragment2 { data });
 
 /// Exact location of a caller-certified incident point on one retained
 /// selected-circle fragment. Endpoint names follow fragment traversal rather

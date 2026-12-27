@@ -631,6 +631,8 @@ pub struct Curve2 {
     data: Arc<CurveData2>,
 }
 
+carrier_traits!(Curve2 { data });
+
 /// Ordered connected sequence of exact curves.
 #[derive(Clone, Debug)]
 pub struct CurvePath2 {

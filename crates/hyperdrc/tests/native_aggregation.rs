@@ -803,7 +803,9 @@ fn failed_report_prefix_is_not_cached_and_native_composition_recovers() {
     }
 }
 
-/// Query owned views across threads, policy changes, denial and native replacement.
+/// Query two owned views, then check policy changes, denial and native
+/// replacement. The readers run on separate threads where supported and
+/// consecutively on single-threaded Wasm.
 #[test]
 fn report_sources_are_owned_scope_checked_and_isolated_from_mutation() {
     let mut board = model(vec![
@@ -813,20 +815,22 @@ fn report_sources_are_owned_scope_checked_and_isolated_from_mutation() {
     let mut region = board.all_copper().unwrap();
     board.copper.clear();
     let original = region.clone();
-    let threads = (0..2)
-        .map(|_| {
-            let owned = region.clone();
-            std::thread::spawn(move || {
-                let mut view = owned.try_to_multipolygon().unwrap();
-                assert_eq!(view.0.len(), 2);
-                view.0.clear();
-                assert_eq!(owned.try_to_multipolygon().unwrap().0.len(), 2);
-                same(&owned.try_area().unwrap(), &Scalar::from(2));
-            })
-        })
-        .collect::<Vec<_>>();
-    for thread in threads {
+    let readers = [region.clone(), region.clone()].map(|owned| {
+        move || {
+            let mut view = owned.try_to_multipolygon().unwrap();
+            assert_eq!(view.0.len(), 2);
+            view.0.clear();
+            assert_eq!(owned.try_to_multipolygon().unwrap().0.len(), 2);
+            same(&owned.try_area().unwrap(), &Scalar::from(2));
+        }
+    });
+    #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+    for thread in readers.map(std::thread::spawn) {
         thread.join().unwrap();
+    }
+    #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+    for read in readers {
+        read();
     }
     for policy in [
         PredicatePolicy::STRICT,

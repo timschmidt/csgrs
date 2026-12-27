@@ -60712,6 +60712,76 @@ Local evidence branch `rustdoc-roles-20261226` at
 `docs/evidence/2026-12-26-roles`
 (121 files, 634,393 bytes, digest `50026d6d43a1e382fdf5594154be3a4a0d5de8824184cf649d8569c1687c46a7`).
 
+## Thread and unwind bounds on retained curves (26 December 2026)
+
+**Scope.** From `86d3b35ed`, P4, P8–9, P12–20 and P35–37. Followed
+[worker receipts](#boundary-intersections-and-worker-receipts-26-december-2026).
+Reviewed `crates/hypercurve/src/carrier_traits.rs`,
+`crates/hypercurve/tests/curve_carrier_traits.rs` and
+`crates/hypercurve/tests/polynomial_map_sharing.rs` in full. Also
+reviewed the seven declarations, generated proofs, worker policy
+guide, the full manifest at `crates/hyperdrc/Cargo.toml` and the two readers in
+`crates/hyperdrc/tests/native_aggregation.rs`. Other coverage below
+comes from builds and inventories.
+
+**Failure and repair.** Nightly `8006091eb` warned about excessive
+trait recursion at four consumer sites, including the cancellation
+worker in `work_budget.rs`. With warnings denied, even an isolated
+`Curve2: Send` failed at Rust's default limit. The compiler followed
+cached fragments back through parameter lineage and source receipts.
+Overlaps also kept selected parameters and their replay maps alive.
+
+Hypercurve now checks the fields of curves, points, parameters,
+rational spans, parallels, cusp fragments and overlaps at their
+definitions. An exhaustive reference pattern requires every field.
+A compile-time assertion requires each field's actual type to support
+transfer, sharing and both unwind bounds. This is the safety argument
+for the explicit unsafe `Send` and `Sync` implementations. Inspected
+the expanded checks and 28 marker implementations. The expansion
+retains the same stored types and operation bodies. Rustdoc JSON
+identifies concrete implementations but reports `is_unsafe: false`
+even for the two unsafe traits. Check the expansion for that distinction.
+
+The integration crate denies warnings and keeps the default recursion
+limit. All 68 isolated proofs for 17 carrier types passed at
+the compiler default in separate nightly consumers. The largest
+observed passing threshold in the depth search was 119 for
+`CurvePath2: RefUnwindSafe`. Rust 1.95.0, 1.100.0 and nightly accepted
+a recursive shared owner and rejected an omitted field, a recursive
+owner with `Rc`, a lock guard, a single-consumer receiver and an
+exclusive borrow. No compiler or geometry budget was raised.
+
+**Platform checks.** Reproduced three unsupported thread spawns on
+WASI Preview 1 and a missing process backend in `wait-timeout`.
+HyperDRC selects in-process proptest on WASI. Single-threaded Wasm
+checks the reversed parallel, drops all map prefixes and runs both
+board readers locally. Native runs retain actual worker transfer,
+the 128 KiB worker stack and unwind recovery. The deliberate panic
+requires an unwinding target. Checked the WASI SQLite build with a
+temporary verified wasi-libc sysroot.
+
+**Results.** Rust 1.95.0 with all features and stable with defaults
+each passed 16 face-chart and 66 intersection tests plus 19 Hypercurve
+doctests. After the test edits, both passed 42 carrier, map, work and
+aggregation tests. WASI passed all 40 applicable tests in the same
+four binaries. Compared the expanded registrations and documentation
+with each executable. The nightly all-feature test checks passed
+for Hypercurve and HyperDRC. Formatting and stable all-target,
+all-feature Clippy passed for the affected crates and HyperBREP.
+Cargo still warns about `curvo` and `i_overlay` in the Hypercurve
+manifest. Both are used by the comparative benchmark.
+
+All-feature public and private native Rustdoc and private WASI Rustdoc
+passed with warnings denied. Checked 9,580 native and 7,880 WASI pages
+for links across the three crates, the Hypercurve guide, library and
+test JSON, exports and trait anchors. No broader performance, binary
+size or repository-wide coverage claim. Full CI was waived.
+
+Local evidence branch `rustdoc-traits-20261226` at
+`796e0aed0405e1a9103445b902ea8e1f933fb09c` retains
+`docs/evidence/2026-12-26-traits`
+(101 files, 293,279 bytes, digest `e5ac292551e0c460d3330932cb8cb8eac388f6f01150dd50711cbc547750d729`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -60724,8 +60794,8 @@ through the remaining vectors for linear Bézier, rational and circle
 pairs and the cross-operand owned contact append in
 `curve_region_boolean/pair_kernels.rs`,
 including geometric blocker lists and the circle/rational bounds check.
-Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
-when investigating compiler trait depth.
+Follow [carrier bounds](#thread-and-unwind-bounds-on-retained-curves-26-december-2026)
+through additional consumers and the remaining WASI worker tests.
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
@@ -60736,8 +60806,8 @@ and [fuzz test harnesses](#retained-winding-successor-storage-and-native-mesh-no
 to other feature and cross-target configurations.
 See [demo and worker checks](#demo-startup-projection-and-worker-receipts-26-december-2026)
 for the missing SynapsCAD API needed to compile the OpenSCAD worker.
-Resolve the nightly dependency and trait diagnostics while preserving
-the default recursion tests. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
+Resolve Cargo's comparative benchmark dependency warnings while keeping
+the optional engines out of ordinary library and test builds. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
 investigate how to verify build provenance when external types
 render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.

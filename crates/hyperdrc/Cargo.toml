@@ -45,8 +45,14 @@ rusqlite = { version = "0.39.0", features = ["bundled"] }
 
 [dev-dependencies]
 perf-atlas = { path = "../perf-atlas" }
-proptest = "1.6"
 tempfile = "3"
+
+# WASI Preview 1 cannot fork a child process to run a generated case.
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dev-dependencies]
+proptest = { version = "1.6", default-features = false, features = ["std", "bit-set"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi")))'.dev-dependencies]
+proptest = "1.6"
 
 [[example]]
 name = "perf_atlas"

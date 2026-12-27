@@ -71,6 +71,8 @@ pub struct RationalBezier2 {
     data: Shared<RationalBezierData>,
 }
 
+carrier_traits!(RationalBezier2 { data });
+
 #[derive(Debug)]
 /// One immutable homogeneous span. Clones share computed forms and
 /// proofs, while restrictions can retain the root chart through lineage.

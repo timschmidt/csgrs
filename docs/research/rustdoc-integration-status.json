@@ -190,9 +190,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "efbfaea0347ad2c889e657c3a76ee24eb1a890d2acfaa66d0866da70b50af3a8",
-      "review_base_revision": "9b1965c53",
-      "reviewed_sha256": "6f69591b5e97341024f7f55f2ff94b95b464722468c45a2c27b6b1e6c19a644b",
-      "generated_scope": "Reviewed CLI dependencies, the restricted csgrs feature set, docsrs cfg, package include list and three benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The regular test suite registers the atlas example. Its temporary KiCad inputs use the locked tempfile development dependency. The locked normal dependency graph enables serde_json raw_value to retain the spelling of numeric rule thresholds. Checked top-level, assembly and stackup values through the configuration loader. Verified the same-file dependency and the KiCad rule export integration target against locked Cargo metadata."
+      "review_base_revision": "86d3b35ed",
+      "reviewed_sha256": "fc0ac80108ea4a3451c279c16d9990098b22f73d370deaada28e1b05e8e348c0",
+      "generated_scope": "Reviewed CLI dependencies, the restricted csgrs feature set, docsrs cfg, package include list and three benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The regular test suite registers the atlas example. Its temporary KiCad inputs use the locked tempfile development dependency. The locked normal dependency graph enables serde_json raw_value to retain the spelling of numeric rule thresholds. Checked top-level, assembly and stackup values through the configuration loader. Verified the same-file dependency and the KiCad rule export integration target against locked Cargo metadata. Rechecked the full manifest and target paths. Locked metadata keeps proptest defaults on native builds and selects std and bit-set on 32-bit WASI. The WASI test graph omits rusty-fork and wait-timeout. Checked all test targets and ran all 23 native aggregation cases on WASI and native hosts."
     },
     {
       "path": "crates/hyperdrc/examples/perf_atlas.rs",

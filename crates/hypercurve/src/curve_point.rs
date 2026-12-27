@@ -33,6 +33,8 @@ pub struct CurvePoint2(
     pub(crate) CurvePointData2,
 );
 
+carrier_traits!(CurvePoint2 { 0: point });
+
 impl CurvePoint2 {
     /// Returns stored `Real` coordinates when they are available.
     ///

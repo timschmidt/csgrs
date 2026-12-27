@@ -174,7 +174,9 @@ fn check_weight_dispatch(source: &CurvePoint2, step: &RationalMap2) {
 }
 
 /// Retain every translation prefix, compare heap deltas at two depths and release
-/// the points on a 128 KiB stack. Count transient requests separately
+/// the points on a 128 KiB worker stack where threads are available.
+/// Single-threaded Wasm releases the same chain on the guest stack.
+/// Count transient requests separately
 /// to detect repeated pullback of the constant denominator. With SVG
 /// enabled, check every reloaded oriented segment.
 #[test]
@@ -200,6 +202,9 @@ fn retained_polynomial_map_prefix_allocations_grow_linearly() {
         samples.push((count, retained_bytes, retained_blocks));
         let last = points.last().unwrap();
         check_coordinates(last, count + 2);
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        drop(points);
+        #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
         std::thread::Builder::new()
             .stack_size(128 * 1024)
             .spawn(move || drop(points))

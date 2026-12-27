@@ -48,6 +48,8 @@ pub struct CurveParameter2 {
     data: CurveParameterData2,
 }
 
+carrier_traits!(CurveParameter2 { data });
+
 /// How a split boundary is selected on its carrier. Only scalar charts
 /// support direct polynomial queries in the parameter.
 #[derive(Clone, Debug)]

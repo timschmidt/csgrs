@@ -36,6 +36,10 @@
 //! it to another thread. [`evaluate_with_budget`] also reports exhaustion of
 //! instrumented work counters. Inspect that outer result first.
 //!
+//! Curves, paths, regions and intersection reports can cross thread and
+//! unwind boundaries. A worker starts with its own predicate policy. Moving
+//! a report leaves the caller's policy unchanged and preserves any blockers.
+//!
 //! ```
 //! use hypercurve::{Curve2, LineSeg2, Point2, PredicatePolicy, evaluate_under};
 //!
@@ -53,6 +57,10 @@
 // `decided!` is the shared exact pass-through for `Classification`.
 #[macro_use]
 extern crate hypersolve;
+
+/// Structural thread and unwind checks for recursive exact carriers.
+#[macro_use]
+mod carrier_traits;
 
 // `r!` exact literals for unit tests; declared before every module that uses it.
 #[cfg(test)]

@@ -213,6 +213,16 @@ pub struct CurveIntersectionOverlap2 {
     pub(crate) parameter_correspondence: CurveOverlapCorrespondence2,
 }
 
+carrier_traits!(CurveIntersectionOverlap2 {
+    first_span_index,
+    second_span_index,
+    first_range,
+    second_range,
+    orientation,
+    endpoint_inclusion,
+    parameter_correspondence,
+});
+
 /// The complete support correspondence retains its original chart intervals.
 /// Clipping an overlap changes its active domain, never the map's basis.
 #[derive(Clone, Debug)]
