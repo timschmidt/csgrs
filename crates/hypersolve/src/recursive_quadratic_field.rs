@@ -52,6 +52,21 @@ fn with_sign_work<T, E>(
     result
 }
 
+/// Extract only a certified interval sign. A geometric decline allows a
+/// finer box or a separate proof. Refused work and storage are terminal.
+fn source_box_sign(
+    interval: Result<RealInterval, UncertaintyReason>,
+) -> Classification<Option<RealSign>> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    match interval {
+        Ok(interval) => Classification::Decided(dense_strict_interval_sign(&interval)),
+        Err(reason) if reason.is_resource_failure() => Classification::Uncertain(reason),
+        Err(_) => Classification::Decided(None),
+    }
+}
+
 /// One exact coefficient field retained by recursively composed line/circle
 /// contacts.  The base is the existing dense selected-root/two-speed-radical
 /// authority.  Every later contact appends only its positive quadratic
@@ -1365,44 +1380,56 @@ impl RecursiveQuadraticValue {
         self.interval_with_coefficient_precision(refinement_steps, None)
     }
 
-    /// Bounds this value over an already-refined isolator for its complete
-    /// dense base tuple.  Candidate-correlation replay uses the exact box
-    /// that established its Poincare--Miranda certificate instead of
-    /// repeating high-degree univariate refinement independently for every
-    /// radical component.
+    /// Enclose the value over an already refined box in base-axis order.
+    /// Each supplied root must select the same value as its retained axis,
+    /// even if their equations differ. A wrong rank or unproved match gives
+    /// `Unsupported`. A refused comparison or enclosure keeps its own reason.
+    ///
+    /// With `use_real_witnesses`, correlated exact values may supply a
+    /// singleton. Otherwise evaluate the coefficient intervals over the box.
+    /// The optional precision exponent controls scalar enclosures only.
     pub fn interval_over_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
         coefficient_precision: Option<i32>,
-    ) -> Option<RealInterval> {
-        self.interval_over_source_box_with_witnesses(sources, coefficient_precision, true)
+        use_real_witnesses: bool,
+    ) -> Result<RealInterval, UncertaintyReason> {
+        self.verify_source_box(sources)?;
+        self.interval_on_admitted_sources(sources, coefficient_precision, use_real_witnesses)
     }
 
-    /// Enclose the value on supplied isolators for its own ordered source tuple.
-    /// Each supplied root must replay as equal to its field coordinate in order.
-    /// A proved scalar witness may give a singleton when enabled. Unverified
-    /// selections, rank mismatch, storage refusal or unavailable radical bounds give `None`.
-    pub fn interval_over_source_box_with_witnesses(
+    /// Check the complete ordered base tuple before evaluating any component.
+    /// Walk parent links without constructing the extension path. Reject a
+    /// mismatched or unproved box, but preserve denied work and storage so
+    /// callers cannot bypass either by falling back to the original tuple.
+    fn verify_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
-        coefficient_precision: Option<i32>,
-        use_real_witnesses: bool,
-    ) -> Option<RealInterval> {
-        self.accepts_source_box(sources).then_some(())?;
-        self.interval_on_admitted_sources(sources, coefficient_precision, use_real_witnesses)
-            .ok()
-    }
-
-    /// Verify equality coordinate by coordinate using both selected roots’ current
-    /// local evidence. Different defining polynomials may represent the same root.
-    fn accepts_source_box(&self, sources: &[AlgebraicRootRepresentation]) -> bool {
-        let (base, _) = self.field().base_and_extension_path();
-        base.sources.len() == sources.len()
-            && base
-                .sources
-                .iter()
-                .zip(sources)
-                .all(|(own, supplied)| represented_roots_strictly_equal(own, supplied))
+    ) -> Result<(), UncertaintyReason> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
+        let field = self.field();
+        let mut current = &field;
+        let base = loop {
+            match current {
+                RecursiveQuadraticField::Base(base) => break base,
+                RecursiveQuadraticField::Extension(extension) => current = &extension.parent,
+            }
+        };
+        if base.sources.len() != sources.len() {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        for (own, supplied) in base.sources.iter().zip(sources) {
+            match represented_order(own, supplied) {
+                Classification::Decided(std::cmp::Ordering::Equal) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(reason);
+                }
+                _ => return Err(UncertaintyReason::Unsupported),
+            }
+        }
+        Ok(())
     }
 
     /// Evaluate on the retained tuple, a checked equivalent box or a refinement
@@ -1473,51 +1500,61 @@ impl RecursiveQuadraticValue {
         }
     }
 
-    /// Try to certify the sign from the supplied source box at coefficient precision −64.
+    /// Try a strict interval sign at coefficient precision −64, using
+    /// retained witnesses. A geometric decline permits another proof.
+    /// A resource refusal during admission or evaluation stops the caller.
     pub fn sign_over_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
-    ) -> Option<RealSign> {
-        self.interval_over_source_box(sources, Some(-64))
-            .as_ref()
-            .and_then(dense_strict_interval_sign)
+    ) -> Classification<Option<RealSign>> {
+        source_box_sign(self.interval_over_source_box(sources, Some(-64), true))
     }
 
-    /// Refine valid source selections at the scheduled counts in the inclusive range,
-    /// up to 512, stopping at the first certified interval sign. Invalid selections
-    /// or an inconclusive schedule return no sign.
+    /// Check the ordered tuple once, then try cumulative bisection counts
+    /// 0, 2, 4, …, 512 within the inclusive range. Use the first certified
+    /// interval sign. An inadmissible box, empty schedule or inconclusive
+    /// enclosures supply no sign. A refused comparison, table or enclosure
+    /// stops the schedule. Scalar and selector internals can still allocate.
     pub fn sign_over_progressively_refined_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
         refinement_range: std::ops::RangeInclusive<usize>,
         use_real_witnesses: bool,
-    ) -> Result<Option<RealSign>, FieldInvariantError> {
-        if !self.accepts_source_box(sources) {
-            return Ok(None);
+    ) -> Classification<Option<RealSign>> {
+        if let Err(reason) = self.verify_source_box(sources) {
+            return source_box_sign(Err(reason));
         }
-        let mut refinements = sources
-            .iter()
-            .map(RepresentedRootRefinement::new)
-            .collect::<Vec<_>>();
+        let mut refinements = crate::decided!(crate::classification::coefficient_storage(
+            crate::integer_interpolation::reserved_row(sources.len())
+        ));
+        refinements.extend(sources.iter().map(RepresentedRootRefinement::new));
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if !refinement_range.contains(&refinement_steps) {
                 continue;
             }
-            let refined = refinements
-                .iter_mut()
-                .map(|refinement| refinement.refine_to(refinement_steps).clone())
-                .collect::<Vec<_>>();
-            let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
-            if let Some(sign) = self
-                .interval_on_admitted_sources(&refined, Some(-coefficient_bits), use_real_witnesses)
-                .ok()
-                .as_ref()
-                .and_then(dense_strict_interval_sign)
-            {
-                return Ok(Some(sign));
+            let mut refined = crate::decided!(crate::classification::coefficient_storage(
+                crate::integer_interpolation::reserved_row(sources.len())
+            ));
+            for refinement in &mut refinements {
+                let root = refinement.refine_to(refinement_steps);
+                if crate::work_budget::exhaustion().is_some() {
+                    return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+                }
+                refined.push(crate::decided!(crate::classification::coefficient_storage(
+                    copy_represented_root(root)
+                )));
+            }
+            let coefficient_bits = refinement_steps.max(64) as i32;
+            let interval = self.interval_on_admitted_sources(
+                &refined,
+                Some(-coefficient_bits),
+                use_real_witnesses,
+            );
+            if let Some(sign) = crate::decided!(source_box_sign(interval)) {
+                return Classification::Decided(Some(sign));
             }
         }
-        Ok(None)
+        Classification::Decided(None)
     }
 
     /// Try scheduled source refinements within the inclusive range up to
@@ -1991,19 +2028,18 @@ impl RecursiveQuadraticValue {
 
     /// Given independently established nonvanishing, refine the supplied source
     /// selections until the interval separates. A rank mismatch or unverified
-    /// root falls back to the retained tuple. Step-count overflow gives `Unsupported`.
+    /// root falls back to the retained tuple. A refused equality proof
+    /// stops before that fallback. Step-count overflow gives `Unsupported`.
     /// A refused charge or cancellation terminates the query with `BudgetExhausted`,
     /// including when the last available box could separate the value.
     pub fn sign_with_nonzero_certificate_over_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
     ) -> Result<Classification<RealSign>, FieldInvariantError> {
-        if crate::work_budget::exhaustion().is_some() {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
-        if !self.accepts_source_box(sources) {
+        if let Err(reason) = self.verify_source_box(sources) {
+            if reason.is_resource_failure() {
+                return Ok(Classification::Uncertain(reason));
+            }
             return self.sign_with_nonzero_certificate();
         }
         let mut refinements = sources
@@ -2301,7 +2337,8 @@ impl RecursiveQuadraticValue {
     /// conjugate sheet: component signs decide whether that zero belongs to
     /// the authored sheet, while the same certificate descends through the
     /// magnitude. A supplied tuple whose equality cannot be certified gives
-    /// `Unsupported` before any component query. Sheet replay reuses the norm proof
+    /// `Unsupported` before any component query. A resource refusal instead
+    /// preserves the original blocker. Sheet replay reuses the norm proof
     /// and checks for cancellation or a refused charge after each component callback.
     pub fn sign_at_projected_zero<C: SelectedAlgebraContext>(
         &self,
@@ -2312,8 +2349,8 @@ impl RecursiveQuadraticValue {
         ) -> Result<Classification<RealSign>, C::Error>,
     ) -> Result<Classification<RealSign>, C::Error> {
         with_sign_work(|| {
-            if !self.accepts_source_box(sources) {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            if let Err(reason) = self.verify_source_box(sources) {
+                return Ok(Classification::Uncertain(reason));
             }
             self.sign_at_admitted_projected_zero(sources, policy, component_sign)
         })

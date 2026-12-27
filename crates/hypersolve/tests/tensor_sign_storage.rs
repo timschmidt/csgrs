@@ -809,6 +809,9 @@ fn sturm_square_root_split_retry() {
 /// The upper endpoint of (−1,1] owns the double root of (x³−1)².
 /// Refuse its right-hand Taylor row and the quadratic row for √2.
 /// Replay both signed results against independent defining equations.
+/// Only the decreasing map refines the endpoint to a linear point.
+/// Debug assertions validate that point at construction and again
+/// when returning the square root, adding two strict validation passes.
 #[test]
 fn sturm_square_root_endpoint_and_witness_retry() {
     use hypersolve::{
@@ -843,10 +846,10 @@ fn sturm_square_root_endpoint_and_witness_retry() {
         );
         #[cfg(feature = "dispatch-trace")]
         {
-            let (scales, zeros, ones, comparisons) = if branch < 0 {
-                (2, 81, 9, 51)
-            } else {
-                (1, 40, 4, 18)
+            let (scales, zeros, ones, comparisons) = match (branch < 0, cfg!(debug_assertions)) {
+                (true, true) => (2, 81, 9, 51),
+                (true, false) => (2, 77, 9, 41),
+                (false, _) => (1, 40, 4, 18),
             };
             assert_eq!(
                 check_quotient_dispatch(endpoint, scales, zeros, ones).path_count(
@@ -2713,7 +2716,7 @@ fn selected_sign_and_rotation_dispatch() {
 /// reach the vector query without turning into missing support.
 #[test]
 fn vector_basis_refusal_stops_both_products() {
-    use hypersolve::{represented_strict_order, represented_vector_dot_cross};
+    use hypersolve::{represented_order, represented_vector_dot_cross};
     let a = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
     let b = support::root(&[-128, 0, 0, 0, 0, 0, 1], Real::from(2), Real::from(3));
     let zero = support::exact(&Real::zero());
@@ -2726,12 +2729,12 @@ fn vector_basis_refusal_stops_both_products() {
     };
     let expected = support::root(&[-16, 0, 0, 1], Real::from(2), Real::from(3));
     assert_eq!(
-        represented_strict_order(&dot, &zero),
-        Some(std::cmp::Ordering::Equal)
+        represented_order(&dot, &zero),
+        Classification::Decided(std::cmp::Ordering::Equal)
     );
     assert_eq!(
-        represented_strict_order(&cross, &expected),
-        Some(std::cmp::Ordering::Equal)
+        represented_order(&cross, &expected),
+        Classification::Decided(std::cmp::Ordering::Equal)
     );
     assert_eq!(
         refusal,
@@ -7409,4 +7412,100 @@ fn point_equation_products() {
         assert_eq!(order(), Classification::Decided(std::cmp::Ordering::Less));
         assert_eq!(policy.observed.get(), 0);
     }
+}
+
+/// Both boxes select the positive fifth root of two. A failed common-root
+/// proof must stop supplied-box replay even for a constant covered by a
+/// nonzero certificate. Retrying that certificate must recover positive one.
+#[test]
+fn root_order_supplied_box_refusal() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let retained = support::root(&[0, -2, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    let supplied = [support::root(
+        &[-2, 0, 0, 0, 0, 1],
+        Real::one(),
+        Real::from(2),
+    )];
+    let unit = support::constant(1, Real::one());
+    let field = RecursiveQuadraticField::base(vec![retained], unit.clone(), unit).unwrap();
+    let one = field.constant(Real::one()).unwrap();
+    let nonzero = || {
+        one.sign_with_nonzero_certificate_over_source_box(&supplied)
+            .unwrap()
+    };
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, nonzero),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let unavailable = UncertaintyReason::StorageUnavailable;
+    let zero = field.constant(Real::zero()).unwrap();
+    let policy = Context::new(support::Mode::Strict, support::Authority::Defer, false);
+    let projected = || {
+        zero.sign_at_projected_zero(&supplied, &policy, &mut |_| {
+            panic!("constant needs no extension")
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, projected),
+        Classification::Uncertain(unavailable)
+    );
+    let sign = || one.sign_over_source_box(&supplied);
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, sign),
+        Classification::Uncertain(unavailable)
+    );
+    for witnesses in [true, false] {
+        let interval = || one.interval_over_source_box(&supplied, Some(-64), witnesses);
+        let schedule =
+            || one.sign_over_progressively_refined_source_box(&supplied, 0..=64, witnesses);
+        assert_eq!(
+            refuse_row::<&hyperreal::Rational, _>(7, interval).unwrap_err(),
+            unavailable
+        );
+        assert_eq!(
+            refuse_row::<&hyperreal::Rational, _>(7, schedule),
+            Classification::Uncertain(unavailable)
+        );
+        assert_eq!(
+            refuse_row::<hypersolve::RepresentedRootRefinement, _>(1, schedule),
+            Classification::Uncertain(unavailable)
+        );
+        assert_eq!(
+            refuse_row::<hypersolve::AlgebraicRootRepresentation, _>(1, schedule),
+            Classification::Uncertain(unavailable)
+        );
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            let _ = trace::with_recording(|| {
+                (
+                    interval().unwrap(),
+                    sign(),
+                    schedule(),
+                    nonzero(),
+                    projected(),
+                )
+            });
+            let snapshot = trace::take_trace();
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                55
+            );
+            assert_eq!(
+                snapshot.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                30
+            );
+            assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+        }
+        support::assert_encloses(&interval().unwrap(), &Real::one());
+        assert_eq!(
+            schedule(),
+            Classification::Decided(Some(RealSign::Positive))
+        );
+    }
+    assert_eq!(sign(), Classification::Decided(Some(RealSign::Positive)));
+    assert_eq!(projected(), Classification::Decided(RealSign::Zero));
+    assert_eq!(nonzero(), Classification::Decided(RealSign::Positive));
 }

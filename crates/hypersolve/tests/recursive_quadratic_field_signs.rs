@@ -91,7 +91,9 @@ fn tower_enclosures_cover_the_closed_form_at_three_refinement_depths() {
         );
     }
     // Over a witnessed tuple the retained replay is an exact point.
-    let point = value.interval_over_source_box(&[], Some(-64)).unwrap();
+    let point = value
+        .interval_over_source_box(&[], Some(-64), true)
+        .unwrap();
     assert_real_eq(&point.lower, &expected);
     assert_real_eq(&point.upper, &expected);
     let lifted = tower
@@ -99,9 +101,7 @@ fn tower_enclosures_cover_the_closed_form_at_three_refinement_depths() {
         .lift(&int_value(&tower.base, [1, 1, 0, 0]))
         .unwrap();
     assert_encloses(
-        &lifted
-            .interval_over_source_box_with_witnesses(&[], None, false)
-            .unwrap(),
+        &lifted.interval_over_source_box(&[], None, false).unwrap(),
         &(real(1) + root_of(2)),
     );
 }
@@ -130,17 +130,22 @@ fn intervals_over_unwitnessed_axes_refine_and_shrink() {
         &(&coarse.upper - &coarse.lower),
     );
     // A box whose length differs from the tuple is refused.
-    assert!(value.interval_over_source_box(&[], Some(-64)).is_none());
+    assert_eq!(
+        value
+            .interval_over_source_box(&[], Some(-64), true)
+            .unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
     let box_sources = vec![cube_root_two()];
     assert_encloses(
         &value
-            .interval_over_source_box(&box_sources, Some(-64))
+            .interval_over_source_box(&box_sources, Some(-64), true)
             .unwrap(),
         &expected,
     );
     assert_eq!(
         value.sign_over_source_box(&box_sources),
-        strict_sign(&expected)
+        Classification::Decided(strict_sign(&expected))
     );
     // The tuple caches its refinement; its debug form names its axes.
     let base = base_arc(&field);
@@ -508,22 +513,16 @@ fn nonzero_certificates_refine_until_separation() {
         expected,
     );
     assert_eq!(
-        value
-            .sign_over_progressively_refined_source_box(&[invalid], 0..=512, true)
-            .unwrap(),
-        None
+        value.sign_over_progressively_refined_source_box(&[invalid], 0..=512, true),
+        Classification::Decided(None)
     );
     assert_eq!(
-        value
-            .sign_over_progressively_refined_source_box(&[cube_root_two()], 0..=512, false)
-            .unwrap(),
-        Some(expected)
+        value.sign_over_progressively_refined_source_box(&[cube_root_two()], 0..=512, false),
+        Classification::Decided(Some(expected))
     );
     assert_eq!(
-        value
-            .sign_over_progressively_refined_source_box(&[cube_root_two()], 3..=3, false)
-            .unwrap(),
-        None
+        value.sign_over_progressively_refined_source_box(&[cube_root_two()], 3..=3, false),
+        Classification::Decided(None)
     );
 }
 
@@ -1267,15 +1266,14 @@ fn supplied_boxes_must_select_the_values_own_ordered_roots() {
     let foreign = [cube_root_three()];
     for witnesses in [false, true] {
         assert_eq!(
-            value
-                .sign_over_progressively_refined_source_box(&foreign, 0..=64, witnesses)
-                .unwrap(),
-            None
+            value.sign_over_progressively_refined_source_box(&foreign, 0..=64, witnesses),
+            Classification::Decided(None)
         );
-        assert!(
+        assert_eq!(
             value
-                .interval_over_source_box_with_witnesses(&foreign, None, witnesses)
-                .is_none()
+                .interval_over_source_box(&foreign, None, witnesses)
+                .unwrap_err(),
+            UncertaintyReason::Unsupported
         );
     }
     for sources in [&foreign[..], &[][..]] {
@@ -1294,7 +1292,7 @@ fn supplied_boxes_must_select_the_values_own_ordered_roots() {
     .expect("the quartic has one root in the cubic isolator");
     assert_eq!(
         value.sign_over_source_box(&[alternative]),
-        Some(RealSign::Negative)
+        Classification::Decided(Some(RealSign::Negative))
     );
     let tuple = vec![cube_root_two(), cube_root_three()];
     let two_axis = RecursiveQuadraticField::base(
@@ -1306,9 +1304,16 @@ fn supplied_boxes_must_select_the_values_own_ordered_roots() {
     let constant = two_axis.constant(real(1)).unwrap();
     let mut swapped = tuple.clone();
     swapped.reverse();
-    assert!(constant.interval_over_source_box(&swapped, None).is_none());
+    assert_eq!(
+        constant
+            .interval_over_source_box(&swapped, None, true)
+            .unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
     assert_encloses(
-        &constant.interval_over_source_box(&tuple, None).unwrap(),
+        &constant
+            .interval_over_source_box(&tuple, None, true)
+            .unwrap(),
         &real(1),
     );
     let (_, zero) = hidden_extension_zero();

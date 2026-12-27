@@ -8678,15 +8678,7 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
 #[test]
 fn represented_chord_clip_preserves_refusal() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
-    let mut parameter = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
-    parameter.polynomial_coefficients = [1, 0, 0, -16, 0, 0, 64].map(Real::from).to_vec();
-    parameter.interval.lower = Real::from(-1);
-    parameter.interval.upper = Real::one();
-    parameter.interval.exact_root = None;
-    parameter.validation = hypersolve::validate_algebraic_root_representation(
-        &parameter,
-        hypersolve::PredicatePolicy::STRICT,
-    );
+    let parameter = crate::test_support::repeated_half_root();
     assert!(parameter.is_valid());
     let sign = |endpoint| represented_chord_parameter_difference_sign(&parameter, &endpoint);
     assert_eq!(

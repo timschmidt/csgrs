@@ -2116,7 +2116,9 @@ fn scalar_sign_evidence(
 }
 
 /// Sign a constructed scalar using its witness or bounds under the curve policy.
-/// Overlapping bounds whose endpoint comparisons decide proceed to represented-root ordering.
+/// When neither bound excludes zero, request certified root ordering.
+/// An inconclusive proof leaves the sign absent. Refused work or storage
+/// stops tangent construction before another sign is tried.
 fn represented_sign(
     value: &AlgebraicRootRepresentation,
     policy: &CurveContext,
@@ -2135,23 +2137,11 @@ fn represented_sign(
     } else if matches!(upper, Ordering::Less) {
         decided_after_work(Some(Ordering::Less))
     } else {
-        refined_represented_sign(value, policy)
+        let zero = decided!(crate::storage::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&Real::zero())
+        ));
+        crate::policy::optional_predicate(hypersolve::represented_order(value, &zero))
     }
-}
-
-/// Ask Hypersolve to order the selected scalar against a singleton at zero.
-fn refined_represented_sign(
-    value: &AlgebraicRootRepresentation,
-    policy: &CurveContext,
-) -> Classification<Option<Ordering>> {
-    let zero = decided!(crate::storage::coefficient_storage(
-        AlgebraicRootRepresentation::from_exact_value(&Real::zero())
-    ));
-    decided_after_work(
-        crate::bezier_algebraic_image::compare_algebraic_representations_with_policy(
-            value, &zero, policy,
-        ),
-    )
 }
 
 /// Map an absent scalar to construction failure and an available scalar with unknown sign to undecided.

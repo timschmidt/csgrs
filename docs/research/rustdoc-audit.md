@@ -62842,6 +62842,110 @@ Local evidence branch `rustdoc-point-root-20261227` at
 `docs/evidence/2026-12-27-point-root`
 (168 files, 1,652,078 bytes, digest `5c3daf538b3e8bd973d6d13aa19ef2cd35c7434a52d91faa73aa0bcff5a855aa`).
 
+## Selected root comparison and source boxes (27 December 2026)
+
+### Scope and reproduced failures
+
+Continued [the point selection review](#exact-point-equations-and-selected-tuples-27-december-2026)
+on `d9a4237617dabae74bfb9c329ae0c5484dd06f93` under P1, P4–P11,
+P14, P17–P20 and P35–P37. Reviewed the comparison and source box paths
+in the 21 Rust files listed in the patch, including their direct tests
+and benchmark calls. The [migration](../MIGRATIONS.md#selected-root-comparison-and-source-boxes-2026-12-27)
+covers the removed entry points and changed return types. Checked all
+tracked Rust sources for the retired names.
+
+The only root of (8x³−1)² in (−1,1] is 1/2. Refusing a comparison row
+against zero produced `StorageUnavailable` in Hypersolve and absence in
+the curve adapter. Retrying gave strict greater order. The original
+coordinate and adjacency paths reported `Ordering` and `RealSign`,
+the tangent path returned a decided absence and direct storage failure
+at a point projection became `Predicate`.
+
+For x(x⁵−2) on (0,2] and x⁵−2 on (1,2], the excluded zero leaves the
+same positive fifth root. Refusing seven rational references during
+base comparison allowed a nonzero certificate to return positive one
+from the original field. The value is correct but that fallback
+concealed the refusal.
+
+### Authority and permanent regressions
+
+Hypersolve `represented_root.rs` supplies strict classified order.
+In `recursive_quadratic_field.rs`, follow parent links to check each
+ordered axis before enclosing a value. An unsupported tuple can still
+decline the interval proof. Work and storage failures stop the proof.
+The five field queries in `root_order_supplied_box_refusal` check that
+distinction and retry with one and projected zero. Both witness choices
+pin 55 rational comparisons and 30 common scales for the combined run,
+with no approximation events. The progressive schedule also exercises
+refusal of both outer tables.
+
+Hypercurve retains scalar witness comparisons under the active policy.
+For isolators, coordinate, shared parameter, tangent, chord projection,
+adjacency and rational Bézier image proofs now preserve classified
+order through their callers. Point equality checks y after an x
+mismatch. Adjacency and candidate replay retain their earlier x-first
+shortcuts. The five curve `root_order_` tests cover both axes, projection
+errors, coordinates, tangents and directed adjacency. The monotone
+contact test refuses tuple and coefficient workspaces, checks the empty
+cache after denial, then reuses three steps on the original and reversed
+cube-root bracket.
+
+A separate release failure reproduced on the parent in
+`sturm_square_root_endpoint_and_witness_retry`. Mapping the selected
+upper endpoint of (x³−1)² to its negative square root needs a point
+after reversing ownership. Debug assertions replay it in
+`canonical_linear_value_representation` and `transformed_exact_root`.
+One independent validation took two zero constructions and five
+rational comparisons. The test pins 81 and 51 with debug assertions,
+77 and 41 without, retaining the positive branch and both witness
+counts.
+
+### Evidence and limits
+
+- Across seven selector pairs, two curve predicates and both policies,
+  28 optimized observations matched the parent on results, certainty,
+  dispatch and warmed allocation counts and bytes. Four field controls
+  matched on intervals, signs, policy observations and dispatch. No
+  timing, peak storage, artifact size or general closure claim follows.
+- Passed 1,179 Hypersolve tests and 48 doctests across the three crates.
+  After the test correction, repeated all 187 tensor storage tests in
+  debug and 303 tests in release across three solver suites. Passed
+  671 selected release Hypercurve tests and 21 Hyperpath tests. Reran
+  the ignored independent-source join separately on each revision.
+  Both returned `Uncertain(Unsupported)` for an expected zero.
+- Passed all-feature all-target Clippy with warnings denied in both
+  modified crates, workspace formatting, and all-feature checks of
+  Hyperbrep, Hyperpath and csgrs. The same unused manifest dependencies
+  `csgrs-wasm-docs` and `doc-image-embed` warned on both revisions.
+  Full CI was waived for this session.
+- Private inventories of Hypersolve, Hypercurve and Hyperpath covered
+  23,436 declarations, 1,554 named re-exports, 409 authored trait
+  members and 6,970 fields. Checked public and private links and derived
+  methods, five test views and 24 private and six public contract passages.
+  All 4,530 registrations across 14 native targets had expanded docs.
+  Removing the six new test comments in scratch expansions exposed
+  exactly those gaps. Default Rust 1.95 and all-feature WASI each passed
+  26 selected tests and private links. Their three test inventories
+  matched 3,441 and 3,551 registrations respectively.
+- The repository scan found literal docs on 1,253 block locals and
+  100,855 of 102,634 declarations. The rest resolve to 1,776 module
+  bodies and three included READMEs. Refreshed 12 lexical interval
+  inventories from 159 to 158 entries, preserving historical records.
+  These inventories do not establish repository-wide semantic review.
+
+A further probe refused seven Real coefficients on the repeated half
+root. `refine_source_bounds` reported storage failure, while
+`RepresentedRootRefinement::refine_to(8)` returned the original root
+and advanced to an exact half on retry. The progressive field schedule
+still uses this owner. Also open are the unchecked polynomial copy and
+discarded linear lookup errors in `certified_parameter_representation`,
+retained evidence clones, scalar allocations and shared cache ownership.
+
+Local evidence branch `rustdoc-root-order-20261227` at
+`c37530a1e405669e59bfb36daf0509820f4e74aa` retains
+`docs/evidence/2026-12-27-root-order`
+(102 files, 895,900 bytes, digest `58e5161f11509aa33d92b9658f389ae609f44af83f160f654859bb0edd626c4a`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62856,12 +62960,13 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [point selection](#exact-point-equations-and-selected-tuples-27-december-2026)
-through the reproduced storage refusal in selected root comparison.
-Check coordinate equality, linear projections, tangent order and
-arrangement consumers before any alternate proof. Exercise the
-isolated parameter row, exact linear witness lookup, represented
-evidence clones and remaining refinement fallbacks.
+Follow [selected root comparison](#selected-root-comparison-and-source-boxes-27-december-2026)
+through the reproduced refusal in `RepresentedRootRefinement::refine_to`.
+Audit the 89 method matches and 31 `refined_represented_root` references
+for fallbacks and unchecked copies, starting at the progressive field
+schedule. Check independent-source field joins separately. Exercise
+the isolated parameter row, exact linear witness lookup and retained
+evidence clones.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

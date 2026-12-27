@@ -330,11 +330,12 @@ fn secant(trim: bool, reverse: bool, finite: bool) {
                 &policy,
             ));
             for (actual, value) in coordinates.iter().zip([expected.clone(), r!(3 / 5)]) {
-                assert!(
-                    represented_roots_strictly_equal(
+                assert_eq!(
+                    represented_order(
                         actual,
                         &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
                     ),
+                    Classification::Decided(std::cmp::Ordering::Equal),
                     "expected {value:?}, got {actual:?}"
                 );
             }
@@ -412,11 +413,12 @@ fn check_interpolation(chord: &BezierAlgebraicChord2) {
                 &policy,
             ));
             for (actual, value) in coordinates.iter().zip([expected, Real::from(3)]) {
-                assert!(
-                    represented_roots_strictly_equal(
+                assert_eq!(
+                    represented_order(
                         actual,
                         &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
                     ),
+                    Classification::Decided(std::cmp::Ordering::Equal),
                     "expected {value:?}, got {actual:?}"
                 );
             }
@@ -436,10 +438,13 @@ fn qualified_interpolation() {
         )
     });
     for (coordinate, value) in coordinates.iter().zip([Real::zero(), Real::one()]) {
-        assert!(represented_roots_strictly_equal(
-            coordinate,
-            &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
-        ));
+        assert_eq!(
+            represented_order(
+                coordinate,
+                &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
+            ),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
     }
 }
 
@@ -523,10 +528,13 @@ fn finite_speed() {
     let (_, speed) = qualified_replay(|| {
         represented_chord_direction_speed(&chord, &CurveContext::APPROXIMATE_512)
     });
-    assert!(represented_roots_strictly_equal(
-        &speed,
-        &AlgebraicRootRepresentation::from_exact_value(&Real::from(6)).unwrap()
-    ));
+    assert_eq!(
+        represented_order(
+            &speed,
+            &AlgebraicRootRepresentation::from_exact_value(&Real::from(6)).unwrap()
+        ),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
 }
 
 /// The restricted chord has length two but follows a length-six support.
@@ -547,10 +555,13 @@ fn support_speed() {
     let ([dx, _], speed) =
         qualified_replay(|| represented_chord_support_direction_speed(&cut.reversed(), &policy));
     for (component, value) in [(dx, -6), (speed, 6)] {
-        assert!(represented_roots_strictly_equal(
-            &component,
-            &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
-        ));
+        assert_eq!(
+            represented_order(
+                &component,
+                &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
+            ),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
     }
 }
 
@@ -567,7 +578,10 @@ fn known_speed() {
             &CurveContext::APPROXIMATE_512,
         )
     });
-    assert!(represented_roots_strictly_equal(&tensor.speed, &speed));
+    assert_eq!(
+        represented_order(&tensor.speed, &speed),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
 }
 
 /// A cached eastward direction gives the northward unit normal.
@@ -582,10 +596,13 @@ fn unit_direction() {
         )
     });
     for (component, value) in [(x, 0), (y, 1)] {
-        assert!(represented_roots_strictly_equal(
-            &component,
-            &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
-        ));
+        assert_eq!(
+            represented_order(
+                &component,
+                &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
+            ),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
     }
 }
 

@@ -203,7 +203,7 @@ fn close_root_comparison_spends_one_budget_in_either_policy() {
                 refinements: 32,
                 promotions: 1,
             },
-            || compare_algebraic_representations_with_policy(&left, &right, &policy),
+            || algebraic_coordinates_equal(&left, &right, &policy),
         );
         assert_eq!(
             outcome
@@ -211,9 +211,40 @@ fn close_root_comparison_spends_one_budget_in_either_policy() {
                 .expect("one solver pass fits")
                 .certified()
                 .unwrap(),
-            None
+            Classification::Decided(None)
         );
         assert_eq!(outcome.usage.refinements, 32);
         assert_eq!(outcome.usage.promotions, 1);
+    }
+}
+
+/// The selected root 1/2 exceeds zero. Refusing its common-root proof
+/// must stop comparison before any alternate sign or approximate terminal.
+#[test]
+fn root_order_coordinate_refusal() {
+    let half = crate::test_support::repeated_half_root();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            crate::policy::resolve_certified_value(&policy, |context| {
+                compare_root_representation_to_real(&half, &Real::zero(), context)
+            })
+        };
+        let stopped = crate::bezier_offset::refuse_comparison_row(query);
+        assert_eq!(
+            stopped.value,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(stopped.certainty, CurveCertainty::Certified);
+        let denied = hypersolve::work_budget::with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                query().value,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            crate::test_support::certified(query()),
+            Classification::Decided(Ordering::Greater)
+        );
     }
 }

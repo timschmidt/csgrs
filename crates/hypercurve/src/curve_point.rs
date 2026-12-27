@@ -357,15 +357,35 @@ impl CurvePoint2 {
     }
 
     /// Carry a failed projection into a point predicate. A projection may
-    /// report resource denial after its own work scope has already ended.
+    /// report storage directly or carry a resource reason from a completed
+    /// work scope. Both must stop the comparison before another projection.
     /// Other errors leave the predicate undecided.
     fn point_classification<T>(answer: CurveResult<Classification<T>>) -> Classification<T> {
         crate::policy::classification_after_work(answer.unwrap_or_else(|error| {
             Classification::Uncertain(match error {
+                crate::CurveError::StorageUnavailable => UncertaintyReason::StorageUnavailable,
                 crate::CurveError::UncertainFiniteCurveProjection { reason } => reason,
                 _ => UncertaintyReason::Predicate,
             })
         }))
+    }
+
+    /// Compare represented x and y in that order, including y after a
+    /// geometric decline or mismatch on x. A refusal stops immediately.
+    /// Otherwise a single differing coordinate separates the points.
+    fn same_represented_coordinates(
+        first: [&AlgebraicRootRepresentation; 2],
+        second: [&AlgebraicRootRepresentation; 2],
+        policy: &CurveContext,
+    ) -> Classification<bool> {
+        use crate::bezier_arrangement::represented_roots_equal;
+        let x = decided!(represented_roots_equal(first[0], second[0], policy));
+        let y = decided!(represented_roots_equal(first[1], second[1], policy));
+        match (x, y) {
+            (Some(false), _) | (_, Some(false)) => Classification::Decided(false),
+            (Some(true), Some(true)) => Classification::Decided(true),
+            _ => Classification::Uncertain(UncertaintyReason::RealSign),
+        }
     }
 
     /// Compare both cardinal projections. Either strict inequality separates the
@@ -570,14 +590,7 @@ impl CurvePoint2 {
                         Classification::Uncertain(UncertaintyReason::Unsupported)
                     };
                 };
-                match (
-                    crate::bezier_arrangement::represented_roots_equal(first_x, second_x, policy),
-                    crate::bezier_arrangement::represented_roots_equal(first_y, second_y, policy),
-                ) {
-                    (Some(false), _) | (_, Some(false)) => Classification::Decided(false),
-                    (Some(true), Some(true)) => Classification::Decided(true),
-                    _ => Classification::Uncertain(UncertaintyReason::RealSign),
-                }
+                Self::same_represented_coordinates([first_x, first_y], [second_x, second_y], policy)
             }
             (Self(CurvePointData2::Exact(exact)), Self(CurvePointData2::Algebraic(algebraic)))
             | (Self(CurvePointData2::Algebraic(algebraic)), Self(CurvePointData2::Exact(exact))) => {
@@ -603,14 +616,7 @@ impl CurvePoint2 {
                 let exact_y = decided!(crate::storage::coefficient_storage(
                     AlgebraicRootRepresentation::from_exact_value(exact.y())
                 ));
-                match (
-                    crate::bezier_arrangement::represented_roots_equal(x, &exact_x, policy),
-                    crate::bezier_arrangement::represented_roots_equal(y, &exact_y, policy),
-                ) {
-                    (Some(false), _) | (_, Some(false)) => Classification::Decided(false),
-                    (Some(true), Some(true)) => Classification::Decided(true),
-                    _ => Classification::Uncertain(UncertaintyReason::RealSign),
-                }
+                Self::same_represented_coordinates([x, y], [&exact_x, &exact_y], policy)
             }
             (
                 Self(CurvePointData2::AlgebraicChordPair(first)),
@@ -650,6 +656,66 @@ impl CurvePoint2 {
             | (other, Self(CurvePointData2::Similarity(point))) => {
                 point.same_point_evidence(other, policy)
             }
+        }
+    }
+}
+
+/// Direct and wrapped storage errors must both stop a point projection.
+/// Other construction failures retain the ordinary predicate decline.
+#[test]
+fn root_order_projection_refusal() {
+    for error in [
+        crate::CurveError::StorageUnavailable,
+        crate::CurveError::UncertainFiniteCurveProjection {
+            reason: UncertaintyReason::StorageUnavailable,
+        },
+    ] {
+        assert_eq!(
+            CurvePoint2::point_classification::<bool>(Err(error)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    assert_eq!(
+        CurvePoint2::point_classification::<bool>(Err(crate::CurveError::InvalidBezierParameter)),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+}
+
+/// Either axis can separate the points, but neither mismatch permits
+/// swallowing a refusal from a comparison the point proof requested.
+#[test]
+fn root_order_axis_refusal() {
+    use crate::Real;
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
+    let half = crate::test_support::repeated_half_root();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for pair in [[&half, &one], [&one, &half]] {
+            let run = || CurvePoint2::same_represented_coordinates(pair, [&zero, &zero], &policy);
+            assert_eq!(
+                crate::bezier_offset::refuse_comparison_row(run),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(run(), Classification::Decided(false));
+        }
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            let equal = trace::with_recording(|| {
+                crate::bezier_arrangement::represented_roots_equal(&half, &zero, &policy)
+            });
+            assert_eq!(equal, Classification::Decided(Some(false)));
+            let snapshot = trace::take_trace();
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                20
+            );
+            assert_eq!(
+                snapshot.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                1
+            );
+            assert_eq!(snapshot.correlation_summary().approximation_events, 0);
         }
     }
 }

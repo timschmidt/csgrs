@@ -901,18 +901,6 @@ pub fn represented_dense_value_refined(
     )
 }
 
-/// Proves equality of two selected algebraic numbers even when their defining
-/// eliminants differ. This is STRICT construction evidence: a shared isolated
-/// polynomial root or an exactly signed algebraic difference is required.
-/// False includes an unavailable proof and cannot establish inequality.
-/// Use [`represented_order`] to distinguish a refused comparison.
-pub fn represented_roots_strictly_equal(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
-) -> bool {
-    represented_strict_order(left, right) == Some(Ordering::Equal)
-}
-
 /// Optional projection of [`represented_tensor_coordinates`]. Any failure,
 /// including denied work or storage, yields `None`. Use the classified
 /// query when deciding whether another construction may be attempted.
@@ -1132,15 +1120,6 @@ fn represented_tensor_nested_value_refined(
             ))
         },
     )
-}
-
-/// Optional projection of [`represented_order`]. Invalid evidence, an open
-/// comparison and a resource refusal all yield `None`.
-pub fn represented_strict_order(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
-) -> Option<Ordering> {
-    strict_order_for_proof(left, right).ok().flatten()
 }
 
 /// Allow another proof only when no order was found without a resource stop.

@@ -208,3 +208,19 @@ fn refused_field_calculation() {
         assert_eq!(result, Classification::Uncertain(BudgetExhausted));
     });
 }
+
+/// The isolator of 1/2 straddles zero. Refusing the comparison must
+/// stop tangent ordering before it reports a missing sign.
+#[test]
+fn root_order_tangent_refusal() {
+    let half = crate::test_support::repeated_half_root();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let sign = || super::represented_sign(&half, &policy);
+        assert_eq!(
+            crate::bezier_offset::refuse_comparison_row(sign),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        after_denial(|| assert_eq!(sign(), Classification::Uncertain(BudgetExhausted)));
+        assert_eq!(decided(sign()), Some(Ordering::Greater));
+    }
+}

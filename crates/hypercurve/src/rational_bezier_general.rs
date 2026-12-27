@@ -4037,7 +4037,10 @@ impl RationalBezier2 {
                     incomplete = true;
                     continue;
                 };
-                match candidate_points_equal(first_replay, second_replay, policy) {
+                match decided!(
+                    candidate_points_equal(first_replay, second_replay, policy),
+                    Ok
+                ) {
                     Some(true) => decided!(
                         record(first_index, second_index, first_replay.evidence.clone())?,
                         Ok
@@ -6445,15 +6448,15 @@ fn unique_point_incidence_parameter(
 
 /// Compare x before y so a decided x mismatch excludes the pair immediately.
 /// An undecided x leaves the caller free to try enclosures or source incidence.
+/// A refusal on either axis stops replay before any geometric fallback.
 fn candidate_points_equal(
     first: &CandidatePointReplay,
     second: &CandidatePointReplay,
     policy: &CurveContext,
-) -> Option<bool> {
-    match algebraic_coordinates_equal(&first.x, &second.x, policy) {
-        Some(false) => return Some(false),
+) -> Classification<Option<bool>> {
+    match decided!(algebraic_coordinates_equal(&first.x, &second.x, policy)) {
         Some(true) => {}
-        None => return None,
+        other => return Classification::Decided(other),
     }
     algebraic_coordinates_equal(&first.y, &second.y, policy)
 }
@@ -8344,7 +8347,10 @@ mod tests {
         stale.x.interval.upper = Real::one();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (first, second) in [(&origin, &stale), (&stale, &origin)] {
-                assert_eq!(candidate_points_equal(first, second, &policy), None);
+                assert_eq!(
+                    candidate_points_equal(first, second, &policy),
+                    Classification::Decided(None)
+                );
                 assert!(!candidate_point_representations_disjoint(
                     first, second, &policy
                 ));

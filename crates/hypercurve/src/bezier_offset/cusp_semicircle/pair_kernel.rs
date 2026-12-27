@@ -3153,15 +3153,7 @@ fn represented_frame_translation_stops() {
         unit_radial: [exact(&Real::one()), exact(&Real::zero())],
         signed_radius: Real::one(),
     };
-    let mut half = exact(&Real::zero());
-    half.polynomial_coefficients = [1, 0, 0, -16, 0, 0, 64].map(Real::from).to_vec();
-    half.interval.lower = Real::from(-1);
-    half.interval.upper = Real::one();
-    half.interval.exact_root = None;
-    half.validation = hypersolve::validate_algebraic_root_representation(
-        &half,
-        hypersolve::PredicatePolicy::STRICT,
-    );
+    let half = crate::test_support::repeated_half_root();
     assert!(half.has_valid_local_evidence());
     let first = frame(half);
     let second = frame(exact(&Real::zero()));

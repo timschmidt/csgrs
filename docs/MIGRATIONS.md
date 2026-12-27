@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected root comparison and source boxes (2026-12-27)
+
+Use `hypersolve::represented_order(left, right)` in place of
+`represented_strict_order`. For equality, replace
+`represented_roots_strictly_equal` with
+`represented_order(left, right).map(Ordering::is_eq)`. Only
+`Classification::Decided(false)` proves a mismatch. Propagate work and
+storage failures before considering another proof.
+
+For a `RecursiveQuadraticValue`, call
+`interval_over_source_box(sources, precision, use_real_witnesses)`.
+Pass `true` for the former two-argument behavior. Pass the previous
+third argument when replacing `interval_over_source_box_with_witnesses`.
+Handle `Result<RealInterval, UncertaintyReason>` before using the bounds.
+
+Both `sign_over_source_box` and
+`sign_over_progressively_refined_source_box` return
+`Classification<Option<RealSign>>`. A decided `None` permits further
+proof. A refused comparison, allocation or work charge reported by
+these queries must stop the caller.
+
 ## Exact point equations (2026-12-27)
 
 `hypersolve::AlgebraicRootRepresentation::from_exact_value(&value)`

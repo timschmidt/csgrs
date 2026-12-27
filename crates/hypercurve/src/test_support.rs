@@ -324,3 +324,23 @@ pub(crate) fn polynomial_graph(rows: &[&[i32]]) -> crate::Curve2 {
 pub(crate) fn polynomial_diagonal() -> crate::Curve2 {
     polynomial_graph(&[&[0, 1], &[-1]])
 }
+
+/// Select 1/2 as the only real zero of (1−8t³)² in (−1,1].
+/// Omit the scalar witness so comparison with zero reaches the shared
+/// root proof and its seven-entry coefficient table.
+pub(crate) fn repeated_half_root() -> hypersolve::AlgebraicRootRepresentation {
+    use crate::Real;
+    let mut parameter =
+        hypersolve::AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    parameter.polynomial_coefficients = [1, 0, 0, -16, 0, 0, 64].map(Real::from).to_vec();
+    parameter.interval.lower = Real::from(-1);
+    parameter.interval.upper = Real::one();
+    parameter.interval.exact_root = None;
+    parameter.validation = hypersolve::validate_algebraic_root_representation(
+        &parameter,
+        hypersolve::PredicatePolicy::STRICT,
+    );
+    assert!(parameter.is_valid());
+    assert!(parameter.has_valid_local_evidence());
+    parameter
+}

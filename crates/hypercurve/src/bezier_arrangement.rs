@@ -1743,6 +1743,43 @@ mod endpoint_adjacency_tests {
         }
     }
 
+    /// A represented end at (1/2,0) precedes a start at the origin in
+    /// storage order only. After refusal, retry with that start and
+    /// then with an independently selected exact half.
+    #[test]
+    fn root_order_adjacency_refusal() {
+        let mut endpoints = [endpoint(0), endpoint(1)];
+        endpoints[0].end = Some(RetainedEndpointKey::Algebraic {
+            x: Box::new(crate::test_support::repeated_half_root()),
+            y: Box::new(AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap()),
+        });
+        for x in [Real::zero(), crate::test_support::ratio(1, 2)] {
+            endpoints[1].start = Some(RetainedEndpointKey::Exact(Box::new(Point2::new(
+                x.clone(),
+                Real::zero(),
+            ))));
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let graph = || retained_tangent_adjacency(&endpoints, &policy);
+                if x == Real::zero() {
+                    assert_eq!(
+                        crate::bezier_offset::refuse_comparison_row(graph),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                }
+                crate::test_support::after_denial(|| {
+                    assert_eq!(
+                        graph(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )
+                });
+                let (edges, counts) = crate::test_support::decided(graph());
+                let joined = x != Real::zero();
+                assert_eq!(edges, [if joined { vec![1] } else { vec![] }, vec![]]);
+                assert_eq!(counts, [0, usize::from(joined)]);
+            }
+        }
+    }
+
     /// Growing past the rational-key index threshold must preserve an edge from
     /// an algebraic endpoint with a topology ID to a matching unlabelled start.
     #[test]
@@ -2975,7 +3012,8 @@ impl RetainedEndpointKey {
 
 /// Use paired vertex IDs before requesting either position. Otherwise compare x before y.
 /// A missing position leaves incidence unresolved. A deferred construction that declines
-/// propagates its uncertainty, and an undecided coordinate comparison reports a sign blocker.
+/// preserves its uncertainty. Only an ordinary comparison decline becomes
+/// a sign blocker. Work and storage failures stop adjacency construction.
 fn retained_endpoints_equal(
     left_topology_vertex: Option<usize>,
     left: Option<&RetainedEndpointKey>,
@@ -2990,7 +3028,10 @@ fn retained_endpoints_equal(
         return Err(UncertaintyReason::Boundary);
     };
     let equal_root = |first: &AlgebraicRootRepresentation, second: &AlgebraicRootRepresentation| {
-        represented_roots_equal(first, second, policy).ok_or(UncertaintyReason::RealSign)
+        match represented_roots_equal(first, second, policy) {
+            Classification::Decided(equal) => equal.ok_or(UncertaintyReason::RealSign),
+            Classification::Uncertain(reason) => Err(reason),
+        }
     };
     match (left.position()?, right.position()?) {
         (EndpointPosition::Native(left), EndpointPosition::Native(right)) => {
@@ -3024,13 +3065,16 @@ fn retained_endpoints_equal(
 /// Compare coordinate values for arrangement connectivity. Identical records
 /// share the result of one strict local replay. Distinct records can still
 /// select the same value through point witnesses or a represented-root proof.
+/// No evidence permits another proof. Resource failure forbids fallback.
 pub(crate) fn represented_roots_equal(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: &CurveContext,
-) -> Option<bool> {
+) -> Classification<Option<bool>> {
     if left == right {
-        return left.has_valid_local_evidence().then_some(true);
+        return crate::policy::classify_with_work(|| {
+            Classification::Decided(left.has_valid_local_evidence().then_some(true))
+        });
     }
     crate::bezier_algebraic_image::algebraic_coordinates_equal(left, right, policy)
 }

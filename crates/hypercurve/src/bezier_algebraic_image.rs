@@ -16,11 +16,7 @@ use hypersolve::{
     arithmetic_algebraic_root_representations,
 };
 use hypersolve::{
-    AlgebraicRootComparisonStatus, AlgebraicRootRefinementComparisonConfig,
-    compare_algebraic_root_representations_by_difference,
-};
-use hypersolve::{
-    AlgebraicRootRationalImageStatus, transform_algebraic_root_rational_image,
+    AlgebraicRootRationalImageStatus, represented_order, transform_algebraic_root_rational_image,
     transform_algebraic_root_rational_images, validate_algebraic_root_representation,
 };
 /// Project derivative sequences for the conic, general and selected-field evaluators.
@@ -149,7 +145,8 @@ impl BezierAlgebraicRationalCoordinateImage {
     /// succeed before a point witness or a root in (lower, upper] can decide
     /// the comparison. Those scalar predicates use the curve policy. The
     /// fallback uses certified represented-root ordering. If neither path
-    /// supplies an order, the result is uncertain.
+    /// supplies an order, the result is uncertain. Denied work and refused
+    /// comparison rows retain their resource reason before any retry.
     pub fn compare_to_real(
         &self,
         value: &Real,
@@ -352,7 +349,9 @@ mod policy_tests {
             ),
         ] {
             let outcome = crate::policy::resolve_certified_value(&policy, |context| {
-                super::algebraic_coordinates_equal(&first, &second, context)
+                crate::test_support::decided(super::algebraic_coordinates_equal(
+                    &first, &second, context,
+                ))
             });
             assert_eq!(outcome.value, expected);
             assert_eq!(outcome.certainty, certainty);
@@ -780,51 +779,27 @@ fn compare_root_representation_to_real(
     let exact = decided!(crate::storage::coefficient_storage(
         AlgebraicRootRepresentation::from_exact_value(value)
     ));
-    compare_algebraic_representations_with_policy(representation, &exact, policy)
-        .map(crate::Classification::Decided)
-        .unwrap_or(crate::Classification::Uncertain(
-            crate::UncertaintyReason::Ordering,
-        ))
+    represented_order(representation, &exact)
 }
 
-/// Compare explicit point witnesses under the curve policy after replaying both
-/// selections strictly. The interval path delegates replay and ordering to
-/// Hypersolve. None leaves equality unresolved, including invalid local evidence.
+/// Compare two point witnesses under the curve policy after strict local
+/// replay. For an interval selector, Hypersolve compares the roots using
+/// certified predicates only. An invalid selection or an unresolved order
+/// yields no equality evidence. A work or storage refusal stops the caller.
 pub(crate) fn algebraic_coordinates_equal(
     first: &AlgebraicRootRepresentation,
     second: &AlgebraicRootRepresentation,
     policy: &CurveContext,
-) -> Option<bool> {
+) -> Classification<Option<bool>> {
     if let (Some(left), Some(right)) = (first.exact_point_witness(), second.exact_point_witness()) {
-        if !first.has_valid_local_evidence() || !second.has_valid_local_evidence() {
-            return None;
-        }
-        return compare_reals(left, right, policy).map(Ordering::is_eq);
+        return crate::policy::classify_with_work(|| {
+            if !first.has_valid_local_evidence() || !second.has_valid_local_evidence() {
+                return Classification::Decided(None);
+            }
+            Classification::Decided(compare_reals(left, right, policy).map(Ordering::is_eq))
+        });
     }
-    compare_algebraic_representations_with_policy(first, second, policy).map(Ordering::is_eq)
-}
-
-/// Return the certified ordering of two selected roots when Hypersolve can decide it.
-/// The solver restricts both policies to certified predicates. Run its refinement
-/// and difference construction once against the caller's work budget.
-pub(crate) fn compare_algebraic_representations_with_policy(
-    first: &AlgebraicRootRepresentation,
-    second: &AlgebraicRootRepresentation,
-    policy: &CurveContext,
-) -> Option<Ordering> {
-    let evidence = compare_algebraic_root_representations_by_difference(
-        first,
-        second,
-        AlgebraicRootRefinementComparisonConfig {
-            policy: policy.predicate_policy(),
-            ..AlgebraicRootRefinementComparisonConfig::default()
-        },
-    );
-    match evidence.comparison.status {
-        AlgebraicRootComparisonStatus::Compared
-        | AlgebraicRootComparisonStatus::SameRepresentation => evidence.comparison.ordering,
-        _ => None,
-    }
+    optional_predicate(represented_order(first, second).map(Ordering::is_eq))
 }
 
 /// Construct one exact arithmetic result using the active curve policy.
@@ -2023,10 +1998,13 @@ fn shared_image_parameter<'a>(
             }
             (Some(first), None) => {
                 let representation = parameter_representation(first, policy);
-                if crate::bezier_arrangement::represented_roots_equal(
-                    &representation,
-                    second_root,
-                    policy,
+                if decided!(
+                    crate::bezier_arrangement::represented_roots_equal(
+                        &representation,
+                        second_root,
+                        policy,
+                    ),
+                    Ok
                 ) != Some(true)
                 {
                     return Ok(Classification::Decided(None));
@@ -2035,10 +2013,13 @@ fn shared_image_parameter<'a>(
             }
             (None, Some(second)) => {
                 let representation = parameter_representation(second, policy);
-                if crate::bezier_arrangement::represented_roots_equal(
-                    first_root,
-                    &representation,
-                    policy,
+                if decided!(
+                    crate::bezier_arrangement::represented_roots_equal(
+                        first_root,
+                        &representation,
+                        policy,
+                    ),
+                    Ok
                 ) != Some(true)
                 {
                     return Ok(Classification::Decided(None));

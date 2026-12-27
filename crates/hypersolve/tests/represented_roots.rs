@@ -687,22 +687,43 @@ fn nested_intervals_reject_stale_and_nonunit_radical_evidence() {
 #[test]
 fn strict_orders_and_equality_follow_the_selected_values() {
     let (s2, s3) = (sqrt2(), sqrt3());
-    assert_eq!(represented_strict_order(&s2, &s3), Some(Ordering::Less));
-    assert_eq!(represented_strict_order(&s3, &s2), Some(Ordering::Greater));
-    assert_eq!(represented_strict_order(&s2, &s2), Some(Ordering::Equal));
     assert_eq!(
-        represented_strict_order(&s2, &exact(&sqrt(2))),
-        Some(Ordering::Equal)
+        represented_order(&s2, &s3),
+        Classification::Decided(Ordering::Less)
     );
     assert_eq!(
-        represented_strict_order(&cbrt2(), &exact(&q(5, 4))),
-        Some(Ordering::Greater)
+        represented_order(&s3, &s2),
+        Classification::Decided(Ordering::Greater)
+    );
+    assert_eq!(
+        represented_order(&s2, &s2),
+        Classification::Decided(Ordering::Equal)
+    );
+    assert_eq!(
+        represented_order(&s2, &exact(&sqrt(2))),
+        Classification::Decided(Ordering::Equal)
+    );
+    assert_eq!(
+        represented_order(&cbrt2(), &exact(&q(5, 4))),
+        Classification::Decided(Ordering::Greater)
     );
 
-    assert!(represented_roots_strictly_equal(&s2, &sqrt2_from_cubic()));
-    assert!(represented_roots_strictly_equal(&s2, &exact(&sqrt(2))));
-    assert!(!represented_roots_strictly_equal(&s2, &s3));
-    assert!(!represented_roots_strictly_equal(&s2, &negative_sqrt2()));
+    assert_eq!(
+        represented_order(&s2, &sqrt2_from_cubic()),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
+    assert_eq!(
+        represented_order(&s2, &exact(&sqrt(2))),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
+    assert_eq!(
+        represented_order(&s2, &s3).map(Ordering::is_eq),
+        Classification::Decided(false)
+    );
+    assert_eq!(
+        represented_order(&s2, &negative_sqrt2()),
+        Classification::Decided(Ordering::Greater)
+    );
 }
 
 /// Check strict signs even when both isolators straddle zero.
@@ -751,15 +772,14 @@ fn undecidable_exact_zeroes_have_no_strict_order_or_sign() {
         Classification::Uncertain(UncertaintyReason::Ordering)
     );
     assert_eq!(
-        represented_strict_order(&value, &exact(&Real::zero())),
-        None
+        represented_order(&value, &exact(&Real::zero())).map(Ordering::is_eq),
+        Classification::Uncertain(UncertaintyReason::Ordering)
     );
     assert_eq!(represented_strict_sign(&value), None);
-    // `false` means no STRICT equality proof, not a proof of inequality.
-    assert!(!represented_roots_strictly_equal(
-        &value,
-        &exact(&Real::zero())
-    ));
+    assert_eq!(
+        represented_order(&exact(&Real::zero()), &value).map(Ordering::is_eq),
+        Classification::Uncertain(UncertaintyReason::Ordering)
+    );
 }
 
 /// A cached point with a different live equation cannot contribute either a

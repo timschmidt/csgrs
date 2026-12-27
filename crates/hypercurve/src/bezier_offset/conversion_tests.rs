@@ -3,7 +3,7 @@
 //! factor panic if construction fails. Individual tests distinguish expected
 //! uncertainty and resource refusals from geometric results.
 
-use hypersolve::{algebraic_root_affine_relation, represented_roots_strictly_equal};
+use hypersolve::algebraic_root_affine_relation;
 
 /// A quadratic with weights 1, −1, 1 has a double weight zero at 1/2.
 /// Retain the boundary refusal even when an alternate point evaluator exists.
@@ -4043,7 +4043,7 @@ fn retained_real_witnesses_collapse_recursive_source_box_coefficients() {
         .exact_real_value_with_retained_witnesses()
         .expect("the retained witnesses must evaluate the recursive value");
     let interval = value
-        .interval_over_source_box_with_witnesses(&[source], Some(-64), true)
+        .interval_over_source_box(&[source], Some(-64), true)
         .expect("the retained witnesses must enclose the recursive value");
 
     assert_eq!(interval.lower, exact);
@@ -26647,7 +26647,7 @@ fn recursive_polynomial_order_distinguishes_a_root_just_outside_the_bracket() {
 }
 
 /// The diagonal from (α, 0) to (α+1, 1) meets (t, 0) at α³ = 1/2.
-/// A budget covering the midpoint but refusing source refinement must leave
+/// Refusing the source or coefficient table, or denying source refinement after the midpoint, must leave
 /// the shared contact ready to prepare its coefficient enclosures on retry.
 #[test]
 fn monotone_contact_retries_interrupted_interval_preparation() {
@@ -26704,6 +26704,28 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
             RealSign::Negative,
             &policy,
         ));
+        let authority = root.monotone_authority().unwrap();
+        let prepare = || authority.prepared_interval_system();
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(
+                authority.system.base.sources.len(),
+                prepare
+            ),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<RealInterval, _>(
+                authority.system.incidence.rational.len(),
+                prepare
+            ),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        {
+            let state = authority.refinement_cache.lock().unwrap();
+            assert!(!state.interval_system_attempted);
+            assert!(state.interval_system.is_none());
+            assert_eq!(state.steps, 0);
+        }
         let limited = with_budget(
             WorkBudget {
                 refinements: 1,
@@ -35155,7 +35177,10 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
         root.polynomial_coefficients.len(),
         factored.polynomial_coefficients.len(),
     );
-    assert!(represented_roots_strictly_equal(&root, &factored));
+    assert_eq!(
+        represented_order(&root, &factored),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
 
     let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
@@ -43847,11 +43872,11 @@ fn represented_chord_unit_direction_keeps_reached_work_limits() {
         let actual = crate::tests::decided(retry.result.unwrap());
         for (actual, value) in actual.iter().zip(expected) {
             assert_eq!(
-                hypersolve::represented_strict_order(
+                hypersolve::represented_order(
                     actual,
                     &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
                 ),
-                Some(std::cmp::Ordering::Equal)
+                Classification::Decided(std::cmp::Ordering::Equal)
             );
         }
     }
@@ -43894,7 +43919,10 @@ fn represented_contact_point_recovers_both_sheets_and_preserves_refusal() {
         for (coordinate, value) in point.iter().zip([x, 3]) {
             let expected =
                 AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap();
-            assert!(represented_roots_strictly_equal(coordinate, &expected));
+            assert_eq!(
+                represented_order(coordinate, &expected),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
         }
     }
     let invalid = AlgebraicRootRepresentation::from_exact_value(&Real::from(3)).unwrap();
@@ -44072,12 +44100,11 @@ fn analytic_tangent_unit_direction_cancels_shared_point_fields() {
                     for (actual, expected) in actual.iter().zip(expected) {
                         let expected = if reversed { -expected } else { expected };
                         assert_eq!(
-                            compare_algebraic_representations_with_policy(
+                            represented_order(
                                 actual,
                                 &AlgebraicRootRepresentation::from_exact_value(&expected).unwrap(),
-                                &policy,
                             ),
-                            Some(std::cmp::Ordering::Equal)
+                            Classification::Decided(std::cmp::Ordering::Equal)
                         );
                     }
                 }
@@ -48707,7 +48734,10 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     ) else {
         panic!("a nonvanishing exact common factor must remain cancellable");
     };
-    assert!(represented_roots_strictly_equal(&canceled, &first));
+    assert_eq!(
+        represented_order(&canceled, &first),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
     let selected_minimal =
         DenseTensorPolynomial::from_axis_polynomial(2, 0, &first.polynomial_coefficients).unwrap();
     assert_eq!(
@@ -48796,10 +48826,10 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     ) else {
         panic!("a source-free nested quotient must reuse the ordinary quotient kernel");
     };
-    assert!(represented_roots_strictly_equal(
-        &source_free_nested,
-        &signed_radical,
-    ));
+    assert_eq!(
+        represented_order(&source_free_nested, &signed_radical,),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
     let ratio_bounded_sources = [
         refined_represented_root(&first, 128),
         refined_represented_root(&second, 128),
@@ -62309,10 +62339,13 @@ fn represented_common_center_preserves_work_refusal_and_retries() {
         };
         assert_eq!(center.sources.len(), 2);
         for (coordinate, value) in center.sources.iter().zip([0, -1]) {
-            assert!(represented_roots_strictly_equal(
-                coordinate,
-                &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
-            ));
+            assert_eq!(
+                represented_order(
+                    coordinate,
+                    &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
+                ),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
         }
     }
 }

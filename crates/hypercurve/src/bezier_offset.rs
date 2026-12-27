@@ -164,9 +164,7 @@ use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use crate::bezier_algebraic_image::{
-    RationalBezierAlgebraicPointPredicate2, compare_algebraic_representations_with_policy,
-};
+use crate::bezier_algebraic_image::RationalBezierAlgebraicPointPredicate2;
 use crate::bezier_algebraic_image::{
     certified_parameter_representation, parameter_representation,
     rational_point_image_from_power_basis, rational_tangent_image_from_power_basis,
@@ -14678,13 +14676,13 @@ fn retained_point_equality_from_bounds(
 /// converge to the same point without ever becoming singleton `Real` boxes.
 /// An admitted pair of point witnesses uses the curve policy for scalar equality.
 /// Interval-only root comparison requires a certified order. A decided mismatch
-/// on either axis is sufficient to distinguish the points.
+/// on either axis distinguishes the points. A refused comparison
+/// stops the proof even when the other axis remains available.
 fn represented_point_evidence_equality(
     first: &CurvePoint2,
     second: &CurvePoint2,
     policy: &CurveContext,
 ) -> Classification<Option<bool>> {
-    use crate::policy::decided_after_work;
     let first = decided!(optional_coordinate_proof(
         represented_point_evidence_coordinates(first, policy)
     ));
@@ -14694,14 +14692,16 @@ fn represented_point_evidence_equality(
     let (Some(first), Some(second)) = (first, second) else {
         return Classification::Decided(None);
     };
-    let x = decided!(decided_after_work(
-        crate::bezier_arrangement::represented_roots_equal(&first[0], &second[0], policy)
+    let x = decided!(crate::bezier_arrangement::represented_roots_equal(
+        &first[0], &second[0], policy
     ));
     if x == Some(false) {
         return Classification::Decided(Some(false));
     }
-    let y = crate::bezier_arrangement::represented_roots_equal(&first[1], &second[1], policy);
-    decided_after_work(match (x, y) {
+    let y = decided!(crate::bezier_arrangement::represented_roots_equal(
+        &first[1], &second[1], policy
+    ));
+    Classification::Decided(match (x, y) {
         (Some(true), Some(true)) => Some(true),
         (_, Some(false)) => Some(false),
         _ => None,
@@ -14907,7 +14907,7 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
 
 /// Compare projected endpoints. Preserve a common field or two correlated
 /// projections before any approximate tie. With two retained projections
-/// the final policy comparison can still decide the order after box refinement.
+/// a second certified comparison follows box refinement before any terminal.
 /// Work and storage refusals stop the search.
 pub(crate) fn algebraic_chord_points_linear_order(
     first: &CurvePoint2,
@@ -15011,8 +15011,7 @@ pub(crate) fn algebraic_chord_points_linear_order(
         _ => None,
     };
     if let Some((first, second)) = retained_projections.as_ref()
-        && let Some(order) =
-            compare_algebraic_representations_with_policy(first, second, &CurveContext::STRICT)
+        && let Some(order) = decided!(optional_predicate(represented_order(first, second)), Ok)
     {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
@@ -15032,7 +15031,7 @@ pub(crate) fn algebraic_chord_points_linear_order(
         }
     }
     if let Some((first, second)) = retained_projections.as_ref()
-        && let Some(order) = compare_algebraic_representations_with_policy(first, second, policy)
+        && let Some(order) = decided!(optional_predicate(represented_order(first, second)), Ok)
     {
         return Ok(decided_after_work(order));
     }
@@ -18055,7 +18054,9 @@ mod k06_selected_field_bench;
 
 /// Share the library test allocator with selected parameter proofs.
 #[cfg(test)]
-pub(crate) use k06_selected_field_bench::{matching_rows, refuse_matching_row};
+pub(crate) use k06_selected_field_bench::{
+    matching_rows, refuse_comparison_row, refuse_matching_row,
+};
 
 /// Signs a two-term sum from the signs of its terms.
 ///

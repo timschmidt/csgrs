@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected root comparison and source boxes (27 December 2026)
+
+**Keep for typed resource failure.** The
+[selected root review](rustdoc-audit.md#selected-root-comparison-and-source-boxes-27-december-2026)
+reproduced a successful sign after a refused source comparison.
+Field admission now follows parent links without building an extension
+list. Successful curve comparisons matched the parent on 28 optimized
+controls including dispatch, certainty and warm allocation counts.
+Four solver controls matched interval, sign and dispatch results.
+No timing, peak memory or shipped size claim follows. Revisit as
+refinement owners and retained source caches gain fallible storage.
+
 ### Exact point equations and selected tuples (27 December 2026)
 
 **Keep for recoverable storage failures.** The

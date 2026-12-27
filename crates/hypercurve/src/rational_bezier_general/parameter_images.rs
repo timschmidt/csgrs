@@ -326,7 +326,8 @@ pub(super) fn overlap_parameter_on_curve(
 
 /// Map the source to the chosen coordinate and isolate its target preimages on the unit
 /// interval. The caller supplies injectivity. Recheck coordinates to remove conjugates and
-/// detect competing matches.
+/// detect competing matches. A comparison refusal stops the search even
+/// when a previous candidate matched.
 pub(super) fn overlap_parameter_through_injective_axis(
     source: &RationalBezier2,
     target: &RationalBezier2,
@@ -397,7 +398,10 @@ pub(super) fn overlap_parameter_through_injective_axis(
             Axis2::X => &replay.x,
             Axis2::Y => &replay.y,
         };
-        match algebraic_coordinates_equal(coordinate_image, candidate_coordinate, policy) {
+        match decided!(
+            algebraic_coordinates_equal(coordinate_image, candidate_coordinate, policy),
+            Ok
+        ) {
             Some(true) if matched.is_none() => matched = Some(parameter),
             Some(true) => return Ok(Classification::Uncertain(UncertaintyReason::Boundary)),
             Some(false) => {}
@@ -1272,7 +1276,7 @@ pub(crate) fn exact_contact_point_evidence(
 
 /// Test whether the target is the map image of this source. Scalar sources require a nonzero
 /// denominator. Represented sources use target bounds for exclusion before coordinate
-/// equality.
+/// equality. A refused comparison preserves the work or storage blocker.
 pub(crate) fn rational_parameter_image_matches(
     source: &BezierParameter2,
     target: &BezierParameter2,
@@ -1323,10 +1327,13 @@ pub(crate) fn rational_parameter_image_matches(
                 let Some(image) = evidence.representation.as_ref() else {
                     return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
                 };
-                Ok(algebraic_coordinates_equal(
-                    image,
-                    &parameter_root_representation(target, policy)?,
-                    policy,
+                Ok(decided!(
+                    algebraic_coordinates_equal(
+                        image,
+                        &parameter_root_representation(target, policy)?,
+                        policy,
+                    ),
+                    Ok
                 )
                 .map_or(
                     Classification::Uncertain(UncertaintyReason::Predicate),

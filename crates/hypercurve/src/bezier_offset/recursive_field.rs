@@ -985,8 +985,9 @@ impl BezierRecursiveMonotoneParameter2 {
 
     /// Share one coefficient enclosure across this contact and its mapped views.
     /// A concurrent preparation or an uninterrupted attempt with unavailable
-    /// bounds leaves the exact midpoint sign as the fallback. A denied attempt
-    /// releases its reservation so a later scope can refine the same sources.
+    /// bounds leaves the exact midpoint sign as the fallback. A work or
+    /// storage refusal clears the attempt flag without caching a decline,
+    /// so a later scope can refine the same sources.
     pub(super) fn prepared_interval_system(
         &self,
     ) -> Classification<Option<Arc<BezierRecursiveProjectiveChordParallelIntervalSystem2>>> {
@@ -1016,20 +1017,27 @@ impl BezierRecursiveMonotoneParameter2 {
                 self.source_refinement_steps
             );
         }
-        let prepared = self
-            .system
-            .prepare_incidence_interval_system(SOURCE_REFINEMENT_STEPS, COEFFICIENT_PRECISION);
+        let prepared = crate::policy::optional_predicate(
+            self.system
+                .prepare_incidence_interval_system(SOURCE_REFINEMENT_STEPS, COEFFICIENT_PRECISION),
+        );
         if std::env::var_os("HYPERCURVE_DEBUG_MONOTONE_INTERVAL").is_some() {
-            eprintln!("prepared monotone interval system={}", prepared.is_some());
+            eprintln!(
+                "prepared monotone interval system={}",
+                matches!(prepared, Classification::Decided(Some(_)))
+            );
         }
         let mut cache = self
             .refinement_cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if hypersolve::work_budget::exhaustion().is_some() {
-            cache.interval_system_attempted = false;
-            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-        }
+        let prepared = match crate::policy::classification_after_work(prepared) {
+            Classification::Decided(system) => system,
+            Classification::Uncertain(reason) => {
+                cache.interval_system_attempted = false;
+                return Classification::Uncertain(reason);
+            }
+        };
         cache.interval_system = prepared.map(Arc::new);
         Classification::Decided(cache.interval_system.clone())
     }
@@ -2627,7 +2635,7 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         certificate: &BezierDenseSelectedCandidateBox2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        let sources = evaluation.source_box(certificate).ok_or_else(|| {
+        let sources = decided!(evaluation.source_box(certificate), Ok).ok_or_else(|| {
             CurveError::Topology(
                 "a certified recursive chord/parallel replay lost its source box".into(),
             )
@@ -2695,16 +2703,16 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
     ) -> CurveResult<Classification<RealSign>> {
         use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
         decided!(decided_after_work(()), Ok);
-        let sources = evaluation.source_box(certificate).ok_or_else(|| {
+        let sources = decided!(evaluation.source_box(certificate), Ok).ok_or_else(|| {
             CurveError::Topology(
                 "a recursive chord/parallel component lost its selected source box".into(),
             )
         })?;
-        if let Some(sign) = decided!(decided_after_work(value.sign_over_source_box(&sources)), Ok) {
+        if let Some(sign) = decided!(value.sign_over_source_box(&sources), Ok) {
             return Ok(Classification::Decided(sign));
         }
-        let refined = value.sign_over_progressively_refined_source_box(&sources, 0..=64, true)?;
-        if let Some(sign) = decided!(decided_after_work(refined), Ok) {
+        let refined = value.sign_over_progressively_refined_source_box(&sources, 0..=64, true);
+        if let Some(sign) = decided!(refined, Ok) {
             return Ok(Classification::Decided(sign));
         }
         let projection = self.certified_component_projection(value, evaluation);
@@ -2733,11 +2741,13 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             // the component vanishes at the selected candidate itself.
             Some(BezierDenseCandidateBoxIncidence2::Root(_)) => value.sign(policy),
             Some(BezierDenseCandidateBoxIncidence2::Disjoint(certificate)) => {
-                let sources = evaluation.source_box(&certificate).ok_or_else(|| {
-                    CurveError::Topology(
-                        "a nonzero recursive chord/parallel component lost its source box".into(),
-                    )
-                })?;
+                let sources =
+                    decided!(evaluation.source_box(&certificate), Ok).ok_or_else(|| {
+                        CurveError::Topology(
+                            "a nonzero recursive chord/parallel component lost its source box"
+                                .into(),
+                        )
+                    })?;
                 Ok(classification_after_work(
                     value.sign_with_nonzero_certificate_over_source_box(&sources)?,
                 ))
@@ -2834,49 +2844,48 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
 
     /// Request one refinement per selected coefficient source and bound each
     /// incidence and squared-speed coefficient on the resulting shared box.
-    /// Stop on observed source-work denial or an unavailable enclosure.
-    /// The caller checks the work receipt before retaining these bounds.
+    /// A missing enclosure permits midpoint evaluation. A refused source
+    /// copy, comparison or interval table stops preparation without publishing
+    /// a partial system. Scalar internals and the final Arc allocate separately.
     pub(super) fn prepare_incidence_interval_system(
         &self,
         source_refinement_steps: usize,
         coefficient_precision: i32,
-    ) -> Option<BezierRecursiveProjectiveChordParallelIntervalSystem2> {
-        let sources = self
-            .base
-            .sources
-            .iter()
-            .enumerate()
-            .map(|(index, source)| {
-                let refined = refined_represented_root(source, source_refinement_steps);
-                if std::env::var_os("HYPERCURVE_DEBUG_MONOTONE_INTERVAL").is_some() {
-                    eprintln!(
-                        "prepared source {index} changed={} original-width={:?} refined-width={:?}",
-                        &refined != source,
-                        (&source.interval.upper - &source.interval.lower).to_f64_lossy(),
-                        (&refined.interval.upper - &refined.interval.lower).to_f64_lossy(),
-                    );
-                }
-                hypersolve::work_budget::exhaustion()
-                    .is_none()
-                    .then_some(refined)
-            })
-            .collect::<Option<Vec<_>>>()?;
+    ) -> Classification<BezierRecursiveProjectiveChordParallelIntervalSystem2> {
+        let mut sources = decided!(crate::storage::workspace(self.base.sources.len()));
+        for (index, source) in self.base.sources.iter().enumerate() {
+            let refined = decided!(hypersolve::refine_source_bounds(
+                source,
+                source_refinement_steps
+            ));
+            if std::env::var_os("HYPERCURVE_DEBUG_MONOTONE_INTERVAL").is_some() {
+                eprintln!(
+                    "prepared source {index} changed={} original-width={:?} refined-width={:?}",
+                    &refined != source,
+                    (&source.interval.upper - &source.interval.lower).to_f64_lossy(),
+                    (&refined.interval.upper - &refined.interval.lower).to_f64_lossy(),
+                );
+            }
+            sources.push(refined);
+        }
         let intervals = |coefficients: &[RecursiveQuadraticValue]| {
-            coefficients
-                .iter()
-                .map(|coefficient| {
-                    coefficient.interval_over_source_box_with_witnesses(
-                        &sources,
-                        Some(coefficient_precision),
-                        true,
-                    )
-                })
-                .collect::<Option<Vec<_>>>()
+            let mut values = decided!(crate::storage::workspace(coefficients.len()));
+            for coefficient in coefficients {
+                match coefficient.interval_over_source_box(
+                    &sources,
+                    Some(coefficient_precision),
+                    true,
+                ) {
+                    Ok(bounds) => values.push(bounds),
+                    Err(reason) => return Classification::Uncertain(reason),
+                }
+            }
+            Classification::Decided(values)
         };
-        Some(BezierRecursiveProjectiveChordParallelIntervalSystem2 {
-            incidence_rational: intervals(&self.incidence.rational)?,
-            incidence_radical: intervals(&self.incidence.radical)?,
-            speed_squared: intervals(&self.incidence.speed_squared)?,
+        Classification::Decided(BezierRecursiveProjectiveChordParallelIntervalSystem2 {
+            incidence_rational: decided!(intervals(&self.incidence.rational)),
+            incidence_radical: decided!(intervals(&self.incidence.radical)),
+            speed_squared: decided!(intervals(&self.incidence.speed_squared)),
             precision: coefficient_precision,
         })
     }
@@ -5888,18 +5897,31 @@ impl BezierRecursiveQuadraticParallelEvaluation2 {
 
     /// Place the certificate’s source isolators and selected candidate on their
     /// mapped axes, retaining other target-base selections. Rank or index
-    /// mismatch returns absence. The caller owns the selection proof.
+    /// mismatch returns absence. A refused tuple or equation copy stops
+    /// the replay. The caller remains responsible for the selection proof.
     pub(super) fn source_box(
         &self,
         certificate: &BezierDenseSelectedCandidateBox2,
-    ) -> Option<Vec<AlgebraicRootRepresentation>> {
-        (certificate.sources.len() == self.embedding.source_axes.len()).then_some(())?;
-        let mut sources = self.embedding.target_base.sources.clone();
-        for (source, axis) in certificate.sources.iter().zip(&self.embedding.source_axes) {
-            *sources.get_mut(*axis)? = source.clone();
+    ) -> Classification<Option<Vec<AlgebraicRootRepresentation>>> {
+        if certificate.sources.len() != self.embedding.source_axes.len() {
+            return Classification::Decided(None);
         }
-        *sources.get_mut(self.embedding.target_axis)? = certificate.candidate.clone();
-        Some(sources)
+        let base = &self.embedding.target_base.sources;
+        let mut sources = decided!(crate::storage::workspace(base.len()));
+        for source in base {
+            sources.push(decided!(hypersolve::refine_source_bounds(source, 0)));
+        }
+        for (source, axis) in certificate.sources.iter().zip(&self.embedding.source_axes) {
+            let Some(slot) = sources.get_mut(*axis) else {
+                return Classification::Decided(None);
+            };
+            *slot = decided!(hypersolve::refine_source_bounds(source, 0));
+        }
+        let Some(slot) = sources.get_mut(self.embedding.target_axis) else {
+            return Classification::Decided(None);
+        };
+        *slot = decided!(hypersolve::refine_source_bounds(&certificate.candidate, 0));
+        Classification::Decided(Some(sources))
     }
 }
 

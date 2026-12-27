@@ -38,7 +38,7 @@ thread_local! {
 
 /// Reject the first seven-entry borrowed rational row of the clipping
 /// or selected-root comparison fixture.
-pub(super) fn refuse_comparison_row<T>(query: impl FnOnce() -> T) -> T {
+pub(crate) fn refuse_comparison_row<T>(query: impl FnOnce() -> T) -> T {
     refuse_seven_word_row(0, query)
 }
 
