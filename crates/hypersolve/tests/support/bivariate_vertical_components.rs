@@ -45,9 +45,10 @@ fn build(p: &BivariatePolynomial, domain: &BivariateCurveDomain) -> BivariateCur
     );
     // Independent univariate root census on the exact content, with explicit
     // lower-end ownership because the Sturm query is half open.
-    let sturm = UnivariateSturmSequence::new(v.factor(), PredicatePolicy::STRICT).unwrap();
+    let sturm =
+        UnivariateSturmSequence::from_coefficients(v.factor(), PredicatePolicy::STRICT).unwrap();
     let mut count = sturm
-        .count_distinct_roots(&domain.first[0], &domain.first[1], PredicatePolicy::STRICT)
+        .root_count(&domain.first[0], &domain.first[1], PredicatePolicy::STRICT)
         .unwrap();
     let lower = bivariate_specialize_first(&axis(v.factor()), &domain.first[0]);
     if lower.iter().all(|x| {
@@ -105,10 +106,13 @@ fn parameter_is(root: &hypersolve::AlgebraicRootRepresentation, value: &Real) {
     assert!(root.is_valid());
     interval_contains(&root.interval, value);
     assert_eq!(
-        UnivariateSturmSequence::new(&root.polynomial_coefficients, PredicatePolicy::STRICT)
-            .unwrap()
-            .classify_point(value, PredicatePolicy::STRICT),
-        Some(hypersolve::UnivariateSturmPoint::Root)
+        UnivariateSturmSequence::from_coefficients(
+            &root.polynomial_coefficients,
+            PredicatePolicy::STRICT
+        )
+        .unwrap()
+        .evaluate_at(value, PredicatePolicy::STRICT),
+        Ok(hypersolve::UnivariateSturmPoint::Root)
     );
 }
 /// Verify an expected ordinate in the selected abscissa field and check its isolator when needed.

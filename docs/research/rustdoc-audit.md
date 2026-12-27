@@ -62301,6 +62301,140 @@ Local evidence branch `rustdoc-fiber-20261227` at
 `docs/evidence/2026-12-27-fiber`
 (101 files, 573,700 bytes, digest `234db28033163a0d3d6c82990a582d2ef4c6fd5564561a70d1eaeb34b1d0cdb4`).
 
+## Sturm queries and signed square roots (27 December 2026)
+
+### Proof and caller review
+
+Continued [the square-free review](#square-free-reduction-and-primitive-fibers-27-december-2026)
+at `32c585dfed2c6571da0e788375f42e464e79f230` for P5, P6,
+P8–P11, P14, P19 and P35–P37. Read the affected paths and their
+immediate consumers. The inventory below measures a broader scope.
+
+In `crates/hypersolve/src/root_isolation.rs`, the integer and field
+chains accept nonzero coefficient rows in ascending powers. A nonzero
+constant has zero roots. At a common zero, the first nonvanishing
+Taylor derivatives give the right-hand variations. An ordered
+`(lower, upper]` owns a repeated upper root once, excludes a lower
+root and owns nothing when the bounds coincide. The caller supplies
+the order. The closed nonnegativity proof checks order and uses
+inward signs, including the value alone on a singleton. It accepts
+the zero polynomial. A negative classification needs a completed
+proof. Only certified stages of either policy can supply the signs.
+
+Removed four optional projections. The exports in
+`crates/hypersolve/src/lib.rs`, the sign-law description in
+`crates/hypersolve/FUTURE_WORK.md` and `docs/MIGRATIONS.md`
+identify the checked operations and their errors. Checked 28 former
+constructor calls, seven point calls, 26 counts, the nonnegativity
+import and its direct and locally renamed callers. No Rust use of the
+retired Sturm operations remains. Other point classifiers are unrelated.
+
+Checked the translated assertions and consumers in
+`crates/hypersolve/tests/polynomial_nonnegative.rs`,
+`crates/hypersolve/tests/root_predicate_evidence.rs`,
+`crates/hypersolve/tests/bivariate_boundary_components.rs`,
+`crates/hypersolve/tests/bivariate_multiplicities.rs`,
+`crates/hypersolve/tests/support/bivariate_topology.rs`,
+`crates/hypersolve/tests/support/bivariate_vertical_components.rs`
+and `crates/hypersolve/tests/support/recursive_quadratic.rs`.
+An unresolved sign at a tiny nonzero endpoint permits only
+`Undecided` or its correct certified answer. A fixture needing a
+certified census now fails with the proof error if it cannot get one.
+
+Checked endpoint ownership in `crates/hypercurve/src/bezier_parameter.rs`,
+`crates/comparisons/src/cubic_benchmark.rs` and
+`crates/hypersolve/fuzz/fuzz_targets/support/vertical_components.rs`.
+Closed counts add the lower root once. The curve adapter keeps a
+refused row distinct from sign uncertainty and checks the surrounding
+work scope. In `crates/hypersolve/examples/perf_atlas.rs`, a failed
+prebuilt chain carries its error through the count callback. Both
+certified Boolean answers count as completed sign decisions.
+
+### Refusal and retry
+
+In `crates/hypersolve/src/algebraic_sqrt.rs`, refusing the Sturm
+reference row for the singleton of `x⁵−1` in `(−1,2]` reproduced
+`UndecidedSign`. The checked split propagates `StorageUnavailable`.
+Count on `(0,b]` before copying the selector. Zero then becomes an
+endpoint. The split cannot recur. A refused reservation leaves the
+source available. Both signed retries retain the source identifiers
+and select the correct root of `y¹⁰−1`.
+
+Six isolated parent processes aborted with a refused allocation.
+They targeted the split equation, the quadratic for √2, a reversal
+owner and its equation, the negated equation and a diagnostic. The
+first five now report unavailable storage with no image. Refusing
+the diagnostic preserves the proved zero-branch rejection. Checked
+`crates/hypersolve/src/algebraic.rs` and
+`crates/hypersolve/src/algebraic_mobius.rs` through all four
+reversing consumers. Reserve one selector off the recursive transform
+frames and finish its copy before refinement. Compare a proposed
+interval with the old one before moving it. Keep the validation
+and predicate order.
+
+The regressions in `crates/hypersolve/tests/tensor_sign_storage.rs`
+also exercise the double root of `(x³−1)²` at the owned endpoint,
+a negative radicand and the excluded zero of `x⁶−2x`. Replay signed
+selectors with independent rational polynomial and interval checks.
+Twelve square-root reports and twelve additional Sturm, negation,
+affine and Möbius outcomes matched the parent with their dispatch
+traces. The latter include both policies. Square-root construction
+always uses strict decisions.
+
+### Measurements and validation
+
+Rejected a by-value selector that increased measured stack use by
+up to 688 bytes on warm reversal probes. On Linux x86-64 with the
+all-feature optimized libraries, the retained version used 32–416
+fewer painted stack bytes on the 14 warm probes. The largest observed
+depth changed from 7,744 to 7,680 bytes on an 8 MiB context. Peak
+requested heap did not increase on these first and repeated calls.
+Warm retained bytes and request counts matched. The development
+probe's text grew from 2,842,280 to 2,889,440 bytes. See the archive
+for the call boundary, setup, exclusions and individual observations.
+No general stack, arithmetic storage, latency or binary bound follows.
+
+Passed 723 solver unit tests, 432 integration tests, 14 atlas tests,
+99 optimized curve tests and 40 doctests. The Rust 1.95 default and
+all-feature WASI filters passed 23 and 24 tests respectively. Filters
+overlap. Passed 28 comparison unit tests and 21 polynomial comparisons
+using 85 verified exactCore inputs. Four pre-existing comparisons
+remain ignored. Checked all solver fuzz binaries on nightly and ran
+162 fixed vertical-component inputs. Stable Clippy passed for the
+fuzz bins and for all features and targets of both libraries and
+the comparison crate. Nightly Clippy was unavailable. Formatting,
+11 registration tests, 99 repository tests and 13 interval inventory
+tests passed. Full CI was waived.
+
+Four Criterion smoke cases completed. In the default atlas, 38 chain
+constructions, 24 counts and 30 sign proofs completed. Degree 64
+exceeded the rational series timing ceiling and stopped that series.
+Regenerated the skipped degree 96 and 128 rational rows from the same
+seed and stream. One construction and count per row on `(−1,1]`
+completed in 35.8 and 192.5 seconds respectively. These are separate
+first observations outside the timing harness. The counts were zero
+and two. An independent exact Bernstein conversion and subdivision at
+zero gave variations (0,0) and (1,1) with nonzero endpoints.
+
+The native inventories covered 6,945 and 13,058 declarations and
+2,276 and 3,450 fields. Checked three glob sources, 17 private
+contract descriptions, seven public ones and the derived pages.
+Checked links on 6,489 private, 1,701 public, 7,787 test-mode and
+210 standalone pages. Native expansions matched both unit suites
+and eleven integration targets. Removing the two added test comments
+exposed precisely those gaps. Default and WASI lists matched their
+own expansions. The tracked scan counted 100,832 literal declarations,
+1,776 inner module docs, three README inclusions and all 1,253
+block-local declarations. Refreshed 439 current lexical entries
+for six affected owners in `interval-inventory.tsv`. Kept all
+669 historical reviews and the other owners unchanged, including
+two absent sibling checkouts. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-sturm-20261227` at
+`509f623971010f7861ddc52203524dd8d4099e05` retains
+`docs/evidence/2026-12-27-sturm`
+(155 files, 1,076,433 bytes, digest `ba981fef29fdb3b602da95631c2dbaa9f7aaa664c36065807e9cdb24804eefd5`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62315,12 +62449,15 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [square-free equations](#square-free-reduction-and-primitive-fibers-27-december-2026)
-into the Sturm constructor, point, count and nonnegativity wrappers.
-Start with the refused sign split for `x⁵−1` on `(−1,2]`. Check
-the copy of the split source, repeated roots at owned endpoints,
-both square-root branches and consumers in the comparison and fuzz
-manifests. Trace the derivative fallback on selected constraints.
+Follow [Sturm queries](#sturm-queries-and-signed-square-roots-27-december-2026)
+into the derivative fallback on selected constraints. Refusing
+six coefficients in `bivariate_arithmetic::polynomial_derivative`
+for `x⁶−2x` aborted a separate process after a successful control
+on the revised source. Check the 18 source files with direct uses.
+Preserve the empty derivative of a constant where required and the
+explicit zero row expected by Taylor and field-chain arithmetic.
+Check ordinary, repeated and singular offset consumers, vertical
+components and comparisons. Distinguish work denial from storage.
 Check linear and quadratic constraint resultants, interval composition
 and weight deflation buffers. Check the sum and product substitutions, embedding
 of bivariate axes, rectangularization, defining-polynomial reduction,

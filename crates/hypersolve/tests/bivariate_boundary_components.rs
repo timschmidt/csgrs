@@ -33,9 +33,9 @@ fn rectangle(x0: i32, x1: i32, y0: i32, y1: i32) -> BivariateCurveDomain {
 fn closed_count(row: &[Real], lower: &Real, upper: &Real) -> usize {
     // The rational Sturm API counts (lower, upper]; closed fibers include
     // the lower root separately. This does not use the algebraic-fiber counter.
-    UnivariateSturmSequence::new(row, STRICT)
+    UnivariateSturmSequence::from_coefficients(row, STRICT)
         .unwrap()
-        .count_distinct_roots(lower, upper, STRICT)
+        .root_count(lower, upper, STRICT)
         .unwrap()
         + usize::from(Real::eval_poly(row, lower).definitely_zero())
 }

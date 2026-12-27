@@ -1370,6 +1370,8 @@ pub use root_isolation::RootIsolationStatus;
 /// Distinguishes a square-free polynomial from a proved common factor with its derivative.
 ///
 pub use root_isolation::RootMultiplicityStatus;
+/// Separates invalid Sturm inputs, undecided proofs and failed storage reservations.
+pub use root_isolation::SturmError;
 /// Associates an equality row with its polynomial and available root intervals.
 ///
 pub use root_isolation::UnivariateRootIsolationReport;
@@ -1385,9 +1387,6 @@ pub use root_isolation::certify_isolated_rational_root_witnesses;
 /// Uses explicit certification settings when replaying rational point witnesses.
 ///
 pub use root_isolation::certify_isolated_rational_root_witnesses_with_config;
-/// Checks nonnegativity across a closed interval using exact root and sign information.
-///
-pub use root_isolation::certify_univariate_polynomial_nonnegative;
 /// Bounds roots of one expression by variation in its restricted Bernstein coefficients.
 ///
 pub use root_isolation::count_bernstein_univariate_polynomial_interval_expr;
@@ -1415,6 +1414,8 @@ pub use root_isolation::isolate_univariate_polynomial_roots_with_config;
 /// Tests for exactly one distinct real root strictly between the supplied endpoints.
 ///
 pub use root_isolation::polynomial_has_one_distinct_root_in_open_interval;
+/// Checks nonnegativity across a closed interval using certified signs and root counts.
+pub use root_isolation::prove_univariate_nonnegativity;
 /// Narrows a supplied isolator using the original polynomial and refinement controls.
 ///
 pub use root_isolation::refine_isolated_univariate_polynomial_interval;

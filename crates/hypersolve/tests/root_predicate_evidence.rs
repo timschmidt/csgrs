@@ -3,7 +3,7 @@ use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::{
     AlgebraicRootRepresentation, DenseTensorPolynomial, IsolatedRootInterval,
-    IsolatedRootRefinementStatus, RootIsolationConfig, UnivariateSturmPoint,
+    IsolatedRootRefinementStatus, RootIsolationConfig, SturmError, UnivariateSturmPoint,
     UnivariateSturmSequence, polynomial_has_one_distinct_root_in_open_interval,
     refine_isolated_univariate_polynomial_interval, represented_root_sign, sign_at_selected_tuple,
 };
@@ -71,10 +71,11 @@ fn sturm_fallback_excludes_the_open_endpoint_in_both_orientations() {
                     ),
                     Some(interior)
                 );
-                let sturm = UnivariateSturmSequence::new(&polynomial, policy).unwrap();
+                let sturm =
+                    UnivariateSturmSequence::from_coefficients(&polynomial, policy).unwrap();
                 assert_eq!(
-                    sturm.count_distinct_roots(&lower, &upper, policy),
-                    Some(usize::from(interior) + usize::from(reflected))
+                    sturm.root_count(&lower, &upper, policy),
+                    Ok(usize::from(interior) + usize::from(reflected))
                 );
             }
         }
@@ -127,15 +128,15 @@ fn unresolved_sturm_sign_never_turns_nearby_roots_into_a_double_root() {
 fn sturm_endpoints_keep_a_tiny_negative_point_distinct_from_zero() {
     let polynomial = [Real::zero(), Real::one()];
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
-        let sturm = UnivariateSturmSequence::new(&polynomial, policy).unwrap();
+        let sturm = UnivariateSturmSequence::from_coefficients(&polynomial, policy).unwrap();
         let lower = -hidden_positive();
         assert!(matches!(
-            sturm.classify_point(&lower, policy),
-            None | Some(UnivariateSturmPoint::NonRoot(1))
+            sturm.evaluate_at(&lower, policy),
+            Err(SturmError::Undecided) | Ok(UnivariateSturmPoint::NonRoot(1))
         ));
         assert!(matches!(
-            sturm.count_distinct_roots(&lower, &Real::one(), policy),
-            None | Some(1)
+            sturm.root_count(&lower, &Real::one(), policy),
+            Err(SturmError::Undecided) | Ok(1)
         ));
         assert!(matches!(
             polynomial_has_one_distinct_root_in_open_interval(
@@ -147,13 +148,10 @@ fn sturm_endpoints_keep_a_tiny_negative_point_distinct_from_zero() {
             None | Some(true)
         ));
         assert_eq!(
-            sturm.classify_point(&Real::zero(), policy),
-            Some(UnivariateSturmPoint::Root)
+            sturm.evaluate_at(&Real::zero(), policy),
+            Ok(UnivariateSturmPoint::Root)
         );
-        assert_eq!(
-            sturm.count_distinct_roots(&Real::zero(), &Real::one(), policy),
-            Some(0)
-        );
+        assert_eq!(sturm.root_count(&Real::zero(), &Real::one(), policy), Ok(0));
     }
 }
 

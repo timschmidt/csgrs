@@ -17,7 +17,9 @@ use crate::algebraic::{
     represented_root_sign_admitted, reversing_interval_requires_refinement,
     transform_input_failure, validate_algebraic_root_representation,
 };
-use crate::root_isolation::{IsolatedRootInterval, UnivariateSturmSequence};
+use crate::integer_interpolation::reserved_row;
+use crate::represented_root::copy_represented_root;
+use crate::root_isolation::{IsolatedRootInterval, SturmError, UnivariateSturmSequence};
 
 /// Dyadic enclosure exponent and padding scale for a positive nonrational square root of an exact point.
 const SQRT_WITNESS_INTERVAL_PRECISION: i32 = -128;
@@ -36,10 +38,10 @@ pub enum AlgebraicRootSquareRootStatus {
     /// Branch zero was requested for a certified nonzero radicand.
     NonzeroZeroBranch,
     /// The radicand sign, endpoint ownership or signed image bounds could
-    /// not be certified. The report message identifies the failed step.
+    /// not be certified. When present, the message identifies the failed step.
     UndecidedSign,
-    /// An endpoint proof, a linear point equation or the squared-argument
-    /// polynomial could not be sized or reserved.
+    /// A sign split, source copy, endpoint proof or image equation
+    /// could not be sized or reserved. No image is published.
     StorageUnavailable,
     /// The constructed representation failed exact validation.
     InvalidTransformedEvidence,
@@ -57,7 +59,8 @@ pub struct AlgebraicRootSquareRootReport {
     /// Resulting represented root when construction succeeded or retained
     /// failed evidence is useful to inspect.
     pub representation: Option<AlgebraicRootRepresentation>,
-    /// Compact diagnostic reason.
+    /// Diagnostic text when available. Failure to reserve the message
+    /// preserves the original status.
     pub message: Option<String>,
 }
 
@@ -71,6 +74,11 @@ pub struct AlgebraicRootSquareRootReport {
 /// zero, a strict Sturm count can select the negative or positive half.
 /// For a negative branch, coincident source bounds map to one point. A
 /// positive-width interval may need refinement to exclude a foreign endpoint.
+///
+/// A refused Sturm, selector or image row returns
+/// [`AlgebraicRootSquareRootStatus::StorageUnavailable`] and leaves the source
+/// available for retry. This covers explicit reservations, with separate
+/// storage costs for scalar arithmetic and caches.
 pub fn square_root_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
     branch: i8,
@@ -83,7 +91,6 @@ pub fn square_root_algebraic_root_representation(
         return report(
             branch,
             status,
-            None,
             "square-root construction requires valid represented evidence",
         );
     }
@@ -91,27 +98,38 @@ pub fn square_root_algebraic_root_representation(
         return report(
             branch,
             AlgebraicRootSquareRootStatus::InvalidBranch,
-            None,
             "a signed algebraic square-root branch must be -1, 0, or 1",
         );
     }
     let Some(sign) = represented_root_sign_admitted(root, PredicatePolicy::STRICT) else {
-        if let Some(split) = split_straddling_singleton_at_zero(root) {
-            return square_root_algebraic_root_representation(&split, branch);
+        let zero = Real::zero();
+        let positive = match owns_positive_half(root, &zero) {
+            Ok(positive) => positive,
+            Err(SturmError::StorageUnavailable) => return storage_failure(branch),
+            Err(_) => {
+                return report(
+                    branch,
+                    AlgebraicRootSquareRootStatus::UndecidedSign,
+                    "the represented radicand sign was not certified",
+                );
+            }
+        };
+        let Ok(mut split) = copy_represented_root(root) else {
+            return storage_failure(branch);
+        };
+        // Zero is now an endpoint, so a second split cannot occur.
+        if positive {
+            split.interval.lower = zero;
+        } else {
+            split.interval.upper = zero;
         }
-        return report(
-            branch,
-            AlgebraicRootSquareRootStatus::UndecidedSign,
-            None,
-            "the represented radicand sign was not certified",
-        );
+        return square_root_algebraic_root_representation(&split, branch);
     };
     match sign {
         Ordering::Less => {
             return report(
                 branch,
                 AlgebraicRootSquareRootStatus::NegativeRadicand,
-                None,
                 "a real algebraic square root requires a nonnegative radicand",
             );
         }
@@ -122,7 +140,6 @@ pub fn square_root_algebraic_root_representation(
             return report(
                 branch,
                 AlgebraicRootSquareRootStatus::NonzeroZeroBranch,
-                None,
                 "branch zero is valid only for an exactly zero radicand",
             );
         }
@@ -138,13 +155,12 @@ pub fn square_root_algebraic_root_representation(
             Some(true) => {
                 match refine_reversed_algebraic_root_ownership(root, PredicatePolicy::STRICT) {
                     Ok(refined) => {
-                        return square_root_algebraic_root_representation(&refined, branch);
+                        return square_root_algebraic_root_representation(&refined[0], branch);
                     }
                     Err(crate::IsolatedRootRefinementStatus::StorageUnavailable) => {
                         return report(
                             branch,
                             AlgebraicRootSquareRootStatus::StorageUnavailable,
-                            None,
                             "could not reserve proof storage for source endpoint ownership",
                         );
                     }
@@ -153,7 +169,6 @@ pub fn square_root_algebraic_root_representation(
                 return report(
                     branch,
                     AlgebraicRootSquareRootStatus::UndecidedSign,
-                    None,
                     "could not refine source endpoint ownership for the negative square root",
                 );
             }
@@ -161,7 +176,6 @@ pub fn square_root_algebraic_root_representation(
                 return report(
                     branch,
                     AlgebraicRootSquareRootStatus::UndecidedSign,
-                    None,
                     "could not decide source endpoint ownership for the negative square root",
                 );
             }
@@ -171,7 +185,6 @@ pub fn square_root_algebraic_root_representation(
         return report(
             branch,
             AlgebraicRootSquareRootStatus::UndecidedSign,
-            None,
             "could not construct exact bounds for the square-root image",
         );
     };
@@ -179,7 +192,13 @@ pub fn square_root_algebraic_root_representation(
         return transformed_exact_root(root, branch, image_root.clone());
     }
     let polynomial_coefficients = if let Some(source_root) = root.exact_point_witness() {
-        vec![-source_root.clone(), Real::zero(), Real::one()]
+        let Ok(mut row) = reserved_row(3) else {
+            return storage_failure(branch);
+        };
+        row.push(-source_root.clone());
+        row.push(Real::zero());
+        row.push(Real::one());
+        row
     } else {
         match compose_polynomial_at_square(root.polynomial_coefficients.iter()) {
             Ok(polynomial) => polynomial,
@@ -187,7 +206,6 @@ pub fn square_root_algebraic_root_representation(
                 return report(
                     branch,
                     status,
-                    None,
                     "could not form the square-root image coefficient array",
                 );
             }
@@ -226,29 +244,28 @@ pub fn square_root_algebraic_root_representation(
     }
 }
 
-/// Restrict a caller-owned singleton (a,b] crossing zero to (a,0] or (0,b].
-/// A certified count on the positive half selects the side, including at repeated
-/// roots. Both possible outputs have zero as an endpoint, so this split occurs once.
-fn split_straddling_singleton_at_zero(
+/// Decide which half of a caller-owned singleton (a,b] crossing zero
+/// contains its root. The count on (0,b] includes repeated roots at b
+/// and excludes zero. Reject an inapplicable split as undecided and
+/// propagate refusal of chain or Taylor storage.
+fn owns_positive_half(
     source: &AlgebraicRootRepresentation,
-) -> Option<AlgebraicRootRepresentation> {
+    zero: &Real,
+) -> Result<bool, SturmError> {
     let policy = PredicatePolicy::STRICT;
-    let zero = Real::zero();
     if source.exact_point_witness().is_some()
-        || compare_reals(&source.interval.lower, &zero, policy).value()? != Ordering::Less
-        || compare_reals(&source.interval.upper, &zero, policy).value()? != Ordering::Greater
+        || compare_reals(&source.interval.lower, zero, policy).value() != Some(Ordering::Less)
+        || compare_reals(&source.interval.upper, zero, policy).value() != Some(Ordering::Greater)
     {
-        return None;
+        return Err(SturmError::Undecided);
     }
-    let sturm = UnivariateSturmSequence::new(&source.polynomial_coefficients, policy)?;
-    let count = sturm.count_distinct_roots(&zero, &source.interval.upper, policy)?;
-    let mut split = source.clone();
-    match count {
-        0 => split.interval.upper = zero,
-        1 => split.interval.lower = zero,
-        _ => return None,
+    let sturm =
+        UnivariateSturmSequence::from_coefficients(&source.polynomial_coefficients, policy)?;
+    match sturm.root_count(zero, &source.interval.upper, policy)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(SturmError::Undecided),
     }
-    Some(split)
 }
 
 /// Substitute x = y² by interleaving exact zeros. Check the coefficient count and
@@ -260,10 +277,7 @@ fn compose_polynomial_at_square<'a>(
     let length = polynomial.len();
     let degree = length.checked_sub(1).ok_or(InvalidEvidence)?;
     let output_len = length.checked_add(degree).ok_or(StorageUnavailable)?;
-    let mut composed = Vec::new();
-    composed
-        .try_reserve_exact(output_len)
-        .map_err(|_| StorageUnavailable)?;
+    let mut composed = reserved_row(output_len).map_err(|_| StorageUnavailable)?;
     for (power, coefficient) in polynomial.enumerate() {
         if power != 0 {
             composed.push(Real::zero());
@@ -358,12 +372,7 @@ fn transformed_exact_root(
     root: Real,
 ) -> AlgebraicRootSquareRootReport {
     let Ok(representation) = canonical_linear_value_representation(source, root) else {
-        return AlgebraicRootSquareRootReport {
-            branch,
-            status: AlgebraicRootSquareRootStatus::StorageUnavailable,
-            representation: None,
-            message: None,
-        };
+        return storage_failure(branch);
     };
     debug_assert_eq!(
         validate_algebraic_root_representation(&representation, PredicatePolicy::STRICT).status,
@@ -378,18 +387,32 @@ fn transformed_exact_root(
     }
 }
 
-/// Record a failed branch construction and its diagnostic with any supplied representation.
+/// Report a refused reservation without allocating a second diagnostic buffer.
+fn storage_failure(branch: i8) -> AlgebraicRootSquareRootReport {
+    AlgebraicRootSquareRootReport {
+        branch,
+        status: AlgebraicRootSquareRootStatus::StorageUnavailable,
+        representation: None,
+        message: None,
+    }
+}
+
+/// Keep a proved failure even when its optional diagnostic cannot be stored.
 fn report(
     branch: i8,
     status: AlgebraicRootSquareRootStatus,
-    representation: Option<AlgebraicRootRepresentation>,
-    message: impl Into<String>,
+    message: &str,
 ) -> AlgebraicRootSquareRootReport {
+    let mut diagnostic = String::new();
+    let message = diagnostic.try_reserve_exact(message.len()).ok().map(|()| {
+        diagnostic.push_str(message);
+        diagnostic
+    });
     AlgebraicRootSquareRootReport {
         branch,
         status,
-        representation,
-        message: Some(message.into()),
+        representation: None,
+        message,
     }
 }
 

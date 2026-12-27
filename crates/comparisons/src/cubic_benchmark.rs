@@ -38,9 +38,9 @@ pub fn discriminant() -> impl Fn() -> Real {
 pub fn total(policy: PredicatePolicy) -> impl Fn() -> usize {
     let p = COEFFICIENTS.map(Real::from);
     move || {
-        let sequence = UnivariateSturmSequence::new(&p, policy).unwrap();
+        let sequence = UnivariateSturmSequence::from_coefficients(&p, policy).unwrap();
         let count = sequence
-            .count_distinct_roots(&Real::from(-12), &Real::from(12), policy)
+            .root_count(&Real::from(-12), &Real::from(12), policy)
             .unwrap();
         assert_eq!(count, 3);
         count
@@ -58,13 +58,11 @@ fn closed_count(
     assert!(a <= b);
     let lower = Real::from(a);
     let includes_lower =
-        sequence.classify_point(&lower, policy).unwrap() == UnivariateSturmPoint::Root;
+        sequence.evaluate_at(&lower, policy).unwrap() == UnivariateSturmPoint::Root;
     let rest = if a == b {
         0
     } else {
-        sequence
-            .count_distinct_roots(&lower, &Real::from(b), policy)
-            .unwrap()
+        sequence.root_count(&lower, &Real::from(b), policy).unwrap()
     };
     rest + usize::from(includes_lower)
 }
@@ -73,7 +71,7 @@ fn closed_count(
 pub fn closed_interval(policy: PredicatePolicy) -> impl Fn() -> usize {
     let p = COEFFICIENTS.map(Real::from);
     move || {
-        let sequence = UnivariateSturmSequence::new(&p, policy).unwrap();
+        let sequence = UnivariateSturmSequence::from_coefficients(&p, policy).unwrap();
         let count = closed_count(&sequence, 1, 2, policy);
         assert_eq!(count, 2);
         count
@@ -141,7 +139,7 @@ mod tests {
             total(policy)();
             closed_interval(policy)();
             isolation(policy)();
-            let sequence = UnivariateSturmSequence::new(&p, policy).unwrap();
+            let sequence = UnivariateSturmSequence::from_coefficients(&p, policy).unwrap();
             for (a, b, expected) in [
                 (0, 4, 3),
                 (1, 2, 2),

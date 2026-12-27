@@ -386,7 +386,8 @@ pub fn assert_sign<E: std::fmt::Debug>(
 
 /// Construct a fixture selection only after counting exactly one distinct root
 /// in `(lower, upper]` and replaying the resulting interval’s local evidence.
-/// Any unavailable proof or other count gives `None`.
+/// A different count or failed validation gives `None`. A failed Sturm
+/// proof is a fixture error and fails the test with the precise cause.
 pub fn selected_root(
     coefficients: Vec<Real>,
     lower: Real,
@@ -394,8 +395,13 @@ pub fn selected_root(
     symbol: u32,
 ) -> Option<AlgebraicRootRepresentation> {
     let strict = PredicatePolicy::STRICT;
-    let chain = hypersolve::UnivariateSturmSequence::new(&coefficients, strict)?;
-    if chain.count_distinct_roots(&lower, &upper, strict)? != 1 {
+    let chain = hypersolve::UnivariateSturmSequence::from_coefficients(&coefficients, strict)
+        .expect("fixture must have a nonzero defining polynomial and a certified chain");
+    if chain
+        .root_count(&lower, &upper, strict)
+        .expect("fixture needs a certified count")
+        != 1
+    {
         return None;
     }
     let mut root = AlgebraicRootRepresentation {

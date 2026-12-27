@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Certified Sturm queries and signed square roots (2026-12-27)
+
+Use the checked operations directly. Each returns a `Result` with
+`hypersolve::SturmError`.
+
+| Former call | Current call | Successful result |
+| --- | --- | --- |
+| `UnivariateSturmSequence::new` | `UnivariateSturmSequence::from_coefficients` | A chain for a nonzero polynomial in ascending powers |
+| `chain.classify_point` | `chain.evaluate_at` | Root membership or the variation count at a nonroot |
+| `chain.count_distinct_roots` | `chain.root_count` | Distinct roots in `(lower, upper]` for caller-ordered bounds |
+| `certify_univariate_polynomial_nonnegative` | `prove_univariate_nonnegativity` | Whether the polynomial is nonnegative on the closed interval |
+
+A repeated root counts once at the upper endpoint and is excluded at
+the lower endpoint. The zero polynomial is nonnegative but has no
+finite root census. Only `Ok(false)` establishes a negative value.
+Match `StorageUnavailable` separately from `Undecided` and invalid
+input. A refused sign split, selector copy or image row also returns
+`StorageUnavailable` from the signed square-root operation. Retry
+from the original selection.
+
 ## Square-free reduction and primitive fibers (2026-12-27)
 
 Use `hypersolve::square_free_part` for ascending coefficient rows.

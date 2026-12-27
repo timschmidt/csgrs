@@ -40,7 +40,7 @@ use hypersolve::{
     TrivariatePolynomial, TrivariatePolynomialAxis, UnivariateSturmSequence, VariableBall,
     analyze_exact_affine_rank, arithmetic_algebraic_root_representations,
     certify_affine_krawczyk_box, certify_candidate, certify_interval_box_candidate,
-    certify_multivariate_quadratic_krawczyk_box, certify_univariate_polynomial_nonnegative,
+    certify_multivariate_quadratic_krawczyk_box,
     compare_algebraic_root_representations_by_difference,
     compare_algebraic_root_representations_with_refinement,
     compose_univariate_polynomial_linear_fractional, context_from_problem,
@@ -50,8 +50,8 @@ use hypersolve::{
     greatest_common_divisor_univariate_polynomials_exact, isolate_univariate_polynomial_expr,
     isolate_univariate_polynomial_expr_with_config,
     polynomial_has_one_distinct_root_in_open_interval, project_origin_onto_simplex,
-    refine_isolated_univariate_polynomial_interval, refined_represented_root,
-    replay_sparse_linear_residuals, represent_univariate_algebraic_roots,
+    prove_univariate_nonnegativity, refine_isolated_univariate_polynomial_interval,
+    refined_represented_root, replay_sparse_linear_residuals, represent_univariate_algebraic_roots,
     resultant_bivariate_polynomial_system, resultant_parametric_curve_intersection,
     resultant_trivariate_polynomial_univariate_constraint, resultant_univariate_polynomials,
     sign_at_selected_root, solve_damped_least_squares, solve_dense_linear_system_bareiss,
@@ -936,7 +936,7 @@ fn univariate_operations(atlas: &mut Atlas) {
             kind,
             &degrees,
             |m, rng| poly(kind, m as usize, rng),
-            |p| UnivariateSturmSequence::new(p, POLICY),
+            |p| UnivariateSturmSequence::from_coefficients(p, POLICY),
         );
     }
 
@@ -952,11 +952,14 @@ fn univariate_operations(atlas: &mut Atlas) {
         atlas.sweep(
             kind,
             &powers_of_two(1, 6),
-            |m, rng| UnivariateSturmSequence::new(&poly(kind, m as usize, rng), POLICY),
+            |m, rng| {
+                UnivariateSturmSequence::from_coefficients(&poly(kind, m as usize, rng), POLICY)
+            },
             move |chain| {
                 chain
                     .as_ref()
-                    .and_then(|c| c.count_distinct_roots(&lower, &upper, POLICY))
+                    .map_err(|&error| error)
+                    .and_then(|c| c.root_count(&lower, &upper, POLICY))
             },
         );
     }
@@ -1143,7 +1146,7 @@ fn univariate_operations(atlas: &mut Atlas) {
                     ),
                 }
             },
-            |(p, lower, upper)| certify_univariate_polynomial_nonnegative(p, lower, upper, POLICY),
+            |(p, lower, upper)| prove_univariate_nonnegativity(p, lower, upper, POLICY),
         );
     }
 

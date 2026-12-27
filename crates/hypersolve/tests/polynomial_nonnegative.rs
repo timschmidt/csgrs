@@ -1,10 +1,10 @@
 //! Exact sign laws, including repeated and endpoint roots and narrow pockets.
 use hyperreal::Real;
-use hypersolve::certify_univariate_polynomial_nonnegative as certify_with_policy;
+use hypersolve::{SturmError, prove_univariate_nonnegativity};
 
 /// Ask for a certified sign law on a closed interval using the strict predicate policy.
-fn certify(polynomial: &[Real], lower: &Real, upper: &Real) -> Option<bool> {
-    certify_with_policy(
+fn certify(polynomial: &[Real], lower: &Real, upper: &Real) -> Result<bool, SturmError> {
+    prove_univariate_nonnegativity(
         polynomial,
         lower,
         upper,
@@ -46,16 +46,16 @@ fn nonnegative_certificate_distinguishes_zeros_and_sign_changes() {
     ] {
         assert_eq!(
             certify(&polynomial, &zero, &one),
-            Some(expected),
+            Ok(expected),
             "{polynomial:?}"
         );
     }
-    assert_eq!(certify(&[], &zero, &one), None);
-    assert_eq!(certify(std::slice::from_ref(&one), &one, &zero), None);
+    assert_eq!(certify(&[], &zero, &one), Err(SturmError::EmptyPolynomial));
     assert_eq!(
-        certify(&[-one.clone(), one.clone()], &one, &one),
-        Some(true)
+        certify(std::slice::from_ref(&one), &one, &zero),
+        Err(SturmError::ReversedInterval)
     );
+    assert_eq!(certify(&[-one.clone(), one.clone()], &one, &one), Ok(true));
 }
 
 /// Contrast repeated roots with a negative cell of width 2⁻⁸⁰ and its nonnegative square.
@@ -75,9 +75,9 @@ fn nonnegative_certificate_separates_multiple_algebraic_and_nearby_roots() {
         let factor = vec![-root, one.clone()];
         square = product(&square, &product(&factor, &factor));
     }
-    assert_eq!(certify(&square, &zero, &one), Some(true));
+    assert_eq!(certify(&square, &zero, &one), Ok(true));
     let negative = square.iter().map(|x| -x).collect::<Vec<_>>();
-    assert_eq!(certify(&negative, &zero, &one), Some(false));
+    assert_eq!(certify(&negative, &zero, &one), Ok(false));
 
     // Endpoints and a coarse interior grid are positive. Only complete root
     // separation detects this negative pocket; the coefficients are exact.
@@ -89,8 +89,8 @@ fn nonnegative_certificate_separates_multiple_algebraic_and_nearby_roots() {
         Real::eval_poly(&pocket, &midpoint),
         -(&epsilon * &epsilon) * q(1, 4)
     );
-    assert_eq!(certify(&pocket, &zero, &one), Some(false));
-    assert_eq!(certify(&product(&pocket, &pocket), &zero, &one), Some(true));
+    assert_eq!(certify(&pocket, &zero, &one), Ok(false));
+    assert_eq!(certify(&product(&pocket, &pocket), &zero, &one), Ok(true));
 }
 
 /// Enumerate multiplicities zero through two at five rational nodes and use the parity of roots to the right of each cell.
@@ -116,12 +116,12 @@ fn nonnegative_certificate_matches_complete_rational_root_sign_cells() {
         }
         assert_eq!(
             certify(&polynomial, &Real::zero(), &Real::one()),
-            Some(signs.iter().all(|s| *s > 0))
+            Ok(signs.iter().all(|s| *s > 0))
         );
         let negative = polynomial.iter().map(|x| -x).collect::<Vec<_>>();
         assert_eq!(
             certify(&negative, &Real::zero(), &Real::one()),
-            Some(signs.iter().all(|s| *s < 0))
+            Ok(signs.iter().all(|s| *s < 0))
         );
     }
 }
@@ -138,7 +138,7 @@ fn nonnegative_certificate_keeps_unknown_after_a_terminal_policy_query() {
     ));
     assert_eq!(
         certify(std::slice::from_ref(&zero), &Real::zero(), &Real::one()),
-        None
+        Err(SturmError::Undecided)
     );
     let terminal = hyperlimit::compare_reals(
         &zero,
@@ -153,26 +153,29 @@ fn nonnegative_certificate_keeps_unknown_after_a_terminal_policy_query() {
         }
     ));
     assert_eq!(
-        certify_with_policy(
+        prove_univariate_nonnegativity(
             std::slice::from_ref(&zero),
             &Real::zero(),
             &Real::one(),
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
         ),
-        None
+        Err(SturmError::Undecided)
     );
-    assert_eq!(certify(&[zero], &Real::zero(), &Real::one()), None);
+    assert_eq!(
+        certify(&[zero], &Real::zero(), &Real::one()),
+        Err(SturmError::Undecided)
+    );
     assert_eq!(
         certify(&[Real::zero(), Real::one()], &Real::zero(), &Real::one()),
-        Some(true)
+        Ok(true)
     );
     assert_eq!(
-        certify_with_policy(
+        prove_univariate_nonnegativity(
             &[Real::zero(), Real::one()],
             &Real::zero(),
             &Real::one(),
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
         ),
-        Some(true)
+        Ok(true)
     );
 }

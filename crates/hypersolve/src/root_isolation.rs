@@ -147,26 +147,17 @@ impl From<TryReserveError> for SturmError {
     }
 }
 
-/// Compatibility projection of [`prove_univariate_nonnegativity`].
-/// All proof failures, including unavailable storage, return `None`.
-pub fn certify_univariate_polynomial_nonnegative(
-    polynomial: &[Real],
-    lower: &Real,
-    upper: &Real,
-    policy: PredicatePolicy,
-) -> Option<bool> {
-    prove_univariate_nonnegativity(polynomial, lower, upper, policy).ok()
-}
-
 /// Decides whether a polynomial is nonnegative throughout a closed interval.
 ///
 /// A shared exact Sturm chain separates intervals with at most one distinct
 /// root. Inward Taylor signs at their endpoints then decide every open cell,
 /// including repeated roots and stationary endpoints. Zero polynomials are
-/// nonnegative. An empty coefficient slice, invalid interval order or an
-/// unresolved exact predicate returns a [`SturmError`]. Only certified stages of the
-/// requested policy may establish a sign law. Bisection has no configured
-/// total-work bound. Its cost depends on degree, coefficients and root separation.
+/// nonnegative. A singleton interval needs only the value at that point.
+/// `Ok(false)` certifies a negative value somewhere in the interval. Empty
+/// input, reversed bounds, unresolved predicates and failed row or stack
+/// reservations return distinct [`SturmError`]s. Only certified policy stages
+/// may establish a sign law. Bisection has no configured total-work bound.
+/// Its cost depends on degree, coefficients and root separation.
 pub fn prove_univariate_nonnegativity(
     polynomial: &[Real],
     lower: &Real,
@@ -278,15 +269,11 @@ fn taylor_sign(
 }
 
 impl UnivariateSturmSequence {
-    /// Compatibility projection of [`Self::from_coefficients`]. Invalid input,
-    /// unresolved arithmetic and unavailable chain storage all give `None`.
-    pub fn new(polynomial: &[Real], policy: PredicatePolicy) -> Option<Self> {
-        Self::from_coefficients(polynomial, policy).ok()
-    }
-
     /// Build a chain for a nonzero polynomial in ascending powers, using
     /// only certified policy stages. A nonrational coefficient selects field
     /// arithmetic. Failure to reserve integer rows ends the attempt immediately.
+    /// Empty input and a polynomial whose coefficients all vanish have separate
+    /// errors. A nonzero constant supplies a one-member chain with no roots.
     pub fn from_coefficients(
         polynomial: &[Real],
         policy: PredicatePolicy,
@@ -318,19 +305,10 @@ impl UnivariateSturmSequence {
             .expect("a Sturm chain retains its source polynomial")
     }
 
-    /// Classifies one exact point and returns its sign-variation count when it
-    /// is not a root of the source polynomial. See [`Self::evaluate_at`] to
-    /// distinguish an unresolved sign from unavailable Taylor storage.
-    pub fn classify_point(
-        &self,
-        point: &Real,
-        policy: PredicatePolicy,
-    ) -> Option<UnivariateSturmPoint> {
-        self.evaluate_at(point, policy).ok()
-    }
-
     /// Certify root membership and, at a nonroot, the number of variations.
-    /// A common zero may require derivative rows to decide the right-hand signs.
+    /// Only certified signs count. A common zero may require derivative rows
+    /// for right-hand signs even when the source already vanishes. Refusing
+    /// those rows returns [`SturmError::StorageUnavailable`].
     pub fn evaluate_at(
         &self,
         point: &Real,
@@ -344,20 +322,12 @@ impl UnivariateSturmSequence {
         })
     }
 
-    /// Compatibility projection of [`Self::root_count`] for ordered bounds.
-    /// Returns `None` on any failure, including unavailable Taylor storage.
-    pub fn count_distinct_roots(
-        &self,
-        lower: &Real,
-        upper: &Real,
-        policy: PredicatePolicy,
-    ) -> Option<usize> {
-        self.root_count(lower, upper, policy).ok()
-    }
-
     /// Count distinct roots in `(lower, upper]` from right-hand variations.
     /// The caller must supply ordered endpoints. The count does not separately
-    /// compare them. A negative variation difference declines the proof.
+    /// compare them. Equal bounds own no roots. A repeated root counts once
+    /// at the upper bound and never at the lower bound. Both evaluations
+    /// use certified signs and propagate Taylor storage failures. A negative
+    /// variation difference returns [`SturmError::Undecided`].
     pub fn root_count(
         &self,
         lower: &Real,
@@ -4424,7 +4394,8 @@ mod tests {
                         .into_iter()
                         .map(|coefficient| real(coefficient) * &scale)
                         .collect::<Vec<_>>();
-                    let sturm = UnivariateSturmSequence::new(&polynomial, policy).unwrap();
+                    let sturm =
+                        UnivariateSturmSequence::from_coefficients(&polynomial, policy).unwrap();
                     for lower in -2..=1 {
                         for upper in lower + 1..=2 {
                             let expected = [-1, 1]
@@ -4432,8 +4403,8 @@ mod tests {
                                 .filter(|root| lower < *root && *root <= upper)
                                 .count();
                             assert_eq!(
-                                sturm.count_distinct_roots(&real(lower), &real(upper), policy),
-                                Some(expected),
+                                sturm.root_count(&real(lower), &real(upper), policy),
+                                Ok(expected),
                                 "distinct roots in ({lower},{upper}] must own repeated endpoints",
                             );
                         }
@@ -4451,8 +4422,8 @@ mod tests {
                     }
                     for root in [-1, 1] {
                         assert_eq!(
-                            sturm.classify_point(&real(root), policy),
-                            Some(UnivariateSturmPoint::Root)
+                            sturm.evaluate_at(&real(root), policy),
+                            Ok(UnivariateSturmPoint::Root)
                         );
                     }
                 }
@@ -4475,23 +4446,26 @@ mod tests {
                 for padding in 0..=2 {
                     let mut polynomial = vec![constant.clone()];
                     polynomial.resize(padding + 1, Real::zero());
-                    let sequence = UnivariateSturmSequence::new(&polynomial, policy)
+                    let sequence = UnivariateSturmSequence::from_coefficients(&polynomial, policy)
                         .expect("a certified nonzero constant owns an exact one-row Sturm chain");
                     assert_eq!(sequence.terminal_polynomial().len(), 1);
                     for point in [real(-1), Real::zero(), Real::pi()] {
                         assert_eq!(
-                            sequence.classify_point(&point, policy),
-                            Some(UnivariateSturmPoint::NonRoot(0))
+                            sequence.evaluate_at(&point, policy),
+                            Ok(UnivariateSturmPoint::NonRoot(0))
                         );
                     }
-                    assert_eq!(
-                        sequence.count_distinct_roots(&real(-1), &real(1), policy),
-                        Some(0)
-                    );
+                    assert_eq!(sequence.root_count(&real(-1), &real(1), policy), Ok(0));
                 }
             }
-            assert!(UnivariateSturmSequence::new(&[], policy).is_none());
-            assert!(UnivariateSturmSequence::new(&[Real::zero(), Real::zero()], policy).is_none());
+            assert_eq!(
+                UnivariateSturmSequence::from_coefficients(&[], policy),
+                Err(SturmError::EmptyPolynomial)
+            );
+            assert_eq!(
+                UnivariateSturmSequence::from_coefficients(&[Real::zero(), Real::zero()], policy),
+                Err(SturmError::ZeroPolynomial)
+            );
         }
     }
 
@@ -4714,15 +4688,16 @@ mod tests {
         );
         let square_free = square_free_part(polynomial.to_vec(), PredicatePolicy::STRICT)
             .expect("the cubic is square-free");
-        let sturm = UnivariateSturmSequence::new(&square_free, PredicatePolicy::STRICT)
-            .expect("the exact cubic has a Sturm sequence");
+        let sturm =
+            UnivariateSturmSequence::from_coefficients(&square_free, PredicatePolicy::STRICT)
+                .expect("the exact cubic has a Sturm sequence");
         assert_eq!(
-            sturm.count_distinct_roots(&Real::zero(), &Real::one(), PredicatePolicy::STRICT,),
-            Some(1)
+            sturm.root_count(&Real::zero(), &Real::one(), PredicatePolicy::STRICT,),
+            Ok(1)
         );
         assert_eq!(
-            sturm.classify_point(&(real(1) / real(2)).unwrap(), PredicatePolicy::STRICT,),
-            Some(UnivariateSturmPoint::Root)
+            sturm.evaluate_at(&(real(1) / real(2)).unwrap(), PredicatePolicy::STRICT,),
+            Ok(UnivariateSturmPoint::Root)
         );
         assert_eq!(
             polynomial_has_one_distinct_root_in_open_interval(

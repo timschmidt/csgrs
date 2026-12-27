@@ -101,10 +101,11 @@ pub fn check(data: &[u8]) {
             })
             .unwrap();
         let p = bivariate_specialize_first(&residual, root);
-        let sturm = UnivariateSturmSequence::new(&p, PredicatePolicy::STRICT).unwrap();
+        let sturm =
+            UnivariateSturmSequence::from_coefficients(&p, PredicatePolicy::STRICT).unwrap();
         let lower_root = Real::eval_poly(&p, &domain.second[0]).definitely_zero();
         let count = sturm
-            .count_distinct_roots(
+            .root_count(
                 &domain.second[0],
                 &domain.second[1],
                 PredicatePolicy::STRICT,

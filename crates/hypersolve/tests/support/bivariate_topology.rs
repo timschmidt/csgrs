@@ -70,10 +70,11 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
     };
 
     let domain = topology.domain();
-    let projection = UnivariateSturmSequence::new(topology.projection(), STRICT).unwrap();
+    let projection =
+        UnivariateSturmSequence::from_coefficients(topology.projection(), STRICT).unwrap();
     assert_eq!(
-        projection.count_distinct_roots(&domain.first[0], &domain.first[1], STRICT),
-        Some(topology.events().len() - 1)
+        projection.root_count(&domain.first[0], &domain.first[1], STRICT),
+        Ok(topology.events().len() - 1)
     );
     for event in topology.events() {
         let root = event.parameter();
@@ -81,8 +82,8 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
             assert!(Real::eval_poly(topology.projection(), value).definitely_zero());
         } else {
             assert_eq!(
-                projection.count_distinct_roots(&root.interval.lower, &root.interval.upper, STRICT),
-                Some(1)
+                projection.root_count(&root.interval.lower, &root.interval.upper, STRICT),
+                Ok(1)
             );
         }
         let count = hypersolve::count_bivariate_fiber_roots_at_algebraic_parameter_closed(
@@ -112,7 +113,7 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
                 );
             }
             let row = bivariate_specialize_first(topology.equation(), proof.sample());
-            let sequence = UnivariateSturmSequence::new(&row, STRICT).unwrap();
+            let sequence = UnivariateSturmSequence::from_coefficients(&row, STRICT).unwrap();
             let cmp = |a: &Real, b: &Real| {
                 a.exact_rational_normal_form()
                     .unwrap()
@@ -138,9 +139,9 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
                 assert!(!upper_is_root || upper == &domain.second[1]);
                 assert_eq!(
                     sequence
-                        .count_distinct_roots(lower, upper, STRICT)
+                        .root_count(lower, upper, STRICT)
                         .map(|count| count + usize::from(lower_is_root)),
-                    Some(expected)
+                    Ok(expected)
                 );
             }
             assert_eq!(proof.root_counts().iter().sum::<usize>(), slab.arcs().len());
@@ -559,19 +560,13 @@ pub fn source_bound_slices_limits_and_recovery() {
         // An independently constructed univariate Sturm chain checks the
         // completeness of every returned rational slice and each singleton.
         let row = [(&x * &x) - Real::one(), Real::zero(), Real::one()];
-        let sturm = hypersolve::UnivariateSturmSequence::new(&row, STRICT).unwrap();
-        assert_eq!(
-            sturm.count_distinct_roots(&(-2).into(), &2.into(), STRICT),
-            Some(count)
-        );
+        let sturm = hypersolve::UnivariateSturmSequence::from_coefficients(&row, STRICT).unwrap();
+        assert_eq!(sturm.root_count(&(-2).into(), &2.into(), STRICT), Ok(count));
         for root in fiber.roots() {
             if let Some(value) = &root.exact_root {
                 assert!(Real::eval_poly(&row, value).definitely_zero());
             } else {
-                assert_eq!(
-                    sturm.count_distinct_roots(&root.lower, &root.upper, STRICT),
-                    Some(1)
-                );
+                assert_eq!(sturm.root_count(&root.lower, &root.upper, STRICT), Ok(1));
             }
         }
     }

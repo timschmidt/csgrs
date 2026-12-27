@@ -2668,7 +2668,7 @@ fn transform_affine_after_ownership_refinement(
                 ),
             ),
         };
-    transform_algebraic_root_affine(&refined, scale, offset, policy)
+    transform_algebraic_root_affine(&refined[0], scale, offset, policy)
 }
 
 /// Decides whether either stored endpoint annihilates a represented root's
@@ -2785,17 +2785,21 @@ fn integer_mod_prime(value: &Rational) -> Option<u64> {
 /// root ownership, or until the selected endpoint root becomes an exact point.
 /// Propagates an invalid or nonunit isolator. Inconclusive endpoint predicates
 /// and failure to separate the boundaries within the round limit are undecided.
+/// Reserve the source equation and diagnostic before refining. A refusal
+/// leaves the original ownership intact and returns `StorageUnavailable`.
 pub(crate) fn refine_reversed_algebraic_root_ownership(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> Result<Box<AlgebraicRootRepresentation>, IsolatedRootRefinementStatus> {
-    let mut refined_root = Box::new(root.clone());
+) -> Result<Box<[AlgebraicRootRepresentation; 1]>, IsolatedRootRefinementStatus> {
+    let mut owner = copy_reversal_selector(root)
+        .map_err(|_| IsolatedRootRefinementStatus::StorageUnavailable)?;
+    let refined_root = &mut owner[0];
     for round in 0..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         if refined_root.interval.exact_root.is_some()
-            || !algebraic_root_interval_endpoints_are_roots(&refined_root, policy)
+            || !algebraic_root_interval_endpoints_are_roots(refined_root, policy)
                 .ok_or(IsolatedRootRefinementStatus::Undecided)?
         {
-            return Ok(refined_root);
+            return Ok(owner);
         }
         if round == ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
             break;
@@ -2815,19 +2819,33 @@ pub(crate) fn refine_reversed_algebraic_root_ownership(
         ) {
             return Err(refinement.status);
         }
-        let interval = refinement
-            .refined_interval
-            .ok_or(IsolatedRootRefinementStatus::Undecided)?;
-        if interval == refined_root.interval {
+        if refinement.refined_interval.as_ref() == Some(&refined_root.interval) {
             return Err(IsolatedRootRefinementStatus::Undecided);
         }
-        refined_root.interval = interval;
-        refined_root.validation = validate_algebraic_root_representation(&refined_root, policy);
+        refined_root.interval = refinement
+            .refined_interval
+            .ok_or(IsolatedRootRefinementStatus::Undecided)?;
+        refined_root.validation = validate_algebraic_root_representation(refined_root, policy);
         if !refined_root.is_valid() {
             return Err(IsolatedRootRefinementStatus::Undecided);
         }
     }
     Err(IsolatedRootRefinementStatus::Undecided)
+}
+
+/// Keep the selector off recursive transform frames. A single reserved
+/// slot makes both the owner and its contents fallible on stable Rust.
+/// Release the copy scratch before starting the endpoint proof.
+#[inline(never)]
+fn copy_reversal_selector(
+    root: &AlgebraicRootRepresentation,
+) -> Result<Box<[AlgebraicRootRepresentation; 1]>, TryReserveError> {
+    let mut owner = reserved_row(1)?;
+    owner.push(crate::represented_root::copy_represented_root(root)?);
+    Ok(owner
+        .into_boxed_slice()
+        .try_into()
+        .expect("one reserved selector"))
 }
 
 /// Attach the source identity to a linear carrier for an already evaluated affine point image.
@@ -3374,6 +3392,7 @@ fn rational_expression_evaluation_from_polynomial_reports(
 /// Substitute `-x` while preserving the selected root of a strictly replayed
 /// payload. Singletons own their point. Proper intervals own only their upper
 /// endpoint, so a boundary root requires a new selector before reflection.
+/// A refused selector or reflected coefficient row leaves no partial image.
 fn negate_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
 ) -> Result<AlgebraicRootRepresentation, AlgebraicRootArithmeticStatus> {
@@ -3399,22 +3418,28 @@ fn negate_algebraic_root_representation(
                     _ => AlgebraicRootArithmeticStatus::Undecided,
                 },
             )?;
-        &refined
+        &refined[0]
     } else {
         root
     };
-    let polynomial_coefficients = root
-        .polynomial_coefficients
-        .iter()
-        .enumerate()
-        .map(|(degree, coefficient)| {
-            if degree % 2 == 0 {
-                coefficient.clone()
-            } else {
-                -coefficient.clone()
-            }
-        })
-        .collect::<Vec<_>>();
+    reflect_owned_root(root)
+}
+
+/// Reflect a selector whose boundaries can be exchanged safely. Reserve
+/// the entire equation before negating odd powers or swapping bounds.
+#[inline(never)]
+fn reflect_owned_root(
+    root: &AlgebraicRootRepresentation,
+) -> Result<AlgebraicRootRepresentation, AlgebraicRootArithmeticStatus> {
+    let mut polynomial_coefficients = reserved_row(root.polynomial_coefficients.len())
+        .map_err(|_| AlgebraicRootArithmeticStatus::StorageUnavailable)?;
+    for (degree, coefficient) in root.polynomial_coefficients.iter().enumerate() {
+        polynomial_coefficients.push(if degree % 2 == 0 {
+            coefficient.clone()
+        } else {
+            -coefficient.clone()
+        });
+    }
     let interval = IsolatedRootInterval {
         lower: -root.interval.upper.clone(),
         upper: -root.interval.lower.clone(),

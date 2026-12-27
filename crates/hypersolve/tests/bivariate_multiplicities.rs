@@ -69,10 +69,11 @@ fn verify_fibers(topology: &BivariateCurveTopology, support: &BivariatePolynomia
     // coefficients and the graph incidence are checked separately.
     for x in [-2, -1, 0, 1, 2].map(Real::from) {
         let row = bivariate_specialize_first(support, &x);
-        let sequence = UnivariateSturmSequence::new(&row, PredicatePolicy::STRICT).unwrap();
+        let sequence =
+            UnivariateSturmSequence::from_coefficients(&row, PredicatePolicy::STRICT).unwrap();
         let fiber = topology.rational_fiber(&x, config().fiber).unwrap();
         let expected = sequence
-            .count_distinct_roots(&Real::from(-2), &Real::from(2), PredicatePolicy::STRICT)
+            .root_count(&Real::from(-2), &Real::from(2), PredicatePolicy::STRICT)
             .unwrap()
             + usize::from(Real::eval_poly(&row, &Real::from(-2)).definitely_zero());
         assert_eq!(fiber.roots().len(), expected);
@@ -81,7 +82,7 @@ fn verify_fibers(topology: &BivariateCurveTopology, support: &BivariatePolynomia
                 assert!(Real::eval_poly(&row, value).definitely_zero());
             } else {
                 let count = sequence
-                    .count_distinct_roots(&root.lower, &root.upper, PredicatePolicy::STRICT)
+                    .root_count(&root.lower, &root.upper, PredicatePolicy::STRICT)
                     .unwrap()
                     + usize::from(Real::eval_poly(&row, &root.lower).definitely_zero());
                 assert_eq!(count, 1);
@@ -143,9 +144,10 @@ fn verify_factors(topology: &BivariateCurveTopology, expected: &[(&BivariatePoly
                     Real::eval_poly(&row, exact).definitely_zero()
                 } else {
                     let sturm =
-                        UnivariateSturmSequence::new(&row, PredicatePolicy::STRICT).unwrap();
+                        UnivariateSturmSequence::from_coefficients(&row, PredicatePolicy::STRICT)
+                            .unwrap();
                     let count = sturm
-                        .count_distinct_roots(&root.lower, &root.upper, PredicatePolicy::STRICT)
+                        .root_count(&root.lower, &root.upper, PredicatePolicy::STRICT)
                         .unwrap()
                         + usize::from(Real::eval_poly(&row, &root.lower).definitely_zero());
                     assert!(count <= 1);

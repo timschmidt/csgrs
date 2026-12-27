@@ -659,10 +659,9 @@ fn sturm_storage_retry() {
     let policy = PredicatePolicy::STRICT;
     let prove = || prove_univariate_nonnegativity(&polynomial, &lower, &upper, policy);
     SIZE_LIMIT.set(Some(size_of_val(polynomial.as_slice())));
-    let legacy =
-        hypersolve::certify_univariate_polynomial_nonnegative(&polynomial, &lower, &upper, policy);
+    let limited = prove();
     SIZE_LIMIT.set(None);
-    assert_eq!(legacy, None);
+    assert_eq!(limited, Err(SturmError::StorageUnavailable));
     assert_eq!(
         refuse_row::<Real, _>(5, prove),
         Err(SturmError::StorageUnavailable)
@@ -748,6 +747,125 @@ fn sturm_field_and_taylor_rows_retry() {
     );
     assert_eq!(point(), Ok(UnivariateSturmPoint::Root));
     assert_eq!(count(), Ok(1));
+}
+
+/// Preserve both sheets of x⁵−1 after refusing the sign chain, split
+/// selector or substituted equation. A negative singleton still needs
+/// the same proof before the real square root can be rejected.
+#[test]
+fn sturm_square_root_split_retry() {
+    use hypersolve::{
+        AlgebraicRootSquareRootStatus as Status, square_root_algebraic_root_representation as image,
+    };
+    let mut source = support::root(&[-1, 0, 0, 0, 0, 1], Real::from(-1), Real::from(2));
+    source.constraint_index = 7;
+    source.interval_index = 3;
+    source.symbol = hypersolve::SymbolId(4);
+    let negative = support::root(&[1, 0, 0, 0, 0, 1], Real::from(-2), Real::one());
+    for branch in [-1, 1] {
+        let run = || image(&source, branch);
+        for failed in [
+            refuse_row::<&hyperreal::Rational, _>(6, run),
+            refuse_final_row::<Real, _>(6, run),
+            refuse_row::<Real, _>(11, run),
+            refuse_row::<&hyperreal::Rational, _>(6, || image(&negative, branch)),
+        ] {
+            assert_eq!(failed.branch, branch);
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert!(failed.representation.is_none());
+        }
+        let retry = run();
+        assert_eq!(retry.status, Status::Transformed);
+        let root = retry.representation.unwrap();
+        assert_eq!(root.constraint_index, source.constraint_index);
+        assert_eq!(root.interval_index, source.interval_index);
+        assert_eq!(root.symbol, source.symbol);
+        assert_eq!(
+            root.polynomial_coefficients,
+            ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+        );
+        support::assert_selects(&root, &Real::from(branch));
+        assert_eq!(image(&negative, branch).status, Status::NegativeRadicand);
+        #[cfg(feature = "dispatch-trace")]
+        assert_eq!(
+            check_quotient_dispatch(run, 1, 16, 0).path_count(
+                "hyperlimit",
+                "compare_reals",
+                "exact-rational"
+            ),
+            13
+        );
+    }
+    // The sign is proved even if its optional diagnostic cannot be stored.
+    let zero_branch = || image(&source, 0);
+    let len = zero_branch().message.unwrap().len();
+    let failed = refuse_row::<u8, _>(len, zero_branch);
+    assert_eq!(failed.status, Status::NonzeroZeroBranch);
+    assert!(failed.representation.is_none());
+    assert!(failed.message.is_none());
+    assert_eq!(image(&source, 0).status, Status::NonzeroZeroBranch);
+}
+
+/// The upper endpoint of (−1,1] owns the double root of (x³−1)².
+/// Refuse its right-hand Taylor row and the quadratic row for √2.
+/// Replay both signed results against independent defining equations.
+#[test]
+fn sturm_square_root_endpoint_and_witness_retry() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, AlgebraicRootSquareRootStatus as Status,
+        square_root_algebraic_root_representation as image,
+    };
+    let repeated = support::root(&[1, 0, 0, -2, 0, 0, 1], Real::from(-1), Real::one());
+    let exact = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+    for branch in [-1, 1] {
+        let endpoint = || image(&repeated, branch);
+        let witness = || image(&exact, branch);
+        for failed in [
+            // The chain publishes its degree-five derivative before the Taylor row.
+            refuse_matching_row::<Real, _>(6, 1, endpoint),
+            refuse_row::<Real, _>(3, witness),
+        ] {
+            assert_eq!(failed.status, Status::StorageUnavailable);
+            assert!(failed.representation.is_none());
+        }
+        let sign = Real::from(branch);
+        let selected = endpoint();
+        assert_eq!(selected.status, Status::Transformed);
+        support::assert_selects(&selected.representation.unwrap(), &sign);
+        let retry = witness();
+        assert_eq!(retry.status, Status::Transformed);
+        let root = retry.representation.unwrap();
+        assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 1]));
+        support::assert_selects_root_of(
+            &root,
+            &(sign * Real::from(2).sqrt().unwrap()),
+            &[-2, 0, 1],
+        );
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let (scales, zeros, ones, comparisons) = if branch < 0 {
+                (2, 81, 9, 51)
+            } else {
+                (1, 40, 4, 18)
+            };
+            assert_eq!(
+                check_quotient_dispatch(endpoint, scales, zeros, ones).path_count(
+                    "hyperlimit",
+                    "compare_reals",
+                    "exact-rational"
+                ),
+                comparisons
+            );
+            assert_eq!(
+                check_quotient_dispatch(witness, 0, 4, 1).path_count(
+                    "hyperlimit",
+                    "compare_reals",
+                    "exact-rational"
+                ),
+                7
+            );
+        }
+    }
 }
 
 /// Clearing denominators leaves the previous signed row intact on failure
@@ -1238,7 +1356,8 @@ fn refused_refinement_endpoint_signs() {
 }
 
 /// Reversing (0,2] must not admit the foreign zero of x⁶−2x.
-/// All three transforms need a narrower bracket first.
+/// All four transforms need a narrower bracket first. Reject both the
+/// initial selector copy and the reflected equation for negation.
 #[test]
 fn refusal_during_ownership_reversal() {
     use hypersolve::{
@@ -1268,6 +1387,35 @@ fn refusal_during_ownership_reversal() {
             policy,
         )
     };
+    let square_root = || hypersolve::square_root_algebraic_root_representation(&root, -1);
+    for failed in [
+        refuse_row::<hypersolve::AlgebraicRootRepresentation, _>(1, square_root),
+        refuse_row::<Real, _>(7, square_root),
+    ] {
+        assert_eq!(
+            failed.status,
+            hypersolve::AlgebraicRootSquareRootStatus::StorageUnavailable
+        );
+        assert!(failed.representation.is_none());
+    }
+    support::assert_selects_root_of(
+        &square_root().representation.unwrap(),
+        &-Real::from(2).root_n(10).unwrap(),
+        &[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    );
+    let failed = refuse_row::<Real, _>(7, affine);
+    assert_eq!(failed.status, Affine::StorageUnavailable);
+    assert!(failed.representation.is_none());
+    let failed = refuse_row::<Real, _>(7, mobius);
+    assert_eq!(failed.status, Mobius::StorageUnavailable);
+    assert!(failed.representation.is_none());
+    for failed in [
+        refuse_row::<Real, _>(7, negate),
+        refuse_final_row::<Real, _>(7, negate),
+    ] {
+        assert_eq!(failed.status, Arithmetic::StorageUnavailable);
+        assert!(failed.result_representation.is_none());
+    }
     let failed = refuse_row::<&hyperreal::Rational, _>(7, affine);
     assert_eq!(failed.status, Affine::StorageUnavailable);
     assert!(failed.representation.is_none());

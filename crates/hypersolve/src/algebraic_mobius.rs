@@ -433,7 +433,7 @@ fn transform_mobius_after_ownership_refinement(
             ),
         };
     transform_algebraic_root_mobius(
-        &refined,
+        &refined[0],
         numerator_scale,
         numerator_offset,
         denominator_scale,
@@ -2066,10 +2066,10 @@ mod tests {
                 ..sqrt_two()
             };
 
-            let sturm = crate::UnivariateSturmSequence::new(
+            let sturm = crate::UnivariateSturmSequence::from_coefficients(
                 &root.polynomial_coefficients, PredicatePolicy::STRICT
             ).unwrap();
-            prop_assert_eq!(sturm.count_distinct_roots(
+            prop_assert_eq!(sturm.root_count(
                 &root.interval.lower, &root.interval.upper, PredicatePolicy::STRICT
             ).unwrap(), 1);
 
@@ -2090,10 +2090,10 @@ mod tests {
             let expected_upper = if left < right { right } else { left };
             prop_assert_eq!(&transformed.interval.lower, &expected_lower);
             prop_assert_eq!(&transformed.interval.upper, &expected_upper);
-            let image_sturm = crate::UnivariateSturmSequence::new(
+            let image_sturm = crate::UnivariateSturmSequence::from_coefficients(
                 &transformed.polynomial_coefficients, PredicatePolicy::STRICT
             ).unwrap();
-            prop_assert_eq!(image_sturm.count_distinct_roots(
+            prop_assert_eq!(image_sturm.root_count(
                 &transformed.interval.lower, &transformed.interval.upper, PredicatePolicy::STRICT
             ).unwrap(), 1);
             prop_assert!(transformed.is_valid());

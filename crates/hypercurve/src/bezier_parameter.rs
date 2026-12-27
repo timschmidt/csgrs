@@ -7352,8 +7352,11 @@ mod conversion_tests {
             previous = current;
             current = next;
         }
-        let sequence = UnivariateSturmSequence::new(&current, hypersolve::PredicatePolicy::STRICT)
-            .expect("the degree-seventy Chebyshev polynomial has an exact Sturm chain");
+        let sequence = UnivariateSturmSequence::from_coefficients(
+            &current,
+            hypersolve::PredicatePolicy::STRICT,
+        )
+        .expect("the degree-seventy Chebyshev polynomial has an exact Sturm chain");
         assert_eq!(sequence.terminal_polynomial().len(), 1);
         let start = decided(
             sturm_point_evidence(&sequence, &Real::zero(), &policy).unwrap(),
@@ -8189,18 +8192,18 @@ mod conversion_tests {
                         .into_iter()
                         .map(|coefficient| Real::from(coefficient) * &scale)
                         .collect::<Vec<_>>();
-                    let sequence = UnivariateSturmSequence::new(
+                    let sequence = UnivariateSturmSequence::from_coefficients(
                         &coefficients,
                         hypersolve::PredicatePolicy::STRICT,
                     )
                     .unwrap();
                     assert_eq!(
-                        sequence.count_distinct_roots(
+                        sequence.root_count(
                             &Real::one(),
                             &Real::from(2_i8),
                             hypersolve::PredicatePolicy::STRICT,
                         ),
-                        Some(1)
+                        Ok(1)
                     );
                     let source = AlgebraicRootRepresentation {
                         constraint_index: 0,
@@ -9253,18 +9256,14 @@ mod conversion_tests {
         cases
             .into_iter()
             .map(|(coefficients, lower, upper, selected)| {
-                let sequence = UnivariateSturmSequence::new(
+                let sequence = UnivariateSturmSequence::from_coefficients(
                     &coefficients,
                     hypersolve::PredicatePolicy::STRICT,
                 )
                 .unwrap();
                 assert_eq!(
-                    sequence.count_distinct_roots(
-                        &lower,
-                        &upper,
-                        hypersolve::PredicatePolicy::STRICT,
-                    ),
-                    Some(1)
+                    sequence.root_count(&lower, &upper, hypersolve::PredicatePolicy::STRICT,),
+                    Ok(1)
                 );
                 let mut representation = AlgebraicRootRepresentation {
                     constraint_index: 0,

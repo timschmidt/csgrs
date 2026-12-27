@@ -21,13 +21,13 @@ Earlier finite-fiber records describe their historical domains.
 
 ## Strict polynomial sign laws (2026-11-04)
 
-`certify_univariate_polynomial_nonnegative` shares one exact Sturm chain and
+`prove_univariate_nonnegativity` shares one exact Sturm chain and
 checks inward Taylor signs on cells with at most one distinct root. It handles
 stationary endpoints, repeated roots and negative pockets without sampling or
 an approximate terminal. The explicit requested policy is restricted through
 `PredicatePolicy::certified_only`, including after a warmed terminal query.
-`None` retains unresolved arithmetic or invalid input;
-it is never a negative classification. Only cells with multiple roots stay
+`SturmError` distinguishes unresolved arithmetic, invalid input and failed
+storage reservations. Only `Ok(false)` proves a negative value. Only cells with multiple roots stay
 pending, so a narrow cluster does not accumulate empty sibling intervals.
 
 The four acceptance groups include 486 independently derived rational
