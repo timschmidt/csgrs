@@ -1920,6 +1920,8 @@ impl Real {
     /// exact ordering of overlapping values.
     /// A cached sample can supply both neighboring integers directly
     /// when they fit in `i128`, even if the retained sample is wider.
+    /// On a fresh kernel evaluation, fitting neighbors allow the
+    /// original integer to move directly into the cache.
     /// Coarsening rounds the sample to nearest with ties toward positive
     /// infinity. Wider neighbors use arbitrary-precision arithmetic.
     /// Exact rational values retain point intervals. Bounds may have arbitrary
@@ -1942,9 +1944,8 @@ impl Real {
         if self.is_aborted() {
             return None;
         }
-        self.basis_interval(&self.computable_ref(), precision, |basis| {
-            Some(basis.approx(precision))
-        })
+        let bounds = self.computable_ref().approximation_bounds(precision)?;
+        Some(self.interval_from_units(bounds, precision))
     }
 
     /// Returns a certified rational interval using only an existing cache.
@@ -1967,34 +1968,7 @@ impl Real {
         if self.is_aborted() {
             return None;
         }
-        self.basis_interval(self.computable.as_ref()?, precision, |basis| {
-            basis.cached_at_precision(precision)
-        })
-    }
-
-    /// Expand a basis sample by one grid unit on each side. Prefer
-    /// cached signed words so neither cloning the retained integer nor
-    /// constructing a temporary big-integer center is necessary on a hit.
-    /// The caller chooses cache-only lookup or evaluation on a miss.
-    /// Recheck interruption before allocating the rational bounds.
-    fn basis_interval(
-        &self,
-        basis: &Computable,
-        precision: i32,
-        sample: impl FnOnce(&Computable) -> Option<BigInt>,
-    ) -> Option<[Rational; 2]> {
-        let bounds = if let Some(words) = basis.cached_word_bounds(precision) {
-            if self.is_aborted() {
-                return None;
-            }
-            words.map(BigInt::from)
-        } else {
-            let value = sample(basis)?;
-            if self.is_aborted() {
-                return None;
-            }
-            [&value - 1_u8, value + 1_u8]
-        };
+        let bounds = self.computable.as_ref()?.cached_approximation_bounds(precision)?;
         Some(self.interval_from_units(bounds, precision))
     }
 
@@ -2003,6 +1977,7 @@ impl Real {
     /// The caller guarantees the unscaled bounds and uninterrupted
     /// evaluation. Restore the binary scale, multiply by the Real
     /// rational scale and reverse bounds if that scale is negative.
+    /// A reduced scale of one returns the owned endpoints directly.
     /// This helper neither evaluates nor checks cancellation.
     ///
     /// Negative precision uses an exact power-of-two denominator. A shift
@@ -2031,6 +2006,11 @@ impl Real {
 
         let lower = scaled_integer(lower, precision);
         let upper = scaled_integer(upper, precision);
+        // Multiplication by a reduced positive unit would clone
+        // each handle. Both endpoints are already owned and reduced.
+        if !self.rational.is_internally_unreduced() && self.rational.is_one() {
+            return [lower, upper];
+        }
         let scaled_lower = &self.rational * &lower;
         let scaled_upper = &self.rational * &upper;
         if self.rational.sign() == Sign::Minus {

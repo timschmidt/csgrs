@@ -44,6 +44,21 @@ impl<T, const N: usize> InlineStack<T, N> {
     }
 }
 
+/// A root sample and the remaining cache action. Neither variant
+/// certifies completion if evaluation was interrupted.
+enum Evaluation {
+    /// A leaf, cache hit or completed stack traversal needs no more writes.
+    Ready(
+        /// Integer in units of the requested grid.
+        BigInt,
+    ),
+    /// The caller must offer this result to the signal-aware cache writer.
+    Fresh(
+        /// Unpublished integer from a kernel or retained quadratic tower.
+        BigInt,
+    ),
+}
+
 /// Evaluate exact expression graphs numerically and consume retained sign, order and magnitude evidence.
 impl Computable {
     /// Return an exact sign already retained at this expression's root.
@@ -131,6 +146,66 @@ impl Computable {
     /// can also request large integers. The underlying graph must satisfy each
     /// kernel's mathematical domain requirements.
     pub fn approx_signal(&self, signal: &Option<Signal>, p: Precision) -> BigInt {
+        match self.evaluate(signal, p) {
+            Evaluation::Ready(value) => value,
+            Evaluation::Fresh(value) => {
+                self.store_cache_value(signal, p, value.clone());
+                value
+            }
+        }
+    }
+
+    /// Enclose a completed approximation in integer units of the
+    /// requested grid. The caller checks the signal before evaluation
+    /// and restores the exact rational scale. No total work bound.
+    pub(crate) fn approximation_bounds(&self, p: Precision) -> Option<[BigInt; 2]> {
+        self.sample_bounds(p, || Some(self.evaluate(&self.signal, p)))
+    }
+
+    /// Return integer bounds only from an existing sufficiently fine
+    /// sample. Shared constant identities may transport a cached value.
+    /// A miss or observed stop returns None without numeric refinement.
+    pub(crate) fn cached_approximation_bounds(&self, p: Precision) -> Option<[BigInt; 2]> {
+        self.sample_bounds(p, || self.cached_at_precision(p).map(Evaluation::Ready))
+    }
+
+    /// Prefer compact neighbors from the cache. On a miss, use the
+    /// caller's sampling policy. If both fresh neighbors fit in signed
+    /// words, save them and move the center into the cache without
+    /// copying its digits. Wide results still allocate. Poll the stop
+    /// flag after sampling before materializing either pair of bounds.
+    fn sample_bounds(
+        &self,
+        p: Precision,
+        sample: impl FnOnce() -> Option<Evaluation>,
+    ) -> Option<[BigInt; 2]> {
+        if let Some(words) = self.cached_word_bounds(p) {
+            return (!should_stop(&self.signal)).then(|| words.map(BigInt::from));
+        }
+        let value = match sample()? {
+            Evaluation::Ready(value) => value,
+            Evaluation::Fresh(value) => {
+                if let Some(words) = EvaluationCache::neighbors(&value, 0) {
+                    self.store_cache_value(&self.signal, p, value);
+                    return (!should_stop(&self.signal)).then(|| {
+                        words.map(|word| {
+                            let sign = if word < 0 { Sign::Minus } else { Sign::Plus };
+                            BigInt::from_biguint(sign, grid_magnitude(word.unsigned_abs()))
+                        })
+                    });
+                }
+                self.store_cache_value(&self.signal, p, value.clone());
+                value
+            }
+        };
+        (!should_stop(&self.signal)).then(|| [&value - 1_u8, value + 1_u8])
+    }
+
+    /// Apply the lookup and kernel order of [`Self::approx_signal`].
+    /// Leave a fresh top-level kernel or tower result to the caller
+    /// for publication. Linear frames publish immediately so later
+    /// children can use those results. A stop can leave partial values.
+    fn evaluate(&self, signal: &Option<Signal>, p: Precision) -> Evaluation {
         /// Continuation stack for linear graph nodes; completed child integers use a separate value stack.
         enum Frame<'a> {
             /// Reuse retained evidence or schedule evaluation of this node.
@@ -168,11 +243,11 @@ impl Computable {
         // Exact integer leaves scale directly without a synchronized cache.
         // Required storage depends on both input magnitude and requested precision.
         let uses_node_cache = match &self.internal.approximation {
-            Approximation::Int(value) => return scale_at_precision(value.clone(), p),
-            Approximation::One => return scale_at_precision(signed::ONE.deref().clone(), p),
+            Approximation::Int(value) => return Evaluation::Ready(scale_at_precision(value, p)),
+            Approximation::One => return Evaluation::Ready(scale_at_precision(&signed::ONE, p)),
             Approximation::Constant(constant) => {
                 if let Some(cached) = Self::cached_constant_at_precision(*constant, p) {
-                    return cached;
+                    return Evaluation::Ready(cached);
                 }
                 false
             }
@@ -180,13 +255,12 @@ impl Computable {
         };
 
         if uses_node_cache && let Some(cached) = self.internal.cached_at_precision(p) {
-            return cached;
+            return Evaluation::Ready(cached);
         }
         if uses_node_cache
             && let Some(result) = self.cached_quadratic_tower_approximation(signal, p)
         {
-            self.store_cache_value(signal, p, result.clone());
-            return result;
+            return Evaluation::Fresh(result);
         }
 
         if !matches!(
@@ -197,8 +271,7 @@ impl Computable {
             // are flattened below because they form the long chains seen in
             // parser, matrix, and structural-reduction workloads.
             let result = self.internal.approximate(signal, p);
-            self.store_cache_value(signal, p, result.clone());
-            return result;
+            return Evaluation::Fresh(result);
         }
 
         // Common expression chains fit inline; unusually deep trees spill to
@@ -284,7 +357,7 @@ impl Computable {
             }
         }
 
-        values.pop().expect("evaluation should produce a result")
+        Evaluation::Ready(values.pop().expect("evaluation should produce a result"))
     }
 
     /// Report a snapshot of structural/retained sign, zero, rational-availability and magnitude facts.

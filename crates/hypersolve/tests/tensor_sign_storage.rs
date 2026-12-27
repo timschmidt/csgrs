@@ -8844,8 +8844,9 @@ fn selected_root_newton_and_field_rows() {
 
 /// At 64 fractional bits the denominator shift on native and the
 /// √5 sample clone on WASI once allocated three machine words. A finer
-/// cache also used a shifted copy or a cloned numerator. Only the field
-/// table should need this layout once the scalar has been evaluated.
+/// cache also used a shifted copy or a cloned numerator. Refuse the
+/// first matching allocation before warming the square root and after
+/// both cache requests. Only the field table should need this layout.
 #[test]
 fn selected_root_grid_temporaries() {
     let root = sqrt2();
@@ -8854,6 +8855,10 @@ fn selected_root_grid_temporaries() {
     let query = [-2, 0, 1].map(|n| &unit * Real::from(n));
     let run = || hypersolve::sign_at_selected_root(&defining, &query, &root.interval);
     let expected = Ok(Some(std::cmp::Ordering::Equal));
+    assert_eq!(
+        refuse_row::<Vec<Real>, _>(1, run),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
     assert_eq!(run(), expected);
     for precision in [-64, -256] {
         query[2].certified_rational_interval(precision).unwrap();

@@ -158,6 +158,21 @@ fn expm1(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     scale(sum, calc_precision - p)
 }
 
+/// Complete one square-root Newton step on nonnegative integer samples
+/// when the square, sum and shifted numerator all fit in u128.
+/// `previous` approximates the root at the coarser grid, `operand`
+/// approximates its radicand at twice that precision, and `shift`
+/// is the number of additional root bits requested. Preserve the
+/// integer quotient before rounding its halving upward. A zero
+/// divisor, negative sample or failed fit leaves the wide step to
+/// the caller. No expression is evaluated here.
+fn sqrt_newton_word(previous: &BigInt, operand: &BigInt, shift: u32) -> Option<u128> {
+    let previous = previous.to_u128()?;
+    let sum = previous.checked_mul(previous)?.checked_add(operand.to_u128()?)?;
+    let numerator = crate::verified::word::checked_shift_left(sum, shift)?;
+    Some(numerator.checked_div(previous)?.div_ceil(2))
+}
+
 /// Approximate the nonnegative square root of an admitted nonnegative real c.
 /// On completed evaluation with representable internal precisions, the error
 /// is below one unit of 2^p. A retained Square child uses |child.approx(p)|
@@ -169,7 +184,13 @@ fn expm1(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// Newton refinement above that threshold. The usual seed samples at 2*(p-4),
 /// takes an integer square root and rounds off four guard bits. If that checked
 /// precision calculation fails, use the older even-precision integer seed with
-/// 150 extra operand bits. Neither path introduces hardware floating point.
+/// 150 extra operand bits. A nonnegative seed operand fitting u128
+/// uses integer floor square root on that word. Each Newton step
+/// independently tries a checked word numerator before wide division.
+/// A wide numerator can still give a word-sized quotient. In that
+/// case halve the nonnegative quotient in a word so the cached
+/// result need not retain the allocation for a wider division.
+/// Both routes preserve the same integer rounding operation.
 /// The result-size estimate uses Rust's truncating msd/2, not a claim of an
 /// exact square-root binade for negative odd exponents.
 ///
@@ -237,11 +258,19 @@ fn sqrt(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         // Compute (last_appr * last_appr + op_appr)/(2 * last_appr),
         // adjusting the scale before division and rounding the final halving.
 
+        if let Ok(shift) = u32::try_from(appr_prec - p)
+            && let Some(result) = sqrt_newton_word(&last_appr, &op_appr, shift)
+        {
+            return BigInt::from_biguint(Sign::Plus, super::node::grid_magnitude(result));
+        }
         let prod_prec_scaled_numerator = (&last_appr * &last_appr) + op_appr;
         let scaled_numerator = scale(prod_prec_scaled_numerator, appr_prec - p);
 
         let shifted_result = scaled_numerator / last_appr;
 
+        if let Some(word) = shifted_result.to_u128() {
+            return BigInt::from_biguint(Sign::Plus, super::node::grid_magnitude(word.div_ceil(2)));
+        }
         (shifted_result + signed::ONE.deref()) / signed::TWO.deref()
     } else {
         // If A approximates 2^(2*g)*x within one, then floor(sqrt(A))
@@ -251,6 +280,12 @@ fn sqrt(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         // below if the precision arithmetic cannot represent this request.
         if let Some(op_prec) = p.checked_sub(4).and_then(|prec| prec.checked_mul(2)) {
             let scaled_bi_appr = c.approx_signal(signal, op_prec);
+            if let Some(word) = scaled_bi_appr.to_u128() {
+                // The root fits in 64 bits. Add half a grid unit
+                // before dropping the four guard bits.
+                let rounded = (word.isqrt() + 8) >> 4;
+                return BigInt::from_biguint(Sign::Plus, super::node::grid_magnitude(rounded));
+            }
             return scale(scaled_bi_appr.sqrt(), -4);
         }
 

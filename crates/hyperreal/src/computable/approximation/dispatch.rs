@@ -52,8 +52,8 @@ impl Approximation {
         // selects caches. Kernels retain their own documented domain obligations
         // and local range checks after this dispatch.
         match self {
-            Int(i) => scale_at_precision(i.clone(), p),
-            One => scale_at_precision(signed::ONE.deref().clone(), p),
+            Int(i) => scale_at_precision(i, p),
+            One => scale_at_precision(&signed::ONE, p),
             Constant(c) => c.approximate(signal, p),
             Inverse(c) => inverse(signal, c, p),
             Negate(c) => -c.approx_signal(signal, p),

@@ -1,3 +1,18 @@
+/// Convert an unsigned grid value using a fixed 64- or 128-bit
+/// payload. Supplying all bytes together lets the digit vector
+/// reserve space for the known width instead of growing from an
+/// empty vector. High zero bytes carry no mathematical significance.
+/// This conversion can allocate and has no fallible storage contract.
+pub(super) fn grid_magnitude(value: u128) -> BigUint {
+    if value == 0 {
+        BigUint::ZERO
+    } else if let Ok(small) = u64::try_from(value) {
+        BigUint::from_bytes_le(&small.to_le_bytes())
+    } else {
+        BigUint::from_bytes_le(&value.to_le_bytes())
+    }
+}
+
 /// Multiply an integer by `2^p`, flooring the result when p is negative.
 /// Arithmetic right shift rounds negative fractions toward negative infinity,
 /// unlike the nearest-integer helpers below. Zero shift returns the owned input.
@@ -20,10 +35,21 @@ pub(crate) fn shift(n: BigInt, p: Precision) -> BigInt {
 /// representable shift arithmetic is not an allocation or total-work bound.
 /// Zero remains zero even at that endpoint. This is integer-leaf rounding,
 /// not a correctly rounded conversion of an arbitrary computable expression.
-pub(crate) fn scale_at_precision(n: BigInt, p: Precision) -> BigInt {
+///
+/// Borrow the leaf. For whole-limb left shifts, form a fitting magnitude
+/// in a word without first copying the source digits. Preserve the sign
+/// separately so the full unsigned range is usable. An overwide shift
+/// or product uses the arbitrary-precision operation.
+pub(crate) fn scale_at_precision(n: &BigInt, p: Precision) -> BigInt {
+    use num::ToPrimitive;
     let (round, bits) = crate::verified::word::approximation_scale_plan(p);
     if round {
         ((n >> bits) + signed::ONE.deref()) >> 1
+    } else if (usize::BITS..u128::BITS).contains(&bits)
+        && let Some(magnitude) = n.magnitude().to_u128()
+        && let Some(scaled) = crate::verified::word::checked_shift_left(magnitude, bits)
+    {
+        BigInt::from_biguint(n.sign(), grid_magnitude(scaled))
     } else {
         n << bits
     }

@@ -2,6 +2,40 @@
 
 use super::*;
 
+/// Compare the word Newton step with exact, unbounded quotient
+/// arithmetic. Exercise an odd quotient, overflow in each intermediate
+/// and both sides of the final shift boundary. A decline must leave
+/// the operands available for arbitrary-width evaluation.
+#[test]
+fn square_root_word_step_matches_wide_quotient() {
+    for previous in [1_u128, 2, 3, 5, 1 << 38, u128::from(u64::MAX), 1 << 64] {
+        let a = BigInt::from(previous);
+        for operand in [0_u128, 1, 2, 5, 5 << 74, u128::MAX - 1, u128::MAX] {
+            let b = BigInt::from(operand);
+            for shift in [0_u32, 1, 24, 27, 49, 63, 64, 126, 127, 128] {
+                let numerator = (&a * &a + &b) << shift;
+                let expected = if numerator.bits() <= 128 {
+                    let quotient = &numerator / &a;
+                    Some(((quotient + 1_u8) / 2_u8).to_u128().unwrap())
+                } else {
+                    None
+                };
+                assert_eq!(sqrt_newton_word(&a, &b, shift), expected);
+            }
+        }
+    }
+    let wide = BigInt::one() << 128_u32;
+    for (a, b) in [
+        (BigInt::zero(), BigInt::one()),
+        ((-1).into(), BigInt::one()),
+        (BigInt::one(), (-1).into()),
+        (wide.clone(), BigInt::one()),
+        (BigInt::one(), wide),
+    ] {
+        assert_eq!(sqrt_newton_word(&a, &b, 0), None);
+    }
+}
+
 #[test]
 /// Check both signs and the first/last integers of nine selected bit widths.
 /// Seven precision choices per width include representable extreme exponents;

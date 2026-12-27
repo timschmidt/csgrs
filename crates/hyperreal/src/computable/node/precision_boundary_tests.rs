@@ -41,6 +41,71 @@ mod precision_boundary_tests {
         }
     }
 
+    /// Byte packing must preserve all bits of a grid magnitude, even
+    /// when a zero low word precedes the only nonzero digit.
+    #[test]
+    fn grid_magnitude_preserves_each_bit() {
+        assert_eq!(grid_magnitude(0), BigUint::ZERO);
+        for bit in 0..128 {
+            let unit = 1_u128 << bit;
+            for word in [unit, unit - 1, !unit, u128::MAX] {
+                assert_eq!(grid_magnitude(word), BigUint::from(word));
+            }
+        }
+    }
+
+    /// Scale both signs across native limb and u128 boundaries. Compare
+    /// both integer dispatchers with arbitrary-width multiplication and
+    /// verify that the original borrowed integer remains reusable.
+    #[test]
+    fn integer_leaf_shift_boundaries() {
+        for width in [1_u32, 31, 32, 33, 63, 64, 65, 95, 96, 127, 128, 129] {
+            let high = BigInt::one() << (width - 1);
+            for magnitude in [high.clone(), (&high << 1) - 1] {
+                for n in [magnitude.clone(), -magnitude] {
+                    let raw = Approximation::Int(n.clone());
+                    let leaf = Computable::integer(n.clone());
+                    for bits in [0_u32, 31, 32, 33, 63, 64, 65, 95, 96, 126, 127, 128, 129, 512] {
+                        let expected = &n * BigInt::from(2).pow(bits);
+                        assert_eq!(raw.approximate(&None, -(bits as i32)), expected);
+                        assert_eq!(leaf.approx(-(bits as i32)), expected);
+                    }
+                    assert_eq!(leaf.approx(0), n);
+                }
+            }
+        }
+    }
+
+    /// The cold kernel must publish the very integer that supplied both
+    /// endpoints. Check cancellation, an independent squared bracket,
+    /// reuse after moving the sample and the wide fallback on fresh roots.
+    #[test]
+    fn cold_root_bounds_publish_only_completed_samples() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        for bits in [1_u32, 57, 58, 59, 60, 64, 65, 79, 126, 127, 128, 256, 512] {
+            let p = -(bits as i32);
+            let mut root = Computable::integer(5.into()).sqrt();
+            let stop = Arc::new(AtomicBool::new(true));
+            root.abort(stop.clone());
+            assert_eq!(root.cached_approximation_bounds(p), None);
+            assert_eq!(root.approximation_bounds(p), None);
+            assert_eq!(root.internal.cache_snapshot(), None);
+            stop.store(false, Relaxed);
+            let [lo, hi] = root.approximation_bounds(p).unwrap();
+            let target = BigInt::from(5) << (2 * bits);
+            assert!(lo >= BigInt::zero() && &lo * &lo <= target && &hi * &hi >= target);
+            assert_eq!(&hi - &lo, BigInt::from(2));
+            let center = &lo + 1_u8;
+            assert_eq!(root.internal.cache_snapshot(), Some((p, center.clone())));
+            assert_eq!(root.approx(p), center);
+            assert_eq!(root.cached_approximation_bounds(p - 1), None);
+            stop.store(true, Relaxed);
+            assert_eq!(root.cached_approximation_bounds(p), None);
+            stop.store(false, Relaxed);
+            assert_eq!(root.cached_approximation_bounds(p), Some([lo, hi]));
+        }
+    }
+
     #[test]
     /// Check zero at i32::MIN precision and nine signed small integers under extreme right shifts.
     /// Floor shift preserves a negative sign as -1, while nearest scaling and maximum

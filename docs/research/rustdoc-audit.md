@@ -65787,6 +65787,93 @@ Local evidence branch `rustdoc-cached-enclosure-20261227` at
 `docs/evidence/2026-12-27-cached-enclosure`
 (159 files, 960,426 bytes, digest `8a08c22d544869796d72f6dda1938cca45f5c858f7514326d9d33b7b41279db2`).
 
+## Cold square-root enclosures (27 December 2026)
+
+Focused review on `405870b75` and the changes below. Followed the
+[cache audit](#cached-scalar-enclosures-27-december-2026) through the
+first request, both integer dispatchers, Newton division, publication
+and the two Real enclosure readers. Reviewed the changed tests and
+their private and expanded documentation.
+
+- `crates/hyperreal/src/computable/approximation/dispatch.rs`
+- `crates/hyperreal/src/computable/approximation/exp_sqrt.rs`
+- `crates/hyperreal/src/computable/approximation/precision_tests.rs`
+- `crates/hyperreal/src/computable/node/approximation_queries.rs`
+- `crates/hyperreal/src/computable/node/precision_boundary_tests.rs`
+- `crates/hyperreal/src/computable/node/representation.rs`
+- `crates/hyperreal/src/computable/node/scale.rs`
+- `crates/hyperreal/src/computable/node/structural_analysis.rs`
+- `crates/hyperreal/src/real/arithmetic/facts.rs`
+- `crates/hyperreal/src/real/arithmetic/tests.rs`
+- `crates/hypersolve/tests/tensor_sign_storage.rs`
+
+**Witness.** P1, P4–P6, P10 and P35–P37. At the positive root of
+`(t²−2)²`, the sign of `√5(t²−2)` must be zero. Refuse the first
+three-word allocation before evaluating √5. The parent aborted on
+24 bytes in integer scaling on native and on 12 bytes in the integer
+square root on WASI. Fixing the arithmetic alone exposed the WASI
+clone in `approx_signal`. The maintained storage test now requires
+`StorageUnavailable` on the cold call and exact equality on retry.
+It retains the count, refusal and retry checks after requests at
+−64 and −256. The matching table remains fallible.
+
+**Scalar changes.** Borrow integer leaves. A left shift of at least
+one machine word can use a checked unsigned magnitude and the
+original sign. Right shifts preserve nearest rounding with ties
+toward positive infinity. For a fitting nonnegative seed, integer
+square root followed by adding eight and removing four guard bits
+agrees with the wide operation. A Newton step checks the square,
+sum, shift and divisor, preserving integer division before upward
+halving. A wide division can still have a compact quotient. Use
+the full 64- or 128-bit byte sequence to avoid excess capacity for
+fresh grid integers. Every failed fit retains the wide operation.
+
+Keep immediate publication inside the linear evaluator. A fresh
+kernel or tower returns its sample to the caller for publication.
+An interval caller can save two fitting neighbors and move the
+center into the cache. Wide centers and direct approximation can
+still require copies. Real retains its exact rational shortcut,
+stop checks, scale and endpoint order. A reduced scale of one can
+return the owned endpoints unchanged. Unreduced scales retain
+ordinary multiplication. See the [measurements](feature-tradeoffs.md#cold-square-root-enclosures-27-december-2026)
+for rejected representations, memory, slower warm cases and layout
+sensitivity. No general allocation, precision or cancellation bound
+follows from the three-word refusal test.
+
+**Checks.** Covered all word bit positions, both signs around limb
+boundaries, 490 Newton combinations plus ineligible inputs and
+13 cold precision grids with an independent squared bracket, stop,
+cache and retry checks. Passed the 678 directed MPFR comparisons and
+the unit and negative-scale dispatch checks. Passed 1,194 Hyperreal
+unit tests with four existing multi-billion-bit cases ignored, 20
+scalar integration tests, 357 Hypersolve tests including the fresh
+process second chamfer, 237 Hypercurve tests, 29 interval, lattice
+and limit tests and 70 doctests. Passed formatting and warning-denied
+all-feature all-target Clippy in both owning crates. All-feature
+checks reached Hypercurve, Hyperpath, Hyperbrep and csgrs with two
+existing unused documentation dependency warnings. Rust 1.95 ran
+20 tests. WASI ran seven consumer tests under Node and checked the
+Hyperreal library separately.
+
+Checked 10,159 declarations, 2,811 fields, re-exports, derived members,
+public and private library links, three test views and the separate
+four-page binary build despite Cargo's output-name warning. Matched
+2,168 native, 1,296 MSRV and 236 WASI registrations with documented
+expansions. Removing five new and two extended test comments exposed
+all seven omissions. The 3,517-file Rust scan found 1,253/1,253
+documented block locals, 101,205/102,996 literal declarations, 1,788
+inner docs and three README inclusions. Refreshed 4,878 lexical
+candidates while preserving 3,526 external and historical rows in
+`interval-inventory.tsv`. Verified 115 integration digests, 14 inventory
+tests, scope, fields, properties, archive and repository budget.
+The owner waived full workflow checks. Repository-wide semantic
+and configuration review remains open.
+
+Local evidence branch `rustdoc-sqrt-seed-20261227` at
+`818c5eace1e220a9912d4db0ee06ef75ea843ac7` retains
+`docs/evidence/2026-12-27-sqrt-seed`
+(540 files, 3,514,493 bytes, digest `b09033d8f64ddb68fff41c0d0547b6dc5dccb8b83e21117c66d8c95a28f1614e`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65812,11 +65899,11 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [cached scalar enclosures](#cached-scalar-enclosures-27-december-2026)
-into cold square-root seeds, Newton steps, integer leaf scaling and
-cache publication. Replay the first 12-byte WASI and 24-byte native
-faults before warming the basis. Check wide centers and direct
-integer approximation separately from interval reads.
+Follow [cold square-root enclosures](#cold-square-root-enclosures-27-december-2026)
+into direct integer reads, linear-frame publication, wider centers
+and nested cold kernels. Check extreme precision subtraction in
+Newton planning and cancellation before wide division. Revisit
+the measured cost of warm negative-scale lookups.
 Follow [ordered-field storage](#ordered-field-storage-27-december-2026)
 into coefficient clones, shared field allocations, remaining real Sturm
 rows and cancellation during cold selected-fiber replay. Check which

@@ -4,6 +4,12 @@
 
 ### Certified enclosures
 
+- Evaluate fitting integer shifts, square-root seeds and Newton
+  steps with checked word arithmetic. A fresh kernel sample can
+  move into the cache when both neighboring grid integers fit in
+  `i128`. Wider values retain arbitrary precision. This removes
+  temporary allocations that could abort a cold selected-root
+  query under storage refusal. Other allocations can still fail.
 - Read cached enclosure endpoints directly when both neighboring
   grid integers fit in `i128`. A finer sample rounds to nearest with
   ties toward positive infinity. Wider endpoints retain the full

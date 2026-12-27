@@ -879,7 +879,13 @@ impl EvaluationCache {
         if p < cached.precision {
             return None;
         }
-        let center = Self::rounded_word(&cached.value, p.abs_diff(cached.precision))?;
+        Self::neighbors(&cached.value, p.abs_diff(cached.precision))
+    }
+
+    /// Expand a fresh (gap zero) or coarsened integer by one unit.
+    /// Decline if either endpoint would exceed the signed word range.
+    fn neighbors(value: &BigInt, gap: u32) -> Option<[i128; 2]> {
+        let center = Self::rounded_word(value, gap)?;
         Some([center.checked_sub(1)?, center.checked_add(1)?])
     }
 

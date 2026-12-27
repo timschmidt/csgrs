@@ -13,7 +13,7 @@ mod tests {
         for shift in [1_u32, 63, 64, 65, 127, 128, 129, 512] {
             let denominator = BigUint::from(1_u8) << shift;
             let center = BigInt::from((BigUint::from(2_u8) << (2 * shift)).sqrt());
-            for scale in [-3_i32, 3] {
+            for scale in [-3_i32, 1, 3] {
                 let value = Real::from(scale) * &root;
                 let scaled = |integer: BigInt| {
                     Rational::from_bigint_fraction(integer * scale, denominator.clone()).unwrap()
@@ -23,18 +23,36 @@ mod tests {
                     expected.reverse();
                 }
                 assert_eq!(
-                    value
-                        .basis_interval(&value.computable_ref(), -(shift as i32), |_| {
-                            Some(center.clone())
-                        })
-                        .unwrap(),
+                    value.interval_from_units([&center - 1, &center + 1], -(shift as i32)),
                     expected
                 );
             }
         }
     }
 
-    /// A cached √5 at the requested or a finer precision needs one
+    /// A unit scale keeps the same two exact endpoints without a
+    /// rational product dispatch. Check both fresh evaluation and
+    /// cache-only replay against the positive root of x²−5.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn unit_enclosure_dispatch() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        for precision in [-16, -64, -128, -512] {
+            let root = Real::from(5).sqrt().unwrap();
+            reset();
+            let bounds = with_recording(|| root.certified_rational_interval(precision)).unwrap();
+            assert_eq!(take_trace().operation_count("rational", "mul"), 0);
+            let [lo, hi] = &bounds;
+            assert!(lo.is_positive() && lo < hi);
+            assert!(lo * lo <= Rational::from(5) && hi * hi >= Rational::from(5));
+            reset();
+            let replay = with_recording(|| root.cached_rational_interval(precision));
+            assert_eq!(take_trace().operation_count("rational", "mul"), 0);
+            assert_eq!(replay, Some(bounds));
+        }
+    }
+
+    /// A cold or cached √5 at the requested or a finer precision needs one
     /// exact multiplication per endpoint to enclose −3√5. Independently
     /// bracket the negative root of x²−45 and compare cache-only access.
     #[cfg(feature = "dispatch-trace")]
@@ -42,8 +60,10 @@ mod tests {
     fn cached_enclosure_dispatch() {
         use crate::dispatch_trace::{reset, take_trace, with_recording};
         let value = Real::from(-3) * Real::from(5).sqrt().unwrap();
-        for precision in [-64, -256] {
-            value.certified_rational_interval(precision).unwrap();
+        for precision in [None, Some(-64), Some(-256)] {
+            if let Some(precision) = precision {
+                value.certified_rational_interval(precision).unwrap();
+            }
             reset();
             let bounds = with_recording(|| value.certified_rational_interval(-64)).unwrap();
             let trace = take_trace();

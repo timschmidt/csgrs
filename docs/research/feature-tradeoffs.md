@@ -14,6 +14,49 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cold square-root enclosures (27 December 2026)
+
+**Keep the cold refusal fix.** The [regression](rustdoc-audit.md#cold-square-root-enclosures-27-december-2026)
+reached an infallible scalar allocation before Hypersolve could
+report a refused table. The first cold query now reports the typed
+failure and the retry proves equality on native and WASI. Direct
+integer queries, wide samples and nested kernels can still allocate.
+This decision prioritizes recoverable failure on the witnessed
+operation. Recheck warm scaled reads before extending this path.
+
+Compared with `405870b75`, fresh √5 queries used fewer requested
+bytes at nine precisions from 16 to 4,096 fractional bits. With one
+process per precision, the 64-bit enclosure went from 21 allocations
+and 688 requested bytes to 11 and 432. Peak extra live bytes fell
+from 424 to 392. No isolated or separately primed case increased
+peak or live bytes at return, including the direct integer calls.
+In an increasing sweep one 32-byte first-use allocation moved from
+59 to 128 bits. Measuring only the latter call would show 32 extra
+live bytes. Counts exclude allocator overhead and stack space.
+
+Eight alternating pairs on CPU 15 used 101 batches per process.
+Median paired time fell 2.98–33.81% for fresh enclosures and
+1.76–46.61% for integer queries with eight fresh inputs per batch.
+The first candidate retained up to 64 extra bytes. Packing cached
+digits as well slowed one warm case by 19.11%. Keep the compact
+conversion on fresh values and return owned endpoints directly
+for unit scale. The 28 serialized bounds and replay traces agreed.
+
+| Warm workload | Default link | Eight shuffled link pairs |
+| --- | ---: | ---: |
+| √5, 32 checked reads | −3.02% to +0.35% | −5.64% to −1.51% |
+| −3√5, 32 checked reads | +2.11% to +4.33% | −0.61% to +1.49% |
+| Selected signs, three checked queries | −9.56% to −2.86% | +0.39% to +1.98% |
+
+Warm allocations matched. All 42 sign, work and dispatch records
+matched under the two source-count policies. First filter calls
+went from 31 allocations and 1,128 bytes under STRICT and 30 and
+1,096 under APPROXIMATE_512 to 21 and 872 in both cases. Release
+development probes grew from 2,261,888 to 2,277,504 bytes for
+cold reads, 2,286,504 to 2,302,272 for warm reads and 3,470,968
+to 3,486,648 for signs. These instrumented measurements establish
+neither a general speedup nor a shipped binary or memory bound.
+
 ### Cached scalar enclosures (27 December 2026)
 
 **Keep direct extraction of neighboring grid integers.** The

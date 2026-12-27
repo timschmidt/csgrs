@@ -721,7 +721,7 @@ impl Computable {
     /// transport, integer leaves, wide samples and refinement to the usual
     /// evaluator. A miss gives no information about the exact value.
     /// The caller checks its signal before consuming the enclosure.
-    pub(crate) fn cached_word_bounds(&self, p: Precision) -> Option<[i128; 2]> {
+    fn cached_word_bounds(&self, p: Precision) -> Option<[i128; 2]> {
         let cache = match &self.internal.approximation {
             Approximation::Int(_) | Approximation::One => return None,
             Approximation::Constant(c) => &SHARED_CONSTANT_CACHES[c.cache_index()],
@@ -734,7 +734,7 @@ impl Computable {
     /// Direct constants consult process-wide caches (including Pi/Tau identity reuse);
     /// other expressions consult their node cache. Rescaling rounds a stored integer,
     /// not the exact real. This lookup does not poll the wrapper stop handle.
-    pub(crate) fn cached_at_precision(&self, p: Precision) -> Option<BigInt> {
+    fn cached_at_precision(&self, p: Precision) -> Option<BigInt> {
         // A cached value at precision q can answer any less precise request p
         // by shifting, but not a more precise one. Shared constants use the
         // process-wide cache; other nodes keep their cache beside the node.
