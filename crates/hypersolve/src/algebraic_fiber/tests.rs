@@ -3062,7 +3062,8 @@ fn local_field_sturm_batches_candidate_intervals_without_changing_reports() {
             &alpha,
             &intervals,
             policy,
-        );
+        )
+        .expect("reserve fiber count batch");
         assert_eq!(batched.len(), intervals.len());
         for ((lower, upper), batch_report) in intervals.iter().zip(&batched) {
             let independent = count_bivariate_fiber_roots_at_algebraic_parameter(
@@ -3138,7 +3139,8 @@ fn local_field_sturm_batches_preserve_endpoint_reports_in_both_orientations() {
                     &retained_root,
                     &intervals,
                     policy,
-                );
+                )
+                .expect("reserve fiber count batch");
                 assert_eq!(batched.len(), intervals.len());
                 for ((lower, upper), batch_report) in intervals.iter().zip(&batched) {
                     let independent = count_bivariate_fiber_roots_at_algebraic_parameter(

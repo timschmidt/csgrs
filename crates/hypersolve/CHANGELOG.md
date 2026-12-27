@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Return `TryReserveError` when batched fiber counting cannot reserve
+  the reports or initial Sturm cache. Check individual report statuses
+  for refused cache growth on disjoint intervals.
 - Distinguish refused storage and exhausted work from inconclusive
   selected-root and tuple signs. Both queries now return
   `Result<Option<Ordering>, UncertaintyReason>`. Only a nonrational

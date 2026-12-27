@@ -1817,7 +1817,8 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
     }
 
     /// Compare a linear combination of the coordinates with a scalar by signing the difference
-    /// after clearing the shared denominator.
+    /// after clearing the shared denominator. Pad missing powers with zero.
+    /// A refused coefficient row leaves the order undecided.
     pub(crate) fn linear_order_to_real(
         &self,
         x_factor: &Real,
@@ -1830,28 +1831,27 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
             .len()
             .max(self.y_numerator.len())
             .max(self.denominator.len());
-        let difference = (0..length)
-            .map(|index| {
-                x_factor
+        let mut difference = decided!(crate::storage::workspace(length), Ok);
+        difference.extend((0..length).map(|index| {
+            x_factor
+                * self
+                    .x_numerator
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(Real::zero)
+                + y_factor
                     * self
-                        .x_numerator
+                        .y_numerator
                         .get(index)
                         .cloned()
                         .unwrap_or_else(Real::zero)
-                    + y_factor
-                        * self
-                            .y_numerator
-                            .get(index)
-                            .cloned()
-                            .unwrap_or_else(Real::zero)
-                    - value
-                        * self
-                            .denominator
-                            .get(index)
-                            .cloned()
-                            .unwrap_or_else(Real::zero)
-            })
-            .collect();
+                - value
+                    * self
+                        .denominator
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(Real::zero)
+        }));
         Ok(self
             .geometric_sign(difference, policy)?
             .map(|sign| match sign {
@@ -1942,7 +1942,8 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
     }
 
     /// Classify the point relative to the directed line from start to end by signing its cleared
-    /// orientation determinant.
+    /// orientation determinant. The weight sign restores the oriented side
+    /// even in a negative chart. A refused row cannot certify collinearity.
     pub(crate) fn oriented_line_side(
         &self,
         start: &Point2,
@@ -1956,28 +1957,27 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
             .len()
             .max(self.y_numerator.len())
             .max(self.denominator.len());
-        let determinant = (0..coefficient_count)
-            .map(|index| {
-                let denominator = self
-                    .denominator
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_else(Real::zero);
-                let x = self
-                    .x_numerator
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_else(Real::zero)
-                    - start.x() * &denominator;
-                let y = self
-                    .y_numerator
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_else(Real::zero)
-                    - start.y() * denominator;
-                &direction_x * y - &direction_y * x
-            })
-            .collect();
+        let mut determinant = decided!(crate::storage::workspace(coefficient_count), Ok);
+        determinant.extend((0..coefficient_count).map(|index| {
+            let denominator = self
+                .denominator
+                .get(index)
+                .cloned()
+                .unwrap_or_else(Real::zero);
+            let x = self
+                .x_numerator
+                .get(index)
+                .cloned()
+                .unwrap_or_else(Real::zero)
+                - start.x() * &denominator;
+            let y = self
+                .y_numerator
+                .get(index)
+                .cloned()
+                .unwrap_or_else(Real::zero)
+                - start.y() * denominator;
+            &direction_x * y - &direction_y * x
+        }));
         Ok(self
             .geometric_sign(determinant, policy)?
             .map(crate::classify::LineSide::from_real_sign))

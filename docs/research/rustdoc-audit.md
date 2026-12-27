@@ -66612,13 +66612,123 @@ Local evidence branch `rustdoc-winding-refusals-20261227` at
 `docs/evidence/2026-12-27-winding-refusals`
 (119 files, 519,862 bytes, digest `5528f2f0ea3840daf1f5fc5347786c10372be69f9819f52c13b6f658443ea355`).
 
+## Ray candidates and batched fiber counts (27 December 2026)
+
+**Manual scope.** Followed [rational winding](#side-ray-ownership-and-rational-winding-27-december-2026)
+from `46125e8d0` under P4, P6, P8–P9, P12–P20 and P35–P37.
+Reviewed the named predicates, projection loops, reservation and status
+handling, all batch-count call sites including the imported alias,
+and the changed fixtures and release notes. These are partial reviews
+of the larger files.
+
+**Point location.** Native and retained scalar queries now reserve the
+ten preferred rays before constructing any line. The retained strict
+and terminal passes share one list. Selected rational points reserve
+a padded coefficient row before signing a coordinate, linear form or
+orientation determinant. For positive t with 2t² = 1, (1+t,1) lies
+inside [1,3] × [0,2]. Its projection along (1,2) exceeds 3 and it
+lies left of the upward line x=2 under either weight sign. Refused
+the ray list, the two endpoint orders on each of the first two
+edges and the right edge determinant. Retried under both policies.
+
+- `crates/hypercurve/src/bezier_region/point_location.rs`
+- `crates/hypercurve/src/bezier_region/tests.rs`
+- `crates/hypercurve/src/bezier_region/tests/rational_winding.rs`
+- `crates/hypercurve/src/bezier_algebraic_image.rs`
+
+**Selected roots.** Checked the finite, clipped, incident and reduced
+projections. The contact arrays and copied incidence rows now use
+fallible storage. An empty candidate set needs no separating cells.
+For n > 0 there are n+1 cell boundaries and one pair of references per
+algebraic candidate. Scalar candidates keep individual membership tests.
+A refused exterior append withholds the combined list. Tests distinguish
+a root at t from the conjugate, replay a positive open ray and check the
+linear equation 2u−1 = 0. Two intermediate runs exposed publication
+after cancellation, first on a selected contact list and then on the
+exact root u = 1/2 of the repeated norm (2u−1)². Tests require the
+inner projection to report budget exhaustion, the enclosing observation
+to report cancellation and the next attempt to recover the root.
+
+- `crates/hypercurve/src/bezier_offset/fiber_sign.rs`
+- `crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs`
+
+**Batch contract.** The parent aborted when the test allocator refused
+the 1,064-byte report array. Hypersolve now returns `TryReserveError`
+on failure to reserve the reports or initial Sturm cache. Adjacent
+cells share boundaries. N disjoint intervals may require 2N cache
+entries. Growth failure leaves the affected interval without a
+count and with status `StorageUnavailable`. Other reports keep
+their input order and status. Hypercurve propagates both channels
+before publishing a selected list. The regression uses 19 disjoint
+intervals for y²−2 with just one positive root, in (1,2). It checks
+both initial buffers, later growth, denied work, an empty request
+and exact retry. The table checks do not bound the scalar heap,
+shared authority allocations, solver work or total memory.
+
+- `crates/hypersolve/src/algebraic_fiber.rs`
+- `crates/hypersolve/src/algebraic_fiber/tests.rs`
+- `crates/hypersolve/tests/fiber_interval_evidence.rs`
+- `crates/hypersolve/tests/tensor_sign_storage.rs`
+- `crates/hypersolve/benches/algebraic_fiber.rs`
+- `crates/hypersolve/benches/certification.rs`
+- [Migration](../MIGRATIONS.md#batched-fiber-root-counts-2026-12-27),
+  [solver changes](../../crates/hypersolve/CHANGELOG.md) and
+  [curve changes](../../crates/hypercurve/CHANGELOG.md).
+
+**Documentation evidence.** Private Hypersolve JSON with hidden items
+covered the minimal build, each of 15 individual feature requests
+including its Cargo dependencies, three mixed sets and all features.
+The 6,468 minimal documented named source positions and 733 additional
+positions accounted for all 7,201 on the full build. Each mixed set
+matched its component union. Field checks covered 2,024 minimal and
+2,277 full fields. This does not enumerate every combination.
+The two test-helper inventories reached all 146 Hypersolve and 325
+Hypercurve source files. Rustdoc omits test functions. Matched
+compiler expansions against native all-feature, native default and
+WASI all-feature registrations for both libraries (Hypersolve 733,
+723 and 728, Hypercurve 3,471, 3,370 and 3,465). Checked
+250 solver integration registrations and private inventories of
+both integration and both benchmark targets.
+
+The initial scan flagged three undocumented local declarations.
+After documenting them, all 1,256 block-local declarations passed.
+The repository scan found literal prose on 101,275 of 103,067 parsed
+declarations. Resolved the rest through 1,789 module files and three
+README inclusions. Matched all 115 integration digests. Link checks found no errors on 10,401 public and private pages
+across Hypersolve, Hypercurve and HyperBREP. Checked 1,645 private and 1,341 public
+Hypersolve generated methods and 2,319 private and 671 public Hypercurve
+methods. These checks measure presence and generated output separately
+from semantic review.
+
+**Validation.** Passed 644 distinct native all-feature Hypercurve
+unit tests, including 362 direct fault-injection cases, 44 default
+and 46 WASI cases, 125 integrations, 19 doctests and 16 HyperBREP
+face-chart tests. Passed 77 native all-feature Hypersolve fiber
+unit tests, 250 integrations and 25 doctests. The two batch tests
+and allocation regression also passed with native defaults and on
+WASI. Ran the fiber benchmark with two iterations and the adjacent,
+shared-lower and endpoint Criterion cases in test mode. Both
+eight-interval checksums were 8. No timing comparison is claimed.
+The registration suite caught bare mathematical brackets in a new
+test comment. After quoting the interval, the only change in the compiler
+expansion was that doc comment. All 24 focused tests and 15
+registration and Rustdoc checks passed. Workspace
+formatting, both crates' all-target all-feature Clippy with warnings
+denied, 14 interval tests and 104 repository checks passed. Refreshed 151 interval candidate locations. Full CI was waived.
+
+Local evidence branch `rustdoc-ray-contacts-20261227` at
+`dcc4ab7c3bb7da474e7d25e7b0013a1d73046b9b` retains `docs/evidence/2026-12-27-ray-contacts`
+(160 files, 563,291 bytes, digest `2ab89036c9af2bdac9ebee209c19e5e2edf204909ac13d48ed3c1f82b0f7ec41`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed
-integrals and nesting caches. Follow [rational winding](#side-ray-ownership-and-rational-winding-27-december-2026)
-into scalar ray candidate storage, linear-order and oriented-line
-coefficient rows, and the contact lists used after fiber projection.
+integrals and nesting caches. Follow [batched fiber counts](#ray-candidates-and-batched-fiber-counts-27-december-2026)
+into the adjacent-cell and exterior lists of
+`selected_fiber_image_parameters` and `fixed_distance_candidate_parameters`
+in `crates/hypercurve/src/bezier_offset/parallel.rs`. Check shared
+authority and parameter payload allocation in `selected_fiber.rs`.
 Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.

@@ -1511,7 +1511,7 @@ pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
     classify_with_ray_candidates(
         point,
         boundary_loop.fragments().len(),
-        &ray_candidates(point),
+        &decided!(ray_candidates(point), Ok),
         |ray| classify_point_with_ray(boundary_loop, point, ray, fill_rule, policy),
     )
 }
@@ -1621,7 +1621,7 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
         }
     }
     let mut last_reason = UncertaintyReason::Boundary;
-    let rays = ray_candidates(point);
+    let rays = decided!(ray_candidates(point), Ok);
     // A ray that meets an unresolved endpoint is only one possible witness.
     // Exhaust every exact ray before permitting any terminal interpretation.
     for approximate in [false, true] {
@@ -3159,7 +3159,9 @@ pub(super) fn classify_with_ray_candidates(
 }
 
 /// Construct the ten preferred nonzero horizontal, vertical and oblique directions in query order.
-pub(super) fn ray_candidates(point: &Point2) -> Vec<BezierRay2> {
+/// Reserve the complete list before constructing any line. Both policy
+/// passes share it. Refusal prevents even the first direction from running.
+pub(super) fn ray_candidates(point: &Point2) -> Classification<Vec<BezierRay2>> {
     let one = Real::one();
     let two = Real::from(2_i8);
     let directions = [
@@ -3174,12 +3176,15 @@ pub(super) fn ray_candidates(point: &Point2) -> Vec<BezierRay2> {
         (two, one.clone()),
         (one.clone(), -one),
     ];
-    directions
-        .into_iter()
-        .map(|(direction_x, direction_y)| {
-            BezierRay2::from_nonzero_direction(point, direction_x, direction_y)
-        })
-        .collect()
+    let mut rays = decided!(crate::storage::workspace(directions.len()));
+    for (direction_x, direction_y) in directions {
+        rays.push(BezierRay2::from_nonzero_direction(
+            point,
+            direction_x,
+            direction_y,
+        ));
+    }
+    Classification::Decided(rays)
 }
 
 /// Returns a conservative outer box for point-query rejection.

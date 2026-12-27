@@ -262,7 +262,8 @@ fn main() -> Result<(), &'static str> {
             black_box(&retained_root),
             black_box(&batch_intervals),
             PredicatePolicy::STRICT,
-        );
+        )
+        .map_err(|_| "could not reserve fiber count batch")?;
         assert_eq!(reports.len(), batch_intervals.len());
         for (report, expected) in reports.into_iter().zip(expected_counts) {
             batch_checksum += black_box(checked_count(&report, expected));

@@ -239,3 +239,88 @@ fn rational_ray_scalar_dispatch() {
         }
     }
 }
+
+/// The square contains (2,1) and the selected (1+t,1) strictly.
+/// No preferred ray can be tried if the list itself is unavailable.
+#[test]
+fn ray_storage_candidates() {
+    use crate::storage::refuse_workspace_for;
+    let native = BezierBoundaryLoop2 {
+        fragments: [p(1, 0), p(3, 0), p(3, 2), p(1, 2), p(1, 0)]
+            .windows(2)
+            .map(|pair| {
+                BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(pair[0].clone(), pair[1].clone()).unwrap(),
+                ))
+            })
+            .collect(),
+    };
+    let boundary = CurveRegionBoundaryLoop2::from(native.clone());
+    let pt = p(2, 1);
+    let selected = origin(1);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let scalar = || classify_point_against_native_loop_after_bounds(&native, &pt, &policy);
+        let retained = || classify_point_against_retained_loop(&boundary, &pt, &policy);
+        for locate in [&scalar as &dyn Fn() -> _, &retained] {
+            assert_eq!(
+                refuse_workspace_for::<BezierRay2, _>(10, locate),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            assert_eq!(decided_ok(locate()), ContourPointLocation::Inside);
+        }
+        let query = decided_ok(selected.predicate_evaluator(&policy));
+        let locate = || {
+            classify_algebraic_point_against_line_loop(
+                &boundary,
+                &query,
+                FillRule::NonZero,
+                &policy,
+            )
+        };
+        // Two endpoint orders skip the bottom. Two more bracket the
+        // crossing on the right edge, then its determinant decides left.
+        for skip in 0..=4 {
+            assert_eq!(
+                crate::storage::interrupt_workspace_for::<Real, _>(2, skip, None, locate),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            assert_eq!(decided_ok(locate()), ContourPointLocation::Inside);
+        }
+    }
+}
+
+/// For either homogeneous weight sign the selected point (1+t,1)
+/// projects to 3+t along (1,2) and lies left of the upward line x=2.
+#[test]
+fn ray_storage_point_rows() {
+    use crate::storage::refuse_workspace_for;
+    for gauge in [Real::one(), -Real::one()] {
+        let line = RationalBezier2::try_new(vec![p(1, 1), p(2, 1)], vec![gauge; 2]).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let point = decided_ok(line.point_at_algebraic_parameter(
+                &crate::test_support::sqrt_half_parameter(),
+                &policy,
+            ));
+            let query = decided_ok(point.predicate_evaluator(&policy));
+            let order = || {
+                query.linear_order_to_real(&Real::one(), &Real::from(2), &Real::from(3), &policy)
+            };
+            let side = || query.oriented_line_side(&p(2, 0), &p(2, 2), &policy);
+            let refused = UncertaintyReason::StorageUnavailable;
+            assert_eq!(
+                refuse_workspace_for::<Real, _>(2, order),
+                Ok(Classification::Uncertain(refused))
+            );
+            assert_eq!(decided_ok(order()), std::cmp::Ordering::Greater);
+            assert_eq!(
+                refuse_workspace_for::<Real, _>(2, side),
+                Ok(Classification::Uncertain(refused))
+            );
+            assert_eq!(decided_ok(side()), LineSide::Left);
+        }
+    }
+}

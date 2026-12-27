@@ -106,7 +106,9 @@ fn fiber_interval_order_requires_certified_comparisons() {
         for report in [
             open_count(&equation, axis, &base, &lower, &upper, policy),
             closed_count(&equation, axis, &base, &lower, &upper, policy),
-            batch_count(&equation, axis, &base, &[(&lower, &upper)], policy).remove(0),
+            batch_count(&equation, axis, &base, &[(&lower, &upper)], policy)
+                .unwrap()
+                .remove(0),
         ] {
             assert!(
                 matches!(

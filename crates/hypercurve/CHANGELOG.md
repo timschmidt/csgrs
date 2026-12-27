@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Stop point location on refused ray and algebraic predicate storage.
+  Preserve storage failures from batched fiber counts and check for
+  cancellation before publishing selected contacts.
 - Stop algebraic Bézier sign replay when the selected-root proof
   reports a work or storage failure. Preserve its reason even when
   a later isolation could have decided the sign.

@@ -837,3 +837,190 @@ fn axis_division_storage_selected_square() {
         }
     }
 }
+
+/// For alpha²=1/2, alpha positive, the diagonal has just one
+/// solution `t=alpha` on `[0,1]` and on the positive open ray.
+/// The constant-base equation 2t−1=0 checks direct univariate isolation.
+/// Interrupt both isolation and clipping. The next attempt must again
+/// produce a positive zero of the original equation.
+#[test]
+fn ray_storage_selected_contacts() {
+    use crate::test_support::{bivariate, decided_ok};
+    /// Each reserved slot must carry the selected base and its isolator.
+    type Contact = BezierAlgebraicSelectedFiberParameter2;
+    let alpha = retained(base());
+    let diagonal = bivariate(&[&[0, 1], &[-1]]);
+    let linear = bivariate(&[&[-1, 2]]);
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let finite =
+            |equation| selected_fiber_parameters_in_range(equation, &alpha, &range, &policy);
+        let clipped = || finite(&diagonal);
+        let direct = || finite(&linear);
+        let exterior = || {
+            selected_fiber_parameters_on_incident_ray(
+                &diagonal,
+                &alpha,
+                &Real::zero(),
+                BezierParameterRayDirection2::Increasing,
+                None,
+                &policy,
+            )
+        };
+        for (project, skip, eq) in [
+            (&clipped as &dyn Fn() -> _, 0, &diagonal),
+            (&clipped, 1, &diagonal),
+            (&direct, 0, &linear),
+            (&exterior, 0, &diagonal),
+        ] {
+            let outcome =
+                crate::storage::interrupt_workspace_for::<Contact, _>(1, skip, None, project);
+            assert!(
+                matches!(
+                    outcome,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ),
+                "{outcome:?}"
+            );
+            let token = crate::CancellationToken::new();
+            let cancelled = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = crate::storage::interrupt_workspace_for::<Contact, _>(
+                        1,
+                        skip,
+                        Some(token.clone()),
+                        project,
+                    );
+                    assert!(
+                        matches!(
+                            result,
+                            Ok(Classification::Uncertain(
+                                UncertaintyReason::BudgetExhausted
+                            ))
+                        ),
+                        "expected cancellation at list {skip}, got {result:?}"
+                    );
+                },
+            );
+            assert_eq!(
+                cancelled.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            let roots = decided_ok(project()).unwrap();
+            let [root] = roots.as_slice() else {
+                panic!("one selected root")
+            };
+            assert_eq!(decided_ok(root.predicate_sign(eq, &policy)), RealSign::Zero);
+            assert_eq!(
+                decided_ok(root.predicate_sign(&bivariate(&[&[0, 1]]), &policy)),
+                RealSign::Positive
+            );
+        }
+    }
+}
+
+/// The projected roots ±alpha include only the positive root on
+/// the unit interval. Refusing the batch of isolators must stop replay.
+#[test]
+fn ray_storage_projection_cells() {
+    use crate::test_support::{bivariate, decided_ok};
+    let alpha = retained(base());
+    let diagonal = bivariate(&[&[0, 1], &[-1]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            algebraic_selected_fiber_parameters_with_resultant_limit(
+                &diagonal,
+                &alpha,
+                32,
+                0,
+                &CurveParameterRange2::unit(),
+                &policy,
+            )
+        };
+        let denied = crate::storage::refuse_workspace_for::<(&Real, &Real), _>(1, run);
+        assert!(
+            matches!(
+                denied,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ),
+            "{denied:?}"
+        );
+        let BezierAlgebraicFiberProjection2::Parameters(roots) = decided_ok(run()) else {
+            panic!("finite roots")
+        };
+        let [root] = roots.as_slice() else {
+            panic!("one positive root")
+        };
+        assert!(decided_ok(root.same_value(
+            &BezierParameter2::Algebraic(alpha.clone()),
+            &policy
+        )));
+    }
+}
+
+/// For t=alpha²=1/2 the norm (2t−1)² has one distinct root.
+/// Refusing or cancelling the selected list must withhold this exact root.
+#[test]
+fn ray_storage_norm_list() {
+    use crate::test_support::{bivariate, decided_ok};
+    let alpha = retained(base());
+    let equation = bivariate(&[&[0, 1], &[0], &[-1]]);
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = parameter_representation(&alpha, &policy).unwrap();
+        let norm = decided_ok(BezierParameterPolynomial::try_new_power_basis_with_policy(
+            vec![Real::one(), Real::from(-4), Real::from(4)],
+            &policy,
+        ));
+        let project = || {
+            algebraic_selected_parameters_from_norm(&equation, &root, norm.clone(), &range, &policy)
+        };
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<BezierParameter2, _>(1, project),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let token = crate::CancellationToken::new();
+        let cancelled = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let result = crate::storage::interrupt_workspace_for::<BezierParameter2, _>(
+                    1,
+                    0,
+                    Some(token.clone()),
+                    project,
+                );
+                assert!(
+                    matches!(
+                        result,
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    ),
+                    "{result:?}"
+                );
+            },
+        );
+        assert_eq!(
+            cancelled.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let ResultantParameterProjection::SelectedParameters(roots) = decided_ok(project()) else {
+            panic!("finite selected fiber")
+        };
+        assert_eq!(roots.len(), 1);
+        assert!(decided_ok(
+            roots[0].same_value(&BezierParameter2::Exact(fraction(1, 2)), &policy)
+        ));
+    }
+}

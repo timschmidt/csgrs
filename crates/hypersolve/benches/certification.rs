@@ -5768,7 +5768,8 @@ fn certification(c: &mut Criterion) {
         &cube_alpha,
         &adjacent_intervals,
         hyperlimit::PredicatePolicy::STRICT,
-    );
+    )
+    .expect("reserve fiber count batch");
     assert!(
         adjacent_reports
             .iter()
@@ -5787,7 +5788,8 @@ fn certification(c: &mut Criterion) {
         &cube_alpha,
         &shared_lower_intervals,
         hyperlimit::PredicatePolicy::STRICT,
-    );
+    )
+    .expect("reserve fiber count batch");
     assert!(
         shared_lower_reports
             .iter()
@@ -5808,6 +5810,7 @@ fn certification(c: &mut Criterion) {
                 &adjacent_intervals,
                 hyperlimit::PredicatePolicy::STRICT,
             )
+            .expect("reserve fiber count batch")
         })
     });
     c.bench_function(
@@ -5821,6 +5824,7 @@ fn certification(c: &mut Criterion) {
                     &shared_lower_intervals,
                     hyperlimit::PredicatePolicy::STRICT,
                 )
+                .expect("reserve fiber count batch")
             })
         },
     );
@@ -5839,7 +5843,8 @@ fn certification(c: &mut Criterion) {
         &cube_alpha,
         &lower_endpoint_intervals,
         hyperlimit::PredicatePolicy::STRICT,
-    );
+    )
+    .expect("reserve fiber count batch");
     assert!(lower_endpoint_reports.iter().all(|report| {
         report.status == AlgebraicFiberRootCountStatus::EndpointRoot
             && report.distinct_root_count.is_none()
@@ -5855,6 +5860,7 @@ fn certification(c: &mut Criterion) {
                     &lower_endpoint_intervals,
                     hyperlimit::PredicatePolicy::STRICT,
                 )
+                .expect("reserve fiber count batch")
             })
         },
     );

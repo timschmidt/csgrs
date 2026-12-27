@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Batched fiber root counts (2026-12-27)
+
+`hypersolve::count_bivariate_fiber_roots_at_algebraic_parameter_intervals`
+returns `Result<Vec<AlgebraicFiberRootCountReport>, TryReserveError>`.
+Propagate the outer error if the report table or initial Sturm cache
+cannot be reserved. On success, inspect each report in input order.
+A later cache growth failure gives the affected interval
+`StorageUnavailable` and no root count. Other intervals can still
+have valid counts. A caller that needs all counts must withhold the
+combined result on any such failure.
+
 ## Selected-root signs (2026-12-27)
 
 `hypersolve::sign_at_selected_root` and `sign_at_selected_tuple`

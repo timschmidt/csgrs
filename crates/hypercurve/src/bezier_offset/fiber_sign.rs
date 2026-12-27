@@ -95,7 +95,8 @@ pub(super) enum SelectedParallelEquationProjection2 {
 }
 
 /// Isolate candidate contacts over one selected center, including any open incident ray.
-/// Remove duplicates in the finite range and propagate undecided domain membership.
+/// Exclude exterior roots already in the finite range. An undecided
+/// membership or a refused append blocks the combined projection.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn selected_parallel_normal_positive_dimensional_projection(
     circle: &BezierParallelTwoNormalExpression2,
@@ -135,7 +136,7 @@ pub(super) fn selected_parallel_normal_positive_dimensional_projection(
                             &CurveParameter2::from_selected_fiber(parameter.clone()), policy,
                         )? {
                             Classification::Decided(true) => {},
-                            Classification::Decided(false) => parameters.push(parameter),
+                            Classification::Decided(false) => decided!(crate::storage::push(&mut parameters, parameter), Ok),
                             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
                         }
                     }
@@ -588,7 +589,7 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
     let cusp_parameter = BezierParameter2::Algebraic(cusp.clone());
-    let mut retained = Vec::with_capacity(candidates.len());
+    let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
     for candidate in candidates {
         let belongs = decided!(
             algebraic_selected_fiber_contains_parameter(
@@ -603,7 +604,7 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
             retained.push(candidate);
         }
     }
-    Ok(Classification::Decided(
+    Ok(crate::policy::decided_after_work(
         BezierAlgebraicFiberProjection2::Parameters(retained),
     ))
 }
@@ -679,7 +680,9 @@ pub(super) fn selected_fiber_root_intervals_in_interval(
 /// all second-axis roots share one compact authority. This is the bounded
 /// counterpart of [`selected_fiber_parameters_on_incident_ray`]; together the
 /// two cover a ray whose authored endpoint is itself algebraic without ever
-/// turning an isolating bound into construction evidence.
+/// turning an isolating bound into construction evidence. Refusal while
+/// copying the incidence or reserving the result list blocks all roots.
+/// Recheck cancellation before publishing the shared selections.
 pub(super) fn selected_fiber_parameters_in_interval(
     incidence: &BivariatePolynomial,
     retained_parameter: &BezierAlgebraicParameter2,
@@ -699,21 +702,21 @@ pub(super) fn selected_fiber_parameters_in_interval(
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
     let authority = BezierAlgebraicSelectedFiberAuthority2::new(
-        incidence.clone(),
+        decided!(crate::storage::copy_bivariate(incidence), Ok),
         retained_parameter.clone(),
         policy,
     );
-    Ok(Classification::Decided(Some(
-        roots
-            .into_iter()
-            .map(|root| authority.parameter(root))
-            .collect(),
-    )))
+    let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
+    parameters.extend(roots.into_iter().map(|root| authority.parameter(root)));
+    Ok(crate::policy::decided_after_work(Some(parameters)))
 }
 
 /// Isolates a selected fiber on either orientation of one finite parameter
 /// range. Algebraic endpoints contribute only outward isolation bounds; exact
 /// selected comparisons perform the final closed-range filtering.
+/// A missing list means an identically zero fiber. Storage refusal
+/// during isolation or clipping propagates as uncertainty. Recheck
+/// cancellation before returning either list, including an empty one.
 pub(super) fn selected_fiber_parameters_in_range(
     incidence: &BivariatePolynomial,
     retained_parameter: &BezierAlgebraicParameter2,
@@ -735,7 +738,7 @@ pub(super) fn selected_fiber_parameters_in_range(
     // the domain starts its strict comparisons against each endpoint.
     selected_fiber::with_admitted_fibers(range, candidates.first(), policy, || {
         let domain = CurveParameterDomain2::new(range, None);
-        let mut retained = Vec::with_capacity(candidates.len());
+        let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
         for candidate in &candidates {
             match domain.contains_finite_parameter(
                 &CurveParameter2::from_selected_fiber(candidate.clone()),
@@ -746,7 +749,7 @@ pub(super) fn selected_fiber_parameters_in_range(
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
-        Ok(Classification::Decided(Some(retained)))
+        Ok(crate::policy::decided_after_work(Some(retained)))
     })
 }
 
@@ -761,38 +764,38 @@ fn isolate_fiber_candidates(
     policy.strict_predicate_pass(|| {
         let domain = CurveParameterDomain2::new(range, None);
         if let [univariate] = incidence.coefficients.as_slice() {
-            let polynomial = match polynomial_from_coefficients(univariate.clone(), policy)? {
+            let polynomial = match polynomial_from_coefficients(
+                decided!(crate::storage::copy(univariate), Ok),
+                policy,
+            )? {
                 Classification::Decided(Some(polynomial)) => polynomial,
                 Classification::Decided(None) => return Ok(Classification::Decided(None)),
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             };
             let roots = decided!(domain.finite_roots(&polynomial, policy)?, Ok);
             let authority = BezierAlgebraicSelectedFiberAuthority2::new(
-                incidence.clone(),
+                decided!(crate::storage::copy_bivariate(incidence), Ok),
                 retained_parameter.clone(),
                 policy,
             );
-            return Ok(Classification::Decided(Some(
-                roots
-                    .into_iter()
-                    .map(|root| {
-                        authority.parameter(match root {
-                            BezierParameter2::Exact(root) => IsolatedRootInterval {
-                                lower: root.clone(),
-                                upper: root.clone(),
-                                exact_root: Some(root),
-                                distinct_root_count: 1,
-                            },
-                            BezierParameter2::Algebraic(root) => IsolatedRootInterval {
-                                lower: root.interval().start().clone(),
-                                upper: root.interval().end().clone(),
-                                exact_root: None,
-                                distinct_root_count: 1,
-                            },
-                        })
-                    })
-                    .collect(),
-            )));
+            let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
+            parameters.extend(roots.into_iter().map(|root| {
+                authority.parameter(match root {
+                    BezierParameter2::Exact(root) => IsolatedRootInterval {
+                        lower: root.clone(),
+                        upper: root.clone(),
+                        exact_root: Some(root),
+                        distinct_root_count: 1,
+                    },
+                    BezierParameter2::Algebraic(root) => IsolatedRootInterval {
+                        lower: root.interval().start().clone(),
+                        upper: root.interval().end().clone(),
+                        exact_root: None,
+                        distinct_root_count: 1,
+                    },
+                })
+            }));
+            return Ok(crate::policy::decided_after_work(Some(parameters)));
         }
         let (_, [lower, upper]) = decided!(domain.finite_envelope(policy)?, Ok);
         selected_fiber_parameters_in_interval(incidence, retained_parameter, lower, upper, policy)
@@ -803,6 +806,9 @@ fn isolate_fiber_candidates(
 /// constructing its degree-multiplied norm. Hypersolve sees the compact chart
 /// `u in (0, 1)` while every returned scalar is transported back to the
 /// original affine parameter and shares the original incidence authority.
+/// Exclude the anchor, chart pole and any finite barrier. Return no
+/// partial list on a refused incidence copy, mapped-root reservation
+/// or cancellation at publication.
 pub(super) fn selected_fiber_parameters_on_incident_ray(
     incidence: &BivariatePolynomial,
     retained_parameter: &BezierAlgebraicParameter2,
@@ -877,7 +883,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         policy,
     );
     let authority = BezierAlgebraicSelectedFiberAuthority2::new(
-        incidence.clone(),
+        decided!(crate::storage::copy_bivariate(incidence), Ok),
         retained_parameter.clone(),
         policy,
     );
@@ -890,7 +896,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
             BezierParameterRayDirection2::Increasing => anchor + distance,
         })
     };
-    let mut parameters = Vec::with_capacity(roots.len());
+    let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
     for root in roots {
         // Both closed-interval isolation paths deflate endpoint roots and return
         // their represented values. Every other singleton is strictly interior,
@@ -938,13 +944,14 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         }
         parameters.push(mapped);
     }
-    Ok(Classification::Decided(Some(parameters)))
+    Ok(crate::policy::decided_after_work(Some(parameters)))
 }
 
 /// Project into the finite range envelope with the caller’s resultant degree limit.
 /// On degree overflow, try the bounded quotient norm. Filter conjugate candidates by
 /// selected-fiber root counts or individual membership proofs before returning them.
-/// A refused defining-polynomial grid blocks projection before elimination.
+/// Refusal of the defining grid, separating cells, interval batch or
+/// retained list blocks projection without publishing a prefix.
 pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -1073,7 +1080,14 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
     // Projection isolators are ordered and contain every selected-fiber root.
     // Midpoints of certified rootless gaps give disjoint cells whose boundary
     // variations are shared by the batch local-field Sturm count.
-    let mut cell_boundaries = Vec::with_capacity(candidates.len() + 1);
+    if candidates.is_empty() {
+        return Ok(Classification::Decided(
+            BezierAlgebraicFiberProjection2::Parameters(candidates),
+        ));
+    }
+    // A nonempty vector of nonzero-sized parameters has room in usize
+    // for one more index. The Real layout is checked independently.
+    let mut cell_boundaries = decided!(crate::storage::workspace(candidates.len() + 1), Ok);
     cell_boundaries.push(cell_lower.clone());
     for pair in candidates.windows(2) {
         let left = match &pair[0] {
@@ -1098,27 +1112,32 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
         })?);
     }
     cell_boundaries.push(cell_upper.clone());
-    let candidate_intervals = candidates
+    let algebraic_count = candidates
         .iter()
-        .enumerate()
-        .filter_map(|(index, candidate)| match candidate {
-            BezierParameter2::Algebraic(_) => {
-                Some((&cell_boundaries[index], &cell_boundaries[index + 1]))
-            }
-            BezierParameter2::Exact(_) => None,
-        })
-        .collect::<Vec<_>>();
-    let candidate_reports = count_bivariate_fiber_roots_at_algebraic_parameter_intervals(
-        incidence,
-        CurveResultantParameter::First,
-        &cusp_root,
-        &candidate_intervals,
-        policy.predicate_policy(),
+        .filter(|candidate| matches!(candidate, BezierParameter2::Algebraic(_)))
+        .count();
+    let mut candidate_intervals = decided!(crate::storage::workspace(algebraic_count), Ok);
+    for (index, candidate) in candidates.iter().enumerate() {
+        if matches!(candidate, BezierParameter2::Algebraic(_)) {
+            candidate_intervals.push((&cell_boundaries[index], &cell_boundaries[index + 1]));
+        }
+    }
+    let candidate_reports = decided!(
+        coefficient_storage(
+            count_bivariate_fiber_roots_at_algebraic_parameter_intervals(
+                incidence,
+                CurveResultantParameter::First,
+                &cusp_root,
+                &candidate_intervals,
+                policy.predicate_policy(),
+            )
+        ),
+        Ok
     );
     drop(candidate_intervals);
     let cusp_parameter = BezierParameter2::Algebraic(cusp.clone());
     let mut report_index = 0_usize;
-    let mut retained = Vec::with_capacity(candidates.len());
+    let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
     for candidate in candidates {
         let batched_membership = if matches!(&candidate, BezierParameter2::Algebraic(_)) {
             let report = candidate_reports.get(report_index).ok_or_else(|| {
@@ -1177,7 +1196,7 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
             "selected-field candidate report mismatch".into(),
         ));
     }
-    Ok(Classification::Decided(
+    Ok(crate::policy::decided_after_work(
         BezierAlgebraicFiberProjection2::Parameters(retained),
     ))
 }
@@ -1294,7 +1313,9 @@ pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
 /// Isolates only roots in the selected algebraic fiber, then certifies one
 /// distinct quotient-norm root in each interval. Foreign conjugate roots never
 /// enter the high-degree norm's global Sturm sequence, and a repeated norm root
-/// is retained without being mislabeled as simple.
+/// is retained without being mislabeled as simple. Check work after
+/// reserving the selected roots and again before publishing them.
+/// Storage failure or cancellation withholds the entire list.
 pub(super) fn algebraic_selected_parameters_from_norm(
     incidence: &BivariatePolynomial,
     retained_root: &hypersolve::AlgebraicRootRepresentation,
@@ -1355,7 +1376,8 @@ pub(super) fn algebraic_selected_parameters_from_norm(
                 return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
             }
         };
-        let mut parameters = Vec::with_capacity(intervals.len());
+        let mut parameters = decided!(crate::storage::workspace(intervals.len()), Ok);
+        decided!(crate::policy::decided_after_work(()), Ok);
         let mut retry = false;
         for interval in intervals {
             if let Some(root) = interval.exact_root {
@@ -1448,7 +1470,7 @@ pub(super) fn algebraic_selected_parameters_from_norm(
                 "algebraic-selected-fiber-projection",
                 "local-field-norm-isolation",
             );
-            return Ok(Classification::Decided(
+            return Ok(crate::policy::decided_after_work(
                 ResultantParameterProjection::SelectedParameters(parameters),
             ));
         }
@@ -1559,7 +1581,7 @@ pub(super) fn algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
         }
     };
     let cusp_parameter = BezierParameter2::Algebraic(cusp.clone());
-    let mut retained = Vec::with_capacity(candidates.len());
+    let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
     for candidate in candidates {
         match algebraic_selected_correlated_predicate_sign(
             incidence,
@@ -1585,7 +1607,7 @@ pub(super) fn algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
             }
         }
     }
-    Ok(Classification::Decided(
+    Ok(crate::policy::decided_after_work(
         BezierAlgebraicFiberProjection2::Parameters(retained),
     ))
 }

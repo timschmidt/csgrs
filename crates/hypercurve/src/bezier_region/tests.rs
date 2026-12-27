@@ -11390,7 +11390,7 @@ fn selected_parallel_ray_vertices_use_spatial_endpoint_ownership() {
             };
             let boundary = CurveRegionBoundaryLoop2::new(fragments, &policy).unwrap();
             let origin = p(1, 0);
-            let ray = ray_candidates(&origin).remove(0);
+            let ray = crate::test_support::decided(ray_candidates(&origin)).remove(0);
             assert_eq!(
                 classify_point_with_retained_ray_skipping_origin(
                     &boundary, &origin, &ray, None, &policy
@@ -18255,7 +18255,7 @@ fn point_location_finds_a_ray_beyond_the_fixed_directions() {
 fn point_location_ray_search_preserves_resource_failures() {
     use hypersolve::work_budget::{consume, with_budget};
     let origin = p(0, 0);
-    let rays = ray_candidates(&origin);
+    let rays = crate::test_support::decided(ray_candidates(&origin));
     for reason in [
         UncertaintyReason::StorageUnavailable,
         UncertaintyReason::BudgetExhausted,
@@ -18758,7 +18758,7 @@ fn polynomial_ray_preserves_storage_refusal_and_retries() {
     use crate::test_support::{after_denial, certified};
     let refused = UncertaintyReason::StorageUnavailable;
     let origin = p(0, 0);
-    let ray = &ray_candidates(&origin)[0];
+    let ray = &crate::test_support::decided(ray_candidates(&origin))[0];
     let edge = |a, b| {
         BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
             LineSeg2::try_new(a, b).unwrap(),
@@ -18927,7 +18927,7 @@ fn polynomial_ray_preserves_storage_refusal_and_retries() {
 /// Reversing the homogeneous gauge leaves both the root and direction unchanged.
 #[test]
 fn rational_ray_coefficient_refusal_survives_restriction() {
-    let ray = &ray_candidates(&p(0, 0))[0];
+    let ray = &crate::test_support::decided(ray_candidates(&p(0, 0)))[0];
     for gauge in [Real::one(), -Real::one()] {
         let span = RationalBezier2::try_new(
             vec![p(-2, -1), p(-3, 1), p(-3, -1), p(-2, 1)],

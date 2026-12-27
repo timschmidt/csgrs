@@ -880,126 +880,131 @@ pub fn count_bivariate_fiber_roots_at_algebraic_parameter(
 /// the remaining intervals. Reports retain the input order and preserve the
 /// ordinary per-interval endpoint and validation statuses.
 ///
-/// The intervals need not be disjoint or sorted.
+/// The intervals need not be disjoint or sorted. An empty batch
+/// yields an empty vector without constructing the local field.
+///
+/// # Errors
+///
+/// Failure to reserve the reports or the initial Sturm cache returns
+/// [`TryReserveError`]. Once counting starts, check each report. Failure
+/// to store another distinct endpoint leaves its interval uncounted
+/// with [`AlgebraicFiberRootCountStatus::StorageUnavailable`]. Earlier
+/// reports remain valid. These checks cover table slots, not scalar payloads.
 pub fn count_bivariate_fiber_roots_at_algebraic_parameter_intervals(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
     retained_root: &AlgebraicRootRepresentation,
     fiber_intervals: &[(&Real, &Real)],
     policy: PredicatePolicy,
-) -> Vec<AlgebraicFiberRootCountReport> {
+) -> Result<Vec<AlgebraicFiberRootCountReport>, TryReserveError> {
+    let mut reports = reserved_row(fiber_intervals.len())?;
     if fiber_intervals.is_empty() {
-        return Vec::new();
+        return Ok(reports);
     }
     let mut field = match LocalAlgebraicField::new(retained_root, policy) {
         Ok(field) => field,
         Err(error) => {
-            return fiber_intervals
-                .iter()
-                .map(|_| fiber_root_count_error_report(error, 0, 0, Certainty::Exact))
-                .collect();
+            reports.resize(
+                fiber_intervals.len(),
+                fiber_root_count_error_report(error, 0, 0, Certainty::Exact),
+            );
+            return Ok(reports);
         }
     };
-    let first = match local_fiber_polynomial(polynomial, retained_parameter, &mut field) {
-        Ok(first) => first,
-        Err(error) => {
-            return fiber_intervals
-                .iter()
-                .map(|_| {
-                    fiber_root_count_error_report(error, 0, field.refinement_steps, field.certainty)
-                })
-                .collect();
-        }
-    };
-    let kernel = match prepare_local_open_interval_root_count(first, &mut field) {
+    let kernel = match local_fiber_polynomial(polynomial, retained_parameter, &mut field)
+        .and_then(|first| prepare_local_open_interval_root_count(first, &mut field))
+    {
         Ok(kernel) => kernel,
         Err(error) => {
-            return fiber_intervals
-                .iter()
-                .map(|_| {
-                    fiber_root_count_error_report(error, 0, field.refinement_steps, field.certainty)
-                })
-                .collect();
+            reports.resize(
+                fiber_intervals.len(),
+                fiber_root_count_error_report(error, 0, field.refinement_steps, field.certainty),
+            );
+            return Ok(reports);
         }
     };
-    let mut sturm_boundary_cache = Vec::with_capacity(fiber_intervals.len() + 1);
+    // Adjacent cells use n+1 boundaries. Disjoint intervals can
+    // demand up to 2n, so check each new entry even after reserving.
+    let mut sturm_boundary_cache = match &kernel {
+        LocalOpenIntervalRootCount::Sturm(_) => reserved_row(fiber_intervals.len() + 1)?,
+        _ => Vec::new(),
+    };
 
-    fiber_intervals
-        .iter()
-        .map(|(fiber_lower, fiber_upper)| {
-            match field.compare(fiber_lower, fiber_upper) {
-                Ok(Ordering::Less) => {}
-                Ok(Ordering::Equal | Ordering::Greater) => {
-                    return fiber_root_count_error_report(
-                        LocalFieldError::InvalidInterval,
-                        kernel.sequence_length(),
-                        field.refinement_steps,
-                        field.certainty,
-                    );
-                }
-                Err(error) => {
-                    return fiber_root_count_error_report(
-                        error,
-                        kernel.sequence_length(),
-                        field.refinement_steps,
-                        field.certainty,
-                    );
+    let counts = fiber_intervals.iter().map(|(fiber_lower, fiber_upper)| {
+        match field.compare(fiber_lower, fiber_upper) {
+            Ok(Ordering::Less) => {}
+            Ok(Ordering::Equal | Ordering::Greater) => {
+                return fiber_root_count_error_report(
+                    LocalFieldError::InvalidInterval,
+                    kernel.sequence_length(),
+                    field.refinement_steps,
+                    field.certainty,
+                );
+            }
+            Err(error) => {
+                return fiber_root_count_error_report(
+                    error,
+                    kernel.sequence_length(),
+                    field.refinement_steps,
+                    field.certainty,
+                );
+            }
+        }
+        let outcome = match &kernel {
+            LocalOpenIntervalRootCount::IdenticallyZeroFiber => {
+                Ok(LocalRootCountOutcome::IdenticallyZeroFiber)
+            }
+            LocalOpenIntervalRootCount::Constant => Ok(LocalRootCountOutcome::Counted {
+                count: 0,
+                sequence_length: 1,
+            }),
+            LocalOpenIntervalRootCount::Sturm(sequence) => {
+                // Match the single-interval endpoint/error order. Once the
+                // lower boundary decides the report, evaluating the upper
+                // boundary can only add irrelevant work and refinement.
+                let lower = match cached_local_sturm_boundary_variations(
+                    &mut sturm_boundary_cache,
+                    sequence,
+                    fiber_lower,
+                    &mut field,
+                ) {
+                    Ok(Some(lower)) => lower,
+                    Ok(None) => {
+                        return fiber_root_count_outcome_report(
+                            Ok(LocalRootCountOutcome::EndpointRoot {
+                                sequence_length: sequence.len(),
+                            }),
+                            &field,
+                        );
+                    }
+                    Err(error) => {
+                        return fiber_root_count_outcome_report(Err(error), &field);
+                    }
+                };
+                match cached_local_sturm_boundary_variations(
+                    &mut sturm_boundary_cache,
+                    sequence,
+                    fiber_upper,
+                    &mut field,
+                ) {
+                    Ok(Some(upper)) => lower
+                        .checked_sub(upper)
+                        .map(|count| LocalRootCountOutcome::Counted {
+                            count,
+                            sequence_length: sequence.len(),
+                        })
+                        .ok_or(LocalFieldError::Undecided),
+                    Ok(None) => Ok(LocalRootCountOutcome::EndpointRoot {
+                        sequence_length: sequence.len(),
+                    }),
+                    Err(error) => Err(error),
                 }
             }
-            let outcome = match &kernel {
-                LocalOpenIntervalRootCount::IdenticallyZeroFiber => {
-                    Ok(LocalRootCountOutcome::IdenticallyZeroFiber)
-                }
-                LocalOpenIntervalRootCount::Constant => Ok(LocalRootCountOutcome::Counted {
-                    count: 0,
-                    sequence_length: 1,
-                }),
-                LocalOpenIntervalRootCount::Sturm(sequence) => {
-                    // Match the single-interval endpoint/error order. Once the
-                    // lower boundary decides the report, evaluating the upper
-                    // boundary can only add irrelevant work and refinement.
-                    let lower = match cached_local_sturm_boundary_variations(
-                        &mut sturm_boundary_cache,
-                        sequence,
-                        fiber_lower,
-                        &mut field,
-                    ) {
-                        Ok(Some(lower)) => lower,
-                        Ok(None) => {
-                            return fiber_root_count_outcome_report(
-                                Ok(LocalRootCountOutcome::EndpointRoot {
-                                    sequence_length: sequence.len(),
-                                }),
-                                &field,
-                            );
-                        }
-                        Err(error) => {
-                            return fiber_root_count_outcome_report(Err(error), &field);
-                        }
-                    };
-                    match cached_local_sturm_boundary_variations(
-                        &mut sturm_boundary_cache,
-                        sequence,
-                        fiber_upper,
-                        &mut field,
-                    ) {
-                        Ok(Some(upper)) => lower
-                            .checked_sub(upper)
-                            .map(|count| LocalRootCountOutcome::Counted {
-                                count,
-                                sequence_length: sequence.len(),
-                            })
-                            .ok_or(LocalFieldError::Undecided),
-                        Ok(None) => Ok(LocalRootCountOutcome::EndpointRoot {
-                            sequence_length: sequence.len(),
-                        }),
-                        Err(error) => Err(error),
-                    }
-                }
-            };
-            fiber_root_count_outcome_report(outcome, &field)
-        })
-        .collect()
+        };
+        fiber_root_count_outcome_report(outcome, &field)
+    });
+    reports.extend(counts);
+    Ok(reports)
 }
 
 /// Count distinct roots in one closed exact bivariate fiber interval.
@@ -4396,7 +4401,9 @@ fn count_local_sturm_sequence_roots(
     })
 }
 
-/// Remember both nonroot variation counts and proved endpoint roots. An error leaves no cache entry.
+/// Remember both nonroot variation counts and proved endpoint roots.
+/// A cache miss reserves its slot before evaluating the sign sequence.
+/// On failure existing entries survive and this endpoint remains absent.
 fn cached_local_sturm_boundary_variations<'a>(
     cache: &mut Vec<(&'a Real, Option<usize>)>,
     sequence: &[Vec<LocalFieldElement>],
@@ -4409,6 +4416,7 @@ fn cached_local_sturm_boundary_variations<'a>(
     {
         return Ok(*variations);
     }
+    cache.try_reserve(1)?;
     let variations = local_sturm_boundary_variations(sequence, parameter, field)?;
     cache.push((parameter, variations));
     Ok(variations)
