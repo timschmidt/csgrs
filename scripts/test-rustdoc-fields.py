@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression checks for documentation inventory scope and compiler item attribution."""
 
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 
+from paired_rustdoc import inventory_header
 from check_rustdoc_derived import check_pages, derived_methods, export_pages
 from document_rustdoc_generated import DESCRIBE, VECTOR, binding_note, check_binding, eq_fields, reference
 from check_rustdoc_fields import field_coverage
@@ -476,6 +478,7 @@ class DerivedMethodTests(unittest.TestCase):
         """One inventoried assertion cannot cover a second owner in a mixed build."""
         html = self.eq_reference_fixture()
         self.report["paths"]["12"] = dict(self.report["paths"]["8"], path=["geometry", "Second"])
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "html"
             crate = root / "geometry"
@@ -707,6 +710,11 @@ class DerivedMethodTests(unittest.TestCase):
 
     tuple_field = '<span id="variant.Known.field.0" class="section-header"><code>0: usize</code></span>'
 
+    def page_head(self):
+        """Bind a synthetic page to the inventory at the point it is rendered."""
+        digest = hashlib.sha256(json.dumps(self.report).encode()).hexdigest()
+        return f"<head>{inventory_header(digest)}</head>"
+
     def eq_reference_fixture(self):
         """Supply an enum with one tuple field and a fieldless variant."""
 
@@ -735,6 +743,34 @@ class DerivedMethodTests(unittest.TestCase):
         return ('<section id="variant.Known" class="variant"><h3>Known(usize)</h3></section>'
                 + self.tuple_field +
                 '<section id="variant.Other" class="variant"></section>' + html)
+
+    def test_inventory_must_be_unique_and_in_the_head(self):
+        """A duplicated, missing or misplaced digest cannot establish the build pair."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "html"
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root.parent / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            output = root.parent / "output"
+            header = self.page_head()
+            meta = header.removeprefix("<head>").removesuffix("</head>")
+            for broken in (
+                "", "<head></head>" + meta, f"<head><!--{meta}--></head>",
+                "<head></head>" + header, "<body>" + header, "<head>" + header,
+                f"<head>{meta}{meta}</head>", header.replace("content=", 'content="other" content='),
+                header.replace("name=", 'name="other" name='), header.replace("sha256", "different"),
+            ):
+                page.write_text(broken + html)
+                with self.subTest(header=broken), self.assertRaisesRegex(ValueError, "inventory"):
+                    reference([inventory], root, annotated_root=output)
+                self.assertFalse(output.exists())
+            page.write_text(header + html)
+            self.assertIn("Known.0", reference([inventory], root))
+            inventory.write_bytes(inventory.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                reference([inventory], root)
 
     def test_eq_note_requires_the_compiler_receiver_and_unit_result(self):
         """Hidden status and a method name alone cannot justify the field-check note."""
@@ -789,6 +825,7 @@ class DerivedMethodTests(unittest.TestCase):
     def test_verify_published_notes_requires_matching_owner_and_position(self):
         """A stale note, duplicate or detached explanation cannot document this build."""
         html = self.eq_reference_fixture()
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "html"
             page = root / "geometry/root/enum.Root.html"
@@ -834,7 +871,7 @@ class DerivedMethodTests(unittest.TestCase):
             page = root / "geometry/root/enum.Root.html"
             page.parent.mkdir(parents=True)
             inventory = root / "private.json"
-            page.write_text(html)
+            page.write_text(self.page_head() + html)
             inventory.write_text(json.dumps(self.report))
             result = reference([inventory], root)
             self.assertIn("#method.assert_receiver_is_total_eq-2", result)
@@ -844,7 +881,7 @@ class DerivedMethodTests(unittest.TestCase):
             inventory.write_text(json.dumps(self.report))
             with self.assertRaisesRegex(ValueError, "field anchors"):
                 reference([inventory], root)
-            page.write_text(html.replace(self.tuple_field, "").replace('Known(usize)', 'Known'))
+            page.write_text(self.page_head() + html.replace(self.tuple_field, "").replace('Known(usize)', 'Known'))
             self.assertIn("no fields", reference([inventory], root))
             self.assertEqual(len(check_pages(derived_methods(self.report), root / "geometry")), 1)
             index["3"]["attrs"] = []
@@ -862,7 +899,7 @@ class DerivedMethodTests(unittest.TestCase):
             page.parent.mkdir(parents=True)
             inventory = root / "private.json"
             inventory.write_text(json.dumps(self.report))
-            plain = html.replace(self.tuple_field, "").replace('Known(usize)', 'Known')
+            plain = self.page_head() + html.replace(self.tuple_field, "").replace('Known(usize)', 'Known')
             page.write_text(plain)
             notes = reference([inventory], root)
             self.assertIn("#method.assert_fields_are_eq-2", notes)
@@ -878,6 +915,7 @@ class DerivedMethodTests(unittest.TestCase):
         """Link a compiler check to the right owner, source, payload and section."""
         html = self.eq_reference_fixture()
         index = self.report["index"]
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             page = root / "geometry/root/enum.Root.html"
@@ -934,7 +972,7 @@ class DerivedMethodTests(unittest.TestCase):
             index["11"]["name"] = "occurrence"
             inventory.write_text(json.dumps(self.report))
             page = page.with_name("struct.Root.html")
-            page.write_text('<span id="structfield.occurrence"><code>occurrence: usize</code></span>'
+            page.write_text(self.page_head() + '<span id="structfield.occurrence"><code>occurrence: usize</code></span>'
                             + html[html.index("<details"):])
             self.assertIn("`occurrence`", reference([inventory], root))
             good = page.read_text()
@@ -959,6 +997,7 @@ class DerivedMethodTests(unittest.TestCase):
         self.report["paths"]["14"] = {"crate_id": 0, "kind": "struct", "path": ["geometry", "left", "Slot"]}
         html = html.replace("Known.field.0", "Known.field.payload").replace(
             "0: usize", 'payload: <a title="struct geometry::left::Slot">Slot</a>')
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "html"
             page = root / "geometry/root/enum.Root.html"
@@ -990,6 +1029,7 @@ class DerivedMethodTests(unittest.TestCase):
             "name": "Internal", "args": None}}
         html = html.replace("Known(usize)", 'Known(&lt;<a title="struct geometry::Flags">Flags</a>'
                             ' as PublicFlags&gt;::Internal)')
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             page = root / "geometry/root/enum.Root.html"
@@ -1040,7 +1080,7 @@ class DerivedMethodTests(unittest.TestCase):
                 for key, field in zip(("11", "12"), fields):
                     index[key]["inner"] = {"struct_field": field}
                 inventory.write_text(json.dumps(self.report))
-                good = html.replace("<h3>Known(usize)</h3>", f'<h3 class="code-header">Known({types})</h3>')
+                good = self.page_head() + html.replace("<h3>Known(usize)</h3>", f'<h3 class="code-header">Known({types})</h3>')
                 page.write_text(good)
                 self.assertIn("`Known.0`, `Known.1`", reference([inventory], root))
                 for stale in ("u8", "u8, u8, u8", "u8, Vec&lt;u8", types.replace("usize", "isize"),
@@ -1055,6 +1095,7 @@ class DerivedMethodTests(unittest.TestCase):
         self.report["index"]["11"]["inner"]["struct_field"] = {
             "tuple": [{"primitive": "u8"}, {"primitive": "u16"}]}
         html = html.replace("0: usize", "0: (u8, u16)")
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             page = root / "geometry/root/enum.Root.html"
@@ -1075,6 +1116,7 @@ class DerivedMethodTests(unittest.TestCase):
     def test_rendered_index_requires_each_exact_member_and_note(self):
         """A correct annotated page cannot repair a stale or misdirected index."""
         html = self.eq_reference_fixture()
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "html"
             page = root / "geometry/root/enum.Root.html"
@@ -1143,6 +1185,7 @@ class DerivedMethodTests(unittest.TestCase):
         index["8"].update(name="Root", visibility="public")
         alias = {"id": 8, "name": "Heap", "is_glob": False, "source": "root::Root"}
         index["5"] = dict(index["1"], name=None, visibility="public", inner={"use": alias})
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "html"
             crate = root / "geometry"
@@ -1150,7 +1193,7 @@ class DerivedMethodTests(unittest.TestCase):
             inventory = root.parent / "private.json"
             inventory.write_text(json.dumps(self.report))
             for path, name in ((crate, "Heap"), (crate / "root", "Root")):
-                (path / "index.html").write_text(f'<dt><a class="enum" href="enum.{name}.html">{name}</a></dt>')
+                (path / "index.html").write_text(self.page_head() + f'<dt><a class="enum" href="enum.{name}.html">{name}</a></dt>')
                 (path / f"enum.{name}.html").write_text(f'<h1><span class="enum">{name}</span></h1>' + html)
             listing = crate / "index.html"
             entry = listing.read_text()
@@ -1165,6 +1208,14 @@ class DerivedMethodTests(unittest.TestCase):
             stale.unlink()
             output = root.parent / "annotated"
             self.assertNotIn("geometry::Heap", reference([inventory], root))
+            for relative in ("index.html", "root/index.html", "enum.Heap.html", "root/enum.Root.html"):
+                path = crate / relative
+                valid = path.read_text()
+                path.write_text(valid.replace(self.page_head(), "<head></head>"))
+                with self.subTest(unpaired=relative), self.assertRaisesRegex(ValueError, "inventory"):
+                    reference([inventory], root, exports=True, annotated_root=output)
+                self.assertFalse(output.exists())
+                path.write_text(valid)
             notes = reference([inventory], root, exports=True, annotated_root=output)
             self.assertIn("geometry::Heap::assert_fields_are_eq", notes)
             self.assertIn("geometry::root::Root::assert_fields_are_eq", notes)
@@ -1172,6 +1223,11 @@ class DerivedMethodTests(unittest.TestCase):
                 self.assertEqual((output / path).read_text().count("generated-member-note"), 1)
                 self.assertNotIn("generated-member-note", (root / path).read_text())
             self.assertEqual(reference([inventory], root, exports=True, verify_annotated_root=output), notes)
+            copied_listing = output / "geometry/index.html"
+            copied_listing.write_text(entry)
+            with self.assertRaisesRegex(ValueError, "index.html"):
+                reference([inventory], root, exports=True, verify_annotated_root=output)
+            copied_listing.write_text(listing.read_text())
             alias_page = output / "geometry/enum.Heap.html"
             alias_page.write_text(alias_page.read_text().replace("Known.0", "Known.1"))
             with self.assertRaisesRegex(ValueError, "enum.Heap.html"):
@@ -1189,6 +1245,7 @@ class DerivedMethodTests(unittest.TestCase):
     def test_annotated_copy_preserves_original_and_raw_counts(self):
         """Show field checks beside their signatures without crediting them as Rustdoc."""
         html = self.eq_reference_fixture()
+        html = self.page_head() + html
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "html"
             page = root / "geometry/root/enum.Root.html"

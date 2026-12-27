@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write a Markdown companion for compiler field checks and csgrs array bindings.
 
-Supply the Rustdoc HTML root and matching private JSON files. Render stdout
+Use paired_rustdoc.py as Cargo's RUSTDOC for a fresh private build.
+Supply its HTML root and unmodified JSON files. Render stdout
 with rustdoc in the HTML root so each entry links to its actual signature.
 Use --exports to include the corresponding inlined copies in the private view.
 Optionally publish a separate HTML copy with the same notes at each signature,
@@ -14,10 +15,14 @@ Use a fresh HTML tree. Local Eq assertions on unlisted defining pages or,
 with --exports, extra owner copies indicate mismatched inputs.
 For equality assertions, compare the rendered field signatures and type
 titles with JSON. Unlinked external types expose only their printed names.
-A matching page cannot establish the identity of the entire build.
+Check each member page against the inventory digest supplied to the HTML
+pass, including module listings in export mode. This detects mixed files
+from trusted builds. It cannot prove that the inputs stayed fixed between
+compiler passes or that the rendered content has never been edited.
 """
 
 import argparse
+import hashlib
 from collections import Counter, defaultdict
 from html import escape
 from html.parser import HTMLParser
@@ -31,6 +36,7 @@ import tempfile
 import tomllib
 from urllib.parse import quote
 
+from paired_rustdoc import INVENTORY_META
 from check_rustdoc_derived import (
     DESCRIBE, DESCRIPTORS, EQ_CHECKS, MemberDocs, derived_definitions, export_targets, unlisted_eq_errors,
 )
@@ -323,7 +329,10 @@ def inline_note(anchor, note, compiler_check):
 
 def annotated_page(original, page, notes):
     """Insert notes from the last signature back to preserve the original offsets."""
-    lines = (original / page).read_text(encoding="utf-8").split("\n")
+    content = (original / page).read_text(encoding="utf-8")
+    if not notes:
+        return content
+    lines = content.split("\n")
     for (line, column, closing), note in sorted(notes, reverse=True):
         text = lines[line - 1]
         if not text.startswith(closing, column):
@@ -351,7 +360,8 @@ def publish_copy(root, destination, annotations):
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
         copy = Path(work) / "html"
         shutil.copytree(root, copy, symlinks=True)
-        for path, text in annotated_pages(root, copy, annotations):
+        owners = {page: notes for page, notes in annotations.items() if notes}
+        for path, text in annotated_pages(root, copy, owners):
             path.write_text(text, encoding="utf-8")
         copy.rename(destination)
 
@@ -469,7 +479,47 @@ def binding_version():
     return next(p["checksum"] for p in packages if p["name"] == "wasm-bindgen-macro-support")
 
 
-def crate_notes(report, root, annotations, *, exports):
+class InventoryHeader(HTMLParser):
+    """Read just the Rustdoc head. Prose and code examples cannot supply a digest."""
+
+    def __init__(self):
+        """Collect all matching declarations to detect duplicates."""
+        super().__init__()
+        self.in_head = False
+        self.complete = False
+        self.digests = []
+
+    def handle_starttag(self, tag, attrs):
+        """A paired page has one unambiguous name and one content value."""
+        if self.complete:
+            return
+        if tag == "body" or (tag == "head" and self.in_head):
+            raise ValueError("invalid head for inventory metadata")
+        if tag == "head":
+            self.in_head = True
+        if self.in_head and tag == "meta" and ("name", INVENTORY_META) in attrs:
+            if len(attrs) != 2:
+                raise ValueError("ambiguous inventory metadata")
+            self.digests.append(dict(attrs).get("content"))
+
+    def handle_endtag(self, tag):
+        """Stop reading at the end of the page metadata."""
+        if tag == "head":
+            self.in_head = False
+            self.complete = True
+
+
+def check_inventory(path, digest):
+    """Reject an unpaired or mixed owner or listing before publishing any notes."""
+    header = InventoryHeader()
+    with path.open(encoding="utf-8") as page:
+        while not header.complete and (block := page.read(8192)):
+            header.feed(block)
+    if not header.complete or header.digests != [digest]:
+        raise ValueError(f"{path} needs the matching inventory from paired_rustdoc.py")
+
+
+def crate_notes(report, root, annotations, *, exports, digest):
     """Bind each supported definition to one unique, source-matched section."""
     index = report["index"]
     crate = index[str(report["root"])]["name"]
@@ -477,6 +527,7 @@ def crate_notes(report, root, annotations, *, exports):
         raise ValueError(f"crate outside documentation tree {crate}")
     rows = defaultdict(dict)
     titles = field_titles(report)
+    checked = set()
     for kind in ("function", "assoc_type"):
         pages = defaultdict(list)
         for page, key, owner, member in derived_definitions(report, kind):
@@ -497,6 +548,7 @@ def crate_notes(report, root, annotations, *, exports):
             path = root / crate / page
             if not path.resolve().is_relative_to(root.resolve()):
                 raise ValueError(f"owner outside documentation tree {page}")
+            checked.add(path)
             parser = NoteLocations.read(path, associated_types=kind == "assoc_type")
             if exports and parser.titles != [page.name]:
                 raise ValueError(f"{page} missing or mismatched type heading")
@@ -541,6 +593,20 @@ def crate_notes(report, root, annotations, *, exports):
         bindings = set(entries) - EQ_CHECKS
         if bindings and bindings != MEMBERS:
             raise ValueError(f"{title} incomplete binding family")
+    directory = root / crate
+    if exports:
+        for listing in directory.rglob("index.html"):
+            if not listing.resolve().is_relative_to(directory.resolve()):
+                raise ValueError(f"listing outside documentation tree {listing}")
+            checked.add(listing)
+    if not checked:
+        checked.add(directory / "index.html")
+    for path in sorted(checked):
+        check_inventory(path, digest)
+        if annotations is not None and path.name == "index.html":
+            # No note belongs on a module listing. Keep the page in the
+            # verification set so an inlined owner remains reachable.
+            annotations[path.relative_to(root)] = []
     return rows
 
 
@@ -648,12 +714,15 @@ def reference(inventories, root, *, annotated_root=None, verify_annotated_root=N
     rows = {}
     seen = set()
     for file in inventories:
-        report = json.loads(file.read_bytes())
+        data = file.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        report = json.loads(data)
+        del data
         crate = report["index"][str(report["root"])]["name"]
         if crate in seen:
             raise ValueError(f"duplicate crate {crate}")
         seen.add(crate)
-        rows.update(crate_notes(report, root, annotations, exports=exports))
+        rows.update(crate_notes(report, root, annotations, exports=exports, digest=digest))
         del report
     if not rows:
         raise ValueError("no matching generated members")
@@ -710,7 +779,7 @@ def main():
     mode.add_argument("--annotated-root", type=Path, metavar="NEW_DIRECTORY",
                       help="Copy the HTML tree and add labelled notes beside generated members.")
     mode.add_argument("--verify-annotated-root", type=Path, metavar="DIRECTORY",
-                      help="Check existing annotated owner pages against the original build.")
+                      help="Check annotated owners and any export listings against the original build.")
     parser.add_argument("--verify-index", type=Path, metavar="HTML",
                         help="Check the rendered member index at the root of the tree being verified.")
     args = parser.parse_args()

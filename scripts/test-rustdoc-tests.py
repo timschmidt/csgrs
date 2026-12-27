@@ -1,13 +1,17 @@
-"""Exercise the expanded test inventory. Run with RUSTUP_TOOLCHAIN=nightly."""
+"""Check test registration and paired compiler output. Run with RUSTUP_TOOLCHAIN=nightly."""
 
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from check_rustdoc_tests import libtest_names, test_coverage
+from document_rustdoc_generated import reference
 
 
 class IntegrationSummaries(unittest.TestCase):
@@ -247,6 +251,144 @@ second"] fn multiline() {}
                         self.text_listing.replace("ignored: test", "ignored: benchmark")):
             with self.subTest(listing=listing), self.assertRaises(ValueError):
                 libtest_names(listing)
+
+
+WRAPPER = Path(__file__).with_name("paired_rustdoc.py").resolve()
+AXIS = """
+/// Coordinates stored as unsigned words.
+pub mod left {
+    /// Slot in this coordinate space.
+    #[derive(PartialEq, Eq)]
+    pub struct Slot(pub usize);
+}
+/// Coordinates stored as signed words.
+pub mod right {
+    /// Slot in this coordinate space.
+    #[derive(PartialEq, Eq)]
+    pub struct Slot(pub isize);
+}
+"""
+OWNER = """
+/// Native storage.
+pub mod storage {
+    USE_SLOT
+    /// Mathematical representation.
+    #[derive(PartialEq, Eq)]
+    pub struct Cell {
+        /// Coordinate slot.
+        pub value: Slot,
+    }
+}
+#[doc(inline)]
+pub use storage::Cell as Export;
+"""
+ALIAS = """
+/// Selected coordinate representation.
+#[cfg(left)]
+pub type Slot = usize;
+/// Selected coordinate representation.
+#[cfg(not(left))]
+pub type Slot = isize;
+""" + OWNER.replace("USE_SLOT", "use crate::Slot;")
+EXTERNAL = OWNER.replace("USE_SLOT", """
+    #[cfg(left)]
+    use axis::left::Slot;
+    #[cfg(not(left))]
+    use axis::right::Slot;
+""")
+
+
+class BuildPairTests(unittest.TestCase):
+    """Keep defining and inlined signatures fixed while the selected type changes."""
+
+    def setUp(self):
+        """Use isolated inventory and HTML outputs, without downloading dependencies."""
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.source = self.root / "samples.rs"
+        self.inventories = self.root / "inventories"
+        self.inventories.mkdir()
+        self.output = self.root / "annotated"
+
+    def build(self, side, *extra, success=True):
+        """Run the Cargo wrapper with explicit crate, target paths and configuration."""
+        inventory = self.inventories / side
+        inventory.mkdir(exist_ok=True)
+        result = subprocess.run(
+            [sys.executable, WRAPPER, "--edition=2021", "--crate-name", "samples",
+             "--crate-type", "lib", "--document-private-items", "--document-hidden-items",
+             "-Zunstable-options", "-Dwarnings", "--cfg", side, *extra,
+             self.source, "-o", self.root / side],
+            env=dict(os.environ, RUSTDOC_INVENTORIES=str(inventory)),
+            capture_output=True, text=True,
+        )
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+        return inventory / "samples.json"
+
+    def check_pair(self, *extra):
+        """Cross both inventories, then replace just one page in an otherwise correct tree."""
+        left = self.build("left", *extra)
+        right = self.build("right", *extra)
+        self.assertNotEqual(left.read_bytes(), right.read_bytes())
+        for side, correct, other in (("left", left, right), ("right", right, left)):
+            tree = self.root / side
+            for exports in (False, True):
+                with self.subTest(side=side, exports=exports):
+                    notes = reference([correct], tree, exports=exports, annotated_root=self.output)
+                    self.assertIn("samples::storage::Cell", notes)
+                    self.assertEqual("samples::Export" in notes, exports)
+                    self.assertEqual(notes, reference([correct], tree, exports=exports,
+                                                      verify_annotated_root=self.output))
+                    shutil.rmtree(self.output)
+                    with self.assertRaisesRegex(ValueError, "inventory"):
+                        reference([other], tree, exports=exports, annotated_root=self.output)
+                    self.assertFalse(self.output.exists())
+        for page in ("storage/struct.Cell.html", "struct.Export.html", "storage/index.html"):
+            original = self.root / "left/samples" / page
+            backup = original.read_bytes()
+            shutil.copyfile(self.root / "right/samples" / page, original)
+            with self.subTest(page=page), self.assertRaisesRegex(ValueError, "inventory"):
+                reference([left], self.root / "left", exports=True, annotated_root=self.output)
+            self.assertFalse(self.output.exists())
+            original.write_bytes(backup)
+
+    def test_changed_alias_target(self):
+        """A local alias keeps its link title even when its scalar representation changes."""
+        self.source.write_text(ALIAS)
+        self.check_pair()
+
+    def test_unlinked_namesakes(self):
+        """A dependency without a documentation URL prints both types simply as Slot."""
+        axis = self.root / "axis.rs"
+        axis.write_text(AXIS)
+        library = self.root / "libaxis.rlib"
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", axis, "-o", library], check=True)
+        self.source.write_text(EXTERNAL)
+        self.check_pair("--extern", f"axis={library}")
+
+    def test_failed_build_and_stale_destinations(self):
+        """No inventory escapes failed rendering. Never overwrite either prior output."""
+        self.source.write_text(ALIAS)
+        failed = self.build("left", "--html-in-header", self.root / "missing.html", success=False)
+        self.assertFalse(failed.exists())
+        self.assertEqual(list(failed.parent.iterdir()), [])
+        report = self.build("right")
+        inventory = report.read_bytes()
+        page = self.root / "right/samples/index.html"
+        original = page.read_bytes()
+        report.unlink()
+        self.build("right", success=False)
+        self.assertFalse(report.exists())
+        self.assertEqual(page.read_bytes(), original)
+        report.write_bytes(inventory)
+        shutil.rmtree(self.root / "right")
+        self.build("right", success=False)
+        self.assertEqual(report.read_bytes(), inventory)
+        self.assertFalse(page.exists())
 
 
 if __name__ == "__main__":

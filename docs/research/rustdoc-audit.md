@@ -419,7 +419,12 @@ by hidden `Eq` methods and explain WebAssembly descriptors, ownership
 and conversion failures.
 
 Run from the workspace root with the locked dependencies available.
-Use a fresh output directory even if only the hidden-item flag changed.
+Use the [paired Rustdoc driver](../../scripts/paired_rustdoc.py) for
+the libraries in the companion. It runs the JSON and HTML passes with
+the same Cargo arguments and places the SHA-256 digest of the private
+JSON in each page header. Keep the checkout, dependencies and build
+environment fixed throughout the run. Use fresh target and inventory
+directories so Cargo cannot reuse pages from an earlier invocation.
 For a smaller build substitute `-p hyperbrep` for `--workspace`.
 
 ```sh
@@ -428,11 +433,10 @@ For a smaller build substitute `-p hyperbrep` for `--workspace`.
     work=$(mktemp -d)
     export CARGO_TARGET_DIR="$work/target"
     export RUSTDOCFLAGS="-Dwarnings -Zunstable-options --document-hidden-items"
-    cargo +nightly -Zunstable-options doc --frozen --workspace --all-features \
-        --lib --no-deps --document-private-items --output-format json
     mkdir "$work/json"
-    cp "$CARGO_TARGET_DIR"/doc/*.json "$work/json/"
     cargo +nightly doc --frozen -p clap_builder --lib --no-deps --document-private-items
+    export RUSTDOC_INVENTORIES="$work/json"
+    export RUSTDOC="$PWD/scripts/paired_rustdoc.py"
     cargo +nightly doc --frozen --workspace --all-features \
         --lib --no-deps --document-private-items
     python3 -B scripts/document_rustdoc_generated.py --exports \
@@ -459,9 +463,17 @@ must have the reviewed hidden `fn(&self)` signature in JSON. Every
 variant must have a unique anchor, including empty variants alongside
 payloads. The field list must match the rendered field anchors. Tuple
 headings must agree with the positional field count even when Rustdoc
-also emits individual anchors. A change to a field type can still escape
-detection if the names and positions stay the same. Review the underlying
-generator and the notes again when changing wasm-bindgen.
+also emits individual anchors. Review the underlying generator and
+the notes again when changing wasm-bindgen.
+
+Keep the JSON files byte-for-byte intact. The companion checks the
+digest on each owner and, with `--exports`, on module indexes and
+inlined copies. This catches a changed alias target or two unlinked
+types printed with the same name when the inventories differ. It
+assumes trusted local outputs and cannot detect a change between
+compiler passes, a forged header or a dependency change invisible
+to the inventory. Run `RUSTUP_TOOLCHAIN=nightly python3 -B scripts/test-rustdoc-tests.py BuildPairTests`
+to exercise the mixed-build cases with real compiler output.
 
 Verification reconstructs each selected owner page from the original
 HTML and the inventory. It checks the complete text, including the
@@ -63688,6 +63700,76 @@ Local evidence branch `rustdoc-native-base-20261227` at
 `docs/evidence/2026-12-27-native-base`
 (73 files, 841,832 bytes, digest `f3fbf7b3bea0c607d8de693f4e4f845407d9f794bc935945a2cbc3375d4f7786`).
 
+## Pairing generated member pages with private inventories (27 December 2026)
+
+**Reproduction.** On `9eaca0a210a0c185b188007745989e9b1f82ab3a`,
+two builds of a local `Slot` alias selected `usize` and `isize`.
+A second fixture selected two different dependency types printed
+as `Slot` without links. Each pair produced different inventories
+and byte-identical defining and inlined owner pages. The companion
+published all 32 mismatches across both input orders, both export
+modes and Rust 1.88.0, 1.95.0, 1.98.1 and nightly. This extends
+the [field type review](#field-types-in-generated-equality-notes-26-december-2026)
+under P35–P37.
+
+**Manual review.** Read the new driver `scripts/paired_rustdoc.py`
+and followed field names, type links, inlined owners, output staging
+and verification through `scripts/document_rustdoc_generated.py`.
+Checked the listing and member readers in
+`scripts/check_rustdoc_derived.py` and the two test consumers.
+The [build instructions](#reading-compiler-and-webassembly-members)
+now require both outputs from the same Cargo invocation. The driver
+renders the inventory into temporary storage and publishes it after
+the HTML pass. The companion requires its exact digest once in the
+head of each selected owner and each module index in export mode.
+A crate with no selected owner still needs a matching crate index.
+Verification also compares the copied listings with the originals.
+The driver assumes stable inputs and trusted local files. It cannot
+authenticate a producer or distinguish builds with identical inventory
+bytes. No Rust API or generator dependency changed.
+
+**Regressions.** All 32 matching pairs passed and all 32 mismatches
+failed before publication. `scripts/test-rustdoc-tests.py` builds the
+two fixtures, substitutes individual pages and checks failed and stale
+destinations. The existing nightly workspace step runs these tests.
+`scripts/test-rustdoc-fields.py` tests missing, misplaced, duplicate
+and conflicting metadata, changed inventory bytes and stale module
+listings. All 60 field checks and three paired build cases passed on
+each toolchain. The non-nightly JSON probes used `RUSTC_BOOTSTRAP=1`.
+The 14-test nightly suite also passed without that setting, as did
+the stable field suite and the release documentation fixture.
+
+**Automated evidence.** With warnings denied for Rustdoc, checked
+98 private library inventories, including WASM conformance targets.
+Field totals count local fields across the indicated build. The
+companion column counts rendered notes, including inlined copies.
+The equality column counts raw rendered assertions lacking direct
+prose. The all-feature workspace includes 96 documented binding
+members in the companion.
+
+| Scope | Inventories | Fields | Equality | Companion |
+| --- | ---: | ---: | ---: | ---: |
+| Workspace without defaults | 26 | 15,754 | 746 | 746 |
+| Workspace defaults | 26 | 15,961 | 753 | 753 |
+| Workspace all features | 26 | 20,124 | 1,006 | 1,102 |
+| Independent libraries, all features | 20 | 876 | 90 | 90 |
+
+Verified the rendered indexes and annotated copies. On the same
+paired all-feature input, the parent and revised publisher produced
+identical Markdown and all 25,805 files in the annotated tree before
+index rendering. The smaller HyperBREP recipe also passed in a fresh
+target directory. Public and private Voxelis pages explained all
+19 generated flag members, which still lack direct attachment.
+These checks neither grant direct coverage to supplementary prose
+nor establish a full semantic review. A dependency warning about
+`Atomic::fetch_update` in the external Alumina runtime remains.
+Full CI was waived.
+
+Local evidence branch `rustdoc-paired-rustdoc-20261227` at
+`05254a0fa47b6a32a9cdc522f23c94450759e5ff` retains
+`docs/evidence/2026-12-27-paired-rustdoc`
+(55 files, 238,917 bytes, digest `396c5012e9be5ff8fd6dee7edd18ce667623e96d42127c90ac5718cb85ae8403`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63744,9 +63826,9 @@ and [fuzz test harnesses](#retained-winding-successor-storage-and-native-mesh-no
 to other feature and cross-target configurations.
 See [demo and worker checks](#demo-startup-projection-and-worker-receipts-26-december-2026)
 for the missing SynapsCAD API needed to compile the OpenSCAD worker.
-For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
-investigate how to verify build provenance when external types
-render without links or two builds print identical aliases.
+Follow [paired inventories](#pairing-generated-member-pages-with-private-inventories-27-december-2026)
+into the standalone flag and binding guides. Check the remaining
+direct attachment gaps separately from the supplementary notes.
 Review the extra scalar allocations during mixed face partition.
 Follow the [image guard review](#selected-root-witnesses-and-image-guards-26-december-2026)
 into optional recursive field arithmetic, source refinement caches and
