@@ -1770,6 +1770,28 @@ fn selected_circular_chart_extensions_own_parent_endpoints() {
             // The radius-one-half contact is the parent's t=1 endpoint,
             // strictly outside the actual selected interval. It belongs
             // to the circular extension even though the parent owns it.
+            // The extension may cross both unused parent intervals
+            // and the complementary circle. A missing cell list
+            // cannot exclude a valid parent endpoint.
+            let refused = crate::storage::refuse_workspace_for::<
+                crate::bezier_split::BezierSelectedFiberFragment2,
+                _,
+            >(6, || {
+                path.fillet_vertex_with_policy(
+                    1,
+                    &crate::CurveFillet2::new(q(1, 2)),
+                    CurveCornerMode2::TrimOrExtend,
+                    &policy,
+                )
+            });
+            assert_eq!(
+                refused.err(),
+                Some(crate::ExactCurveError::blocked(
+                    crate::CurveOperation2::Fillet,
+                    crate::CurveFamily2::CircularArc,
+                    crate::UncertaintyReason::StorageUnavailable
+                ))
+            );
             let result = path
                 .fillet_vertex_with_policy(
                     1,

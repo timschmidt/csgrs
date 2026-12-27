@@ -48,7 +48,8 @@ impl CornerSourceFragments2 {
     /// Missing evidence blocks reconstruction. A parameter outside the
     /// required charts or a malformed source can invalidate the edit.
     /// A selected graph needs a branch box and a single fragment slot.
-    /// Refusal of either blocks this edit before the cut is published.
+    /// Native and restricted sources reserve one slot per chart. A
+    /// refused source list blocks this edit with the original family.
     fn new(
         curve: &Curve2,
         cut: CornerCut2,
@@ -165,8 +166,14 @@ impl CornerSourceFragments2 {
             {
                 cut.placement = CornerPlacement2::Corner;
             }
+            let mut fragments = decided_corner(
+                crate::storage::workspace(spans.len()),
+                operation,
+                curve.family(),
+            )?;
+            fragments.extend(spans.iter().map(|span| span.fragment.clone()));
             return Ok(Self {
-                fragments: spans.iter().map(|span| span.fragment.clone()).collect(),
+                fragments,
                 cut_index,
                 cut,
             });
@@ -337,15 +344,22 @@ impl CornerSourceFragments2 {
                 cut.placement = CornerPlacement2::Corner;
             }
         }
-        Ok(Self {
-            fragments: native
+        let mut fragments = decided_corner(
+            crate::storage::workspace(native.len()),
+            operation,
+            curve.family(),
+        )?;
+        fragments.extend(
+            native
                 .iter()
                 .map(|fragment| BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
                     end: BezierParameter2::Exact(Real::one()),
                     curve: fragment.native_curve().clone(),
-                })
-                .collect(),
+                }),
+        );
+        Ok(Self {
+            fragments,
             cut_index,
             cut,
         })
@@ -458,6 +472,9 @@ impl CurvePath2 {
     /// Lower adjacent authored curves into a temporary chain. Two cuts at
     /// the seam of one closed curve share a single fragment sequence. Splice
     /// a successful replacement back in cyclic order and validate all joins.
+    /// Reserve the second run before joining distinct sources. The output
+    /// replaces one or two authored curves, irrespective of their chart
+    /// counts. Failure to store either sequence blocks the whole edit.
     /// Preserve candidate rejection separately from invalid or blocked edits.
     fn reconstruct_corner(
         &self,
@@ -507,6 +524,10 @@ impl CurvePath2 {
         ];
         let mut fragments = previous.fragments;
         if !same_curve {
+            corner_storage(
+                operation,
+                crate::storage::reserve_for_append(&mut fragments, next.fragments.len()),
+            )?;
             fragments.extend(next.fragments);
         }
         let Some(rebuilt) = rebuild(
@@ -518,7 +539,11 @@ impl CurvePath2 {
         else {
             return Ok(None);
         };
-        let mut curves = Vec::with_capacity(self.data.curves.len() + rebuilt.len());
+        let untouched = self.data.curves.len() - if same_curve { 1 } else { 2 };
+        let mut curves = corner_storage(
+            operation,
+            crate::storage::workspace(untouched + rebuilt.len()),
+        )?;
         if previous_index < next_index {
             curves.extend(self.data.curves[..previous_index].iter().cloned());
         }
@@ -702,3 +727,7 @@ fn polynomial_corner_fragment_retry() {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "curve_corner_reconstruction/tests.rs"]
+mod tests;

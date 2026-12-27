@@ -3395,6 +3395,8 @@ impl CurvePath2 {
 
     /// At a single-curve seam, place the new connector first and follow it with the
     /// surviving interval of the original traversal.
+    /// Reserve one connector slot plus the surviving body. A refused
+    /// reservation blocks the edit before path validation.
     fn with_single_curve_corner_replaced(
         &self,
         curve_index: usize,
@@ -3411,14 +3413,17 @@ impl CurvePath2 {
             operation,
             policy,
         )?;
-        let mut curves = Vec::with_capacity(body.curve_count() + 1);
+        let mut curves =
+            corner_storage(operation, crate::storage::workspace(body.curve_count() + 1))?;
         curves.push(inserted);
         body.append_to(&mut curves);
         Self::try_new_raw(curves, policy).map_err(|error| remap_operation(error, operation))
     }
 
     /// Splice the connector between the cut neighbors in traversal order, starting with
-    /// the connector when editing the closing seam.
+    /// the connector when editing the closing seam. Reserve both spline
+    /// continuations, if present, before moving either side. Storage and
+    /// validation failures retain the requested edit operation.
     #[allow(clippy::too_many_arguments)]
     fn with_corner_replaced(
         &self,
@@ -3431,12 +3436,11 @@ impl CurvePath2 {
         operation: CurveOperation2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        let mut curves = Vec::with_capacity(
-            self.data.curves.len()
-                + previous_trim.extra_curve_count()
-                + next_trim.extra_curve_count()
-                + 1,
-        );
+        let slots = self.data.curves.len()
+            + previous_trim.extra_curve_count()
+            + next_trim.extra_curve_count()
+            + 1;
+        let mut curves = corner_storage(operation, crate::storage::workspace(slots))?;
         if vertex_index == 0 {
             curves.push(inserted);
             debug_assert_ne!(previous_index, next_index);
@@ -4865,9 +4869,19 @@ impl FilletCorner2 {
     }
 }
 
+/// Resolve storage shared by the entire edit. A path, chain or solution
+/// list can span several families. Preserve the operation without assigning
+/// a refusal to either side, and honor cancellation at the reservation.
+pub(crate) fn corner_storage<T>(
+    operation: CurveOperation2,
+    storage: Classification<T>,
+) -> ExactCurveResult<T> {
+    ExactCurveError::decided(operation, crate::policy::classification_after_work(storage))
+}
+
 /// Attribute an undecidable cut or incidence to its original support.
 /// A recorded work refusal takes precedence over a later geometric answer.
-fn decided_corner<T>(
+pub(crate) fn decided_corner<T>(
     value: Classification<T>,
     operation: CurveOperation2,
     family: CurveFamily2,
@@ -4903,10 +4917,7 @@ impl<T> CornerSolutionAccumulator<T> {
         match self {
             Self::Empty => *self = Self::One(candidate),
             Self::One(_) => {
-                let mut values = ExactCurveError::decided(
-                    operation,
-                    crate::policy::classification_after_work(crate::storage::workspace(2)),
-                )?;
+                let mut values = corner_storage(operation, crate::storage::workspace(2))?;
                 let Self::One(first) = std::mem::replace(self, Self::Empty) else {
                     unreachable!()
                 };
@@ -4914,10 +4925,9 @@ impl<T> CornerSolutionAccumulator<T> {
                 values.push(candidate);
                 *self = Self::Multiple(values);
             }
-            Self::Multiple(values) => ExactCurveError::decided(
-                operation,
-                crate::policy::classification_after_work(crate::storage::push(values, candidate)),
-            )?,
+            Self::Multiple(values) => {
+                corner_storage(operation, crate::storage::push(values, candidate))?
+            }
         }
         Ok(())
     }

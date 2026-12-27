@@ -629,6 +629,21 @@ pub(super) fn corner_parameter_needs_retained_source(parameter: &CurveParameter2
         })
 }
 
+/// Move a surviving piece into the chain builder's side list.
+/// An endpoint trim may yield no piece. A refused slot instead
+/// blocks publication of the entire corner.
+pub(super) fn corner_piece_list(
+    piece: Option<BezierSplitFragment2>,
+    operation: CurveOperation2,
+) -> ExactCurveResult<Vec<BezierSplitFragment2>> {
+    match piece {
+        Some(fragment) => {
+            crate::curve::corner_storage(operation, crate::storage::singleton(fragment))
+        }
+        None => Ok(Vec::new()),
+    }
+}
+
 /// Extend one incident side to a solved cut, keeping the traversal prefix
 /// when requested and the suffix otherwise. Honor an explicit replacement
 /// before extending a selected fiber, circle, chord or exact quadratic line.
@@ -643,6 +658,7 @@ pub(super) fn retained_corner_fragment_extension(
     operation: CurveOperation2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<BezierSplitFragment2>> {
+    let single = |fragment| corner_piece_list(Some(fragment), operation);
     if matches!(fragment, BezierSplitFragment2::RetainedBezier { .. })
         && let Some(chord_parameter) = parameter.as_algebraic_chord()
     {
@@ -659,7 +675,7 @@ pub(super) fn retained_corner_fragment_extension(
     }
     if let Some(replacement) = replacement {
         let BezierSplitFragment2::Materialized { curve, .. } = replacement else {
-            return Ok(vec![replacement.clone()]);
+            return single(replacement.clone());
         };
         let parameter = parameter.as_bezier_parameter().cloned().ok_or_else(|| {
             ExactCurveError::blocked(
@@ -679,7 +695,7 @@ pub(super) fn retained_corner_fragment_extension(
             Real::zero()
         };
         if parameter.scalar() == Some(&replacement_cut) {
-            return Ok(vec![replacement]);
+            return single(replacement);
         }
         return retained_corner_fragment_trim(
             &replacement,
@@ -690,7 +706,7 @@ pub(super) fn retained_corner_fragment_extension(
             operation,
             policy,
         )
-        .map(|fragment| fragment.into_iter().collect());
+        .and_then(|piece| corner_piece_list(piece, operation));
     }
     if let BezierSplitFragment2::SelectedFiber(fragment) = fragment {
         if !retained_selected_corner_parameter_is_in_native_chart(&parameter, operation, policy)? {
@@ -749,10 +765,10 @@ pub(super) fn retained_corner_fragment_extension(
         return if fragment.is_reversed() {
             extended
                 .reversed()
-                .map(|fragment| vec![fragment])
                 .map_err(|cause| curve_region_edit_error(operation, cause))
+                .and_then(single)
         } else {
-            Ok(vec![extended])
+            single(extended)
         };
     }
     if let BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) = fragment {
@@ -787,8 +803,8 @@ pub(super) fn retained_corner_fragment_extension(
             crate::BezierAlgebraicChord2::from_ordered_parameter_range(chord, start, end, policy)
         };
         return retained
-            .map(|chord| vec![BezierSplitFragment2::AlgebraicChord(chord)])
-            .map_err(|cause| curve_region_edit_error(operation, cause));
+            .map_err(|cause| curve_region_edit_error(operation, cause))
+            .and_then(|chord| single(BezierSplitFragment2::AlgebraicChord(chord)));
     }
 
     let BezierSplitFragment2::Materialized {
@@ -824,11 +840,11 @@ pub(super) fn retained_corner_fragment_extension(
     {
         let line = LineSeg2::try_new(start.clone(), end.clone())
             .map_err(|cause| curve_region_edit_error(operation, cause))?;
-        return Ok(vec![BezierSplitFragment2::Materialized {
+        return single(BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),
             curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)),
-        }]);
+        });
     }
     retained_chord_on_certified_line(
         source
@@ -839,14 +855,15 @@ pub(super) fn retained_corner_fragment_extension(
         operation,
         policy,
     )
-    .map(|fragment| vec![fragment])
+    .and_then(single)
 }
 
 /// Follow the selected circle to an exterior cut, wrapping through the
 /// complementary half when necessary. Emit up to three nonempty ranges
 /// in traversal order with ascending stored bounds. Reject a same-half
 /// cut in the authored span, a descending range or a collapsed result.
-/// Policy and ordering failures propagate before any pieces escape.
+/// Reserve all three slots before assembling the run. Storage,
+/// policy and ordering failures propagate before any pieces escape.
 pub(super) fn retained_cusp_fragment_extension(
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
     parameter: CurveParameter2,
@@ -905,7 +922,7 @@ pub(super) fn retained_cusp_fragment_extension(
     };
     let base = fragment.semicircle().clone();
     let complement = base.complementary_half();
-    let mut result = Vec::with_capacity(3);
+    let mut result = crate::curve::corner_storage(operation, crate::storage::workspace(3))?;
     let mut push = |semicircle: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
                     range_start: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
                     range_end: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
@@ -1236,7 +1253,10 @@ pub(super) fn retained_corner_fragment_trim(
 
 /// Publishes one cut in an existing circular cell cover. The parameter,
 /// point, and optional cell endpoint are already certified by the caller.
-/// Complementary cells extend the retained source; authored cells stand alone.
+/// Complementary cells extend the retained source. Authored cells stand
+/// alone. Count only the surviving cells, including the cut cell exactly
+/// when it contributes a nonempty interval. A failed reservation blocks
+/// the fillet on its circular support.
 pub(super) fn retained_circular_cut_fragments(
     extension_source: Option<&[BezierSplitFragment2]>,
     spans: &[RationalBezier2],
@@ -1245,7 +1265,7 @@ pub(super) fn retained_circular_cut_fragments(
     point: &CurvePoint2,
     endpoint: Option<BezierEndpoint>,
     keep_before_cut: bool,
-) -> Vec<BezierSplitFragment2> {
+) -> ExactCurveResult<Vec<BezierSplitFragment2>> {
     let span = &spans[span_index];
     let materialized_span = |index: usize| BezierSplitFragment2::Materialized {
         start: BezierParameter2::Exact(Real::zero()),
@@ -1283,7 +1303,17 @@ pub(super) fn retained_circular_cut_fragments(
             ))
         }
     };
-    let mut fragments = Vec::with_capacity(spans.len() + extension_source.map_or(0, <[_]>::len));
+    let whole = if keep_before_cut {
+        span_index
+    } else {
+        spans.len() - span_index - 1
+    };
+    let count = extension_source.map_or(0, <[_]>::len) + whole + usize::from(partial.is_some());
+    let mut fragments = crate::curve::decided_corner(
+        crate::storage::workspace(count),
+        CurveOperation2::Fillet,
+        CurveFamily2::CircularArc,
+    )?;
     if keep_before_cut {
         fragments.extend(extension_source.into_iter().flatten().cloned());
         fragments.extend((0..span_index).map(materialized_span));
@@ -1293,7 +1323,8 @@ pub(super) fn retained_circular_cut_fragments(
         fragments.extend((span_index + 1..spans.len()).map(materialized_span));
         fragments.extend(extension_source.into_iter().flatten().cloned());
     }
-    fragments
+    debug_assert_eq!(fragments.len(), count);
+    Ok(fragments)
 }
 
 /// Try strict inverse degree elevation and exact quadratic recognition on
@@ -1588,20 +1619,17 @@ pub(super) fn retained_corner_fragment_between_cuts(
                 ),
             ));
         }
-        let mut parameters = Vec::with_capacity(2);
-        let selected_index = if next_order == std::cmp::Ordering::Greater {
-            parameters.push(next_parameter);
-            1
-        } else {
-            0
-        };
-        if previous_order == std::cmp::Ordering::Less {
-            parameters.push(previous_parameter);
-        }
+        // The original ends need no split. Select the contiguous sub-slice
+        // of strict interior cuts without allocating a temporary vector.
+        let first = usize::from(next_order == std::cmp::Ordering::Equal);
+        let limit = 1 + usize::from(previous_order == std::cmp::Ordering::Less);
+        let cuts = [next_parameter, previous_parameter];
+        let parameters = &cuts[first..limit];
+        let selected_index = 1 - first;
         let split = match curve
             .split_at_parameters_refined(
                 &BezierParameterRange2::from_exact(Real::zero(), Real::one()),
-                &parameters,
+                parameters,
                 policy,
             )
             .map_err(|cause| curve_region_edit_error(operation, cause))?
@@ -1727,13 +1755,17 @@ pub(super) fn retain_corner_extension_interval(
 /// Promote one offset cap as a material contour and require exactly one
 /// boundary loop. Clear cap-local arrangement indices before the band
 /// arrangement assigns provenance across the combined boundaries.
+/// Refusing the material contour slot blocks the offset before promotion.
 pub(super) fn curve_region_boundary_loop_from_native_material_contour(
     contour: Contour2,
     policy: &CurveContext,
 ) -> ExactCurveResult<CurveRegionBoundaryLoop2> {
-    let mut boundaries =
-        CurveRegion2::try_from_native_contours_raw(vec![contour], Vec::new(), policy)?
-            .into_boundary_loops();
+    let contours = ExactCurveError::decided(
+        CurveOperation2::Offset,
+        crate::policy::classification_after_work(crate::storage::singleton(contour)),
+    )?;
+    let mut boundaries = CurveRegion2::try_from_native_contours_raw(contours, Vec::new(), policy)?
+        .into_boundary_loops();
     if boundaries.len() != 1 {
         return Err(curve_region_edit_error(
             CurveOperation2::Offset,

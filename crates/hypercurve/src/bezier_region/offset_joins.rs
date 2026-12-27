@@ -522,6 +522,8 @@ pub(super) fn regularized_exact_offset_band_arrangement(
 /// Build the full disk at a path endpoint from opposite horizontal
 /// radii and two counterclockwise semicircles. Union with the stroke
 /// absorbs the inward half. A zero radius cannot define this cap.
+/// Reserve both halves before handing them to the contour validator.
+/// Storage failure blocks the offset without returning a partial cap.
 pub(super) fn exact_round_path_cap_band(
     center: &Point2,
     distance: &Real,
@@ -534,11 +536,13 @@ pub(super) fn exact_round_path_cap_band(
             .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
     let second = CircularArc2::try_from_center(negative, positive, center.clone(), false)
         .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
-    let contour = Contour2::try_new_with_fill_rule(
-        vec![Segment2::Arc(first), Segment2::Arc(second)],
-        FillRule::NonZero,
-    )
-    .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
+    let mut segments = ExactCurveError::decided(
+        CurveOperation2::Offset,
+        crate::policy::classification_after_work(crate::storage::workspace(2)),
+    )?;
+    segments.extend([Segment2::Arc(first), Segment2::Arc(second)]);
+    let contour = Contour2::try_new_with_fill_rule(segments, FillRule::NonZero)
+        .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
     curve_region_boundary_loop_from_native_material_contour(contour, policy)
         .map_err(|error| error.with_operation(CurveOperation2::Offset))
 }

@@ -204,6 +204,12 @@ fn square_fillet() {
             }
         };
         check();
+        refused(
+            crate::storage::refuse_workspace_for::<Curve2, _>(2, run),
+            CurveOperation2::Fillet,
+            None,
+        );
+        check();
         for skip in [0, 1] {
             refused(
                 crate::storage::interrupt_workspace_for::<
@@ -470,4 +476,37 @@ fn placement_storage() {
         None,
     );
     assert_eq!(run().unwrap().solutions(), &[1, 0, 2]);
+}
+
+/// Editing the seam of a three-edge path starts the result with the
+/// connector. Reject loss of its four-slot buffer, then retry on the
+/// original triangle and check traversal across the untouched diagonal.
+#[test]
+fn native_path_splice() {
+    let path = crate::test_support::triangle_path(0, 4);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            path.chamfer_vertex_by_setbacks_with_policy(
+                0,
+                Real::one(),
+                Real::one(),
+                CurveCornerMode2::TrimOnly,
+                &policy,
+            )
+        };
+        refused(
+            crate::storage::refuse_workspace_for::<Curve2, _>(4, run),
+            CurveOperation2::Chamfer,
+            None,
+        );
+        let solutions = crate::test_support::certified(run().unwrap());
+        let [edited] = solutions.solutions() else {
+            panic!("unique triangle chamfer")
+        };
+        assert_eq!(edited.curves().len(), 4);
+        for (curve, (x, y)) in edited.curves().iter().zip([(0, 1), (1, 0), (4, 0), (0, 4)]) {
+            assert_eq!(curve.start(), point(x, y).into());
+        }
+        assert_eq!(edited.end(), edited.start());
+    }
 }

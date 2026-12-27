@@ -15333,6 +15333,25 @@ fn selected_circle_extension_reconstructs_every_half_chart_path() {
                             Classification::Decided(Some(point)) => point,
                             result => panic!("base cut evidence: {result:?}"),
                         };
+                    // A base cut can wrap through the complement. Refuse
+                    // the three-piece workspace before checking the retry.
+                    let refused =
+                        crate::storage::refuse_workspace_for::<BezierSplitFragment2, _>(3, || {
+                            retained_cusp_fragment_extension(
+                                &source,
+                                CurveParameter2::from_algebraic_cusp(cut.clone()),
+                                keep_before_cut,
+                                CurveOperation2::Fillet,
+                                &policy,
+                            )
+                        });
+                    assert_eq!(
+                        refused.err(),
+                        Some(ExactCurveError::blocked_unattributed(
+                            CurveOperation2::Fillet,
+                            UncertaintyReason::StorageUnavailable,
+                        ))
+                    );
                     let fragments = retained_cusp_fragment_extension(
                         &source,
                         CurveParameter2::from_algebraic_cusp(cut),
@@ -19133,5 +19152,50 @@ fn polynomial_corner_borrows_branch() {
             };
             assert!(std::ptr::eq(selected, branch.as_ref()));
         }
+    }
+}
+
+/// A full disk needs both directed semicircles and one material contour.
+/// Refusal at either handoff must leave the same center usable for retry.
+/// Cap-local indices cannot describe sources in the combined stroke.
+#[test]
+fn round_cap_splice() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let center = p(3, 4);
+        let run = || exact_round_path_cap_band(&center, &Real::from(2), &policy);
+        let verify = || {
+            let cap = run().unwrap();
+            assert!(cap.arrangement_sources().is_none());
+            let curves = cap.curves();
+            assert!(!curves.is_empty());
+            for (index, curve) in curves.iter().enumerate() {
+                crate::test_support::assert_same_point(
+                    &curve.end(),
+                    &curves[(index + 1) % curves.len()].start(),
+                    &policy,
+                );
+            }
+            for expected in [p(1, 4), p(5, 4)] {
+                assert!(curves.iter().any(|curve| {
+                    curve.start().same_point(&expected.clone().into(), &policy)
+                        == Classification::Decided(true)
+                }));
+            }
+        };
+        let blocker = ExactCurveError::blocked_unattributed(
+            CurveOperation2::Offset,
+            UncertaintyReason::StorageUnavailable,
+        );
+        verify();
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Segment2, _>(2, run).err(),
+            Some(blocker.clone())
+        );
+        verify();
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Contour2, _>(1, run).err(),
+            Some(blocker)
+        );
+        verify();
     }
 }

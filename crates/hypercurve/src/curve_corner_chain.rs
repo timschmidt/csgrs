@@ -4,6 +4,7 @@
 //! roles, and regularization belong to the caller that publishes that sequence.
 
 use super::*;
+use crate::curve::{corner_storage, decided_corner};
 
 /// Nonempty exact fragments in traversal order. The caller certifies
 /// connectivity and decides whether the closing seam is an editable vertex.
@@ -486,7 +487,7 @@ impl<'a> CurveCornerChain2<'a> {
             next_index,
             previous_cut,
             next_cut,
-            vec![chord],
+            corner_storage(CurveOperation2::Chamfer, crate::storage::singleton(chord))?,
             previous_replacement,
             next_replacement,
             CurveOperation2::Chamfer,
@@ -500,6 +501,8 @@ impl<'a> CurveCornerChain2<'a> {
     /// both outer endpoints. Append the incoming extension or prepend the
     /// outgoing one, keeping partial cells in their own parameter charts.
     /// A missing owner blocks publication and multiple owners violate topology.
+    /// Reserve the complement cells and any parent remainders before
+    /// appending them. Report storage failures on the circular support.
     fn retained_arc_extension_fragments(
         source_fragments: &[BezierSplitFragment2],
         arc: &crate::curve::RetainedRationalCornerArc2,
@@ -564,7 +567,7 @@ impl<'a> CurveCornerChain2<'a> {
             )
         };
         let support = arc.support();
-        let mut cells = Vec::with_capacity(6);
+        let mut cells = decided_corner(crate::storage::workspace(6), operation, family)?;
         cells.extend(cell(
             rational,
             source_end.clone(),
@@ -573,9 +576,17 @@ impl<'a> CurveCornerChain2<'a> {
             support.end().clone().into(),
         )?);
         let complement_start = cells.len();
-        for span in crate::curve::retained_arc_complement_projective_spans(
+        let complement = crate::curve::retained_arc_complement_projective_spans(
             support, operation, family, policy,
-        )? {
+        )?;
+        // Four quarter turns usually suffice. Allow a finer decomposition
+        // and leave room for the final parent interval.
+        decided_corner(
+            crate::storage::reserve_for_append(&mut cells, complement.len() + 1),
+            operation,
+            family,
+        )?;
+        for span in complement {
             let start = span.start().clone().into();
             let end = span.end().clone().into();
             cells.push(BezierSelectedFiberFragment2::new(
@@ -685,7 +696,13 @@ impl<'a> CurveCornerChain2<'a> {
                 BezierSplitFragment2::SelectedFiber(fragment)
             }
         };
-        let mut fragments = Vec::with_capacity(source_fragments.len() + cells.len());
+        let whole = if previous {
+            index
+        } else {
+            cells.len() - index - 1
+        };
+        let count = source_fragments.len() + whole + usize::from(partial.is_some());
+        let mut fragments = decided_corner(crate::storage::workspace(count), operation, family)?;
         if previous {
             fragments.extend_from_slice(source_fragments);
             fragments.extend(cells[..index].iter().cloned().map(publish));
@@ -718,10 +735,10 @@ impl<'a> CurveCornerChain2<'a> {
                 ));
             }
         };
-        let mut fragments = ExactCurveError::decided_for(
+        let mut fragments = decided_corner(
+            crate::storage::workspace(decomposition.spans().len()),
             operation,
             CurveFamily2::CircularArc,
-            crate::storage::workspace(decomposition.spans().len()),
         )?;
         fragments.extend(decomposition.spans().iter().map(|span| {
             BezierSplitFragment2::Materialized {
@@ -731,6 +748,22 @@ impl<'a> CurveCornerChain2<'a> {
             }
         }));
         Ok(fragments)
+    }
+
+    /// Lift a finite chart cover to the rational evaluators used by
+    /// the incident-point inverse. Preserve chart order and the shared
+    /// conic evidence. Refused storage blocks the circular source.
+    fn circle_evaluators(
+        spans: impl ExactSizeIterator<Item = crate::RationalQuadraticBezier2>,
+        operation: CurveOperation2,
+    ) -> ExactCurveResult<Vec<RationalBezier2>> {
+        let mut charts = decided_corner(
+            crate::storage::workspace(spans.len()),
+            operation,
+            CurveFamily2::CircularArc,
+        )?;
+        charts.extend(spans.map(RationalBezier2::from));
+        Ok(charts)
     }
 
     /// Publishes the directed sweep between two certified incident points.
@@ -773,11 +806,13 @@ impl<'a> CurveCornerChain2<'a> {
                 .map_err(|error| error.with_operation(operation))?,
             operation,
         )?;
-        let charts = decomposition
-            .spans()
-            .iter()
-            .map(|span| RationalBezier2::from(span.curve().clone()))
-            .collect::<Vec<_>>();
+        let charts = Self::circle_evaluators(
+            decomposition
+                .spans()
+                .iter()
+                .map(|span| span.curve().clone()),
+            operation,
+        )?;
         let zero: CurveParameter2 = Real::zero().into();
         let one: CurveParameter2 = Real::one().into();
         let compare = |first: &CurveParameter2, second: &CurveParameter2| {
@@ -810,7 +845,11 @@ impl<'a> CurveCornerChain2<'a> {
         // An equal pair represents a full turn, as for a native circular arc.
         let (start_index, start_parameter) = locate(&start)?;
         let (end_index, end_parameter) = locate(&end)?;
-        let mut fragments = Vec::with_capacity(charts.len() + 1);
+        let mut fragments = decided_corner(
+            crate::storage::workspace(charts.len() + 1),
+            operation,
+            family,
+        )?;
         for step in 0..=charts.len() {
             let index = (start_index + step) % charts.len();
             let chart = &charts[index];
@@ -864,6 +903,8 @@ impl<'a> CurveCornerChain2<'a> {
     /// A closing edit rotates the chain to start at the insertion. Cuts on
     /// one fragment require compatible extension evidence and retain only
     /// the intervening span. Callers supply already certified joins.
+    /// Count actual replacement charts and untouched fragments before
+    /// publication. A failed reservation discards the entire edit.
     fn rebuild_retained_corner(
         &self,
         previous_index: usize,
@@ -924,114 +965,83 @@ impl<'a> CurveCornerChain2<'a> {
         } else {
             None
         };
-        let previous_trim = if same_fragment
-            && (middle_trim.is_some() || previous_cut.placement != CornerPlacement2::Trim)
-        {
-            None
-        } else if let Some(replacement) = previous_replacement {
-            Some(replacement)
-        } else {
-            Some(match previous_cut.placement {
+        // Keep the incoming predicate sequence ahead of the outgoing
+        // one. Only a true trim can survive beside another cut on the
+        // same fragment when no middle interval was selected.
+        let side = |index: usize,
+                    cut: CornerTrimCut2,
+                    previous: bool,
+                    replacement: Option<Vec<BezierSplitFragment2>>| {
+            if same_fragment && (middle_trim.is_some() || cut.placement != CornerPlacement2::Trim) {
+                return Ok(Vec::new());
+            }
+            if let Some(replacement) = replacement {
+                return Ok(replacement);
+            }
+            let source = &self.fragments()[index];
+            let piece = match cut.placement {
                 CornerPlacement2::Trim => retained_corner_fragment_trim(
-                    &self.fragments()[previous_index],
-                    previous_cut.parameter,
-                    &previous_cut.point,
-                    previous_cut
-                        .replacement
+                    source,
+                    cut.parameter,
+                    &cut.point,
+                    cut.replacement
                         .as_deref()
                         .and_then(|fragment| match fragment {
                             BezierSplitFragment2::Materialized { curve, .. } => Some(curve),
                             _ => None,
                         }),
-                    true,
-                    operation,
-                    policy,
-                )?
-                .into_iter()
-                .collect(),
-                CornerPlacement2::Corner => {
-                    vec![self.fragments()[previous_index].clone()]
-                }
-                CornerPlacement2::Extension => retained_corner_fragment_extension(
-                    &self.fragments()[previous_index],
-                    previous_cut.parameter,
-                    &previous_cut.point,
-                    previous_cut.replacement.as_deref(),
-                    true,
+                    previous,
                     operation,
                     policy,
                 )?,
-            })
+                CornerPlacement2::Corner => Some(source.clone()),
+                CornerPlacement2::Extension => {
+                    return retained_corner_fragment_extension(
+                        source,
+                        cut.parameter,
+                        &cut.point,
+                        cut.replacement.as_deref(),
+                        previous,
+                        operation,
+                        policy,
+                    );
+                }
+            };
+            corner_piece_list(piece, operation)
         };
-        let next_trim = if same_fragment
-            && (middle_trim.is_some() || next_cut.placement != CornerPlacement2::Trim)
-        {
-            None
-        } else if let Some(replacement) = next_replacement {
-            Some(replacement)
+        let previous_trim = side(previous_index, previous_cut, true, previous_replacement)?;
+        let next_trim = side(next_index, next_cut, false, next_replacement)?;
+        let untouched = if same_fragment {
+            0
+        } else if previous_index > next_index {
+            previous_index - next_index - 1
         } else {
-            Some(match next_cut.placement {
-                CornerPlacement2::Trim => retained_corner_fragment_trim(
-                    &self.fragments()[next_index],
-                    next_cut.parameter,
-                    &next_cut.point,
-                    next_cut
-                        .replacement
-                        .as_deref()
-                        .and_then(|fragment| match fragment {
-                            BezierSplitFragment2::Materialized { curve, .. } => Some(curve),
-                            _ => None,
-                        }),
-                    false,
-                    operation,
-                    policy,
-                )?
-                .into_iter()
-                .collect(),
-                CornerPlacement2::Corner => {
-                    vec![self.fragments()[next_index].clone()]
-                }
-                CornerPlacement2::Extension => retained_corner_fragment_extension(
-                    &self.fragments()[next_index],
-                    next_cut.parameter,
-                    &next_cut.point,
-                    next_cut.replacement.as_deref(),
-                    false,
-                    operation,
-                    policy,
-                )?,
-            })
+            previous_index + (fragment_count - next_index - 1)
         };
-
-        let mut fragments = Vec::with_capacity(fragment_count + inserted.len());
+        let count = untouched
+            + inserted.len()
+            + previous_trim.len()
+            + next_trim.len()
+            + usize::from(middle_trim.is_some());
+        let mut fragments = corner_storage(operation, crate::storage::workspace(count))?;
         if same_fragment {
             fragments.extend(inserted);
-            if let Some(middle_trim) = middle_trim {
-                fragments.push(middle_trim);
-            } else {
-                if let Some(next_trim) = next_trim {
-                    fragments.extend(next_trim);
-                }
-                if let Some(previous_trim) = previous_trim {
-                    fragments.extend(previous_trim);
-                }
-            }
+            fragments.extend(middle_trim);
+            fragments.extend(next_trim);
+            fragments.extend(previous_trim);
         } else if previous_index > next_index {
             fragments.extend(inserted);
-            fragments.extend(next_trim.expect("a distinct next fragment is retained"));
-            fragments.extend(
-                self.fragments()[next_index + 1..previous_index]
-                    .iter()
-                    .cloned(),
-            );
-            fragments.extend(previous_trim.expect("a distinct previous fragment is retained"));
+            fragments.extend(next_trim);
+            fragments.extend_from_slice(&self.fragments()[next_index + 1..previous_index]);
+            fragments.extend(previous_trim);
         } else {
-            fragments.extend(self.fragments()[..previous_index].iter().cloned());
-            fragments.extend(previous_trim.expect("a distinct previous fragment is retained"));
+            fragments.extend_from_slice(&self.fragments()[..previous_index]);
+            fragments.extend(previous_trim);
             fragments.extend(inserted);
-            fragments.extend(next_trim.expect("a distinct next fragment is retained"));
-            fragments.extend(self.fragments()[next_index + 1..].iter().cloned());
+            fragments.extend(next_trim);
+            fragments.extend_from_slice(&self.fragments()[next_index + 1..]);
         }
+        debug_assert_eq!(fragments.len(), count);
         Ok(fragments)
     }
 
@@ -1515,25 +1525,28 @@ impl<'a> CurveCornerChain2<'a> {
                     }
                 };
                 (
-                    decomposition
-                        .spans()
-                        .iter()
-                        .map(|span| RationalBezier2::from(span.curve().clone()))
-                        .collect::<Vec<_>>(),
+                    Self::circle_evaluators(
+                        decomposition
+                            .spans()
+                            .iter()
+                            .map(|span| span.curve().clone()),
+                        CurveOperation2::Fillet,
+                    )?,
                     index,
                     true,
                 )
             }
             crate::curve::RetainedArcFilletContactCell2::Complement(index) => (
-                crate::curve::retained_arc_complement_projective_spans(
-                    deferred.source.support(),
+                Self::circle_evaluators(
+                    crate::curve::retained_arc_complement_projective_spans(
+                        deferred.source.support(),
+                        CurveOperation2::Fillet,
+                        CurveFamily2::CircularArc,
+                        policy,
+                    )?
+                    .into_iter(),
                     CurveOperation2::Fillet,
-                    CurveFamily2::CircularArc,
-                    policy,
-                )?
-                .into_iter()
-                .map(RationalBezier2::from)
-                .collect::<Vec<_>>(),
+                )?,
                 index,
                 false,
             ),
@@ -1644,7 +1657,7 @@ impl<'a> CurveCornerChain2<'a> {
             &point,
             endpoint,
             deferred.arc_is_previous,
-        );
+        )?;
         Ok(RetainedPreselectedArcFilletContact2 {
             replacement: Some(replacement),
             source_parallel,
@@ -1685,12 +1698,16 @@ impl<'a> CurveCornerChain2<'a> {
         // root instead of joining an independent canonical-circle parameter.
         // Native arcs alone need a rational cell cover.
         let mut spans = if let Some(arc) = rational_arc {
-            vec![
-                arc.fragment
-                    .rational_curve()
-                    .expect("a rational circle chart")
-                    .clone(),
-            ]
+            decided_corner(
+                crate::storage::singleton(
+                    arc.fragment
+                        .rational_curve()
+                        .expect("a rational circle chart")
+                        .clone(),
+                ),
+                CurveOperation2::Fillet,
+                CurveFamily2::CircularArc,
+            )?
         } else {
             let decomposition = match deferred
                 .source
@@ -1707,11 +1724,13 @@ impl<'a> CurveCornerChain2<'a> {
                     ));
                 }
             };
-            decomposition
-                .spans()
-                .iter()
-                .map(|span| RationalBezier2::from(span.curve().clone()))
-                .collect::<Vec<_>>()
+            Self::circle_evaluators(
+                decomposition
+                    .spans()
+                    .iter()
+                    .map(|span| span.curve().clone()),
+                CurveOperation2::Fillet,
+            )?
         };
         // The retained center lies on the signed concentric offset circle.
         // Its radial direction locates the source contact without adjoining a
@@ -1833,15 +1852,16 @@ impl<'a> CurveCornerChain2<'a> {
             {
                 return Ok(None);
             }
-            spans = crate::curve::retained_arc_complement_projective_spans(
-                deferred.source.support(),
+            spans = Self::circle_evaluators(
+                crate::curve::retained_arc_complement_projective_spans(
+                    deferred.source.support(),
+                    CurveOperation2::Fillet,
+                    CurveFamily2::CircularArc,
+                    policy,
+                )?
+                .into_iter(),
                 CurveOperation2::Fillet,
-                CurveFamily2::CircularArc,
-                policy,
-            )?
-            .into_iter()
-            .map(RationalBezier2::from)
-            .collect();
+            )?;
             selected = select_contact(&spans, false)?;
             placement = CornerPlacement2::Extension;
         }
@@ -1903,7 +1923,7 @@ impl<'a> CurveCornerChain2<'a> {
                 &contact.point,
                 endpoint,
                 deferred.arc_is_previous,
-            ))
+            )?)
         };
         if !retains_source_parameter {
             arc_cut.parameter = contact.source_parameter;
@@ -2090,6 +2110,9 @@ impl<'a> CurveCornerChain2<'a> {
     /// one- or two-half representation. A supplied terminal point preserves
     /// correlated source-contact evidence; otherwise the terminal circle owns
     /// exact point recovery from its selected angular parameter.
+    /// Reserve the whole sweep first. Each half stores ascending source
+    /// parameters, with a traversal flag and both tangent endpoints.
+    /// Reverse the half order when the anchor follows the terminal.
     fn publish_retained_circle_fillet(
         anchor_is_previous: bool,
         fillet: crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
@@ -2141,47 +2164,35 @@ impl<'a> CurveCornerChain2<'a> {
 
         let zero =
             crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::zero());
-        let mut fragments = if crosses_complementary_half {
-            vec![
-                crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
-                    fillet,
-                    zero.clone(),
-                    crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(
-                        Real::one(),
-                    ),
-                    false,
-                    policy,
-                ),
-                crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
-                    terminal_circle,
-                    zero,
-                    terminal_parameter,
-                    false,
-                    policy,
-                ),
-            ]
-        } else {
-            vec![
-                crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
-                    fillet,
-                    zero,
-                    terminal_parameter,
-                    false,
-                    policy,
-                ),
-            ]
+        let mut fragments = decided_corner(
+            crate::storage::workspace(1 + usize::from(crosses_complementary_half)),
+            CurveOperation2::Fillet,
+            CurveFamily2::CircularArc,
+        )?;
+        let mut append = |half, end| {
+            let piece = crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
+                half,
+                zero.clone(),
+                end,
+                !anchor_is_previous,
+                policy,
+            )
+            .with_certified_tangent_endpoints();
+            fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(piece));
         };
+        if crosses_complementary_half {
+            append(
+                fillet,
+                crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::one()),
+            );
+            append(terminal_circle, terminal_parameter);
+        } else {
+            append(fillet, terminal_parameter);
+        }
         if !anchor_is_previous {
             fragments.reverse();
-            for fragment in &mut fragments {
-                *fragment = fragment.reversed();
-            }
         }
-        Ok(fragments
-            .into_iter()
-            .map(|fragment| fragment.with_certified_tangent_endpoints())
-            .map(BezierSplitFragment2::AlgebraicCuspSemicircle)
-            .collect())
+        Ok(fragments)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2979,7 +2990,7 @@ impl<'a> CurveCornerChain2<'a> {
                     contacts: pair_contacts,
                     parameter_map,
                 } => {
-                    contacts.reserve(pair_contacts.len());
+                    decided_corner(crate::storage::reserve_for_append(&mut contacts,pair_contacts.len()),CurveOperation2::Fillet,CurveFamily2::CircularArc)?;
                     for contact in pair_contacts {
                         contacts.push((
                             parameter_map.first_contact_parameter(&contact),
@@ -2991,7 +3002,7 @@ impl<'a> CurveCornerChain2<'a> {
                 crate::bezier_offset::BezierAlgebraicCuspSemicirclePairIntersections2::EndpointContacts(
                     pair_contacts,
                 ) => {
-                    contacts.reserve(pair_contacts.len());
+                    decided_corner(crate::storage::reserve_for_append(&mut contacts,pair_contacts.len()),CurveOperation2::Fillet,CurveFamily2::CircularArc)?;
                     for contact in pair_contacts {
                         contacts.push((
                             endpoint(contact.first_location),
@@ -3106,7 +3117,11 @@ impl<'a> CurveCornerChain2<'a> {
         } else {
             [parameter(contacts[0])?, parameter(contacts[1])?]
         };
-        let mut fragments = Vec::with_capacity(3);
+        let mut fragments = decided_corner(
+            crate::storage::workspace(3),
+            CurveOperation2::Fillet,
+            CurveFamily2::CircularArc,
+        )?;
         let mut push = |complementary, start: Parameter, end: Parameter| {
             match start.cmp_by_refinement(&end, policy).map_err(invalid)? {
                 Classification::Decided(std::cmp::Ordering::Equal) => return Ok(()),
@@ -3116,7 +3131,7 @@ impl<'a> CurveCornerChain2<'a> {
                 }
                 Classification::Uncertain(reason) => return Err(blocked(reason)),
             }
-            fragments.push(
+            fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
                 crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
                     if complementary {
                         circle.complementary_half()
@@ -3125,11 +3140,11 @@ impl<'a> CurveCornerChain2<'a> {
                     },
                     start,
                     end,
-                    false,
+                    reversed,
                     policy,
                 )
                 .with_certified_tangent_endpoints(),
-            );
+            ));
             Ok(())
         };
         let same_half_forward = start.0 == end.0
@@ -3152,14 +3167,8 @@ impl<'a> CurveCornerChain2<'a> {
         }
         if reversed {
             fragments.reverse();
-            for fragment in &mut fragments {
-                *fragment = fragment.reversed();
-            }
         }
-        Ok(fragments
-            .into_iter()
-            .map(BezierSplitFragment2::AlgebraicCuspSemicircle)
-            .collect())
+        Ok(fragments)
     }
 
     /// Record a double tangency on a scalar cut of a rationalizable
@@ -4269,6 +4278,48 @@ mod tests {
         Ok(arc.clone())
     }
 
+    /// The oblique tangency uses one or two selected halves. Neither
+    /// direction may publish a partial circle after reservation failure.
+    #[test]
+    fn oblique_fillet_splice() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (major, sign) in [(false, RealSign::Positive), (true, RealSign::Negative)] {
+                for previous in [false, true] {
+                    let run = || {
+                        oblique_fillet_terminal(
+                            &policy,
+                            previous,
+                            false,
+                            major,
+                            Some(sign),
+                            Some(sign),
+                        )
+                    };
+                    let failure = crate::storage::refuse_workspace_for::<BezierSplitFragment2, _>(
+                        1 + usize::from(major),
+                        run,
+                    );
+                    assert_eq!(
+                        failure.err(),
+                        Some(ExactCurveError::blocked(
+                            CurveOperation2::Fillet,
+                            CurveFamily2::CircularArc,
+                            UncertaintyReason::StorageUnavailable
+                        ))
+                    );
+                    let terminal = run().unwrap();
+                    assert_eq!(
+                        terminal
+                            .end_parameter()
+                            .order_to_real(&r!(1 / 3), &policy)
+                            .unwrap(),
+                        Classification::Decided(std::cmp::Ordering::Equal)
+                    );
+                }
+            }
+        }
+    }
+
     /// In this chart the radial and tangential numerators are 1−2t and
     /// 2t(1−t). Their ratio is 3:4 at t=1/3. Missing dot evidence cannot
     /// certify orthogonality, and reversing the source cannot change the cut.
@@ -4383,6 +4434,197 @@ mod tests {
                 actual.coincides_with_with_policy(&CurvePoint2::from(expected.clone()), policy);
             assert_eq!(equality.certainty, crate::CurveCertainty::Certified);
             assert_eq!(equality.value, Classification::Decided(true));
+        }
+    }
+
+    /// A single extended line still needs a result slot. Failing
+    /// that slot cannot turn the continuation into an empty trim.
+    #[test]
+    fn line_extension_splice() {
+        let source = line(pt!(0, 0), pt!(1, 0));
+        let operation = CurveOperation2::Chamfer;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || {
+                retained_corner_fragment_extension(
+                    &source,
+                    Real::from(2).into(),
+                    &pt!(2, 0).into(),
+                    None,
+                    true,
+                    operation,
+                    &policy,
+                )
+            };
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<BezierSplitFragment2, _>(1, run).err(),
+                Some(ExactCurveError::blocked_unattributed(
+                    operation,
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            let rebuilt = run().unwrap();
+            assert_eq!(rebuilt.len(), 1);
+            assert_endpoints(&rebuilt, &pt!(0, 0), &pt!(2, 0), &policy);
+        }
+    }
+
+    /// At a shared quadrant endpoint retain just the complete upper
+    /// quadrant on the surviving side and the two lower extension charts.
+    /// Losing this list must block the fillet in either traversal role.
+    #[test]
+    fn circular_cut_splice() {
+        let op = CurveOperation2::Fillet;
+        let upper = CircularArc2::try_from_center(pt!(1, 0), pt!(-1, 0), pt!(0, 0), false).unwrap();
+        let lower = CircularArc2::try_from_center(pt!(-1, 0), pt!(1, 0), pt!(0, 0), false).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let charts = upper.rational_bezier_decomposition().unwrap();
+            let spans = CurveCornerChain2::circle_evaluators(
+                charts.spans().iter().map(|span| span.curve().clone()),
+                op,
+            )
+            .unwrap();
+            let extra =
+                CurveCornerChain2::materialized_corner_arc_fragments(&lower, op, &policy).unwrap();
+            assert_eq!((spans.len(), extra.len()), (2, 2));
+            for previous in [false, true] {
+                let (chart, endpoint, t) = if previous {
+                    (1, BezierEndpoint::Start, Real::zero())
+                } else {
+                    (0, BezierEndpoint::End, Real::one())
+                };
+                let run = || {
+                    retained_circular_cut_fragments(
+                        Some(&extra),
+                        &spans,
+                        chart,
+                        &t.clone().into(),
+                        &pt!(0, 1).into(),
+                        Some(endpoint),
+                        previous,
+                    )
+                };
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<BezierSplitFragment2, _>(3, run).err(),
+                    Some(ExactCurveError::blocked(
+                        op,
+                        CurveFamily2::CircularArc,
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+                let result = run().unwrap();
+                assert_eq!(result.len(), 3);
+                let vertices = if previous {
+                    [pt!(-1, 0), pt!(0, -1), pt!(1, 0), pt!(0, 1)]
+                } else {
+                    [pt!(0, 1), pt!(-1, 0), pt!(0, -1), pt!(1, 0)]
+                };
+                for (fragment, pair) in result.iter().zip(vertices.windows(2)) {
+                    assert_endpoints(std::slice::from_ref(fragment), &pair[0], &pair[1], &policy);
+                }
+            }
+        }
+    }
+
+    /// On x = 16t(1−t) the distinct visits at 1/4 and 3/4
+    /// coincide at x = 3. Keep the interval through x = 4, including
+    /// when one or both cuts use the original chart endpoints.
+    #[test]
+    fn closed_interval_splice() {
+        let source = native(QuadraticBezier2::new(pt!(0, 0), pt!(8, 0), pt!(0, 0)));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (start, x) in [(Real::zero(), 0), (r!(1 / 4), 3)] {
+                for (end, y) in [(Real::one(), 0), (r!(3 / 4), 3)] {
+                    let cut = |t: Real, v| CornerTrimCut2 {
+                        parameter: t.into(),
+                        point: Point2::from_values(v, 0).into(),
+                        placement: CornerPlacement2::Trim,
+                        replacement: None,
+                    };
+                    let kept = retained_corner_fragment_between_cuts(
+                        &source,
+                        &cut(end, y),
+                        &cut(start.clone(), x),
+                        CurveOperation2::Chamfer,
+                        &policy,
+                    )
+                    .unwrap();
+                    assert_endpoints(
+                        std::slice::from_ref(&kept),
+                        &Point2::from_values(x, 0),
+                        &Point2::from_values(y, 0),
+                        &policy,
+                    );
+                    if x == 3 && y == 3 {
+                        let curve = Curve2::from_retained_fragment(kept);
+                        crate::test_support::assert_same_point(
+                            &curve.point_at(&r!(1 / 2).into()).unwrap(),
+                            &pt!(4, 0).into(),
+                            &policy,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Two replacement charts per side plus one connector need five
+    /// slots even though the authored chain contains just two pieces.
+    /// Refuse that exact reservation and recheck the split endpoints.
+    #[test]
+    fn replacement_splice() {
+        use crate::test_support::{point, ratio};
+        let source = [
+            line(point(-4, 0), point(0, 0)),
+            line(point(0, 0), point(0, 4)),
+        ];
+        let chain = CurveCornerChain2::new(&source, false);
+        let operation = CurveOperation2::Chamfer;
+        let cut = |n, x, y| CornerTrimCut2 {
+            parameter: ratio(n, 4).into(),
+            point: point(x, y).into(),
+            placement: CornerPlacement2::Trim,
+            replacement: None,
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || {
+                chain.rebuild_retained_corner(
+                    0,
+                    1,
+                    cut(3, -1, 0),
+                    cut(1, 0, 1),
+                    vec![line(point(-1, 0), point(0, 1))],
+                    Some(vec![
+                        line(point(-4, 0), point(-2, 0)),
+                        line(point(-2, 0), point(-1, 0)),
+                    ]),
+                    Some(vec![
+                        line(point(0, 1), point(0, 2)),
+                        line(point(0, 2), point(0, 4)),
+                    ]),
+                    operation,
+                    &policy,
+                )
+            };
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<BezierSplitFragment2, _>(5, run).err(),
+                Some(ExactCurveError::blocked_unattributed(
+                    operation,
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            let fragments = run().unwrap();
+            assert_eq!(fragments.len(), 5);
+            let vertices = [
+                point(-4, 0),
+                point(-2, 0),
+                point(-1, 0),
+                point(0, 1),
+                point(0, 2),
+                point(0, 4),
+            ];
+            for (fragment, pair) in fragments.iter().zip(vertices.windows(2)) {
+                assert_endpoints(std::slice::from_ref(fragment), &pair[0], &pair[1], &policy);
+            }
         }
     }
 

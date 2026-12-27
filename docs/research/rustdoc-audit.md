@@ -62135,17 +62135,151 @@ Local evidence branch `rustdoc-corner-collections-20261227` at
 `d2de0bb9a071a95160f27730dc0f12b6db6ec5cc` retains `docs/evidence/2026-12-27-corner-collections`
 (159 files, 583,427 bytes, digest `c796ea63124fc0ef940fa48eb03ce9213156c1e2783a5fca015d3f0d38a49920`).
 
+## Corner reconstruction and library inventories (27 December 2026)
+
+**Manual review.** Followed [corner storage](#chamfer-order-and-corner-storage-27-december-2026)
+through the complete reconstruction and trimming paths in
+`crates/hypercurve/src/curve_corner_reconstruction.rs`,
+`crates/hypercurve/src/curve_corner_reconstruction/tests.rs` and
+`crates/hypercurve/src/bezier_region/corner_edit.rs`. In the other
+six files below reviewed the changed regions and their consumers.
+P6, P8–P9, P18, P20 and P35–P37 apply to bounded edits, selected
+source visits, publication, attribution and retry under both policies.
+
+**Reproduction.** On `f62533574`, 23 related unit cases and the
+public cubic with more than two exact cuts passed. Eleven new or
+strengthened cases missed the intended storage refusal before the
+corresponding repairs. An intermediate release build also missed
+the circular cut. The twelfth case checks the split parameters
+independently and passed before the edit.
+
+**Changes and witnesses.**
+
+- In `crates/hypercurve/src/curve.rs`, reserve the surviving path
+  and connector before appending either side or the single closed
+  body. Shared storage failures retain the operation. Individual
+  chart lists also identify their source family.
+  `crates/hypercurve/src/curve_corner_cuts/storage_tests.rs` exercises
+  a closing triangle edit and a closed square spline with a fillet.
+- Native and restricted chart lists count the original spans.
+  Joining different sources needs room for the second list. Count
+  untouched authored curves separately from rebuilt pieces. Refuse
+  each stage and retry a line restricted to [1/4, 3/4] at its
+  midpoint and a chamfer from (−1, 0) to (0, 1).
+- In `crates/hypercurve/src/curve_corner_chain.rs`, keep incoming
+  decisions before outgoing ones. Reserve the actual retained charts,
+  surviving middle or sides, untouched route and inserted pieces.
+  Two charts per side plus a chord need five slots, even for two
+  input fragments. Keep the connector first at a closing seam.
+  Check line extensions and one or two oblique fillet halves in
+  both directions. Reversal changes the order of halves and their
+  traversal while retaining both contacts.
+- A whole or partial circular cell contributes only when it
+  survives. Keep complement extensions attached to the parent.
+  Propagate a blocked cell list through both callers. Exercise
+  parent endpoints in `crates/hypercurve/src/curve_subdivision/tests.rs`
+  and half-chart transitions in `crates/hypercurve/src/bezier_region/tests.rs`.
+  For a closed interval, slice the two ordered cut parameters
+  to omit original ends. Check all four endpoint choices on
+  `x = 16t(1−t)`, including the two distinct visits to 3.
+- In `crates/hypercurve/src/bezier_region/offset_joins.rs`, reserve
+  both arcs of a round cap, then check the contour slot before
+  promotion. Verify closure, both horizontal extremes of the circle
+  about (3, 4) with radius 2 and the absence of local arrangement
+  sources. A refused cap blocks the offset.
+
+These are checks on specific storage requests. Cloning payloads,
+allocating shared owners and filling other stroke buffers can
+still allocate outside these checks. No total memory bound follows.
+
+**Library inventories.** Compared all 3,521 tracked Rust sources,
+78 Cargo manifests and 42 lockfiles with the temporary input tree.
+Rechecked all 85 pinned oracle files. Nested host builds used
+Interface `ef5061183`, firmware `2d68e82b7`, MPFR 4.2.2 and
+exactCorelib `e9b4e4af4`. The external `alumina-runtime` dependency
+warned about deprecated `fetch_update`. Cargo metadata matched
+26 root, 14 other nested and six voxel libraries per mode.
+Private JSON with hidden items found no missing direct prose
+outside derives, no field errors and no blank unnamed exports.
+
+| Features | Declarations | Fields | Non-derived impl members | Named exports | Glob or underscore exports | Derived gaps / members |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 53,772 | 16,828 | 1,730 | 3,966 | 33 | 11,650 / 11,650 |
+| All | 64,279 | 21,018 | 2,366 | 4,675 | 34 | 14,952 / 15,048 |
+
+Only Hypercurve and Hypersolve changed coverage records since
+`093056f42` in the evidence archive. The 26 root libraries passed
+ten all-feature documentation checks and sibling link checks on
+7,451 public and 20,197 private HTML pages with no link rewrites.
+
+Paired hidden private pages with fresh inventories, including the
+Clap dependency pages for HyperDRC. The raw checks covered 14,249
+derived methods and 148 associated types. The WASM documentation
+support library had none. There were still 1,006 hidden
+`Eq::assert_fields_are_eq` signatures without direct prose. The
+separate guide matched the previous 1,102 entries byte for byte.
+Verified its annotated copies and rendered index. Keep direct gaps
+open regardless of the companion.
+
+**Hypercurve coverage.** Checked all 32 feature subsets against
+12,646 minimal named positions plus 650 additions. Browser minimal
+and full and WASI full matched the corresponding Linux source
+positions and documentation. Linux and WASI had identical raw
+reports for the 45 hidden equality checks and identical guides.
+Ordinary HTML passed 2,320 private and 671 public rendered method
+checks. Inspected nine changed passages. Test and library inventories
+together accounted for all 328 Rust sources under `src`. The test
+view counted 14,298 declarations and 3,487 fields. Matched 3,399
+native default, 3,500 native all-feature and 3,494 WASI expanded
+test registrations and checked their documentation.
+
+Across all tracked Rust files 101,320 of 103,115 parsed declarations
+had literal docs. The rest use 1,792 inner comments and three
+README inclusions. All 1,256 block-local declarations had literal
+docs. Verified 115 integration digests. Counts and host builds
+cannot establish per-file semantic review, guest behavior or
+complete documentation across configurations.
+
+**Validation.** All nine new tests and three strengthened cases
+passed under both policies on native default, native all-feature
+debug and release and WASI all-feature. Passed 471 distinct
+debug and 136 release unit cases (539 distinct combined).
+Passed 111 debug and 57 release Hypercurve integration cases
+including the shared chamfered ellipse SVG replay, 16 HyperBREP
+face cases and 19 doctests. Both extended analytic fillet cases
+completed in release. Two test-profile iterations per editing
+lane yielded two candidates in each of the two-quadratic, spline
+and NURBS chamfers and eight curves in the design fillet.
+Development executable sizes and hashes are in `sizes.log`.
+No comparative performance or size claim is made.
+
+Passed workspace formatting and warning-denied Hypercurve Clippy
+with all features and targets. The registrar fixtures require
+nightly. A stable invocation failed and all 15 passed on nightly.
+Passed 14 interval tests and 104 repository checks. Refreshed
+19 interval locations and added one lexical candidate while
+preserving the 3,526-line suffix. Two scratch launcher collisions
+were stopped and the affected runs repeated with separate names.
+The parallel HTML check superseded an interrupted serial pass.
+Full CI was waived.
+
+Local evidence branch `rustdoc-corner-splices-20261227` at
+`b59d5850ae090e0e1bbf7a55225ab7ef2aa4bd62` retains `docs/evidence/2026-12-27-corner-splices`
+(317 files, 1,101,903 bytes, digest `c93c365fdcd04849571f90e89d799879cd6f9e9c961d97db8385f73b48b9e7d9`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed
-integrals and nesting caches. Follow [corner storage](#chamfer-order-and-corner-storage-27-december-2026)
-into the native and restricted fragment lists, their join and the
-path buffer in `crates/hypercurve/src/curve_corner_reconstruction.rs`.
-Check the capacities in `with_single_curve_corner_replaced` and
-`with_corner_replaced` in `crates/hypercurve/src/curve.rs` before the
-body and sides append, then the retained chain buffers in `crates/hypercurve/src/curve_corner_chain.rs`. Preserve
-the public cubic, major-arc placement and seam retry cases.
+integrals and nesting caches. Follow [corner reconstruction](#corner-reconstruction-and-library-inventories-27-december-2026)
+into the two tangent witnesses in `crates/hypercurve/src/curve_corner_chain.rs`,
+the shared contact slice and its concentric and similarity images in
+`crates/hypercurve/src/rational_bezier.rs`. Check endpoint owners in
+`crates/hypercurve/src/bezier_region/corner_edit.rs` and certified
+ranges in `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`.
+Trace cap publication into the round band and filled-side lists in
+`crates/hypercurve/src/bezier_region.rs`. Preserve the cubic, major-arc
+placement, seam, oblique half-chart and cap retries.
 Check shared authority and parameter payload allocation, optional
 promotion, candidate selection and projective comparison in
 `crates/hypercurve/src/bezier_offset/selected_fiber.rs`. Check
