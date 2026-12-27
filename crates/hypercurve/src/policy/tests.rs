@@ -218,7 +218,8 @@ fn strict_predicate_pass_preserves_retained_policy_identity_and_restores_nesting
 }
 
 #[test]
-/// Restore the enclosing thresholds after nested previews and clear the outer state after a caught panic.
+/// Restore the enclosing thresholds after nested previews. On unwinding
+/// builds also check cleanup after a caught panic.
 fn preview_tolerances_are_nested_and_unwind_safe() {
     let outer = CurvePreviewOptions::try_strict(1.0e-6, 2.0e-6).unwrap();
     let inner = CurvePreviewOptions::try_strict(3.0e-6, 4.0e-6).unwrap();
@@ -234,14 +235,17 @@ fn preview_tolerances_are_nested_and_unwind_safe() {
     });
     assert_eq!(preview_tolerance(), None);
 
-    let panic = std::panic::catch_unwind(|| {
-        outer.evaluate(|| {
-            assert!(principal_context().is_edge_preview());
-            panic!("preview unwind sentinel");
+    #[cfg(panic = "unwind")]
+    {
+        let panic = std::panic::catch_unwind(|| {
+            outer.evaluate(|| {
+                assert!(principal_context().is_edge_preview());
+                panic!("preview unwind sentinel");
+            });
         });
-    });
-    assert!(panic.is_err());
-    assert_eq!(preview_tolerance(), None);
+        assert!(panic.is_err());
+        assert_eq!(preview_tolerance(), None);
+    }
 }
 
 #[test]
@@ -369,7 +373,8 @@ fn requested_policy_reuses_only_equally_or_more_exact_retained_evidence() {
 }
 
 #[test]
-/// Explicit topology evaluation suspends the enclosing preview and restores it on return and panic.
+/// Explicit topology evaluation suspends the enclosing preview. Verify
+/// restoration on return and, where supported, after unwinding.
 fn explicit_policy_suspends_preview_and_restores_it_after_unwinding() {
     let preview = CurvePreviewOptions::try_approximate_512(0.01, 0.02).unwrap();
     preview.evaluate(|| {
@@ -389,12 +394,16 @@ fn explicit_policy_suspends_preview_and_restores_it_after_unwinding() {
             assert_eq!(principal_context(), context);
             assert_eq!(preview_tolerance(), tolerance);
         }
-        let panic = std::panic::catch_unwind(|| {
-            super::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
-                panic!("exercise explicit policy scope restoration");
+        #[cfg(panic = "unwind")]
+        {
+            let panic = std::panic::catch_unwind(|| {
+                super::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
+                    panic!("exercise explicit policy scope restoration");
+                });
             });
-        });
-        assert!(panic.is_err());
+            assert!(panic.is_err());
+        }
+
         assert_eq!(principal_context(), context);
         assert_eq!(preview_tolerance(), tolerance);
     });

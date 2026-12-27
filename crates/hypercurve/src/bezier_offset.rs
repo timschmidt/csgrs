@@ -1540,11 +1540,11 @@ fn rational_overlap_parameter_for_exact_cusp(
         CurveParameterRange2::new_validated(
             range
                 .start()
-                .unit_complement()
+                .unit_complement()?
                 .ok_or(CurveError::InvalidCurveParameter)?,
             range
                 .end()
-                .unit_complement()
+                .unit_complement()?
                 .ok_or(CurveError::InvalidCurveParameter)?,
         )
     } else {
@@ -1640,7 +1640,7 @@ fn rational_overlap_parameter_for_exact_cusp(
             && let Some(candidate) = candidate.as_bezier_parameter()
         {
             let map_parameter = if map_reversed {
-                candidate.unit_complement()
+                candidate.unit_complement()?
             } else {
                 candidate.clone()
             };
@@ -1748,7 +1748,7 @@ fn rational_overlap_parameter_for_exact_cusp(
             && let Some(candidate) = candidate.as_bezier_parameter()
         {
             let map_parameter = if map_reversed {
-                candidate.unit_complement()
+                candidate.unit_complement()?
             } else {
                 candidate.clone()
             };
@@ -1830,7 +1830,7 @@ fn rational_overlap_parameter_for_exact_cusp(
             && let Some(candidate) = candidate.as_bezier_parameter()
         {
             let map_parameter = if map_reversed {
-                candidate.unit_complement()
+                candidate.unit_complement()?
             } else {
                 candidate.clone()
             };
@@ -1922,7 +1922,7 @@ fn rational_overlap_parameter_for_exact_cusp(
         && let Some(candidate) = candidate.as_bezier_parameter()
     {
         let map_parameter = if map_reversed {
-            candidate.unit_complement()
+            candidate.unit_complement()?
         } else {
             candidate.clone()
         };
@@ -7663,7 +7663,10 @@ fn selected_bivariate_parameter_pair_sign(
     // zero-resultant proof for supporting-circle incidence.
     if first.retained_parameter() == second.retained_parameter() {
         return signed_coefficients_at_parameter(
-            &bivariate_substitute_second_equal_first(polynomial),
+            &decided!(
+                coefficient_storage(bivariate_substitute_second_equal_first(polynomial)),
+                Ok
+            ),
             first.retained_parameter(),
             policy,
         );

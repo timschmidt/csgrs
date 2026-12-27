@@ -502,15 +502,17 @@ impl CurveParameter2 {
 
     /// Reverse a scalar parameter in its own representation. Algebraic chord
     /// and cusp coordinates use geometric charts with separate reversal rules.
-    pub(crate) fn unit_complement(&self) -> Option<Self> {
-        match &self.data {
+    /// Those charts give `Ok(None)`. A failed selected-fiber pullback is an
+    /// error and cannot authorize trying a different representation.
+    pub(crate) fn unit_complement(&self) -> CurveResult<Option<Self>> {
+        Ok(match &self.data {
             CurveParameterData2::Scalar(scalar) => {
-                Some(Self::from_selected_scalar(scalar.unit_complement()))
+                Some(Self::from_selected_scalar(scalar.unit_complement()?))
             }
             CurveParameterData2::AlgebraicChord(_) | CurveParameterData2::AlgebraicCusp { .. } => {
                 None
             }
-        }
+        })
     }
 
     /// Returns the exact finite isolating bounds used to construct a scalar

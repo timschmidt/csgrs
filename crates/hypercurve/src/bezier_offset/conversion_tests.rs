@@ -13418,8 +13418,8 @@ fn selected_circle_domains_reject_consumed_poles_and_undefined_normals() {
                         };
                         if reversed {
                             range = CurveParameterRange2::new_validated(
-                                range.end().unit_complement().unwrap(),
-                                range.start().unit_complement().unwrap(),
+                                range.end().unit_complement().unwrap().unwrap(),
+                                range.start().unit_complement().unwrap().unwrap(),
                             );
                         }
                         let result = circle.parallel_intersections(&target, &range, None, &policy);
@@ -13886,6 +13886,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
                 .same_value(
                     &forward_cut
                         .unit_complement()
+                        .unwrap()
                         .expect("an overlap target is a scalar parameter"),
                     &policy,
                 )
@@ -14384,7 +14385,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert_eq!(
             algebraic_rational_to_reversed_cut
                 .same_value(
-                    &region_parameter(algebraic_native_cut.unit_complement()),
+                    &region_parameter(algebraic_native_cut.unit_complement().unwrap()),
                     &policy
                 )
                 .unwrap(),
@@ -14472,7 +14473,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert_eq!(
             reversed_projective_algebraic_rational_cut
                 .same_value(
-                    &region_parameter(projective_expected.unit_complement()),
+                    &region_parameter(projective_expected.unit_complement().unwrap()),
                     &policy
                 )
                 .unwrap(),
@@ -14629,7 +14630,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert_eq!(
             reversed_nonlinear_algebraic_rational_cut
                 .same_value(
-                    &region_parameter(nonlinear_expected.unit_complement()),
+                    &region_parameter(nonlinear_expected.unit_complement().unwrap()),
                     &policy
                 )
                 .unwrap(),
@@ -14702,7 +14703,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert_eq!(
             reversed_algebraic_rational_cut
                 .same_value(
-                    &region_parameter(algebraic_native_cut.unit_complement()),
+                    &region_parameter(algebraic_native_cut.unit_complement().unwrap()),
                     &policy
                 )
                 .unwrap(),
@@ -14986,7 +14987,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert_eq!(
             reversed_algebraic_parallel_cut
                 .same_value(
-                    &region_parameter(algebraic_native_cut.unit_complement()),
+                    &region_parameter(algebraic_native_cut.unit_complement().unwrap()),
                     &policy
                 )
                 .unwrap(),
@@ -15513,11 +15514,13 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
                 .other_range()
                 .end()
                 .unit_complement()
+                .unwrap()
                 .unwrap(),
             nonlinear_analytic_overlap
                 .other_range()
                 .start()
                 .unit_complement()
+                .unwrap()
                 .unwrap(),
         );
         let reversed_nonlinear_analytic_overlap = BezierAlgebraicCuspSemicircleMappedOverlap2 {
@@ -15541,7 +15544,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         assert_eq!(
             reversed_nonlinear_analytic_cut
                 .same_value(
-                    &region_parameter(nonlinear_analytic_expected.unit_complement()),
+                    &region_parameter(nonlinear_analytic_expected.unit_complement().unwrap()),
                     &policy
                 )
                 .unwrap(),
@@ -16212,7 +16215,7 @@ fn selected_fiber_overlap_inverts_transported_mapped_cusp_cut() {
 
         for (target_overlap, expected) in [
             (&target_overlap, analytic_cut.clone()),
-            (reversed_overlap, analytic_cut.unit_complement()),
+            (reversed_overlap, analytic_cut.unit_complement().unwrap()),
         ] {
             let Classification::Decided(target_cut) = target_overlap
                 .other_parameter_for_cusp(transformed.end_parameter(), &policy)
@@ -16335,7 +16338,7 @@ fn mixed_circle_overlap_maps_replay_reversed_complementary_cuts() {
                 panic!("one reflected quarter overlap");
             };
             let parameter = if reversed {
-                parameter.unit_complement()
+                parameter.unit_complement().unwrap()
             } else {
                 parameter.clone()
             };
@@ -16491,7 +16494,7 @@ fn selected_fiber_mapped_cut_inverts_on_analytic_overlap() {
         }
         assert_eq!(
             reversed_selected_parameter
-                .cmp_bezier_parameter(&analytic_cut.unit_complement(), &policy)
+                .cmp_bezier_parameter(&analytic_cut.unit_complement().unwrap(), &policy)
                 .unwrap(),
             Classification::Decided(std::cmp::Ordering::Equal),
         );
@@ -16539,7 +16542,7 @@ fn selected_fiber_mapped_cut_inverts_on_analytic_overlap() {
         };
         for (overlap, expected) in [
             (&analytic_overlap, analytic_cut.clone()),
-            (reversed_overlap, analytic_cut.unit_complement()),
+            (reversed_overlap, analytic_cut.unit_complement().unwrap()),
         ] {
             let Classification::Decided(round_trip) = overlap
                 .other_parameter_for_cusp(analytic_image.end_parameter(), &policy)
@@ -17652,7 +17655,7 @@ fn independently_encoded_nonrepresented_analytic_circle_publishes_overlap() {
         assert_eq!(
             reversed_cut
                 .same_value(
-                    &region_parameter(algebraic_target.unit_complement()),
+                    &region_parameter(algebraic_target.unit_complement().unwrap()),
                     &policy,
                 )
                 .unwrap(),
@@ -18418,7 +18421,8 @@ fn algebraic_cusp_semicircle_reoffsets_two_analytic_parallel_mapped_cuts() {
                 let left_cut = mapped_cut(&left, &native_cut);
                 let reversed_left = left.reversed();
                 assert!(reversed_left.data.certified_ph_offset.set(None).is_ok());
-                let reversed_left_cut = mapped_cut(&reversed_left, &native_cut.unit_complement());
+                let reversed_left_cut =
+                    mapped_cut(&reversed_left, &native_cut.unit_complement().unwrap());
                 /// Borrow the retained overlap map to compare complementary cuts.
                 /// Materializing or otherwise replacing this evidence fails the fixture.
                 fn mapped_data(
@@ -18850,7 +18854,10 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
         );
 
         let reversed_analytic_quarter = analytic_quarter.reversed();
-        let reversed_analytic_expected = analytic_contact.parallel_parameter.unit_complement();
+        let reversed_analytic_expected = analytic_contact
+            .parallel_parameter
+            .unit_complement()
+            .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
             overlaps: reversed_analytic_overlaps,
             contacts: unexpected_contacts,
@@ -18899,6 +18906,7 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
         let reversed_expected = rational_contact
             .other_parameter
             .unit_complement()
+            .unwrap()
             .expect("a finite rational parameter has a unit complement");
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: reversed_overlaps,
@@ -23269,8 +23277,8 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
         }
         let reversed_start = start_parallel.reversed();
         let reversed_range = BezierParameterRange2::new_validated(
-            start_fragment.range().end().unit_complement(),
-            start_fragment.range().start().unit_complement(),
+            start_fragment.range().end().unit_complement().unwrap(),
+            start_fragment.range().start().unit_complement().unwrap(),
         );
         let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
             contacts,
@@ -23287,7 +23295,7 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
             panic!("reversed adjacent cusp/parallel range intersection must decide");
         };
         assert!(unexpected_overlaps.is_empty(), "unexpected overlaps");
-        let reversed_source_parameter = source_parameter.unit_complement();
+        let reversed_source_parameter = source_parameter.unit_complement().unwrap();
         assert!(contacts.iter().any(|contact| {
             contact.location == BezierAlgebraicCuspSemicircleContactLocation2::Start
                 && contact.tangent_cross_sign == Some(RealSign::Zero)
@@ -26704,7 +26712,7 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
             );
             assert_eq!(state.steps, 0);
         }
-        let reversed = root.unit_complement();
+        let reversed = root.unit_complement().unwrap();
         let retry = || decided_ok(reversed.refined(3, &policy));
         #[cfg(feature = "dispatch-trace")]
         let refined = {
@@ -37188,7 +37196,7 @@ fn pair_radial_circle_retains_rational_circle_components() {
                 .other_range()
                 .start()
                 .same_value(
-                    &CurveParameter2::from(overlap_end.unit_complement().clone()),
+                    &CurveParameter2::from(overlap_end.unit_complement().unwrap().clone()),
                     &policy
                 )
                 .unwrap(),
@@ -40776,7 +40784,7 @@ fn algebraic_parallel_incident_domain_bridges_and_stops_at_speed_barrier() {
         };
         assert_eq!(expanded_unit, CurveParameterRange2::unit());
 
-        let reversed = domain.reversed();
+        let reversed = domain.reversed().unwrap();
         assert_eq!(
             reversed
                 .contains_extension_parameter(
@@ -47787,7 +47795,7 @@ fn selected_fiber_comparison_replays_composed_projective_charts_with_signed_deno
         else {
             unreachable!()
         };
-        let complement = beta.unit_complement();
+        let complement = beta.unit_complement().unwrap();
         let (BezierParameter2::Algebraic(beta_root), BezierParameter2::Algebraic(complement_root)) =
             (&beta, &complement)
         else {
@@ -48338,6 +48346,7 @@ fn selected_norm_carriers_exclude_foreign_endpoint_roots() {
                     assert_eq!(
                         parameter
                             .unit_complement()
+                            .unwrap()
                             .same_value(&BezierParameter2::Exact(Real::one() - endpoint), &policy,)
                             .unwrap(),
                         Classification::Decided(false)
@@ -48455,6 +48464,7 @@ fn selected_norm_carriers_preserve_repeated_interior_roots() {
                     assert_eq!(
                         parameter
                             .unit_complement()
+                            .unwrap()
                             .same_value(&BezierParameter2::Exact(Real::one() - endpoint), &policy,)
                             .unwrap(),
                         Classification::Decided(false)
@@ -49213,12 +49223,12 @@ fn common_scalar_gap_refines_mixed_native_parameters_without_projection() {
             (selected_parameter.clone(), recursive_parameter.clone()),
             (
                 recursive_complement.clone(),
-                selected_parameter.unit_complement().unwrap(),
+                selected_parameter.unit_complement().unwrap().unwrap(),
             ),
             (selected_parameter.clone(), ordinary.clone()),
             (
-                ordinary.unit_complement().unwrap(),
-                selected_parameter.unit_complement().unwrap(),
+                ordinary.unit_complement().unwrap().unwrap(),
+                selected_parameter.unit_complement().unwrap().unwrap(),
             ),
             (recursive_complement, recursive_parameter),
         ]
@@ -50028,7 +50038,16 @@ fn recursive_parameter_projection_preserves_refusal_before_cache_publication_and
             panic!("one positive root in (0, 1)")
         };
         let root = root.as_recursive_projective().unwrap();
-        let chart = root.unit_complement();
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                root.unit_complement(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        assert!(root.data.projection.parameter.get().is_none());
+        let chart = root.unit_complement().unwrap();
         let cold_chart = with_budget(WorkBudget::ZERO, || {
             let result = chart.promoted_bezier_parameter_complete(&policy).unwrap();
             assert!(matches!(
@@ -50125,7 +50144,7 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
                 .expect("the irrational root remains local");
             // This chart predates native projection. A later demand
             // must retain its map back to the same original selection.
-            let prior_complement = root.unit_complement();
+            let prior_complement = root.unit_complement().unwrap();
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::reset();
             let replay = || {
@@ -50213,7 +50232,7 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
             else {
                 panic!("the transformed simple root must refine")
             };
-            let restored = tighter_complement.unit_complement();
+            let restored = tighter_complement.unit_complement().unwrap();
             assert!(
                 restored.cmp_by_refinement(root, &policy).unwrap()
                     == Classification::Decided(std::cmp::Ordering::Equal)
@@ -50241,7 +50260,7 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
                         .unwrap()
                         == Classification::Decided(std::cmp::Ordering::Equal)
                 );
-                let complement = refined.unit_complement();
+                let complement = refined.unit_complement().unwrap();
                 let Classification::Decided(projected_complement) = complement
                     .promoted_bezier_parameter_complete(&policy)
                     .unwrap()
@@ -50250,7 +50269,7 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
                 };
                 assert!(
                     projected_complement
-                        .cmp_by_refinement_with_policy(&native.unit_complement(), &policy)
+                        .cmp_by_refinement_with_policy(&native.unit_complement().unwrap(), &policy)
                         .unwrap()
                         == Classification::Decided(std::cmp::Ordering::Equal)
                 );
@@ -52296,8 +52315,12 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
         assert_eq!(
             reversed_second,
             crate::CurveParameterRange2::new_validated(
-                crate::CurveParameter2::from_selected_fiber(selected_start.unit_complement(),),
-                crate::CurveParameter2::from_selected_fiber(selected_end.unit_complement(),),
+                crate::CurveParameter2::from_selected_fiber(
+                    selected_start.unit_complement().unwrap(),
+                ),
+                crate::CurveParameter2::from_selected_fiber(
+                    selected_end.unit_complement().unwrap(),
+                ),
             )
         );
         assert_eq!(
@@ -52306,6 +52329,7 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
                 .as_selected_fiber()
                 .unwrap()
                 .unit_complement()
+                .unwrap()
                 .cmp_by_refinement(
                     selected_carrier_range.start().as_selected_fiber().unwrap(),
                     &policy,
@@ -61382,6 +61406,7 @@ fn independently_selected_quartic_root(lower: Real) -> BezierAlgebraicParameter2
 
 /// Fill the equality cache with six isolators for the same quartic root. Preserve
 /// separate selector identities and reject stale matches after chart changes.
+/// On unwinding builds, poison the mutex and require fresh proof without reuse.
 #[test]
 fn recursive_native_equality_cache_saturates_and_separates_changed_charts() {
     use std::cmp::Ordering;
@@ -61470,23 +61495,26 @@ fn recursive_native_equality_cache_saturates_and_separates_changed_charts() {
             root.data.projection.equal_natives.lock().unwrap().len(),
             RECURSIVE_EQUAL_NATIVE_LIMIT
         );
-        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = root.data.projection.equal_natives.lock().unwrap();
-            panic!("exercise poisoned equality cache");
-        }));
-        assert!(poisoned.is_err());
-        assert!(root.data.projection.equal_natives.is_poisoned());
-        assert!(!root.data.projection.proved_equal_to(&natives[0]));
-        // Lookup and attempted retention both treat poison as an empty cache.
-        let replay = crate::evaluate_under(policy.predicate_policy(), || {
-            root.cmp_bezier_parameter(&BezierParameter2::Algebraic(natives[0].clone()), &policy)
-        });
-        assert_eq!(replay.certainty(), crate::CurveCertainty::Certified);
-        assert_eq!(
-            replay.certified().unwrap().unwrap(),
-            Classification::Decided(Ordering::Equal)
-        );
-        assert!(!root.data.projection.proved_equal_to(&natives[0]));
+        #[cfg(panic = "unwind")]
+        {
+            let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = root.data.projection.equal_natives.lock().unwrap();
+                panic!("exercise poisoned equality cache");
+            }));
+            assert!(poisoned.is_err());
+            assert!(root.data.projection.equal_natives.is_poisoned());
+            assert!(!root.data.projection.proved_equal_to(&natives[0]));
+            // Lookup and attempted retention both treat poison as an empty cache.
+            let replay = crate::evaluate_under(policy.predicate_policy(), || {
+                root.cmp_bezier_parameter(&BezierParameter2::Algebraic(natives[0].clone()), &policy)
+            });
+            assert_eq!(replay.certainty(), crate::CurveCertainty::Certified);
+            assert_eq!(
+                replay.certified().unwrap().unwrap(),
+                Classification::Decided(Ordering::Equal)
+            );
+            assert!(!root.data.projection.proved_equal_to(&natives[0]));
+        }
     }
 }
 

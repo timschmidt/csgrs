@@ -377,7 +377,10 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
         panic!("the reflected analytic carrier must retain one selected cell");
     };
     let Classification::Decided(two_parallel_end) = left_overlap
-        .cusp_parameter_for_other(&region_parameter(algebraic_cut.unit_complement()), &policy)
+        .cusp_parameter_for_other(
+            &region_parameter(algebraic_cut.unit_complement().unwrap()),
+            &policy,
+        )
         .unwrap()
     else {
         panic!("the reflected analytic cut must remain mapped");

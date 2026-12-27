@@ -130,35 +130,42 @@ impl BivariatePolynomial {
     /// Substitutes independent affine maps into both parameter axes.
     ///
     /// Returns `P(first_scale*x + first_offset, second_scale*y + second_offset)`
-    /// with the original coefficient magnitudes. Negative and zero scales,
+    /// without normalizing the result. Negative and zero scales,
     /// ragged rows, and arbitrary exact `Real` coefficients are supported;
     /// this arithmetic operation needs no degree or sign decisions.
     ///
     /// Two univariate Horner passes avoid constructing an outer-product grid
     /// for every monomial. For an m-by-n grid this takes O(m*n*(m+n)) scalar
-    /// operations and O(m*n) temporary storage.
+    /// operations and O(m*n) temporary coefficient slots for positive
+    /// dimensions. Trim only structurally zero row tails and trailing
+    /// empty rows. A refused table, column or Horner row discards the
+    /// entire pullback. Scalar values may allocate separately.
     pub fn substitute_affine(
         &self,
         first_scale: &Real,
         first_offset: &Real,
         second_scale: &Real,
         second_offset: &Real,
-    ) -> Self {
-        let rows = self
-            .coefficients
-            .iter()
-            .map(|row| polynomial_affine_substitution(row, second_scale, second_offset))
-            .collect::<Vec<_>>();
+    ) -> Result<Self, TryReserveError> {
+        let mut rows = reserved_row(self.coefficients.len())?;
+        for row in &self.coefficients {
+            rows.push(polynomial_affine_substitution(
+                row,
+                second_scale,
+                second_offset,
+            )?);
+        }
         let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        let mut coefficients = vec![vec![Real::zero(); width]; rows.len()];
+        let mut coefficients = zero_grid(rows.len(), width)?;
         let columns = (0..width).map(|second_power| {
-            rows.iter()
-                .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero))
-                .collect::<Vec<_>>()
+            collect_row(
+                rows.iter()
+                    .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero)),
+            )
         });
         for (second_power, column) in columns.enumerate() {
             for (first_power, value) in
-                polynomial_affine_substitution(&column, first_scale, first_offset)
+                polynomial_affine_substitution(&column?, first_scale, first_offset)?
                     .into_iter()
                     .enumerate()
             {
@@ -173,23 +180,30 @@ impl BivariatePolynomial {
         while coefficients.last().is_some_and(Vec::is_empty) {
             coefficients.pop();
         }
-        Self::new(coefficients)
+        Ok(Self::new(coefficients))
     }
 }
 
 /// Expand P(scale·x + offset) in ascending powers by Horner composition. An empty input
-/// stays empty and a certified structural zero scale evaluates the constant image.
-fn polynomial_affine_substitution(coefficients: &[Real], scale: &Real, offset: &Real) -> Vec<Real> {
+/// stays empty. A structurally zero scale evaluates the constant image.
+/// Identity preserves padding. Reserve the output before computing any terms.
+fn polynomial_affine_substitution(
+    coefficients: &[Real],
+    scale: &Real,
+    offset: &Real,
+) -> Result<Vec<Real>, TryReserveError> {
     let Some(leading) = coefficients.last() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if scale.definitely_zero() {
-        return vec![Real::eval_poly(coefficients, offset)];
+        let mut row = reserved_row(1)?;
+        row.push(Real::eval_poly(coefficients, offset));
+        return Ok(row);
     }
     if scale.definitely_one() && offset.definitely_zero() {
-        return coefficients.to_vec();
+        return crate::root_isolation::copy_row(coefficients);
     }
-    let mut result = Vec::with_capacity(coefficients.len());
+    let mut result = reserved_row(coefficients.len())?;
     result.push(leading.clone());
     for coefficient in coefficients[..coefficients.len() - 1].iter().rev() {
         let length = result.len();
@@ -199,7 +213,7 @@ fn polynomial_affine_substitution(coefficients: &[Real], scale: &Real, offset: &
         }
         result[0] = Real::mul_add(&result[0], offset, coefficient);
     }
-    result
+    Ok(result)
 }
 
 /// Exact polynomial in three parameters.

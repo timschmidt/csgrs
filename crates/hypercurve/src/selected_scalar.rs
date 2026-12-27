@@ -58,7 +58,8 @@ impl PartialEq for SelectedScalar2 {
 }
 
 impl SelectedScalar2 {
-    /// Returns the stored scalar of a directly represented parameter.
+    /// Borrow a native Bézier value or its already represented root.
+    /// Other variants retain their own authorities even at exact singletons.
     pub(crate) fn scalar(&self) -> Option<&Real> {
         match self {
             Self::Bezier(parameter) => parameter.scalar(),
@@ -94,7 +95,10 @@ impl SelectedScalar2 {
         }
     }
 
-    /// Orders two selected scalars, each under its native authority.
+    /// Compare values under the supplied policy, including across variants.
+    /// A rational query controls a mixed comparison. Otherwise the deeper
+    /// field handles the simpler operand. Reversing an answer changes
+    /// only a decided ordering and preserves the original blocker.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
@@ -136,15 +140,18 @@ impl SelectedScalar2 {
     }
 
     /// Transport the selected parameter to the reversed unit chart at `1 − t`.
-    pub(crate) fn unit_complement(&self) -> Self {
-        match self {
-            Self::Bezier(parameter) => Self::Bezier(parameter.unit_complement()),
+    /// Native and fiber equations require coefficient storage. Recursive
+    /// charts can also exhaust work. A rational query shares its recipe
+    /// and toggles its complement flag.
+    pub(crate) fn unit_complement(&self) -> CurveResult<Self> {
+        Ok(match self {
+            Self::Bezier(parameter) => Self::Bezier(parameter.unit_complement()?),
             Self::Polynomial(parameter) => Self::Polynomial(parameter.unit_complement()),
-            Self::SelectedFiber(parameter) => Self::SelectedFiber(parameter.unit_complement()),
+            Self::SelectedFiber(parameter) => Self::SelectedFiber(parameter.unit_complement()?),
             Self::RecursiveProjective(parameter) => {
-                Self::RecursiveProjective(parameter.unit_complement())
+                Self::RecursiveProjective(parameter.unit_complement()?)
             }
-        }
+        })
     }
 
     /// Returns the exact finite isolating bounds of this scalar. These are
@@ -191,7 +198,9 @@ impl SelectedScalar2 {
     }
 
     /// Applies a finite affine chart without projecting a retained scalar
-    /// into a degree-multiplied global polynomial.
+    /// into a degree-multiplied global polynomial. Root charts require a
+    /// certified nonzero scale. A guarded rational point query can also
+    /// represent a constant image while retaining its original denominator.
     pub(crate) fn affine_image_unbounded(
         &self,
         scale: &Real,
@@ -239,7 +248,9 @@ impl SelectedScalar2 {
     }
 
     /// Promotes this scalar only for a consumer that requires an ordinary
-    /// Bezier parameter.
+    /// Bézier parameter. A rational query needs coincident bounds here.
+    /// Non-singleton query bounds yield `Unsupported`, while fiber and
+    /// recursive projections can require further isolation and work.
     pub(crate) fn promoted_bezier_parameter_complete(
         &self,
         policy: &CurveContext,

@@ -61423,6 +61423,126 @@ Local evidence branch `rustdoc-transpose-20261227` at
 `docs/evidence/2026-12-27-transpose`
 (91 files, 539,076 bytes, digest `ff4569d9e07d20459865488bbb1e77922fe20bbdec076808f4a8966e52ee72fa`).
 
+## Diagonal restrictions and parameter reversal (27 December 2026)
+
+**Failure and contract.** P6, P8–9, P14–15, P17–20 and P35–37.
+On `42b4f1ef8aa1181dd5f589b5b94d3200d73d30b8` refusing an allocation
+in the diagonal, binomial powers, reflected output, affine rows or
+column of `1 + 3t⁶ − s¹⁰` aborted six separate processes. The same
+happened for the selected fiber table and native root reversal seed.
+A recursive reversal under exhausted work reached an unreachable
+branch. Invertibility of the parameter change proves neither storage
+availability nor completion of the composed construction.
+
+**Restrictions.** Reviewed the affected functions and consumers in
+`crates/hypersolve/src/bivariate_arithmetic.rs`,
+`crates/hypersolve/src/curve_resultant.rs`,
+`crates/hypersolve/src/curve_resultant/tests.rs`,
+`crates/hypersolve/tests/support/bivariate_topology.rs` and
+`crates/hypersolve/tests/tensor_sign_storage.rs`.
+The diagonal sums powers in row order and preserves cancelled
+leading slots. The reflected line retains padding through the sum
+of the stored degree bounds. Reversing an independent second axis
+uses the two-pass affine substitution, which supports zero scales
+and removes structurally zero tails. Each of the four APIs now
+returns a reservation error before any partial result escapes.
+Updated callers and the migration entry in `docs/MIGRATIONS.md`
+and its reviewed digest in `docs/research/rustdoc-integration-status.json`.
+
+**Selections.** Read `crates/hypercurve/src/selected_scalar.rs` and
+traced the affected operations in
+`crates/hypercurve/src/bezier_parameter.rs`,
+`crates/hypercurve/src/bezier_split.rs`,
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs` and
+`crates/hypercurve/src/bezier_offset/recursive_field.rs`.
+Reserve the native Horner row once, reverse the bounds, and
+keep the root authority. The rational query toggles its chart.
+A selected fiber transports its defining relation and construction
+policy. A recursive image can exhaust work. A scalar reversal
+failure cannot authorize trying a geometric chord or cusp chart.
+
+Followed shared diagonal proofs, correlated signs, reflected
+restrictions and interval charts through
+`crates/hypercurve/src/bezier_offset.rs`,
+`crates/hypercurve/src/bezier_offset/bivariate_replay.rs`,
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs`,
+`crates/hypercurve/src/bezier_offset/parallel_components.rs` and
+`crates/hypercurve/src/bezier_offset/parallel.rs`.
+A failed proof leaves the shared slot retryable. Checked orientation,
+speed and diameter terms and retained contact transport in
+`crates/hypercurve/src/bezier_offset/cusp_overlap.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`
+and `crates/hypercurve/src/rational_bezier_general.rs`. Reversal
+changes signs and material side as applicable and reverses mapped
+bounds. A failed endpoint conversion discards the owned lists.
+
+**Regression scope.** Nine new tests cover allocation denial,
+exact retries, cancellation of leading terms, the affine identities,
+constructor dispatch, a shared proof slot, degree-ten reversal,
+correlated signs and diameter comparison. Updated the affected
+witnesses and manual fixture in
+`crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs`,
+`crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs`,
+`crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests/manual_offsets.rs`,
+`crates/hypercurve/src/bezier_region/tests.rs`,
+`crates/hypercurve/src/curve_point/rational.rs`,
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+and `crates/hypercurve/src/finite_projection.rs`.
+
+WASI exposed five deliberate panic paths and one test-order bug.
+Checked the relevant guards in `crates/hypercurve/src/policy.rs` and
+`crates/hypercurve/src/policy/tests.rs`. Exercise restoration on
+ordinary returns and the typed projection error on both platforms.
+Deliberate unwinding and lock poisoning run where panic unwinds.
+Of 22 preceding tests paired separately with saturation, only
+the selected field import left a raw qualified refinement on the
+shared thread. Its observation now checks both inherited certainty
+and restoration. The native pair and the WASI group passed.
+
+**Checks.** The parent and revised five-operation probe gave identical
+coefficient dumps and dispatch traces, including 191 zero and ten
+one constructions and no approximation. After eight warmups both
+requested 95 allocations and held 36 additional blocks totalling
+10,440 bytes with the results live. Both returned to baseline after
+drop. This fixture measures neither peak allocation nor throughput.
+Scalar payloads, shared owners and other polynomial products can
+still allocate separately.
+
+Passed 327 Hypersolve cases, 95 Hypercurve debug cases and 40
+doctests. Optimized runs passed 88 composition cases, six more
+caller cases and 263 integration tests across 21 targets including
+fresh-process replay. All 42 edited Hypercurve tests ran. The
+separate two-parallel cap construction driver completed with a
+nonzero count. One long analytic Boolean benchmark stayed ignored.
+The Rust 1.95 default and stable WASI groups passed 41 and 44
+tests respectively. Formatting and both crates' all-target,
+all-feature Clippy passed after fixing a range loop. Full CI was
+waived for this session.
+
+The two libraries passed warning-denied private and public docs,
+link checks on 6,479 private and 1,702 public pages, field and
+authored item inventories, rendered derived-method checks and the
+repository's crate-specific documentation checks. Checked 23 changed
+contracts in private output and all four public ones. Separate test
+builds covered both libraries and two solver integration targets.
+Native expanded lists matched 722, 152, 10 and 3,328 documented
+tests. Hypercurve also matched 3,232 default and 3,323 WASI tests.
+Removing the nine new descriptions in memory exposed exactly those
+nine gaps. Repository scans found 1,253 documented local declarations
+and resolved 1,778 literal gaps to 1,775 inner module docs and three
+README inclusions. The 99 evidence and inventory tests passed.
+These counts track mechanical coverage. Semantic review here covers
+the named operations, callers and witnesses.
+
+Local evidence branch `rustdoc-diagonal-20261227` at
+`c04086c878be883aae9b0c6a0026ae9108594abf` retains
+`docs/evidence/2026-12-27-diagonal`
+(109 files, 745,443 bytes, digest `cfaf7347138698eafc458d9456ed3485ec313299e35a29957a4fcf2ec4ac4868`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61435,11 +61555,12 @@ into tangent and dot-product proofs, component payloads and
 the selected-circle pair kernel. Check failures in nested
 native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
-Follow [chart storage](#polynomial-chart-storage-and-axis-exchange-27-december-2026)
-through diagonal and complementary restrictions, direct affine images,
-selected abscissa and map buffers, component supports and tensor pullback
-products. Preserve the distinction between exact division failure and
-a refused quotient in component deflation.
+Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
+into shared authority allocation, selected abscissa and map buffers.
+Trace component supports, outer products and tensor pullbacks after
+[chart exchange](#polynomial-chart-storage-and-axis-exchange-27-december-2026).
+Preserve the distinction between exact division failure and a refused
+quotient in component deflation.
 Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)
 into infallible native and retained-fragment conversion, including
 shared restrictions. Separate the cost of extending a guarded map list

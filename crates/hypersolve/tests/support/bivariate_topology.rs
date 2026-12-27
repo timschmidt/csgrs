@@ -435,7 +435,9 @@ pub fn original_brep_patch_pullback_and_chart_changes() {
     );
     for source in [
         bivariate_swap_parameters(&source).unwrap(),
-        source.substitute_affine(&(-1).into(), &1.into(), &1.into(), &0.into()),
+        source
+            .substitute_affine(&(-1).into(), &1.into(), &1.into(), &0.into())
+            .unwrap(),
     ] {
         assert_eq!(incidence(&build(&source, &unit)), incidence(&original));
     }

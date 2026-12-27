@@ -157,6 +157,7 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
     /// annihilates every coefficient. One strictly nonzero coefficient refutes
     /// the identity. Only completed proofs are shared across roots and clones.
     /// Each root must separately prove its isolator selects the diagonal branch.
+    /// A refused diagonal row leaves the proof slot empty and retryable.
     pub(super) fn parameter_diagonal_identity(&self) -> Classification<bool> {
         use crate::policy::classification_after_work;
         if hypersolve::work_budget::exhaustion().is_some() {
@@ -166,7 +167,8 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
             .data
             .incidence_has_parameter_diagonal
             .get_or_try_init(|| {
-                let coefficients = bivariate_substitute_second_equal_first(&self.data.incidence);
+                let coefficients = bivariate_substitute_second_equal_first(&self.data.incidence)
+                    .map_err(|_| UncertaintyReason::StorageUnavailable)?;
                 match classification_after_work(polynomial_coefficients_are_identically_zero(
                     &coefficients,
                     &CurveContext::STRICT,
@@ -1138,14 +1140,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     }
 
     /// Transport the selection by the decreasing affine map `u ↦ 1 − u`, reversing its bounds.
-    pub(crate) fn unit_complement(&self) -> Self {
-        let Classification::Decided(complement) = self
-            .affine_chart(&Real::from(-1_i8), &Real::one())
-            .expect("the represented unit-complement chart is nondegenerate")
-        else {
-            unreachable!("the represented unit-complement chart has a strict sign")
-        };
-        complement
+    /// A refused inverse chart returns a storage error before reversal.
+    pub(crate) fn unit_complement(&self) -> CurveResult<Self> {
+        crate::storage::require_slots(self.affine_chart(&Real::from(-1_i8), &Real::one())?)
     }
 
     /// Applies `scale * parameter + offset` without constructing the selected
@@ -1156,7 +1153,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// `F(alpha, (v-offset)/scale) = 0`.  The represented affine coefficients
     /// and transformed isolator are exact construction evidence; an
     /// `APPROXIMATE_512` terminal equality decision is never used to choose
-    /// this chart.
+    /// this chart. Failure to reserve the inverse relation blocks the image.
     pub(crate) fn affine_image_unbounded(
         &self,
         scale: &Real,
@@ -1171,7 +1168,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
 
     /// Transport the defining relation, isolator and construction policy together.
     /// Translation and unit complement have known nonzero scales and need no
-    /// new decision about the selected coordinate.
+    /// new decision about the selected coordinate. A refused inverse chart
+    /// leaves the original authority intact and returns storage uncertainty.
     fn affine_chart(&self, scale: &Real, offset: &Real) -> CurveResult<Classification<Self>> {
         let scale_sign = match real_sign(scale, &CurveContext::STRICT) {
             Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
@@ -1184,11 +1182,14 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         let inverse_scale = (Real::one() / scale)?;
         let inverse_offset = ((-offset.clone()) / scale)?;
         let authority = BezierAlgebraicSelectedFiberAuthority2::from_retained_policy(
-            self.data.authority.data.incidence.substitute_affine(
-                &Real::one(),
-                &Real::zero(),
-                &inverse_scale,
-                &inverse_offset,
+            decided!(
+                coefficient_storage(self.data.authority.data.incidence.substitute_affine(
+                    &Real::one(),
+                    &Real::zero(),
+                    &inverse_scale,
+                    &inverse_offset,
+                )),
+                Ok
             ),
             self.data.authority.data.retained_parameter.clone(),
             self.data.authority.data.policy,
@@ -1351,14 +1352,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// Translates this exact local scalar without constructing its global
     /// resultant. If `u` is selected by `F(alpha, u) = 0`, the returned scalar
     /// `v = u + offset` is selected by `F(alpha, v - offset) = 0`.
-    pub(super) fn translated(&self, offset: &Real) -> Self {
-        let Classification::Decided(translated) = self
-            .affine_chart(&Real::one(), offset)
-            .expect("a represented translation is a nondegenerate affine chart")
-        else {
-            unreachable!("a represented translation has a strict positive scale")
-        };
-        translated
+    /// A refused coefficient table or row withholds the translated selector.
+    pub(super) fn translated(&self, offset: &Real) -> CurveResult<Self> {
+        crate::storage::require_slots(self.affine_chart(&Real::one(), offset)?)
     }
 
     /// Refine the singleton over the retained base. The new parameter shares its

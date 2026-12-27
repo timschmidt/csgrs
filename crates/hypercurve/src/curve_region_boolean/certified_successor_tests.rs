@@ -3196,7 +3196,7 @@ fn parallel_arc_contacts_retain_conic_parameters_across_elevation_and_reversal()
                         Classification::Decided(Ordering::Equal)
                     );
                     let expected_target = if reversed {
-                        original_target.unit_complement().unwrap()
+                        original_target.unit_complement().unwrap().unwrap()
                     } else {
                         original_target.clone()
                     };

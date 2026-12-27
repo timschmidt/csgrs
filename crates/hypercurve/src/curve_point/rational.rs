@@ -501,7 +501,7 @@ mod tests {
             .unwrap();
         let b = source.rational_form(p(&[&[2]]), p(&[&[4]])).unwrap();
         let value = a.parameter().unwrap();
-        let reversed = value.unit_complement().unwrap();
+        let reversed = value.unit_complement().unwrap().unwrap();
         assert!(
             crate::CurveParameter2::from(Real::one())
                 .retained_rational_form()
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn recipe_copy_cancellation() {
         let original = selected().parameter().unwrap();
-        let reversed = original.unit_complement().unwrap();
+        let reversed = original.unit_complement().unwrap().unwrap();
         for policy in [
             crate::PredicatePolicy::STRICT,
             crate::PredicatePolicy::APPROXIMATE_512,

@@ -1110,7 +1110,7 @@ fn incident_bridge_keeps_subdivision_denial_and_transports_its_open_domain() {
         let Classification::Decided(domain) = extend() else {
             panic!("expected a regular bridge");
         };
-        let opposite = domain.reversed();
+        let opposite = domain.reversed().unwrap();
         assert_eq!(opposite.anchor(), &(Real::one() - domain.anchor()));
         let bridge = domain.bridge().unwrap();
         let reflected = opposite.bridge().unwrap();
@@ -1374,4 +1374,34 @@ fn incident_chart_storage() {
             Classification::Decided(crate::test_support::bivariate(&[&[0, 1], &[-1, mixed]]))
         );
     }
+}
+
+/// Reversing a rational diameter pulls t−s back to 1−t−s.
+/// The original chart borrows the input. Losing either table
+/// cannot disprove the reversal or admit a partial overlap.
+#[test]
+fn reversed_diameter_storage() {
+    use crate::test_support::bivariate;
+    use CurveOverlapOrientation2::{Reversed, Same};
+    let source = bivariate(&[&[0, 1], &[-1]]);
+    let target = bivariate(&[&[1, -1], &[-1]]);
+    assert!(
+        matches!(bivariate_orient_second_parameter(&source,Same),Ok(Cow::Borrowed(p)) if std::ptr::eq(p,&source))
+    );
+    let reverse = || bivariate_orient_second_parameter(&source, Reversed);
+    for skip in 0..2 {
+        assert!(matches!(
+            refuse_matching_row::<Vec<Real>, _>(2, skip, reverse),
+            Err(CurveError::StorageUnavailable)
+        ));
+    }
+    assert_eq!(reverse().unwrap().as_ref(), &target);
+    let [first, second] =
+        [target, source].map(BezierAlgebraicCuspSemicircleRationalDiameter2::Rational);
+    let compare = || first.is_second_complement_of(&second);
+    assert!(matches!(
+        refuse_matching_row::<Real, _>(2, 0, compare),
+        Err(CurveError::StorageUnavailable)
+    ));
+    assert!(compare().unwrap());
 }

@@ -430,7 +430,7 @@ impl RationalBezierOverlapParameterCorrespondence2 {
             match decided!(Self::new(source, target, policy), Ok) {
                 Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
                 Self::UnitComplement => {
-                    Ok(Classification::Decided(Some(parameter.unit_complement())))
+                    Ok(Classification::Decided(Some(parameter.unit_complement()?)))
                 }
                 Self::EndpointProjective {
                     second_to_first_scale,
@@ -628,7 +628,7 @@ impl RationalBezierOverlapParameterCorrespondence2 {
             match self {
                 Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
                 Self::UnitComplement => {
-                    Ok(Classification::Decided(Some(parameter.unit_complement())))
+                    Ok(Classification::Decided(Some(parameter.unit_complement()?)))
                 }
                 Self::EndpointProjective {
                     second_to_first_scale,
@@ -789,7 +789,7 @@ impl RationalBezierOverlapParameterCorrespondence2 {
                 Self::Identity => Classification::Decided(parameter.clone()),
                 Self::UnitComplement => Classification::Decided(
                     parameter
-                        .unit_complement()
+                        .unit_complement()?
                         .expect("a retained scalar has a unit-complement chart"),
                 ),
                 Self::EndpointProjective {
@@ -6292,9 +6292,10 @@ fn reverse_rational_intersection_contacts(
     decided_after_work(report)
 }
 
-/// Reverse an oriented determinant sign when exchanging tangent order, preserving
-/// tangency at zero.
-const fn negated_real_sign(sign: RealSign) -> RealSign {
+/// Negate a tangent determinant or dot product sign after reversing one
+/// tangent, or a determinant sign after exchanging the two operands.
+/// Preserve zero for tangency or orthogonality respectively.
+pub(crate) const fn negated_real_sign(sign: RealSign) -> RealSign {
     match sign {
         RealSign::Positive => RealSign::Negative,
         RealSign::Negative => RealSign::Positive,

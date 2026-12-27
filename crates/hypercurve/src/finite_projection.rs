@@ -2288,7 +2288,7 @@ mod tests {
         );
         assert!(projection.value.to_f64_lossy().unwrap() > 0.5);
         assert!(projection.value.to_f64_lossy().unwrap() < 0.75);
-        let complement = parameter.unit_complement().unwrap();
+        let complement = parameter.unit_complement().unwrap().unwrap();
         let complement_projection =
             finite_region_parameter_projection(&complement, 8, &CurveContext::STRICT).unwrap();
         assert_eq!(complement_projection.lower, Real::one() - projection.upper);
@@ -2296,6 +2296,7 @@ mod tests {
         assert_eq!(
             complement
                 .unit_complement()
+                .unwrap()
                 .unwrap()
                 .compare(&parameter)
                 .unwrap(),

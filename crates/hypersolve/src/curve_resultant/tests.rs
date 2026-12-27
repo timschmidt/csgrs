@@ -144,7 +144,7 @@ fn bivariate_affine_substitution_preserves_ragged_exact_polynomials() {
             [0, 2, 0, -1],
         ] {
             let [a, b, c, d] = [a, b, c, d].map(real);
-            let transformed = polynomial.substitute_affine(&a, &b, &c, &d);
+            let transformed = polynomial.substitute_affine(&a, &b, &c, &d).unwrap();
             // A complete interpolation grid independently determines this
             // bounded-degree polynomial, including reversed/exterior maps.
             for x in -2..=3 {
@@ -170,7 +170,9 @@ fn bivariate_affine_substitution_retains_general_exact_coefficients_and_maps() {
         vec![root.clone(), real(0), root.clone()],
         vec![pi.clone(), real(1)],
     ]);
-    let transformed = polynomial.substitute_affine(&root, &pi, &real(-2), &root);
+    let transformed = polynomial
+        .substitute_affine(&root, &pi, &real(-2), &root)
+        .unwrap();
     assert!(
         transformed
             .coefficients

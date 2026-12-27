@@ -24,11 +24,11 @@ pub(super) fn parallel_overlap_parameter_for_exact_cusp(
         CurveParameterRange2::new_validated(
             range
                 .start()
-                .unit_complement()
+                .unit_complement()?
                 .ok_or(CurveError::InvalidCurveParameter)?,
             range
                 .end()
-                .unit_complement()
+                .unit_complement()?
                 .ok_or(CurveError::InvalidCurveParameter)?,
         )
     } else {
@@ -473,7 +473,7 @@ pub(super) fn rational_parallel_parameter_orientation_at_cut(
             if source_is_rational || orientation == CurveOverlapOrientation2::Same {
                 source_parameter.clone()
             } else {
-                source_parameter.unit_complement()
+                source_parameter.unit_complement()?
             };
         match rational_parallel_parameters_match_at_cut(
             rational,
@@ -714,13 +714,13 @@ pub(super) fn parallel_parameters_are_complementary_at_cut(
     // norm identity below rejects every conjugate introduced by squaring. A
     // zero sum is precisely the unit-complement relation on the selected
     // semicircle.
-    let second_speed_squared = bivariate_orient_second_parameter(second_speed, orientation);
+    let second_speed_squared = bivariate_orient_second_parameter(second_speed, orientation)?;
     let second_radius_squared_denominator =
-        bivariate_orient_second_parameter(second_radius, orientation);
+        bivariate_orient_second_parameter(second_radius, orientation)?;
     let second_diameter_rational =
-        bivariate_orient_second_parameter(&second_diameter.rational, orientation);
+        bivariate_orient_second_parameter(&second_diameter.rational, orientation)?;
     let second_diameter_radical =
-        bivariate_orient_second_parameter(&second_diameter.radical, orientation);
+        bivariate_orient_second_parameter(&second_diameter.radical, orientation)?;
     let common_denominator = first_radius == second_radius_squared_denominator.as_ref();
     let rational = if common_denominator {
         bivariate_add(&first_diameter.rational, second_diameter_rational.as_ref())
@@ -796,16 +796,17 @@ pub(super) fn parallel_parameters_are_complementary_at_cut(
 /// Put the second variable of a diameter numerator in the requested
 /// chart, then scale both terms and optionally negate them. A normal
 /// frame keeps the radical coefficient and oriented squared speed
-/// separate. The multiplier never changes the radicand.
+/// separate. The multiplier never changes the radicand. A refused
+/// reversal discards all partially transformed terms.
 pub(super) fn scaled_oriented_rational_diameter(
     diameter: &BezierAlgebraicCuspSemicircleRationalDiameter2,
     scale: &BivariatePolynomial,
     orientation: CurveOverlapOrientation2,
     negate: bool,
-) -> (
+) -> CurveResult<(
     BivariatePolynomial,
     Option<(BivariatePolynomial, BivariatePolynomial)>,
-) {
+)> {
     let signed = |polynomial: BivariatePolynomial| {
         if negate {
             bivariate_scale(polynomial, &Real::from(-1_i8))
@@ -813,19 +814,19 @@ pub(super) fn scaled_oriented_rational_diameter(
             polynomial
         }
     };
-    match diameter {
+    Ok(match diameter {
         BezierAlgebraicCuspSemicircleRationalDiameter2::Rational(coordinate) => {
-            let coordinate = bivariate_orient_second_parameter(coordinate, orientation);
+            let coordinate = bivariate_orient_second_parameter(coordinate, orientation)?;
             (signed(bivariate_multiply(coordinate.as_ref(), scale)), None)
         }
         BezierAlgebraicCuspSemicircleRationalDiameter2::ParallelNormal {
             coordinate,
             speed_squared,
         } => {
-            let rational = bivariate_orient_second_parameter(&coordinate.rational, orientation);
-            let radical = bivariate_orient_second_parameter(&coordinate.radical, orientation);
+            let rational = bivariate_orient_second_parameter(&coordinate.rational, orientation)?;
+            let radical = bivariate_orient_second_parameter(&coordinate.radical, orientation)?;
             let speed_squared =
-                bivariate_orient_second_parameter(speed_squared, orientation).into_owned();
+                bivariate_orient_second_parameter(speed_squared, orientation)?.into_owned();
             (
                 signed(bivariate_multiply(rational.as_ref(), scale)),
                 Some((
@@ -834,7 +835,7 @@ pub(super) fn scaled_oriented_rational_diameter(
                 )),
             )
         }
-    }
+    })
 }
 
 /// Sign the cleared sum of two diameter coordinates at independent
@@ -949,15 +950,15 @@ pub(super) fn rational_parameters_are_complementary_at_cut(
             return Ok(Classification::Uncertain(reason));
         }
     }
-    let oriented_second_radius = bivariate_orient_second_parameter(second_radius, orientation);
+    let oriented_second_radius = bivariate_orient_second_parameter(second_radius, orientation)?;
     let (first_rational, first_radical) = scaled_oriented_rational_diameter(
         first_diameter,
         oriented_second_radius.as_ref(),
         CurveOverlapOrientation2::Same,
         false,
-    );
+    )?;
     let (second_rational, second_radical) =
-        scaled_oriented_rational_diameter(second_diameter, first_radius, orientation, false);
+        scaled_oriented_rational_diameter(second_diameter, first_radius, orientation, false)?;
     independent_diameter_sum_is_zero(
         bivariate_add(&first_rational, &second_rational),
         first_radical,
@@ -1005,19 +1006,19 @@ pub(super) fn rational_parallel_diameter_relation_at_cut(
         }
     }
     let parallel_radius_squared_denominator =
-        bivariate_orient_second_parameter(parallel_radius, orientation);
+        bivariate_orient_second_parameter(parallel_radius, orientation)?;
     let parallel_diameter = BezierAlgebraicCuspSemicircleRationalDiameter2::ParallelNormal {
         coordinate: parallel_diameter.clone(),
         speed_squared: parallel_speed.clone(),
     };
     let (parallel_rational, parallel_radical) =
-        scaled_oriented_rational_diameter(&parallel_diameter, rational_radius, orientation, false);
+        scaled_oriented_rational_diameter(&parallel_diameter, rational_radius, orientation, false)?;
     let (rational_term, rational_radical) = scaled_oriented_rational_diameter(
         rational_diameter,
         parallel_radius_squared_denominator.as_ref(),
         CurveOverlapOrientation2::Same,
         !opposite,
-    );
+    )?;
     independent_diameter_sum_is_zero(
         bivariate_add(&parallel_rational, &rational_term),
         parallel_radical,
@@ -1029,15 +1030,18 @@ pub(super) fn rational_parallel_diameter_relation_at_cut(
 }
 
 /// Keep the cusp variable fixed and substitute `1−t` for the second
-/// variable only when the two source traversals disagree.
+/// variable only when the two source traversals disagree. Borrow the
+/// original in the common chart. A refused reversal returns a storage error.
 pub(super) fn bivariate_orient_second_parameter<'a>(
     polynomial: &'a BivariatePolynomial,
     orientation: CurveOverlapOrientation2,
-) -> Cow<'a, BivariatePolynomial> {
+) -> CurveResult<Cow<'a, BivariatePolynomial>> {
     if orientation == CurveOverlapOrientation2::Same {
-        Cow::Borrowed(polynomial)
+        Ok(Cow::Borrowed(polynomial))
     } else {
-        Cow::Owned(bivariate_complement_second_parameter(polynomial))
+        bivariate_complement_second_parameter(polynomial)
+            .map(Cow::Owned)
+            .map_err(|_| CurveError::StorageUnavailable)
     }
 }
 
@@ -1068,7 +1072,7 @@ where
             continue;
         }
         let candidate = if map_reversed {
-            map_parameter.unit_complement().ok_or_else(|| {
+            map_parameter.unit_complement()?.ok_or_else(|| {
                 CurveError::Topology(
                     "a mapped overlap candidate had no scalar unit-complement".into(),
                 )

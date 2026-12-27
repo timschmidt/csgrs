@@ -5895,6 +5895,95 @@ mod chart_storage {
         assert_eq!(bivariate_specialize_first(&q, &Real::one()), ints(&[3, 1]));
     }
 
+    /// The degree-ten diagonal of 1 + 3t⁶ − s¹⁰ is shorter than its
+    /// rectangular affine bound. The reflected line has the binomial
+    /// coefficients of 3(1−s)⁶, with six extra high zeros.
+    #[test]
+    fn diagonal_rows() {
+        let p = surface();
+        let diagonal = || bivariate_substitute_second_equal_first(&p);
+        let reflected = || bivariate_substitute_second_equal_one_minus_first(&p);
+        assert!(refuse_row::<Real, _>(11, diagonal).is_err());
+        assert!(refuse_row::<Vec<Real>, _>(7, reflected).is_err());
+        assert!(refuse_row::<Real, _>(7, reflected).is_err());
+        assert!(refuse_row::<Real, _>(17, reflected).is_err());
+        assert_eq!(
+            diagonal().unwrap(),
+            ints(&[1, 0, 0, 0, 0, 0, 3, 0, 0, 0, -1])
+        );
+        let mut expected = ints(&[4, -18, 45, -60, 45, -18, 3, 0, 0, 0, -1]);
+        expected.resize(17, Real::zero());
+        assert_eq!(reflected().unwrap(), expected);
+        let zero = BivariatePolynomial::new(vec![]);
+        assert_eq!(
+            bivariate_substitute_second_equal_first(&zero).unwrap(),
+            ints(&[0])
+        );
+        assert_eq!(
+            bivariate_substitute_second_equal_one_minus_first(&zero).unwrap(),
+            ints(&[0])
+        );
+        let difference = BivariatePolynomial::new(vec![ints(&[0, 1]), ints(&[-1])]);
+        assert_eq!(
+            bivariate_substitute_second_equal_first(&difference).unwrap(),
+            ints(&[0, 0])
+        );
+    }
+
+    /// Refuse the source and destination tables, a high row and the
+    /// final column of P(2x+1,1−y). Check an independent determining grid,
+    /// then repeat the refusal on the identity and collapsed maps.
+    #[test]
+    fn affine_tables() {
+        let p = surface();
+        let [a, b, c, d] = [2, 1, -1, 1].map(Real::from);
+        let image = || p.substitute_affine(&a, &b, &c, &d);
+        for skip in 0..2 {
+            assert!(refuse_matching_row::<Vec<Real>, _>(11, skip, image).is_err());
+        }
+        assert!(refuse_final_row::<Real, _>(7, image).is_err());
+        assert!(refuse_row::<Real, _>(11, image).is_err());
+        assert!(refuse_final_row::<Real, _>(11, image).is_err());
+        let result = image().unwrap();
+        for x in -5_i64..=5 {
+            let row = bivariate_specialize_first(&result, &x.into());
+            for y in -3_i64..=3 {
+                let expected = 1 + 3 * (1 - y).pow(6) - (2 * x + 1).pow(10);
+                assert_eq!(Real::eval_poly(&row, &y.into()), Real::from(expected));
+            }
+        }
+        let reverse = || bivariate_complement_second_parameter(&p);
+        assert!(refuse_final_row::<Real, _>(11, reverse).is_err());
+        assert_eq!(
+            bivariate_complement_second_parameter(&reverse().unwrap()).unwrap(),
+            p
+        );
+        let zero = Real::zero();
+        let constant = || p.substitute_affine(&zero, &b, &zero, &d);
+        assert!(refuse_row::<Real, _>(1, constant).is_err());
+        assert_eq!(constant().unwrap().coefficients, [ints(&[3])]);
+    }
+
+    /// No policy decision occurs during the two line restrictions,
+    /// general affine restriction and two independent axis substitutions.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn restriction_dispatch() {
+        let p = surface();
+        let [a, b, c, d] = [2, 1, -1, 1].map(Real::from);
+        let work = || {
+            (
+                bivariate_substitute_second_equal_first(&p).unwrap(),
+                bivariate_substitute_second_equal_one_minus_first(&p).unwrap(),
+                bivariate_substitute_second_equal_affine_first(&p, &a, &b).unwrap(),
+                p.substitute_affine(&a, &b, &c, &d).unwrap(),
+                bivariate_complement_second_parameter(&p).unwrap(),
+            )
+        };
+        drop(work());
+        check_quotient_dispatch(work, 0, 191, 10);
+    }
+
     /// Pin scalar construction for a ragged exchange, powers, both lift
     /// directions, affine and rational restrictions, a projective chart
     /// and a tensor substitution. None consumes an approximate terminal.

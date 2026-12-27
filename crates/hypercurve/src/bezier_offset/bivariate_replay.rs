@@ -1258,19 +1258,27 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
             }
             if decided!(optional_predicate(first.same_value(second, policy)?), Ok) == Some(true) {
                 return signed_coefficients_at_parameter(
-                    &bivariate_substitute_second_equal_first(polynomial),
+                    &decided!(
+                        coefficient_storage(bivariate_substitute_second_equal_first(polynomial)),
+                        Ok
+                    ),
                     first,
                     policy,
                 );
             }
-            let complemented = first.clone().unit_complement();
+            let complemented = first.clone().unit_complement()?;
             if decided!(
                 optional_predicate(complemented.same_value(second, policy)?),
                 Ok
             ) == Some(true)
             {
                 return signed_coefficients_at_parameter(
-                    &bivariate_substitute_second_equal_one_minus_first(polynomial),
+                    &decided!(
+                        coefficient_storage(bivariate_substitute_second_equal_one_minus_first(
+                            polynomial
+                        )),
+                        Ok
+                    ),
                     first,
                     policy,
                 );

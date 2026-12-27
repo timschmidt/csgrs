@@ -3040,11 +3040,11 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
             Ok(CurveParameterRange2::new_validated(
                 self.other_range
                     .start()
-                    .unit_complement()
+                    .unit_complement()?
                     .ok_or(CurveError::InvalidCurveParameter)?,
                 self.other_range
                     .end()
-                    .unit_complement()
+                    .unit_complement()?
                     .ok_or(CurveError::InvalidCurveParameter)?,
             ))
         } else {
@@ -3154,7 +3154,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
     fn map_key<'a>(&self, parameter: &'a CurveParameter2) -> CurveResult<Cow<'a, CurveParameter2>> {
         if self.map_reversed {
             parameter
-                .unit_complement()
+                .unit_complement()?
                 .map(Cow::Owned)
                 .ok_or(CurveError::InvalidCurveParameter)
         } else {
@@ -3347,13 +3347,13 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                     BezierAlgebraicCuspSemicircleMappedOverlapMap2::Rational(overlap_map),
                     BezierAlgebraicCuspSemicircleMappedParameterData2::Rational { map, contact },
                 ) => map
-                    .parameterization_orientation(overlap_map)
+                    .parameterization_orientation(overlap_map)?
                     .map(|orientation| (contact.other_parameter.clone(), orientation)),
                 (
                     BezierAlgebraicCuspSemicircleMappedOverlapMap2::Parallel(overlap_map),
                     BezierAlgebraicCuspSemicircleMappedParameterData2::Parallel { map, contact },
                 ) => map
-                    .parameterization_orientation(overlap_map)
+                    .parameterization_orientation(overlap_map)?
                     .map(|orientation| {
                         (
                             CurveParameter2::from(contact.parallel_parameter.clone()),
@@ -3366,7 +3366,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                 let reverse =
                     self.map_reversed != (orientation == CurveOverlapOrientation2::Reversed);
                 let parameter = if reverse {
-                    parameter.unit_complement().ok_or_else(|| {
+                    parameter.unit_complement()?.ok_or_else(|| {
                         CurveError::Topology(
                             "a mapped rational parameter had no unit complement".into(),
                         )
@@ -3395,13 +3395,13 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                 )? {
                     Classification::Decided(Some(parameter)) => {
                         let parameter = if self.map_reversed {
-                            match parameter.unit_complement() {
+                            match parameter.unit_complement()? {
                                 Some(complement) => complement,
                                 None => match promote_curve_region_bezier_parameter(
                                     &parameter, policy,
                                 )? {
                                     Classification::Decided(parameter) => {
-                                        CurveParameter2::from(parameter.unit_complement())
+                                        CurveParameter2::from(parameter.unit_complement()?)
                                     }
                                     Classification::Uncertain(reason) => {
                                         return Ok(Classification::Uncertain(reason));
@@ -3578,7 +3578,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                 let reverse =
                     self.map_reversed != (orientation == CurveOverlapOrientation2::Reversed);
                 let parameter = if reverse {
-                    parameter.unit_complement().ok_or_else(|| {
+                    parameter.unit_complement()?.ok_or_else(|| {
                         CurveError::Topology(
                             "a cross-map rational parameter had no unit complement".into(),
                         )
@@ -5068,12 +5068,13 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
     /// Recognize identical charts and, for one-field equations, reversal
     /// by substituting 1−t in the target axis. A miss leaves the relation
     /// unknown. Consumers still need to admit both construction policies.
+    /// Failure to allocate a reversed polynomial ends the comparison.
     pub(super) fn parameterization_orientation(
         &self,
         other: &Self,
-    ) -> Option<CurveOverlapOrientation2> {
+    ) -> CurveResult<Option<CurveOverlapOrientation2>> {
         if Arc::ptr_eq(&self.data, &other.data) || self.shares_parameterization(other) {
-            return Some(CurveOverlapOrientation2::Same);
+            return Ok(Some(CurveOverlapOrientation2::Same));
         }
         let (
             BezierAlgebraicCuspSemicircleParallelParameterMapSystem2::OneField {
@@ -5092,17 +5093,15 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
             },
         ) = (&self.data.system, &other.data.system)
         else {
-            return None;
+            return Ok(None);
         };
-        (first_parameter == second_parameter
-            && first_incidence == &bivariate_complement_second_parameter(second_incidence)
-            && first_diameter.rational
-                == bivariate_complement_second_parameter(&second_diameter.rational)
-            && first_diameter.radical
-                == bivariate_complement_second_parameter(&second_diameter.radical)
-            && first_radius == &bivariate_complement_second_parameter(second_radius)
-            && first_speed == &bivariate_complement_second_parameter(second_speed))
-            .then_some(CurveOverlapOrientation2::Reversed)
+        Ok((first_parameter == second_parameter
+            && second_complement_matches(first_incidence, second_incidence)?
+            && second_complement_matches(&first_diameter.rational, &second_diameter.rational)?
+            && second_complement_matches(&first_diameter.radical, &second_diameter.radical)?
+            && second_complement_matches(first_radius, second_radius)?
+            && second_complement_matches(first_speed, second_speed)?)
+        .then_some(CurveOverlapOrientation2::Reversed))
     }
 
     /// Admit the contact even for scalar endpoints. Compare an interior
@@ -5622,14 +5621,27 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
     }
 }
 
+/// Compare the stored equation with the second equation pulled back by
+/// `t ↦ 1−t`. Structural agreement suffices for this shortcut. Failure
+/// to reserve the pullback must stop the search before other charts.
+fn second_complement_matches(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+) -> CurveResult<bool> {
+    let reversed = bivariate_complement_second_parameter(second)
+        .map_err(|_| CurveError::StorageUnavailable)?;
+    Ok(first == &reversed)
+}
+
 impl BezierAlgebraicCuspSemicircleRationalDiameter2 {
     /// Compare diameter expressions after reversing the second parameter.
     /// For parallel normals the speed polynomial must reverse with both
     /// coefficients. This only recognizes matching representations.
-    pub(super) fn is_second_complement_of(&self, other: &Self) -> bool {
-        match (self, other) {
+    /// A missing coefficient row cannot refute the correspondence.
+    pub(super) fn is_second_complement_of(&self, other: &Self) -> CurveResult<bool> {
+        Ok(match (self, other) {
             (Self::Rational(first), Self::Rational(second)) => {
-                first == &bivariate_complement_second_parameter(second)
+                second_complement_matches(first, second)?
             }
             (
                 Self::ParallelNormal {
@@ -5641,13 +5653,13 @@ impl BezierAlgebraicCuspSemicircleRationalDiameter2 {
                     speed_squared: second_speed,
                 },
             ) => {
-                first.rational == bivariate_complement_second_parameter(&second.rational)
-                    && first.radical == bivariate_complement_second_parameter(&second.radical)
-                    && first_speed == &bivariate_complement_second_parameter(second_speed)
+                second_complement_matches(&first.rational, &second.rational)?
+                    && second_complement_matches(&first.radical, &second.radical)?
+                    && second_complement_matches(first_speed, second_speed)?
             }
             (Self::Rational(_), Self::ParallelNormal { .. })
             | (Self::ParallelNormal { .. }, Self::Rational(_)) => false,
-        }
+        })
     }
 }
 
@@ -5973,12 +5985,13 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
     /// target reversal. Reversal requires matching selection, incidence,
     /// diameter, squared-radius scale and policy. No match leaves the
     /// orientation open.
+    /// Failure to allocate a reversed polynomial ends the comparison.
     pub(super) fn parameterization_orientation(
         &self,
         other: &Self,
-    ) -> Option<CurveOverlapOrientation2> {
+    ) -> CurveResult<Option<CurveOverlapOrientation2>> {
         if Arc::ptr_eq(&self.data, &other.data) || self.shares_parameterization(other) {
-            return Some(CurveOverlapOrientation2::Same);
+            return Ok(Some(CurveOverlapOrientation2::Same));
         }
         let (
             BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
@@ -5995,14 +6008,14 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
             },
         ) = (&self.data.system, &other.data.system)
         else {
-            return None;
+            return Ok(None);
         };
-        (first_parameter == second_parameter
-            && first_incidence == &bivariate_complement_second_parameter(second_incidence)
-            && first_diameter.is_second_complement_of(second_diameter)
-            && first_radius == &bivariate_complement_second_parameter(second_radius)
+        Ok((first_parameter == second_parameter
+            && second_complement_matches(first_incidence, second_incidence)?
+            && first_diameter.is_second_complement_of(second_diameter)?
+            && second_complement_matches(first_radius, second_radius)?
             && self.data.policy == other.data.policy)
-            .then_some(CurveOverlapOrientation2::Reversed)
+            .then_some(CurveOverlapOrientation2::Reversed))
     }
 
     /// Admit the contact before using an endpoint label, a cached chord

@@ -5356,14 +5356,15 @@ impl BezierRecursiveProjectiveParameter2 {
 
     /// Transport the selected parameter to `1 - t` with its retained policy.
     /// On a monotone contact the reversed chart shares the original source bracket.
-    pub(crate) fn unit_complement(&self) -> Self {
-        let Classification::Decided(parameter) = self
-            .affine_image_unbounded(&Real::from(-1_i8), &Real::one(), &self.data.policy)
-            .expect("the recursive unit complement is nondegenerate")
-        else {
-            unreachable!("the recursive unit complement has a strict scale")
-        };
-        parameter
+    /// The unit slope magnitude proves invertibility, but composing
+    /// a retained authority can still fail or exhaust the work scope.
+    pub(crate) fn unit_complement(&self) -> CurveResult<Self> {
+        crate::policy::check_curve_work()?;
+        crate::policy::require_projection(self.affine_image_unbounded(
+            &Real::from(-1_i8),
+            &Real::one(),
+            &self.data.policy,
+        )?)
     }
 
     /// Apply t ↦ scale·t + offset on the real parameter line. Require a strictly decidable

@@ -12494,8 +12494,10 @@ fn algebraic_retained_range_ray_winding_handles_crossing_multiplicity() {
                 panic!("selected query predicate: {reason:?}")
             }
         };
-        let range =
-            BezierParameterRange2::new_validated(alpha.clone().unit_complement(), alpha.clone());
+        let range = BezierParameterRange2::new_validated(
+            alpha.clone().unit_complement().unwrap(),
+            alpha.clone(),
+        );
         let rational = |points: Vec<Point2>| {
             RationalBezier2::try_new(points.clone(), vec![Real::one(); points.len()])
                 .expect("valid polynomial rational carrier")

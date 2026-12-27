@@ -2182,8 +2182,10 @@ impl BezierParameter2 {
 
     /// Map the selected parameter through t ↦ 1 − t, including outside the unit interval.
     /// An isolated root keeps its transformed polynomial, isolator and projective source relation.
-    pub(crate) fn unit_complement(&self) -> Self {
-        match self {
+    /// A refused coefficient row blocks the reversal before any shared
+    /// root state is built. Scalar payloads and owners allocate separately.
+    pub(crate) fn unit_complement(&self) -> CurveResult<Self> {
+        Ok(match self {
             Self::Exact(value) => Self::Exact(Real::one() - value),
             Self::Algebraic(parameter) => {
                 // Horner composition with `(1 - t)` preserves the leading
@@ -2192,7 +2194,7 @@ impl BezierParameter2 {
                 // certified singleton root and reverses its isolating interval.
                 let polynomial = parameter.polynomial();
                 let polynomial = BezierParameterPolynomial {
-                    coefficients: unit_complement_power_coefficients(polynomial.coefficients()),
+                    coefficients: unit_complement_power_coefficients(polynomial.coefficients())?,
                 };
                 let interval = BezierParameterInterval {
                     start: Real::one() - parameter.interval().end(),
@@ -2207,7 +2209,7 @@ impl BezierParameter2 {
                 );
                 Self::Algebraic(complemented)
             }
-        }
+        })
     }
 
     /// Maps this parameter through the affine chart `scale * parameter + offset`.
@@ -2647,13 +2649,16 @@ impl BezierParameter2 {
 
 /// Form the ascending powers of `p(1−t)` by Horner substitution. The
 /// source polynomial must be nonempty. Preserve all coefficient slots.
-fn unit_complement_power_coefficients(coefficients: &[Real]) -> Vec<Real> {
-    let mut transformed = vec![
+/// Reserve the final row once before the first Horner step.
+fn unit_complement_power_coefficients(coefficients: &[Real]) -> CurveResult<Vec<Real>> {
+    let mut transformed =
+        crate::storage::require_slots(crate::storage::workspace(coefficients.len()))?;
+    transformed.push(
         coefficients
             .last()
             .expect("a Bezier parameter polynomial is nonempty")
             .clone(),
-    ];
+    );
     for coefficient in coefficients[..coefficients.len() - 1].iter().rev() {
         let previous_len = transformed.len();
         transformed.push(-transformed[previous_len - 1].clone());
@@ -2662,7 +2667,7 @@ fn unit_complement_power_coefficients(coefficients: &[Real]) -> Vec<Real> {
         }
         transformed[0] += coefficient;
     }
-    transformed
+    Ok(transformed)
 }
 
 /// Separate two strictly ordered parameters using the inner ends of their
@@ -7247,13 +7252,43 @@ mod conversion_tests {
         }
     }
 
+    /// The positive root of 2t¹⁰ = 1 maps to the lower half of the
+    /// unit interval. A failed Horner row must leave its original
+    /// selector available for an exact retry and inverse.
+    #[test]
+    fn algebraic_complement_storage() {
+        use crate::test_support::strict_parameter;
+        let mut row = vec![Real::zero(); 11];
+        row[0] = (-1).into();
+        row[10] = 2.into();
+        let root = BezierParameter2::Algebraic(strict_parameter(row, 0.into(), 1.into()));
+        let reverse = || root.unit_complement();
+        assert!(matches!(
+            crate::bezier_offset::refuse_matching_row::<Real, _>(11, 0, reverse),
+            Err(CurveError::StorageUnavailable)
+        ));
+        let reflected = reverse().unwrap();
+        let BezierParameter2::Algebraic(image) = &reflected else {
+            panic!("lost algebraic authority")
+        };
+        let expected = [1, -20, 90, -240, 420, -504, 420, -240, 90, -20, 2].map(Real::from);
+        assert_eq!(image.polynomial().coefficients(), expected);
+        let restored = reflected.unit_complement().unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_eq!(
+                restored.same_value(&root, &policy).unwrap(),
+                Classification::Decided(true)
+            );
+        }
+    }
+
     /// Reflect the selected root of 2t² = 1 into the lower half of the unit chart and check
     /// its new equation.
     #[test]
     fn algebraic_unit_complement_preserves_the_exact_singleton_root() {
         let policy = CurveContext::STRICT;
         let parameter = algebraic_parameter(&polynomial(&[-1, 0, 2]));
-        let complemented = parameter.unit_complement();
+        let complemented = parameter.unit_complement().unwrap();
         let BezierParameter2::Algebraic(complemented_algebraic) = &complemented else {
             panic!("an irrational parameter must remain algebraic")
         };
@@ -7263,7 +7298,7 @@ mod conversion_tests {
         );
         assert_eq!(complemented_algebraic.interval().start(), &Real::zero());
         assert_eq!(complemented_algebraic.interval().end(), &rational(1, 2));
-        let restored = complemented.unit_complement();
+        let restored = complemented.unit_complement().unwrap();
         assert!(decided(
             restored.same_value(&parameter, &policy).unwrap(),
             "double-complement equality"
@@ -9338,7 +9373,7 @@ mod conversion_tests {
                     let maps = [
                         (
                             "complement",
-                            Ok(Classification::Decided(parameter.unit_complement())),
+                            parameter.unit_complement().map(Classification::Decided),
                             Real::one() - &selected,
                             Real::one() - &excluded,
                         ),
@@ -9574,7 +9609,7 @@ mod conversion_tests {
                     ),
                     Some(Ordering::Equal)
                 );
-                let reversed = shared.unit_complement();
+                let reversed = shared.unit_complement().unwrap();
                 assert_eq!(
                     reversed
                         .same_value(&BezierParameter2::Exact(Real::one() - expected), &policy)

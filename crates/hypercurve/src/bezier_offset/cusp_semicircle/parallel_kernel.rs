@@ -3074,6 +3074,8 @@ impl BezierAlgebraicCuspSemicircle2 {
 
     /// Solve on the admitted finite range, retaining its boundaries in
     /// the resulting maps even when a local sign query promotes a scalar.
+    /// Undo a source reversal in the owned contact lists. Complementing a
+    /// selected boundary can fail, in which case no partial list escapes.
     fn admitted_parallel_intersections(
         &self,
         other: &BezierParallel2,
@@ -3094,113 +3096,78 @@ impl BezierAlgebraicCuspSemicircle2 {
             let normalized_range = CurveParameterRange2::new_validated(
                 range
                     .end()
-                    .unit_complement()
+                    .unit_complement()?
                     .ok_or(CurveError::InvalidCurveParameter)?,
                 range
                     .start()
-                    .unit_complement()
+                    .unit_complement()?
                     .ok_or(CurveError::InvalidCurveParameter)?,
             );
-            let normalized_incident = incident.map(BezierParallelIncidentDomain2::reversed);
-            return Ok(self
-                .parallel_intersections(
+            let normalized_incident = incident
+                .map(BezierParallelIncidentDomain2::reversed)
+                .transpose()?;
+            let mut intersections = decided!(
+                self.parallel_intersections(
                     &normalized,
                     &normalized_range,
                     normalized_incident.as_ref(),
                     policy,
-                )?
-                .map(|intersections| match intersections {
-                    BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped { contacts, overlaps } => {
-                        BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped { contacts: contacts
-                                .into_iter()
-                                .map(|contact| BezierAlgebraicCuspSemicircleParallelContact2 {
-                                    parallel_parameter: contact
-                                        .parallel_parameter
-                                        .unit_complement(),
-                                    tangent_cross_sign: contact.tangent_cross_sign.map(|sign| {
-                                        match sign {
-                                            RealSign::Positive => RealSign::Negative,
-                                            RealSign::Negative => RealSign::Positive,
-                                            RealSign::Zero => RealSign::Zero,
-                                        }
-                                    }),
-                                    location: contact.location,
-                                    correlation: contact.correlation,
-                                })
-                                .collect(), overlaps: overlaps
-                                .into_iter()
-                                .map(|overlap| {
-                                    let range = overlap.other_range();
-                                    BezierAlgebraicCuspSemicircleMappedOverlap2 {
-                                        other_range: CurveParameterRange2::new_validated(
-                                            range.end().unit_complement().expect("a mapped parallel endpoint is a scalar"),
-                                            range.start().unit_complement().expect("a mapped parallel endpoint is a scalar"),
-                                        ),
-                                        cusp_start: overlap.cusp_start_parameter(),
-                                        cusp_end: overlap.cusp_end_parameter(),
-                                        orientation: match overlap.orientation() {
-                                            CurveOverlapOrientation2::Same => {
-                                                CurveOverlapOrientation2::Reversed
-                                            }
-                                            CurveOverlapOrientation2::Reversed => {
-                                                CurveOverlapOrientation2::Same
-                                            }
-                                        },
-                                        parameter_map: overlap.parameter_map.clone(),
-                                        map_reversed: !overlap.map_reversed,
-                                    }
-                                })
-                                .collect() }
+                )?,
+                Ok
+            );
+            use crate::rational_bezier_general::negated_real_sign;
+            use BezierAlgebraicCuspSemicircleParallelIntersections2 as Hits;
+            match &mut intersections {
+                Hits::Mapped { contacts, overlaps } => {
+                    for contact in contacts {
+                        contact.parallel_parameter =
+                            contact.parallel_parameter.unit_complement()?;
+                        contact.tangent_cross_sign =
+                            contact.tangent_cross_sign.map(negated_real_sign);
                     }
-                    BezierAlgebraicCuspSemicircleParallelIntersections2::SelectedFiber { .. } => unreachable!(
-                        "rational-frame source reversal produced selected-fiber evidence"
-                    ),
-                    BezierAlgebraicCuspSemicircleParallelIntersections2::RetainedContacts(
-                        contacts,
-                    ) => BezierAlgebraicCuspSemicircleParallelIntersections2::RetainedContacts(
-                        contacts
-                            .into_iter()
-                            .map(|mut contact| {
-                                contact.other_parameter = contact
-                                    .other_parameter
-                                    .unit_complement()
-                                    .expect("a retained line parameter has a unit complement");
-                                contact.retained.tangent_cross_sign = match contact
-                                    .retained
-                                    .tangent_cross_sign
-                                {
-                                    RealSign::Positive => RealSign::Negative,
-                                    RealSign::Negative => RealSign::Positive,
-                                    RealSign::Zero => RealSign::Zero,
-                                };
-                                contact.tangent_dot_sign = match contact.tangent_dot_sign {
-                                    RealSign::Positive => RealSign::Negative,
-                                    RealSign::Negative => RealSign::Positive,
-                                    RealSign::Zero => RealSign::Zero,
-                                };
-                                contact.circle_side_of_parallel =
-                                    contact.circle_side_of_parallel.map(|side| match side {
-                                        crate::classify::LineSide::Left => {
-                                            crate::classify::LineSide::Right
-                                        }
-                                        crate::classify::LineSide::Right => {
-                                            crate::classify::LineSide::Left
-                                        }
-                                        crate::classify::LineSide::On => {
-                                            crate::classify::LineSide::On
-                                        }
-                                    });
-                                contact
-                            })
-                            .collect(),
-                    ),
-                    BezierAlgebraicCuspSemicircleParallelIntersections2::CoincidentCircleComponent => {
-                        BezierAlgebraicCuspSemicircleParallelIntersections2::CoincidentCircleComponent
+                    for overlap in overlaps {
+                        let range = overlap.other_range();
+                        overlap.other_range = CurveParameterRange2::new_validated(
+                            range
+                                .end()
+                                .unit_complement()?
+                                .ok_or(CurveError::InvalidCurveParameter)?,
+                            range
+                                .start()
+                                .unit_complement()?
+                                .ok_or(CurveError::InvalidCurveParameter)?,
+                        );
+                        overlap.orientation = match overlap.orientation {
+                            CurveOverlapOrientation2::Same => CurveOverlapOrientation2::Reversed,
+                            CurveOverlapOrientation2::Reversed => CurveOverlapOrientation2::Same,
+                        };
+                        overlap.map_reversed = !overlap.map_reversed;
                     }
-                    BezierAlgebraicCuspSemicircleParallelIntersections2::DegenerateProjection => {
-                        BezierAlgebraicCuspSemicircleParallelIntersections2::DegenerateProjection
+                }
+                Hits::SelectedFiber { .. } => {
+                    unreachable!("rational-frame source reversal produced selected-fiber evidence")
+                }
+                Hits::RetainedContacts(contacts) => {
+                    use crate::classify::LineSide;
+                    for contact in contacts {
+                        contact.other_parameter = contact
+                            .other_parameter
+                            .unit_complement()?
+                            .ok_or(CurveError::InvalidCurveParameter)?;
+                        contact.retained.tangent_cross_sign =
+                            negated_real_sign(contact.retained.tangent_cross_sign);
+                        contact.tangent_dot_sign = negated_real_sign(contact.tangent_dot_sign);
+                        contact.circle_side_of_parallel =
+                            contact.circle_side_of_parallel.map(|side| match side {
+                                LineSide::Left => LineSide::Right,
+                                LineSide::Right => LineSide::Left,
+                                LineSide::On => LineSide::On,
+                            });
                     }
-                }));
+                }
+                Hits::CoincidentCircleComponent | Hits::DegenerateProjection => {}
+            }
+            return Ok(Classification::Decided(intersections));
         }
         let domain = CurveParameterDomain2::new(
             range,

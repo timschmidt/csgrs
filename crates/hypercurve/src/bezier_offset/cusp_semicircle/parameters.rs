@@ -5192,7 +5192,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     second_parameter.clone()
                 } else {
                     second_parameter
-                        .unit_complement()
+                        .unit_complement()?
                         .ok_or(CurveError::InvalidCurveParameter)?
                 };
                 match first_parameter.same_value(&second_parameter, policy)? {

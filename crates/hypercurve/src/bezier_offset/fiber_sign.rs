@@ -1677,7 +1677,10 @@ pub(crate) fn algebraic_selected_correlated_predicate_sign(
     // diagonal before interval or common-fiber replay so exact zero predicates
     // cannot be mistaken for an identically-zero independent fiber.
     if cusp_parameter == other_parameter {
-        let diagonal = bivariate_substitute_second_equal_first(predicate);
+        let diagonal = decided!(
+            coefficient_storage(bivariate_substitute_second_equal_first(predicate)),
+            Ok
+        );
         return match cusp_parameter {
             BezierParameter2::Exact(parameter) => {
                 Ok(
@@ -2107,7 +2110,10 @@ pub(super) fn sign_at_admitted_fiber_root(
             "retained-diagonal-identity",
         );
         return signed_coefficients_at_parameter(
-            &bivariate_substitute_second_equal_first(predicate),
+            &decided!(
+                coefficient_storage(bivariate_substitute_second_equal_first(predicate)),
+                Ok
+            ),
             &retained_parameter,
             policy,
         );
@@ -2149,11 +2155,14 @@ pub(super) fn sign_at_admitted_fiber_root(
             BezierParameter2::Algebraic(parameter) => parameter,
             BezierParameter2::Exact(value) => return sign_at_exact_retained(&value, &latest),
         };
-        let restricted = predicate.substitute_affine(
-            &(retained_refined.interval().end() - retained_refined.interval().start()),
-            retained_refined.interval().start(),
-            &(&latest.upper - &latest.lower),
-            &latest.lower,
+        let restricted = decided!(
+            coefficient_storage(predicate.substitute_affine(
+                &(retained_refined.interval().end() - retained_refined.interval().start()),
+                retained_refined.interval().start(),
+                &(&latest.upper - &latest.lower),
+                &latest.lower,
+            )),
+            Ok
         );
         if let Some(sign) =
             bivariate_unit_square_strict_bernstein_sign(&restricted, &CurveContext::STRICT)?
@@ -2314,7 +2323,10 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
         return first.predicate_sign(
             &bivariate_outer_product(
                 &[Real::one()],
-                &bivariate_substitute_second_equal_first(predicate),
+                &decided!(
+                    coefficient_storage(bivariate_substitute_second_equal_first(predicate)),
+                    Ok
+                ),
             ),
             policy,
         );
@@ -2361,11 +2373,14 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
             old_first == &refined_first && old_second == &refined_second
         });
         previous = Some((refined_first.clone(), refined_second.clone()));
-        let restricted = predicate.substitute_affine(
-            &(&refined_first.root().upper - &refined_first.root().lower),
-            &refined_first.root().lower,
-            &(&refined_second.root().upper - &refined_second.root().lower),
-            &refined_second.root().lower,
+        let restricted = decided!(
+            coefficient_storage(predicate.substitute_affine(
+                &(&refined_first.root().upper - &refined_first.root().lower),
+                &refined_first.root().lower,
+                &(&refined_second.root().upper - &refined_second.root().lower),
+                &refined_second.root().lower,
+            )),
+            Ok
         );
         if let Some(sign) = bivariate_unit_square_strict_bernstein_sign(&restricted, strict)? {
             return Ok(Classification::Decided(sign));
@@ -2652,11 +2667,14 @@ pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
             steps = next_steps(steps)?;
             continue;
         }
-        let restricted_source = source_incidence.substitute_affine(
-            &(alpha.interval().end() - alpha.interval().start()),
-            alpha.interval().start(),
-            &(&source.root().upper - &source.root().lower),
-            &source.root().lower,
+        let restricted_source = decided!(
+            coefficient_storage(source_incidence.substitute_affine(
+                &(alpha.interval().end() - alpha.interval().start()),
+                alpha.interval().start(),
+                &(&source.root().upper - &source.root().lower),
+                &source.root().lower,
+            )),
+            Ok
         );
         let source_lower = univariate_unit_interval_strict_bernstein_sign(
             &bivariate_specialize_second(&restricted_source, &Real::zero()),
@@ -3007,11 +3025,14 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
             }
             previous = Some((alpha.clone(), source.clone(), image.clone()));
 
-            let restricted_incidence = projected_incidence.substitute_affine(
-                &(&source.root().upper - &source.root().lower),
-                &source.root().lower,
-                &(&image.root().upper - &image.root().lower),
-                &image.root().lower,
+            let restricted_incidence = decided!(
+                coefficient_storage(projected_incidence.substitute_affine(
+                    &(&source.root().upper - &source.root().lower),
+                    &source.root().lower,
+                    &(&image.root().upper - &image.root().lower),
+                    &image.root().lower,
+                )),
+                Ok
             );
             if bivariate_unit_square_strict_bernstein_sign(&restricted_incidence, strict)?.is_some()
             {
@@ -3046,11 +3067,14 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
                 continue;
             }
 
-            let source_incidence = source.data.authority.data.incidence.substitute_affine(
-                &(alpha.interval().end() - alpha.interval().start()),
-                alpha.interval().start(),
-                &(&source.root().upper - &source.root().lower),
-                &source.root().lower,
+            let source_incidence = decided!(
+                coefficient_storage(source.data.authority.data.incidence.substitute_affine(
+                    &(alpha.interval().end() - alpha.interval().start()),
+                    alpha.interval().start(),
+                    &(&source.root().upper - &source.root().lower),
+                    &source.root().lower,
+                )),
+                Ok
             );
             let source_lower = univariate_unit_interval_strict_bernstein_sign(
                 &bivariate_specialize_second(&source_incidence, &Real::zero()),

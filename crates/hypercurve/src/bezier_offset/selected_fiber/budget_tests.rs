@@ -289,6 +289,8 @@ fn selected_image_helpers_stop_on_exhaustion_and_retry_with_exact_saturation_evi
 }
 
 /// Exercise authority reuse, policy receipts and retry after import or refinement is denied.
+/// Refinement consumes the original selection's certainty inside its own
+/// observation. A later construction on this thread keeps its prior policy.
 #[test]
 fn selected_field_import_reuses_one_authority_after_budget_retry_and_refinement() {
     use crate::bezier_offset::selected_field_fiber;
@@ -322,7 +324,14 @@ fn selected_field_import_reuses_one_authority_after_budget_retry_and_refinement(
         );
         let values = selected_field_fiber(&parameter, &policy).unwrap();
         let clone = parameter.clone();
-        let Classification::Decided(refined) = parameter.refined(2, &policy).unwrap() else {
+        let prior = policy.retained_object_policy();
+        let refinement = crate::policy::resolve_certified_operation(&policy, |attempt| {
+            parameter.refined(2, attempt)
+        })
+        .unwrap();
+        assert_eq!(refinement.certainty, construction.certainty);
+        assert_eq!(policy.retained_object_policy(), prior);
+        let Classification::Decided(refined) = refinement.value else {
             panic!("a valid fiber refinement must complete");
         };
         for source in [&parameter, &clone, &refined] {
@@ -356,7 +365,7 @@ fn selected_field_import_reuses_one_authority_after_budget_retry_and_refinement(
             let reused = selected_field_fiber(&parameter, &opposite).unwrap();
             assert!(reused[0].field().shares_authority(values[0].field()));
         }
-        let translated = parameter.translated(&Real::one());
+        let translated = parameter.translated(&Real::one()).unwrap();
         let translated = selected_field_fiber(&translated, &policy).unwrap();
         let [original, translated] = field::joined(&values[1], &translated[1], &policy).unwrap();
         assert_eq!(
@@ -659,7 +668,7 @@ fn selected_fiber_charts_preserve_qualified_source() {
         )
     })
     .value;
-    let complement = resolve_certified_value(&policy, |_| source.unit_complement()).value;
+    let complement = resolve_certified_value(&policy, |_| source.unit_complement().unwrap()).value;
     assert_eq!(complement.represented_value(), Some(&fraction(3, 4)));
     assert!(matches!(
         complement.validate_policy(&CurveContext::STRICT),
@@ -837,7 +846,8 @@ fn selected_fiber_diagonal_proof_retries_after_work_refusal() {
 }
 
 /// An authorized endpoint does not authorize an independently built
-/// fiber, a new observation or a later call after unwinding.
+/// fiber or a new observation. Check restoration after a typed failure
+/// on every target and after a panic on unwinding targets.
 #[test]
 fn selected_endpoint_charges_are_scoped_to_the_owning_projection() {
     use crate::policy::resolve_certified_value;
@@ -871,15 +881,27 @@ fn selected_endpoint_charges_are_scoped_to_the_owning_projection() {
             let nested = resolve_certified_value(attempt, |_| query(&first));
             assert_eq!(nested.value, refused);
             assert_eq!(nested.certainty, crate::CurveCertainty::Certified);
-            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                with_admitted_fibers::<()>(&range(second.clone()), None, attempt, || {
-                    assert_eq!(query(&second), greater);
-                    assert_eq!(query(&first), refused);
-                    panic!("end inner projection");
-                })
-            }));
-            let panic = unwound.unwrap_err();
-            assert_eq!(panic.downcast_ref::<&str>(), Some(&"end inner projection"));
+            let failed = with_admitted_fibers::<()>(&range(second.clone()), None, attempt, || {
+                assert_eq!(query(&second), greater);
+                assert_eq!(query(&first), refused);
+                Err(CurveError::StorageUnavailable)
+            });
+            assert!(matches!(failed, Err(CurveError::StorageUnavailable)));
+            assert_eq!(query(&first), greater);
+            assert_eq!(query(&second), refused);
+            #[cfg(panic = "unwind")]
+            {
+                let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    with_admitted_fibers::<()>(&range(second.clone()), None, attempt, || {
+                        assert_eq!(query(&second), greater);
+                        assert_eq!(query(&first), refused);
+                        panic!("end inner projection");
+                    })
+                }));
+                let panic = unwound.unwrap_err();
+                assert_eq!(panic.downcast_ref::<&str>(), Some(&"end inner projection"));
+            }
+
             assert_eq!(query(&first), greater);
             assert_eq!(query(&second), refused);
             Ok(Classification::Decided(()))
@@ -929,7 +951,7 @@ fn selected_scalar_sign_storage() {
             },
         );
         assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
-        let reversed = parameter.unit_complement().unwrap();
+        let reversed = parameter.unit_complement().unwrap().unwrap();
         let retry = crate::policy::resolve_certified_value(&policy, |attempt| {
             [&parameter, &reversed].map(|u| decided_ok(u.polynomial_sign(&coefficients, attempt)))
         });
@@ -972,5 +994,92 @@ fn selected_scalar_chart_dispatch() {
         ] {
             assert_eq!(trace.path_count("hypercurve", operation, path), 1, "{path}");
         }
+    }
+}
+
+/// A refused coefficient row cannot certify u = α or disprove it.
+/// The next proof must see a cold slot. Once cached, the same proof
+/// can be read by a clone without rebuilding the diagonal.
+#[test]
+fn diagonal_proof_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let selected = selected_parameter(&policy);
+        let authority = &selected.data.authority;
+        assert_eq!(
+            refuse_matching_row::<Real, _>(4, 0, || authority.parameter_diagonal_identity()),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert!(
+            authority
+                .data
+                .incidence_has_parameter_diagonal
+                .get()
+                .is_none()
+        );
+        assert_eq!(
+            authority.clone().parameter_diagonal_identity(),
+            Classification::Decided(true)
+        );
+        assert_eq!(
+            authority.data.incidence_has_parameter_diagonal.get(),
+            Some(&true)
+        );
+        assert_eq!(
+            k06_selected_field_bench::matching_rows::<Real>(4, || {
+                assert_eq!(
+                    authority.parameter_diagonal_identity(),
+                    Classification::Decided(true)
+                );
+            }),
+            0
+        );
+    }
+}
+
+/// Reverse the positive root of 2u² = 1 without losing the second
+/// solution of its incidence at −1. Refusal cannot authorize an
+/// alternate scalar chart. The retry selects 1−u and reverses back.
+#[test]
+fn selected_chart_storage() {
+    use crate::bezier_offset::refuse_matching_row as deny;
+    use crate::test_support::decided_ok;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = selected_parameter(&policy);
+        let parameter = CurveParameter2::from_selected_fiber(source.clone());
+        let reverse = || parameter.unit_complement();
+        for skip in 0..2 {
+            assert!(matches!(
+                deny::<Vec<Real>, _>(2, skip, reverse),
+                Err(CurveError::StorageUnavailable)
+            ));
+        }
+        assert!(matches!(
+            deny::<Real, _>(4, 0, || source.translated(&Real::one())),
+            Err(CurveError::StorageUnavailable)
+        ));
+        let map = || {
+            source
+                .affine_image_unbounded(&(-1).into(), &Real::one(), &policy)
+                .unwrap()
+        };
+        assert!(matches!(
+            deny::<Real, _>(4, 0, map),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let reversed = reverse().unwrap().unwrap();
+        let restored = reversed.unit_complement().unwrap().unwrap();
+        let retry = crate::policy::resolve_certified_value(&policy, |attempt| {
+            assert!(decided_ok(parameter.same_value(&restored, attempt)));
+            assert_eq!(
+                decided_ok(reversed.polynomial_sign(&[1, -4, 2].map(Real::from), attempt)),
+                RealSign::Zero
+            );
+            assert_eq!(
+                decided_ok(reversed.polynomial_sign(&[1, -2].map(Real::from), attempt)),
+                RealSign::Positive
+            );
+        });
+        assert_eq!(retry.certainty, crate::CurveCertainty::Certified);
     }
 }

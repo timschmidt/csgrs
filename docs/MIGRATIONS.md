@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve diagonal restrictions and affine maps (2026-12-27)
+
+Handle `TryReserveError` before testing a coefficient or choosing
+another chart. The following operations now return `Result`.
+
+| Operation | Value on success |
+| --- | --- |
+| `bivariate_substitute_second_equal_first(&p)?` | Coefficients of `P(s,s)` |
+| `bivariate_substitute_second_equal_one_minus_first(&p)?` | Coefficients of `P(s,1−s)` |
+| `bivariate_complement_second_parameter(&p)?` | Bivariate grid for `P(s,1−t)` |
+| `p.substitute_affine(&a,&b,&c,&d)?` | Bivariate grid for `P(ax+b,cy+d)` |
+
+The first two operations restrict the parameters to a line. Use the
+third when reversing one axis of an independent pair. A refused
+restriction leaves the relation undecided, including when a retry
+would prove that all coefficients vanish.
+
 ## Hypersolve polynomial chart storage (2026-12-27)
 
 Replace `bivariate_projective_second_parameter(&p, &n, &d)` with

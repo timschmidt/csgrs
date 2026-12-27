@@ -496,3 +496,56 @@ fn exchanged_lift_storage() {
         assert_eq!(sign(), Classification::Decided(RealSign::Negative));
     }
 }
+
+/// Equal selectors restrict 1 + 3t⁶ − s¹⁰ to a single parameter.
+/// A failed diagonal cannot fall through to independent replay.
+/// At the selected cube root of 1/2 the value is positive.
+#[test]
+fn correlated_diagonal_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    let (_, x, _) = fixture();
+    let incidence = crate::test_support::bivariate(&[&[0, 1], &[-1]]);
+    let query = crate::test_support::bivariate(&[
+        &[1, 0, 0, 0, 0, 0, 3],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[-1],
+    ]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let sign = || {
+            algebraic_selected_correlated_predicate_sign(&incidence, &query, &x, &x, &policy)
+                .unwrap()
+        };
+        assert_eq!(
+            refuse_matching_row::<Real, _>(11, 0, sign),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(sign(), Classification::Decided(RealSign::Positive));
+    }
+}
+
+/// On a reflected pair, (s+t−1)(1+s⁷) vanishes. A refused final
+/// restriction must survive both the box search and algebraic replay.
+#[test]
+fn reflected_diagonal_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    let (_, x, _) = fixture();
+    let y = x.unit_complement().unwrap();
+    let query =
+        crate::test_support::bivariate(&[&[-1, 1], &[1], &[], &[], &[], &[], &[], &[-1, 1], &[1]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let sign = || signed_bivariate_at_parameter_pair(&query, &x, &y, &policy).unwrap();
+        assert_eq!(
+            refuse_matching_row::<Real, _>(10, 0, sign),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(sign(), Classification::Decided(RealSign::Zero));
+    }
+}

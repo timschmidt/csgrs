@@ -1466,38 +1466,47 @@ mod principal_context_tests {
     use super::*;
 
     /// Explicit policy changes, nested strict calls and preview adapters must
-    /// preserve a strict requirement until unwinding restores the outer preview.
+    /// retain strict topology and restore the preview after return.
+    /// On unwinding targets the same guards must survive a panic.
     #[test]
     fn strict_topology_survives_nested_requests_and_restores_preview_on_unwind() {
         let preview = CurvePreviewOptions::try_approximate_512(2.0, 0.5).unwrap();
         preview.evaluate(|| {
             let before = principal_context();
             assert!(before.permits_approximate_512() && before.is_edge_preview());
-            let unwind = std::panic::catch_unwind(|| {
+            let verify_nested = || {
                 with_strict_topology(|| {
+                    let checked =
+                        evaluate_under(hyperlimit::PredicatePolicy::APPROXIMATE_512, || {
+                            preview.evaluate(|| {
+                                assert_eq!(principal_context(), CurveContext::STRICT);
+                                assert!(preview_tolerance().is_none());
+                                assert!(
+                                    !CurveContext::APPROXIMATE_512
+                                        .consume_certainty(CurveCertainty::Approximate512Consumed)
+                                );
+                            })
+                        });
+                    assert!(checked.is_certified());
+                });
+                assert_eq!(principal_context(), CurveContext::STRICT);
+            };
+            with_strict_topology(verify_nested);
+            assert_eq!(principal_context(), before);
+            assert_eq!(preview_tolerance(), Some(preview.tolerance));
+            #[cfg(panic = "unwind")]
+            {
+                let unwind = std::panic::catch_unwind(|| {
                     with_strict_topology(|| {
-                        let checked =
-                            evaluate_under(hyperlimit::PredicatePolicy::APPROXIMATE_512, || {
-                                preview.evaluate(|| {
-                                    assert_eq!(principal_context(), CurveContext::STRICT);
-                                    assert!(preview_tolerance().is_none());
-                                    assert!(
-                                        !CurveContext::APPROXIMATE_512.consume_certainty(
-                                            CurveCertainty::Approximate512Consumed
-                                        )
-                                    );
-                                })
-                            });
-                        assert!(checked.is_certified());
-                    });
-                    assert_eq!(principal_context(), CurveContext::STRICT);
-                    panic!("unwind the strict topology scope");
-                })
-            });
-            assert_eq!(
-                unwind.unwrap_err().downcast_ref::<&str>(),
-                Some(&"unwind the strict topology scope")
-            );
+                        verify_nested();
+                        panic!("unwind the strict topology scope");
+                    })
+                });
+                assert_eq!(
+                    unwind.unwrap_err().downcast_ref::<&str>(),
+                    Some(&"unwind the strict topology scope")
+                );
+            }
             assert_eq!(principal_context(), before);
             assert!(before.permits_approximate_512());
             assert_eq!(preview_tolerance(), Some(preview.tolerance));

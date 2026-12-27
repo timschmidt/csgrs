@@ -189,13 +189,21 @@ pub fn polynomial_powers(
     polynomial: &[Real],
     maximum: usize,
 ) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut powers = power_table_with_unit(maximum)?;
+    for power in 1..=maximum {
+        powers.push(power_product(&powers[power - 1], polynomial)?);
+    }
+    Ok(powers)
+}
+
+/// Reserve all rows through `maximum` and install the constant one.
+/// A saturated count exceeds the addressable table size and fails
+/// before constructing the unit.
+fn power_table_with_unit(maximum: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
     let mut powers = reserved_row(maximum.saturating_add(1))?;
     let mut unit = reserved_row(1)?;
     unit.push(Real::one());
     powers.push(unit);
-    for power in 1..=maximum {
-        powers.push(power_product(&powers[power - 1], polynomial)?);
-    }
     Ok(powers)
 }
 
@@ -243,8 +251,16 @@ pub fn bivariate_specialize_second(polynomial: &BivariatePolynomial, value: &Rea
         .collect()
 }
 
-/// Restricts a bivariate polynomial to the diagonal `second = first`.
-pub fn bivariate_substitute_second_equal_first(polynomial: &BivariatePolynomial) -> Vec<Real> {
+/// Return the ascending coefficients of `P(x,x)`. Sum entries with
+/// equal total power in row order. The last stored total power sets
+/// the length even when its coefficient cancels. A grid with no slots
+/// gives a single zero. A refused row returns no coefficients.
+///
+/// The caller must establish that both coordinates select the same
+/// value before using this restriction to decide a sign.
+pub fn bivariate_substitute_second_equal_first(
+    polynomial: &BivariatePolynomial,
+) -> Result<Vec<Real>, TryReserveError> {
     let degree = polynomial
         .coefficients
         .iter()
@@ -256,43 +272,32 @@ pub fn bivariate_substitute_second_equal_first(polynomial: &BivariatePolynomial)
         })
         .max()
         .unwrap_or(0);
-    let mut coefficients = vec![Real::zero(); degree + 1];
+    let mut coefficients = zero_power_row(degree + 1)?;
     for (first, row) in polynomial.coefficients.iter().enumerate() {
         for (second, coefficient) in row.iter().enumerate() {
             coefficients[first + second] += coefficient;
         }
     }
-    coefficients
+    Ok(coefficients)
 }
 
-/// Restricts a bivariate polynomial to `second = 1 - first`.
+/// Return `P(x,1−x)` in ascending powers. This identifies the two
+/// parameters on a line. To reverse the second coordinate while keeping
+/// two free variables, use [`bivariate_complement_second_parameter`].
+/// The output has the same padding as an affine restriction. A refused
+/// power table, power row or output row discards the entire result.
 pub fn bivariate_substitute_second_equal_one_minus_first(
     polynomial: &BivariatePolynomial,
-) -> Vec<Real> {
-    let second_degree = polynomial
-        .coefficients
-        .iter()
-        .map(|row| row.len().saturating_sub(1))
-        .max()
-        .unwrap_or(0);
-    let mut complement_powers = Vec::with_capacity(second_degree + 1);
-    complement_powers.push(vec![Real::one()]);
-    for degree in 1..=second_degree {
-        complement_powers.push(polynomial_multiply(
-            &complement_powers[degree - 1],
+) -> Result<Vec<Real>, TryReserveError> {
+    let degree = second_storage_degree(polynomial);
+    let mut powers = power_table_with_unit(degree)?;
+    for power in 1..=degree {
+        powers.push(power_product(
+            &powers[power - 1],
             &[Real::one(), Real::from(-1_i8)],
-        ));
+        )?);
     }
-    let degree = polynomial.coefficients.len().saturating_sub(1) + second_degree;
-    let mut coefficients = vec![Real::zero(); degree + 1];
-    for (first, row) in polynomial.coefficients.iter().enumerate() {
-        for (second, coefficient) in row.iter().enumerate() {
-            for (power, factor) in complement_powers[second].iter().enumerate() {
-                coefficients[first + power] += coefficient * factor;
-            }
-        }
-    }
-    coefficients
+    restrict_with_affine_powers(polynomial, &powers)
 }
 
 /// Restricts a bivariate polynomial to `second = offset + scale * first`.
@@ -304,14 +309,33 @@ pub fn bivariate_substitute_second_equal_affine_first(
     scale: &Real,
     offset: &Real,
 ) -> Result<Vec<Real>, TryReserveError> {
-    let second_degree = polynomial
+    let powers = polynomial_powers(
+        &[offset.clone(), scale.clone()],
+        second_storage_degree(polynomial),
+    )?;
+    restrict_with_affine_powers(polynomial, &powers)
+}
+
+/// Largest stored second power, including high zeros. Use zero when
+/// there are no slots so the constant power remains available.
+fn second_storage_degree(polynomial: &BivariatePolynomial) -> usize {
+    polynomial
         .coefficients
         .iter()
-        .map(|row| row.len().saturating_sub(1))
+        .map(Vec::len)
         .max()
-        .unwrap_or(0);
-    let affine_powers = polynomial_powers(&[offset.clone(), scale.clone()], second_degree)?;
-    let degree = polynomial.coefficients.len().saturating_sub(1) + second_degree;
+        .unwrap_or(0)
+        .saturating_sub(1)
+}
+
+/// Accumulate `x^i (a + bx)^j` in source order. The table contains
+/// every power through the stored second degree, including the unit.
+/// Failure to reserve the full sum of the two degree bounds is terminal.
+fn restrict_with_affine_powers(
+    polynomial: &BivariatePolynomial,
+    affine_powers: &[Vec<Real>],
+) -> Result<Vec<Real>, TryReserveError> {
+    let degree = polynomial.coefficients.len().saturating_sub(1) + (affine_powers.len() - 1);
     let mut coefficients = zero_power_row(degree + 1)?;
     for (first, row) in polynomial.coefficients.iter().enumerate() {
         for (second, coefficient) in row.iter().enumerate() {
@@ -762,10 +786,13 @@ pub fn polynomial_power(coefficients: &[Real], exponent: usize) -> Vec<Real> {
     result
 }
 
-/// Substitutes `t -> 1 - t` in the second parameter.
+/// Return `P(s,1−t)`, keeping both parameters independent. The affine
+/// pullback trims structurally zero tails and propagates a refused
+/// coefficient table or row. Reversing traversal and selector data
+/// remains the caller's responsibility.
 pub fn bivariate_complement_second_parameter(
     polynomial: &BivariatePolynomial,
-) -> BivariatePolynomial {
+) -> Result<BivariatePolynomial, TryReserveError> {
     polynomial.substitute_affine(
         &Real::one(),
         &Real::zero(),
@@ -1073,12 +1100,7 @@ pub fn bivariate_on_parameter_lift_cleared(
             &swapped
         }
     };
-    let lifted_degree = polynomial
-        .coefficients
-        .iter()
-        .map(|row| row.len().saturating_sub(1))
-        .max()
-        .unwrap_or(0);
+    let lifted_degree = second_storage_degree(polynomial);
     let numerator_powers = polynomial_powers(&map.numerator_coefficients, lifted_degree)?;
     let denominator_powers = polynomial_powers(&map.denominator_coefficients, lifted_degree)?;
     let retained_degree = polynomial.coefficients.len().saturating_sub(1);
@@ -1230,9 +1252,9 @@ mod tests {
     fn substitutions_and_products_are_exact() {
         let p = BivariatePolynomial::new(vec![vec![r(1), r(3)], vec![r(2), r(4)]]);
         let s = r(3);
-        let diagonal = bivariate_substitute_second_equal_first(&p);
+        let diagonal = bivariate_substitute_second_equal_first(&p).unwrap();
         assert_eq!(Real::eval_poly(&diagonal, &s), evaluate(&p, &s, &s));
-        let complement = bivariate_substitute_second_equal_one_minus_first(&p);
+        let complement = bivariate_substitute_second_equal_one_minus_first(&p).unwrap();
         assert_eq!(
             Real::eval_poly(&complement, &s),
             evaluate(&p, &s, &(Real::one() - &s))
@@ -1278,7 +1300,7 @@ mod tests {
         );
         assert_eq!(evaluate(&ds, &s, &t), r(2) + r(4) * &t);
         assert_eq!(evaluate(&dt, &s, &t), r(3) + r(4) * &s);
-        let complement = bivariate_complement_second_parameter(&p);
+        let complement = bivariate_complement_second_parameter(&p).unwrap();
         assert_eq!(
             evaluate(&complement, &s, &t),
             evaluate(&p, &s, &(Real::one() - &t))

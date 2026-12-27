@@ -1304,19 +1304,22 @@ pub(super) fn bivariate_unit_square_has_strict_bernstein_sign(
 
 /// Pull the polynomial back to the unit square by the two affine interval charts.
 /// A represented point has zero chart scale and specializes its axis exactly.
+/// A refused pullback is a storage error even if a later box might separate.
 pub(super) fn bivariate_restrict_to_parameter_box(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
-) -> BivariatePolynomial {
+) -> CurveResult<BivariatePolynomial> {
     let first = real_interval_from_parameter(first_parameter);
     let second = real_interval_from_parameter(second_parameter);
-    polynomial.substitute_affine(
-        &(&first.upper - &first.lower),
-        &first.lower,
-        &(&second.upper - &second.lower),
-        &second.lower,
-    )
+    polynomial
+        .substitute_affine(
+            &(&first.upper - &first.lower),
+            &first.lower,
+            &(&second.upper - &second.lower),
+            &second.lower,
+        )
+        .map_err(|_| CurveError::StorageUnavailable)
 }
 
 /// Seek a nonzero sign over the entire closed fiber range at a selected first
@@ -1342,11 +1345,14 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
                 .map(|bounds| bounds.map(|(_, [lower, upper])| [lower.clone(), upper.clone()]))
         };
         let [fiber_lower, fiber_upper] = decided!(envelope(fiber_range)?, Ok);
-        let restricted = polynomial.substitute_affine(
-            &(retained.interval().end() - retained.interval().start()),
-            retained.interval().start(),
-            &(&fiber_upper - &fiber_lower),
-            &fiber_lower,
+        let restricted = decided!(
+            coefficient_storage(polynomial.substitute_affine(
+                &(retained.interval().end() - retained.interval().start()),
+                retained.interval().start(),
+                &(&fiber_upper - &fiber_lower),
+                &fiber_lower,
+            )),
+            Ok
         );
         if bivariate_unit_square_has_strict_bernstein_sign(&restricted, policy)? {
             return Ok(Decided(true));
@@ -1362,11 +1368,14 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         }
         let refined = CurveParameterRange2::new_validated(endpoints.remove(0), endpoints.remove(0));
         let [fiber_lower, fiber_upper] = decided!(envelope(&refined)?, Ok);
-        let restricted = polynomial.substitute_affine(
-            &Real::one(),
-            &Real::zero(),
-            &(&fiber_upper - &fiber_lower),
-            &fiber_lower,
+        let restricted = decided!(
+            coefficient_storage(polynomial.substitute_affine(
+                &Real::one(),
+                &Real::zero(),
+                &(&fiber_upper - &fiber_lower),
+                &fiber_lower,
+            )),
+            Ok
         );
         let fiber_degree = restricted
             .coefficients
@@ -1579,7 +1588,7 @@ pub(super) fn bivariate_parameter_box_strict_sign(
         return Ok(Some(sign));
     }
     bivariate_unit_square_strict_bernstein_sign(
-        &bivariate_restrict_to_parameter_box(polynomial, first_parameter, second_parameter),
+        &bivariate_restrict_to_parameter_box(polynomial, first_parameter, second_parameter)?,
         policy,
     )
 }
@@ -1706,9 +1715,9 @@ pub(super) fn projected_bivariate_parameter_pair_has_box_root(
         policy,
         |first_parameter, second_parameter| {
             let restricted_first =
-                bivariate_restrict_to_parameter_box(first, first_parameter, second_parameter);
+                bivariate_restrict_to_parameter_box(first, first_parameter, second_parameter)?;
             let restricted_second =
-                bivariate_restrict_to_parameter_box(second, first_parameter, second_parameter);
+                bivariate_restrict_to_parameter_box(second, first_parameter, second_parameter)?;
             Ok(
                 bivariate_unit_square_has_preconditioned_poincare_miranda_root(
                     &restricted_first,
@@ -5571,12 +5580,13 @@ impl BezierParallelIncidentDomain2 {
 
     /// Transport the entire domain through t ↦ 1 − t, reversing the ray and
     /// complementing the isolator, anchor and barrier. Construction admits only scalar endpoints.
-    pub(super) fn reversed(&self) -> Self {
-        Self {
+    /// A failed endpoint pullback withholds the entire reversed domain.
+    pub(super) fn reversed(&self) -> CurveResult<Self> {
+        Ok(Self {
             endpoint: self
                 .endpoint
-                .unit_complement()
-                .expect("an analytic incident endpoint has a source-parameter complement"),
+                .unit_complement()?
+                .ok_or(CurveError::InvalidCurveParameter)?,
             bridge: self
                 .bridge
                 .as_ref()
@@ -5590,8 +5600,12 @@ impl BezierParallelIncidentDomain2 {
                     BezierParameterRayDirection2::Decreasing
                 }
             },
-            barrier: self.barrier.as_ref().map(BezierParameter2::unit_complement),
-        }
+            barrier: self
+                .barrier
+                .as_ref()
+                .map(BezierParameter2::unit_complement)
+                .transpose()?,
+        })
     }
 
     /// Enlarges an authored retained range only through the certified
@@ -6457,7 +6471,7 @@ pub(super) fn bivariate_compose_incident_parameter(
 
 /// Pull an equation or sign selector back along both compact charts, first axis then second.
 /// Identity charts borrow the original. Preserve sign uncertainty on a
-/// failed trim and storage uncertainty from either incident substitution.
+/// failed trim and storage uncertainty from either affine or incident substitution.
 pub(super) fn transform_parameter_component_chart_polynomial<'a>(
     polynomial: &'a BivariatePolynomial,
     first_chart: ParameterComponentChart2<'_>,
@@ -6485,6 +6499,7 @@ pub(super) fn transform_parameter_component_chart_polynomial<'a>(
                         &mapping.offset,
                     ),
                 };
+                let polynomial = decided!(coefficient_storage(polynomial));
                 let Some(trimmed) = bivariate_trim_exact(polynomial) else {
                     return Classification::Uncertain(UncertaintyReason::RealSign);
                 };

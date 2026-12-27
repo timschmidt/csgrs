@@ -1945,8 +1945,8 @@ impl BezierParallel2 {
         Ok(
             match self.affine_fixed_distance_parameter_delta(setback, policy)? {
                 Classification::Decided(Some(delta)) => Classification::Decided(Some([
-                    center.translated(&(-delta.clone())),
-                    center.translated(&delta),
+                    center.translated(&(-delta.clone()))?,
+                    center.translated(&delta)?,
                 ])),
                 Classification::Decided(None) => Classification::Decided(None),
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
@@ -2394,8 +2394,8 @@ impl BezierParallel2 {
                 };
                 let mut retained = Vec::with_capacity(2);
                 for candidate in [
-                    center.translated(&(-delta.clone())),
-                    center.translated(&delta),
+                    center.translated(&(-delta.clone()))?,
+                    center.translated(&delta)?,
                 ] {
                     let candidate = CurveParameter2::from_selected_fiber(candidate);
                     match CurveParameterDomain2::new(isolation_range, None)
