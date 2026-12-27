@@ -208,12 +208,12 @@ fn endpoint_replay() {
     assert_eq!(decided_ok(query()), [p(1, 0).into(), p(3, 0).into()]);
 }
 
-/// The source chord is the bottom of the square. Reject a missing loop
-/// vector or fragment list before changing ray algorithms. A retry still
-/// omits the origin and counts exactly one crossing of the top.
+/// The source chord is the bottom of the square. Refuse the selected
+/// weight sign, per-loop counts, fragment evaluators or incidence mask.
+/// A retry still omits the origin and counts one crossing of the top.
 #[test]
 fn side_ray_storage_retry() {
-    use crate::storage::with_refused_workspace;
+    use crate::storage::{refuse_workspace_for, with_refused_workspace};
     let region = square(false);
     let selected = CurvePoint2::from(origin(0));
     let midpoint = CurvePoint2::from(p(2, 0));
@@ -238,6 +238,23 @@ fn side_ray_storage_retry() {
                 .unwrap()
             };
             assert_eq!(decided_ok(ray()), [1]);
+            for refused in [
+                refuse_workspace_for::<i32, _>(1, ray),
+                refuse_workspace_for::<AlgebraicRayRetainedFragment2, _>(4, ray),
+                if matches!(point.0, CurvePointData2::Algebraic(_)) {
+                    refuse_workspace_for::<num::BigInt, _>(1, ray)
+                } else {
+                    refuse_workspace_for::<bool, _>(4, ray)
+                },
+            ] {
+                assert_eq!(
+                    refused,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+                assert_eq!(decided_ok(ray()), [1]);
+            }
             for &(slots, skip) in refusals {
                 assert_eq!(
                     with_refused_workspace(slots, skip, ray).unwrap(),

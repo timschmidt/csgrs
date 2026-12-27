@@ -4361,7 +4361,9 @@ impl CurveRegion2 {
             .certify(Some(LineArcRegion2::new(vec![contour], Vec::new())));
     }
 
-    /// Returns the certified internal line/arc accelerator when this region has one.
+    /// Borrow the certified line/arc view, trying mixed native edges before
+    /// line-only recovery. Cache a complete view or a proved lack of support.
+    /// A denied workspace or interrupted proof leaves the cache open for retry.
     pub(crate) fn native_line_arc_region(
         &self,
         policy: &CurveContext,
@@ -4405,7 +4407,7 @@ impl CurveRegion2 {
                 } else {
                     match self.line_image_roles_and_contours_raw(attempt)? {
                         Classification::Decided((roles, contours)) => {
-                            let region = self.region_from_line_contours(&contours, &roles)?;
+                            let region = self.region_from_line_contours(contours, &roles)?;
                             Ok(Classification::Decided(Some(region)))
                         }
                         Classification::Uncertain(UncertaintyReason::Unsupported) => {
@@ -4430,6 +4432,8 @@ impl CurveRegion2 {
     /// indices therefore need not match boundary curve indices.
     /// Returns `None` when the available recognizers decline that specialization.
     /// Unresolved predicates and resource failures retain their typed diagnostics.
+    /// Refusing a segment or contour table blocks the query with
+    /// [`UncertaintyReason::StorageUnavailable`]. A later call can retry.
     ///
     /// This adapter never segments a higher-order carrier and exposes no
     /// independent Boolean, offset, or corner-edit engine.
@@ -5757,7 +5761,7 @@ impl CurveRegion2 {
         let Some(roles) = self.data.certified_loop_roles.as_deref() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let mut contours = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut contours = decided!(storage::workspace(self.len()), Ok);
         for boundary_loop in &self.data.boundary_loops {
             match retained_line_loop_to_contour(boundary_loop, policy)? {
                 Classification::Decided(contour) => contours.push(contour),
@@ -5766,7 +5770,7 @@ impl CurveRegion2 {
                 }
             }
         }
-        self.region_from_line_contours(&contours, roles)
+        self.region_from_line_contours(contours, roles)
             .map(Classification::Decided)
     }
 
@@ -5776,7 +5780,7 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<LineArcRegion2>> {
-        let mut contours = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut contours = decided!(storage::workspace(self.len()), Ok);
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
             let fill_rule = self
                 .data
@@ -5792,15 +5796,17 @@ impl CurveRegion2 {
             }
         }
         let roles = decided!(self.loop_roles_raw(policy)?, Ok);
-        self.region_from_line_contours(&contours, &roles)
+        self.region_from_line_contours(contours, &roles)
             .map(Classification::Decided)
     }
 
-    /// Group contours by supplied material/hole roles in input order. Rebuild a contour
-    /// when its authored fill rule differs. Reject inconsistent role or fill-rule counts.
+    /// Move contours into material and hole tables in traversal order.
+    /// Check both counts before reserving the tables. A different authored
+    /// fill rule requires revalidation of the same directed segments. A
+    /// failed validation or reservation drops both unpublished tables.
     fn region_from_line_contours(
         &self,
-        contours: &[Contour2],
+        contours: Vec<Contour2>,
         roles: &[CurveRegionLoopRole],
     ) -> CurveResult<LineArcRegion2> {
         if roles.len() != contours.len() {
@@ -5818,17 +5824,18 @@ impl CurveRegion2 {
             ));
         }
 
-        let mut material = Vec::new();
-        let mut holes = Vec::new();
-        for (index, (contour, role)) in contours.iter().zip(roles).enumerate() {
+        let hole_count = roles
+            .iter()
+            .filter(|&&role| role == CurveRegionLoopRole::Hole)
+            .count();
+        let mut material = require_slots(storage::workspace(contours.len() - hole_count))?;
+        let mut holes = require_slots(storage::workspace(hole_count))?;
+        for (index, (contour, role)) in contours.into_iter().zip(roles).enumerate() {
             let contour = match self.data.authored_fill_rules() {
                 Some(fill_rules) if contour.fill_rule() != fill_rules[index] => {
-                    Contour2::try_new_with_fill_rule(
-                        contour.segments().to_vec(),
-                        fill_rules[index],
-                    )?
+                    Contour2::try_new_with_fill_rule(contour.into_segments(), fill_rules[index])?
                 }
-                _ => contour.clone(),
+                _ => contour,
             };
             match role {
                 CurveRegionLoopRole::Material => material.push(contour),
@@ -7256,7 +7263,7 @@ fn retained_line_loop_to_contour(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Contour2>> {
-    let mut segments = Vec::with_capacity(boundary_loop.fragments().len());
+    let mut segments = decided!(storage::workspace(boundary_loop.len()), Ok);
     let mut blocker = None;
     for fragment in boundary_loop.fragments() {
         let line = match crate::policy::classification_after_work(retained_line_fragment_segment(
@@ -7629,13 +7636,14 @@ fn retained_loop_to_native(
 }
 
 /// Reconstruct line and circular arcs in traversal order under the supplied fill rule. The
-/// loop carries the connectivity evidence for the assembled contour.
+/// loop carries the connectivity evidence for the assembled contour. Reserve
+/// every segment slot before converting the first fragment.
 fn retained_native_loop_to_contour(
     boundary_loop: &CurveRegionBoundaryLoop2,
     fill_rule: FillRule,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Contour2>> {
-    let mut segments = Vec::with_capacity(boundary_loop.len());
+    let mut segments = decided!(storage::workspace(boundary_loop.len()), Ok);
     for fragment in boundary_loop.fragments() {
         let segment = retained_native_fragment_segment(fragment, policy)?;
         match segment {

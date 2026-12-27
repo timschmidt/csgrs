@@ -6,7 +6,7 @@ use crate::Point2;
 use crate::test_support::{after_denial, decided_ok};
 
 /// Represent a horizontal traversal as either a retained chord or an affine quadratic.
-fn piece(a: i32, b: i32, retained: bool) -> BezierSplitFragment2 {
+fn piece(a: impl Into<Real>, b: impl Into<Real>, retained: bool) -> BezierSplitFragment2 {
     let start = Point2::from_values(a, 0);
     let end = Point2::from_values(b, 0);
     if retained {
@@ -455,4 +455,83 @@ fn late_compaction_qualification() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// Traverse 0 → 1 → z → far → 0 where z is a mathematical zero
+/// beyond the strict comparison frontier. Rotation changes which end
+/// of the first edge needs the equality proof.
+fn symbolic_retrace(far: i32, rotation: usize) -> CurveRegion2 {
+    let zero = crate::test_support::terminally_unresolved_zero();
+    assert_eq!(
+        compare_reals(&Real::zero(), &zero, &CurveContext::STRICT),
+        None
+    );
+    let mut fragments = vec![
+        piece(0, 1, false),
+        piece(1, zero.clone(), false),
+        piece(zero, far, false),
+        piece(far, 0, false),
+    ];
+    fragments.rotate_left(rotation);
+    CurveRegion2::new(vec![
+        crate::CurveRegionBoundaryLoop2::new(fragments, &CurveContext::STRICT).unwrap(),
+    ])
+    .unwrap()
+}
+
+/// Failure to certify a reverse mate cannot prove invalid topology or
+/// authorize returning an unverified zero-area loop as a filled region.
+#[test]
+fn unresolved_reverse_mate_blocks_compaction() {
+    let square = square_region(0, 0, 4, 4);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new_unary(&square, &policy).unwrap();
+        for rotation in 0..4 {
+            let chain = symbolic_retrace(2, rotation);
+            let result = context.compact_line_image_result_or_retain(chain);
+            assert_eq!(
+                result.err(),
+                Some(ExactCurveError::blocked(
+                    CurveOperation2::Boolean,
+                    CurveFamily2::Line,
+                    UncertaintyReason::RealSign
+                ))
+            );
+        }
+    }
+}
+
+/// With far = 1 the last edge exactly reverses the first, and the inner
+/// two reverse each other. An earlier uncertain pairing must not win.
+#[test]
+fn later_proved_reverse_mate_cancels() {
+    let square = square_region(0, 0, 4, 4);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new_unary(&square, &policy).unwrap();
+        for rotation in 0..4 {
+            let chain = symbolic_retrace(1, rotation);
+            let empty = context.compact_line_image_result_or_retain(chain).unwrap();
+            assert!(empty.is_empty());
+            assert!(empty.regularized_region().unwrap().is_empty());
+        }
+    }
+}
+
+/// A curved lens cannot be represented by line segments. Declining the
+/// optional conversion must preserve both original quadratic spans.
+#[test]
+fn unavailable_line_image_keeps_the_curved_boundary() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let path = crate::region_pipeline_tests::quadratic_lens_path(0, 4, 2);
+        let lens = CurveRegion2::try_from_boundary_paths_raw(&[path], &policy).unwrap();
+        let context = CurveRegionBooleanContext::try_new_unary(&lens, &policy).unwrap();
+        let retained = context
+            .compact_line_image_result_or_retain(lens.clone())
+            .unwrap();
+        assert!(std::ptr::eq(
+            lens.boundary_loops(),
+            retained.boundary_loops()
+        ));
+        assert_eq!(retained.boundary_loops()[0].len(), 2);
+    }
 }

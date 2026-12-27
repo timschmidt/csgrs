@@ -117,7 +117,9 @@ impl BezierParallel2 {
             })
     }
 
-    /// [`Self::exact_pythagorean_hodograph_offset`] under an explicit predicate policy.
+    /// Certify the unit chart under the strict counterpart of the caller's policy.
+    /// Cache a rational offset or a completed decline. A refused Bernstein row
+    /// or control net blocks fallback and leaves the distance cache untouched.
     pub(crate) fn exact_pythagorean_hodograph_offset_with_policy(
         &self,
         policy: &CurveContext,
@@ -133,7 +135,9 @@ impl BezierParallel2 {
         // Curve construction is structural. APPROXIMATE_512 may terminate an
         // equality predicate, but it must never select a speed sheet or mint a
         // rational component. Reuse only the caller's STRICT counterpart here.
-        let decision = self.compute_pythagorean_hodograph_offset(&policy.strict_counterpart())?;
+        let decision = crate::policy::classify_resource_errors(
+            self.compute_pythagorean_hodograph_offset(&policy.strict_counterpart()),
+        )?;
         Ok(crate::policy::classification_after_work(decision)
             .map(|offset| self.retain_certified_ph_offset(offset)))
     }

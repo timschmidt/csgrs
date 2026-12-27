@@ -623,3 +623,39 @@ fn denied_scope_blocks_borrowed_carrier_cache_hits() {
         Classification::Decided(&11)
     );
 }
+
+/// A nested proof can fail before producing a classification. Only resource
+/// errors take the uncertainty channel. In particular a pole is still invalid.
+#[test]
+fn nested_proof_preserves_resource_and_validation_errors() {
+    use super::classify_resource_errors;
+    use crate::CurveError;
+
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        let expected = Ok(Classification::Uncertain(reason));
+        assert_eq!(
+            classify_resource_errors::<()>(Err(CurveError::UncertainFiniteCurveProjection {
+                reason
+            })),
+            expected
+        );
+        assert_eq!(
+            classify_resource_errors::<()>(Err(crate::storage::proof_error(reason))),
+            expected
+        );
+    }
+    for error in [
+        CurveError::InvalidBezierAlgebraicParameter,
+        CurveError::UncertainFiniteCurveProjection {
+            reason: UncertaintyReason::RealSign,
+        },
+    ] {
+        assert_eq!(
+            classify_resource_errors::<()>(Err(error.clone())),
+            Err(error)
+        );
+    }
+}

@@ -1741,20 +1741,24 @@ fn regular_offset_ph_public_retry() {
     }
 }
 
-/// Refuse the control net after the three six-slot workspaces for each
-/// of W, X, Y. The span builder may not publish an analytic fallback.
+/// Refuse a six-slot Bernstein workspace and, separately, the degree-five
+/// control net. Neither refusal may publish an analytic fallback.
 #[test]
 fn regular_offset_ph_refusal_blocks_fallback() {
     let curve = BezierSubcurve2::Cubic(regular_ph_cubic());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let query = || exact_offset_spans_from_materialized_curve(&curve, &r!(1), &policy);
-        let refused = crate::storage::with_refused_workspace(6, 9, query);
-        assert!(matches!(
-            refused,
-            Ok(Classification::Uncertain(
-                UncertaintyReason::StorageUnavailable
-            ))
-        ));
+        for refused in [
+            crate::storage::with_refused_workspace(6, 9, query),
+            crate::storage::refuse_workspace_for::<crate::HomogeneousControl2, _>(6, query),
+        ] {
+            assert!(matches!(
+                refused,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
         let spans = crate::test_support::decided_ok(
             crate::evaluate_under(policy.predicate_policy(), query)
                 .certified()
@@ -1821,8 +1825,8 @@ fn regular_offset_run_lists_require_storage() {
     }
 }
 
-/// The first signed side of a butt-capped stroke requires the same
-/// six homogeneous controls. The failure must reach the offset caller.
+/// The first signed side of a butt-capped stroke needs both Bernstein
+/// rows and six homogeneous controls. Either refusal must name the cubic.
 #[test]
 fn regular_offset_ph_stroke_reports_storage() {
     let path = CurvePath2::try_new(vec![Curve2::from(regular_ph_cubic())]).unwrap();
@@ -1836,14 +1840,18 @@ fn regular_offset_ph_stroke_reports_storage() {
                 &policy,
             )
         };
-        let refused = crate::storage::with_refused_workspace(6, 9, query);
-        assert!(matches!(
-            refused,
-            Err(ExactCurveError::Blocked(blocker))
-                if blocker.operation() == CurveOperation2::Offset
-                    && blocker.family() == Some(CurveFamily2::CubicBezier)
-                    && blocker.reason() == UncertaintyReason::StorageUnavailable
-        ));
+        for refused in [
+            crate::storage::with_refused_workspace(6, 9, query),
+            crate::storage::refuse_workspace_for::<crate::HomogeneousControl2, _>(6, query),
+        ] {
+            assert!(matches!(
+                refused,
+                Err(ExactCurveError::Blocked(blocker))
+                    if blocker.operation() == CurveOperation2::Offset
+                        && blocker.family() == Some(CurveFamily2::CubicBezier)
+                        && blocker.reason() == UncertaintyReason::StorageUnavailable
+            ));
+        }
         let retry = crate::test_support::certified(query().unwrap());
         assert_eq!(retry.boundary_loops().len(), 1);
     }

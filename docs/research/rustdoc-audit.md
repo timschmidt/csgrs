@@ -66413,12 +66413,110 @@ Local evidence branch `rustdoc-region-payloads-20261227` at
 `docs/evidence/2026-12-27-region-payloads`
 (76 files, 240,221 bytes, digest `67911917b9ecb3d1761193a3e75c2d4080223194db4acd6357f88ab92698fe02`).
 
+## Reverse mates, native views and proof refusals (27 December 2026)
+
+**Manual review.** Followed [Boolean line compaction](#boolean-line-compaction-and-batch-publication-27-december-2026)
+on `82ed5ed71` under P4, P6, P8–P9, P12–P20 and P35–P37. Read the
+affected functions, tests and consumers in Hypercurve. This review
+covers the paths below. It leaves other uses of the same files open.
+
+**Zero-area loops.** In `crates/hypercurve/src/curve_region_boolean.rs`,
+failure to decide a reverse endpoint pair could become invalid
+topology. The fixture in `crates/hypercurve/src/curve_region_boolean/line_run_tests.rs`
+traverses the x coordinates 0, 1, z, 2, 0 where z is a symbolic zero
+outside the strict sign proof. In all four rotations under either
+policy, the missing proof now blocks the Boolean on a line with
+`RealSign`. Changing 2 to 1 supplies exact mates even if the first
+candidate remains unresolved. That loop cancels to reusable empty
+geometry. The search shares the identity and ordered coordinate
+comparisons in `crates/hypercurve/src/bezier_arrangement.rs`.
+It uses one flag per segment and may examine quadratically many pairs.
+An ordinary failure to recover a line or decide its area still permits
+retaining the input. A decided zero area requires independent evidence
+before deletion. The noncancelling and curved fixtures remain in place.
+
+**Native views.** In `crates/hypercurve/src/bezier_region.rs` and
+`crates/hypercurve/src/contour.rs`, the line and mixed line/arc
+paths now reserve segment and contour rows fallibly. Grouping
+reserves the material and hole tables before moving directed segments.
+A changed authored fill rule still triggers validation. The fixtures
+in `crates/hypercurve/src/bezier_region/tests/loop_roles.rs` check
+both destination refusals, buffer addresses, fill rules, traversal,
+a retry through another owner and reuse of the completed view.
+These checks cover collection slots. Scalar payloads, other paths
+and total memory remain separate.
+
+**Resource failures.** Reproduced six failing injection tests on the
+parent. In `crates/hypercurve/src/bezier_offset.rs`, a direct storage
+error became `Unsupported` and could be hidden by a disjoint axis.
+Preserve the original refusal on either axis, including after a
+decided separation. Exercised both error forms in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/points.rs`
+and rechecked selected circle contacts and stationary joins.
+
+Moved the resource conversion from
+`crates/hypercurve/src/bezier_offset/bivariate_replay.rs` to
+`crates/hypercurve/src/policy.rs`. It preserves invalid geometry and
+ordinary projection errors, tested in `crates/hypercurve/src/policy/tests.rs`.
+The algebraic side ray in `crates/hypercurve/src/bezier_region/point_ray.rs`
+classifies a refused weight proof before considering another ray.
+In `crates/hypercurve/src/bezier_offset/parallel/pythagorean_hodograph.rs`,
+a failed Bernstein row blocks publication of the rational offset
+and the analytic fallback. The public stroke retains the cubic family.
+Kept the original refusal positions in `crates/hypercurve/src/bezier_region/tests.rs`
+and `crates/hypercurve/src/bezier_region/tests/chord_winding.rs`.
+Added typed refusals of homogeneous controls, integer coefficients,
+loop counts, fragment evaluators and incidence flags.
+
+An intermediate change to the underlying polynomial sign routine
+broke its direct storage and cancellation error contract on native
+and WASI. Reverted that change and moved conversion to the consumer.
+An intermediate test executable also disagreed with a later expansion.
+Rebuilt and paired the final executable and expansion in each configuration.
+
+**Allocation diagnostic.** Five unoptimized repetitions of seven cases
+under STRICT and APPROXIMATE_512 gave identical dispatch records
+and certified outcomes on the fixture checks. In the last repetition
+the cold native view requested 1,321 bytes in 15 calls, down from
+1,681 in 16 under each policy. The warm view made no requests.
+The certified line view and nested square batch each saved one
+360-byte request. Crossing squares saved two. Empty and identical
+batches were unchanged. These are calling-thread allocation requests.
+The probe does not measure elapsed time or peak memory.
+
+**Validation.** Passed 673 all-feature native unit cases across
+the geometry and fault-injection selections, 78 default native and
+78 all-feature WASI cases, 125 Hypercurve integration tests, 19 doctests,
+seven HyperBREP axial-shell and 16 face-chart tests. Passed Hypercurve
+formatting and all-feature all-target Clippy with warnings denied.
+Direct compiler probes reported four unused development dependencies.
+Passed 14 interval inventory and 104 repository tests. Updated 46 local
+candidate locations. Full CI was waived.
+
+**Rustdoc.** Matched 3,459 all-feature native, 3,359 default native and
+3,453 all-feature WASI registrations to documented tests. Private JSON
+including hidden items covered 13,120 library declarations, 178 handwritten
+implementation members and 3,466 fields. With test helpers the counts
+were 14,282, 186 and 3,488. Checked 314 named exports and the two
+documented glob exports. The raw inventory separates compiler-generated
+members lacking literal comments. The derived checker passed for
+2,320 private and 671 public methods. Hypercurve and HyperBREP had
+no link errors on 6,918 public and private pages. All 3,517 tracked
+Rust paths have ledger references. This inventory does not establish
+repository-wide semantic review or coverage under every configuration.
+
+Local evidence branch `rustdoc-reverse-mates-20261227` at
+`914596dc0004227c9c2149da2fa6c9dcca772410` retains
+`docs/evidence/2026-12-27-reverse-mates`
+(129 files, 449,991 bytes, digest `2b74b6ca252426ac1c49f625ea1676173e0746307a5ce8f5d8268315e4507f24`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
-into fragment payloads, native segment and path buffers, signed
-integrals and nesting caches. Follow [Boolean line compaction](#boolean-line-compaction-and-batch-publication-27-december-2026)
-into unresolved endpoint comparisons in the reverse-pair search. Check separate comparison and
+into fragment payloads, remaining segment and path buffers, signed
+integrals and nesting caches. Follow [reverse mates and proof refusals](#reverse-mates-native-views-and-proof-refusals-27-december-2026)
+into later winding predicates and their error channels.
+Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
 Follow [the pair converters](#boolean-pair-lists-and-shared-overlap-maps-26-december-2026)

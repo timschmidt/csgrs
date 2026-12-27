@@ -1356,6 +1356,25 @@ pub(crate) fn require_projection<T>(projection: Classification<T>) -> crate::Cur
     }
 }
 
+/// Return work and storage refusals as terminal uncertainty when a nested
+/// proof uses the error channel. This lets the consumer report its operation
+/// and support without trying a fallback. Preserve all other errors verbatim.
+pub(crate) fn classify_resource_errors<T>(
+    proof: crate::CurveResult<Classification<T>>,
+) -> crate::CurveResult<Classification<T>> {
+    match proof {
+        Err(crate::CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        )),
+        Err(crate::CurveError::UncertainFiniteCurveProjection { reason })
+            if reason.is_resource_failure() =>
+        {
+            Ok(Classification::Uncertain(reason))
+        }
+        result => result,
+    }
+}
+
 /// Recover the reason carried by a required projection on a path that
 /// returns only a classification. Other kernel errors mean the attempted
 /// representation is unsupported. Only geometric declines allow a retry.

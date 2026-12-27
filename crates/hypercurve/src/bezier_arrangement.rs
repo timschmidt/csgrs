@@ -2962,7 +2962,7 @@ fn turn_half(base: &TangentVector, candidate: &TangentVector, policy: &CurveCont
 
 /// Recognize a shared point identity, otherwise compare x then y under the curve policy. An
 /// unresolved coordinate order may leave equality undecided.
-fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext) -> Option<bool> {
+pub(crate) fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext) -> Option<bool> {
     if left.identity() == right.identity() {
         return Some(true);
     }

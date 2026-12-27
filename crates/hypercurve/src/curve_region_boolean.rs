@@ -4367,86 +4367,93 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(result)
     }
 
-    /// Preserve the original region if no compact representation can be
-    /// proved. Resource failures and invalid geometry remain errors.
-    fn compact_line_image_result_or_retain(
+    /// Recover and merge the directed line images of one connected loop.
+    /// A geometric blocker in conversion or area comparison permits retaining
+    /// the original boundary. A decided zero area needs a separate proof.
+    fn compact_line_contour(
         &self,
-        mut region: CurveRegion2,
-    ) -> ExactCurveResult<CurveRegion2> {
+        boundary: &crate::CurveRegionBoundaryLoop2,
+    ) -> ExactCurveResult<(crate::Contour2, Ordering)> {
+        let mut segments = boolean_workspace(boundary.len())?;
+        for fragment in boundary.fragments() {
+            let line = if let BezierSplitFragment2::Materialized {
+                curve: BezierSubcurve2::Quadratic(curve),
+                ..
+            } = fragment
+                && let Some(line) = curve.retained_exact_line_image()
+            {
+                line.clone()
+            } else {
+                match crate::bezier_region::retained_line_fragment_segment(
+                    fragment,
+                    &self.data.policy,
+                )
+                .map_err(|cause| self.invalid(0, cause))?
+                {
+                    Classification::Decided(line) => line,
+                    Classification::Uncertain(reason) => return Err(self.blocked(0, reason)),
+                }
+            };
+            segments.push(Segment2::Line(line));
+        }
+        let contour =
+            boundary.native_contour_from_segments(segments, FillRule::NonZero, &self.data.policy);
+        let contour = match contour
+            .merge_adjacent_collinear_lines_with_policy(&self.data.policy)
+            .map_err(|cause| self.invalid(0, cause))?
+        {
+            Classification::Decided(contour) => contour,
+            Classification::Uncertain(reason) => return Err(self.blocked(0, reason)),
+        };
+        let area = contour
+            .signed_area_with_policy(&self.data.policy)
+            .map_err(|cause| self.invalid(0, cause))?
+            .expect("line contours always have an exact signed area");
+        let sign = compare_reals(&area, &Real::zero(), &self.data.policy);
         Self::check_reconstruction_work()?;
-        let compacted =
-            crate::error::optional_exact_proof(self.compact_line_image_result(&mut region))?;
-        Self::check_reconstruction_work()?;
-        Ok(compacted.flatten().unwrap_or(region))
+        let sign = sign.ok_or_else(|| self.blocked(0, UncertaintyReason::RealSign))?;
+        Ok((contour, sign))
     }
 
-    /// Recover affine contours and classify their roles by signed area.
-    /// Only exact cancellation permits dropping a zero-area chain. If no
-    /// edges disappeared, move the input into the result with its new
-    /// role evidence and retain any newly consumed qualification. An
-    /// empty input needs no replacement. Reserve the mixed role table
-    /// only at the first hole. Any refused table blocks publication.
-    fn compact_line_image_result(
+    /// Preserve a region when line recovery declines. Once a loop has zero
+    /// signed area, an unresolved cancellation blocks reconstruction. Neither
+    /// keeping the loop nor deleting it is justified by the integral alone.
+    fn compact_line_image_result_or_retain(
         &self,
-        region: &mut CurveRegion2,
-    ) -> ExactCurveResult<Option<CurveRegion2>> {
+        region: CurveRegion2,
+    ) -> ExactCurveResult<CurveRegion2> {
+        crate::curve::curve_operation_with_work(CurveOperation2::Boolean, None, || {
+            self.compact_line_image_result(region)
+        })
+    }
+
+    /// Classify affine loops by signed area. Only exact cancellation
+    /// permits dropping a zero-area chain. If no edges disappeared,
+    /// retain the input with its new roles and consumed qualification.
+    /// Reserve the mixed role table only at the first hole.
+    fn compact_line_image_result(&self, region: CurveRegion2) -> ExactCurveResult<CurveRegion2> {
         if region.is_empty() {
-            return Ok(None);
+            return Ok(region);
         }
         let mut material = Vec::new();
         let mut holes = Vec::new();
         let mut mixed_roles = None::<Vec<CurveRegionLoopRole>>;
         let mut reduced_fragment_count = false;
         for (loop_index, boundary) in region.boundary_loops().iter().enumerate() {
-            let mut segments = boolean_workspace(boundary.len())?;
-            for fragment in boundary.fragments() {
-                let line = if let BezierSplitFragment2::Materialized {
-                    curve: BezierSubcurve2::Quadratic(curve),
-                    ..
-                } = fragment
-                    && let Some(line) = curve.retained_exact_line_image()
-                {
-                    line.clone()
-                } else {
-                    match crate::bezier_region::retained_line_fragment_segment(
-                        fragment,
-                        &self.data.policy,
-                    )
-                    .map_err(|cause| self.invalid(0, cause))?
-                    {
-                        Classification::Decided(line) => line,
-                        Classification::Uncertain(reason) => return Err(self.blocked(0, reason)),
-                    }
-                };
-                segments.push(Segment2::Line(line));
-            }
-            let contour = boundary.native_contour_from_segments(
-                segments,
-                FillRule::NonZero,
-                &self.data.policy,
-            );
-            let contour = match contour
-                .merge_adjacent_collinear_lines_with_policy(&self.data.policy)
-                .map_err(|cause| self.invalid(0, cause))?
-            {
-                Classification::Decided(contour) => contour,
-                Classification::Uncertain(reason) => return Err(self.blocked(0, reason)),
+            let Some((contour, sign)) =
+                crate::error::optional_exact_proof(self.compact_line_contour(boundary))?
+            else {
+                return Ok(region);
             };
             reduced_fragment_count |= contour.len() < boundary.len();
-            let area = contour
-                .signed_area_with_policy(&self.data.policy)
-                .map_err(|cause| self.invalid(0, cause))?
-                .expect("line contours always have an exact signed area");
-            let sign = compare_reals(&area, &Real::zero(), &self.data.policy);
-            Self::check_reconstruction_work()?;
             match sign {
-                Some(Ordering::Greater) => {
+                Ordering::Greater => {
                     if let Some(roles) = &mut mixed_roles {
                         roles.push(CurveRegionLoopRole::Material);
                     }
                     append(&mut material, contour)?;
                 }
-                Some(Ordering::Less) => {
+                Ordering::Less => {
                     let roles = if let Some(roles) = &mut mixed_roles {
                         roles
                     } else {
@@ -4457,7 +4464,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     roles.push(CurveRegionLoopRole::Hole);
                     append(&mut holes, contour)?;
                 }
-                Some(Ordering::Equal) => {
+                Ordering::Equal => {
                     if affine_contour_is_exact_zero_chain(&contour)? {
                         reduced_fragment_count = true;
                         #[cfg(feature = "dispatch-trace")]
@@ -4475,23 +4482,20 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         ),
                     ));
                 }
-                None => return Err(self.blocked(0, UncertaintyReason::RealSign)),
             }
         }
         if !reduced_fragment_count {
             let loop_count = region.len();
-            let region = std::mem::take(region)
+            let region = region
                 .with_consumed_topology_policy(&self.data.policy)
                 .map_err(|cause| self.invalid(0, cause))?;
             return match mixed_roles {
                 Some(roles) => region.with_certified_loop_roles(roles),
                 None => region.with_certified_all_material_loop_roles(loop_count),
             }
-            .map(Some)
             .map_err(|cause| self.invalid(0, cause));
         }
         CurveRegion2::from_certified_oriented_line_contours(material, holes, &self.data.policy)
-            .map(Some)
             .map_err(|cause| self.invalid(0, cause))
     }
 
@@ -4542,6 +4546,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
 /// area alone is not a sufficient deletion certificate: a self-intersecting
 /// contour can also have zero area. Pairwise reverse incidence proves the
 /// stronger statement that the complete oriented boundary chain is zero.
+/// An undecided candidate does not prevent a later exact match. If no
+/// match is proved, distinguish unresolved endpoint equality from a
+/// proved lack of a mate, even when the outer policy permits approximation.
+///
 /// Pairing needs one flag per segment and up to quadratic work. Poll
 /// between searches so cancellation cannot masquerade as a missing mate.
 fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> ExactCurveResult<bool> {
@@ -4549,10 +4557,7 @@ fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> ExactCurveRe
     if !segments.len().is_multiple_of(2) {
         return Ok(false);
     }
-    let exact_point_equal = |first: &crate::Point2, second: &crate::Point2| {
-        compare_reals(first.x(), second.x(), &CurveContext::STRICT) == Some(Ordering::Equal)
-            && compare_reals(first.y(), second.y(), &CurveContext::STRICT) == Some(Ordering::Equal)
-    };
+    use crate::bezier_arrangement::points_equal;
     let mut paired = filled(segments.len(), false)?;
     for first_index in 0..segments.len() {
         CurveRegionBooleanContext::check_reconstruction_work()?;
@@ -4562,18 +4567,37 @@ fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> ExactCurveRe
         let crate::Segment2::Line(first) = &segments[first_index] else {
             return Ok(false);
         };
-        let mate = ((first_index + 1)..segments.len()).find(|second_index| {
-            if paired[*second_index] {
+        let reverses = |second: &LineSeg2| {
+            Some(
+                points_equal(first.start(), second.end(), &CurveContext::STRICT)?
+                    && points_equal(first.end(), second.start(), &CurveContext::STRICT)?,
+            )
+        };
+        let mut unresolved = false;
+        let mate = ((first_index + 1)..segments.len()).find(|&index| {
+            if paired[index] {
                 return false;
             }
-            let crate::Segment2::Line(second) = &segments[*second_index] else {
+            let Segment2::Line(second) = &segments[index] else {
                 return false;
             };
-            exact_point_equal(first.start(), second.end())
-                && exact_point_equal(first.end(), second.start())
+            match reverses(second) {
+                Some(equal) => equal,
+                None => {
+                    unresolved = true;
+                    false
+                }
+            }
         });
         CurveRegionBooleanContext::check_reconstruction_work()?;
         let Some(second_index) = mate else {
+            if unresolved {
+                return Err(ExactCurveError::blocked(
+                    CurveOperation2::Boolean,
+                    CurveFamily2::Line,
+                    UncertaintyReason::RealSign,
+                ));
+            }
             return Ok(false);
         };
         paired[first_index] = true;

@@ -222,7 +222,8 @@ impl CurveRegion2 {
     /// skipping every incident origin contact. Try native algebraic
     /// predicates first. On geometric uncertainty the general route
     /// checks the source indices and direction, then counts chords and
-    /// minor arcs. A refusal in either route ends the query.
+    /// minor arcs. A resource error in the algebraic proof blocks the
+    /// winding classification before fallback. Invalid inputs remain errors.
     pub(crate) fn point_evidence_loop_windings_from_boundary_side_ray(
         &self,
         point: &CurvePoint2,
@@ -234,14 +235,15 @@ impl CurveRegion2 {
     ) -> CurveResult<Classification<Vec<i32>>> {
         decided!(decided_after_work(()), Ok);
         if let CurvePointData2::Algebraic(point) = &point.0 {
-            match self.algebraic_loop_windings_from_boundary_side_ray(
+            let proof = self.algebraic_loop_windings_from_boundary_side_ray(
                 point,
                 direction_x.clone(),
                 direction_y.clone(),
                 source_loop_index,
                 source_fragment_index,
                 policy,
-            )? {
+            );
+            match crate::policy::classify_resource_errors(proof)? {
                 decided @ Classification::Decided(_) => return Ok(decided),
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return Ok(Classification::Uncertain(reason));

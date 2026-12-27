@@ -241,3 +241,120 @@ fn qualified_owner_retry() {
     assert_eq!(replay.into_unverified().unwrap(), [Material; 2]);
     assert_eq!(source.filled_side_is_left().unwrap(), [true; 2]);
 }
+
+/// Denying either the contour row or its segments must leave the shared
+/// native view uninitialized. Retry recovers the original square, with no
+/// terminal consumption even under the permissive policy.
+#[test]
+fn native_view_storage_retry() {
+    use crate::storage::refuse_workspace_for;
+    for policy in [
+        crate::PredicatePolicy::STRICT,
+        crate::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        crate::evaluate_under(policy, || {
+            let region = single_quadratic_loop_region(false)
+                .with_certified_all_material_loop_roles(1)
+                .unwrap();
+            let alias = region.clone();
+            let view = || region.native_contours_fast_path();
+            let refusal = ExactCurveError::blocked_unattributed(
+                CurveOperation2::NativeTopology,
+                UncertaintyReason::StorageUnavailable,
+            );
+            assert_eq!(
+                refuse_workspace_for::<Contour2, _>(1, view).err(),
+                Some(refusal.clone())
+            );
+            assert_eq!(
+                refuse_workspace_for::<Segment2, _>(4, view).err(),
+                Some(refusal)
+            );
+            let recovered = alias.native_contours_fast_path().unwrap().unwrap();
+            let [outer] = recovered.material_contours() else {
+                panic!("one square")
+            };
+            assert!(recovered.hole_contours().is_empty());
+            assert!(outer.has_same_exact_boundary(&crate::events::tests::rectangle(0, 0, 2, 2)));
+            assert!(std::ptr::eq(
+                outer,
+                &view().unwrap().unwrap().material_contours()[0]
+            ));
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// A certified role cannot supply a missing line contour or segment.
+/// Both allocations must be retried before the view is usable.
+#[test]
+fn line_view_storage_retry() {
+    use crate::storage::refuse_workspace_for;
+    let region = single_quadratic_loop_region(false)
+        .with_certified_all_material_loop_roles(1)
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || region.certified_line_image_region(&policy).unwrap();
+        for result in [
+            refuse_workspace_for::<Contour2, _>(1, query),
+            refuse_workspace_for::<Segment2, _>(4, query),
+        ] {
+            assert!(matches!(
+                result,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        let recovered = crate::test_support::decided(query());
+        assert!(recovered.hole_contours().is_empty());
+        assert_eq!(
+            recovered.material_contours(),
+            [crate::events::tests::rectangle(0, 0, 2, 2)]
+        );
+    }
+}
+
+/// Refusal of either destination withholds the entire frame. Regrouping
+/// moves both segment arrays even when restoring a different fill rule.
+#[test]
+fn native_role_tables_retry() {
+    use crate::events::tests::rectangle;
+    use CurveBoundaryInteriorSide2::{Left, Right};
+    let outer = rectangle(0, 0, 8, 8);
+    let inner = rectangle(2, 2, 6, 6);
+    let frame =
+        CurveRegion2::try_from_native_contours(vec![outer.clone()], vec![inner.clone()]).unwrap();
+    let region = CurveRegion2::try_new_with_loop_topology(
+        frame.into_boundary_loops(),
+        vec![Material, Hole],
+        vec![FillRule::EvenOdd, FillRule::NonZero],
+        vec![Left, Right],
+    )
+    .unwrap();
+    let group =
+        || region.region_from_line_contours(vec![outer.clone(), inner.clone()], &[Material, Hole]);
+    for skip in 0..2 {
+        assert_eq!(
+            with_refused_workspace(1, skip, group),
+            Err(CurveError::StorageUnavailable)
+        );
+    }
+    let addresses = [outer.segments().as_ptr(), inner.segments().as_ptr()];
+    let result = region
+        .region_from_line_contours(vec![outer, inner], &[Material, Hole])
+        .unwrap();
+    let [material] = result.material_contours() else {
+        panic!("one outer loop")
+    };
+    let [hole] = result.hole_contours() else {
+        panic!("one hole")
+    };
+    assert_eq!(
+        [material.segments().as_ptr(), hole.segments().as_ptr()],
+        addresses
+    );
+    assert_eq!(material.fill_rule(), FillRule::EvenOdd);
+    assert_eq!(hole.fill_rule(), FillRule::NonZero);
+    assert_eq!(material.segments(), rectangle(0, 0, 8, 8).segments());
+    assert_eq!(hole.segments(), rectangle(2, 2, 6, 6).segments());
+}

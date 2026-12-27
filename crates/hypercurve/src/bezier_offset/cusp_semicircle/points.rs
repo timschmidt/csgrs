@@ -1134,6 +1134,18 @@ mod tests {
     #[test]
     fn contact_projection_preserves_denial_on_either_axis() {
         let point = pt!(0, 0);
+        for denied in [Axis2::X, Axis2::Y] {
+            assert_eq!(
+                exact_point_matches_axes(&point, |axis, _| {
+                    if axis == denied {
+                        return Err(CurveError::StorageUnavailable);
+                    }
+                    assert_eq!(axis, Axis2::X);
+                    Ok(Classification::Decided(Ordering::Less))
+                }),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
         for reason in [
             UncertaintyReason::BudgetExhausted,
             UncertaintyReason::StorageUnavailable,

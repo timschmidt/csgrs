@@ -334,6 +334,12 @@ impl Contour2 {
         self.curve.segments()
     }
 
+    /// Move the ordered segments out for revalidation under a new fill rule.
+    /// The contour's cached junction and integral evidence stays behind.
+    pub(crate) fn into_segments(self) -> Vec<Segment2> {
+        self.curve.into_segments()
+    }
+
     /// Returns true when two closed contours have the same exact boundary.
     ///
     /// This is an exact structural comparison, not a geometric overlap test. It

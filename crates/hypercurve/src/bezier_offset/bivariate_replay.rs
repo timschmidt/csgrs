@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::policy::{
-    classification_after_work, decided_after_work, optional_predicate, optional_specialization,
+    classification_after_work, classify_resource_errors, decided_after_work, optional_predicate,
+    optional_specialization,
 };
 use crate::storage::{copy, copy_bivariate, workspace};
 
@@ -257,7 +258,7 @@ pub(super) fn signed_bivariate_for_replay_or_parameter_box(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     if let Some(sign) = decided!(
-        replay_proof(bivariate_parameter_pair_strict_sign_by_refinement(
+        classify_resource_errors(bivariate_parameter_pair_strict_sign_by_refinement(
             polynomial,
             first_parameter,
             second_parameter,
@@ -292,7 +293,7 @@ pub(super) fn signed_bivariate_for_either_replay(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     if let Some(sign) = decided!(
-        replay_proof(bivariate_parameter_pair_strict_sign_by_refinement(
+        classify_resource_errors(bivariate_parameter_pair_strict_sign_by_refinement(
             polynomial,
             first_parameter,
             second_parameter,
@@ -1224,7 +1225,7 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
             // refinements. Prove that cheap case before attempting structural
             // reduction or concluding that the two-field value is unknown.
             if let Some(sign) = decided!(
-                replay_proof(bivariate_parameter_pair_strict_sign_by_refinement(
+                classify_resource_errors(bivariate_parameter_pair_strict_sign_by_refinement(
                     polynomial,
                     first,
                     second,
@@ -1339,29 +1340,11 @@ pub(super) fn replay_coefficient_sign(
     parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    replay_proof(signed_coefficients_at_parameter(
+    classify_resource_errors(signed_coefficients_at_parameter(
         coefficients,
         parameter,
         policy,
     ))
-}
-
-/// A box or bracket proof can report a refused workspace or exhausted
-/// work as an error. Return the same reason as terminal uncertainty so
-/// another factor, a lift or an approximate predicate cannot hide it.
-/// Propagate errors unrelated to resources without reinterpreting them.
-fn replay_proof<T>(proof: CurveResult<Classification<T>>) -> CurveResult<Classification<T>> {
-    match proof {
-        Err(CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
-            UncertaintyReason::StorageUnavailable,
-        )),
-        Err(CurveError::UncertainFiniteCurveProjection { reason })
-            if reason.is_resource_failure() =>
-        {
-            Ok(Classification::Uncertain(reason))
-        }
-        result => result,
-    }
 }
 
 /// Copy one column in ascending row order. An absent entry in a ragged
