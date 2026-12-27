@@ -6447,7 +6447,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         if policy.has_bounded_exact_predicate_budget() {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         }
-        let numerator = if Arc::ptr_eq(&self.denominator.data, &other.denominator.data) {
+        let numerator = if self.denominator.shares_storage(&other.denominator) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -6519,7 +6519,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         RecursiveQuadraticValue,
         RecursiveQuadraticValue,
     )> {
-        if Arc::ptr_eq(&self.denominator.data, &other.denominator.data) {
+        if self.denominator.shares_storage(&other.denominator) {
             return Some((
                 self.x.subtract(&other.x)?,
                 self.y.subtract(&other.y)?,

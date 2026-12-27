@@ -3299,6 +3299,64 @@ fn certified_circle_chord_endpoint_factor_preserves_roots_and_field() {
     }
 }
 
+/// Two points with x = 3/2 and different y coordinates compare equal
+/// on x. Only a shared denominator permits subtraction without a product.
+#[test]
+fn recursive_projective_denominator_sharing_preserves_order_and_difference() {
+    let unit = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
+    let field = RecursiveQuadraticField::base(vec![], unit.clone(), unit).unwrap();
+    let scalar = |n: i8| field.constant(Real::from(n)).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for shared in [true, false] {
+            let first = BezierRecursiveQuadraticProjectivePoint2 {
+                x: scalar(3),
+                y: scalar(1),
+                denominator: scalar(2),
+            };
+            let second = BezierRecursiveQuadraticProjectivePoint2 {
+                x: scalar(3),
+                y: scalar(5),
+                denominator: if shared {
+                    first.denominator.clone()
+                } else {
+                    scalar(2)
+                },
+            };
+            let order = || first.same_field_axis_order(&second, Axis2::X, &policy);
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                hyperreal::dispatch_trace::reset();
+                let result = hyperreal::dispatch_trace::with_recording(order);
+                let trace = hyperreal::dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count(
+                        "hypercurve",
+                        "recursive-projective-axis-order",
+                        "shared-denominator"
+                    ),
+                    if shared { 1 } else { 0 }
+                );
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = order();
+            assert_eq!(
+                result.unwrap(),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
+            let (x, y, w) = first.difference_numerators(&second).unwrap();
+            assert_eq!(w.shares_storage(&first.denominator), shared);
+            let scale: i8 = if shared { 1 } else { 2 };
+            for (component, expected) in [(x, 0), (y, -4 * scale), (w, 2 * scale)] {
+                assert_eq!(
+                    component.compute_exact_real_witness(),
+                    Some(Real::from(expected))
+                );
+            }
+        }
+    }
+}
+
 /// Bound coordinates with a certified positive weight of `2⁻³⁰⁰⁰` hidden by a
 /// trigonometric identity. The scalar zero classifier alone cannot verify the
 /// denominator.
@@ -3562,13 +3620,10 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
         normalized: &RecursiveQuadraticValue,
         scale: &Real,
     ) {
-        let cached = |value: &RecursiveQuadraticValue| match value.data.as_ref() {
-            RecursiveQuadraticValueData::Base { real_witness, .. }
-            | RecursiveQuadraticValueData::Extension { real_witness, .. } => {
-                real_witness.get().cloned()
-            }
-        };
-        match (cached(source), cached(normalized)) {
+        match (
+            source.cached_real_witness(),
+            normalized.cached_real_witness(),
+        ) {
             (Some(source), Some(normalized)) => {
                 assert_eq!(
                     (normalized - source * scale).zero_status(),
@@ -3582,17 +3637,10 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
                 );
             }
         }
-        if let (
-            RecursiveQuadraticValueData::Extension {
-                retained, radical, ..
-            },
-            RecursiveQuadraticValueData::Extension {
-                retained: normalized_retained,
-                radical: normalized_radical,
-                ..
-            },
-        ) = (source.data.as_ref(), normalized.data.as_ref())
-        {
+        if let Some((retained, radical)) = source.extension_coefficients() {
+            let (normalized_retained, normalized_radical) = normalized
+                .extension_coefficients()
+                .expect("normalization preserves the extension");
             assert_witnesses_scaled(retained, normalized_retained, scale);
             assert_witnesses_scaled(radical, normalized_radical, scale);
         }
@@ -3662,7 +3710,7 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
             let mut repeated = normalized.clone();
             RecursiveQuadraticValue::normalize_positive_scale(&mut repeated);
             for (first, second) in normalized.iter().zip(&repeated) {
-                assert!(Arc::ptr_eq(&first.data, &second.data));
+                assert!(first.shares_storage(second));
             }
         }
     }
@@ -3671,12 +3719,12 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
     let wide_denominator = denominator.scale(&large).unwrap();
     let mut shared = [wide_x.clone(), wide_x.clone(), wide_denominator];
     RecursiveQuadraticValue::normalize_positive_scale(&mut shared);
-    assert!(Arc::ptr_eq(&shared[0].data, &shared[1].data));
+    assert!(shared[0].shares_storage(&shared[1]));
     let opaque = extension.constant(Real::pi()).unwrap();
     let mut unnormalized = [wide_x.clone(), denominator.clone(), opaque.clone()];
     RecursiveQuadraticValue::normalize_positive_scale(&mut unnormalized);
     for (actual, expected) in unnormalized.iter().zip([&wide_x, &denominator, &opaque]) {
-        assert!(Arc::ptr_eq(&actual.data, &expected.data));
+        assert!(actual.shares_storage(expected));
     }
 }
 
@@ -4096,18 +4144,12 @@ fn recursive_real_witnesses_do_not_require_unused_selected_generators() {
     let extension = field.extension(active).unwrap();
     for field in [field, extension] {
         let value = field.constant(Real::pi()).unwrap();
-        let cached = |value: &RecursiveQuadraticValue| match value.data.as_ref() {
-            RecursiveQuadraticValueData::Base { real_witness, .. }
-            | RecursiveQuadraticValueData::Extension { real_witness, .. } => {
-                real_witness.get().cloned()
-            }
-        };
-        assert!(cached(&value).is_none());
+        assert!(value.cached_real_witness().is_none());
         assert_eq!(
             value.exact_real_value_with_retained_witnesses(),
             Some(Real::pi())
         );
-        assert_eq!(cached(&value.clone()), Some(Real::pi()));
+        assert_eq!(value.clone().cached_real_witness(), Some(&Real::pi()));
         let scalar = RecursiveQuadraticProjectiveScalar {
             numerator: value,
             denominator: field.constant(Real::one()).unwrap(),
@@ -24356,26 +24398,17 @@ fn recursive_field_shares_zero_towers_and_folds_identities() {
         .extension(base.constant(Real::from(5_i8)).unwrap())
         .unwrap();
     let zero = extension.constant(Real::zero()).unwrap();
-    let RecursiveQuadraticValueData::Extension {
-        retained, radical, ..
-    } = zero.data.as_ref()
-    else {
-        panic!("the extended-field zero must retain its tower")
-    };
-    assert!(Arc::ptr_eq(&retained.data, &radical.data));
+    let (retained, radical) = zero
+        .extension_coefficients()
+        .expect("the extended-field zero must retain its tower");
+    assert!(retained.shares_storage(radical));
 
     let one = extension.constant(Real::one()).unwrap();
     let value = extension.constant(Real::from(7_i8)).unwrap();
-    assert!(Arc::ptr_eq(&zero.add(&value).unwrap().data, &value.data));
-    assert!(Arc::ptr_eq(
-        &zero.multiply(&value).unwrap().data,
-        &zero.data
-    ));
-    assert!(Arc::ptr_eq(
-        &one.multiply(&value).unwrap().data,
-        &value.data
-    ));
-    assert!(Arc::ptr_eq(&one.square().unwrap().data, &one.data));
+    assert!(zero.add(&value).unwrap().shares_storage(&value));
+    assert!(zero.multiply(&value).unwrap().shares_storage(&zero));
+    assert!(one.multiply(&value).unwrap().shares_storage(&value));
+    assert!(one.square().unwrap().shares_storage(&one));
 }
 
 /// Compare chord incidence with independently allocated coefficient fields. Verify

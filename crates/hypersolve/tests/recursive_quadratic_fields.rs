@@ -99,6 +99,35 @@ fn rebuilt_base_keeps_disjoint_cubic_brackets_separate() {
     assert_eq!(base_arc(&original.clone()).source_box(0).unwrap(), warm);
 }
 
+/// A shared witness for the stored constant one must agree with direct
+/// reconstruction, even after a caller edits its own scalar copy.
+#[test]
+fn scalar_witness_on_a_clone_cannot_reverse_the_stored_sign() {
+    let field = quadratic_base(2, 3);
+    let value = field.constant(real(1)).unwrap();
+    let alias = value.clone();
+    assert!(alias.shares_storage(&value));
+    assert!(alias.extension_coefficients().is_none());
+    assert!(alias.cached_real_witness().is_none());
+    assert!(value.is_coefficientwise_stored_one());
+    assert_real_eq(
+        &alias.exact_real_value_with_retained_witnesses().unwrap(),
+        &real(1),
+    );
+    let witness: &Real = alias.cached_real_witness().unwrap();
+    let opposite = -witness.clone();
+    assert_real_eq(&opposite, &real(-1));
+    assert_real_eq(value.cached_real_witness().unwrap(), &real(1));
+    assert_real_eq(&value.compute_exact_real_witness().unwrap(), &real(1));
+    assert_eq!(
+        value.exact_real_witness_sign_through(-128),
+        Some(RealSign::Positive)
+    );
+    let independent = field.constant(real(1)).unwrap();
+    assert!(!value.shares_storage(&independent));
+    assert!(independent.cached_real_witness().is_none());
+}
+
 /// Clones share the owner used for field arithmetic. Separately built bases can agree on sources and speeds.
 #[test]
 fn same_field_is_identity_not_structure() {
@@ -217,10 +246,13 @@ fn constants_and_lifts_preserve_exact_values() {
     assert!(lifted.field().same_field(&tower.second));
     assert_value(&lifted, &expected);
     // Lifting into the same field is the identity.
-    assert!(Arc::ptr_eq(
-        &tower.base.lift(&base_value).expect("same field").data,
-        &base_value.data
-    ));
+    assert!(
+        tower
+            .base
+            .lift(&base_value)
+            .expect("same field")
+            .shares_storage(&base_value)
+    );
     // A base field cannot receive a value of its own extension or of a
     // foreign base.
     assert!(tower.base.lift(&generator(&tower.first)).is_none());
@@ -352,20 +384,11 @@ fn arithmetic_shortcuts_preserve_identity_and_reject_foreign_operands() {
     let value = int_value(&field, [1, 2, 0, -1]);
     let zero = field.constant(Real::zero()).unwrap();
     let one = field.constant(Real::one()).unwrap();
-    assert!(Arc::ptr_eq(&zero.add(&value).unwrap().data, &value.data));
-    assert!(Arc::ptr_eq(&value.add(&zero).unwrap().data, &value.data));
-    assert!(Arc::ptr_eq(
-        &value.subtract(&zero).unwrap().data,
-        &value.data
-    ));
-    assert!(Arc::ptr_eq(
-        &value.multiply(&one).unwrap().data,
-        &value.data
-    ));
-    assert!(Arc::ptr_eq(
-        &one.multiply(&value).unwrap().data,
-        &value.data
-    ));
+    assert!(zero.add(&value).unwrap().shares_storage(&value));
+    assert!(value.add(&zero).unwrap().shares_storage(&value));
+    assert!(value.subtract(&zero).unwrap().shares_storage(&value));
+    assert!(value.multiply(&one).unwrap().shares_storage(&value));
+    assert!(one.multiply(&value).unwrap().shares_storage(&value));
     assert!(
         value
             .multiply(&zero)
@@ -377,10 +400,7 @@ fn arithmetic_shortcuts_preserve_identity_and_reject_foreign_operands() {
             .unwrap()
             .is_coefficientwise_stored_zero()
     );
-    assert!(Arc::ptr_eq(
-        &value.scale(&Real::one()).unwrap().data,
-        &value.data
-    ));
+    assert!(value.scale(&Real::one()).unwrap().shares_storage(&value));
     assert!(
         value
             .scale(&Real::zero())
@@ -543,15 +563,15 @@ fn exact_witnesses_follow_the_tower_and_cache() {
         .unwrap();
     // A zero radical part reuses the retained witness directly.
     assert_value(&value, &real(2));
-    assert!(value.real_witness().get().is_some());
+    assert!(value.cached_real_witness().is_some());
     let fresh = generator(&tower.second);
-    assert!(fresh.real_witness().get().is_none());
+    assert!(fresh.cached_real_witness().is_none());
     let computed = fresh.compute_exact_real_witness().unwrap();
     assert_real_eq(&computed, &Tower::second_closed_form());
     // compute does not populate the cache; the retained accessor does.
-    assert!(fresh.real_witness().get().is_none());
+    assert!(fresh.cached_real_witness().is_none());
     assert_value(&fresh, &Tower::second_closed_form());
-    assert!(fresh.real_witness().get().is_some());
+    assert!(fresh.cached_real_witness().is_some());
     assert_value(&fresh, &Tower::second_closed_form());
 }
 
@@ -1229,10 +1249,10 @@ fn normalize_positive_scale_removes_common_rational_content() {
         int_value(&field, [1, 2, 0, 0]),
         int_value(&field, [3, 0, 0, 1]),
     ];
-    let identities: Vec<_> = primitive.iter().map(|value| value.data.clone()).collect();
+    let identities = primitive.clone();
     RecursiveQuadraticValue::normalize_positive_scale(&mut primitive);
     for (value, identity) in primitive.iter().zip(identities) {
-        assert!(Arc::ptr_eq(&value.data, &identity));
+        assert!(value.shares_storage(&identity));
     }
     // An all-zero tuple and an irrational coefficient decline atomically.
     let mut zeros = vec![field.constant(Real::zero()).unwrap()];
@@ -1241,7 +1261,7 @@ fn normalize_positive_scale_removes_common_rational_content() {
     let irrational = base_value(&field, [root_of(5), real(2), real(0), real(0)]);
     let mut opaque = vec![irrational.clone(), int_value(&field, [2, 0, 0, 0])];
     RecursiveQuadraticValue::normalize_positive_scale(&mut opaque);
-    assert!(Arc::ptr_eq(&opaque[0].data, &irrational.data));
+    assert!(opaque[0].shares_storage(&irrational));
 }
 
 /// Rescale a cached radical expression and preserve sharing between its two occurrences in the normalized tuple.
@@ -1267,12 +1287,12 @@ fn normalize_positive_scale_rescales_towers_shared_values_and_witnesses() {
     ];
     RecursiveQuadraticValue::normalize_positive_scale(&mut values);
     let expected = real(2) + root_of(2) * Tower::first_closed_form();
-    assert!(values[0].real_witness().get().is_some());
+    assert!(values[0].cached_real_witness().is_some());
     assert_value(&values[0], &expected);
     assert_value(&values[1], &expected);
     assert_value(&values[2], &real(3));
     // Shared inputs remain shared after the rebuild.
-    assert!(Arc::ptr_eq(&values[0].data, &values[1].data));
+    assert!(values[0].shares_storage(&values[1]));
 }
 
 /// Publish √(1+√2)/2, enclose it and compare exact projective values with nearby rationals and equality.

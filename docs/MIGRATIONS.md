@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Recursive scalar witnesses (2026-12-27)
+
+Use `RecursiveQuadraticValue::cached_real_witness()` to borrow an
+already proved scalar as `Option<&Real>`. This replaces
+`real_witness().get()`. A vacant cache says nothing about whether
+the value has a scalar representation. To attempt exact reconstruction
+and retain a successful result, use
+`exact_real_value_with_retained_witnesses()`.
+
+The coordinate storage and its cache are internal. Use
+`extension_coefficients()` to borrow the retained and radical
+coefficients of an extension. Use `shares_storage()` to check
+whether two values share one allocation. Independent allocations
+may represent the same number. For an exact equality proof by stored
+structure or scalar witnesses use `is_stored_equivalent_to()`.
+A false result leaves equality open.
+
 ## Recursive field inputs (2026-12-27)
 
 Read the defining data of a `RecursiveQuadraticBaseField` through

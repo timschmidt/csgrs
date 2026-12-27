@@ -166,15 +166,38 @@ pub struct RecursiveQuadraticExtensionEmbedding {
 /// One normalized value in a retained recursive quadratic field.  Extension
 /// values are `retained + radical * sqrt(radicand)` with the positive square
 /// root.  Both coefficients live in the shared parent field.
+///
+/// Clones share a scalar cache derived from these coefficients. Only
+/// exact evaluation and proven rescaling may populate it. A caller
+/// cannot install an unrelated sign through a shared reference.
+///
+/// ```compile_fail
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticValue;
+///
+/// fn inject(value: &RecursiveQuadraticValue) {
+///     value.clone().real_witness().set((-1).into()).unwrap();
+/// }
+/// ```
+///
+/// The shared coordinates and their evidence stay together even
+/// when the caller owns the last handle.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticValue;
+///
+/// fn edit_coordinates(value: &mut RecursiveQuadraticValue) {
+///     let _ = std::sync::Arc::get_mut(&mut value.data).unwrap();
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct RecursiveQuadraticValue {
     /// Shared exact coordinates and their optional scalar witness.
-    pub data: Arc<RecursiveQuadraticValueData>,
+    pub(crate) data: Arc<RecursiveQuadraticValueData>,
 }
 
 /// Coordinates of a value at its defining level of the radical tower.
 #[derive(Debug)]
-pub enum RecursiveQuadraticValueData {
+pub(crate) enum RecursiveQuadraticValueData {
     /// Four dense terms multiplying one, each speed radical and their product.
     Base {
         /// Source axes and both speed radicands for these coefficients.
@@ -705,8 +728,7 @@ impl RecursiveQuadraticValue {
             // rescaling preserves selected-root identity and refinements;
             // absent witnesses remain demand-driven.
             let real_witness = value
-                .real_witness()
-                .get()
+                .cached_real_witness()
                 .map(|witness| witness * scale)
                 .map_or_else(OnceLock::new, OnceLock::from);
             let data = match value.data.as_ref() {
@@ -857,7 +879,7 @@ impl RecursiveQuadraticValue {
     /// equality undecided. Work can include recursive coefficient comparisons
     /// and reconstruction of exact witnesses.
     pub fn is_stored_equivalent_to(&self, other: &Self) -> bool {
-        if Arc::ptr_eq(&self.data, &other.data) {
+        if self.shares_storage(other) {
             return true;
         }
         let real_is_boundedly_equivalent = |first: &Real, second: &Real| {
@@ -1083,7 +1105,7 @@ impl RecursiveQuadraticValue {
         if other.is_coefficientwise_stored_one() {
             return Some(self.clone());
         }
-        if Arc::ptr_eq(&self.data, &other.data) {
+        if self.shares_storage(other) {
             return self.square();
         }
         match (self.data.as_ref(), other.data.as_ref()) {
@@ -1241,8 +1263,34 @@ impl RecursiveQuadraticValue {
         }
     }
 
-    /// Access the exact scalar cache shared by all clones of this value.
-    pub fn real_witness(&self) -> &OnceLock<Real> {
+    /// Whether both handles share the same coefficients and scalar cache.
+    /// Independently allocated values can still be mathematically equal.
+    pub fn shares_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
+    /// Borrow `(a, b)` for an extension value `a + b * sqrt(radicand)`.
+    /// Both coefficients belong to the immediate parent. A base value
+    /// has no such decomposition, even when one of its speed terms is zero.
+    pub fn extension_coefficients(&self) -> Option<(&Self, &Self)> {
+        match self.data.as_ref() {
+            RecursiveQuadraticValueData::Base { .. } => None,
+            RecursiveQuadraticValueData::Extension {
+                retained, radical, ..
+            } => Some((retained, radical)),
+        }
+    }
+
+    /// Inspect the shared scalar witness without evaluating any coefficients.
+    /// A vacant cache leaves representability open. To attempt reconstruction,
+    /// use [`Self::exact_real_value_with_retained_witnesses`].
+    pub fn cached_real_witness(&self) -> Option<&Real> {
+        self.witness_cache().get()
+    }
+
+    /// Only publish scalars derived from these coordinates. Returning the
+    /// cell to a caller would let it replace a proof on every clone.
+    fn witness_cache(&self) -> &OnceLock<Real> {
         match self.data.as_ref() {
             RecursiveQuadraticValueData::Base { real_witness, .. }
             | RecursiveQuadraticValueData::Extension { real_witness, .. } => real_witness,
@@ -1254,7 +1302,7 @@ impl RecursiveQuadraticValue {
     /// its refinements; unused generators impose no reconstruction requirement.
     /// The complete selected field remains available for algebraic replay.
     pub fn exact_real_value_with_retained_witnesses(&self) -> Option<Real> {
-        let cache = self.real_witness();
+        let cache = self.witness_cache();
         if let Some(value) = cache.get() {
             return Some(value.clone());
         }

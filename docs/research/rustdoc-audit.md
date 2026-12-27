@@ -63101,6 +63101,67 @@ Local evidence branch `rustdoc-field-identity-20261227` at
 `docs/evidence/2026-12-27-field-identity`
 (88 files, 488,529 bytes, digest `0791052b7b67bc5220cc6dca64cd3baf116b3ed8fa7de559796e94e7ce5762d2`).
 
+## Recursive scalar witnesses (27 December 2026)
+
+The [base review](#recursive-field-inputs-27-december-2026) found
+a separate value-level write on
+`f8e79aeca8763311d817bd7ef8b7db9fc40b82e1`.
+In an optimized probe on a selected cubic axis, a clone of the
+constant one accepted −1 through a public `OnceLock`. The original
+still stored one. Its exact witness sign was negative at precision
+−128 while fresh reconstruction was positive. Both the write and
+access to the raw coordinates compiled before this change.
+
+Hypersolve owns this proof for base and extension coefficients
+(P4, P6, P10, P11, P18, P19, P35–P37). Reviewed scalar evaluation,
+positive rescaling and storage shortcuts in `recursive_quadratic_field`
+along with native encoding and the projective consumer. The
+[migration](../MIGRATIONS.md#recursive-scalar-witnesses-2026-12-27)
+makes the coordinate enum and handle internal. The caller can borrow
+a cached scalar or both extension coefficients and test allocation
+identity without exposing a writable cell. Structural equivalence and
+multiplication retain their original first identity check. Hypercurve
+uses the same identity predicate for axis order and homogeneous
+differences. Checked the recursive sign, field, witness and conversion
+test callers and retained their allocation and rescaling assertions.
+
+- Two compile-fail regressions forbid the write and raw field access.
+  The clone regression checks stored, cached and recomputed one,
+  separate equal allocations and a caller-owned negative scalar.
+  The projective test checks equal x on two points under both policies,
+  the full homogeneous difference for shared and independent weights,
+  denominator reuse and exactly one versus zero shared-denominator
+  dispatches. Optimized controls matched 24 root and 12 field parent
+  observations. These checks do not measure speed, memory or size.
+- Stable all-feature tests passed 1,316 solver cases, 115 optimized
+  solver cases, 19 curve cases, 21 path cases and 52 doctests.
+  Formatting and all-target all-feature Clippy passed on solver and
+  curve. Hyperbrep, Hyperpath and csgrs checked with the two existing
+  manifest warnings. Four native-parent WASI child replays passed,
+  including three sets of matched join records, plus 24 direct
+  replay and join cases.
+- JSON and both HTML views confirm that public value methods expose
+  neither the cell nor the backing enum. Checked 23,447 declarations,
+  1,554 named re-exports, 409 authored trait implementation members,
+  6,970 fields, derived methods and links across three libraries.
+  Stable matched 3,666 documented tests in eight expansions. Removing
+  each new runtime test comment in scratch exposed its precise gap.
+  Rust 1.95 default and WASI all-feature lists matched their respective
+  expansions and exercised both runtime regressions. The first MSRV
+  inventory paired a pre-edit binary with a later expansion. The
+  complete rerun matched. Both profiles passed all 87 field, witness
+  and sign cases.
+- Repository checks passed 99 cases, 11 registration checks and 13
+  interval checks. Refreshed 67 lexical candidates in three owners.
+  Scope found 100,877 literal docs among 102,656 declarations, 1,776
+  inner docs, three README inclusions and 1,253 documented locals.
+  Full CI was waived. Semantic review remains scoped to the paths above.
+
+Local evidence branch `rustdoc-scalar-witness-20261227` at
+`f3e81871a36dd1468be4f0b1c0104f769ecd54a8` retains
+`docs/evidence/2026-12-27-scalar-witness`
+(89 files, 527,975 bytes, digest `60648ee0f33d6f52227d7a55192ba1255b13b6484557b3be1e131ab51e4263fd`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63117,10 +63178,10 @@ Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-dec
 into shared authority allocation, selected abscissa and map buffers.
 Follow [root refinement](#root-refinement-and-field-enclosures-27-december-2026)
 through the native Bézier refusal. Audit the 64 cumulative Bézier
-calls and six chord-bound calls. Follow [base input ownership](#recursive-field-inputs-27-december-2026)
-into extension radicands, retained scalar witnesses and their consumers.
-Check independent-source field joins separately. Exercise the isolated
-parameter row, exact linear witness lookup and retained evidence clones.
+calls and six chord-bound calls. Follow [scalar witnesses](#recursive-scalar-witnesses-27-december-2026)
+into extension radicands and embedding authority. Check independent-source
+field joins separately. Exercise the isolated parameter row, exact linear
+witness lookup and retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

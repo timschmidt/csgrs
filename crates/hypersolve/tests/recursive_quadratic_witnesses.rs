@@ -48,7 +48,7 @@ fn witness(value: &RecursiveQuadraticValue, expected: Real) {
         compare_reals(&actual, &expected, PredicatePolicy::STRICT).value(),
         Some(Ordering::Equal)
     );
-    assert_eq!(value.real_witness().get(), Some(&actual));
+    assert_eq!(value.cached_real_witness(), Some(&actual));
 }
 
 /// Retain the cubic axis while evaluating constants whose higher coefficients vanish.
@@ -110,7 +110,7 @@ fn mixed_tensor_axis_orders_keep_every_nonzero_dependency() {
     ] {
         let value = value(&outer_unknown, vec![3, 2], coefficients);
         assert!(value.exact_real_value_with_retained_witnesses().is_none());
-        assert!(value.real_witness().get().is_none());
+        assert!(value.cached_real_witness().is_none());
         assert!(value.field().same_field(&outer_unknown));
     }
 }

@@ -365,7 +365,7 @@ fn hidden_base_zeros_with_used_source_axes_retain_exact_sign_fallback() {
     let zero = hidden_zero(&field).multiply(&cube(&field)).unwrap();
     assert!(!zero.is_structurally_zero());
     assert!(zero.exact_real_value_with_retained_witnesses().is_none());
-    assert!(zero.real_witness().get().is_none());
+    assert!(zero.cached_real_witness().is_none());
     let mut blocked = RecursiveQuadraticOrderedFieldContext {
         field: field.clone(),
         policy: TestContext::approximate().with_authority(RootAuthority::StorageUnavailable),
