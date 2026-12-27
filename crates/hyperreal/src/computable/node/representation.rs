@@ -869,6 +869,65 @@ impl EvaluationCache {
         Some((cached.precision, cached.value.clone()))
     }
 
+    /// Read the two neighbors of the rounded sample without allocating
+    /// digits or refining the graph. A miss, a finer request or a neighbor
+    /// outside i128 needs the ordinary arbitrary-width path. The read lock
+    /// covers the snapshot and rounding, never expression evaluation.
+    fn word_bounds(&self, p: Precision) -> Option<[i128; 2]> {
+        let guard = self.cell()?.read().unwrap_or_else(|error| error.into_inner());
+        let cached = guard.approximation.as_ref()?;
+        if p < cached.precision {
+            return None;
+        }
+        let center = Self::rounded_word(&cached.value, p.abs_diff(cached.precision))?;
+        Some([center.checked_sub(1)?, center.checked_add(1)?])
+    }
+
+    /// Round a retained integer divided by `2^gap` to nearest, breaking
+    /// ties toward positive infinity as in [`Self::value_at_precision`].
+    /// Only a center with two representable neighbors can serve the caller,
+    /// so decline magnitudes exceeding i128::MAX, including 2^127.
+    /// Read at most three high u64 digits for the quotient. Distinguishing
+    /// a negative tie can also require scanning the low zero digits.
+    fn rounded_word(value: &BigInt, gap: u32) -> Option<i128> {
+        use num::ToPrimitive;
+        let gap = u64::from(gap);
+        let magnitude = value.magnitude();
+        let bits = magnitude.bits();
+        if bits < gap {
+            return Some(0);
+        }
+        if bits - gap > 127 {
+            return None;
+        }
+        let mut quotient = 0_u128;
+        if bits <= 128 {
+            quotient = magnitude.to_u128()?.checked_shr(gap as u32).unwrap_or(0);
+        } else {
+            // Digit i starts at bit 64i. The width check bounds every
+            // left shift by 126. Stop at the digit containing bit gap.
+            for (i, digit) in magnitude.iter_u64_digits().enumerate().rev() {
+                let start = i as u64 * 64;
+                if start <= gap {
+                    quotient |= u128::from(digit) >> (gap - start);
+                    break;
+                }
+                quotient |= u128::from(digit) << (start - gap);
+            }
+        }
+        let negative = value.sign() == Sign::Minus;
+        // Round the magnitude up above a half. At exactly half, only
+        // a positive sample rounds away from zero.
+        if gap != 0
+            && magnitude.bit(gap - 1)
+            && (!negative || magnitude.trailing_zeros()? < gap - 1)
+        {
+            quotient += 1;
+        }
+        let rounded = i128::try_from(quotient).ok()?;
+        Some(if negative { -rounded } else { rounded })
+    }
+
     /// Read and rescale an available sample while holding the read lock.
     /// Finer-than-cached requests return None. Recover poisoned lock contents and
     /// clone the result; do not refine the source or poll cancellation.

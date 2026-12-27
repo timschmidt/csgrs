@@ -8833,9 +8833,8 @@ fn selected_root_newton_and_field_rows() {
             Err(UncertaintyReason::StorageUnavailable)
         );
     }
-    // A cached √5 approximation can also use three pointer-sized
-    // digits on 32-bit targets. Wait for the defining row that starts
-    // the field path before refusing its one-entry chain table.
+    // Isolate the field table independently of any earlier allocation
+    // with the same layout. The grid test also denies the first match.
     AFTER.set(Some(Layout::array::<Real>(defining.len()).unwrap()));
     let refused = refuse_row::<Vec<Real>, _>(1, run);
     assert_eq!(AFTER.take(), None);
@@ -8843,10 +8842,10 @@ fn selected_root_newton_and_field_rows() {
     assert_eq!(run(), expected);
 }
 
-/// A native shift of one by 64 used to allocate three 64-bit digits
-/// before the field chain. Check the original warmed query separately
-/// so a digit allocation cannot return unnoticed ahead of its table.
-#[cfg(target_pointer_width = "64")]
+/// At 64 fractional bits the denominator shift on native and the
+/// √5 sample clone on WASI once allocated three machine words. A finer
+/// cache also used a shifted copy or a cloned numerator. Only the field
+/// table should need this layout once the scalar has been evaluated.
 #[test]
 fn selected_root_grid_temporaries() {
     let root = sqrt2();
@@ -8854,17 +8853,22 @@ fn selected_root_grid_temporaries() {
     let unit = Real::from(5).sqrt().unwrap();
     let query = [-2, 0, 1].map(|n| &unit * Real::from(n));
     let run = || hypersolve::sign_at_selected_root(&defining, &query, &root.interval);
-    assert_eq!(run(), Ok(Some(std::cmp::Ordering::Equal)));
-    let layout = Layout::array::<u64>(3).unwrap();
-    ROW.set(Some((layout, usize::MAX)));
-    let order = run();
-    let remaining = ROW.take();
-    assert_eq!(order, Ok(Some(std::cmp::Ordering::Equal)));
-    assert_eq!(remaining, Some((layout, usize::MAX - 1)));
-    assert_eq!(
-        refuse_row::<Vec<Real>, _>(1, run),
-        Err(UncertaintyReason::StorageUnavailable)
-    );
+    let expected = Ok(Some(std::cmp::Ordering::Equal));
+    assert_eq!(run(), expected);
+    for precision in [-64, -256] {
+        query[2].certified_rational_interval(precision).unwrap();
+        let layout = Layout::array::<usize>(3).unwrap();
+        ROW.set(Some((layout, usize::MAX)));
+        let order = run();
+        let remaining = ROW.take();
+        assert_eq!(order, expected);
+        assert_eq!(remaining, Some((layout, usize::MAX - 1)));
+        assert_eq!(
+            refuse_row::<Vec<Real>, _>(1, run),
+            Err(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(run(), expected);
+    }
 }
 
 /// The strict Tarski query for t³−2t+1 uses two positive integer

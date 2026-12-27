@@ -65691,6 +65691,102 @@ Local evidence branch `rustdoc-real-sturm-20261227` at
 `docs/evidence/2026-12-27-real-sturm`
 (156 files, 1,073,055 bytes, digest `15f8926ff44fa8a6e759f975f0f783c37e61bb68e1091e0941d8c4c9bf604942`).
 
+## Cached scalar enclosures (27 December 2026)
+
+Reproduced the [selected-root failure](#selected-root-sign-storage-27-december-2026)
+on `9b3227ffe`. At the positive root of (t²−2)², √5(t²−2) must vanish.
+After the first proof, denying the first allocation of three machine
+words aborted WASI while cloning the cached √5 approximation. Reading
+only small cached integers fixed that case but left a 12-byte WASI
+and a 24-byte native abort after refining the basis to −256. This
+review covers P1, P4–P6, P10 and P35–P37 at the cache and its scalar
+and solver consumers.
+
+**Targeted review.** Checked the changed paths and their contracts.
+The earlier whole-file records stand. The test module for cache
+rescaling and the two inventory scripts were reread in full.
+
+- `crates/hyperreal/src/computable/node/cache_rescale_tests.rs`
+- `crates/hyperreal/src/computable/node/representation.rs`
+- `crates/hyperreal/src/computable/node/structural_analysis.rs`
+- `crates/hyperreal/src/real/arithmetic/facts.rs`
+- `crates/hyperreal/src/real/arithmetic/tests.rs`
+- `crates/hypersolve/tests/tensor_sign_storage.rs`
+- `scripts/interval_inventory.py`
+- `scripts/test-interval-inventory.py`
+
+**Cache contract.** A completed sample at q can serve p ≥ q. Round
+its integer divided by 2^(p−q) to nearest with ties toward positive
+infinity. The magnitude rounds up above half. At a tie only a positive
+sample rounds away from zero. The quotient can use up to 127 bits
+before rounding. Read at most three high u64 digits and inspect the
+discarded half bit. Resolving a negative tie can scan lower digits.
+Check the rounded center and both neighbors for signed overflow.
+Misses, finer requests and wider results use the existing caller's
+cache-only or refining path. A read never refines while holding the
+lock. Integer leaves and shared constant transport retain their
+existing fallback. Rational scaling still reverses negative bounds.
+Cancellation checks still surround sampling.
+
+Compared both signs and the two adjacent integers at ties across
+12 grid gaps through 4,096 bits with exact floor division. Exercised
+the full signed precision gap and eight competing writers. On −3√5,
+check endpoint order, the two squared inequalities against 45 and
+two word multiplications. On the repeated-root fixture, only the
+field table requested three machine words at both cache precisions.
+Refusal now returns `StorageUnavailable` and a fresh proof on the
+same inputs returns equality on native and WASI.
+
+**Limits.** A separate cold fault before the first proof still
+aborts in integer leaf scaling on native and integer square-root
+division on WASI. The archive preserves both stacks and the cold
+fixture. Direct BigInt approximation, arbitrary-width fallback,
+cache publication and endpoint construction still allocate.
+No total memory guarantee follows. See [the measurements](feature-tradeoffs.md#cached-scalar-enclosures-27-december-2026)
+for serialized endpoints, allocation counts, dispatch, development
+size and sensitivity of the solver timings to link layout.
+
+**Inventory.** Updating five lexical owners alone took
+`interval-inventory.tsv` 1,640 bytes over the repository cap.
+Shortened six repeated prompts and pinned the distinction between
+candidate prompts and matching historical reviews. Refreshed all
+4,874 local candidates. Two runs matched byte for byte. Compared
+the old and new scanner on the same Rust sources and verified
+that only the six prompt fields changed. Compared to the parent
+inventory, the displaced names were two retired Hyperlimit filters
+and the enclosure helper split here. Kept the 2,857 external entries
+and 669 review records byte-identical. Both sibling checkouts were
+absent. The resulting file occupies 3,956,343 bytes.
+
+**Checks.** Passed 1,189 Hyperreal unit tests with four existing
+multi-billion-bit cases ignored, 20 scalar integration tests and
+357 Hypersolve tests including the fresh-process second chamfer.
+Also passed 237 Hypercurve tests, 29 Hyperinterval, Hyperlattice and
+Hyperlimit tests, and 70 doctests. Formatting and warning-denied
+all-target all-feature Clippy passed for Hyperreal and Hypersolve.
+All-feature checks reached Hypercurve, Hyperpath, Hyperbrep and
+csgrs with two unused documentation dependency warnings in the
+root manifest. MSRV and WASI ran 15 and seven focused tests.
+Hyperreal itself had a WASI library check only.
+
+Checked 10,148 declarations, 2,809 fields, re-exports, derived
+members and links across public and private library docs plus three
+test views. Checked the four Hyperreal binary pages separately due
+to the Cargo output name collision. Matched 2,163 native, 1,292 MSRV
+and 236 WASI registrations with documented expansions. Removing
+the two new test comments and the extended grid test comment from
+scratch copies exposed all three gaps. The tracked scan found
+1,253/1,253 documented block locals, 101,189/102,980 literal
+declarations, 1,788 inner docs and three README inclusions.
+Verified 115 integration digests, 14 inventory tests, scope,
+properties, fields, archive and repository budget. The owner waived
+full workflow checks. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-cached-enclosure-20261227` at
+`c57d061975c7bff25cb25355b6cd31926ccf7abf` retains
+`docs/evidence/2026-12-27-cached-enclosure`
+(159 files, 960,426 bytes, digest `8a08c22d544869796d72f6dda1938cca45f5c858f7514326d9d33b7b41279db2`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65716,9 +65812,11 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [selected-root sign storage](#selected-root-sign-storage-27-december-2026)
-into the WASI cached integer clone under first 12-byte refusal.
-Check coarser samples, equal precision, cold requests and retry.
+Follow [cached scalar enclosures](#cached-scalar-enclosures-27-december-2026)
+into cold square-root seeds, Newton steps, integer leaf scaling and
+cache publication. Replay the first 12-byte WASI and 24-byte native
+faults before warming the basis. Check wide centers and direct
+integer approximation separately from interval reads.
 Follow [ordered-field storage](#ordered-field-storage-27-december-2026)
 into coefficient clones, shared field allocations, remaining real Sturm
 rows and cancellation during cold selected-fiber replay. Check which

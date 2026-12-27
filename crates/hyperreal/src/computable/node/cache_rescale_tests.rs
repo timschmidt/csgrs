@@ -93,8 +93,44 @@ mod cache_rescale_tests {
                 let cache = EvaluationCache::new();
                 let value = BigInt::from(n);
                 cache.store(q, value.clone());
-                assert_eq!(cache.at_precision(p), Some(rounded(&value, p.abs_diff(q))));
+                let center = rounded(&value, p.abs_diff(q));
+                assert_eq!(cache.at_precision(p), Some(center.clone()));
+                let word = i128::try_from(center).unwrap();
+                assert_eq!(cache.word_bounds(p), Some([word - 1, word + 1]));
                 assert_eq!(cache.get(), Some((q, value)));
+            }
+        }
+    }
+
+    /// Check exact half units and their immediate neighbors against floor
+    /// division on both signs. Straddle limb boundaries, including results
+    /// spanning three source digits and neighbors outside signed words.
+    /// Every lookup must leave the original sample intact.
+    #[test]
+    fn word_bounds_match_exact_division() {
+        use num::ToPrimitive;
+        for gap in [1_u32, 31, 32, 63, 64, 65, 127, 128, 129, 192, 193, 4096] {
+            let half = BigInt::one() << (gap - 1);
+            for head in [0, 1, 1 << 65, i128::MAX - 1, i128::MAX] {
+                let tie = (BigInt::from(head) << gap) + &half;
+                for magnitude in [&tie - 1, tie.clone(), &tie + 1] {
+                    for n in [magnitude.clone(), -magnitude] {
+                        let cache = EvaluationCache::new();
+                        assert_eq!(cache.word_bounds(0), None);
+                        let q = -(gap as i32);
+                        cache.store(q, n.clone());
+                        assert_eq!(cache.word_bounds(q - 1), None);
+                        for p in [q, 0, i32::MAX] {
+                            let center = rounded(&n, p.abs_diff(q));
+                            let expected = center.to_i128().and_then(|word| {
+                                Some([word.checked_sub(1)?, word.checked_add(1)?])
+                            });
+                            assert_eq!(cache.word_bounds(p), expected, "gap {gap}, p {p}, n {n}");
+                            assert_eq!(cache.at_precision(p), Some(center));
+                        }
+                        assert_eq!(cache.get(), Some((q, n)));
+                    }
+                }
             }
         }
     }
@@ -138,6 +174,8 @@ mod cache_rescale_tests {
                         cache.store(q, BigInt::from(3) << (-q - 1));
                         for p in [-1, 0, 1, 64, i32::MAX] {
                             let result = cache.at_precision(p).unwrap();
+                            let word = i128::try_from(&result).unwrap();
+                            assert_eq!(cache.word_bounds(p), Some([word - 1, word + 1]));
                             assert_eq!(
                                 result,
                                 if p == -1 {

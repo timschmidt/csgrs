@@ -96,6 +96,25 @@ class InventoryRefresh(unittest.TestCase):
         self.refresh(output)
         self.assertEqual(output.read_bytes(), first)
 
+    def test_candidate_review_prompts_leave_reviewed_evidence_intact(self):
+        """Keep repeated prompts short and specific without editing a review for the same symbol."""
+        self.source("crates/core/src/lib.rs", "fn interval_probe() {}\n")
+        old = self.write_review(self.inventory, "interval_probe", "1")
+        self.refresh(self.inventory)
+        candidate, *reviews = [row for row in self.rows(self.inventory)
+                               if row["repository"] == "csgrs"]
+        self.assertEqual(reviews, [old])
+        self.assertEqual(candidate["review_status"], CANDIDATE)
+        for field, prompt in {
+            "endpoint_representation": "review body",
+            "allocation": "review body",
+            "platform": "review manifest/features",
+            "serialization": "review derives/codecs",
+            "consumers": "review callers",
+            "baseline_benchmarks": "map benchmarks",
+        }.items():
+            self.assertEqual(candidate[field], prompt, field)
+
     def test_default_checkout_can_be_a_named_worktree(self):
         """Discover the default checkout by script location and report missing siblings."""
         checkout = self.workspace / "feature-worktree"

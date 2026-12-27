@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cached scalar enclosures (27 December 2026)
+
+**Keep direct extraction of neighboring grid integers.** The
+[cache audit](rustdoc-audit.md#cached-scalar-enclosures-27-december-2026)
+reproduced a WASI abort at the cached sample clone. Restricting
+the fast path to samples fitting in a signed word left failures
+at both pointer widths after finer evaluation. Read the quotient
+from the high digits and resolve negative ties from the low bits.
+
+Compared with `9b3227ffe`, 28 cold and warm enclosure records
+agreed on serialized endpoints and replay traces. For √5 and −3√5
+on seven grid pairs, every warm query saved one allocation and
+8–56 requested bytes. Across eight alternating pairs on CPU 15,
+the median paired changes were −16.65% to −1.89% for 101 samples
+of 32 checked calls per case. The scalar probe grew from 2,280,040
+to 2,286,488 bytes.
+
+All 42 selected-root traces agreed under both source-count policies.
+The strict field query fell from 71 allocations requesting 4,812
+bytes to 69 requesting 4,780. The solver probe grew from 3,465,032
+to 3,470,952 bytes. Across 14 cases with 101 samples of three calls
+per pair, the eight ordinary pairs ranged from −1.23% to +4.14%.
+The largest increase was a rational zero query bypassing this filter.
+With eight matching linker shuffle seeds the range was −5.48% to
+−1.00%. The solver timings depend on layout. Retain both sets and
+make no overall solver speed claim. Development probe sizes do not
+measure shipped size. Cold square-root storage remains open.
+
 ### Selected-root sign storage (27 December 2026)
 
 **Keep checked Sturm–Tarski rows and native denominator shifts.**

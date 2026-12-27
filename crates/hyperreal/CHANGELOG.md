@@ -4,6 +4,11 @@
 
 ### Certified enclosures
 
+- Read cached enclosure endpoints directly when both neighboring
+  grid integers fit in `i128`. A finer sample rounds to nearest with
+  ties toward positive infinity. Wider endpoints retain the full
+  arbitrary-precision path. Constructing the rational bounds and
+  evaluating a cold expression can still allocate.
 - Restore negative binary precisions through −127 by forming the
   power-of-two denominator in a `u128` before conversion. Wider
   denominators retain arbitrary-precision construction.

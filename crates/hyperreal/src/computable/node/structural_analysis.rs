@@ -716,6 +716,20 @@ impl Computable {
         Self::bound_from_strict_interval(lower + rational, upper + rational)
     }
 
+    /// Read the two neighbors of a cached approximation as signed words.
+    /// Direct constants use their own shared slot. Leave constant identity
+    /// transport, integer leaves, wide samples and refinement to the usual
+    /// evaluator. A miss gives no information about the exact value.
+    /// The caller checks its signal before consuming the enclosure.
+    pub(crate) fn cached_word_bounds(&self, p: Precision) -> Option<[i128; 2]> {
+        let cache = match &self.internal.approximation {
+            Approximation::Int(_) | Approximation::One => return None,
+            Approximation::Constant(c) => &SHARED_CONSTANT_CACHES[c.cache_index()],
+            _ => &self.internal.cache,
+        };
+        cache.word_bounds(p)
+    }
+
     /// Reuse a numeric sample at this precision or a coarser one, without refinement.
     /// Direct constants consult process-wide caches (including Pi/Tau identity reuse);
     /// other expressions consult their node cache. Rescaling rounds a stored integer,

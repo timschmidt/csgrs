@@ -23,10 +23,36 @@ mod tests {
                     expected.reverse();
                 }
                 assert_eq!(
-                    value.interval_from_approximation(center.clone(), -(shift as i32)),
+                    value
+                        .basis_interval(&value.computable_ref(), -(shift as i32), |_| {
+                            Some(center.clone())
+                        })
+                        .unwrap(),
                     expected
                 );
             }
+        }
+    }
+
+    /// A cached √5 at the requested or a finer precision needs one
+    /// exact multiplication per endpoint to enclose −3√5. Independently
+    /// bracket the negative root of x²−45 and compare cache-only access.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn cached_enclosure_dispatch() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let value = Real::from(-3) * Real::from(5).sqrt().unwrap();
+        for precision in [-64, -256] {
+            value.certified_rational_interval(precision).unwrap();
+            reset();
+            let bounds = with_recording(|| value.certified_rational_interval(-64)).unwrap();
+            let trace = take_trace();
+            assert_eq!(trace.path_count("rational", "mul", "word-sized"), 2);
+            assert_eq!(trace.operation_count("rational", "mul"), 2);
+            let [lo, hi] = &bounds;
+            assert!(lo < hi && hi.is_negative());
+            assert!(lo * lo >= Rational::from(45) && hi * hi <= Rational::from(45));
+            assert_eq!(value.cached_rational_interval(-64), Some(bounds));
         }
     }
 

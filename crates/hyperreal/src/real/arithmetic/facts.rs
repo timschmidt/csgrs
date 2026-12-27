@@ -1918,6 +1918,10 @@ impl Real {
     /// therefore yields conservative exact bounds. This is useful for broad
     /// phases that need a cheap separation certificate but do not need the
     /// exact ordering of overlapping values.
+    /// A cached sample can supply both neighboring integers directly
+    /// when they fit in `i128`, even if the retained sample is wider.
+    /// Coarsening rounds the sample to nearest with ties toward positive
+    /// infinity. Wider neighbors use arbitrary-precision arithmetic.
     /// Exact rational values retain point intervals. Bounds may have arbitrary
     /// rational denominators, including after scaling a computable value.
     ///
@@ -1938,11 +1942,9 @@ impl Real {
         if self.is_aborted() {
             return None;
         }
-        let approximation = self.computable_clone().approx(precision);
-        if self.is_aborted() {
-            return None;
-        }
-        Some(self.interval_from_approximation(approximation, precision))
+        self.basis_interval(&self.computable_ref(), precision, |basis| {
+            Some(basis.approx(precision))
+        })
     }
 
     /// Returns a certified rational interval using only an existing cache.
@@ -1965,25 +1967,49 @@ impl Real {
         if self.is_aborted() {
             return None;
         }
-        let approximation = self.computable.as_ref()?.cached_at_precision(precision)?;
-        if self.is_aborted() {
-            return None;
-        }
-        Some(self.interval_from_approximation(approximation, precision))
+        self.basis_interval(self.computable.as_ref()?, precision, |basis| {
+            basis.cached_at_precision(precision)
+        })
     }
 
-    /// Turn a valid unscaled integer approximation into an ordered rational enclosure.
+    /// Expand a basis sample by one grid unit on each side. Prefer
+    /// cached signed words so neither cloning the retained integer nor
+    /// constructing a temporary big-integer center is necessary on a hit.
+    /// The caller chooses cache-only lookup or evaluation on a miss.
+    /// Recheck interruption before allocating the rational bounds.
+    fn basis_interval(
+        &self,
+        basis: &Computable,
+        precision: i32,
+        sample: impl FnOnce(&Computable) -> Option<BigInt>,
+    ) -> Option<[Rational; 2]> {
+        let bounds = if let Some(words) = basis.cached_word_bounds(precision) {
+            if self.is_aborted() {
+                return None;
+            }
+            words.map(BigInt::from)
+        } else {
+            let value = sample(basis)?;
+            if self.is_aborted() {
+                return None;
+            }
+            [&value - 1_u8, value + 1_u8]
+        };
+        Some(self.interval_from_units(bounds, precision))
+    }
+
+    /// Restore the scale of an ordered pair of enclosing grid integers.
     ///
-    /// The caller guarantees error at most one integer unit at this precision and
-    /// valid uninterrupted evaluation. Expand by one on both sides, restore the
-    /// binary scale, multiply by the Real rational scale and reverse bounds if that
-    /// scale is negative. This helper neither evaluates nor checks cancellation.
+    /// The caller guarantees the unscaled bounds and uninterrupted
+    /// evaluation. Restore the binary scale, multiply by the Real
+    /// rational scale and reverse bounds if that scale is negative.
+    /// This helper neither evaluates nor checks cancellation.
     ///
     /// Negative precision uses an exact power-of-two denominator. A shift
     /// below 128 needs no intermediate big-integer shift. Larger shifts
     /// and the resulting rational payloads can allocate without a local
     /// work or memory bound.
-    fn interval_from_approximation(&self, approximation: BigInt, precision: i32) -> [Rational; 2] {
+    fn interval_from_units(&self, [lower, upper]: [BigInt; 2], precision: i32) -> [Rational; 2] {
         /// Scale by `2^precision`. Construct a denominator directly from
         /// one unsigned word when possible. A shift of 128 or more needs
         /// a wider integer. Nonnegative precision shifts the numerator.
@@ -2003,8 +2029,8 @@ impl Real {
             }
         }
 
-        let lower = scaled_integer(&approximation - BigInt::from(1_u8), precision);
-        let upper = scaled_integer(approximation + BigInt::from(1_u8), precision);
+        let lower = scaled_integer(lower, precision);
+        let upper = scaled_integer(upper, precision);
         let scaled_lower = &self.rational * &lower;
         let scaled_upper = &self.rational * &upper;
         if self.rational.sign() == Sign::Minus {

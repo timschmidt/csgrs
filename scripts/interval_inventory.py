@@ -163,11 +163,11 @@ def scan(root, repository, reviewed_names):
             previous = position
             yield dict(zip(FIELDS, [
                 repository, filename, line,
-                name, match["kind"], "requires body review", semantics,
-                "requires body review", "requires manifest/feature review",
-                visibility, "requires derive/codec review",
-                "requires call-site review", owner, action,
-                test_command, "requires benchmark mapping", CANDIDATE,
+                name, match["kind"], "review body", semantics,
+                "review body", "review manifest/features",
+                visibility, "review derives/codecs",
+                "review callers", owner, action,
+                test_command, "map benchmarks", CANDIDATE,
             ], strict=True))
 
 
