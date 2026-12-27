@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Preview equality, sign tests and scalar searches leave shared
+  scalar witnesses and search results unchanged. A bracket with
+  symbolic bounds no longer prevents rational reconstruction after
+  refinement.
+- Linear and quadratic projection report refused candidate storage
+  before publishing a root or choosing a fallback.
 - Algebraic root selection, refinement and chart changes report
   refused shared storage. A failed refinement leaves the last
   committed bracket intact. Refinements share one polynomial.

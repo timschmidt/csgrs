@@ -65062,6 +65062,87 @@ Local evidence branch `rustdoc-root-owners-20261227` at
 `docs/evidence/2026-12-27-root-owners`
 (153 files, 1,953,226 bytes, digest `eb6d78a03d7f593c3035332fd9d8cb51fdf3645087988642b7e0730f4519a739`).
 
+## Scalar reconstruction and preview (27 December 2026)
+
+Reviewed Hypercurve's scalar search and publication under P4, P6,
+P8–11, P14–15, P18–20 and P35–37 against `08320cb03`. The domain
+includes isolated simple and repeated roots with rational or
+symbolic bounds, linear and quadratic scalar views and preview
+decisions on handles shared with strict callers.
+
+- Read `crates/hypercurve/src/bezier_parameter/represented_roots.rs`
+  throughout, including branch order, replay, native projection,
+  tests and downstream chord use. Checked both callers of the
+  candidate generator and the independent native selector call in
+  `crates/hypercurve/src/bezier_algebraic_image.rs`. In
+  `crates/hypercurve/src/bezier_parameter.rs` reviewed scalar
+  reconstruction, retained evidence, equality, sign replay,
+  refinement, both calls to continued fractions and the changed
+  fixtures. Checked the optional search in
+  `crates/hypercurve/src/bezier_parameter/sturm_isolation.rs`
+  against the denominator sieve in
+  `crates/hypercurve/src/bezier_parameter/integer_polynomial.rs`.
+- Traced preview scopes and sign decisions in
+  `crates/hypercurve/src/policy.rs` and
+  `crates/hypercurve/src/classify.rs`. Disabling the approximate
+  terminal leaves preview enabled. Comparing the selected root
+  of 2t − 1 with 1/2 + 2⁻¹²⁰⁰ rounded the residual to zero and
+  stored the neighbor. Strict comparison then reported equality.
+  Reproduced and fixed this in both operand orders. Preview
+  comparisons, linear signs and scalar searches leave the shared
+  scalar and completed-search slots untouched. This scope does
+  not establish that all preview-derived geometry can be reused.
+- Checked the six new regressions in
+  `crates/hypercurve/src/bezier_parameter/conversion_tests/root_owners.rs`.
+  On [π/16, √(1/2)] a skipped search closed reconstruction for
+  later rational brackets. The original handle now sees 1/3
+  recovered after eight dyadic subdivisions of either
+  (3t − 1)(t + 1) or (3t − 1)². Both the ordinary and isolation
+  entry points are exercised. Five negative controls failed in the
+  parent test build. Fresh release processes reproduced allocation
+  aborts on a linear root, double root, simple pair and native
+  projection. All four now return `StorageUnavailable` and retry.
+  The three checked output rows remain fallible.
+- Reproduced all 31 digit allocation aborts on the parent with
+  the previous owner probe. Traced 19 through GCD results and two
+  through word conversion in
+  `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`,
+  and ten through the derivative in
+  `crates/hypersolve/src/integer_interpolation.rs`. The locked
+  num-bigint 0.4.6 conversion pushes digits into a private vector
+  without a fallible reservation interface. These failure paths
+  remain open. A global dependency change would also require
+  revisiting the recorded wide division regression in
+  `crates/hyperreal/ALGORITHM_PARITY.md`.
+- Matched 252 dispatch and work records with outcomes and selected
+  roots on 18 ordinary inputs, seven refinement limits and both
+  policies. The [release measurements](feature-tradeoffs.md#scalar-reconstruction-and-preview-27-december-2026)
+  compare the same 36 completed calls. The regressions whose
+  outcomes intentionally changed are separate.
+- Passed Hypercurve formatting, all-feature all-target Clippy,
+  443 native unit tests, 103 integration tests and 19 doctests.
+  Passed 57 Rust 1.95 tests and 60 WASI tests with overlapping
+  selections, 13 Hyperbrep archive and polynomial replay tests
+  and three csgrs SVG tests. All-feature downstream checking
+  reached csgrs with its two existing unused manifest dependencies
+  `csgrs-wasm-docs` and `doc-image-embed`. Full CI was waived.
+- Public, private and test documentation passed link, derived and
+  field checks. All 3,418 native test names matched documented
+  expansions. Removing each of the 14 owner test comments and
+  the search flag comment in both inventories exposed the expected
+  gaps. Rebuilt both additional configurations after expansion
+  caught three tests added during compilation. All 3,318 minimum
+  compiler and 3,413 WASI test names matched. Checked 1,246 local
+  declarations, 1,787 external modules and three README inclusions.
+  Refreshed the lexical rows and the two changed review digests,
+  then verified all 115 integration entries. Inventory totals
+  remain separate from manual review.
+
+Local evidence branch `rustdoc-root-replay-20261227` at
+`38a9376216c1045d8f78458ef1d430864fc72f5d` retains
+`docs/evidence/2026-12-27-root-replay`
+(106 files, 1,048,494 bytes, digest `e068db4a4dcfe58b49839a928b382678392b7f8e1d8d3a64c1d85b022db50834`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65087,13 +65168,12 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [algebraic root ownership](#algebraic-root-ownership-27-december-2026)
-into the integer digit buffers in coefficient bounds, common scales
-and basis conversion. Separate Hyperreal's storage from a dependency's
-infallible integer construction. Check Hypersolve's ordered-field
-subdivision and its fallback buffers. Check the remaining consumers
-of provisional brackets, including scalar reconstruction, for reuse
-of unverified facts after a policy change.
+Follow [scalar reconstruction and preview](#scalar-reconstruction-and-preview-27-december-2026)
+into projective and incident-ray scalar transfers and cached native
+coordinate images. Check preview-only decisions on shared selections
+across nested policies. Trace fallible digit storage for the derivative,
+common scales and basis conversion without regressing wide division.
+Check Hypersolve’s ordered-field subdivision and fallback buffers.
 Revisit [source root multiplicity](#source-root-multiplicity-27-december-2026)
 for batches that retain only part of a deflated polynomial.
 Measure the generic GCD on restricted batches with symbolic

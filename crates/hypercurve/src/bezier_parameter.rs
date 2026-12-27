@@ -239,8 +239,9 @@ struct BezierAlgebraicParameterSharedData {
     projective_source: Option<Arc<BezierAlgebraicParameterProjectiveSource>>,
     /// A certified exact scalar for this selection, including a witness learned after reconstruction.
     represented_exact_point: OnceLock<Real>,
-    /// A completed optional reconstruction found no scalar. An undecided
-    /// attempt leaves this flag clear and a later witness takes precedence.
+    /// The optional search finished without a scalar for this selection.
+    /// A skip due to the current bracket leaves refinements free to retry.
+    /// A later certified witness always takes precedence.
     point_reconstruction_exhausted: AtomicBool,
     /// Sturm chain shared when interval refinement needs root counts.
     sturm_sequence: OnceLock<Arc<UnivariateSturmSequence>>,
@@ -711,8 +712,8 @@ impl BezierParameterPolynomial {
 
     /// Isolates every distinct root in `[0, 1]` as an exact parameter carrier.
     /// Repeated roots appear once. Both endpoints belong to the domain.
-    /// A blocked boundary comparison or a refused Sturm work row stops
-    /// the entire query. No prefix is returned. See
+    /// A blocked boundary comparison or a refused candidate or Sturm
+    /// row stops the entire query. No prefix is returned. See
     /// [the traced variant](Self::isolate_unit_interval_roots_with_trace).
     pub fn isolate_unit_interval_roots(&self) -> crate::ExactCurveResult<Vec<BezierParameter2>> {
         self.isolate_unit_interval_roots_with_policy(&crate::policy::principal_context())
@@ -1874,8 +1875,11 @@ impl BezierAlgebraicParameter2 {
     /// learned from another query takes precedence over this optional search,
     /// including for irrational and non-rational-coefficient roots. An
     /// unsuccessful search returns `None` without demoting the carrier or
-    /// preventing a later query from supplying a witness. Clones share both
-    /// the completed search and any learned scalar. A denied operation
+    /// preventing a later query from supplying a witness. A symbolic bound
+    /// can skip reconstruction on this bracket. A refinement with rational
+    /// bounds can retry, and the original handle then sees any recovered
+    /// scalar. Clones share completed searches and witnesses. Preview
+    /// decisions populate neither shared slot. A denied operation
     /// blocks even a cache hit and cannot publish a new search result.
     /// A refused integer or residue row reports `StorageUnavailable`
     /// and leaves reconstruction open for retry through any clone.
@@ -1925,36 +1929,31 @@ impl BezierAlgebraicParameter2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
-        let result = if self.data.shared.polynomial.degree() == 1 {
-            self.represented_linear_root(policy)?
-        } else {
-            let Some(denominator_bound) = decided!(
-                rational_root_denominator_bound(&self.data.shared.polynomial),
-                Ok
-            ) else {
-                return self.cache_decided_represented_exact_point(Classification::Decided(None));
-            };
-            let sequence = decided!(self.retained_sturm_sequence(policy)?, Ok);
-            self.represented_rational_root_with_sequence(
-                policy,
-                denominator_bound,
-                &sequence,
-                None,
-            )?
+        if self.polynomial().degree() == 1 {
+            let result = self.represented_linear_root(policy)?;
+            return self.cache_decided_represented_exact_point(policy, result);
+        }
+        let Some(bound) = decided!(rational_root_denominator_bound(self.polynomial()), Ok) else {
+            return self
+                .cache_decided_represented_exact_point(policy, Classification::Decided(None));
         };
-        self.cache_decided_represented_exact_point(result)
+        let sequence = decided!(self.retained_sturm_sequence(policy)?, Ok);
+        self.reconstruct_and_cache_rational_root(policy, bound, &sequence, None)
     }
 
-    /// Refines the selected bracket to width below 1/(2B²) for denominator bound B.
-    /// A rational midpoint root returns immediately. Each bisection that retains
-    /// an interval contributes to the optional reconstruction trace.
-    fn represented_rational_root_with_sequence(
+    /// Refine the selected bracket to width below 1/(2B²) for denominator
+    /// bound B, or stop at an exact midpoint. Count only splits that retain
+    /// an interval. Publish completed searches under strict predicates.
+    /// Missing rational bounds belong to this bracket alone, so return
+    /// without closing the search on other handles of the same selection.
+    fn reconstruct_and_cache_rational_root(
         &self,
         policy: &CurveContext,
         denominator_bound: BigUint,
         sequence: &Arc<UnivariateSturmSequence>,
         mut trace: Option<&mut BezierRootIsolationTrace2>,
     ) -> CurveResult<Classification<Option<Real>>> {
+        let policy = &policy.strict_counterpart();
         let two = BigInt::from(2_u8);
         let bound = BigInt::from(denominator_bound);
         let target_width = BigRational::new(BigInt::one(), &two * &bound * &bound);
@@ -1964,27 +1963,27 @@ impl BezierAlgebraicParameter2 {
             sturm_sequence: Some(Arc::clone(sequence)),
             start_variations: None,
         };
-        loop {
+        let result = loop {
             let interval = match &refined {
                 RefinedParameter::Exact(root) => {
-                    return Ok(Classification::Decided(Some(root.clone())));
+                    break Classification::Decided(Some(root.clone()));
                 }
                 RefinedParameter::Algebraic { interval, .. } => interval,
             };
             let Some(start) = real_as_big_rational(interval.start()) else {
-                return Ok(Classification::Decided(None));
+                return Ok(crate::policy::decided_after_work(None));
             };
             let Some(end) = real_as_big_rational(interval.end()) else {
-                return Ok(Classification::Decided(None));
+                return Ok(crate::policy::decided_after_work(None));
             };
             if &end - &start < target_width {
-                return reconstruct_rational_root(
+                break reconstruct_rational_root(
                     &self.data.shared.polynomial,
                     interval,
                     (&start + &end) / &two,
                     &bound,
                     policy,
-                );
+                )?;
             }
 
             if let Classification::Uncertain(reason) = refined.refine_once(policy)? {
@@ -1996,7 +1995,8 @@ impl BezierAlgebraicParameter2 {
                 trace.interval_root_counts += 1;
                 trace.rational_reconstruction_refinements += 1;
             }
-        }
+        };
+        self.cache_decided_represented_exact_point(policy, result)
     }
 
     /// Optional isolation fast path. A large rational-root denominator bound
@@ -2024,34 +2024,34 @@ impl BezierAlgebraicParameter2 {
         {
             return Ok(Classification::Decided(None));
         }
-        let strict = policy.strict_counterpart();
-        if self.data.shared.polynomial.degree() == 1 {
-            let result = self.represented_linear_root(&strict)?;
-            return self.cache_decided_represented_exact_point(result);
+        let policy = &policy.strict_counterpart();
+        if self.polynomial().degree() == 1 {
+            let result = self.represented_linear_root(policy)?;
+            return self.cache_decided_represented_exact_point(policy, result);
         }
         let Some(denominator_bound) = denominator_bound else {
-            return self.cache_decided_represented_exact_point(Classification::Decided(None));
+            return self
+                .cache_decided_represented_exact_point(policy, Classification::Decided(None));
         };
         if denominator_bound.bits() > u64::BITS.into() {
             return Ok(Classification::Decided(None));
         }
-        let result = self.represented_rational_root_with_sequence(
-            &strict,
-            denominator_bound.clone(),
-            sequence,
-            trace,
-        )?;
-        self.cache_decided_represented_exact_point(result)
+        self.reconstruct_and_cache_rational_root(policy, denominator_bound.clone(), sequence, trace)
     }
 
     /// Shares a proved scalar or records a completed optional search on the selection.
-    /// Check work before either write. Uncertainty leaves both caches open.
+    /// Check work before either write. Uncertainty and preview decisions
+    /// leave both caches open, even when terminal approximation is disabled.
     /// A later certified scalar takes precedence over a completed miss.
     fn cache_decided_represented_exact_point(
         &self,
+        policy: &CurveContext,
         result: Classification<Option<Real>>,
     ) -> CurveResult<Classification<Option<Real>>> {
         let result = crate::policy::classification_after_work(result);
+        if policy.is_edge_preview() {
+            return Ok(result);
+        }
         match &result {
             Classification::Decided(Some(root)) => {
                 let _ = self.data.shared.represented_exact_point.set(root.clone());
@@ -2977,6 +2977,7 @@ impl BezierParameter2 {
     /// Decide parameter equality from shared ownership, scalar comparisons,
     /// polynomial incidence or a common root in the overlapping brackets.
     /// A certified scalar witness is retained on its algebraic owner.
+    /// Preview equality can use a rounded residual and stays local.
     pub(crate) fn same_value(
         &self,
         other: &Self,
@@ -3033,20 +3034,21 @@ impl BezierParameter2 {
                         _ => Classification::Uncertain(UncertaintyReason::Ordering),
                     }
                 };
-                let certified =
+                // Suppressing the terminal still permits binary64 preview signs.
+                let first =
                     crate::policy::classification_after_work(compare(&policy.strict_counterpart()));
-                if certified == Classification::Decided(true) {
+                if first == Classification::Decided(true) && !policy.is_edge_preview() {
                     let _ = algebraic
                         .data
                         .shared
                         .represented_exact_point
                         .set(exact.clone());
                 }
-                if certified.is_decided()
-                    || certified.is_resource_failure()
+                if first.is_decided()
+                    || first.is_resource_failure()
                     || !policy.permits_approximate_512()
                 {
-                    Ok(certified)
+                    Ok(first)
                 } else {
                     Ok(compare(policy))
                 }
@@ -3250,10 +3252,10 @@ pub(crate) fn signed_coefficients_at_parameter(
     Ok(direct)
 }
 
-/// The caller has proved this query zero under STRICT. Only a genuinely
-/// linear equation supplies a scalar witness; approximate trailing zeros
-/// cannot change its degree. Failure to construct the optional quotient does
-/// not invalidate the existing zero certificate.
+/// Retain a linear witness from the pass with terminal approximation
+/// disabled. Preview signs can still be rounded in that pass. Ignore
+/// those signs and require structural zeros above degree one. Failure
+/// to form the quotient leaves the original sign result intact.
 fn retain_linear_zero_witness(
     coefficients: &[Real],
     parameter: &BezierParameter2,
@@ -3262,7 +3264,7 @@ fn retain_linear_zero_witness(
     let BezierParameter2::Algebraic(parameter) = parameter else {
         return;
     };
-    if parameter.scalar().is_some() {
+    if strict.is_edge_preview() || parameter.scalar().is_some() {
         return;
     }
     let [constant, slope, higher @ ..] = coefficients else {
@@ -5036,8 +5038,9 @@ fn isolate_unit_roots(
 /// can produce roots directly as `Real`. Each candidate must replay its
 /// defining polynomial to zero; a scalar tower that cannot certify that
 /// identity falls through to the established algebraic carrier. The formula
-/// uses no approximate root or inferred coefficient. APPROXIMATE_512 may only
-/// terminate the replay equality, as it does elsewhere in Hypercurve.
+/// uses no approximate root or inferred coefficient. Replay and domain
+/// checks use the caller's policy. A refused candidate or output row
+/// blocks the query before any fallback can replace it.
 #[cold]
 #[inline(never)]
 fn exact_nonrational_low_degree_unit_roots(
@@ -5541,8 +5544,10 @@ mod conversion_tests {
             ),
         ] {
             crate::test_support::after_denial(|| {
-                let result = root
-                    .cache_decided_represented_exact_point(Classification::Decided(value.clone()));
+                let result = root.cache_decided_represented_exact_point(
+                    &CurveContext::STRICT,
+                    Classification::Decided(value.clone()),
+                );
                 assert_eq!(root.scalar(), None);
                 assert!(
                     !root
@@ -8201,7 +8206,7 @@ mod conversion_tests {
                     };
                     let mut trace = BezierRootIsolationTrace2::default();
                     let result = root
-                        .represented_rational_root_with_sequence(
+                        .reconstruct_and_cache_rational_root(
                             &policy,
                             crate::test_support::decided(rational_root_denominator_bound(
                                 &polynomial,

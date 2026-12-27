@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Scalar reconstruction and preview (27 December 2026)
+
+**Keep the cache and candidate storage fixes.** Against `08320cb03`,
+the [regressions](rustdoc-audit.md#scalar-reconstruction-and-preview-27-december-2026)
+restore strict equality after preview, retry after a symbolic
+bracket and typed failure for refused candidate lists.
+
+Eight alternating release pairs on CPU 15 used 101 samples per
+fixture and policy. Each sample includes two calls and drops both
+outputs. Median paired changes under STRICT and APPROXIMATE_512,
+respectively, were −5.73% and −3.76% for the linear equation,
++0.27% and −0.96% for the double root and −2.84% and −3.31% for
+two distinct roots. These three unit isolation fixtures scale the
+equation by π. Native scalar projection of the positive root of
+4t² − 1 took 4.31% and 3.49% longer. Recheck this short path
+when reviewing inline candidate storage. Reconstruction of 1/3
+took 0.92% and 0.98% longer. A completed rational search miss for
+√(1/2) took 1.26% and 1.65% less time.
+
+Calling-thread allocation counts and cumulative requested bytes
+matched in all 36 comparisons. The development probe grew from
+5,205,072 to 5,205,808 bytes. These figures exclude peak live
+storage and shipped binary sizes. Preview and symbolic retry
+have intentionally different results and were tested separately.
+
 ### Algebraic root ownership (27 December 2026)
 
 **Keep fallible owners and share the defining equation.** Refusing

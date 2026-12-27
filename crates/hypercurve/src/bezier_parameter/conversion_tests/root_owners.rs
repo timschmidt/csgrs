@@ -345,3 +345,201 @@ fn qualified_control_is_not_a_cached_proof() {
         );
     }
 }
+
+/// A symbolic bound can prevent continued fractions on this bracket.
+/// After dyadic subdivision the same selection must still recover 1/3.
+/// Exercise the sign-change and even-multiplicity paths across policies.
+#[test]
+fn symbolic_bracket_does_not_close_reconstruction() {
+    for coefficients in [vec![r!(-1), r!(2), r!(3)], vec![r!(1), r!(-6), r!(9)]] {
+        for during_isolation in [false, true] {
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let root = strict_parameter(
+                    coefficients.clone(),
+                    (Real::pi() / r!(16)).unwrap(),
+                    r!(1 / 2).sqrt().unwrap(),
+                );
+                let original = root.clone();
+                let first = if during_isolation {
+                    let bound =
+                        decided(rational_root_denominator_bound(root.polynomial())).unwrap();
+                    let chain = decided_ok(root.retained_sturm_sequence(&policy));
+                    root.represented_exact_point_during_isolation(
+                        &policy,
+                        Some(&bound),
+                        &chain,
+                        None,
+                    )
+                } else {
+                    root.represented_exact_point_with_policy(&policy)
+                };
+                assert_eq!(decided_ok(first), None);
+                let BezierParameter2::Algebraic(refined) = decided_ok(
+                    BezierParameter2::Algebraic(root).refined_isolating_interval(8, &policy),
+                ) else {
+                    panic!("a dyadic split cannot land on 1/3");
+                };
+                assert!(refined.shares_root_identity(&original));
+                assert!(refined.interval().start().exact_rational_ref().is_some());
+                assert!(refined.interval().end().exact_rational_ref().is_some());
+                assert_eq!(refined.represented_exact_point().unwrap(), Some(r!(1 / 3)));
+                assert_eq!(original.scalar(), Some(&r!(1 / 3)));
+                assert_eq!(original.represented_exact_point().unwrap(), Some(r!(1 / 3)));
+            }
+        }
+    }
+}
+
+/// A lost candidate list must not turn a valid equation into a rootless
+/// one or switch to a different isolation algorithm. Check one linear root,
+/// one double root and two simple roots with nonrational coefficients.
+#[test]
+fn low_degree_candidate_storage() {
+    use crate::storage::refuse_workspace_for;
+    for (row, expected) in [
+        (vec![-1, 3], vec![r!(1 / 3)]),
+        (vec![1, -6, 9], vec![r!(1 / 3)]),
+        (vec![2, -9, 9], vec![r!(1 / 3), r!(2 / 3)]),
+    ] {
+        let polynomial = BezierParameterPolynomial::try_new_power_basis(
+            row.into_iter()
+                .map(|v| Real::from(v) * Real::pi())
+                .collect(),
+        )
+        .unwrap();
+        blocked(
+            refuse_workspace_for::<Real, _>(expected.len(), || {
+                polynomial.isolate_unit_interval_roots()
+            }),
+            StorageUnavailable,
+        );
+        let expected: Vec<_> = expected.into_iter().map(BezierParameter2::Exact).collect();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || polynomial.isolate_unit_interval_roots_with_policy(&policy);
+            assert_eq!(
+                refuse_workspace_for::<Real, _>(expected.len(), query),
+                Err(CurveError::StorageUnavailable)
+            );
+            assert_eq!(decided_ok(query()), expected);
+        }
+    }
+}
+
+/// Refuse the actual pair of Real slots for ±1/2 before native projection.
+/// A cancelled allocation and a refused one leave both scalar views open.
+#[test]
+fn native_candidate_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::storage::interrupt_workspace;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = strict_parameter(vec![r!(-1), r!(0), r!(4)], r!(0), r!(1));
+        let query = || root.represented_quadratic_point_with_policy(&policy);
+        assert_eq!(
+            refuse_matching_row::<Real, _>(2, 0, query),
+            Err(CurveError::StorageUnavailable)
+        );
+        let token = crate::CancellationToken::new();
+        let stop = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert_eq!(
+                interrupt_workspace(2, 0, Some(token.clone()), query),
+                Ok(Classification::Uncertain(BudgetExhausted))
+            );
+        });
+        assert_eq!(stop.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(root.scalar(), None);
+        assert_eq!(decided_ok(query()), Some(r!(1 / 2)));
+        assert_eq!(root.scalar(), None);
+        assert_eq!(root.represented_exact_point().unwrap(), Some(r!(1 / 2)));
+    }
+}
+
+/// Compare the root of 2t − 1 with a rational neighbor whose nonzero
+/// residual underflows in binary64. A preview may identify the two,
+/// but that decision must never change a later strict comparison.
+#[test]
+fn preview_equality_cannot_install_a_scalar() {
+    let half = r!(1 / 2);
+    let residual = r!(2).powi_i64(-1200).unwrap();
+    let other = BezierParameter2::Exact(&half + &residual);
+    for preview in [
+        crate::CurvePreviewOptions::try_strict(0.0, 0.0).unwrap(),
+        crate::CurvePreviewOptions::try_approximate_512(0.0, 0.0).unwrap(),
+    ] {
+        for reverse in [false, true] {
+            let selected = strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
+            let root = BezierParameter2::Algebraic(selected.clone());
+            let compare = |policy: &CurveContext| {
+                decided_ok(if reverse {
+                    other.same_value(&root, policy)
+                } else {
+                    root.same_value(&other, policy)
+                })
+            };
+            assert!(!compare(&CurveContext::STRICT));
+            preview.evaluate(|| {
+                let policy = crate::policy::principal_context();
+                assert_eq!(real_sign(&residual, &policy), Some(RealSign::Zero));
+                assert!(compare(&policy));
+            });
+            assert!(!compare(&CurveContext::STRICT));
+            assert_eq!(selected.scalar(), None);
+            assert_eq!(
+                selected.represented_exact_point().unwrap(),
+                Some(half.clone())
+            );
+        }
+    }
+}
+
+/// Even a preview that happens to recover an exact answer is local.
+/// A fresh strict query can still learn either a scalar or a search miss.
+#[test]
+fn preview_reconstruction_leaves_both_slots_open() {
+    let preview = crate::CurvePreviewOptions::try_strict(0.0, 0.0).unwrap();
+    for (root, expected) in [
+        (
+            strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1)),
+            Some(r!(1 / 2)),
+        ),
+        (
+            strict_parameter(vec![r!(1), r!(-6), r!(9)], r!(0), r!(1)),
+            Some(r!(1 / 3)),
+        ),
+        (sqrt_half_parameter(), None),
+    ] {
+        let exhausted = || {
+            root.data
+                .shared
+                .point_reconstruction_exhausted
+                .load(AtomicOrdering::Relaxed)
+        };
+        let query = || root.represented_exact_point().unwrap();
+        assert_eq!(preview.evaluate(query), expected);
+        assert_eq!(root.scalar(), None);
+        assert!(!exhausted());
+        assert_eq!(query(), expected);
+        assert_eq!(root.scalar(), expected.as_ref());
+        assert_eq!(exhausted(), expected.is_none());
+    }
+}
+
+/// A linear query on the selected root of 2t² = 1 supplies a quotient
+/// witness only when replayed outside the lossy display context.
+#[test]
+fn preview_linear_sign_leaves_scalar_unset() {
+    let root = BezierParameter2::Algebraic(sqrt_half_parameter());
+    let exact = r!(1 / 2).sqrt().unwrap();
+    let coefficients = [-&exact, r!(1)];
+    let sign = || {
+        decided_ok(signed_coefficients_at_parameter(
+            &coefficients,
+            &root,
+            &crate::policy::principal_context(),
+        ))
+    };
+    let preview = crate::CurvePreviewOptions::try_strict(0.0, 0.0).unwrap();
+    assert_eq!(preview.evaluate(sign), RealSign::Zero);
+    assert_eq!(root.scalar(), None);
+    assert_eq!(sign(), RealSign::Zero);
+    assert_eq!(root.scalar(), Some(&exact));
+}

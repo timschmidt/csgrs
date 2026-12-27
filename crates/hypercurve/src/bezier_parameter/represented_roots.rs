@@ -1,13 +1,16 @@
 //! Optional scalar views of selected roots, retaining the original isolator.
 
 use super::*;
+use crate::storage::{require_slots, singleton, workspace};
 
 /// Generate sorted real candidates for a nonconstant linear or quadratic
 /// equation with ascending-power coefficients. A negative discriminant gives
 /// an empty list and a certified double root gives one candidate. A stored
 /// constant also gives an empty candidate list. Unsupported shapes and
 /// undecided leading or discriminant signs give `None`. Division and square
-/// root failures propagate. Each caller must check incidence and its domain.
+/// root failures propagate. Refusing the one or two candidate slots
+/// returns a storage error. Scalar arithmetic has separate allocation
+/// requirements. Each caller must check incidence and its domain.
 pub(super) fn exact_low_degree_root_candidates(
     coefficients: &[Real],
 ) -> CurveResult<Option<Vec<Real>>> {
@@ -26,7 +29,7 @@ pub(super) fn exact_low_degree_root_candidates(
             ) {
                 return Ok(None);
             }
-            vec![((-constant.clone()) / linear)?]
+            require_slots(singleton((-constant.clone() / linear)?))?
         }
         [constant, linear, quadratic] => {
             match quadratic.certified_sign_until(EXACT_REFINEMENT_PRECISION) {
@@ -49,7 +52,9 @@ pub(super) fn exact_low_degree_root_candidates(
                 CertifiedRealSign::Known {
                     sign: RealSign::Zero,
                     ..
-                } => vec![((-linear.clone()) / (Real::from(2_i8) * quadratic))?],
+                } => require_slots(singleton(
+                    (-linear.clone() / (Real::from(2_i8) * quadratic))?,
+                ))?,
                 CertifiedRealSign::Known {
                     sign: RealSign::Positive,
                     ..
@@ -57,7 +62,10 @@ pub(super) fn exact_low_degree_root_candidates(
                     let denominator = Real::from(2_i8) * quadratic;
                     let vertex = ((-linear.clone()) / &denominator)?;
                     let delta = (discriminant / (&denominator * &denominator))?.sqrt()?;
-                    vec![&vertex - &delta, vertex + delta]
+                    let mut pair = require_slots(workspace(2))?;
+                    pair.push(&vertex - &delta);
+                    pair.push(vertex + delta);
+                    pair
                 }
                 CertifiedRealSign::Unknown { .. } => return Ok(None),
             }
@@ -112,6 +120,7 @@ impl BezierAlgebraicParameter2 {
 /// followed by polynomial replay. Native endpoint roots are handled separately.
 /// If candidate ordering or incidence remains undecided, return its blocker.
 /// Work refusal blocks both a selected scalar and a completed miss.
+/// Failure to retain the candidate list propagates as a storage error.
 pub(crate) fn selected_quadratic_scalar(
     coefficients: &[Real],
     lower: &Real,

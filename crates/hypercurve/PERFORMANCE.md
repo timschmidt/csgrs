@@ -5108,6 +5108,20 @@ AddressSanitizer region-Boolean replay completed all 2,509 executions at 5,894
 coverage points and 19,157 feature edges with no finding; LeakSanitizer alone
 remained disabled under ptrace.
 
+### Scalar reconstruction and preview
+
+Clones and refinements share the selected root. A completed rational
+search can save further refinements, but an attempt skipped because
+of symbolic bounds says nothing about the next bracket. A preview
+can read an existing scalar. It cannot supply a scalar or close the
+search, since even a preview with terminal approximation disabled
+can round a nonzero residual to zero.
+
+The linear and quadratic formulas reserve at most two candidate
+slots before replay. Refusal stops projection. The
+[measurements](../../docs/research/feature-tradeoffs.md#scalar-reconstruction-and-preview-27-december-2026)
+separate the cost of native projection from complete unit isolation.
+
 ### Algebraic root ownership
 
 A selection stores its bracket separately from the polynomial,
