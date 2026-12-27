@@ -1979,26 +1979,22 @@ impl Real {
     /// binary scale, multiply by the Real rational scale and reverse bounds if that
     /// scale is negative. This helper neither evaluates nor checks cancellation.
     ///
-    /// Its nested scaled_integer helper performs the following conversion:
-    ///
-    /// Convert an integer to its exact value times `2^precision`.
-    ///
-    /// Negative precision creates a power-of-two denominator; nonnegative precision
-    /// shifts the numerator. The usize conversion is an invariant check on supported
-    /// targets, and the denominator is nonzero by construction. Extreme shifts can
-    /// allocate heavily; there is no typed work or memory limit.
+    /// Negative precision uses an exact power-of-two denominator. A shift
+    /// below 128 needs no intermediate big-integer shift. Larger shifts
+    /// and the resulting rational payloads can allocate without a local
+    /// work or memory bound.
     fn interval_from_approximation(&self, approximation: BigInt, precision: i32) -> [Rational; 2] {
-        /// Convert an integer to its exact value times `2^precision`.
-        ///
-        /// Negative precision creates a power-of-two denominator; nonnegative precision
-        /// shifts the numerator. The usize conversion is an invariant check on supported
-        /// targets, and the denominator is nonzero by construction. Extreme shifts can
-        /// allocate heavily; there is no typed work or memory limit.
+        /// Scale by `2^precision`. Construct a denominator directly from
+        /// one unsigned word when possible. A shift of 128 or more needs
+        /// a wider integer. Nonnegative precision shifts the numerator.
         fn scaled_integer(value: BigInt, precision: i32) -> Rational {
             if precision < 0 {
-                let shift = usize::try_from(precision.unsigned_abs())
-                    .expect("u32 precision magnitude should fit usize");
-                Rational::from_bigint_fraction(value, BigUint::from(1_u8) << shift)
+                let shift = precision.unsigned_abs();
+                let denominator = match 1_u128.checked_shl(shift) {
+                    Some(word) => BigUint::from(word),
+                    None => BigUint::from(1_u8) << shift,
+                };
+                Rational::from_bigint_fraction(value, denominator)
                     .expect("a power-of-two denominator is nonzero")
             } else {
                 let shift =

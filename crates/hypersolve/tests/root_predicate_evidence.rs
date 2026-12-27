@@ -201,7 +201,7 @@ fn tuple_substitution_replays_the_current_point() {
         DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::zero(), Real::one()]).unwrap();
     let source = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let evaluate = |root: &AlgebraicRootRepresentation| {
-        sign_at_selected_tuple(&polynomial, std::slice::from_ref(root))
+        sign_at_selected_tuple(&polynomial, std::slice::from_ref(root)).unwrap()
     };
     assert_eq!(evaluate(&source), Some(Ordering::Greater));
     let mut stale = source.clone();

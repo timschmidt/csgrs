@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected-root sign storage (27 December 2026)
+
+**Keep checked Sturm–Tarski rows and native denominator shifts.**
+The [selected-root sign audit](rustdoc-audit.md#selected-root-sign-storage-27-december-2026)
+reproduced an abort on the derivative product. In the field chain,
+move each completed divisor into the table and copy the dividend
+only when a reduction needs it. Reject an intermediate version that
+constructed an extra zero during remainder negation on the narrow
+π bracket. Borrowing the coefficient for negation restored dispatch.
+
+Against `08efa6193`, all 42 release records agreed on signs, usage
+and dispatch. Seven queries followed source counts under each policy.
+The sign query itself always runs strict. In eight alternating pairs
+on CPU 15, each case used 101 warmed samples of three calls each.
+Median paired time changes across the 14 cases ranged from −3.91%
+to −1.94%. The repeated-root field query went from 78 allocations
+requesting 5,316 bytes to 71 requesting 4,812. The narrow π query
+kept 1,567 allocations and saved 32 requested bytes. The development
+probe shrank from 3,472,104 to 3,465,032 bytes.
+
+These are warm microbenchmarks. They exclude geometry construction,
+peak memory and shipped size. In particular, allocating digits for
+a cached scalar can still abort on refusal. Revisit cache ownership
+and measure the full enclosure path before claiming a storage bound.
+
 ### Ordered-field storage (27 December 2026)
 
 **Keep fallible solver buffers and count possible sign variations in

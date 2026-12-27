@@ -1190,9 +1190,7 @@ fn univariate_operations(atlas: &mut Atlas) {
 
 /// Count only a completed polynomial proof as a successful sample.
 /// Keep resource errors separate from an ordinary decline in the atlas.
-fn polynomial_outcome<T>(
-    proof: Result<Option<T>, hypersolve::PolynomialProofError>,
-) -> Result<T, Option<hypersolve::PolynomialProofError>> {
+fn polynomial_outcome<T, E>(proof: Result<Option<T>, E>) -> Result<T, Option<E>> {
     proof.map_err(Some)?.ok_or(None)
 }
 
@@ -1640,7 +1638,9 @@ fn algebraic_numbers(atlas: &mut Atlas) {
                     root.interval,
                 )
             },
-            |(defining, predicate, interval)| sign_at_selected_root(defining, predicate, interval),
+            |(defining, predicate, interval)| {
+                polynomial_outcome(sign_at_selected_root(defining, predicate, interval))
+            },
         );
     }
     atlas.sweep(
@@ -1662,7 +1662,9 @@ fn algebraic_numbers(atlas: &mut Atlas) {
                 root.interval,
             )
         },
-        |(defining, predicate, interval)| sign_at_selected_root(defining, predicate, interval),
+        |(defining, predicate, interval)| {
+            polynomial_outcome(sign_at_selected_root(defining, predicate, interval))
+        },
     );
 
     atlas.operation(

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Distinguish refused storage and exhausted work from inconclusive
+  selected-root and tuple signs. Both queries now return
+  `Result<Option<Ordering>, UncertaintyReason>`. Only a nonrational
+  coefficient can decline the integer chain to field arithmetic.
 - Return field errors on refused ordered-field root, sign and Sturm
   workspaces. Implement the required `storage_error` conversion on
   coefficient contexts. Bernstein sign variations now use constant

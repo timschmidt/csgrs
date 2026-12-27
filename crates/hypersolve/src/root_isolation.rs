@@ -3699,17 +3699,10 @@ fn exact_quotient_for_proof(
         .ok_or(SturmError::Undecided)
 }
 
-/// Trim both operands with certified coefficient signs before Euclidean division. A zero divisor or unresolved arithmetic declines the quotient.
-pub(crate) fn polynomial_div_rem(
-    dividend: Vec<Real>,
-    divisor: &[Real],
-    policy: PredicatePolicy,
-) -> Option<(Vec<Real>, Vec<Real>)> {
-    divide_for_proof(dividend, divisor, policy).ok()
-}
-
-/// Trim both operands in the original order and preserve reservation failures
-/// for callers deciding whether an optional factor is safe to remove.
+/// Trim the divisor first, then the dividend, with certified signs.
+/// Zero divisors and unresolved arithmetic return `Undecided`. Preserve
+/// a refusal to copy, canonicalize or divide either operand so a caller
+/// cannot switch algorithms or accept a partial remainder.
 pub(crate) fn divide_for_proof(
     dividend: Vec<Real>,
     divisor: &[Real],
@@ -4724,7 +4717,7 @@ mod tests {
         let modulus = [real(-2), Real::zero(), Real::one()];
         let radical_dividend = vec![Real::zero(), Real::zero(), radical_zero, Real::one()];
         let (quotient, remainder) =
-            polynomial_div_rem(radical_dividend, &modulus, PredicatePolicy::STRICT)
+            divide_for_proof(radical_dividend, &modulus, PredicatePolicy::STRICT)
                 .expect("bounded algebraic separation now certifies the radical identity");
         assert_eq!(quotient, vec![Real::zero(), Real::one()]);
         assert_eq!(remainder, vec![Real::zero(), real(2)]);
@@ -4738,8 +4731,9 @@ mod tests {
         let unresolved_zero = &sine * &sine + &cosine * &cosine - real(1);
         assert!(!unresolved_zero.definitely_zero());
         let dividend = vec![Real::zero(), Real::zero(), unresolved_zero, Real::one()];
-        assert!(
-            polynomial_div_rem(dividend.clone(), &modulus, PredicatePolicy::STRICT).is_none(),
+        assert_eq!(
+            divide_for_proof(dividend.clone(), &modulus, PredicatePolicy::STRICT),
+            Err(SturmError::Undecided),
             "generic division should expose the unresolved leading cancellation"
         );
         let divisor = CertifiedPolynomialDivisor::new(&modulus, PredicatePolicy::STRICT)
@@ -4813,7 +4807,7 @@ mod tests {
             prop_assert_eq!(borrowed, expected.clone());
             prop_assert_eq!(borrowed_remainder, vec![Real::zero()]);
 
-            let (owned, remainder) = polynomial_div_rem(
+            let (owned, remainder) = divide_for_proof(
                 dividend,
                 &divisor,
                 PredicatePolicy::STRICT,

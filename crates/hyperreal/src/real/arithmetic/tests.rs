@@ -4,6 +4,32 @@ mod tests {
     use super::*;
     use std::mem::size_of;
 
+    /// Restore the neighbors of floor(√2 × 2^shift) on both sides of
+    /// the 64-bit and 128-bit shift boundaries. Use exact integer square
+    /// roots for the approximations and wide shifts for the expected scale.
+    #[test]
+    fn approximation_grid_denominators() {
+        let root = Real::from(2).sqrt().unwrap();
+        for shift in [1_u32, 63, 64, 65, 127, 128, 129, 512] {
+            let denominator = BigUint::from(1_u8) << shift;
+            let center = BigInt::from((BigUint::from(2_u8) << (2 * shift)).sqrt());
+            for scale in [-3_i32, 3] {
+                let value = Real::from(scale) * &root;
+                let scaled = |integer: BigInt| {
+                    Rational::from_bigint_fraction(integer * scale, denominator.clone()).unwrap()
+                };
+                let mut expected = [scaled(&center - 1), scaled(&center + 1)];
+                if scale < 0 {
+                    expected.reverse();
+                }
+                assert_eq!(
+                    value.interval_from_approximation(center.clone(), -(shift as i32)),
+                    expected
+                );
+            }
+        }
+    }
+
     /// Keep the dedicated u8 pi-power graph shape, while the former deep boundary
     /// graph uses fifteen squares and one shared pi leaf. Measure actual computable
     /// nodes rather than the named Real certificate's one-node accounting.

@@ -3266,7 +3266,8 @@ impl<'a> BezierParameterRefinement2<'a> {
 /// and selected-root replay. Difficult signs and equality retain their exact
 /// algebraic authority; progressive interval refinement is a fallback. All
 /// exact paths run before an `APPROXIMATE_512` terminal is permitted. An empty
-/// slice denotes the zero polynomial. An enclosing work denial is terminal,
+/// slice denotes the zero polynomial. A refused singleton proof buffer
+/// stops replay before the next predicate. An enclosing work denial is terminal,
 /// including when the retained interval already establishes a sign.
 pub(crate) fn signed_coefficients_at_parameter(
     coefficients: &[Real],
@@ -3432,7 +3433,9 @@ fn coprime_filter_sign_by_bisection(
 /// Sign the query in the retained root’s algebraic field. Rational coprimality can
 /// justify sign separation by bisection. A common root requires an exact zero
 /// proof. The isolating bracket identifies which root participates in either test.
-/// A refused modular row stops before either fallback.
+/// A refused modular row stops before either fallback. The selected-root
+/// query may decline to the common-root proof. A work or storage failure
+/// in that query returns the original uncertainty immediately.
 fn polynomial_sign_by_algebraic_replay(
     coefficients: &[Real],
     parameter: &BezierParameter2,
@@ -3523,7 +3526,8 @@ fn polynomial_sign_by_algebraic_replay(
     }
     if !defining_dominates
         && modular != Some(hypersolve::modular_gcd::ModularCoprimality::CommonFactorLikely)
-        && let Some(sign) = hypersolve::sign_at_selected_root(
+    {
+        match hypersolve::sign_at_selected_root(
             algebraic.polynomial().coefficients(),
             filter.coefficients(),
             &hypersolve::IsolatedRootInterval {
@@ -3532,19 +3536,23 @@ fn polynomial_sign_by_algebraic_replay(
                 exact_root: None,
                 distinct_root_count: 1,
             },
-        )
-    {
-        #[cfg(feature = "dispatch-trace")]
-        hyperreal::dispatch_trace::record(
-            "hypercurve",
-            "algebraic-parameter-sign",
-            "retained-singleton-query",
-        );
-        return Ok(Classification::Decided(match sign {
-            Ordering::Less => RealSign::Negative,
-            Ordering::Equal => RealSign::Zero,
-            Ordering::Greater => RealSign::Positive,
-        }));
+        ) {
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
+            Ok(None) => {}
+            Ok(Some(sign)) => {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypercurve",
+                    "algebraic-parameter-sign",
+                    "retained-singleton-query",
+                );
+                return Ok(Classification::Decided(match sign {
+                    Ordering::Less => RealSign::Negative,
+                    Ordering::Equal => RealSign::Zero,
+                    Ordering::Greater => RealSign::Positive,
+                }));
+            }
+        }
     }
     match algebraic
         .polynomial()

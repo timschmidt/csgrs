@@ -1444,10 +1444,12 @@ pub use root_sign::ordered_field_sign_at_selected_root;
 /// Tests vanishing by a common factor and can decline when the evidence is inconclusive.
 ///
 pub use root_sign::ordered_field_vanishes_at_selected_root;
-/// Queries a polynomial sign on an isolated root without isolating the query's own zeros.
+/// Signs a polynomial on one strict singleton, separating refused work
+/// and storage from an inconclusive query.
 ///
 pub use root_sign::sign_at_selected_root;
-/// Uses exact point witnesses to reduce a tensor sign query to at most one unresolved axis.
+/// Substitutes exact points before signing the remaining axis. Refused
+/// work or storage stops the proof and leaves the inputs available for retry.
 ///
 pub use root_sign::sign_at_selected_tuple;
 /// Limits vertex enumeration and sign refinement for a small convex hull.

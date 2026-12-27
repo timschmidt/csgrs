@@ -133,11 +133,11 @@ fn algebraic_and_repeated_boundary_roots_remain_live_vertical_components() {
     {
         let root = std::slice::from_ref(topology.events()[component.event_index()].parameter());
         assert_eq!(
-            hypersolve::sign_at_selected_tuple(&relation, root),
+            hypersolve::sign_at_selected_tuple(&relation, root).unwrap(),
             Some(std::cmp::Ordering::Equal)
         );
         assert_eq!(
-            hypersolve::sign_at_selected_tuple(&coordinate, root),
+            hypersolve::sign_at_selected_tuple(&coordinate, root).unwrap(),
             Some(sign)
         );
     }

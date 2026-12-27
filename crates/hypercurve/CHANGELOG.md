@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Stop algebraic Bézier sign replay when the selected-root proof
+  reports a work or storage failure. Preserve its reason even when
+  a later isolation could have decided the sign.
 - Preserve storage refusals from ordered-field Bézier isolation.
   Pair and selected-fiber sign replay retain work and storage failures
   as uncertainty. Check exhausted work before copying a retained

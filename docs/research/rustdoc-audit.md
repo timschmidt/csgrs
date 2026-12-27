@@ -65591,6 +65591,106 @@ Local evidence branch `rustdoc-field-storage-20261227` at
 `docs/evidence/2026-12-27-field-storage`
 (149 files, 1,249,579 bytes, digest `752ec29bec99fe279e060b8fee0a822d853ecd83f13ea9e2f3fd64fcc30d3cc2`).
 
+## Selected-root sign storage (27 December 2026)
+
+At `08efa6193`, on the positive root of t²−2 in (1,2), the sign of
+t³−2t+1 must be positive because the value is exactly one. Denying
+the 240-byte native derivative product aborted the process. Both
+public sign queries could also hide a refusal behind an optional
+result. This slice follows P4–P6, P8–P10, P14 and P35–P37 through the
+proof, its consumers, the benchmark example and the test harness.
+
+**Reviewed paths.** Rechecked changed declarations, proof branches,
+callers, tests and generated documentation in the following files.
+This is a targeted reread. Earlier whole-file review records stand.
+
+- `crates/hypercurve/src/bezier_parameter.rs`
+- `crates/hypercurve/src/bezier_parameter/conversion_tests/root_owners.rs`
+- `crates/hyperreal/src/real/arithmetic/facts.rs`
+- `crates/hyperreal/src/real/arithmetic/tests.rs`
+- `crates/hypersolve/examples/perf_atlas.rs`
+- `crates/hypersolve/examples/perf_atlas/tests.rs`
+- `crates/hypersolve/src/algebraic_fiber.rs`
+- `crates/hypersolve/src/integer_interpolation.rs`
+- `crates/hypersolve/src/lib.rs`
+- `crates/hypersolve/src/represented_root.rs`
+- `crates/hypersolve/src/root_isolation.rs`
+- `crates/hypersolve/src/root_sign.rs`
+- `crates/hypersolve/tests/bivariate_empty_axis.rs`
+- `crates/hypersolve/tests/root_predicate_evidence.rs`
+- `crates/hypersolve/tests/support/recursive_quadratic.rs`
+- `crates/hypersolve/tests/tensor_sign_storage.rs`
+
+**Sign contract.** Callers supply the singleton witness. The strict
+query can decline an endpoint or inconclusive proof. A tuple can
+substitute point witnesses before signing on one unresolved axis.
+Only `Ok(None)` allows another proof. Propagate refused work and
+storage out of the public queries, represented-root and field
+consumers, Bézier replay and atlas classification. Removed the
+optional tuple and polynomial division wrappers. Checked the product,
+Newton enclosure and derivative rows, integer conversion, field
+remainders, table growth and wider-bracket recount. The table takes
+each completed divisor by move. A failed reservation drops the
+partial proof. Entry and exit polls cannot bound a single reduction.
+
+**Witnesses.** Exercise direct and tuple refusal, zero, cancellation
+and same-input retry. At the repeated positive root of (t²−2)² the
+predicate √5(t²−2) vanishes. Refuse the three Newton buffers and the
+subsequent field table separately. An earlier 24-byte refusal traced
+to an intermediate power-of-two shift. Construct powers below 2¹²⁸
+directly from a machine integer. Compare enclosures with independent
+integer square roots at shifts 1, 63–65, 127–129 and 512 with both
+scale signs. Check the warmed native allocation count. Bézier replay
+at 2t³−1 = 0 must sign 2t³+t−1 positive after retry under either policy.
+The atlas counts only completed signs. See the [release measurements](feature-tradeoffs.md#selected-root-sign-storage-27-december-2026)
+for 42 equal trace records and eight alternating pairs. An intermediate
+extra zero changed dispatch and was discarded.
+
+**Open failure.** On wasm32-wasip1 an unscoped first 12-byte refusal
+in the repeated-root test aborts in the BigInt clone reached through
+`EvaluationCache::at_precision`. The archive retains the original
+test and stack. Arm the table fault after the defining copy to
+exercise that specific solver allocation on both architectures.
+The scalar failure remains open. Individual coefficient operations,
+cache initialization, other Sturm consumers and cancellation within
+one chain have no new storage or total-work guarantee here.
+
+**Checks.** The first allocator trigger shared state with an existing
+watch and failed `axis_reduction_refused_rows`. Separated the controls.
+The rerun passed 764 Hypersolve tests including fresh-process second
+chamfer replay and 237 storage tests. Also passed 237 Hypercurve
+tests, five Hyperreal cases, 16 atlas tests and 89 doctests.
+Formatting and all-feature, all-target Clippy with warnings denied
+passed for the three crates. All-feature checks reached Hyperpath,
+Hyperbrep and csgrs with two unused documentation dependency warnings
+in the root manifest. Focused MSRV and WASI tests passed. Matched
+expanded registrations and docs in seven default MSRV builds and six
+all-feature WASI builds. Hyperreal on WASI had a library check only.
+
+Warning-denied private and public library builds covered 23,261
+declarations and 6,275 fields. Checked exports, derived members,
+rendered contracts and links. Checked eight private test and example
+views, with 5,675 native test registrations matched to documented
+expansions. The initial scratch checker misread an empty iterator
+and its shell conditional hid the error. Consumed the iterator and
+checked exit status separately before repeating all eight views.
+Checked the four Hyperreal binary pages separately because Cargo
+warns of a shared output name. Removing each new test comment from
+scratch expansions detected all eight omissions.
+
+The source scan found literal docs on 1,253/1,253 block locals and
+101,183/102,974 parsed declarations. The other entries use 1,788
+inner docs and three README inclusions. Checked 115 integration
+digests, refreshed eight lexical interval owners, ran 13 inventory
+tests and checked scope, archive, properties, fields and repository
+budget. Inventories do not establish whole-stack semantic coverage.
+Full workflow checks remain waived by the owner.
+
+Local evidence branch `rustdoc-real-sturm-20261227` at
+`392738463ee19548457efdf63ed3fe476a5800b5` retains
+`docs/evidence/2026-12-27-real-sturm`
+(156 files, 1,073,055 bytes, digest `15f8926ff44fa8a6e759f975f0f783c37e61bb68e1091e0941d8c4c9bf604942`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65616,8 +65716,11 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
+Follow [selected-root sign storage](#selected-root-sign-storage-27-december-2026)
+into the WASI cached integer clone under first 12-byte refusal.
+Check coarser samples, equal precision, cold requests and retry.
 Follow [ordered-field storage](#ordered-field-storage-27-december-2026)
-into coefficient clones, shared field allocations, ordinary real Sturm
+into coefficient clones, shared field allocations, remaining real Sturm
 rows and cancellation during cold selected-fiber replay. Check which
 resource failures can reach cached selectors and retained lifts.
 Follow [scaled polynomial residuals](#scaled-polynomial-residuals-27-december-2026)

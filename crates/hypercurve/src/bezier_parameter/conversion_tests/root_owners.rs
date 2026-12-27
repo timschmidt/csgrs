@@ -753,3 +753,25 @@ fn preview_preserves_incident_ray_membership() {
         }
     }
 }
+
+/// On 2t³−1 = 0 the filter 2t³+t−1 equals the selected positive
+/// parameter. Its derivative product has six slots. A refused proof
+/// cannot switch to a new root isolation or an approximate terminal.
+#[test]
+fn selected_root_sign_product_refusal() {
+    use crate::bezier_offset::refuse_matching_row;
+    let root = BezierParameter2::Algebraic(strict_parameter(
+        vec![r!(-1), r!(0), r!(0), r!(2)],
+        r!(0),
+        r!(1),
+    ));
+    let query = [r!(-1), r!(1), r!(0), r!(2)];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let sign = || polynomial_sign_by_algebraic_replay(&query, &root, &policy).unwrap();
+        assert_eq!(
+            refuse_matching_row::<Real, _>(6, 0, sign),
+            Classification::Uncertain(StorageUnavailable)
+        );
+        assert_eq!(sign(), Classification::Decided(RealSign::Positive));
+    }
+}

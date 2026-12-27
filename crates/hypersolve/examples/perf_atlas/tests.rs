@@ -229,7 +229,40 @@ fn composition_requires_an_output_row() {
     let declined = evaluate(&[]);
     assert!(!declined.succeeded());
     assert_eq!(declined, Err(None));
-    let failure = polynomial_outcome::<Vec<Real>>(Err(StorageUnavailable));
+    let failure = polynomial_outcome::<Vec<Real>, _>(Err(StorageUnavailable));
     assert!(!failure.succeeded());
     assert_eq!(failure, Err(Some(StorageUnavailable)));
+}
+
+/// Only an actual sign completes an atlas sample. A selected endpoint
+/// is a decline, while cancellation must retain its resource reason.
+#[test]
+fn selected_root_atlas_completion() {
+    use hypersolve::classification::UncertaintyReason::BudgetExhausted;
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    use perf_atlas::Outcome;
+    let p = [int(-1), int(1)];
+    let sign = |lower| {
+        let interval = IsolatedRootInterval {
+            lower: int(lower),
+            upper: int(2),
+            exact_root: None,
+            distinct_root_count: 1,
+        };
+        polynomial_outcome(sign_at_selected_root(&p, &p, &interval))
+    };
+    assert_eq!(sign(0), Ok(std::cmp::Ordering::Equal));
+    assert!(sign(0).succeeded());
+    let decline = sign(1);
+    assert!(!decline.succeeded());
+    assert_eq!(decline, Err(None));
+    let token = CancellationToken::new();
+    token.cancel();
+    let denied = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let denied = sign(0);
+        assert!(!denied.succeeded());
+        assert_eq!(denied, Err(Some(BudgetExhausted)));
+    });
+    assert!(denied.result.is_err());
+    assert_eq!(sign(0), Ok(std::cmp::Ordering::Equal));
 }

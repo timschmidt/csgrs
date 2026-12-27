@@ -270,10 +270,11 @@ impl SelectedAlgebraContext for TestContext {
         Ok(
             match sign_at_selected_root(&root.polynomial_coefficients, coefficients, &root.interval)
             {
-                Some(Ordering::Less) => Classification::Decided(RealSign::Negative),
-                Some(Ordering::Equal) => Classification::Decided(RealSign::Zero),
-                Some(Ordering::Greater) => Classification::Decided(RealSign::Positive),
-                None => Classification::Uncertain(UncertaintyReason::Predicate),
+                Ok(Some(Ordering::Less)) => Classification::Decided(RealSign::Negative),
+                Ok(Some(Ordering::Equal)) => Classification::Decided(RealSign::Zero),
+                Ok(Some(Ordering::Greater)) => Classification::Decided(RealSign::Positive),
+                Err(reason) => Classification::Uncertain(reason),
+                Ok(None) => Classification::Uncertain(UncertaintyReason::Predicate),
             },
         )
     }

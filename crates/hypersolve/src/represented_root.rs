@@ -20,7 +20,6 @@ use crate::bivariate_arithmetic::polynomial_derivative;
 use crate::classification::{Classification, UncertaintyReason};
 use crate::radical_expression::TwoSquareRootExpression;
 use crate::real_interval::{RealInterval, strict_compare_reals, strict_real_sign};
-use crate::root_sign::selected_tuple_order_for_proof;
 use crate::tensor_support::*;
 use crate::*;
 
@@ -1245,14 +1244,15 @@ fn strict_sign_for_proof(value: &AlgebraicRootRepresentation) -> Classification<
                 if !value.has_valid_local_evidence() {
                     return Classification::Uncertain(UncertaintyReason::Predicate);
                 }
-                let Some(order) = sign_at_selected_root(
+                match sign_at_selected_root(
                     &value.polynomial_coefficients,
                     &[Real::zero(), Real::one()],
                     &value.interval,
-                ) else {
-                    return Classification::Uncertain(UncertaintyReason::Predicate);
-                };
-                order
+                ) {
+                    Ok(Some(order)) => order,
+                    Ok(None) => return Classification::Uncertain(UncertaintyReason::Predicate),
+                    Err(reason) => return Classification::Uncertain(reason),
+                }
             }
         };
         return Classification::Decided(match order {
@@ -2100,7 +2100,7 @@ pub fn dense_tuple_sign_by_refinement(
             return Classification::Uncertain(UncertaintyReason::Predicate);
         }
         if !progressed && refinement_steps >= 512 {
-            return match selected_tuple_order_for_proof(polynomial, &refined) {
+            return match sign_at_selected_tuple(polynomial, &refined) {
                 Ok(Some(Ordering::Less)) => Classification::Decided(RealSign::Negative),
                 Ok(Some(Ordering::Equal)) => Classification::Decided(RealSign::Zero),
                 Ok(Some(Ordering::Greater)) => Classification::Decided(RealSign::Positive),
@@ -2179,7 +2179,7 @@ fn validate_nested_radical(
     let agrees = if coefficients[1..].iter().all(Real::definitely_zero) {
         strict_real_sign(&coefficients[0]).map(|sign| sign == RealSign::Zero)
     } else {
-        match selected_tuple_order_for_proof(&reduced, &axes) {
+        match sign_at_selected_tuple(&reduced, &axes) {
             Err(reason) => return Classification::Uncertain(reason),
             Ok(Some(order)) => Some(order == Ordering::Equal),
             Ok(None) => {
@@ -2932,7 +2932,7 @@ pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
     // retained equations. An undecided scalar/field query falls through to
     // the original selected tuple and its image replay.
     if sources.len() > 1 {
-        match selected_tuple_order_for_proof(&polynomial, &sources) {
+        match sign_at_selected_tuple(&polynomial, &sources) {
             Err(reason) => return Ok(Classification::Uncertain(reason)),
             Ok(Some(sign)) => {
                 return Ok(Classification::Decided(match sign {

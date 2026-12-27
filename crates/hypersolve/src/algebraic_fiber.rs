@@ -5431,6 +5431,8 @@ impl LocalAlgebraicField {
     }
 
     /// Sign a reduced polynomial at the selected root using point evaluation, refinement, common-root tests or a Sturm–Tarski query.
+    /// Only an inconclusive query permits further refinement. A resource
+    /// failure stops before the next refinement or cache publication.
     fn sign_reduced_polynomial(
         &mut self,
         polynomial: &[Real],
@@ -5499,10 +5501,20 @@ impl LocalAlgebraicField {
         }
         // Sign determination by a Sturm-Tarski query avoids narrowing the
         // source root to the magnitude of an expanded field coefficient.
-        if let Some(sign) =
-            crate::root_sign::sign_at_selected_root(self.modulus(), polynomial, &self.root.interval)
-        {
-            return Ok(sign);
+        match crate::root_sign::sign_at_selected_root(
+            self.modulus(),
+            polynomial,
+            &self.root.interval,
+        ) {
+            Ok(Some(sign)) => return Ok(sign),
+            Ok(None) => {}
+            Err(UncertaintyReason::StorageUnavailable) => {
+                return Err(LocalFieldError::StorageUnavailable);
+            }
+            Err(UncertaintyReason::BudgetExhausted) => {
+                return Err(LocalFieldError::BudgetExhausted);
+            }
+            Err(_) => return Err(LocalFieldError::Undecided),
         }
         // A certified nonzero polynomial image of a selected algebraic root
         // eventually separates from zero. The hot refinement budget must not

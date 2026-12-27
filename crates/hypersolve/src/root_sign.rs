@@ -30,8 +30,7 @@ use crate::ordered_field_roots::{
     OrderedFieldPolynomialContext, ordered_field_polynomial_sign_remainder, trim_polynomial,
 };
 use crate::root_isolation::{
-    IsolatedRootInterval, copy_row, polynomial_div_rem,
-    polynomial_has_one_distinct_root_in_open_interval,
+    IsolatedRootInterval, SturmError, copy_row, divide_for_proof, prove_one_owned_root,
 };
 use crate::tensor_resultant::{DenseTensorPolynomial, compact_exact_coefficients};
 
@@ -41,24 +40,13 @@ use crate::tensor_resultant::{DenseTensorPolynomial, compact_exact_coefficients}
 /// A scalar uses a STRICT sign. One remaining selection uses its original
 /// equation and isolator for the univariate proof.
 ///
-/// Rank mismatch, invalid evidence, a second unresolved axis, a missing
-/// sign proof and refused work or storage all give `None`. Use
-/// [`crate::dense_polynomial_tuple_sign`] for a classified decision
-/// with a selected algebra context. The original selections are unchanged.
+/// Rank mismatch, failed local replay, a second unresolved axis or
+/// an inconclusive strict sign gives `Ok(None)`. An interrupted proof
+/// or refused tensor, product or chain buffer returns the resource
+/// reason. Input validation and individual scalars have separate limits.
+/// For a selected algebra context use [`crate::dense_polynomial_tuple_sign`].
 #[inline]
 pub fn sign_at_selected_tuple(
-    polynomial: &DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-) -> Option<Ordering> {
-    selected_tuple_order_for_proof(polynomial, sources)
-        .ok()
-        .flatten()
-}
-
-/// Preserve a refusal before considering an image or another sign proof.
-/// The tensor and defining rows are checked here. Scalar arithmetic and
-/// the underlying univariate proof have separate allocation limits.
-pub(crate) fn selected_tuple_order_for_proof(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Result<Option<Ordering>, UncertaintyReason> {
@@ -95,7 +83,7 @@ pub(crate) fn selected_tuple_order_for_proof(
     let result = match selected {
         Some(source) => {
             let defining = compact_tuple_row(&source.polynomial_coefficients)?;
-            sign_at_selected_root(&defining, &coefficients, &source.interval)
+            sign_at_selected_root(&defining, &coefficients, &source.interval)?
         }
         None => sign(&coefficients[0]),
     };
@@ -480,7 +468,7 @@ const LARGE_RATIONAL_PREDICATE_COEFFICIENT_BITS: u64 = 1024;
 ///
 /// Both polynomials use ascending power coefficients. The caller owns the
 /// singleton proof for `defining` on `interval`; no roots of the predicate
-/// need to be isolated. `None` means this exact sign query did not decide.
+/// need to be isolated. `Ok(None)` means this strict query did not decide.
 /// Endpoint roots and exact point intervals decline so endpoint ownership
 /// remains explicit; callers can evaluate an exact point directly.
 /// A certified dyadic interval filter contracts an enclosure of the owned
@@ -491,30 +479,56 @@ const LARGE_RATIONAL_PREDICATE_COEFFICIENT_BITS: u64 = 1024;
 /// fallback when the primitive integer chain does not apply.
 /// If the supplied isolator is too narrow for an endpoint decision, a wider
 /// dyadic bracket is used only after proving that it owns the same singleton.
+///
+/// A denied work scope or a refused enclosure, signed product, remainder
+/// or recount row returns [`UncertaintyReason::BudgetExhausted`] or
+/// [`UncertaintyReason::StorageUnavailable`], respectively. The caller
+/// can retry on the same inputs. This check polls work on entry and exit.
+/// Scalar storage and the cost of one chain are not bounded by that poll.
 pub fn sign_at_selected_root(
     defining: &[Real],
     predicate: &[Real],
     interval: &IsolatedRootInterval,
-) -> Option<Ordering> {
+) -> Result<Option<Ordering>, UncertaintyReason> {
+    use UncertaintyReason::{BudgetExhausted, StorageUnavailable};
+    crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
+    let result = singleton_query(defining, predicate, interval);
+    crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
+    match result {
+        Ok(order) => Ok(Some(order)),
+        Err(SturmError::StorageUnavailable) => Err(StorageUnavailable),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Apply the certified filter, then one signed chain to the original
+/// or a wider proven singleton. Only an arithmetic decline permits
+/// another route. Every reservation error drops the partial proof.
+fn singleton_query(
+    defining: &[Real],
+    predicate: &[Real],
+    interval: &IsolatedRootInterval,
+) -> Result<Ordering, SturmError> {
+    use SturmError::Undecided;
     if defining.len() < 2
         || interval.distinct_root_count != 1
-        || sign(&(&interval.upper - &interval.lower))? != Ordering::Greater
+        || sign(&(&interval.upper - &interval.lower)).ok_or(Undecided)? != Ordering::Greater
     {
-        return None;
+        return Err(Undecided);
     }
     let endpoint_signs = [
         sign(&Real::eval_poly(defining, &interval.lower)),
         sign(&Real::eval_poly(defining, &interval.upper)),
     ];
     if endpoint_signs.contains(&Some(Ordering::Equal)) {
-        return None;
+        return Err(Undecided);
     }
     // Unknown endpoint signs do not invalidate the retained singleton. Build
     // its query chain once and let a certified enclosing bracket replay it;
     // an early `?` here would make further root refinement lose decisions.
     let endpoints_decided = endpoint_signs.iter().all(Option::is_some);
     if predicate.is_empty() && endpoints_decided {
-        return Some(Ordering::Equal);
+        return Ok(Ordering::Equal);
     }
     // Primitive integer remainder chains are already cheap for rational
     // coefficients, especially exact-zero queries. Preserve that fast path;
@@ -536,29 +550,38 @@ pub fn sign_at_selected_root(
             .chain(predicate)
             .any(|coefficient| coefficient.exact_rational_ref().is_none())
             || large_rational_predicate())
-        && let Some(result) = sign_on_refined_singleton(defining, predicate, interval)
     {
-        return Some(result);
+        match sign_on_refined_singleton(defining, predicate, interval) {
+            Err(Undecided) => {}
+            result => return result,
+        }
     }
     let product_len = defining
         .len()
-        .checked_add(predicate.len())?
-        .checked_sub(2)?;
-    let mut product = vec![Real::zero(); product_len];
+        .checked_add(predicate.len())
+        .and_then(|len| len.checked_sub(2))
+        .ok_or(SturmError::StorageUnavailable)?;
+    let mut product = reserved_row(product_len)?;
+    product.resize(product_len, Real::zero());
     for (power, coefficient) in defining.iter().enumerate().skip(1) {
         let derivative = coefficient * Real::from(power as u128);
         for (other_power, other) in predicate.iter().enumerate() {
             product[power - 1 + other_power] += &derivative * other;
         }
     }
-    let chain = primitive_integer_signed_remainder_sequence(defining, &product)
-        .or_else(|| field_signed_sequence(defining.to_vec(), product))?;
+    let chain = match primitive_integer_signed_remainder_sequence(defining, &product)? {
+        Some(chain) => chain,
+        None => field_signed_sequence(copy_row(defining)?, product)?,
+    };
     let selected_sign = if endpoints_decided {
         chain_sign(&chain, &interval.lower, &interval.upper)
     } else {
         None
     };
-    selected_sign.or_else(|| sign_with_coarser_singleton(defining, &chain, interval))
+    match selected_sign {
+        Some(order) => Ok(order),
+        None => sign_with_coarser_singleton(defining, &chain, interval),
+    }
 }
 
 /// Finest dyadic precision the refined-singleton filter may reach.
@@ -567,20 +590,27 @@ const REFINED_SINGLETON_MAX_PRECISION_BITS: u64 = 1 << 20;
 /// Every box contains the caller's selected root. Interval Newton intersects
 /// that box with m - P(m)/P'(box); the mean value theorem preserves ownership.
 /// Outward dyadic rounding bounds denominator growth without changing P or
-/// replacing the caller's root certificate. Failure only declines this filter.
+/// replacing the caller's root certificate. Unresolved arithmetic declines
+/// the filter. A refused coefficient or derivative row stops the proof.
 fn sign_on_refined_singleton(
     defining: &[Real],
     predicate: &[Real],
     interval: &IsolatedRootInterval,
-) -> Option<Ordering> {
+) -> Result<Ordering, SturmError> {
+    use SturmError::Undecided;
     use hyperreal::Rational;
 
     /// Collect one outward dyadic enclosure per coefficient at the requested precision.
-    fn enclose(values: &[Real], precision: i32) -> Option<Vec<[Rational; 2]>> {
-        values
-            .iter()
-            .map(|value| value.certified_dyadic_interval(precision))
-            .collect()
+    fn enclose(values: &[Real], precision: i32) -> Result<Vec<[Rational; 2]>, SturmError> {
+        let mut row = reserved_row(values.len())?;
+        for value in values {
+            row.push(
+                value
+                    .certified_dyadic_interval(precision)
+                    .ok_or(Undecided)?,
+            );
+        }
+        Ok(row)
     }
 
     /// Evaluate the coefficient boxes by interval Horner arithmetic over the entire argument box.
@@ -626,10 +656,18 @@ fn sign_on_refined_singleton(
         (*bits < finest).then(|| (bits * 2).min(finest))
     });
     for precision in precisions {
-        let precision = -i32::try_from(precision).ok()?;
+        let precision = -i32::try_from(precision).map_err(|_| Undecided)?;
         let mut bounds = [
-            interval.lower.certified_dyadic_interval(precision)?[0].clone(),
-            interval.upper.certified_dyadic_interval(precision)?[1].clone(),
+            interval
+                .lower
+                .certified_dyadic_interval(precision)
+                .ok_or(Undecided)?[0]
+                .clone(),
+            interval
+                .upper
+                .certified_dyadic_interval(precision)
+                .ok_or(Undecided)?[1]
+                .clone(),
         ];
         if let Some(previous) = retained.take() {
             if previous[0] > bounds[0] {
@@ -640,37 +678,40 @@ fn sign_on_refined_singleton(
             }
         }
         if bounds[0] > bounds[1] {
-            return None;
+            return Err(Undecided);
         }
         let query = enclose(predicate, precision)?;
         if let Some(ordering) = separated(&evaluate(&query, &bounds)) {
-            return Some(ordering);
+            return Ok(ordering);
         }
         let polynomial = enclose(defining, precision)?;
-        let derivative = polynomial
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(power, [lo, hi])| {
-                let power = Rational::new(i64::try_from(power).ok()?);
-                Some([lo * &power, hi * &power])
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let mut derivative = reserved_row(polynomial.len() - 1)?;
+        for (power, [lo, hi]) in polynomial.iter().enumerate().skip(1) {
+            let power = Rational::new(i64::try_from(power).map_err(|_| Undecided)?);
+            derivative.push([lo * &power, hi * &power]);
+        }
         for _ in 0..2 {
             let slope = evaluate(&derivative, &bounds);
             if !slope[0].is_positive() && !slope[1].is_negative() {
-                return None;
+                return Err(Undecided);
             }
-            let midpoint = (&bounds[0] + &bounds[1]) * Rational::fraction(1, 2).ok()?;
+            let midpoint =
+                (&bounds[0] + &bounds[1]) * Rational::fraction(1, 2).map_err(|_| Undecided)?;
             let residual = evaluate(&polynomial, &[midpoint.clone(), midpoint.clone()]);
             let (lo, hi) = crate::interval::rational_interval_product(
                 &residual[0],
                 &residual[1],
-                &slope[1].clone().inverse().ok()?,
-                &slope[0].clone().inverse().ok()?,
+                &slope[1].clone().inverse().map_err(|_| Undecided)?,
+                &slope[0].clone().inverse().map_err(|_| Undecided)?,
             );
-            let lower = Real::new(&midpoint - hi).certified_dyadic_interval(precision)?[0].clone();
-            let upper = Real::new(&midpoint - lo).certified_dyadic_interval(precision)?[1].clone();
+            let lower = Real::new(&midpoint - hi)
+                .certified_dyadic_interval(precision)
+                .ok_or(Undecided)?[0]
+                .clone();
+            let upper = Real::new(&midpoint - lo)
+                .certified_dyadic_interval(precision)
+                .ok_or(Undecided)?[1]
+                .clone();
             if lower > bounds[0] {
                 bounds[0] = lower;
             }
@@ -678,15 +719,15 @@ fn sign_on_refined_singleton(
                 bounds[1] = upper;
             }
             if bounds[0] > bounds[1] {
-                return None;
+                return Err(Undecided);
             }
         }
         if let Some(ordering) = separated(&evaluate(&query, &bounds)) {
-            return Some(ordering);
+            return Ok(ordering);
         }
         retained = Some(bounds);
     }
-    None
+    Err(Undecided)
 }
 
 /// Convert the signed difference of endpoint variations into a single-root query sign.
@@ -701,11 +742,23 @@ fn sign_with_coarser_singleton(
     defining: &[Real],
     chain: &[Vec<Real>],
     interval: &IsolatedRootInterval,
-) -> Option<Ordering> {
+) -> Result<Ordering, SturmError> {
     let mut previous = (interval.lower.clone(), interval.upper.clone());
     for precision in [-256, -128, -64, -32, 0] {
-        let lower = Real::new(interval.lower.certified_dyadic_interval(precision)?[0].clone());
-        let upper = Real::new(interval.upper.certified_dyadic_interval(precision)?[1].clone());
+        let lower = Real::new(
+            interval
+                .lower
+                .certified_dyadic_interval(precision)
+                .ok_or(SturmError::Undecided)?[0]
+                .clone(),
+        );
+        let upper = Real::new(
+            interval
+                .upper
+                .certified_dyadic_interval(precision)
+                .ok_or(SturmError::Undecided)?[1]
+                .clone(),
+        );
         if previous == (lower.clone(), upper.clone()) {
             continue;
         }
@@ -722,20 +775,23 @@ fn sign_with_coarser_singleton(
         // Outward dyadic rounding encloses the original owned root. A fresh
         // exact count excludes every additional root, including endpoints;
         // otherwise a Tarski sum could be mistaken for that root's sign.
-        if polynomial_has_one_distinct_root_in_open_interval(
+        match prove_one_owned_root(
             defining,
             &lower,
             &upper,
             PredicatePolicy::STRICT,
-        ) != Some(true)
-        {
-            continue;
+            false,
+            false,
+        ) {
+            Ok(true) => {}
+            Err(SturmError::StorageUnavailable) => return Err(SturmError::StorageUnavailable),
+            _ => continue,
         }
         if let Some(sign) = chain_sign(chain, &lower, &upper) {
-            return Some(sign);
+            return Ok(sign);
         }
     }
-    None
+    Err(SturmError::Undecided)
 }
 
 /// Accept differences of −1, 0 or 1, the possible Tarski sums for a singleton root.
@@ -754,9 +810,14 @@ fn sign(value: &Real) -> Option<Ordering> {
 }
 
 /// Reduce the numerator modulo the defining equation and retain sign-preserving normalized negative remainders.
-fn field_signed_sequence(mut first: Vec<Real>, mut second: Vec<Real>) -> Option<Vec<Vec<Real>>> {
-    first = compact_exact_coefficients(first);
-    let mut chain = vec![first.clone()];
+/// Keep the defining row and move each normalized divisor into the chain.
+/// Copy a dividend only when it must be reduced. A refused copy, quotient
+/// or chain slot cannot be used as evidence for a shorter sequence.
+fn field_signed_sequence(
+    first: Vec<Real>,
+    mut second: Vec<Real>,
+) -> Result<Vec<Vec<Real>>, SturmError> {
+    let mut chain = array_row([compact_exact_coefficients(first)])?;
     loop {
         second = compact_exact_coefficients(second);
         while second
@@ -766,32 +827,35 @@ fn field_signed_sequence(mut first: Vec<Real>, mut second: Vec<Real>) -> Option<
             second.pop();
         }
         if second.is_empty() {
-            return Some(chain);
+            return Ok(chain);
         }
         // The polynomial part of (P'Q)/P has no pole. Remove it before
         // recording the first numerator, after resolving a zero query without
         // imposing an unnecessary degree decision on the defining equation.
+        let first = chain.last().expect("the defining row is always retained");
         if chain.len() == 1 && second.len() >= first.len() {
-            second = polynomial_div_rem(second, &first, PredicatePolicy::STRICT)?.1;
+            second = divide_for_proof(second, first, PredicatePolicy::STRICT)?.1;
             continue;
         }
         // Divide by the absolute leading coefficient: retain every sign
         // while removing field units before they compound in later remainders.
-        let leading_sign = sign(second.last()?)?;
-        second = crate::root_isolation::monic_normalize(second, PredicatePolicy::STRICT)?;
+        let leading_sign =
+            sign(second.last().ok_or(SturmError::Undecided)?).ok_or(SturmError::Undecided)?;
+        second = crate::root_isolation::monic_normalize(second, PredicatePolicy::STRICT)
+            .ok_or(SturmError::Undecided)?;
         if leading_sign == Ordering::Less {
             for coefficient in &mut second {
                 *coefficient = -coefficient.clone();
             }
         }
         second = compact_exact_coefficients(second);
-        let remainder = polynomial_div_rem(first, &second, PredicatePolicy::STRICT)?.1;
-        chain.push(second.clone());
-        first = second;
-        second = remainder
-            .into_iter()
-            .map(|coefficient| -coefficient)
-            .collect();
+        let mut remainder = divide_for_proof(copy_row(first)?, &second, PredicatePolicy::STRICT)?.1;
+        chain.try_reserve(1)?;
+        chain.push(second);
+        for coefficient in &mut remainder {
+            *coefficient = -&*coefficient;
+        }
+        second = remainder;
     }
 }
 
@@ -849,14 +913,14 @@ mod tests {
                     .map(|coefficient| Real::from(coefficient * orientation) * &unit);
                 let mut predicate = defining.each_ref().map(|value| value * &wide);
                 predicate[1] += &tiny;
-                let expected = Some(root_sign.cmp(&0));
+                let expected = root_sign.cmp(&0);
                 assert_eq!(
                     sign_on_refined_singleton(&defining, &predicate, &interval),
-                    expected
+                    Ok(expected)
                 );
                 assert_eq!(
-                    sign_at_selected_root(&defining, &predicate, &interval),
-                    expected
+                    sign_at_selected_root(&defining, &predicate, &interval).unwrap(),
+                    Some(expected)
                 );
             }
         }
@@ -875,10 +939,10 @@ mod tests {
         for defining in [query.to_vec(), [4, 0, -4, 0, 1].map(Real::from).to_vec()] {
             assert_eq!(
                 sign_on_refined_singleton(&defining, &query, &interval),
-                None
+                Err(SturmError::Undecided)
             );
             assert_eq!(
-                sign_at_selected_root(&defining, &query, &interval),
+                sign_at_selected_root(&defining, &query, &interval).unwrap(),
                 Some(Ordering::Equal)
             );
         }
@@ -886,10 +950,10 @@ mod tests {
         let positive = [-1, 1].map(Real::from);
         assert_eq!(
             sign_on_refined_singleton(&repeated, &positive, &interval),
-            None
+            Err(SturmError::Undecided)
         );
         assert_eq!(
-            sign_at_selected_root(&repeated, &positive, &interval),
+            sign_at_selected_root(&repeated, &positive, &interval).unwrap(),
             Some(Ordering::Greater)
         );
     }
@@ -914,10 +978,10 @@ mod tests {
             ];
             assert_eq!(
                 sign_on_refined_singleton(&defining, &predicate, &interval),
-                None
+                Err(SturmError::Undecided)
             );
             assert_eq!(
-                sign_at_selected_root(&defining, &predicate, &interval),
+                sign_at_selected_root(&defining, &predicate, &interval).unwrap(),
                 Some(orientation.cmp(&0))
             );
         }
@@ -940,7 +1004,7 @@ mod tests {
             ];
             assert_eq!(
                 sign_on_refined_singleton(&defining, &predicate, &interval),
-                Some(orientation.cmp(&0))
+                Ok(orientation.cmp(&0))
             );
         }
     }
@@ -983,7 +1047,7 @@ mod tests {
                     predicate[1] += Real::from(query_sign) * &tiny * &unit;
                     let expected = (query_sign * root_sign).cmp(&0);
                     assert_eq!(
-                        sign_at_selected_root(&defining, &predicate, &interval),
+                        sign_at_selected_root(&defining, &predicate, &interval).unwrap(),
                         Some(expected)
                     );
                 }
@@ -1006,7 +1070,7 @@ mod tests {
             distinct_root_count: 1,
         };
         assert_eq!(
-            sign_at_selected_root(&defining, &vec![Real::zero(); 8], &interval),
+            sign_at_selected_root(&defining, &vec![Real::zero(); 8], &interval).unwrap(),
             Some(Ordering::Equal)
         );
     }
@@ -1060,7 +1124,7 @@ mod tests {
                 coefficients[if known_axis == 0 { 2 } else { 6 }] = Real::from(-2);
                 let polynomial = DenseTensorPolynomial::try_new(vec![3, 3], coefficients).unwrap();
                 assert_eq!(
-                    sign_at_selected_tuple(&polynomial, &sources),
+                    sign_at_selected_tuple(&polynomial, &sources).unwrap(),
                     Some(expected)
                 );
             }
@@ -1073,7 +1137,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            sign_at_selected_tuple(&difference, &[known.clone(), known]),
+            sign_at_selected_tuple(&difference, &[known.clone(), known]).unwrap(),
             Some(Ordering::Equal),
         );
     }
@@ -1083,14 +1147,17 @@ mod tests {
     fn tuple_signs_decline_unresolved_axes_and_invalid_evidence() {
         let source = selected_cubic_root();
         let polynomial = DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::one()]).unwrap();
-        assert_eq!(sign_at_selected_tuple(&polynomial, &[]), None);
+        assert_eq!(sign_at_selected_tuple(&polynomial, &[]).unwrap(), None);
         assert_eq!(
-            sign_at_selected_tuple(&polynomial, &[source.clone(), source.clone()]),
+            sign_at_selected_tuple(&polynomial, &[source.clone(), source.clone()]).unwrap(),
             None,
         );
         let mut point = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
         point.interval.distinct_root_count = 2;
-        assert_eq!(sign_at_selected_tuple(&polynomial, &[source, point]), None);
+        assert_eq!(
+            sign_at_selected_tuple(&polynomial, &[source, point]).unwrap(),
+            None
+        );
     }
 
     /// Exact-real coefficient operations for testing ordered-field replay.
@@ -1232,11 +1299,14 @@ mod tests {
                 distinct_root_count: 1,
             };
             let predicate = predicate.into_iter().map(Real::from).collect::<Vec<_>>();
-            if let Some(filtered) = sign_on_refined_singleton(&defining, &predicate, &interval) {
-                prop_assert_eq!(Some(filtered), sign(&Real::eval_poly(&predicate, &selected)));
+            match sign_on_refined_singleton(&defining, &predicate, &interval) {
+                Ok(filtered) => prop_assert_eq!(Some(filtered), sign(&Real::eval_poly(&predicate, &selected))),
+                Err(SturmError::Undecided) => {}
+                Err(other) => prop_assert!(false, "unexpected filter failure {other:?}"),
+
             }
             prop_assert_eq!(
-                sign_at_selected_root(&defining, &predicate, &interval),
+                sign_at_selected_root(&defining, &predicate, &interval).unwrap(),
                 sign(&Real::eval_poly(&predicate, &selected)),
             );
             prop_assert_eq!(
@@ -1375,7 +1445,7 @@ mod tests {
         for (scale, expected) in [(1, Ordering::Greater), (-1, Ordering::Less)] {
             let predicate = predicate.each_ref().map(|value| value * Real::from(scale));
             assert_eq!(
-                sign_at_selected_root(&defining, &predicate, &interval),
+                sign_at_selected_root(&defining, &predicate, &interval).unwrap(),
                 Some(expected),
             );
         }
@@ -1408,16 +1478,16 @@ mod tests {
                         let scale = Real::from(scale);
                         let query = [-&threshold * &scale, scale];
                         assert_eq!(
-                            sign_at_selected_root(&defining, &query, &interval),
+                            sign_at_selected_root(&defining, &query, &interval).unwrap(),
                             Some(expected),
                         );
                     }
                     assert_eq!(
-                        sign_at_selected_root(&defining, &defining, &interval),
+                        sign_at_selected_root(&defining, &defining, &interval).unwrap(),
                         Some(Ordering::Equal),
                     );
                     assert_eq!(
-                        sign_at_selected_root(&defining, &[], &interval),
+                        sign_at_selected_root(&defining, &[], &interval).unwrap(),
                         Some(Ordering::Equal),
                     );
                 }
@@ -1438,7 +1508,9 @@ mod tests {
             -Real::from(2) * &delta,
             Real::from(2),
         ];
-        let chain = primitive_integer_signed_remainder_sequence(&defining, &product).unwrap();
+        let chain = primitive_integer_signed_remainder_sequence(&defining, &product)
+            .unwrap()
+            .unwrap();
         let interval = IsolatedRootInterval {
             lower: -epsilon.clone(),
             upper: epsilon,
@@ -1453,7 +1525,7 @@ mod tests {
         assert_eq!(chain_sign(&chain, &(-&wide), &wide), Some(Ordering::Equal));
         assert_eq!(
             sign_with_coarser_singleton(&defining, &chain, &interval),
-            None
+            Err(SturmError::Undecided)
         );
     }
 
@@ -1478,7 +1550,8 @@ mod tests {
                     distinct_root_count: 1,
                 };
                 assert_eq!(
-                    sign_at_selected_root(&defining, &[Real::zero(), Real::one()], &interval),
+                    sign_at_selected_root(&defining, &[Real::zero(), Real::one()], &interval)
+                        .unwrap(),
                     Some(expected)
                 );
                 for predicate in [
@@ -1494,7 +1567,7 @@ mod tests {
                             &mut RealContext,
                         )
                         .unwrap(),
-                        sign_at_selected_root(&defining, &predicate, &interval)
+                        sign_at_selected_root(&defining, &predicate, &interval).unwrap()
                     );
                 }
                 assert_eq!(
@@ -1502,7 +1575,8 @@ mod tests {
                         &defining,
                         &[Real::from(-2), Real::zero(), Real::one()],
                         &interval
-                    ),
+                    )
+                    .unwrap(),
                     Some(Ordering::Equal)
                 );
                 assert_eq!(
@@ -1510,7 +1584,8 @@ mod tests {
                         &defining,
                         &[Real::from(-3), Real::zero(), Real::one()],
                         &interval
-                    ),
+                    )
+                    .unwrap(),
                     Some(Ordering::Less)
                 );
             }
@@ -1529,11 +1604,11 @@ mod tests {
             distinct_root_count: 1,
         };
         assert_eq!(
-            sign_at_selected_root(&defining, &[Real::from(-1), Real::one()], &interval),
+            sign_at_selected_root(&defining, &[Real::from(-1), Real::one()], &interval).unwrap(),
             Some(Ordering::Greater)
         );
         assert_eq!(
-            sign_at_selected_root(&defining, &defining, &interval),
+            sign_at_selected_root(&defining, &defining, &interval).unwrap(),
             Some(Ordering::Equal)
         );
         assert_eq!(
@@ -1543,7 +1618,7 @@ mod tests {
         );
         interval.upper = alpha;
         assert_eq!(
-            sign_at_selected_root(&defining, &[Real::one()], &interval),
+            sign_at_selected_root(&defining, &[Real::one()], &interval).unwrap(),
             None
         );
         assert_eq!(

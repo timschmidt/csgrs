@@ -466,18 +466,21 @@ pub(crate) fn primitive_integer_sturm_sequence(
     primitive_integer_signed_sequence(first, primitive_integer_content_part(derivative)).map(Some)
 }
 
-/// The same positive-scale remainder chain for an arbitrary rational pair.
-/// The Sturm-Tarski query declines nonrational inputs or unavailable chain storage.
-/// Converting the two inputs still uses infallible coefficient buffers.
+/// Build a signed chain for a rational pair, removing only positive
+/// scales. Either row may contain trailing zeros. A nonrational entry
+/// declines the integer path. A refused conversion or remainder row
+/// stops the query before a field chain can replace this one.
 pub(crate) fn primitive_integer_signed_remainder_sequence(
     first: &[Real],
     second: &[Real],
-) -> Option<Vec<Vec<Real>>> {
-    primitive_integer_signed_sequence(
-        primitive_integer_coefficients(first)?,
-        primitive_integer_coefficients(second)?,
-    )
-    .ok()
+) -> Result<Option<Vec<Vec<Real>>>, TryReserveError> {
+    let Some(first) = trimmed_integer_row(first)? else {
+        return Ok(None);
+    };
+    let Some(second) = trimmed_integer_row(second)? else {
+        return Ok(None);
+    };
+    primitive_integer_signed_sequence(first, second).map(Some)
 }
 
 /// Keep the two rows needed for the next reduction, moving older rows
@@ -1051,20 +1054,6 @@ fn integer_coefficients_over_common_denominator(
     Ok(Some(trim_integer_polynomial(row)))
 }
 
-/// Keeps the polynomial's sign while removing its positive rational scale.
-/// Hyperreal already certifies primitive integer content; only canonical
-/// degree and zero shape remain to be prepared here. Positive-leading GCD
-/// output normalization belongs to `primitive_integer_part` instead.
-fn primitive_integer_coefficients(polynomial: &[Real]) -> Option<Vec<BigInt>> {
-    let rationals = polynomial
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()?;
-    Some(trim_integer_polynomial(Rational::primitive_bigint_ratio(
-        &rationals,
-    )))
-}
-
 /// Divide two signed leading coefficients by their positive common
 /// magnitude. At least one must be nonzero. Keeping both signs makes
 /// the leading terms cancel even when a scale is negative. A borrowed
@@ -1309,7 +1298,7 @@ mod tests {
                 product[i + j] += first * second;
             }
         }
-        crate::root_isolation::polynomial_div_rem(product, modulus, crate::PredicatePolicy::STRICT)
+        crate::root_isolation::divide_for_proof(product, modulus, crate::PredicatePolicy::STRICT)
             .unwrap()
             .1
     }
@@ -1355,7 +1344,7 @@ mod tests {
             let modulus = values(modulus);
             // Field division returns the trimmed remainder, with `[0]` for
             // zero; local-field reduction relies on the same storage.
-            let expected = crate::root_isolation::polynomial_div_rem(
+            let expected = crate::root_isolation::divide_for_proof(
                 polynomial.clone(),
                 &modulus,
                 crate::PredicatePolicy::STRICT,

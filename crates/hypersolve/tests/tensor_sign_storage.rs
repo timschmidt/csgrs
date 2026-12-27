@@ -19,6 +19,10 @@ thread_local! {
     /// Reject a matching row after a fixed number of identical layouts.
     /// Unrelated scalar allocations do not advance the counter.
     static ROW: Cell<Option<(Layout,usize)>> = const { Cell::new(None) };
+    /// When armed, allow the specified allocation before matching
+    /// subsequent rows. Earlier scalar buffers cannot consume the
+    /// refusal. Keep the independent scratch observer active throughout.
+    static AFTER: Cell<Option<Layout>> = const { Cell::new(None) };
     /// Observe a scratch layout before a separate refusal. A later
     /// scalar may reuse the same layout after the observed stage.
     static WATCH: Cell<Option<Layout>> = const { Cell::new(None) };
@@ -64,6 +68,12 @@ unsafe impl GlobalAlloc for TensorAllocator {
                     let Some((target, remaining)) = slot.get() else {
                         return false;
                     };
+                    if let Some(start) = AFTER.get() {
+                        if layout == start {
+                            AFTER.set(None);
+                        }
+                        return false;
+                    }
                     if target != layout {
                         return false;
                     }
@@ -4173,13 +4183,16 @@ fn axis_reduction_tuple_sign_refusals() {
     ROW.set(old);
     let direct = scalar_sign();
     assert_eq!(ROW.take(), old);
-    assert_eq!(direct, Some(std::cmp::Ordering::Greater));
-    assert_eq!(scalar_sign(), Some(std::cmp::Ordering::Greater));
+    assert_eq!(direct, Ok(Some(std::cmp::Ordering::Greater)));
+    assert_eq!(scalar_sign(), Ok(Some(std::cmp::Ordering::Greater)));
     let symbolic =
         DenseTensorPolynomial::try_new(vec![], vec![Real::from(2).sqrt().unwrap()]).unwrap();
     let symbolic_sign = || sign_at_selected_tuple(&symbolic, &[]);
-    assert!(refuse_row::<Real, _>(1, symbolic_sign).is_none());
-    assert_eq!(symbolic_sign(), Some(std::cmp::Ordering::Greater));
+    assert_eq!(
+        refuse_row::<Real, _>(1, symbolic_sign),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(symbolic_sign(), Ok(Some(std::cmp::Ordering::Greater)));
     let sources = [sqrt2()];
     let p = on_axis(1, 0, reduction_fixture().coefficients().to_vec());
     let ctx = Context::strict();
@@ -4333,7 +4346,7 @@ fn axis_reduction_dispatch_counts() {
         dispatch_trace::reset();
         let sign = dispatch_trace::with_recording(|| sign_at_selected_tuple(&short, sources));
         check(counts.0, counts.1, counts.2);
-        assert_eq!(sign, Some(std::cmp::Ordering::Greater));
+        assert_eq!(sign, Ok(Some(std::cmp::Ordering::Greater)));
     }
 }
 
@@ -8741,3 +8754,141 @@ fn affine_restriction_storage_and_retry() {
 /// Homogeneous composition and reciprocal root selection under row refusal.
 #[path = "tensor_sign_storage/mobius.rs"]
 mod mobius;
+
+/// At the positive root of t²−2 the query t³−2t+1 equals one.
+/// Refuse the five coefficients of the derivative product before
+/// either exact remainder chain can consume a partial numerator.
+#[test]
+fn selected_root_product_refusal() {
+    let defining = ints(&[-2, 0, 1]);
+    let query = ints(&[1, -2, 0, 1]);
+    let root = sqrt2();
+    let run = || hypersolve::sign_at_selected_root(&defining, &query, &root.interval);
+    assert_eq!(run(), Ok(Some(std::cmp::Ordering::Greater)));
+    assert_eq!(
+        refuse_row::<Real, _>(5, run),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(run(), Ok(Some(std::cmp::Ordering::Greater)));
+}
+
+/// Integer conversion, table growth and the one-axis tensor route
+/// must preserve refusal even though a field chain could sign the
+/// same query. Cancellation also stops an empty query before zero.
+#[test]
+fn selected_root_chain_retry() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use hypersolve::{sign_at_selected_root, sign_at_selected_tuple};
+    let root = sqrt2();
+    let defining = &root.polynomial_coefficients;
+    let query = on_axis(1, 0, ints(&[1, -2, 0, 1]));
+    let direct = || sign_at_selected_root(defining, query.coefficients(), &root.interval);
+    let tuple = || sign_at_selected_tuple(&query, std::slice::from_ref(&root));
+    let expected = Ok(Some(std::cmp::Ordering::Greater));
+    let denied = Err(UncertaintyReason::StorageUnavailable);
+    let mut table = Vec::<Vec<Real>>::new();
+    table.try_reserve(1).unwrap();
+    assert_eq!(refuse_row::<num::BigInt, _>(5, direct), denied);
+    assert_eq!(refuse_row::<Vec<Real>, _>(table.capacity(), direct), denied);
+    assert_eq!(refuse_row::<Real, _>(5, tuple), denied);
+    assert_eq!(refuse_row::<num::BigInt, _>(5, tuple), denied);
+    let token = CancellationToken::new();
+    token.cancel();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        for result in [
+            direct(),
+            tuple(),
+            sign_at_selected_root(defining, &[], &root.interval),
+        ] {
+            assert_eq!(result, Err(UncertaintyReason::BudgetExhausted));
+        }
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(direct(), expected);
+    assert_eq!(tuple(), expected);
+    assert_eq!(
+        sign_at_selected_root(defining, &[], &root.interval),
+        Ok(Some(std::cmp::Ordering::Equal))
+    );
+}
+
+/// The positive root of (t²−2)² is also a zero of √5(t²−2).
+/// Newton cannot separate it. Refuse the query, defining and
+/// derivative boxes and the subsequent nonrational field chain.
+#[test]
+fn selected_root_newton_and_field_rows() {
+    use hyperreal::Rational;
+    let root = sqrt2();
+    let defining = ints(&[4, 0, -4, 0, 1]);
+    let unit = Real::from(5).sqrt().unwrap();
+    let query = [-2, 0, 1].map(|n| &unit * Real::from(n));
+    let run = || hypersolve::sign_at_selected_root(&defining, &query, &root.interval);
+    let expected = Ok(Some(std::cmp::Ordering::Equal));
+    assert_eq!(run(), expected);
+    for width in [3, 5, 4] {
+        assert_eq!(
+            refuse_row::<[Rational; 2], _>(width, run),
+            Err(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    // A cached √5 approximation can also use three pointer-sized
+    // digits on 32-bit targets. Wait for the defining row that starts
+    // the field path before refusing its one-entry chain table.
+    AFTER.set(Some(Layout::array::<Real>(defining.len()).unwrap()));
+    let refused = refuse_row::<Vec<Real>, _>(1, run);
+    assert_eq!(AFTER.take(), None);
+    assert_eq!(refused, Err(UncertaintyReason::StorageUnavailable));
+    assert_eq!(run(), expected);
+}
+
+/// A native shift of one by 64 used to allocate three 64-bit digits
+/// before the field chain. Check the original warmed query separately
+/// so a digit allocation cannot return unnoticed ahead of its table.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn selected_root_grid_temporaries() {
+    let root = sqrt2();
+    let defining = ints(&[4, 0, -4, 0, 1]);
+    let unit = Real::from(5).sqrt().unwrap();
+    let query = [-2, 0, 1].map(|n| &unit * Real::from(n));
+    let run = || hypersolve::sign_at_selected_root(&defining, &query, &root.interval);
+    assert_eq!(run(), Ok(Some(std::cmp::Ordering::Equal)));
+    let layout = Layout::array::<u64>(3).unwrap();
+    ROW.set(Some((layout, usize::MAX)));
+    let order = run();
+    let remaining = ROW.take();
+    assert_eq!(order, Ok(Some(std::cmp::Ordering::Equal)));
+    assert_eq!(remaining, Some((layout, usize::MAX - 1)));
+    assert_eq!(
+        refuse_row::<Vec<Real>, _>(1, run),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+}
+
+/// The strict Tarski query for t³−2t+1 uses two positive integer
+/// scales. Keep its exact comparisons and product dispatch stable.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn selected_root_product_dispatch() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let root = sqrt2();
+    let query = ints(&[1, -2, 0, 1]);
+    reset();
+    let result = with_recording(|| {
+        hypersolve::sign_at_selected_root(&root.polynomial_coefficients, &query, &root.interval)
+    });
+    let trace = take_trace();
+    assert_eq!(result, Ok(Some(std::cmp::Ordering::Greater)));
+    assert_eq!(
+        trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+        2
+    );
+    assert_eq!(
+        trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+        13
+    );
+    assert_eq!(trace.operation_count("real", "mul"), 10);
+    assert_eq!(trace.operation_count("real", "add"), 25);
+}

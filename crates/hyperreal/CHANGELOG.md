@@ -2,6 +2,12 @@
 
 ## [0.14.0] - Unreleased
 
+### Certified enclosures
+
+- Restore negative binary precisions through −127 by forming the
+  power-of-two denominator in a `u128` before conversion. Wider
+  denominators retain arbitrary-precision construction.
+
 ### Polynomial signs
 
 - Use `Real::eval_poly_up_to_positive_scale` for a sign or zero test.

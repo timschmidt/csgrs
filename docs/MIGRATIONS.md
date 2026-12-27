@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected-root signs (2026-12-27)
+
+`hypersolve::sign_at_selected_root` and `sign_at_selected_tuple`
+return `Result<Option<Ordering>, UncertaintyReason>`. Match
+`Ok(Some(order))` for a certified sign. Only `Ok(None)` permits a
+different proof, subject to the caller's evidence requirements.
+A root query still requires an independently certified singleton.
+For an exact point witness, evaluate the predicate at that point.
+A tuple query substitutes point witnesses before signing at most
+one unresolved axis.
+
+Propagate `Err(StorageUnavailable)` and `Err(BudgetExhausted)` through
+the enclosing operation. Do not use `.ok().flatten()` or cache a
+refusal as a fact about the selected root. Retry with the original
+inputs when resources are available.
+
 ## Ordered-field storage (2026-12-27)
 
 Implement `OrderedFieldPolynomialContext::storage_error` for every
