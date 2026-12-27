@@ -6657,7 +6657,7 @@ fn project_resultant_roots(
                                 BezierAlgebraicParameter2::from_certified_singleton(
                                     decided!(polynomial.copy_for_root(), Ok),
                                     root.interval().clone(),
-                                ),
+                                )?,
                             ),
                             Classification::Uncertain(reason) => {
                                 return Ok(Classification::Uncertain(reason));

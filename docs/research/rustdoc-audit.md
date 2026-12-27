@@ -64976,6 +64976,92 @@ Local evidence branch `rustdoc-bernstein-roots-20261227` at
 `docs/evidence/2026-12-27-bernstein-roots`
 (91 files, 1,420,193 bytes, digest `6865f67cb59774fad69c2be1bef12075a63ff15d0d4d5d123be556c87b1f0a58`).
 
+## Algebraic root ownership (27 December 2026)
+
+Reviewed P4, P6, P8–11, P14–15, P18–20 and P35–37 against
+`06f5b1da9` and the staged changes. Hypercurve owns the selected
+equation, bracket and shared evidence. The input domain includes
+simple and repeated singleton roots, represented and nonrational
+coefficients, chart images, and both policy contexts.
+
+- Read `crates/hypercurve/src/bezier_parameter/conversion_tests/root_owners.rs`
+  throughout. In `crates/hypercurve/src/bezier_parameter.rs` reviewed
+  the owner layouts, equality, construction and validation, source
+  charts, simple-root transport, retained chains, comparison and
+  cumulative refinement, solver replay and changed fixtures. Checked
+  the allocation and cancellation contracts in
+  `crates/hypercurve/src/storage.rs` and public blocker mapping in
+  `crates/hypercurve/src/error.rs`.
+- Reviewed cell evidence in
+  `crates/hypercurve/src/bezier_parameter/bernstein_roots.rs`,
+  the retained chain and selector in
+  `crates/hypercurve/src/bezier_parameter/sturm_isolation.rs`,
+  the batch consumer in
+  `crates/hypercurve/src/bezier_parameter/multiplicity.rs` and the
+  fixture in
+  `crates/hypercurve/src/bezier_parameter/conversion_tests/multiplicity.rs`.
+  Kept strict proof reuse separate from operation-wide qualification.
+- Checked propagation through the selected-root calls in
+  `crates/hypercurve/src/rational_bezier_general.rs`,
+  `crates/hypercurve/src/rational_bezier_general/parameter_images.rs`,
+  `crates/hypercurve/src/bezier_offset.rs`,
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`,
+  `crates/hypercurve/src/bezier_offset/fiber_sign.rs`,
+  `crates/hypercurve/src/bezier_offset/recursive_field.rs` and
+  `crates/hypercurve/src/bezier_offset/selected_dense.rs`. Reviewed
+  the five fixture calls in
+  `crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Checked
+  the source equation and chart replay boundary in
+  `crates/hyperbrep/src/persistence/selection.rs`.
+- Fresh-process fault injection reproduced 17 parent aborts in
+  selection, chart retention, refinement and shared Sturm chains.
+  On the revised layouts all 17 owner requests reported
+  `StorageUnavailable` and retry matched the completed query.
+  Stack traces separate the 31 other aborts on matching layouts,
+  all in integer digit buffers. Layouts and allocation sequences
+  changed. The probes overlap and do not measure failure rates.
+  Cancellation while retaining a chain leaves the slot unfilled.
+  A refused refinement preserves the last committed depth and bounds.
+- For t³ + (a/32 + δ)t − 1, δ is an angle-addition zero that
+  requires a policy terminal. At a = 93 the first interior control
+  on `[1/4, 1/2]` is δ/3. Its provisional zero seeded a strict
+  simplicity flag and propagated through reversal. Reproduced the
+  flag before the fix. Now a strict retry builds a Sturm chain to
+  prove simplicity. At a = 96 the provisional zero belongs to an
+  ancestor. The final control signs independently certify simplicity.
+  Both lists still carry the terminal receipt. Neither fixture
+  establishes global admissibility of provisional selections.
+- All 168 comparisons across 12 inputs, two policies and seven
+  refinement limits preserved the selected roots, brackets,
+  equations, chart data, work usage and dispatch counts. The
+  qualified-zero regression is a separate intentional change.
+  See [timing and memory results](feature-tradeoffs.md#algebraic-root-ownership-27-december-2026).
+- Passed Hypercurve formatting and all-feature all-target Clippy,
+  426 selected native unit tests, 103 integration tests, 19
+  doctests and nine release tests including recursive projective
+  chamfer and fillet reentry. Passed 35 focused Rust 1.95 tests,
+  38 WASI tests, 13 Hyperbrep archive and polynomial replay tests
+  and three csgrs SVG tests. The focused and release selections
+  overlap the native run. Two superseded debug runs stopped at
+  the long recursive case after it passed twice in release.
+  Downstream all-feature checks reached csgrs with the existing
+  unused manifest dependencies `csgrs-wasm-docs` and
+  `doc-image-embed`. Full CI was waived.
+- Private, public and test documentation passed link, field and
+  derived-member checks. Native expansion matched all 3,412 tests
+  to comments. The checker detected removal of the chart field
+  comment in both inventories and each of eight test comments.
+  Source scanning accounted for 1,246 block-local declarations,
+  1,787 external modules and three README inclusions. Checked both
+  multiplicity modules separately. Refreshed lexical rows in three
+  files and verified 115 integration hashes. Automated totals
+  remain separate from the reading recorded above.
+
+Local evidence branch `rustdoc-root-owners-20261227` at
+`53113d1d66e0818452a81dcc4c7398d82e1401b5` retains
+`docs/evidence/2026-12-27-root-owners`
+(153 files, 1,953,226 bytes, digest `eb6d78a03d7f593c3035332fd9d8cb51fdf3645087988642b7e0730f4519a739`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65001,13 +65087,13 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [unit Bernstein isolation](#unit-bernstein-isolation-27-december-2026)
-into both shared root owners. Check failure and retry at construction,
-chart changes, refinement and replay. Verify the lifetime of
-the simplicity witness after a qualified sign decision and a strict
-retry. Follow the wide integer allocations in coefficient bounds,
-common scales and basis conversion into Hyperreal. Check the
-ordered-field fallback's own buffers separately in Hypersolve.
+Follow [algebraic root ownership](#algebraic-root-ownership-27-december-2026)
+into the integer digit buffers in coefficient bounds, common scales
+and basis conversion. Separate Hyperreal's storage from a dependency's
+infallible integer construction. Check Hypersolve's ordered-field
+subdivision and its fallback buffers. Check the remaining consumers
+of provisional brackets, including scalar reconstruction, for reuse
+of unverified facts after a policy change.
 Revisit [source root multiplicity](#source-root-multiplicity-27-december-2026)
 for batches that retain only part of a deflated polynomial.
 Measure the generic GCD on restricted batches with symbolic

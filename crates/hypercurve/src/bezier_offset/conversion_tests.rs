@@ -2133,7 +2133,7 @@ fn bounded_point_import_preserves_a_cached_local_field() {
                 Classification::Uncertain(reason) => panic!("global interval: {reason:?}"),
             };
         selected.retain_certified_parameter(BezierParameter2::Algebraic(
-            BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval),
+            BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval).unwrap(),
         ));
         let point =
             BezierAnalyticParallelPoint2::new_selected_fiber(parallel.clone(), selected, &policy);
@@ -2197,7 +2197,8 @@ fn bounded_point_import_reuses_certified_native_fiber_parameters() {
                 Classification::Decided(interval) => interval,
                 Classification::Uncertain(reason) => panic!("native interval: {reason:?}"),
             },
-        );
+        )
+        .unwrap();
         for representation in 0..3 {
             for distance in [Real::zero(), half.clone()] {
                 let selected = BezierAlgebraicSelectedFiberAuthority2::new(
@@ -46439,7 +46440,8 @@ fn degenerate_fiber_projection_cannot_discard_an_exterior_selected_root() {
     .unwrap() else {
         panic!("the positive square root is isolated");
     };
-    let retained = BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval);
+    let retained =
+        BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval).unwrap();
     // The unrelated root s=2 makes the global resultant zero. The
     // selected fiber is nonzero and contains exactly the target root u=3.
     let incidence = BivariatePolynomial::new(vec![
@@ -48225,7 +48227,8 @@ fn selected_fiber_comparison_reuses_high_degree_affine_root_identity() {
     .unwrap() else {
         unreachable!()
     };
-    let retained = BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval);
+    let retained =
+        BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval).unwrap();
     // Model a preceding, unrelated operation on a single-threaded receiver.
     let previous =
         crate::policy::resolve_certified_value(&CurveContext::APPROXIMATE_512, |policy| {
@@ -48426,9 +48429,9 @@ fn selected_fiber_comparison_accepts_a_newly_represented_root() {
         unreachable!()
     };
     // Exactly one root is in (0,1). Its first bisection recovers 1/2.
-    let other = BezierParameter2::Algebraic(BezierAlgebraicParameter2::from_certified_singleton(
-        polynomial, interval,
-    ));
+    let other = BezierParameter2::Algebraic(
+        BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval).unwrap(),
+    );
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for (denominator, expected) in [
             (5_i8, std::cmp::Ordering::Less),

@@ -1442,7 +1442,7 @@ pub(super) fn algebraic_selected_parameters_from_norm(
                     BezierAlgebraicParameter2::from_certified_singleton(
                         polynomial,
                         parameter_interval,
-                    ),
+                    )?,
                 ),
             });
         }

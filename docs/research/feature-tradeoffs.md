@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Algebraic root ownership (27 December 2026)
+
+**Keep fallible owners and share the defining equation.** Refusing
+the selected root, its evidence, the source chart or a Sturm chain
+could abort on `06f5b1da9`. All 17 owner failures in the
+[audit](rustdoc-audit.md#algebraic-root-ownership-27-december-2026)
+now return a storage error. A qualified Bernstein control previously
+left a reusable simplicity flag. Recording the certainty of each
+bound and interior sign protects subsequent multiplicity checks.
+
+Eight alternating release pairs on CPU 15 each used 101 samples
+per input and policy. Each sample includes two complete calls
+and drops both outputs. Across STRICT and APPROXIMATE_512 the
+median paired time for three refinements fell by 0.73–1.98%
+for the simple and repeated cases. With reversal at each step it
+rose by 0.27–0.73%. The rational Bernstein fixtures with two and
+four roots took 5.13–6.92% longer. The Sturm pair took 4.88–6.73%
+longer. Recheck observer and allocation costs on these short paths
+at the next review. The earlier owner-only measurements overlapped
+compilation and are retained separately.
+
+On the repeated root under STRICT, cumulative requested bytes fell
+from 10,472 to 9,608. Additional peak live bytes fell from 3,544
+to 3,240 on the third measured call. The peak probe counted changes
+in requested heap bytes on the calling thread. It treats a resize
+as one change and excludes allocator overhead, stack and other
+threads. Residual changes after comparison and drop matched in
+each pair and were zero by the third call. The development probe
+grew from 5,182,616 to 5,193,600 bytes. These results do not measure
+shipped sizes or complete region modeling workloads.
+
 ### Unit Bernstein isolation (27 December 2026)
 
 **Keep the checked traversal and reuse the right control net.**

@@ -999,9 +999,10 @@ pub(super) fn locally_certified_rational_image_parameter(
             continue;
         };
         let Some(parameter) = BezierAlgebraicParameter2::from_certified_simple_power_basis(
-            global_power.clone(),
+            crate::storage::require_slots(crate::storage::copy(global_power))?,
             interval,
-        ) else {
+        )?
+        else {
             continue;
         };
         #[cfg(feature = "dispatch-trace")]

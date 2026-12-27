@@ -217,10 +217,10 @@ fn search_interval_roots(
     policy: &CurveContext,
     trace: &mut BezierRootIsolationTrace2,
 ) -> CurveResult<Classification<RootSearch>> {
-    let sequence = match sturm_sequence(polynomial.coefficients(), policy)? {
-        Classification::Decided(sequence) => Arc::new(sequence),
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    };
+    let sequence = decided!(
+        shared_sturm_sequence(polynomial.coefficients(), policy)?,
+        Ok
+    );
     let rational_root_denominator_bound = decided!(rational_root_denominator_bound(polynomial), Ok);
     trace.sturm_sequence_builds += 1;
     let mut pending = decided!(
@@ -261,11 +261,12 @@ fn search_interval_roots(
             // `count == 1` above was proved with the cached Sturm sequence.
             // Reusing that certificate avoids rebuilding the identical
             // sequence solely to construct the carrier.
-            let parameter = BezierAlgebraicParameter2::from_certified_singleton_with_sturm_sequence(
-                decided!(polynomial.copy_for_root(), Ok),
-                interval,
-                Arc::clone(&sequence),
-            );
+            let parameter =
+                BezierAlgebraicParameter2::from_certified_singleton_with_sturm_sequence(
+                    decided!(polynomial.copy_for_root(), Ok),
+                    interval,
+                    Arc::clone(&sequence),
+                )?;
             match parameter.represented_exact_point_during_isolation(
                 policy,
                 rational_root_denominator_bound.as_ref(),

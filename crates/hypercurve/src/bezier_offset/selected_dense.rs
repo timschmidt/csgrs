@@ -958,7 +958,7 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
             parameter = BezierAlgebraicParameter2::from_certified_simple_power_basis(
                 decided!(crate::storage::copy(&coefficients), Ok),
                 interval,
-            )
+            )?
             .map(BezierParameter2::Algebraic);
             if parameter.is_some() {
                 break;

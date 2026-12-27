@@ -52,7 +52,8 @@ fn multiplicity_of_a_squared_selector() {
         let certified = BezierAlgebraicParameter2::from_certified_simple_singleton(
             selector.clone(),
             BezierParameterInterval::try_new(r!(1 / 2), r!(1)).unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(certified.data.shared.simple_root.get(), Some(&true));
         for root in [
             BezierParameter2::Algebraic(certified),

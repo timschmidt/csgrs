@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Algebraic root selection, refinement and chart changes report
+  refused shared storage. A failed refinement leaves the last
+  committed bracket intact. Refinements share one polynomial.
+- Bernstein isolation caches a simple-root proof only when the
+  selected bracket's control signs are certified. Qualified signs
+  elsewhere still qualify the complete operation.
 - Unit Bernstein isolation reports refused control rows, subdivision
   storage, retained polynomial copies and root list growth. A failure
   discards all previously selected roots. Retry on the same polynomial.

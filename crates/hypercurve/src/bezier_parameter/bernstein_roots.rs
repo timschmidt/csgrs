@@ -5,12 +5,13 @@
 //! Zero and one therefore settle the count. A declined cell invalidates
 //! the entire attempt, including any already isolated siblings. The caller
 //! checks the work scope before trying another algorithm. A denied vector
-//! reservation propagates immediately. Scalar internals and shared root
-//! owners have separate allocation behavior.
+//! reservation propagates immediately. Root owner allocation also propagates
+//! refusal. Scalar internals have separate allocation behavior.
 
 use super::*;
-use crate::policy::require_projection;
+use crate::policy::{require_projection, resolve_certified_value};
 use crate::storage::{copy, push, singleton, workspace};
+use crate::{CurveCertainty, CurveOutcome};
 
 /// Controls and inherited endpoint evidence for one dyadic restriction.
 struct Cell<C> {
@@ -23,8 +24,9 @@ struct Cell<C> {
     /// Whether each bound is still an original endpoint. Keep selected
     /// brackets strictly inside the unit interval for subsequent comparisons.
     touches: [bool; 2],
-    /// Nonzero endpoint signs in traversal order, reused at the next split.
-    signs: [RealSign; 2],
+    /// Reuse each nonzero bound sign with its own certainty. A qualified
+    /// bound matters only while it still belongs to this bracket.
+    signs: [CurveOutcome<RealSign>; 2],
 }
 
 /// The caller's separation guarantee determines when to defer to Sturm.
@@ -124,7 +126,11 @@ fn isolate<C>(
     split: impl Fn(Vec<C>) -> CurveResult<(Vec<C>, Vec<C>)>,
     mode: Isolation,
 ) -> CurveResult<Option<Vec<BezierParameter2>>> {
-    let endpoint = |value: &C| sign(value).filter(|s| *s != RealSign::Zero);
+    let observed_sign = |value: &C| {
+        let outcome = resolve_certified_value(policy, |_| sign(value));
+        Some(CurveOutcome::new(outcome.value?, outcome.certainty))
+    };
+    let endpoint = |value: &C| observed_sign(value).filter(|s| s.value != RealSign::Zero);
     let Some(first) = endpoint(&controls[0]) else {
         return Ok(None);
     };
@@ -151,18 +157,24 @@ fn isolate<C>(
             return Ok(None);
         }
         trace.maximum_depth = trace.maximum_depth.max(depth);
-        let mut previous = first;
+        // Ancestor and sibling decisions still qualify the complete result.
+        // Only signs of this restricted net prove local multiplicity.
+        let mut certified = !policy.is_edge_preview()
+            && first.certainty == CurveCertainty::Certified
+            && last.certainty == CurveCertainty::Certified;
+        let mut previous = first.value;
         let mut variations = 0;
         for control in &controls[1..controls.len() - 1] {
-            let Some(current) = sign(control) else {
+            let Some(current) = observed_sign(control) else {
                 return Ok(None);
             };
-            if current != RealSign::Zero {
-                variations += usize::from(previous != current);
-                previous = current;
+            certified &= current.certainty == CurveCertainty::Certified;
+            if current.value != RealSign::Zero {
+                variations += usize::from(previous != current.value);
+                previous = current.value;
             }
         }
-        variations += usize::from(previous != last);
+        variations += usize::from(previous != last.value);
         trace.interval_root_counts += 1;
         if variations == 0 {
             continue;
@@ -173,10 +185,14 @@ fn isolate<C>(
             else {
                 return Ok(None);
             };
-            let parameter = BezierAlgebraicParameter2::from_certified_simple_singleton(
-                require_projection(polynomial.copy_for_root())?,
-                interval,
-            );
+            let equation = require_projection(polynomial.copy_for_root())?;
+            let parameter = if certified {
+                BezierAlgebraicParameter2::from_certified_simple_singleton(equation, interval)?
+            } else {
+                // Preserve the provisional selection without seeding a
+                // simplicity proof for strict replay or chart transport.
+                BezierAlgebraicParameter2::retain_singleton(equation, interval, None)?
+            };
             require_projection(push(&mut isolated, BezierParameter2::Algebraic(parameter)))?;
             continue;
         }
@@ -188,10 +204,10 @@ fn isolate<C>(
         }
         let midpoint = Real::average_pair(&start, &end);
         let (left, right) = split(controls)?;
-        let Some(middle) = sign(&left[left.len() - 1]) else {
+        let Some(middle) = observed_sign(&left[left.len() - 1]) else {
             return Ok(None);
         };
-        if middle == RealSign::Zero {
+        if middle.value == RealSign::Zero {
             // Check the power basis under the same observation. A qualified
             // zero cannot be replayed by the certified-only Sturm fallback.
             if matches!(mode, Isolation::SquareFree)
@@ -211,7 +227,7 @@ fn isolate<C>(
             bounds: [midpoint.clone(), end],
             depth: depth + 1,
             touches: [false, touches[1]],
-            signs: [middle, last],
+            signs: [middle.clone(), last],
         });
         require_projection(push(
             &mut pending,

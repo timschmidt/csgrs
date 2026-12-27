@@ -8144,7 +8144,7 @@ fn selected_parameter_reduced_by_constraint(
             BezierAlgebraicParameter2::from_certified_singleton(
                 polynomial,
                 parameter.interval().clone(),
-            ),
+            )?,
         )),
         Some(_) => Err(CurveError::Topology(
             "an exact common factor introduced multiple roots into a singleton interval".into(),

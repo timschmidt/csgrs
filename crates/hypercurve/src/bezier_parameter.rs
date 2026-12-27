@@ -21,11 +21,12 @@
 //! it keeps the exactness model's construction/decision separation, but it avoids retaining an
 //! algebraic wrapper when the exact root already lives in the scalar tower.
 
+use crate::storage::share;
 use std::cmp::Ordering;
 use std::ops::Neg;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Mutex, OnceLock};
+use triomphe::Arc;
 
 use hyperreal::{CertifiedRealSign, Rational as HyperRational, Real, RealSign};
 use hypersolve::{
@@ -183,16 +184,12 @@ pub struct BezierAlgebraicParameter2 {
 /// Immutable view of one root selection. Refinement can replace the
 /// interval while retaining the same witnesses and source chart.
 struct BezierAlgebraicParameterData {
-    /// Power polynomial whose real root is selected by the interval.
-    polynomial: BezierParameterPolynomial,
     /// Current isolating bounds, possibly tighter than another handle’s.
     interval: BezierParameterInterval,
     /// Certified number of distinct selected roots, one for a singleton.
     root_count: usize,
     /// Scalar witnesses, isolation evidence and projected images shared across refinements.
     shared: Arc<BezierAlgebraicParameterSharedData>,
-    /// Composed source map for a projective image, absent for an original selection.
-    projective_source: Option<Arc<BezierAlgebraicParameterProjectiveSource>>,
 }
 
 /// A composed chart over one original selected root. Refinement shares this
@@ -232,10 +229,14 @@ pub(crate) fn normalized_projective_chart(
     (numerator, denominator)
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 /// Evidence reusable by handles selecting the same algebraic value.
 /// A projective change of value starts a fresh set of caches.
 struct BezierAlgebraicParameterSharedData {
+    /// Power polynomial whose real root is selected by the interval.
+    polynomial: BezierParameterPolynomial,
+    /// Composed source map for a projective image, absent for an original selection.
+    projective_source: Option<Arc<BezierAlgebraicParameterProjectiveSource>>,
     /// A certified exact scalar for this selection, including a witness learned after reconstruction.
     represented_exact_point: OnceLock<Real>,
     /// A completed optional reconstruction found no scalar. An undecided
@@ -243,7 +244,9 @@ struct BezierAlgebraicParameterSharedData {
     point_reconstruction_exhausted: AtomicBool,
     /// Sturm chain shared when interval refinement needs root counts.
     sturm_sequence: OnceLock<Arc<UnivariateSturmSequence>>,
-    /// A multiplicity certificate when available. A singleton can still be a multiple root.
+    /// A strict multiplicity certificate for this equation when available.
+    /// A singleton can still be a multiple root. A provisional variation
+    /// count leaves the slot empty for independent replay.
     simple_root: OnceLock<bool>,
     /// Projected point and derivative prefixes keyed by curve and representation.
     rational_images: Mutex<Vec<RetainedRationalBezierAlgebraicImages>>,
@@ -281,7 +284,7 @@ impl PartialEq for BezierAlgebraicParameter2 {
     /// Different brackets can still select the same scalar value.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
-            || (self.data.polynomial == other.data.polynomial
+            || (self.data.shared.polynomial == other.data.shared.polynomial
                 && self.data.interval == other.data.interval
                 && self.data.root_count == other.data.root_count)
     }
@@ -793,12 +796,15 @@ impl BezierParameterPolynomial {
     /// Isolates every distinct root in `[0, 1]` and reports isolation work.
     /// A policy-qualified midpoint is a represented parameter under the
     /// enclosing observation. Its scalar alone cannot certify incidence.
+    /// A provisional bracket also inherits the operation receipt. A
+    /// terminal sign in that bracket cannot certify simplicity for reuse.
     /// Refusing the input copy, a Bernstein control, weight, enclosure
     /// or pending cell row, a deflation buffer, a Sturm partition
     /// or stack row, a retained polynomial copy or result list growth
     /// blocks isolation with `StorageUnavailable`, even after earlier
     /// roots were found. Retry with the original polynomial. Checked
-    /// row reservations exclude scalar internals and shared owners.
+    /// storage includes the selected root, its evidence and any retained
+    /// Sturm chain. Scalar internals still allocate independently.
     ///
     /// A retained bracket can refer to the residual polynomial after
     /// removing represented factors. Use the original polynomial for
@@ -1171,7 +1177,7 @@ fn map_compact_incident_ray_root(
                 let retained = BezierAlgebraicParameter2::from_certified_singleton(
                     require_projection(source.copy_for_root())?,
                     interval,
-                );
+                )?;
                 let _ = retained.data.shared.represented_exact_point.set(mapped);
                 return Ok(BezierParameter2::Algebraic(retained));
             }
@@ -1200,7 +1206,7 @@ fn map_compact_incident_ray_root(
                 &parameter,
                 [anchor.clone(), direction_sign - anchor],
                 [Real::one(), -Real::one()],
-            );
+            )?;
             Ok(BezierParameter2::Algebraic(mapped))
         }
     }
@@ -1313,6 +1319,7 @@ impl BezierAlgebraicParameter2 {
     /// archive readers must validate the root and reapply the chart.
     pub fn source_chart(&self) -> Option<(&Self, &[Real; 2], &[Real; 2])> {
         self.data
+            .shared
             .projective_source
             .as_ref()
             .map(|chart| (&chart.root, &chart.numerator, &chart.denominator))
@@ -1323,6 +1330,8 @@ impl BezierAlgebraicParameter2 {
     /// other than one yields [`CurveError::InvalidBezierAlgebraicParameter`].
     /// A blocked root count propagates its reason. The result retains the defining
     /// polynomial and interval for subsequent ordering and evaluation.
+    /// Failure to retain the equation or its bracket blocks construction
+    /// with [`UncertaintyReason::StorageUnavailable`].
     pub fn try_isolate(
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
@@ -1353,46 +1362,63 @@ impl BezierAlgebraicParameter2 {
             return Err(CurveError::InvalidBezierAlgebraicParameter);
         }
 
-        Ok(Classification::Decided(Self {
-            data: Arc::new(BezierAlgebraicParameterData {
-                polynomial,
-                interval,
-                root_count: count,
-                shared: Arc::new(BezierAlgebraicParameterSharedData::default()),
-                projective_source: None,
-            }),
-        }))
+        Self::from_certified_singleton(polynomial, interval).map(Classification::Decided)
     }
 
-    /// The caller certifies one distinct root and non-root interval endpoints.
+    /// Start a new selection after proving one distinct root and non-root
+    /// endpoints. A singleton alone supplies no multiplicity evidence.
     pub(crate) fn from_certified_singleton(
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicParameterData {
+    ) -> CurveResult<Self> {
+        Self::retain_singleton(polynomial, interval, None)
+    }
+
+    /// Retain the selected equation and optional chart once for all
+    /// refinements. The caller owns any provisional qualification of
+    /// the selection. This initializes no simplicity proof. A refused
+    /// owner or cancelled operation drops the unpublished selection.
+    fn retain_singleton(
+        polynomial: BezierParameterPolynomial,
+        interval: BezierParameterInterval,
+        projective_source: Option<BezierAlgebraicParameterProjectiveSource>,
+    ) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            let shared = share(BezierAlgebraicParameterSharedData {
                 polynomial,
-                interval,
-                root_count: 1,
-                shared: Arc::new(BezierAlgebraicParameterSharedData::default()),
-                projective_source: None,
-            }),
-        }
+                projective_source: projective_source.map(share).transpose()?,
+                represented_exact_point: OnceLock::new(),
+                point_reconstruction_exhausted: AtomicBool::new(false),
+                sturm_sequence: OnceLock::new(),
+                simple_root: OnceLock::new(),
+                rational_images: Mutex::new(Vec::new()),
+            })?;
+            Ok(Self {
+                data: share(BezierAlgebraicParameterData {
+                    interval,
+                    root_count: 1,
+                    shared,
+                })?,
+            })
+        })
     }
 
     /// The caller certifies a nonzero determinant and denominator at the
     /// selected source root before transporting its singleton interval.
+    /// Compose with an existing chart to keep one original source.
+    /// Transport a known simple root and any defined scalar image.
+    /// Refusal to retain the chart or either owner blocks the image.
     fn from_certified_projective_image(
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
         source: &Self,
         numerator: [Real; 2],
         denominator: [Real; 2],
-    ) -> Self {
+    ) -> CurveResult<Self> {
         let exact_point = source.scalar().and_then(|value| {
             (Real::eval_poly(&numerator, value) / Real::eval_poly(&denominator, value)).ok()
         });
-        let (root, numerator, denominator) = match &source.data.projective_source {
+        let (root, numerator, denominator) = match &source.data.shared.projective_source {
             Some(chart) => {
                 let compose = |row: &[Real; 2]| {
                     std::array::from_fn(|i| {
@@ -1408,26 +1434,22 @@ impl BezierAlgebraicParameter2 {
             None => (source.clone(), numerator, denominator),
         };
         let (numerator, denominator) = normalized_projective_chart(numerator, denominator);
-        let parameter = Self {
-            data: Arc::new(BezierAlgebraicParameterData {
-                polynomial,
-                interval,
-                root_count: 1,
-                shared: Arc::new(BezierAlgebraicParameterSharedData::default()),
-                projective_source: Some(Arc::new(BezierAlgebraicParameterProjectiveSource {
-                    root,
-                    numerator,
-                    denominator,
-                })),
+        let parameter = Self::retain_singleton(
+            polynomial,
+            interval,
+            Some(BezierAlgebraicParameterProjectiveSource {
+                root,
+                numerator,
+                denominator,
             }),
-        };
+        )?;
         if source.data.shared.simple_root.get() == Some(&true) {
             let _ = parameter.data.shared.simple_root.set(true);
         }
         if let Some(point) = exact_point {
             let _ = parameter.data.shared.represented_exact_point.set(point);
         }
-        parameter
+        Ok(parameter)
     }
 
     /// Whether both values name the same selected root by construction: one
@@ -1472,7 +1494,7 @@ impl BezierAlgebraicParameter2 {
         if same_root(self, other) {
             return Some(identity());
         }
-        let chart = |parameter: &Self| match &parameter.data.projective_source {
+        let chart = |parameter: &Self| match &parameter.data.shared.projective_source {
             Some(chart) => (
                 chart.root.clone(),
                 chart.numerator.clone(),
@@ -1502,14 +1524,15 @@ impl BezierAlgebraicParameter2 {
     }
 
     /// Record the caller’s singleton and simple-root certificates together,
-    /// allowing later multiplicity checks to reuse the latter.
+    /// allowing later multiplicity checks on the same polynomial to
+    /// reuse the latter. Refusal to retain the root propagates unchanged.
     fn from_certified_simple_singleton(
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
-    ) -> Self {
-        let parameter = Self::from_certified_singleton(polynomial, interval);
+    ) -> CurveResult<Self> {
+        let parameter = Self::from_certified_singleton(polynomial, interval)?;
         let _ = parameter.data.shared.simple_root.set(true);
-        parameter
+        Ok(parameter)
     }
 
     /// Constructs a simple singleton whose local root count was certified by
@@ -1519,20 +1542,24 @@ impl BezierAlgebraicParameter2 {
     /// Only structurally explicit trailing zeros are removed here. The caller's
     /// local certificate proves that the retained leading coefficient is
     /// nonzero and that the polynomial has exactly one simple root, so no
-    /// second global degree/sign pass is needed.
+    /// second global degree/sign pass is needed. A constant or empty
+    /// row gives `Ok(None)`. Refused storage is an error and must stop
+    /// the search for a usable representation.
     pub(crate) fn from_certified_simple_power_basis(
         mut coefficients: Vec<Real>,
         interval: BezierParameterInterval,
-    ) -> Option<Self> {
+    ) -> CurveResult<Option<Self>> {
         while coefficients.len() > 1 && coefficients.last().is_some_and(Real::definitely_zero) {
             coefficients.pop();
         }
-        (coefficients.len() > 1).then(|| {
-            Self::from_certified_simple_singleton(
-                BezierParameterPolynomial { coefficients },
-                interval,
-            )
-        })
+        (coefficients.len() > 1)
+            .then(|| {
+                Self::from_certified_simple_singleton(
+                    BezierParameterPolynomial { coefficients },
+                    interval,
+                )
+            })
+            .transpose()
     }
 
     /// Attach the Sturm sequence that established this singleton for later refinement.
@@ -1540,29 +1567,28 @@ impl BezierAlgebraicParameter2 {
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
         sturm_sequence: Arc<UnivariateSturmSequence>,
-    ) -> Self {
-        let parameter = Self::from_certified_singleton(polynomial, interval);
+    ) -> CurveResult<Self> {
+        let parameter = Self::from_certified_singleton(polynomial, interval)?;
         let _ = parameter.data.shared.sturm_sequence.set(sturm_sequence);
-        parameter
+        Ok(parameter)
     }
 
-    /// Replace the bracket with a certified isolator for the same root.
-    /// Keep shared witnesses and the original projective chart.
-    fn with_certified_interval(&self, interval: BezierParameterInterval) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicParameterData {
-                polynomial: self.data.polynomial.clone(),
+    /// Retain a new certified bracket for this root. The polynomial,
+    /// source chart and accumulated proofs stay in the original owner.
+    /// A refused bracket leaves every existing handle intact.
+    fn with_certified_interval(&self, interval: BezierParameterInterval) -> CurveResult<Self> {
+        Ok(Self {
+            data: share(BezierAlgebraicParameterData {
                 interval,
                 root_count: self.data.root_count,
                 shared: Arc::clone(&self.data.shared),
-                projective_source: self.data.projective_source.clone(),
-            }),
-        }
+            })?,
+        })
     }
 
-    /// Returns the defining polynomial.
+    /// Borrow the defining equation shared by all refinements of this selection.
     pub fn polynomial(&self) -> &BezierParameterPolynomial {
-        &self.data.polynomial
+        &self.data.shared.polynomial
     }
 
     /// Returns the certified isolating interval.
@@ -1578,6 +1604,7 @@ impl BezierAlgebraicParameter2 {
     /// Reuse a stored chain or compute it from the defining polynomial.
     /// A failed or uncertain construction leaves the slot open for retry.
     /// A denied lookup leaves an existing chain available to later queries.
+    /// A refused chain owner returns a storage error before installation.
     fn retained_sturm_sequence(
         &self,
         policy: &CurveContext,
@@ -1585,12 +1612,10 @@ impl BezierAlgebraicParameter2 {
         if let Some(sequence) = self.data.shared.sturm_sequence.get() {
             return Ok(crate::policy::decided_after_work(Arc::clone(sequence)));
         }
-        let sequence = match sturm_sequence(self.polynomial().coefficients(), policy)? {
-            Classification::Decided(sequence) => Arc::new(sequence),
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
+        let sequence = decided!(
+            shared_sturm_sequence(self.polynomial().coefficients(), policy)?,
+            Ok
+        );
         let _ = self.data.shared.sturm_sequence.set(Arc::clone(&sequence));
         Ok(Classification::Decided(
             self.data
@@ -1900,12 +1925,13 @@ impl BezierAlgebraicParameter2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
-        let result = if self.data.polynomial.degree() == 1 {
+        let result = if self.data.shared.polynomial.degree() == 1 {
             self.represented_linear_root(policy)?
         } else {
-            let Some(denominator_bound) =
-                decided!(rational_root_denominator_bound(&self.data.polynomial), Ok)
-            else {
+            let Some(denominator_bound) = decided!(
+                rational_root_denominator_bound(&self.data.shared.polynomial),
+                Ok
+            ) else {
                 return self.cache_decided_represented_exact_point(Classification::Decided(None));
             };
             let sequence = decided!(self.retained_sturm_sequence(policy)?, Ok);
@@ -1953,7 +1979,7 @@ impl BezierAlgebraicParameter2 {
             };
             if &end - &start < target_width {
                 return reconstruct_rational_root(
-                    &self.data.polynomial,
+                    &self.data.shared.polynomial,
                     interval,
                     (&start + &end) / &two,
                     &bound,
@@ -1999,7 +2025,7 @@ impl BezierAlgebraicParameter2 {
             return Ok(Classification::Decided(None));
         }
         let strict = policy.strict_counterpart();
-        if self.data.polynomial.degree() == 1 {
+        if self.data.shared.polynomial.degree() == 1 {
             let result = self.represented_linear_root(&strict)?;
             return self.cache_decided_represented_exact_point(result);
         }
@@ -2049,8 +2075,8 @@ impl BezierAlgebraicParameter2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
-        let constant = &self.data.polynomial.coefficients()[0];
-        let slope = &self.data.polynomial.coefficients()[1];
+        let constant = &self.data.shared.polynomial.coefficients()[0];
+        let slope = &self.data.shared.polynomial.coefficients()[1];
         if is_zero(slope, policy) != Some(false) {
             return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
         }
@@ -2065,7 +2091,7 @@ impl BezierAlgebraicParameter2 {
             (Some(_), Some(_)) => {}
             _ => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
-        match real_sign(&self.data.polynomial.evaluate(&root), policy) {
+        match real_sign(&self.data.shared.polynomial.evaluate(&root), policy) {
             Some(RealSign::Zero) => Ok(Classification::Decided(Some(root))),
             Some(_) => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -2086,7 +2112,8 @@ impl BezierParameter2 {
     /// Map the selected parameter through t ↦ 1 − t, including outside the unit interval.
     /// An isolated root keeps its transformed polynomial, isolator and projective source relation.
     /// A refused coefficient row blocks the reversal before any shared
-    /// root state is built. Scalar payloads and owners allocate separately.
+    /// root state is built. A refused owner blocks the mapped selection.
+    /// Scalar payloads allocate independently.
     pub(crate) fn unit_complement(&self) -> CurveResult<Self> {
         Ok(match self {
             Self::Exact(value) => Self::Exact(Real::one() - value),
@@ -2109,7 +2136,7 @@ impl BezierParameter2 {
                     parameter,
                     [Real::one(), -Real::one()],
                     [Real::one(), Real::zero()],
-                );
+                )?;
                 Self::Algebraic(complemented)
             }
         })
@@ -2122,7 +2149,8 @@ impl BezierParameter2 {
     /// a stored scalar. Negative scales reverse the isolator endpoints.
     /// The scale must be certified nonzero under strict predicates, even in
     /// a provisional evaluation scope; zero or unresolved scales return an
-    /// error. This is chart transport, not a constant-map evaluator.
+    /// error. Refused chart or root storage blocks a new selection.
+    /// The identity chart reuses the existing handle.
     pub fn affine_image(&self, scale: &Real, offset: &Real) -> crate::ExactCurveResult<Self> {
         self.affine_image_unbounded(scale, offset, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -2198,7 +2226,7 @@ impl BezierParameter2 {
             parameter,
             [offset.clone(), scale.clone()],
             [Real::one(), Real::zero()],
-        );
+        )?;
         Ok(Classification::Decided(Self::Algebraic(mapped)))
     }
 
@@ -2208,7 +2236,8 @@ impl BezierParameter2 {
     /// certified nonzero at this parameter; a pole or unresolved proof returns
     /// a typed error. This check also applies to constant ratios. Each midpoint
     /// used to separate a coprime denominator from the selected root consumes
-    /// a shared root refinement. A denied refinement blocks the image.
+    /// a shared root refinement. A denied refinement or a refused root
+    /// or chart owner blocks the image.
     /// A constant image may return an exact scalar. No cached root-count or
     /// sign claim supplied by a caller is accepted.
     pub fn projective_image(
@@ -2331,7 +2360,7 @@ impl BezierParameter2 {
                 parameter,
                 numerator.clone(),
                 denominator.clone(),
-            );
+            )?;
             Ok(Classification::Decided(Self::Algebraic(mapped)))
         })
     }
@@ -2716,7 +2745,7 @@ impl BezierParameter2 {
             Ok
         );
         Ok(Classification::Decided(Self::Algebraic(
-            BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval),
+            BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval)?,
         )))
     }
 
@@ -2739,7 +2768,7 @@ impl BezierParameter2 {
             let Self::Algebraic(algebraic) = self else {
                 return Ok(Classification::Decided(self));
             };
-            let shortcut = refine_algebraic_sign_change(&algebraic, max_refinement_steps, policy);
+            let shortcut = refine_algebraic_sign_change(&algebraic, max_refinement_steps, policy)?;
             decided!(crate::policy::decided_after_work(()), Ok);
             if let Some(refined) = shortcut {
                 return Ok(Classification::Decided(refined));
@@ -2747,7 +2776,7 @@ impl BezierParameter2 {
             let mut refined = RefinedParameter::Algebraic {
                 parameter: &algebraic,
                 interval: algebraic.interval().clone(),
-                sturm_sequence: algebraic.data.shared.sturm_sequence.get().map(Arc::clone),
+                sturm_sequence: algebraic.data.shared.sturm_sequence.get().cloned(),
                 start_variations: None,
             };
             for _ in 0..max_refinement_steps {
@@ -2759,7 +2788,7 @@ impl BezierParameter2 {
             Ok(Classification::Decided(match refined {
                 RefinedParameter::Exact(exact) => Self::Exact(exact),
                 RefinedParameter::Algebraic { interval, .. } => {
-                    Self::Algebraic(algebraic.with_certified_interval(interval))
+                    Self::Algebraic(algebraic.with_certified_interval(interval)?)
                 }
             }))
         })
@@ -3764,29 +3793,38 @@ pub(crate) fn univariate_unit_interval_strict_bernstein_sign(
 /// charges a refinement. A proved midpoint root becomes a scalar, otherwise
 /// the smaller bracket keeps the original evidence. Missing signs or denied
 /// work decline this shortcut. The caller must check the work scope.
+/// A failed interval construction or a refused bracket owner propagates
+/// directly, preventing fallback on a lost result.
 fn refine_algebraic_sign_change(
     algebraic: &BezierAlgebraicParameter2,
     max_refinement_steps: usize,
     policy: &CurveContext,
-) -> Option<BezierParameter2> {
+) -> CurveResult<Option<BezierParameter2>> {
     let polynomial = algebraic.polynomial();
     let mut start = algebraic.interval().start().clone();
     let mut end = algebraic.interval().end().clone();
-    let mut start_sign = real_sign(&polynomial.evaluate(&start), policy)?;
-    let end_sign = real_sign(&polynomial.evaluate(&end), policy)?;
+    let Some(mut start_sign) = real_sign(&polynomial.evaluate(&start), policy) else {
+        return Ok(None);
+    };
+    let Some(end_sign) = real_sign(&polynomial.evaluate(&end), policy) else {
+        return Ok(None);
+    };
     if !matches!(start_sign, RealSign::Positive | RealSign::Negative)
         || !matches!(end_sign, RealSign::Positive | RealSign::Negative)
         || start_sign == end_sign
     {
-        return None;
+        return Ok(None);
     }
     for _ in 0..max_refinement_steps {
-        hypersolve::work_budget::consume(hypersolve::work_budget::WorkKind::RootRefinement, 1)
-            .ok()?;
+        if work_budget::consume(WorkKind::RootRefinement, 1).is_err() {
+            return Ok(None);
+        }
         let midpoint = scalar_in_open_interval(&start, &end);
-        let midpoint_sign = real_sign(&polynomial.evaluate(&midpoint), policy)?;
+        let Some(midpoint_sign) = real_sign(&polynomial.evaluate(&midpoint), policy) else {
+            return Ok(None);
+        };
         if midpoint_sign == RealSign::Zero {
-            return Some(BezierParameter2::Exact(midpoint));
+            return Ok(Some(BezierParameter2::Exact(midpoint)));
         }
         if midpoint_sign == start_sign {
             start = midpoint;
@@ -3794,16 +3832,16 @@ fn refine_algebraic_sign_change(
         } else if midpoint_sign == end_sign {
             end = midpoint;
         } else {
-            return None;
+            return Ok(None);
         }
     }
-    let interval = match BezierParameterInterval::try_new_with_policy(start, end, policy).ok()? {
+    let interval = match BezierParameterInterval::try_new_with_policy(start, end, policy)? {
         Classification::Decided(interval) => interval,
-        Classification::Uncertain(_) => return None,
+        Classification::Uncertain(_) => return Ok(None),
     };
-    Some(BezierParameter2::Algebraic(
-        algebraic.with_certified_interval(interval),
-    ))
+    Ok(Some(BezierParameter2::Algebraic(
+        algebraic.with_certified_interval(interval)?,
+    )))
 }
 
 /// Local state for ordering distinct selected parameters. Bisection narrows
@@ -3840,7 +3878,7 @@ impl<'a> RefinedParameter<'a> {
         Self::Algebraic {
             parameter,
             interval: parameter.interval().clone(),
-            sturm_sequence: parameter.data.shared.sturm_sequence.get().map(Arc::clone),
+            sturm_sequence: parameter.data.shared.sturm_sequence.get().cloned(),
             start_variations: None,
         }
     }
@@ -4519,7 +4557,17 @@ pub(crate) fn isolation_equation(coefficients: Vec<Real>) -> Classification<(Vec
     })
 }
 
-/// Build a shared root-count chain under the current work and predicate policies.
+/// Allocate a chain for reuse across selections or refinements. Poll
+/// after allocation so a cancelled build cannot fill a retained slot.
+fn shared_sturm_sequence(
+    coefficients: &[Real],
+    policy: &CurveContext,
+) -> CurveResult<Classification<Arc<UnivariateSturmSequence>>> {
+    let sequence = decided!(sturm_sequence(coefficients, policy)?, Ok);
+    Ok(crate::policy::decided_after_work(share(sequence)?))
+}
+
+/// Build a root-count chain under the current work and predicate policies.
 fn sturm_sequence(
     coefficients: &[Real],
     policy: &CurveContext,
@@ -4903,7 +4951,7 @@ fn exact_nonrational_bernstein_interval_roots(
         let mut parameter = BezierAlgebraicParameter2::from_certified_simple_singleton(
             crate::policy::require_projection(polynomial.copy_for_root())?,
             interval,
-        );
+        )?;
         // Unit Bernstein and Sturm isolation both move singleton brackets
         // inside the requested range. Preserve that construction behavior:
         // a represented root encountered on the way keeps its scalar identity
@@ -4915,7 +4963,7 @@ fn exact_nonrational_bernstein_interval_roots(
                 return Ok(None);
             }
             remaining -= 1;
-            match refine_algebraic_sign_change(&parameter, 1, &strict) {
+            match refine_algebraic_sign_change(&parameter, 1, &strict)? {
                 Some(BezierParameter2::Exact(root)) => {
                     return Ok(Some(RootSearch::RepresentedRoot(root)));
                 }
@@ -5238,6 +5286,7 @@ pub(crate) fn exact_nonnegative_integer_real(value: &BigUint) -> CurveResult<Rea
 #[cfg(test)]
 mod conversion_tests {
     mod multiplicity;
+    mod root_owners;
     use super::*;
 
     /// Embed a fixture fraction with a nonzero integer denominator.
@@ -5880,8 +5929,8 @@ mod conversion_tests {
                 let BezierParameter2::Algebraic(mapped) = &current else {
                     unreachable!()
                 };
-                let chart = mapped.data.projective_source.as_ref().unwrap();
-                assert!(chart.root.data.projective_source.is_none());
+                let chart = mapped.data.shared.projective_source.as_ref().unwrap();
+                assert!(chart.root.data.shared.projective_source.is_none());
                 assert!(Arc::ptr_eq(&chart.root.data.shared, &original.data.shared));
                 assert_eq!(chart.numerator, [Real::zero(), Real::one()]);
                 assert_eq!(chart.denominator, [Real::one(), Real::zero()]);
@@ -5895,8 +5944,8 @@ mod conversion_tests {
                 unreachable!()
             };
             assert!(Arc::ptr_eq(
-                mapped.data.projective_source.as_ref().unwrap(),
-                refined.data.projective_source.as_ref().unwrap()
+                mapped.data.shared.projective_source.as_ref().unwrap(),
+                refined.data.shared.projective_source.as_ref().unwrap()
             ));
             assert_eq!(
                 refined.projective_map_from(original),
@@ -5908,7 +5957,8 @@ mod conversion_tests {
                     start: -Real::one(),
                     end: -rational(1, 2),
                 },
-            );
+            )
+            .unwrap();
             assert!(
                 refined.projective_map_from(&conjugate).is_none(),
                 "a shared polynomial cannot identify different selected roots"
@@ -5933,7 +5983,8 @@ mod conversion_tests {
                 start: rational(2, 3),
                 end: rational(3, 4),
             },
-        );
+        )
+        .unwrap();
         assert!(!Arc::ptr_eq(
             &original.data.shared,
             &independent.data.shared
@@ -5965,7 +6016,8 @@ mod conversion_tests {
                 start: -Real::one(),
                 end: rational(2, 3),
             },
-        );
+        )
+        .unwrap();
         assert!(original.projective_map_from(&conjugate).is_none());
         assert!(conjugate.projective_map_from(original).is_none());
     }
@@ -5982,11 +6034,13 @@ mod conversion_tests {
                     .unwrap(),
                 "wide singleton",
             );
-            let source =
-                BezierParameter2::Algebraic(BezierAlgebraicParameter2::from_certified_singleton(
+            let source = BezierParameter2::Algebraic(
+                BezierAlgebraicParameter2::from_certified_singleton(
                     polynomial(&[-2, 0, 1]),
                     interval,
-                ));
+                )
+                .unwrap(),
+            );
             for (numerator, denominator) in [
                 ([2, 3], [-3, 2]),
                 ([2, 3], [3, 2]),
@@ -6281,11 +6335,13 @@ mod conversion_tests {
                     .unwrap(),
                 "proper bracket",
             );
-            let selected =
-                BezierParameter2::Algebraic(BezierAlgebraicParameter2::from_certified_singleton(
+            let selected = BezierParameter2::Algebraic(
+                BezierAlgebraicParameter2::from_certified_singleton(
                     polynomial(&[-3, -1, 2]),
                     interval,
-                ));
+                )
+                .unwrap(),
+            );
             let exact = BezierParameter2::Exact(rational(3, 2));
             assert!(selected.scalar().is_none());
             for warm in [false, true] {
@@ -6322,7 +6378,7 @@ mod conversion_tests {
             panic!("the rational isolator must construct");
         };
         let isolated = BezierParameter2::Algebraic(
-            BezierAlgebraicParameter2::from_certified_singleton(defining, interval),
+            BezierAlgebraicParameter2::from_certified_singleton(defining, interval).unwrap(),
         );
         let exact = BezierParameter2::Exact(rational(3, 2));
 
@@ -7726,11 +7782,13 @@ mod conversion_tests {
     #[test]
     fn native_refinement_rejects_invalid_endpoint() {
         // (t+1)(2t-1) has roots at the excluded lower endpoint and at 1/2.
-        let source =
-            BezierParameter2::Algebraic(BezierAlgebraicParameter2::from_certified_singleton(
+        let source = BezierParameter2::Algebraic(
+            BezierAlgebraicParameter2::from_certified_singleton(
                 polynomial(&[-1, 1, 2]),
                 BezierParameterInterval::try_new((-1).into(), Real::one()).unwrap(),
-            ));
+            )
+            .unwrap(),
+        );
         let mut owner = BezierParameterRefinement2::new(&source, &CurveContext::STRICT);
         assert!(matches!(
             owner.refine_to(1),
@@ -8830,7 +8888,7 @@ mod conversion_tests {
                 Classification::Uncertain(reason) => panic!("interval: {reason:?}"),
             };
             let selected =
-                BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval);
+                BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval).unwrap();
             let parameter = BezierParameter2::Algebraic(selected.clone());
             assert_eq!(
                 parameter

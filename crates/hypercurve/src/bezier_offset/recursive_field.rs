@@ -2126,9 +2126,9 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                     continue;
                 };
                 let local = BezierAlgebraicParameter2::from_certified_simple_power_basis(
-                    coefficients.to_vec(),
+                    decided!(crate::storage::copy(coefficients), Ok),
                     interval,
-                );
+                )?;
                 if let Some(local) = decided!(decided_after_work(local), Ok) {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(

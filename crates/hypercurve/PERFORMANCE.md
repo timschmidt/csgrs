@@ -5108,6 +5108,21 @@ AddressSanitizer region-Boolean replay completed all 2,509 executions at 5,894
 coverage points and 19,157 feature edges with no finding; LeakSanitizer alone
 remained disabled under ptrace.
 
+### Algebraic root ownership
+
+A selection stores its bracket separately from the polynomial,
+source chart and proof caches. Refining a bracket allocates one
+new owner. The old and new brackets share the equation, including
+the coefficient storage. A projective change composes the chart
+and creates a fresh selection. A certified simplicity proof can
+cross that change. A Bernstein sign taken from the approximate
+terminal cannot seed such a proof. A later multiplicity request
+can use the retained Sturm chain or build one on demand.
+
+The [measurements](../../docs/research/feature-tradeoffs.md#algebraic-root-ownership-27-december-2026)
+cover completed isolation and three successive refinements,
+with separate runs for reversals and a repeated root.
+
 ### Unit Bernstein isolation
 
 The scalar and rational-weight paths use the same stack. During

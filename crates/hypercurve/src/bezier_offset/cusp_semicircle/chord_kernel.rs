@@ -4300,7 +4300,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                                 BezierAlgebraicParameter2::from_certified_simple_power_basis(
                                     decided!(crate::storage::copy(coefficients), Ok),
                                     interval,
-                                )
+                                )?
                             else {
                                 return Ok(Classification::Uncertain(
                                     UncertaintyReason::Unsupported,
