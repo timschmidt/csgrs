@@ -42,9 +42,12 @@ pub(super) fn retained_loop_sample_point_evidence(
             BezierSplitFragment2::Polynomial(branch) => {
                 match branch.parameter_range().strict_interior_scalar(policy)? {
                     Classification::Decided(parameter) => ExactCurveError::classify_result(
-                        Curve2::from_polynomial_branch((**branch).clone())
-                            .point_at_with_policy(&parameter.into(), policy)
-                            .map(CurveOutcome::into_value),
+                        Curve2::from_polynomial_branch(
+                            (**branch).clone(),
+                            CurveOperation2::Classification,
+                        )
+                        .and_then(|curve| curve.point_at_with_policy(&parameter.into(), policy))
+                        .map(CurveOutcome::into_value),
                     )?,
                     Classification::Uncertain(reason) => Classification::Uncertain(reason),
                 }

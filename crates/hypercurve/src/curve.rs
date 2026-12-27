@@ -64,6 +64,7 @@ pub(crate) use curve_fillet_centers::*;
 use crate::CurvePointData2;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use triomphe::Arc as Shared;
 
 use hyperreal::RealSign;
 
@@ -502,6 +503,22 @@ struct CurveData2 {
     bounds: PolicyEvaluationCache<Aabb2>,
 }
 
+impl CurveData2 {
+    /// Start with empty caches for this particular carrier and lineage.
+    /// A changed traversal or image cannot inherit a previous curve's
+    /// domain, evaluators or bounds.
+    fn new(carrier: CurveCarrier2, lineage: Option<CurveParameterLineage2>) -> Self {
+        Self {
+            carrier,
+            lineage,
+            parameter_domain: OnceLock::new(),
+            native_bezier_fragments: PolicyEvaluationCache::new(),
+            rational_evaluators: PolicyEvaluationCache::new(),
+            bounds: PolicyEvaluationCache::new(),
+        }
+    }
+}
+
 /// Definition used to evaluate and restrict a curve without losing its selected image.
 #[derive(Debug, PartialEq)]
 enum CurveCarrier2 {
@@ -626,9 +643,9 @@ impl CurveParameterLineage2 {
 /// [`ExactCurveError::Invalid`] for `hyperreal::Problem::Cancelled`.
 #[derive(Clone, Debug)]
 pub struct Curve2 {
-    /// Shared carrier, parameter lineage and reusable calculations for this immutable
-    /// curve.
-    data: Arc<CurveData2>,
+    /// Shared carrier, parameter lineage and reusable calculations. Clones
+    /// retain one strong owner each. There are no weak curve handles.
+    data: Shared<CurveData2>,
 }
 
 carrier_traits!(Curve2 { data });
@@ -1094,10 +1111,14 @@ impl Curve2 {
     /// Keep a polynomial branch or materialized subcurve in its native representation.
     /// A midpoint quadratic with a proved line image may reuse that line when
     /// the endpoint representations transfer and no parallel tangency evidence is lost.
-    /// Other fragments retain their selected support and range.
+    /// A polynomial fragment transfers its existing box. This infallible
+    /// conversion still allocates the enclosing curve owner. Other
+    /// fragments retain their selected support and range.
     pub(crate) fn from_retained_fragment(fragment: crate::BezierSplitFragment2) -> Self {
         if let crate::BezierSplitFragment2::Polynomial(branch) = fragment {
-            return Self::from_polynomial_branch(*branch);
+            return Self {
+                data: Shared::new(CurveData2::new(CurveCarrier2::Polynomial(branch), None)),
+            };
         }
         if let crate::BezierSplitFragment2::Materialized { curve, .. } = fragment {
             // Region topology carries straight pieces as degree-elevated
@@ -1137,17 +1158,13 @@ impl Curve2 {
         fragment: Arc<crate::BezierSplitFragment2>,
     ) -> Self {
         Self {
-            data: Arc::new(CurveData2 {
-                carrier: CurveCarrier2::Restricted(Box::new(CurveRestrictedCarrier2 {
+            data: Shared::new(CurveData2::new(
+                CurveCarrier2::Restricted(Box::new(CurveRestrictedCarrier2 {
                     fragment,
                     endpoints: [OnceLock::new(), OnceLock::new()],
                 })),
-                lineage: None,
-                parameter_domain: OnceLock::new(),
-                native_bezier_fragments: PolicyEvaluationCache::new(),
-                rational_evaluators: PolicyEvaluationCache::new(),
-                bounds: PolicyEvaluationCache::new(),
-            }),
+                None,
+            )),
         }
     }
 
@@ -1269,6 +1286,8 @@ impl Curve2 {
     }
 
     /// Returns the same exact curve image with traversal direction reversed.
+    /// A polynomial branch shares its chart and map history. If the new
+    /// branch box or curve owner cannot be allocated, reversal is blocked.
     ///
     /// Authored native curves reflect their public parameter mapping as
     /// `u -> start + end - u`. Retained source restrictions keep their source
@@ -1297,7 +1316,7 @@ impl Curve2 {
     /// Propagate failures to reverse a native chart or its lineage.
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         if let Some(branch) = self.polynomial_branch() {
-            return Ok(Self::from_polynomial_branch(branch.reversed()));
+            return Self::from_polynomial_branch(branch.reversed(), CurveOperation2::Reversal);
         }
         if self.source_range().is_some() {
             return self
@@ -1382,6 +1401,8 @@ impl Curve2 {
     /// For a native rational quadratic, preserve the weights and map any
     /// retained circle and tangent contacts. A standalone implicit equation
     /// is discarded. Failure to map a retained contact fails the transform.
+    /// A selected graph shares its existing rational maps and requires
+    /// fresh storage for its transformed branch and curve owner.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1409,9 +1430,10 @@ impl Curve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
         if let Some(branch) = self.polynomial_branch() {
-            return Ok(Self::from_polynomial_branch(
+            return Self::from_polynomial_branch(
                 branch.transformed(transform, policy),
-            ));
+                CurveOperation2::Transformation,
+            );
         }
 
         if self.source_range().is_some() {
@@ -1726,14 +1748,10 @@ impl Curve2 {
         lineage: CurveParameterLineage2,
     ) -> Self {
         Self {
-            data: Arc::new(CurveData2 {
-                carrier: CurveCarrier2::Native(geometry),
-                lineage: Some(lineage),
-                parameter_domain: OnceLock::new(),
-                native_bezier_fragments: PolicyEvaluationCache::new(),
-                rational_evaluators: PolicyEvaluationCache::new(),
-                bounds: PolicyEvaluationCache::new(),
-            }),
+            data: Shared::new(CurveData2::new(
+                CurveCarrier2::Native(geometry),
+                Some(lineage),
+            )),
         }
     }
 
@@ -2712,7 +2730,7 @@ impl PartialEq for Curve2 {
     /// Use shared storage as a fast path and compare carrier values independently of
     /// cached calculations.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data) || self.data.carrier == other.data.carrier
+        Shared::ptr_eq(&self.data, &other.data) || self.data.carrier == other.data.carrier
     }
 }
 
@@ -7486,7 +7504,7 @@ mod tests {
         };
         let curve =
             Curve2::from_retained_fragment(crate::BezierSplitFragment2::AnalyticParallel(fragment));
-        let owner = Arc::downgrade(&curve.data);
+        let owner = Shared::clone(&curve.data);
         let start = curve.start();
         let end = curve.end();
         for _ in 0..16 {
@@ -7495,7 +7513,9 @@ mod tests {
         }
         assert!(!start.shares_storage(&end));
         drop(curve);
-        assert!(owner.upgrade().is_none());
+        // The observer must now hold the only reference. Destroy the
+        // complete carrier before checking the surviving endpoint bounds.
+        drop(Shared::try_unwrap(owner).expect("endpoints retained their former curve owner"));
         for point in [start, end] {
             let bounds = point.bounds_with_policy(&CurveContext::STRICT);
             assert_eq!(bounds.certainty, crate::CurveCertainty::Certified);

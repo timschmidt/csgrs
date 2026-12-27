@@ -2072,14 +2072,7 @@ fn project_fragment_endpoint(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<crate::CurvePoint2>>> {
     let point = match fragment {
-        BezierSplitFragment2::Polynomial(branch) => {
-            let curve = Curve2::from_polynomial_branch((**branch).clone());
-            if start_endpoint {
-                curve.start()
-            } else {
-                curve.end()
-            }
-        }
+        BezierSplitFragment2::Polynomial(branch) => branch.endpoint(start_endpoint),
         BezierSplitFragment2::Materialized { curve, .. } => crate::CurvePoint2::from(
             if start_endpoint {
                 curve.start()
@@ -6968,9 +6961,12 @@ fn transform_retained_region_fragment<'a>(
                     UncertaintyReason::Unsupported,
                 )
             })?;
-            let transformed = Curve2::from_polynomial_branch((**branch).clone())
-                .transform_similarity_with_policy(similarity, policy)?
-                .into_value();
+            let transformed = Curve2::from_polynomial_branch(
+                (**branch).clone(),
+                CurveOperation2::Transformation,
+            )?
+            .transform_similarity_with_policy(similarity, policy)?
+            .into_value();
             ExactCurveError::decided_for(
                 CurveOperation2::Transformation,
                 CurveFamily2::ImplicitPolynomial,

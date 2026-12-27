@@ -523,7 +523,10 @@ pub(super) fn intersect(
     // A nonlinear chart has no inverse map: tangent forms read the first
     // branch's own source point at the contact abscissa.
     let source_curve = if matches!(chart, SharedChart::Injective(_)) {
-        Some(Curve2::from_polynomial_branch(a.source_branch(policy)?))
+        Some(Curve2::from_polynomial_branch(
+            a.source_branch(policy)?,
+            CurveOperation2::Intersection,
+        )?)
     } else {
         None
     };

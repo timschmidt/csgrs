@@ -1964,6 +1964,7 @@ pub(crate) fn simple_loop_orientation(
 /// rewound to the source points. Reserve the source list only after
 /// the first branch supplies its map certificate. A refused reservation
 /// blocks classification before reconstructing any source branch.
+/// A later failure to allocate a source curve discards the prefix.
 fn injective_source_loop(
     path: &crate::CurvePath2,
     policy: &CurveContext,
@@ -2022,7 +2023,8 @@ fn injective_source_loop(
         }
         sources.push(Curve2::from_polynomial_branch(
             branch.source_branch(policy)?,
-        ));
+            CurveOperation2::Classification,
+        )?);
     }
     let Some((_, reverses, _)) = chart else {
         return Ok(None);
@@ -5335,12 +5337,10 @@ fn build_parameterized_carrier(
 ) -> RegionCarrier {
     let selected_fiber_endpoint_points = match fragment {
         BezierSplitFragment2::Polynomial(branch) => {
-            let curve = Curve2::from_polynomial_branch((**branch).clone());
-            let points = if branch.is_reversed() {
-                [curve.end(), curve.start()]
-            } else {
-                [curve.start(), curve.end()]
-            };
+            let points = [
+                branch.endpoint(!branch.is_reversed()),
+                branch.endpoint(branch.is_reversed()),
+            ];
             Some(Arc::new(points))
         }
         BezierSplitFragment2::SelectedFiber(fragment) => {
@@ -5455,7 +5455,7 @@ fn split_polynomial_carrier(
             cursor -= 1;
         }
     }
-    let curve = Curve2::from_polynomial_branch(branch.clone());
+    let curve = Curve2::from_polynomial_branch(branch.clone(), CurveOperation2::Boolean)?;
     let point = |event: &CarrierEvent| -> ExactCurveResult<CurvePoint2> {
         if let Some(points) = &carrier.selected_fiber_endpoint_points {
             if event.parameter == carrier.start {

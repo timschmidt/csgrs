@@ -1743,9 +1743,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     return Err(self.blocked(carrier_index, reason));
                 }
             };
-            let representative = Curve2::from_polynomial_branch((**branch).clone())
-                .point_at_with_policy(&parameter, &self.data.policy)?
-                .into_value();
+            let representative =
+                Curve2::from_polynomial_branch((**branch).clone(), CurveOperation2::Boolean)?
+                    .point_at_with_policy(&parameter, &self.data.policy)?
+                    .into_value();
             return self.regularized_fragment_decision_by_boundary_probe(
                 carrier_index,
                 representative,

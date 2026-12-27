@@ -19015,3 +19015,28 @@ fn cross_family_retained_conic_retries() {
         }
     }
 }
+
+/// The incident graph already has the exact selected branch needed
+/// by the corner solver. Preserve its family and borrow the same branch.
+#[test]
+fn polynomial_corner_borrows_branch() {
+    let curve = crate::test_support::polynomial_diagonal();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for operation in [CurveOperation2::Chamfer, CurveOperation2::Fillet] {
+            let spans = curve.source_spans(&policy, operation).unwrap();
+            let fragment = &spans[0].fragment;
+            let BezierSplitFragment2::Polynomial(branch) = fragment else {
+                panic!("lost selected branch")
+            };
+            let mut corner = CornerCarrierPreparation2::admit(fragment);
+            assert_eq!(corner.family(), curve.family());
+            corner.prepare(operation, &policy).unwrap();
+            let crate::curve::ExactCornerCarrier2::Polynomial(selected) =
+                corner.exact_carrier(true, operation, &policy).unwrap()
+            else {
+                panic!("lost selected corner")
+            };
+            assert!(std::ptr::eq(selected, branch.as_ref()));
+        }
+    }
+}

@@ -199,3 +199,42 @@ fn polynomial_source_storage() {
         );
     }
 }
+
+/// A failed chart or image allocation is a replay blocker. Reusing
+/// the same bytes must restore both the map and the reversed traversal.
+#[test]
+fn polynomial_replay_owners() {
+    let source = crate::test_support::polynomial_diagonal();
+    let map = crate::test_support::decided(RationalMap2::from_affine(
+        &[1, 0, 0, 1, 3, 2].map(Real::from),
+    ));
+    let curve = source.rational_image(&map).unwrap().reversed().unwrap();
+    let mut writer = prepared();
+    let index = writer.curve(&curve).unwrap();
+    let replay = || read(&writer.writer.bytes, writer.count);
+    refused(storage::interrupt_owner::<
+        crate::curve::PolynomialCurveSource2,
+        _,
+    >(0, None, replay));
+    let denied = storage::interrupt_owner::<[RationalMap2], _>(0, None, replay);
+    assert!(matches!(
+        denied,
+        Err(SvgError::Exact(ExactCurveError::Blocked(b)))
+            if b.operation() == CurveOperation2::Evaluation
+                && b.family() == Some(crate::CurveFamily2::ImplicitPolynomial)
+                && b.reason() == crate::UncertaintyReason::StorageUnavailable
+    ));
+    let definitions = replay().unwrap();
+    let restored = curve_reference(&definitions, index as usize).unwrap();
+    let branch = restored.polynomial_branch().unwrap();
+    assert!(branch.is_reversed());
+    assert_eq!(branch.rational_maps(), std::slice::from_ref(&map));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        use crate::test_support::{assert_same_point, point};
+        assert_same_point(&restored.start(), &point(4, 3).into(), &policy);
+        assert_same_point(&restored.end(), &point(2, 1).into(), &policy);
+    }
+    let mut again = prepared();
+    assert_eq!(again.curve(restored).unwrap(), index);
+    assert_eq!(again.writer.bytes, writer.writer.bytes);
+}

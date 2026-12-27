@@ -121,11 +121,12 @@ struct GraphWriter {
     /// Selected polynomial queries shared by representation and allocation.
     query_parameters:
         HashMap<(bool, *const ()), (crate::selected_query_scalar::SelectedQueryScalar2, u32)>,
-    /// Shared chart owners keep topology addresses valid without
-    /// retaining any branch's trims, endpoints or image maps.
+    /// A strong reference keeps each topology address valid until the
+    /// writer drops. Sharing that reference retains no branch trims,
+    /// endpoints or map histories. Addresses never enter the record.
     polynomial_sources: HashMap<
         *const hypersolve::bivariate_topology::BivariateCurveTopology,
-        (std::sync::Arc<crate::curve::PolynomialCurveSource2>, u32),
+        (triomphe::Arc<crate::curve::PolynomialCurveSource2>, u32),
     >,
     /// Selected cusp-semicircle supports shared among their contacts and ranges.
     circles: HashMap<*const (), (crate::bezier_offset::BezierAlgebraicCuspSemicircle2, u32)>,

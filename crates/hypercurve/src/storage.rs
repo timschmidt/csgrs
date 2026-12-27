@@ -123,6 +123,10 @@ pub(crate) fn reserve(
 pub(crate) fn share_slice<T>(
     values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
 ) -> Classification<triomphe::Arc<[T]>> {
+    #[cfg(test)]
+    if refuse(Allocation::Owner(std::any::type_name::<[T]>())) {
+        return Classification::Uncertain(StorageUnavailable);
+    }
     let items = values.into_iter();
     let result = allocate_slots(items.len(), |_| {
         triomphe::Arc::try_from_header_and_iter((), items).map(Into::into)
@@ -230,7 +234,7 @@ enum Allocation {
         /// Pointee type name in this test binary.
         &'static str,
     ),
-    /// Publish one immutable shared value.
+    /// Publish one immutable shared value or slice.
     Owner(
         /// Diagnostic type name used only within this test binary.
         &'static str,
@@ -335,10 +339,10 @@ pub(crate) fn interrupt_growth<T, R>(
     )
 }
 
-/// Deny or cancel one shared owner of the selected type. The type name
+/// Deny or cancel a shared value or slice of the selected type. The type name
 /// distinguishes the owners in this test binary and is never persisted.
 #[cfg(test)]
-pub(crate) fn interrupt_owner<T, R>(
+pub(crate) fn interrupt_owner<T: ?Sized, R>(
     skip: usize,
     cancel: Option<crate::CancellationToken>,
     query: impl FnOnce() -> R,

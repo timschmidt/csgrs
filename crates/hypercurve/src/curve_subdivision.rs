@@ -537,6 +537,8 @@ impl Curve2 {
 
     /// Restrict a polynomial branch, native chart or retained fragment. Selected
     /// fragment trims retain the inward one-sided endpoint evaluations.
+    /// A polynomial restriction shares its map history but needs a fresh
+    /// branch box and curve owner before the caller can use the interval.
     pub(super) fn subcurve_at_parameters(
         &self,
         start: CurveParameter2,
@@ -546,7 +548,9 @@ impl Curve2 {
         if let Some(branch) = self.polynomial_branch() {
             return branch
                 .restricted(start, end, policy)
-                .map(Self::from_polynomial_branch)
+                .and_then(|branch| {
+                    Self::from_polynomial_branch(branch, CurveOperation2::Subdivision)
+                })
                 .map_err(|error| error.with_operation(CurveOperation2::Subdivision));
         }
 
@@ -722,14 +726,10 @@ impl Curve2 {
     /// Install the authored range as the authoritative carrier with fresh outer operation caches.
     fn from_source_range(range: CurveSourceRange2) -> Self {
         Self {
-            data: Arc::new(CurveData2 {
-                carrier: CurveCarrier2::SourceRange(Box::new(range)),
-                lineage: None,
-                parameter_domain: OnceLock::new(),
-                native_bezier_fragments: PolicyEvaluationCache::new(),
-                rational_evaluators: PolicyEvaluationCache::new(),
-                bounds: PolicyEvaluationCache::new(),
-            }),
+            data: Shared::new(CurveData2::new(
+                CurveCarrier2::SourceRange(Box::new(range)),
+                None,
+            )),
         }
     }
 

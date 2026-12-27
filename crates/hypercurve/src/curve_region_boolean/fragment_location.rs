@@ -107,9 +107,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     return Err(self.blocked(carrier_index, reason));
                 }
             };
-            let point = Curve2::from_polynomial_branch((**branch).clone())
-                .point_at_with_policy(&parameter, &self.data.policy)?
-                .into_value();
+            let point =
+                Curve2::from_polynomial_branch((**branch).clone(), CurveOperation2::Boolean)?
+                    .point_at_with_policy(&parameter, &self.data.policy)?
+                    .into_value();
             self.classify_point_evidence_off_boundary(carrier_index, point, other_operand)?
         } else if let BezierSplitFragment2::AlgebraicChord(chord) = fragment {
             {

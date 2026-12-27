@@ -1848,14 +1848,12 @@ pub(super) enum CornerCarrierEvidence2 {
 }
 
 impl<'a> CornerCarrierPreparation2<'a> {
-    /// Record the incident fragment before selecting a corner carrier. Materialized
-    /// Béziers and polynomial branches also supply an owned modeling curve.
+    /// Record the incident fragment before selecting a corner carrier.
+    /// Materialized Béziers supply an owned modeling curve. A polynomial
+    /// fragment lends the selected branch directly to the solver.
     pub(super) fn admit(fragment: &'a BezierSplitFragment2) -> Self {
         let top_level = match fragment {
-            BezierSplitFragment2::Polynomial(branch) => Some(std::borrow::Cow::Owned(
-                Curve2::from_polynomial_branch((**branch).clone()),
-            )),
-
+            BezierSplitFragment2::Polynomial(_) => None,
             BezierSplitFragment2::Materialized { curve, .. } => {
                 Some(std::borrow::Cow::Owned(Curve2::from(curve.clone())))
             }
@@ -1889,8 +1887,12 @@ impl<'a> CornerCarrierPreparation2<'a> {
         }
     }
 
-    /// Return the top-level diagnostic family, with rational Bézier as the retained-fragment fallback.
+    /// Use the borrowed graph's own family or the top-level curve family.
+    /// Other retained fragments use the rational Bézier fallback.
     pub(super) fn family(&self) -> CurveFamily2 {
+        if matches!(self.fragment, Some(BezierSplitFragment2::Polynomial(_))) {
+            return CurveFamily2::ImplicitPolynomial;
+        }
         self.top_level
             .as_ref()
             .map_or(CurveFamily2::RationalBezier, |curve| curve.family())
@@ -1931,6 +1933,9 @@ impl<'a> CornerCarrierPreparation2<'a> {
         let fragment = self
             .fragment
             .expect("a nonnative corner retains its fragment");
+        if matches!(fragment, BezierSplitFragment2::Polynomial(_)) {
+            return Ok(());
+        }
         if let Some(arc) =
             crate::curve::RetainedRationalCornerArc2::from_fragment(fragment, operation, policy)?
         {

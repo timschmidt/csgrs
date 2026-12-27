@@ -61153,6 +61153,127 @@ Local evidence branch `rustdoc-cuts-20261227` at
 `docs/evidence/2026-12-27-cuts`
 (99 files, 398,315 bytes, digest `12cbdf65642ca4b4f083b790ef962fa5f7e4456e228118fdd31d239c7f66d71d`).
 
+## Polynomial chart and curve owners (27 December 2026)
+
+**Acceptance.** P6, P8–9, P14–15, P17–20 and P35–37. Applied
+only the nine new cases and injection support to
+`e3f6bf4d8c9238ab77490ec919fdf100f61f0702`. Seven missed the
+intended allocation. Two showed that polynomial corner preparation
+and map-preserving edits copied existing definitions. Retry under
+both policies checks the original and exchanged charts of
+`x(y−x) = 0`, both roots of `y² = 1`, a guarded sextic graph,
+a translated reflection of the diagonal and its restrictions.
+Cancellation during reversal must withhold the new curve. At zero
+on the diagonal, the point and derivative have joint witnesses.
+A scalar-only query distinguishes an unavailable coordinate pair
+from a refused evaluation owner.
+
+**Review.** Read the complete writer and test module in
+`crates/hypercurve/src/svg/exact/graph/polynomial.rs` and
+`crates/hypercurve/src/svg/exact/graph/polynomial/tests.rs`.
+The writer emits the source reference, slab, root, two parameters,
+traversal, maps and final similarity in order. Replay checks include
+chart and map storage refusal, retry and identical output bytes.
+
+Also read all of
+`crates/hypercurve/src/polynomial_curve_mapped_components.rs`.
+After the caller proves a constant image, the census checks guard
+zeros on the selected source branch and keeps their parameters
+excluded from the reported intervals. A failed temporary curve
+allocation now blocks that census before any candidate evaluation.
+
+Reviewed all of `crates/hypercurve/src/curve_fidelity.rs`, tracing
+construction in `crates/hypercurve/src/bezier_offset/parallel_construction.rs`,
+affine transport in `crates/hypercurve/src/svg.rs` and replay in
+`crates/hypercurve/src/svg/exact/graph/fidelity.rs`. A fresh curve
+and lineage root must be uniquely owned when attaching a receipt.
+Restriction retains the original bound. Image edits transport it
+by a similarity scale or the affine operator bound. Receipt and
+edit owners and the list returned by `image_transforms` still
+allocate infallibly.
+
+The following paths received targeted review. In
+`crates/hypercurve/src/polynomial_curve.rs`,
+`crates/hypercurve/src/curve.rs`,
+`crates/hypercurve/src/storage.rs` and
+`crates/hypercurve/src/svg/exact/graph.rs`, reserve both chart
+owners, the branch box and its enclosing curve on fallible paths.
+The writer retains the shared topology while using its address.
+Trimming, reversal and outer similarities share the guarded map
+list. Extending the list still copies the previous maps and folds
+in a pending similarity. Pointer identity tests storage sharing.
+Geometric comparisons still require their own evidence.
+
+Checked construction and error propagation in
+`crates/hypercurve/src/polynomial_curve_pair.rs`,
+`crates/hypercurve/src/polynomial_curve_mapped_chord.rs`,
+`crates/hypercurve/src/curve_subdivision.rs`,
+`crates/hypercurve/src/curve_support.rs`, and
+`crates/hypercurve/src/polynomial_curve_tests.rs`.
+In `crates/hypercurve/src/curve_subdivision/tests.rs` and the
+curve tests, require exclusive ownership after dropping the curve
+and destroy the carrier before reusing its endpoints.
+
+Reviewed the affected consumers in
+`crates/hypercurve/src/bezier_region.rs`,
+`crates/hypercurve/src/bezier_region/offset_spans.rs`,
+`crates/hypercurve/src/bezier_region/point_location.rs`,
+`crates/hypercurve/src/bezier_region/tests.rs`,
+`crates/hypercurve/src/curve_region_boolean.rs`,
+`crates/hypercurve/src/curve_region_boolean/fragment_location.rs`
+and `crates/hypercurve/src/curve_region_boolean/regularization.rs`.
+Both corner edits borrow the selected graph directly and preserve
+its family. A failed reconstruction cannot publish a loop prefix.
+Infallible retained-fragment conversion transfers a polynomial box
+but still allocates its enclosing owner. Native constructors, scalar
+payloads and equation transposition also have separate costs.
+
+**Measurements.** For each policy the parent and changed build
+produced identical dispatch snapshots and SVG bytes on reversal,
+translation, splitting, endpoint checks, save, reload and re-export
+of a guarded reflection. Both receipts were certified. With input
+and result capacity prepared, retaining 16 reversals at zero, one
+and four maps took 32, 192 and 624 allocation requests on the
+parent and 32 each after sharing. Live requested bytes went from
+17,664, 28,800 and 62,208 to 17,408 each. Clearing the results
+restored the initial live counts. Neither debug run finished the
+eight-map case in 186 seconds. An optimized follow-up timed out
+externally at 180 seconds during map seven of eight on the changed
+build. No kernel exhaustion or eight-map cost was established.
+The native all-feature test binary grew from 118,842,112 to
+119,007,584 bytes. No speed, shipped size or total memory claim.
+
+**Checks.** Passed the nine regressions, 383 selected native
+units, 460 Hypercurve integrations including 396 optimized,
+19 doctests and 16 HyperBREP face cases. Rust 1.95 defaults passed
+84 cases and all-feature WASI passed 91. Reran the regressions
+and the six SVG module tests on native and the six SVG tests on
+WASI after strengthening the replay assertion. Workspace formatting
+and all-target, all-feature Clippy with warnings denied on both
+crates passed. The owner waived full CI.
+
+Matched 3,320 all-feature and 3,224 default native test registrations
+by name and location and 3,315 WASI by name. Removing the nine
+descriptions exposed all nine gaps. Checked 13,055 library and
+14,198 test declarations including 3,450 and 3,472 fields.
+Verified 17 descriptions in rendered pages, 20 in library JSON
+and 22 in test JSON with negative controls. Checked 2,320 private
+and 671 public derived methods. Link checks passed on 6,892
+all-feature native pages across both crates, 3,754 default and
+4,106 WASI Hypercurve pages.
+
+The 3,500 tracked Rust paths have 1,253 documented block-local
+declarations. Of 102,517 wider declarations, 100,739 carry literal
+prose directly. Traced the other 1,775 external modules to inner
+comments and three doctest modules to README inclusions. Cargo
+manifests and locks are unchanged since the previous inventory.
+The full semantic and configuration audit remains open.
+
+Local evidence branch `rustdoc-owners-20261227` at
+`7baa4fdff22a092baa53d0f53b3e193abfb82b67` retains
+`docs/evidence/2026-12-27-owners`
+(134 files, 561,246 bytes, digest `c6a20ec6714bca454a41980afab7562a217c6d57c5d1841edf762b351326da61`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61165,11 +61286,14 @@ into tangent and dot-product proofs, component payloads and
 the selected-circle pair kernel. Check failures in nested
 native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
-Follow [polynomial fragments](#polynomial-cuts-and-retained-fragments-27-december-2026)
-into top-level curve owners, nested clones, derivative construction
-and endpoint fallback, including selected scalar and chord orders.
-Check chart transport and cancellation inside longer paths with
-multiple restricted spans.
+Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)
+into infallible native and retained-fragment conversion, including
+shared restrictions. Trace exchanged equation storage from
+`crates/hypersolve/src/bivariate_arithmetic.rs` through chart consumers.
+Separate the cost of extending a guarded map list from image construction
+at depth seven. Check nested arithmetic, derivative construction, endpoint
+fallback and cancellation across multiple restrictions, including selected
+scalar and chord orders.
 Follow [carrier bounds](#thread-and-unwind-bounds-on-retained-curves-26-december-2026)
 through additional consumers and the remaining WASI worker tests.
 

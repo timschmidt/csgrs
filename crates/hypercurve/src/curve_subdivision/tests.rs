@@ -95,7 +95,7 @@ fn native_span_publication_preserves_geometry_and_parameter_lineage() {
                 } else {
                     source
                 };
-                let owner = Arc::downgrade(&source.data);
+                let owner = Shared::clone(&source.data);
                 let source_lineage = source.data.lineage.as_ref().unwrap();
                 let spans = source.native_bezier_fragments_with_policy(&policy).unwrap();
                 assert_eq!(spans.certainty, CurveCertainty::Certified);
@@ -165,9 +165,9 @@ fn native_span_publication_preserves_geometry_and_parameter_lineage() {
                     published.push(curve);
                 }
                 drop(source);
-                assert!(
-                    owner.upgrade().is_none(),
-                    "span publication must not retain its former curve owner"
+                drop(
+                    Shared::try_unwrap(owner)
+                        .expect("span publication must not retain its former curve owner"),
                 );
                 assert!(!published.is_empty());
             }
@@ -424,7 +424,7 @@ fn selected_subdivision_keeps_all_authored_families_and_flat_source_charts() {
             assert_eq!(restricted.family(), source.family());
             assert_eq!(restricted.parameter_domain().start(), &start);
             assert_eq!(restricted.parameter_domain().end(), &end);
-            assert!(Arc::ptr_eq(
+            assert!(Shared::ptr_eq(
                 &restricted.source_range().unwrap().source.data,
                 &source.data
             ));
@@ -452,7 +452,7 @@ fn selected_subdivision_keeps_all_authored_families_and_flat_source_charts() {
                 assert_same(&second.start(), &expected, &policy);
                 assert_same(&second.end(), &restricted.end(), &policy);
                 for part in [&first, &second] {
-                    assert!(Arc::ptr_eq(
+                    assert!(Shared::ptr_eq(
                         &part.source_range().unwrap().source.data,
                         &source.data
                     ));

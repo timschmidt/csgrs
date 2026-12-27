@@ -353,7 +353,8 @@ impl Curve2 {
     }
 
     /// Bind the receipt to the unique native lineage of a newly constructed
-    /// primitive before publication. SVG builds also retain its candidate geometry.
+    /// primitive before publication. Both the curve and its lineage root
+    /// must be uniquely owned. SVG builds also retain the candidate geometry.
     pub(crate) fn with_parallel_fidelity(mut self, receipt: ParallelFidelityReceipt2) -> Self {
         #[cfg(feature = "svg")]
         let receipt = {
@@ -365,8 +366,8 @@ impl Curve2 {
             );
             receipt
         };
-        let data =
-            Arc::get_mut(&mut self.data).expect("new construction output has not been published");
+        let data = Shared::get_mut(&mut self.data)
+            .expect("new construction output has not been published");
         let lineage = data
             .lineage
             .as_mut()
@@ -475,7 +476,7 @@ impl Curve2 {
         coefficients: [Real; 6],
     ) -> Self {
         let source = self.data.lineage.as_ref().expect("native affine source");
-        let data = Arc::get_mut(&mut result.data).expect("fresh affine result");
+        let data = Shared::get_mut(&mut result.data).expect("fresh affine result");
         let lineage = data.lineage.as_mut().expect("native affine result");
         let root = Arc::get_mut(&mut lineage.root).expect("fresh affine lineage");
         root.domain = source.root.domain.clone();

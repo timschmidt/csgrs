@@ -417,30 +417,35 @@ impl CurveSupport2 {
     }
 
     /// Evaluates a scalar support coordinate when both point coordinates can be represented.
-    /// The caller owns finite-span clipping. An unavailable coordinate view or
-    /// undecided predicate propagates as uncertainty.
+    /// The caller owns finite-span clipping. A selected graph point can
+    /// lack a stored coordinate pair even at a rational parameter. Return
+    /// Unsupported for that view and preserve a refused evaluation owner
+    /// or an undecided predicate as its own uncertainty.
     pub(crate) fn point_at(
         &self,
         parameter: &crate::Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<crate::Point2>> {
         match self {
-            Self::Polynomial(branch) => {
-                let curve = crate::Curve2::from_polynomial_branch((**branch).clone());
-                Ok(
-                    match crate::ExactCurveError::classify_result(
-                        curve.point_at_with_policy(&parameter.clone().into(), policy),
-                    )? {
-                        Classification::Decided(point) => {
-                            point.into_value().coordinates().cloned().map_or(
-                                Classification::Uncertain(UncertaintyReason::Unsupported),
-                                Classification::Decided,
-                            )
-                        }
-                        Classification::Uncertain(reason) => Classification::Uncertain(reason),
-                    },
-                )
-            }
+            Self::Polynomial(branch) => Ok(
+                match crate::ExactCurveError::classify_result(
+                    crate::Curve2::from_polynomial_branch(
+                        (**branch).clone(),
+                        crate::CurveOperation2::Evaluation,
+                    )
+                    .and_then(|curve| {
+                        curve.point_at_with_policy(&parameter.clone().into(), policy)
+                    }),
+                )? {
+                    Classification::Decided(point) => {
+                        point.into_value().coordinates().cloned().map_or(
+                            Classification::Uncertain(UncertaintyReason::Unsupported),
+                            Classification::Decided,
+                        )
+                    }
+                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                },
+            ),
             Self::Bezier(curve) => Ok(curve.point_at_affine_with_policy(parameter, policy)),
             Self::Parallel(parallel) => parallel.point_at_with_policy(parameter, policy),
             Self::Line(chord) => match chord.exact_line() {
@@ -461,34 +466,39 @@ impl CurveSupport2 {
 
     /// Evaluates the scalar-chart first derivative as two represented coordinates.
     /// Point-ordered lines require represented endpoints. This support-level query
-    /// returns Unsupported for selected circles even when the public joint vector is available.
+    /// returns Unsupported for selected circles and joint graph derivatives
+    /// without a represented pair. Failure to allocate a temporary curve
+    /// for graph evaluation propagates before testing that view.
     pub(crate) fn derivative_at(
         &self,
         parameter: &crate::Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveDerivative2>> {
         match self {
-            Self::Polynomial(branch) => {
-                let curve = crate::Curve2::from_polynomial_branch((**branch).clone());
-                Ok(
-                    match crate::ExactCurveError::classify_result(
-                        curve.derivative_at_with_policy(&parameter.clone().into(), policy),
-                    )? {
-                        Classification::Decided(vector) => {
-                            vector.into_value().represented_coordinates().map_or(
-                                Classification::Uncertain(UncertaintyReason::Unsupported),
-                                |(dx, dy)| {
-                                    Classification::Decided(CurveDerivative2::new(
-                                        dx.clone(),
-                                        dy.clone(),
-                                    ))
-                                },
-                            )
-                        }
-                        Classification::Uncertain(reason) => Classification::Uncertain(reason),
-                    },
-                )
-            }
+            Self::Polynomial(branch) => Ok(
+                match crate::ExactCurveError::classify_result(
+                    crate::Curve2::from_polynomial_branch(
+                        (**branch).clone(),
+                        crate::CurveOperation2::Evaluation,
+                    )
+                    .and_then(|curve| {
+                        curve.derivative_at_with_policy(&parameter.clone().into(), policy)
+                    }),
+                )? {
+                    Classification::Decided(vector) => {
+                        vector.into_value().represented_coordinates().map_or(
+                            Classification::Uncertain(UncertaintyReason::Unsupported),
+                            |(dx, dy)| {
+                                Classification::Decided(CurveDerivative2::new(
+                                    dx.clone(),
+                                    dy.clone(),
+                                ))
+                            },
+                        )
+                    }
+                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                },
+            ),
             Self::Bezier(curve) => RationalBezier2::try_from_subcurve(curve)
                 .map(|curve| curve.derivative_at_affine_classified(parameter, policy)),
             Self::Parallel(parallel) => parallel.derivative_at_with_policy(parameter, policy),
@@ -514,9 +524,11 @@ impl CurveSupport2 {
     ) -> Classification<Aabb2> {
         crate::policy::classify_with_work(|| match self {
             Self::Polynomial(branch) => crate::ExactCurveError::classify_result(
-                crate::Curve2::from_polynomial_branch((**branch).clone())
-                    .bounds()
-                    .cloned(),
+                crate::Curve2::from_polynomial_branch(
+                    (**branch).clone(),
+                    crate::CurveOperation2::Evaluation,
+                )
+                .and_then(|curve| curve.bounds().cloned()),
             )
             .unwrap_or_else(crate::policy::projection_failure),
             Self::Bezier(curve) => subcurve_certified_outer_bounds(curve, range, policy),

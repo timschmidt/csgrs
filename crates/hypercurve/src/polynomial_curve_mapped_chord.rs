@@ -334,7 +334,10 @@ impl PolynomialCurveBranch2 {
                 roots
             }
         };
-        let source = Curve2::from_polynomial_branch(self.source_branch(policy)?);
+        let source = Curve2::from_polynomial_branch(
+            self.source_branch(policy)?,
+            CurveOperation2::Evaluation,
+        )?;
         let fx = derivative(
             self.topology().geometric_equation(),
             CurveResultantParameter::First,

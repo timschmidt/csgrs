@@ -754,3 +754,308 @@ fn complement_recipe() {
         bivariate(&[&[28], &[0], &[0], &[0], &[0], &[0], &[-4]])
     );
 }
+
+/// Lose either chart of x(y−x) = 0 during import. The original diagonal
+/// and the exchanged vertical line must both be present after retry.
+#[test]
+fn polynomial_chart_owners() {
+    let topology = decompose_bivariate_curve(
+        &bivariate(&[&[], &[0, 1], &[-1]]),
+        &BivariateCurveDomain {
+            first: [(-1).into(), 1.into()],
+            second: [(-2).into(), 2.into()],
+        },
+        Default::default(),
+    )
+    .unwrap();
+    let import = || PolynomialCurveSet2::from_topology(topology.clone(), Default::default());
+    for skip in 0..2 {
+        let attempt = storage::interrupt_owner::<PolynomialCurveSource2, _>(skip, None, import);
+        storage_failure(attempt, CurveOperation2::Construction);
+    }
+    let set = import().unwrap();
+    // In the exchanged chart the diagonal meets the two sides of
+    // the box at y = ±1. Those events also split the vertical graph.
+    let [left, right, bottom, lower, upper, top] = set.curves() else {
+        panic!(
+            "expected two diagonal and four vertical pieces, got {}",
+            set.curves().len()
+        )
+    };
+    let branch = |i: usize| set.curves()[i].polynomial_branch().unwrap();
+    assert!(branch(0).shares_source(branch(1)));
+    for i in 3..6 {
+        assert!(branch(2).shares_source(branch(i)));
+    }
+    assert!(!branch(0).shares_source(branch(2)));
+    assert!(set.isolated_points().is_empty());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (curve, start, end) in [
+            (left, (-1, -1), (0, 0)),
+            (right, (0, 0), (1, 1)),
+            (bottom, (0, -2), (0, -1)),
+            (lower, (0, -1), (0, 0)),
+            (upper, (0, 0), (0, 1)),
+            (top, (0, 1), (0, 2)),
+        ] {
+            assert_same_point(&curve.start(), &point(start.0, start.1).into(), &policy);
+            assert_same_point(&curve.end(), &point(end.0, end.1).into(), &policy);
+        }
+    }
+}
+
+/// The two roots of y² = 1 have one chart and distinct curve owners.
+/// Refuse the second owner after the first has already been built.
+#[test]
+fn polynomial_curve_owners() {
+    let topology = decompose_bivariate_curve(
+        &bivariate(&[&[-1, 0, 1]]),
+        &BivariateCurveDomain {
+            first: [(-1).into(), 1.into()],
+            second: [(-2).into(), 2.into()],
+        },
+        Default::default(),
+    )
+    .unwrap();
+    let import = || PolynomialCurveSet2::from_topology(topology.clone(), Default::default());
+    for skip in 0..2 {
+        storage_failure(
+            storage::interrupt_owner::<CurveData2, _>(skip, None, import),
+            CurveOperation2::Construction,
+        );
+    }
+    let set = import().unwrap();
+    assert_eq!(set.curves().len(), 2);
+    for (index, y) in [(0, -1), (1, 1)] {
+        let curve = set.graph_branch(0, index).unwrap();
+        assert_eq!(curve.polynomial_branch().unwrap().root_index(), index);
+        assert_same_point(
+            &curve.point_at(&Real::zero().into()).unwrap(),
+            &point(0, y).into(),
+            &CurveContext::STRICT,
+        );
+    }
+}
+
+/// Refusal of the box that carries the graph must reach the operation
+/// requesting the curve even when the endpoints and topology are known.
+#[test]
+fn polynomial_curve_boxes() {
+    let topology = graph();
+    let import = || PolynomialCurveSet2::from_topology(topology.clone(), Default::default());
+    storage_failure(
+        storage::refuse_box_for::<PolynomialCurveBranch2, _>(import),
+        CurveOperation2::Construction,
+    );
+    let set = import().unwrap();
+    let curve = &set.curves()[0];
+    let shift = Similarity2::try_from_real_affine(
+        1.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        3.into(),
+        2.into(),
+    )
+    .unwrap();
+    let map = reflection();
+    let image = || curve.rational_image(&map);
+    storage_failure(
+        storage::refuse_box_for::<PolynomialCurveBranch2, _>(image),
+        CurveOperation2::Evaluation,
+    );
+    let image = image().unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let reverse = || image.reversed_with_policy(&policy);
+        storage_failure(
+            storage::refuse_box_for::<PolynomialCurveBranch2, _>(reverse),
+            CurveOperation2::Reversal,
+        );
+        let reversed = reverse().unwrap().into_value();
+        assert_same_point(&reversed.start(), &point(-1, 1).into(), &policy);
+        let transform = || reversed.transform_similarity_with_policy(&shift, &policy);
+        storage_failure(
+            storage::refuse_box_for::<PolynomialCurveBranch2, _>(transform),
+            CurveOperation2::Transformation,
+        );
+        let moved = transform().unwrap().into_value();
+        let cut = || moved.split_at_with_policy(Real::zero().into(), &policy);
+        storage_failure(
+            storage::refuse_box_for::<PolynomialCurveBranch2, _>(cut),
+            CurveOperation2::Subdivision,
+        );
+        storage_failure(
+            storage::interrupt_owner::<CurveData2, _>(1, None, cut),
+            CurveOperation2::Subdivision,
+        );
+        let (first, second) = cut().unwrap().into_value();
+        for (p, x, y) in [
+            (first.start(), 2, 3),
+            (first.end(), 3, 2),
+            (second.start(), 3, 2),
+            (second.end(), 4, 3),
+        ] {
+            assert_same_point(&p, &point(x, y).into(), &policy);
+        }
+    }
+}
+
+/// A stop during publication of a new curve cannot become a successful
+/// reversal. Retrying the original curve still swaps its endpoints.
+#[test]
+fn polynomial_curve_owner_cancellation() {
+    let curve = crate::test_support::polynomial_diagonal();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let token = crate::CancellationToken::new();
+        let reverse = || curve.reversed_raw(&policy);
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let stopped =
+                    storage::interrupt_owner::<CurveData2, _>(0, Some(token.clone()), reverse);
+                assert_eq!(
+                    stopped.unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::Reversal,
+                        curve.family(),
+                        UncertaintyReason::BudgetExhausted
+                    )
+                );
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let reversed = reverse().unwrap();
+        assert_same_point(&reversed.start(), &point(1, 1).into(), &policy);
+        assert_same_point(&reversed.end(), &point(-1, -1).into(), &policy);
+    }
+}
+
+/// A guarded reflection survives reversal, translation and both trims.
+/// A new map after the translation needs a separate three-map history.
+#[test]
+fn polynomial_map_owners() {
+    let source = crate::test_support::polynomial_diagonal();
+    let map = reflection();
+    let image = source.rational_image(&map).unwrap();
+    let original = image.polynomial_branch().unwrap();
+    let maps = original.rational_maps();
+    assert_eq!(maps, std::slice::from_ref(&map));
+    let shift = Similarity2::try_from_real_affine(
+        1.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        3.into(),
+        2.into(),
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let reversed = image.reversed_with_policy(&policy).unwrap().into_value();
+        let moved = reversed
+            .transform_similarity_with_policy(&shift, &policy)
+            .unwrap()
+            .into_value();
+        let (a, b) = moved
+            .split_at_with_policy(Real::zero().into(), &policy)
+            .unwrap()
+            .into_value();
+        for curve in [&reversed, &moved, &a, &b] {
+            let branch = curve.polynomial_branch().unwrap();
+            assert!(branch.shares_source(original));
+            assert!(std::ptr::eq(branch.rational_maps(), maps));
+        }
+        let extended = a.rational_image(&map).unwrap();
+        let history = extended.polynomial_branch().unwrap().rational_maps();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0], map);
+        assert_eq!(history[2], map);
+        assert_eq!(maps, std::slice::from_ref(&map));
+        assert_same_point(&extended.start(), &point(-2, 3).into(), &policy);
+        assert_same_point(&extended.end(), &point(-3, 2).into(), &policy);
+    }
+}
+
+/// Freeze the new map list before publishing an image. Keep the old
+/// chart usable even on a failed second reflection.
+#[test]
+fn polynomial_map_owner_retry() {
+    let source = crate::test_support::polynomial_diagonal();
+    let map = reflection();
+    let image = source.rational_image(&map).unwrap();
+    let extend = || image.rational_image(&map);
+    storage_failure(
+        storage::interrupt_owner::<[crate::RationalMap2], _>(0, None, extend),
+        CurveOperation2::Evaluation,
+    );
+    assert_eq!(
+        image.polynomial_branch().unwrap().rational_maps(),
+        std::slice::from_ref(&map)
+    );
+    let restored = extend().unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        assert_same_point(&restored.start(), &point(-1, -1).into(), &policy);
+        assert_same_point(&restored.end(), &point(1, 1).into(), &policy);
+    }
+}
+
+/// The diagonal's point and derivative have joint witnesses at zero.
+/// Distinguish refused evaluation storage from the absence of a pair
+/// of independently represented coordinates after successful retry.
+#[test]
+fn polynomial_support_owners() {
+    let curve = crate::test_support::polynomial_diagonal();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let spans = curve
+            .source_spans(&policy, CurveOperation2::Subdivision)
+            .unwrap();
+        let support = crate::curve_support::CurveSupport2::from_fragment(&spans[0].fragment);
+        let value = || support.point_at(&Real::zero(), &policy).unwrap();
+        let vector = || support.derivative_at(&Real::zero(), &policy).unwrap();
+        let bounds = || support.certified_outer_bounds(curve.parameter_domain(), 0, &policy);
+        assert_eq!(
+            storage::interrupt_owner::<CurveData2, _>(0, None, value),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            storage::interrupt_owner::<CurveData2, _>(0, None, vector),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            storage::interrupt_owner::<CurveData2, _>(0, None, bounds),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            value(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(
+            vector(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        let t = Real::zero().into();
+        let selected = curve
+            .point_at_with_policy(&t, &policy)
+            .unwrap()
+            .into_value();
+        let tangent = curve
+            .derivative_at_with_policy(&t, &policy)
+            .unwrap()
+            .into_value();
+        assert!(selected.coordinates().is_none());
+        assert!(tangent.represented_coordinates().is_none());
+        assert_same_point(&selected, &point(0, 0).into(), &policy);
+        assert_same_point(
+            &tangent.coordinate_image().unwrap(),
+            &point(1, 1).into(),
+            &policy,
+        );
+        let bounds = crate::test_support::decided(bounds());
+        assert_eq!(bounds.min(), &point(-1, -2));
+        assert_eq!(bounds.max(), &point(1, 2));
+    }
+}

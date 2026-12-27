@@ -53,9 +53,10 @@ impl GraphWriter {
         Ok(index)
     }
 
-    /// Write references to the source and both parameter selections, then the slab,
-    /// ordered root, traversal, rational maps and optional final similarity. The
-    /// branch inherits the greater point-dependency depth of its two trims.
+    /// Emit the chart and both parameter definitions before the branch.
+    /// The branch record starts with the source index, slab and root, then
+    /// the two trim indices, traversal, guarded maps and optional similarity.
+    /// Its point-dependency depth is the greater of the two trim depths.
     pub(super) fn polynomial_branch(&mut self, branch: &PolynomialCurveBranch2) -> SvgResult<u32> {
         let source = self.polynomial_source(branch)?;
         let start = self.scalar_parameter(branch.parameter_range().start())?;

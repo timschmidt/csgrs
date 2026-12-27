@@ -68,7 +68,10 @@ impl PolynomialCurveBranch2 {
             }
             _ => return Err(blocked(UncertaintyReason::Unsupported)),
         }
-        let source = Curve2::from_polynomial_branch(self.source_branch(policy)?);
+        let source = Curve2::from_polynomial_branch(
+            self.source_branch(policy)?,
+            CurveOperation2::Evaluation,
+        )?;
         let mut zeros = Vec::new();
         for mut parameter in self.section_abscissas(report.resultant_coefficients)? {
             let low = decided(

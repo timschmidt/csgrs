@@ -52,7 +52,7 @@ mod mapped_components;
 #[derive(Clone, Debug)]
 pub struct PolynomialCurveSet2 {
     /// Original projection chart, including vertical content and the solver's incidence records.
-    source: Arc<PolynomialCurveSource2>,
+    source: Shared<PolynomialCurveSource2>,
     /// Original graph arcs in slab/root order, followed by selected arcs from the exchanged chart.
     curves: Vec<Curve2>,
     /// Event fibers in the original chart with no incident arc or whole vertical component.
@@ -159,7 +159,7 @@ impl PolynomialCurveSource2 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolynomialCurveBranch2 {
     /// Native chart whose ordered fibers select this branch, shared with its restrictions.
-    source: Arc<PolynomialCurveSource2>,
+    source: Shared<PolynomialCurveSource2>,
     /// Open projection slab between adjacent event parameters in the source chart.
     slab: usize,
     /// Ordinal of the branch among this slab's ordered graph arcs.
@@ -170,8 +170,10 @@ pub struct PolynomialCurveBranch2 {
     endpoints: [CurvePoint2; 2],
     /// Optional final similarity applied after every retained rational map.
     transform: Option<Similarity2>,
-    /// Guarded rational maps in application order, including earlier similarities folded into the chain.
-    maps: Vec<crate::RationalMap2>,
+    /// Immutable guarded maps in application order. A plain graph needs
+    /// no map allocation. Trims, reversals and outer similarities share
+    /// the entire list, including earlier similarities folded into it.
+    maps: Option<Shared<[crate::RationalMap2]>>,
     /// Traverse from the upper to the lower endpoint while keeping the source parameterization.
     pub(super) reversed: bool,
 }
@@ -315,9 +317,10 @@ impl PolynomialCurveSet2 {
     /// `fiber_config` controls subsequent point evaluation. Its subdivision and
     /// refinement limits do not bound total work, coefficient size, heap bytes,
     /// or cancellation latency. Failure publishes no partial curve collection.
-    /// A refused event, incidence, branch or isolated-point row gives a
-    /// construction blocker with [`UncertaintyReason::StorageUnavailable`].
-    /// Scalar payloads and shared owners allocate separately.
+    /// Refusing an event, incidence, branch or isolated-point row, either
+    /// chart owner, a branch box or a curve owner blocks construction with
+    /// [`UncertaintyReason::StorageUnavailable`]. Scalar payloads and the
+    /// exchanged equation can require separate allocations.
     pub fn from_topology(
         topology: BivariateCurveTopology,
         fiber_config: AlgebraicFiberRootIsolationConfig,
@@ -400,10 +403,13 @@ impl PolynomialCurveSet2 {
         topology: BivariateCurveTopology,
         fiber_config: AlgebraicFiberRootIsolationConfig,
     ) -> ExactCurveResult<Self> {
-        let source = Arc::new(PolynomialCurveSource2 {
-            topology,
-            fiber_config,
-        });
+        let source = crate::policy::curve_result_with_work(|| {
+            storage::share(PolynomialCurveSource2 {
+                topology,
+                fiber_config,
+            })
+        })
+        .map_err(invalid)?;
         let mut events = decided(storage::workspace(source.topology.events().len()))?;
         for event in source.topology.events() {
             let base = parameter(event.parameter())?;
@@ -436,22 +442,25 @@ impl PolynomialCurveSet2 {
             for (root, arc) in cell.arcs().iter().enumerate() {
                 incident[slab][arc.left_root()] = true;
                 incident[slab + 1][arc.right_root()] = true;
-                curves.push(Curve2::from_polynomial_branch(PolynomialCurveBranch2 {
-                    source: Arc::clone(&source),
-                    slab,
-                    root,
-                    range: CurveParameterRange2::new_validated(
-                        events[slab].0.clone(),
-                        events[slab + 1].0.clone(),
-                    ),
-                    endpoints: [
-                        events[slab].1[arc.left_root()].clone(),
-                        events[slab + 1].1[arc.right_root()].clone(),
-                    ],
-                    transform: None,
-                    maps: Vec::new(),
-                    reversed: false,
-                }));
+                curves.push(Curve2::from_polynomial_branch(
+                    PolynomialCurveBranch2 {
+                        source: Shared::clone(&source),
+                        slab,
+                        root,
+                        range: CurveParameterRange2::new_validated(
+                            events[slab].0.clone(),
+                            events[slab + 1].0.clone(),
+                        ),
+                        endpoints: [
+                            events[slab].1[arc.left_root()].clone(),
+                            events[slab + 1].1[arc.right_root()].clone(),
+                        ],
+                        transform: None,
+                        maps: None,
+                        reversed: false,
+                    },
+                    CurveOperation2::Construction,
+                )?);
             }
         }
         let mut isolated_points = Vec::new();
@@ -507,8 +516,8 @@ impl PolynomialCurveBranch2 {
     /// Keep the chart and its evaluation limits alive while the native
     /// writer uses the topology address. Trims and image maps belong
     /// to individual branches and need no copy in the source table.
-    pub(crate) fn replay_source(&self) -> Arc<PolynomialCurveSource2> {
-        Arc::clone(&self.source)
+    pub(crate) fn replay_source(&self) -> Shared<PolynomialCurveSource2> {
+        Shared::clone(&self.source)
     }
 
     /// Equation used to select an ordinate over this branch's source abscissa.
@@ -570,9 +579,10 @@ impl PolynomialCurveBranch2 {
     }
     /// Rational coordinate maps in application order from the branch's source
     /// chart, including their denominator guards and any earlier similarities.
-    /// Apply [`Self::image_transform`] last when present.
+    /// Apply [`Self::image_transform`] last when present. Trimming,
+    /// reversing or composing an outer similarity leaves this list shared.
     pub fn rational_maps(&self) -> &[crate::RationalMap2] {
-        &self.maps
+        self.maps.as_deref().unwrap_or_default()
     }
 
     /// Certify that two branches evaluate the same source parameter to
@@ -675,7 +685,7 @@ impl PolynomialCurveBranch2 {
             let map = decided!(crate::RationalMap2::from_similarity(transform));
             pair = decided!(map.pullback(&pair.0, &pair.1));
         }
-        for map in self.maps.iter().rev() {
+        for map in self.rational_maps().iter().rev() {
             pair = decided!(map.pullback(&pair.0, &pair.1));
         }
         Classification::Decided(pair)
@@ -683,7 +693,7 @@ impl PolynomialCurveBranch2 {
 
     /// Whether two branches retain the same topology allocation.
     pub fn shares_source(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.source, &other.source)
+        Shared::ptr_eq(&self.source, &other.source)
     }
 
     /// Complete possible source contacts of two distinct ordered roots in one
@@ -735,7 +745,7 @@ impl PolynomialCurveBranch2 {
     /// work exhaustion gives `BudgetExhausted` before publication.
     pub fn certify_similarity_view(&self) -> Classification<Option<Similarity2>> {
         crate::policy::classify_with_work(|| {
-            let mut maps = self.maps.iter();
+            let mut maps = self.rational_maps().iter();
             let Some(first) = maps.next() else {
                 return Classification::Decided(self.transform.clone());
             };
@@ -789,7 +799,7 @@ impl PolynomialCurveBranch2 {
             Real::zero(),
             Real::zero(),
         ];
-        for map in &self.maps {
+        for map in self.rational_maps() {
             image = then(image, decided!(map.rational_affine()));
         }
         let [a, b, d, e, _, _] = &image;
@@ -822,7 +832,7 @@ impl PolynomialCurveBranch2 {
     /// a nonzero determinant, so the branch's image is an injective affine
     /// image of the source branch.
     pub(crate) fn has_injective_affine_view(&self) -> Classification<bool> {
-        for map in &self.maps {
+        for map in self.rational_maps() {
             let Some([a, b, d, e, _, _]) = decided!(optional_predicate(map.rational_affine()))
             else {
                 return Classification::Decided(false);
@@ -836,7 +846,7 @@ impl PolynomialCurveBranch2 {
 
     /// Whether this branch lies in its polynomial's own plane.
     pub(crate) fn is_source_image(&self) -> bool {
-        self.transform.is_none() && self.maps.is_empty()
+        self.transform.is_none() && self.maps.is_none()
     }
 
     /// Intersect the image with a finite line segment in the source chart.
@@ -913,7 +923,8 @@ impl PolynomialCurveBranch2 {
         let (pullback, denominator) =
             decided(self.pullback_form(line_form, decided(storage::copy_bivariate(&one))?))?;
         let source_branch = self.source_branch(policy)?;
-        let source_curve = Curve2::from_polynomial_branch(source_branch.clone());
+        let source_curve =
+            Curve2::from_polynomial_branch(source_branch.clone(), CurveOperation2::Evaluation)?;
         let cross_at = |point: &CurvePoint2| -> ExactCurveResult<Option<RealSign>> {
             let sign = |polynomial: &hypersolve::BivariatePolynomial| {
                 optional_cross_sign(
@@ -1102,13 +1113,13 @@ impl PolynomialCurveBranch2 {
     /// the endpoint witnesses for its target chart before using the view.
     fn source_view(&self) -> Self {
         Self {
-            source: Arc::clone(&self.source),
+            source: Shared::clone(&self.source),
             slab: self.slab,
             root: self.root,
             range: self.range.clone(),
             endpoints: self.endpoints.clone(),
             transform: None,
-            maps: Vec::new(),
+            maps: None,
             reversed: self.reversed,
         }
     }
@@ -1207,7 +1218,7 @@ impl PolynomialCurveBranch2 {
     ) -> Classification<Option<bool>> {
         let mut rectangle = rectangle.clone();
         let mut reverses = false;
-        for map in &self.maps {
+        for map in self.rational_maps() {
             let Some(orientation) = decided!(crate::policy::optional_coordinate_proof(
                 ExactCurveError::classify_result(map.certify_injective_orientation_on(&rectangle))
             )) else {
@@ -1232,7 +1243,7 @@ impl PolynomialCurveBranch2 {
 
     /// Compare the retained sequence of rational maps and final similarity structurally.
     pub(crate) fn same_image_maps(&self, other: &Self) -> bool {
-        self.maps == other.maps && self.transform == other.transform
+        self.rational_maps() == other.rational_maps() && self.transform == other.transform
     }
 
     /// The inverse `[a, b, d, e, x, y]` of the exact affine view, and whether
@@ -1252,7 +1263,7 @@ impl PolynomialCurveBranch2 {
         line: &crate::LineSeg2,
         policy: &CurveContext,
     ) -> ExactCurveResult<PolynomialLineSections2> {
-        if !self.maps.is_empty() {
+        if self.maps.is_some() {
             return Err(blocked(UncertaintyReason::Unsupported));
         }
         match &self.transform {
@@ -1935,7 +1946,7 @@ impl PolynomialCurveBranch2 {
                     _ => None,
                 };
             }
-            for map in self.maps.iter().rev() {
+            for map in self.rational_maps().iter().rev() {
                 let Some(point) = source else { break };
                 source = match crate::error::optional_exact_proof(point.definition())? {
                     Some(crate::CurvePointDefinition2::RationalImage { source, map: image })
@@ -2214,7 +2225,7 @@ impl PolynomialCurveBranch2 {
         value: &CurveParameter2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurvePoint2> {
-        if self.maps.is_empty()
+        if self.maps.is_none()
             && let Some(query) = value.as_polynomial_query()
         {
             let source = query.source_point();
@@ -2286,25 +2297,25 @@ impl PolynomialCurveBranch2 {
 
     /// Extend the map list only after proving the new guard on the current
     /// box. Copy each preceding definition once and fold a final similarity
-    /// into the list before the new map. A failed endpoint drops the new list.
+    /// into the list before the new map. Freeze the completed list before
+    /// transporting endpoints. A failed endpoint drops the new list.
     fn mapped_branch(&self, map: &crate::RationalMap2) -> ExactCurveResult<Self> {
         map.bounds(&self.bounds()?)?;
         let mut branch = self.source_view();
         let count = self
-            .maps
+            .rational_maps()
             .len()
             .checked_add(if self.transform.is_some() { 2 } else { 1 })
             .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
-        branch.maps = decided(storage::workspace(count))?;
-        for previous in &self.maps {
-            branch.maps.push(decided(previous.copy_definition())?);
+        let mut maps = decided(storage::workspace(count))?;
+        for previous in self.rational_maps() {
+            maps.push(decided(previous.copy_definition())?);
         }
         if let Some(transform) = &self.transform {
-            branch
-                .maps
-                .push(decided(crate::RationalMap2::from_similarity(transform))?);
+            maps.push(decided(crate::RationalMap2::from_similarity(transform))?);
         }
-        branch.maps.push(decided(map.copy_definition())?);
+        maps.push(decided(map.copy_definition())?);
+        branch.maps = Some(decided(storage::share_slice(maps))?);
         branch.endpoints = [
             self.endpoints[0].rational_image(map)?,
             self.endpoints[1].rational_image(map)?,
@@ -2318,7 +2329,7 @@ impl PolynomialCurveBranch2 {
         mut point: CurvePoint2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurvePoint2> {
-        for map in &self.maps {
+        for map in self.rational_maps() {
             point = point.rational_image(map)?;
         }
         Ok(match &self.transform {
@@ -2420,7 +2431,7 @@ impl PolynomialCurveBranch2 {
     /// four corners after the final similarity. Forward denominator and enclosure
     /// failures.
     fn image_box(&self, mut bounds: Aabb2) -> ExactCurveResult<Aabb2> {
-        for map in &self.maps {
+        for map in self.rational_maps() {
             bounds = map.propagated_bounds(&bounds)?;
         }
         let mut corners = decided(storage::workspace(4))?;
@@ -2443,13 +2454,14 @@ impl Curve2 {
     /// source parameter chart and original pole guards. The whole selected source
     /// box must certify a nonzero denominator; other carriers report a blocker.
     /// Injectivity is a separate claim, checked by callers that require it.
-    /// A refused map list or coefficient copy leaves the original branch
-    /// intact. The construction does not bound total scalar or owner storage.
+    /// Refusing a coefficient copy, the new shared list, the branch box or
+    /// the curve owner blocks evaluation and leaves the original branch
+    /// intact. Scalar and endpoint storage still have separate costs.
     pub fn rational_image(&self, map: &crate::RationalMap2) -> ExactCurveResult<Self> {
         let source = self
             .polynomial_branch()
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
-        source.mapped_branch(map).map(Self::from_polynomial_branch)
+        Self::from_polynomial_branch(source.mapped_branch(map)?, CurveOperation2::Evaluation)
     }
 
     /// Borrows a retained polynomial branch and its source/root identity.
@@ -2460,19 +2472,21 @@ impl Curve2 {
         }
     }
 
-    /// Install a selected graph branch as an immutable top-level curve with its own
-    /// parameter domain and fresh evaluation caches.
-    pub(crate) fn from_polynomial_branch(branch: PolynomialCurveBranch2) -> Self {
-        Self {
-            data: Arc::new(CurveData2 {
-                carrier: CurveCarrier2::Polynomial(Box::new(branch)),
-                lineage: None,
-                parameter_domain: OnceLock::new(),
-                native_bezier_fragments: PolicyEvaluationCache::new(),
-                rational_evaluators: PolicyEvaluationCache::new(),
-                bounds: PolicyEvaluationCache::new(),
-            }),
-        }
+    /// Publish a selected graph with fresh caches for its own domain and
+    /// traversal. Refusal of the branch box or the shared curve owner and
+    /// cancellation before publication block the requesting operation.
+    pub(crate) fn from_polynomial_branch(
+        branch: PolynomialCurveBranch2,
+        operation: CurveOperation2,
+    ) -> ExactCurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            let branch = storage::require_slots(storage::boxed(branch))?;
+            let data = CurveData2::new(CurveCarrier2::Polynomial(branch), None);
+            storage::share(data).map(|data| Self { data })
+        })
+        .map_err(|cause| {
+            ExactCurveError::invalid(operation, CurveFamily2::ImplicitPolynomial, cause)
+        })
     }
 }
 
