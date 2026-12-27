@@ -369,3 +369,235 @@ fn finite_radius_does_not_certify_a_tangent_support() {
         }
     }
 }
+
+/// The parabola x = −1 − y² touches the left unit semicircle at (−1,0).
+/// Reject refused bounds and contact slots for the pair, but attribute
+/// a failed control copy to the quadratic in either operand order.
+/// An undecided geometric bound still allows exact tangency replay.
+#[test]
+fn circle_rational_bounds_refusal_and_replay() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let disk = unit_disk_on_normal(
+            &QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0)),
+            &policy,
+        );
+        let cap = material_loop(
+            &policy,
+            vec![
+                whole(QuadraticBezier2::new(pt!(-2, -1), pt!(0, 0), pt!(-2, 1))),
+                whole(QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(pt!(-2, 1), pt!(-2, -1)).unwrap(),
+                )),
+            ],
+        );
+        for (a, b, circle_first) in [(&disk, &cap, true), (&cap, &disk, false)] {
+            let mut context = CurveRegionBooleanContext::try_new(a, b, &policy).unwrap();
+            let pair = context
+                .data
+                .pairs
+                .iter()
+                .find(|p| {
+                    matches!(p.context, RegionCarrierPairContext::CuspRational { .. })
+                        && context.data.carriers[p.first_carrier_index].fragment_index == 0
+                        && context.data.carriers[p.second_carrier_index].fragment_index == 0
+                })
+                .unwrap();
+            let (circle_index, curve) = if circle_first {
+                (pair.first_carrier_index, pair.second_carrier_index)
+            } else {
+                (pair.second_carrier_index, pair.first_carrier_index)
+            };
+            context.data.carriers[curve].bounds.take();
+            let query = || context.pair_result(pair);
+            let carrier = &context.data.carriers[curve];
+            for reason in [
+                UncertaintyReason::StorageUnavailable,
+                UncertaintyReason::BudgetExhausted,
+            ] {
+                INJECTED_BOUND_FAILURE.set(Some((carrier.loop_index, reason)));
+                let result = query();
+                assert_eq!(INJECTED_BOUND_FAILURE.take(), None);
+                assert_eq!(result.unwrap_err(), context.blocked_pair(pair, reason));
+                assert!(carrier.bounds.get().is_none());
+            }
+            let circle = context.data.carriers[circle_index]
+                .geometry
+                .circle()
+                .semicircle();
+            let far = Aabb2::new_unchecked(pt!(2, 0), pt!(3, 1));
+            let bounds = || circle.certifiably_disjoint_from_bounds(&far, &policy);
+            after_denial(|| {
+                assert_eq!(
+                    bounds().unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+            assert!(decided_ok(bounds()));
+            let touching = Aabb2::new_unchecked(pt!(-2, -1), pt!(-1, 1));
+            assert!(!decided_ok(
+                circle.certifiably_disjoint_from_bounds(&touching, &policy)
+            ));
+            // A genuine geometric decline can use the incidence kernel.
+            INJECTED_BOUND_FAILURE.set(Some((carrier.loop_index, UncertaintyReason::Ordering)));
+            let replay = query().unwrap();
+            assert_eq!(INJECTED_BOUND_FAILURE.take(), None);
+            assert!(replay.overlaps.is_empty() && replay.blockers.is_empty());
+            let [contact] = replay.contacts.as_slice() else {
+                panic!("one left contact")
+            };
+            // Deny the kernel contact and its arrangement record separately.
+            for skip in 0..2 {
+                assert_eq!(
+                    crate::storage::with_refused_workspace(1, skip, query).unwrap_err(),
+                    context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+                );
+            }
+            // Promoting the three controls belongs to the quadratic alone.
+            assert_eq!(
+                crate::storage::with_refused_workspace(3, 0, query).unwrap_err(),
+                context.blocked(curve, UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(contact.tangent_cross_sign, Some(RealSign::Zero));
+            assert!(!contact.certified_transverse);
+            assert_same_point(contact.point.as_ref().unwrap(), &pt!(-1, 0).into(), &policy);
+        }
+    }
+}
+
+/// A vertical chord meets the zero-offset affine span only at its far
+/// endpoint. Both charts must identify one visit at parameter one.
+#[test]
+fn affine_component_has_one_owned_endpoint() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided_ok(crate::BezierAlgebraicChord2::try_new(
+            pt!(2, 1).into(),
+            pt!(2, 0).into(),
+            &policy,
+        ));
+        let parallel = BezierParallel2::from_source(
+            crate::BezierParallelSource2::Quadratic(QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(1, 0),
+                pt!(2, 0),
+            )),
+            Real::zero(),
+        );
+        let range = CurveParameterRange2::unit();
+        let component = decided_ok(
+            parallel.exact_rational_parallel_component_on_regular_range(&range, &policy),
+        )
+        .unwrap();
+        let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
+        for chord_index in [0, 1] {
+            let mut context = chord_parallel_context(
+                &operands,
+                chord.clone(),
+                parallel.clone(),
+                range.clone(),
+                policy,
+            );
+            if chord_index == 1 {
+                context.data.carriers.swap(0, 1);
+                context.data.carriers[0].operand = CurveRegionBooleanOperand2::First;
+                context.data.carriers[1].operand = CurveRegionBooleanOperand2::Second;
+            }
+            let pair = &context.data.pairs[0];
+            let query = || {
+                context.algebraic_chord_rational_pair_result(
+                    pair,
+                    &chord,
+                    chord_index,
+                    component.curve(),
+                    Some(&component),
+                    None,
+                )
+            };
+            // The affine incidence reserves one contact, then the
+            // arrangement reserves one visit including the owned seam.
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, 1, query).unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+            );
+            let result = retry(query, "source-complete").unwrap().unwrap();
+            assert!(result.overlaps.is_empty() && result.blockers.is_empty());
+            assert_eq!(result.contacts.len(), 1);
+            let visit = &result.contacts[0];
+            assert!(visit.certified_transverse);
+            assert_eq!(
+                visit.tangent_cross_sign,
+                Some(if chord_index == 0 {
+                    RealSign::Positive
+                } else {
+                    RealSign::Negative
+                })
+            );
+            assert_eq!(visit.first_parameter, context.data.carriers[0].end);
+            assert_eq!(visit.second_parameter, context.data.carriers[1].end);
+            assert_same_point(visit.point.as_ref().unwrap(), &pt!(2, 0).into(), &policy);
+        }
+    }
+}
+
+/// With x = 2t and y = 2t(1−2t), removing the owned root t = 0
+/// leaves another simple contact. The residual and endpoint are distinct
+/// visits even though the same chord and rational carrier own them.
+#[test]
+fn owned_chord_endpoint_keeps_residual_root() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided_ok(crate::BezierAlgebraicChord2::try_new(
+            pt!(0, 0).into(),
+            pt!(3, 0).into(),
+            &policy,
+        ));
+        let parallel = BezierParallel2::from_source(
+            crate::BezierParallelSource2::Quadratic(QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(1, 1),
+                pt!(2, -2),
+            )),
+            Real::zero(),
+        );
+        let range = CurveParameterRange2::unit();
+        let component = decided_ok(
+            parallel.exact_rational_parallel_component_on_regular_range(&range, &policy),
+        )
+        .unwrap();
+        let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
+        let context = chord_parallel_context(&operands, chord.clone(), parallel, range, policy);
+        let pair = &context.data.pairs[0];
+        let query = || {
+            context.algebraic_chord_rational_pair_result(
+                pair,
+                &chord,
+                0,
+                component.curve(),
+                Some(&component),
+                None,
+            )
+        };
+        // The residual visit and owned endpoint must fit together.
+        assert_eq!(
+            crate::storage::with_refused_workspace(2, 0, query).unwrap_err(),
+            context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+        );
+        let result = retry(query, "source-complete").unwrap().unwrap();
+        assert!(result.overlaps.is_empty() && result.blockers.is_empty());
+        let [residual, owned] = result.contacts.as_slice() else {
+            panic!("expected a residual visit and its owned endpoint")
+        };
+        assert_same_point(residual.point.as_ref().unwrap(), &pt!(1, 0).into(), &policy);
+        assert!(residual.certified_transverse);
+        assert_eq!(residual.tangent_cross_sign, Some(RealSign::Negative));
+        assert_eq!(
+            decided_ok(
+                residual
+                    .second_parameter
+                    .cmp_by_refinement(&r!(1 / 2).into(), &policy)
+            ),
+            Ordering::Equal
+        );
+        assert_eq!(owned.first_parameter, context.data.carriers[0].start);
+        assert_eq!(owned.second_parameter, context.data.carriers[1].start);
+        assert_same_point(owned.point.as_ref().unwrap(), &pt!(0, 0).into(), &policy);
+    }
+}

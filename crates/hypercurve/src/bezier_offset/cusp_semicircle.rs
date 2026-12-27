@@ -2495,62 +2495,58 @@ impl BezierAlgebraicCuspSemicircle2 {
         })
     }
 
-    /// Proves that the complete supporting circle misses an exact outer box.
-    ///
-    /// A strict coordinate separation against `center +/- |radius|` excludes
-    /// every point of the circle and therefore every retained subarc. The
-    /// selected center stays in its existing field; no resultant or coordinate
-    /// algebraic number is constructed.
+    /// Strict separation on either axis between the outer box and the
+    /// center expanded by the absolute radius excludes the entire circle.
+    /// Compare in the retained center field. Equality or an undecided
+    /// geometric comparison cannot prove separation on that side. A false
+    /// result leaves incidence to the exact kernel. Refused work or storage
+    /// stops the search, even if a later axis could separate the supports.
     pub(crate) fn certifiably_disjoint_from_bounds(
         &self,
         bounds: &Aabb2,
         policy: &CurveContext,
-    ) -> CurveResult<bool> {
-        let radius = self.data.radial_distance.abs();
-        if self.data.frame.rational().is_some() {
-            let center = self.center_point_image(policy)?;
-            for (use_x, lower, upper) in [
-                (true, bounds.min().x(), bounds.max().x()),
-                (false, bounds.min().y(), bounds.max().y()),
-            ] {
-                if center.coordinate_order_to_real(use_x, &(lower - &radius), policy)?
-                    == Classification::Decided(std::cmp::Ordering::Less)
-                    || center.coordinate_order_to_real(use_x, &(upper + &radius), policy)?
-                        == Classification::Decided(std::cmp::Ordering::Greater)
-                {
-                    return Ok(true);
+    ) -> CurveResult<Classification<bool>> {
+        use crate::policy::{classify_result_with_work, optional_predicate};
+        use std::cmp::Ordering;
+
+        classify_result_with_work(|| {
+            /// Compare lower then upper bounds in x before y. Ask only
+            /// for inequalities still needed to rule the pair out.
+            fn separated(
+                bounds: &Aabb2,
+                radius: &Real,
+                compare: impl Fn(Axis2, &Real) -> CurveResult<Classification<Ordering>>,
+            ) -> CurveResult<Classification<bool>> {
+                for (axis, lower, upper) in [
+                    (Axis2::X, bounds.min().x(), bounds.max().x()),
+                    (Axis2::Y, bounds.min().y(), bounds.max().y()),
+                ] {
+                    if decided!(optional_predicate(compare(axis, &(lower - radius))?), Ok)
+                        == Some(Ordering::Less)
+                        || decided!(optional_predicate(compare(axis, &(upper + radius))?), Ok)
+                            == Some(Ordering::Greater)
+                    {
+                        return Ok(Classification::Decided(true));
+                    }
                 }
+                Ok(Classification::Decided(false))
             }
-            return Ok(false);
-        }
-        {
-            let center = match self.center_point_evidence(policy)? {
-                Classification::Decided(center) => center,
-                Classification::Uncertain(_) => return Ok(false),
+            let radius = self.data.radial_distance.abs();
+            if self.data.frame.rational().is_some() {
+                let center = self.center_point_image(policy)?;
+                return separated(bounds, &radius, |axis, value| {
+                    center.coordinate_order_to_real(matches!(axis, Axis2::X), value, policy)
+                });
+            }
+            let Some(center) =
+                decided!(optional_predicate(self.center_point_evidence(policy)?), Ok)
+            else {
+                return Ok(Classification::Decided(false));
             };
-            for (use_x, lower, upper) in [
-                (true, bounds.min().x(), bounds.max().x()),
-                (false, bounds.min().y(), bounds.max().y()),
-            ] {
-                let axis = if use_x { Axis2::X } else { Axis2::Y };
-                if BezierAlgebraicChord2::point_axis_order_to_real(
-                    &center,
-                    axis,
-                    &(lower - &radius),
-                    policy,
-                )? == Classification::Decided(std::cmp::Ordering::Less)
-                    || BezierAlgebraicChord2::point_axis_order_to_real(
-                        &center,
-                        axis,
-                        &(upper + &radius),
-                        policy,
-                    )? == Classification::Decided(std::cmp::Ordering::Greater)
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+            separated(bounds, &radius, |axis, value| {
+                BezierAlgebraicChord2::point_axis_order_to_real(&center, axis, value, policy)
+            })
+        })
     }
 
     /// Bound the forward ray with a segment extending strictly past the

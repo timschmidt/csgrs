@@ -2869,9 +2869,16 @@ fn algebraic_chord_exact_linear_bezier_pair_replays_all_line_relations() {
                     operand_bounds: std::array::from_fn(|_| OnceLock::new()),
                 },
             };
-            context
-                .pair_result(&context.data.pairs[0])
-                .expect("the direct chord/linear-Bezier relation must complete")
+            let pair = &context.data.pairs[0];
+            let query = || context.pair_result(pair);
+            let result = query().expect("the direct chord/linear-Bezier relation must complete");
+            if !result.contacts.is_empty() || !result.overlaps.is_empty() {
+                assert_eq!(
+                    crate::storage::with_refused_workspace(1, 0, query).unwrap_err(),
+                    context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+                );
+            }
+            result
         };
 
         for (line, orientation) in [
@@ -3950,6 +3957,12 @@ fn circle_parallel_refusal_precedes_analytic_fallback() {
             };
             let error = context.blocked_pair(pair, UncertaintyReason::BudgetExhausted);
             after_denial(|| assert_eq!(replay().unwrap_err(), error));
+            // A refused overlap list blocks the rational representation
+            // before analytic fallback can publish the same arc.
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, 0, replay).unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+            );
             let discover = || context.pair_result(pair);
             #[cfg(feature = "dispatch-trace")]
             let discover = || {

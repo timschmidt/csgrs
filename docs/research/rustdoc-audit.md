@@ -60858,6 +60858,69 @@ Local evidence branch `rustdoc-comparative-20261226` at
 `docs/evidence/2026-12-26-comparative`
 (103 files, 511,343 bytes, digest `584c04495858857e5d393204c8a9acd849569261b27a9753feb6e51cb9a493f0`).
 
+## Owned chord contacts and circle bounds (26 December 2026)
+
+**Scope.** On `ac4bc2874`, reviewed the affected Hypercurve paths in
+`curve_region_boolean/pair_kernels.rs`, their callers, the two circle
+converters moved from `curve_region_boolean.rs`, the separation test in
+`bezier_offset/cusp_semicircle.rs` and the changed successor fixtures
+under P6, P8–9, P14–15, P17–20 and P35–37. This is a partial source
+review. No public API changed.
+
+**Endpoint ownership.** The vertical chord from (2,1) to (2,0)
+meets the zero-offset affine span (2t,0) exactly once. The rational
+component specialization reported two visits, one from finite line
+incidence and one from the owned vertex. Exercised that specialization
+directly because earlier supporting-line dispatch can settle a public
+query. When affine replay finds one isolated contact at an already
+owned vertex, keep the owned parameters and attach the oriented cross
+sign and transversality proof. Verified both operand orders. For the
+nonlinear span (2t,2t(1−2t)), the chord from (0,0) to (3,0) retains
+both the owned start and the transverse visit at t = 1/2. The two
+fixtures also check dispatch counts with tracing enabled.
+
+**Circle bounds.** The parabola x = −1 − y² meets the left unit
+semicircle tangentially at (−1,0). A refused outer box still returned
+a successful contact on the parent. Check both the curve box and
+center comparisons for denied work or storage before another axis,
+incidence or fallback. Only strict separation prunes the pair.
+An undecided geometric bound still permits exact incidence. Separately,
+a refused copy of the quadratic controls blamed the circle when it
+was first. Both orders now identify the quadratic on conversion failure
+and the ordered pair on contact storage failure.
+
+**Publication.** Reserve the slots for linear Bézier and rational chord
+contacts and overlaps, including the owned endpoint, circle/rational
+and circle/parallel records and individual uncertainty blockers.
+A refused slot or cancellation during reservation stops discovery.
+The parent missed the linear result reservation. A scratch build
+without checked pair reservations initially escaped one test because a
+lower contact used the same size. Denying each slot separately caught
+the omission. All six affected tests detected the final negative
+control. This covers the listed outer vectors. Allocation within
+the elements and total memory remain separate questions.
+
+**Checks.** Passed 191 all-feature units, 82 Hypercurve integration
+cases, 16 HyperBREP face cases and 19 doctests. The 16 focused cases
+also passed on Rust 1.95.0 defaults and all-feature WASI. Verified
+the new witnesses under both policies. Workspace formatting and strict
+all-target Clippy for the two crates passed. Full CI was waived.
+
+Matched 3,287 documented tests to the executable. The library and
+test-helper inventories found prose for 13,043 and 14,171 declarations,
+respectively. Checked 11 private methods in HTML and JSON. Deleting
+each of five descriptions in memory failed both inventories. Verified
+2,320 private and 671 public rendered derived methods and links on
+6,890 native all-feature pages across the two crates, 3,752 default
+and 4,104 WASI Hypercurve pages. The block-local check found 1,253
+documented declarations. These counts leave the repository-wide
+semantic audit open.
+
+Local evidence branch `rustdoc-pairs-20261226` at
+`6b7f01d2ee8a15a954a62ec2e893b6baed3fcd28` retains
+`docs/evidence/2026-12-26-pairs`
+(102 files, 328,978 bytes, digest `ace568e664ef3dc6a37f91c1b1839c99dbb5bb0c1720812294e47ccd3278420a`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -60865,11 +60928,12 @@ into fragment payloads, native segment and path buffers, compact line
 reconstruction, signed integrals and nesting caches. Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
-Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
-through the remaining vectors for linear Bézier, rational and circle
-pairs and the cross-operand owned contact append in
-`curve_region_boolean/pair_kernels.rs`,
-including geometric blocker lists and the circle/rational bounds check.
+Continue [pair discovery](#owned-chord-contacts-and-circle-bounds-26-december-2026)
+through common and parallel/native lists, chord/parallel support rows
+and direct contacts, multiple blockers and circle/circle output in
+`curve_region_boolean/pair_kernels.rs`. Check allocation of the shared
+overlap records separately from their vector slots. Check carrier
+attribution on the remaining conversion and incidence errors.
 Follow [carrier bounds](#thread-and-unwind-bounds-on-retained-curves-26-december-2026)
 through additional consumers and the remaining WASI worker tests.
 

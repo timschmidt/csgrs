@@ -119,6 +119,46 @@ fn optional_pair_bounds_preserve_enclosing_denial() {
     }
 }
 
+/// A geometric decline needs its own slot. Cancelling that reservation
+/// blocks the original pair before a fallback or empty result can escape.
+#[cfg(test)]
+#[test]
+fn pair_blocker_slot_refusal_cancellation_and_retry() {
+    let region = super::certified_successor_tests::square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&region, &region, &policy).unwrap();
+        let pair = &context.data.pairs[0];
+        let query = || context.uncertain_pair(pair, UncertaintyReason::Ordering);
+        let denied = context.blocked_pair(pair, UncertaintyReason::BudgetExhausted);
+        let storage = context.blocked_pair(pair, UncertaintyReason::StorageUnavailable);
+        crate::test_support::after_denial(|| assert_eq!(query().unwrap_err(), denied));
+        assert_eq!(
+            storage::with_refused_workspace(1, 0, query).unwrap_err(),
+            storage
+        );
+        let token = crate::CancellationToken::new();
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let result = storage::interrupt_workspace(1, 0, Some(token.clone()), query);
+                assert_eq!(result.unwrap_err(), denied);
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let result = query().unwrap();
+        assert!(result.contacts.is_empty() && result.overlaps.is_empty());
+        assert_eq!(
+            result.blockers,
+            [RegionPairBlocker::Uncertain(UncertaintyReason::Ordering)]
+        );
+    }
+}
+
 impl<'a> CurveRegionBooleanContext<'a> {
     /// Recover the common loop endpoint’s scalar parallel parameter and signed crossing
     /// against the supporting line. At tangency a nonzero dot product establishes a usable
@@ -300,16 +340,49 @@ impl<'a> CurveRegionBooleanContext<'a> {
     }
 
     /// Reserve slots for a single pair before retaining a prefix of its evidence.
+    /// Poll after the reservation so cancellation cannot publish the list.
     /// Element internals may need further storage.
     fn pair_workspace<T>(
         &self,
         pair: &RegionCarrierPair,
         count: usize,
     ) -> ExactCurveResult<Vec<T>> {
-        match crate::storage::workspace(count) {
+        match crate::policy::classification_after_work(storage::workspace(count)) {
             Classification::Decided(values) => Ok(values),
             Classification::Uncertain(reason) => Err(self.blocked_pair(pair, reason)),
         }
+    }
+
+    /// Reserve the exact number of output slots before converting a
+    /// complete kernel list or publishing one isolated witness. Only
+    /// arrays and length-preserving maps of owned kernel vectors enter here.
+    fn pair_values<T>(
+        &self,
+        pair: &RegionCarrierPair,
+        values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+    ) -> ExactCurveResult<Vec<T>> {
+        let values = values.into_iter();
+        if values.len() == 0 {
+            return Ok(Vec::new());
+        }
+        let mut retained = self.pair_workspace(pair, values.len())?;
+        retained.extend(values);
+        Ok(retained)
+    }
+
+    /// Keep a geometric decline available for analytic fallback or reporting.
+    /// Neither an exhausted proof nor a refused diagnostic slot is a geometric
+    /// decline. Both stop discovery with the original operand families.
+    fn uncertain_pair(
+        &self,
+        pair: &RegionCarrierPair,
+        reason: UncertaintyReason,
+    ) -> ExactCurveResult<RegionPairResult> {
+        self.pair_classification::<()>(pair, Classification::Uncertain(reason))?;
+        Ok(RegionPairResult {
+            blockers: self.pair_values(pair, [RegionPairBlocker::Uncertain(reason)])?,
+            ..RegionPairResult::empty()
+        })
     }
 
     /// Try the retained line image of a rational parallel over its exact finite trim.
@@ -1327,7 +1400,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Intersect represented line segments when the Bézier chart has an affine parameter.
     /// An authored adjacent pair already owns its isolated endpoint contact. A shared
     /// subsegment retains both parameter ranges, their relative traversal and the chord
-    /// correspondence needed to trim it. Missing line representations decline the shortcut.
+    /// correspondence needed to trim it. Missing line representations decline
+    /// the shortcut. Refused contact, overlap or diagnostic slots block the pair.
     pub(super) fn algebraic_chord_linear_bezier_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -1347,11 +1421,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let relation = chord_line
             .intersect_line_with_policy(&curve_line, &self.data.policy)
             .map_err(|cause| self.invalid(chord_index, cause))?;
-        let blocker = |reason| RegionPairResult {
-            contacts: Vec::new(),
-            overlaps: Vec::new(),
-            blockers: vec![RegionPairBlocker::Uncertain(reason)],
-        };
         let chord_parameter = |point: &crate::Point2| match chord
             .parameter_at_certified_point(CurvePoint2::from(point.clone()), &self.data.policy)
             .map_err(|cause| self.invalid(chord_index, cause))?
@@ -1370,21 +1439,27 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let chord_is_first = chord_index == pair.first_carrier_index;
         let result = match relation {
             crate::LineLineIntersection::None => RegionPairResult::empty(),
-            crate::LineLineIntersection::Uncertain { reason } => blocker(reason),
+            crate::LineLineIntersection::Uncertain { reason } => {
+                self.uncertain_pair(pair, reason)?
+            }
             crate::LineLineIntersection::Point { point, b_param, .. } => {
                 if self.authored_carriers_are_adjacent(pair) {
                     RegionPairResult::empty()
                 } else {
                     let chord_parameter = match chord_parameter(&point)? {
                         Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(reason) => return Ok(Some(blocker(reason))),
+                        Classification::Uncertain(reason) => {
+                            return self.uncertain_pair(pair, reason).map(Some);
+                        }
                     };
                     let curve_parameter = CurveParameter2::from(BezierParameter2::Exact(b_param));
                     let (chord_dx, chord_dy) = chord_line.delta();
                     let (curve_dx, curve_dy) = curve_line.delta();
                     let cross = Real::diff_of_products(&chord_dx, &curve_dy, &chord_dy, &curve_dx);
                     let Some(cross_sign) = real_sign(&cross, &self.data.policy) else {
-                        return Ok(Some(blocker(UncertaintyReason::RealSign)));
+                        return self
+                            .uncertain_pair(pair, UncertaintyReason::RealSign)
+                            .map(Some);
                     };
                     let cross_sign = orient_tangent_cross_sign(cross_sign, chord_is_first);
                     let (first_parameter, second_parameter) = if chord_is_first {
@@ -1393,13 +1468,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         (curve_parameter, chord_parameter)
                     };
                     RegionPairResult {
-                        contacts: vec![RegionPairContactEvidence::direct(
-                            first_parameter,
-                            second_parameter,
-                            Some(CurvePoint2::from(point)),
-                            cross_sign != RealSign::Zero,
-                            Some(cross_sign),
-                        )],
+                        contacts: self.pair_values(
+                            pair,
+                            [RegionPairContactEvidence::direct(
+                                first_parameter,
+                                second_parameter,
+                                Some(CurvePoint2::from(point)),
+                                cross_sign != RealSign::Zero,
+                                Some(cross_sign),
+                            )],
+                        )?,
                         overlaps: Vec::new(),
                         blockers: Vec::new(),
                     }
@@ -1410,11 +1488,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
             } => {
                 let chord_start = match chord_parameter(segment.start())? {
                     Classification::Decided(parameter) => parameter,
-                    Classification::Uncertain(reason) => return Ok(Some(blocker(reason))),
+                    Classification::Uncertain(reason) => {
+                        return self.uncertain_pair(pair, reason).map(Some);
+                    }
                 };
                 let chord_end = match chord_parameter(segment.end())? {
                     Classification::Decided(parameter) => parameter,
-                    Classification::Uncertain(reason) => return Ok(Some(blocker(reason))),
+                    Classification::Uncertain(reason) => {
+                        return self.uncertain_pair(pair, reason).map(Some);
+                    }
                 };
                 let chord_range = CurveParameterRange2::new_validated(chord_start, chord_end);
                 let (curve_start, curve_end, orientation) =
@@ -1438,7 +1520,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 ),
                             ));
                         }
-                        None => return Ok(Some(blocker(UncertaintyReason::Ordering))),
+                        None => {
+                            return self
+                                .uncertain_pair(pair, UncertaintyReason::Ordering)
+                                .map(Some);
+                        }
                     };
                 let curve_range = CurveParameterRange2::new_validated(
                     CurveParameter2::from(BezierParameter2::Exact(curve_start)),
@@ -1468,15 +1554,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 };
                 RegionPairResult {
                     contacts: Vec::new(),
-                    overlaps: vec![CurveIntersectionOverlap2 {
-                        first_span_index: 0,
-                        second_span_index: 0,
-                        endpoint_inclusion: [true, true],
-                        first_range,
-                        second_range,
-                        orientation,
-                        parameter_correspondence: correspondence,
-                    }],
+                    overlaps: self.pair_values(
+                        pair,
+                        [CurveIntersectionOverlap2 {
+                            first_span_index: 0,
+                            second_span_index: 0,
+                            endpoint_inclusion: [true, true],
+                            first_range,
+                            second_range,
+                            orientation,
+                            parameter_correspondence: correspondence,
+                        }],
+                    )?,
                     blockers: Vec::new(),
                 }
             }
@@ -1701,8 +1790,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Intersect a finite chord with a rational support, retaining any previously
     /// owned endpoint and its source parameter. A regular parallel component can
-    /// supply its own line certificate. Unit-chart candidates are clipped by the
-    /// caller on publication. A resource refusal stops discovery for this pair.
+    /// supply its own line certificate. For an affine component, merge
+    /// the unique isolated crossing proof into an already owned endpoint.
+    /// A nonlinear component can have additional visits. Retain all of
+    /// them before the owned endpoint. The caller clips unit-chart
+    /// candidates on publication. A resource refusal blocks this pair.
     pub(super) fn algebraic_chord_rational_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -1722,28 +1814,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // kernel would rediscover that contact as a selected root and then
         // have to order it against an independently constructed endpoint.
         // A certified equal endpoint is owned here instead.
-        let discovered_owned_contact;
-        let mut owned_contact = None;
-        let shared_source_parameter = match shared_source_parameter {
-            Some(parameter) => Some(parameter),
-            None if self.data.carriers[chord_index].operand
-                != self.data.carriers[other_index].operand =>
-            {
-                discovered_owned_contact = self.cross_operand_chord_endpoint_contact(
-                    pair,
-                    chord,
-                    chord_index,
-                    other_index,
-                )?;
-                discovered_owned_contact
-                    .as_ref()
-                    .map(|(parameter, contact)| {
-                        owned_contact = Some(contact.clone());
-                        parameter
-                    })
-            }
-            None => None,
+        let owned = if shared_source_parameter.is_none()
+            && self.data.carriers[chord_index].operand != self.data.carriers[other_index].operand
+        {
+            self.cross_operand_chord_endpoint_contact(pair, chord, chord_index, other_index)?
+        } else {
+            None
         };
+        let (owned_parameter, mut owned_contact) = owned.unzip();
+        let shared_source_parameter = shared_source_parameter.or(owned_parameter.as_ref());
         let collinear_support = if let Some(line) =
             regular_component.and_then(BezierParallelRationalComponent2::support_line)
         {
@@ -1793,11 +1872,25 @@ impl<'a> CurveRegionBooleanContext<'a> {
             // Two finite straight supports have at most the owned seam as
             // an isolated contact when their authored carriers are adjacent.
             // Positive overlaps retain their full correspondence.
-            if self.authored_carriers_are_adjacent(pair)
-                && let BezierAlgebraicChordRationalIntersections2::Contacts(contacts) =
-                    &mut intersections
+            if let BezierAlgebraicChordRationalIntersections2::Contacts(contacts) =
+                &mut intersections
             {
-                contacts.clear();
+                if self.authored_carriers_are_adjacent(pair) {
+                    contacts.clear();
+                } else if let (Some(owned), [isolated]) = (&mut owned_contact, contacts.as_slice())
+                {
+                    // Unlike general rational replay, affine replay does not
+                    // exclude the known endpoint. The two segments have only
+                    // this one visit. Keep its owned parameters and attach
+                    // the crossing evidence from the full line kernel.
+                    let sign = orient_tangent_cross_sign(
+                        isolated.tangent_cross_sign(),
+                        chord_index == pair.first_carrier_index,
+                    );
+                    owned.tangent_cross_sign = Some(sign);
+                    owned.certified_transverse = sign != RealSign::Zero;
+                    contacts.clear();
+                }
             }
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -1835,21 +1928,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
             Classification::Decided(
                 BezierAlgebraicChordRationalIntersections2::DegenerateProjection,
             ) => {
-                return Ok(Some(RegionPairResult {
-                    contacts: Vec::new(),
-                    overlaps: Vec::new(),
-                    blockers: vec![RegionPairBlocker::Uncertain(UncertaintyReason::Boundary)],
-                }));
+                return self
+                    .uncertain_pair(pair, UncertaintyReason::Boundary)
+                    .map(Some);
             }
             Classification::Decided(
                 BezierAlgebraicChordRationalIntersections2::NotSourceRelated,
             ) => None,
             Classification::Uncertain(reason) => {
-                return Ok(Some(RegionPairResult {
-                    contacts: Vec::new(),
-                    overlaps: Vec::new(),
-                    blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                }));
+                return self.uncertain_pair(pair, reason).map(Some);
             }
         };
         let Some((contacts, overlaps)) = complete else {
@@ -1870,38 +1957,32 @@ impl<'a> CurveRegionBooleanContext<'a> {
             },
         );
         let chord_is_first = chord_index == pair.first_carrier_index;
-        let contacts = contacts
-            .into_iter()
-            .map(|contact| {
-                let tangent_cross_sign = if chord_is_first {
-                    contact.tangent_cross_sign()
-                } else {
-                    match contact.tangent_cross_sign() {
-                        RealSign::Positive => RealSign::Negative,
-                        RealSign::Negative => RealSign::Positive,
-                        RealSign::Zero => RealSign::Zero,
-                    }
-                };
-                let chord_parameter =
-                    CurveParameter2::from_algebraic_chord(contact.chord_parameter().clone());
-                let other_parameter = contact.other_parameter().clone();
-                let (first_parameter, second_parameter) = if chord_is_first {
-                    (chord_parameter, other_parameter)
-                } else {
-                    (other_parameter, chord_parameter)
-                };
-                RegionPairContactEvidence::direct(
-                    first_parameter,
-                    second_parameter,
-                    Some(contact.point().clone()),
-                    tangent_cross_sign != RealSign::Zero,
-                    Some(tangent_cross_sign),
-                )
-            })
-            .collect();
-        let overlaps = overlaps
-            .into_iter()
-            .map(|overlap| {
+        // Count the owned visit as well as the residual roots. A Vec of
+        // contact records cannot occupy more than isize::MAX bytes.
+        let mut retained =
+            self.pair_workspace(pair, contacts.len() + usize::from(owned_contact.is_some()))?;
+        retained.extend(contacts.into_iter().map(|contact| {
+            let tangent_cross_sign =
+                orient_tangent_cross_sign(contact.tangent_cross_sign(), chord_is_first);
+            let chord_parameter =
+                CurveParameter2::from_algebraic_chord(contact.chord_parameter().clone());
+            let other_parameter = contact.other_parameter().clone();
+            let (first_parameter, second_parameter) = if chord_is_first {
+                (chord_parameter, other_parameter)
+            } else {
+                (other_parameter, chord_parameter)
+            };
+            RegionPairContactEvidence::direct(
+                first_parameter,
+                second_parameter,
+                Some(contact.point().clone()),
+                tangent_cross_sign != RealSign::Zero,
+                Some(tangent_cross_sign),
+            )
+        }));
+        let overlaps = self.pair_values(
+            pair,
+            overlaps.into_iter().map(|overlap| {
                 let [chord_start, chord_end] = overlap.chord_range();
                 let chord_range = CurveParameterRange2::new_validated(
                     CurveParameter2::from_algebraic_chord(chord_start.clone()),
@@ -1926,12 +2007,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     second_range,
                     orientation,
                 }
-            })
-            .collect();
-        let mut contacts: Vec<RegionPairContactEvidence> = contacts;
-        contacts.extend(owned_contact);
+            }),
+        )?;
+        retained.extend(owned_contact);
         Ok(Some(RegionPairResult {
-            contacts,
+            contacts: retained,
             overlaps,
             blockers: Vec::new(),
         }))
@@ -2438,11 +2518,6 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             return Ok(support_result);
         }
         {
-            let blocker = |reason| RegionPairResult {
-                contacts: Vec::new(),
-                overlaps: Vec::new(),
-                blockers: vec![RegionPairBlocker::Uncertain(reason)],
-            };
             let retained = chord
                 .parallel_intersections_on_regular_range(
                     parallel,
@@ -2460,10 +2535,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     }
                     | BezierAlgebraicChordParallelIntersections2::DegenerateProjection,
                 ) if chord.exact_line().is_none() => {
-                    return Ok(blocker(UncertaintyReason::Boundary));
+                    return self.uncertain_pair(pair, UncertaintyReason::Boundary);
                 }
                 Classification::Uncertain(reason) if chord.exact_line().is_none() => {
-                    return Ok(blocker(reason));
+                    return self.uncertain_pair(pair, reason);
                 }
                 Classification::Decided(
                     BezierAlgebraicChordParallelIntersections2::CoincidentSupportComponent {
@@ -2490,11 +2565,6 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(chord_line.clone()));
         let chord_is_first = chord_index == pair.first_carrier_index;
         let parallel_is_first = parallel_index == pair.first_carrier_index;
-        let blocker = |reason| RegionPairResult {
-            contacts: Vec::new(),
-            overlaps: Vec::new(),
-            blockers: vec![RegionPairBlocker::Uncertain(reason)],
-        };
         let chord_parameter = |point: CurvePoint2| match self.pair_classification(
             pair,
             chord
@@ -2545,7 +2615,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 };
                 let parameter = match chord_parameter(point)? {
                     Classification::Decided(parameter) => parameter,
-                    Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                    Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
                 };
                 if chord_is_first {
                     contact.first_parameter = parameter;
@@ -2569,13 +2639,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             .map_err(|cause| self.invalid(parallel_index, cause))?;
         let intersections = match self.pair_classification(pair, intersections)? {
             Classification::Decided(intersections) => intersections,
-            Classification::Uncertain(reason) => return Ok(blocker(reason)),
+            Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
         };
         let mut contacts = Vec::with_capacity(intersections.contacts().len());
         for contact in intersections.contacts() {
             let chord_parameter = match chord_parameter(contact.point().clone())? {
                 Classification::Decided(parameter) => parameter,
-                Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
             };
             let parallel_parameter = CurveParameter2::from(contact.parallel_parameter().clone());
             let tangent_cross_sign = contact
@@ -2608,13 +2678,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 .pair_classification(pair, chord_endpoint(overlap.second_range().start())?)?
             {
                 Classification::Decided(parameter) => parameter,
-                Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
             };
             let chord_end = match self
                 .pair_classification(pair, chord_endpoint(overlap.second_range().end())?)?
             {
                 Classification::Decided(parameter) => parameter,
-                Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
             };
             let chord_range = CurveParameterRange2::new_validated(chord_start, chord_end);
             let parallel_range =
@@ -2684,21 +2754,6 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         parallel: &BezierParallel2,
         parallel_index: usize,
     ) -> ExactCurveResult<RegionPairResult> {
-        // Geometric blockers allow the caller to try monotonicity or retained
-        // incidence. A resource refusal must leave that fallback chain.
-        let blocker = |reason: UncertaintyReason| {
-            if hypersolve::work_budget::exhaustion().is_some() {
-                return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
-            }
-            if reason.is_resource_failure() {
-                return Err(self.blocked_pair(pair, reason));
-            }
-            Ok(RegionPairResult {
-                contacts: Vec::new(),
-                overlaps: Vec::new(),
-                blockers: vec![RegionPairBlocker::Uncertain(reason)],
-            })
-        };
         let parallel_carrier = &self.data.carriers[parallel_index];
         let regular_range = CurveParameterRange2::new_validated(
             parallel_carrier.start.clone(),
@@ -2711,7 +2766,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
         }
         let Some(support_line) = support_line else {
-            return blocker(UncertaintyReason::Unsupported);
+            return self.uncertain_pair(pair, UncertaintyReason::Unsupported);
         };
         let mut authored_direction = None;
         for contact in chord.parallel_tangent_contacts() {
@@ -2802,7 +2857,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             Classification::Decided(relation) => relation,
             Classification::Uncertain(reason) => {
                 if reason != UncertaintyReason::RealSign {
-                    return blocker(reason);
+                    return self.uncertain_pair(pair, reason);
                 }
                 let unsigned = parallel
                     .supporting_line_squared_incidence(
@@ -2814,7 +2869,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 let Some(crate::BezierParallelIncidence2::Parameters(unsigned)) =
                     self.optional_pair_decision(pair, unsigned)?
                 else {
-                    return blocker(reason);
+                    return self.uncertain_pair(pair, reason);
                 };
                 let mut finite_candidate = false;
                 for parameter in unsigned {
@@ -2890,7 +2945,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     .map_err(|cause| self.invalid(parallel_index, cause))?
                 {
                     Classification::Decided(relation) => relation,
-                    Classification::Uncertain(reason) => return blocker(reason),
+                    Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
                 }
             }
         };
@@ -2898,7 +2953,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             BezierLineContactRelation::ControlHullDisjoint { .. }
             | BezierLineContactRelation::NoContact => return Ok(RegionPairResult::empty()),
             BezierLineContactRelation::OnSupportingLine => {
-                return blocker(UncertaintyReason::Boundary);
+                return self.uncertain_pair(pair, UncertaintyReason::Boundary);
             }
             BezierLineContactRelation::Contacts { contacts } => contacts,
         };
@@ -2932,7 +2987,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     .map_err(|cause| self.invalid(parallel_index, cause))?
                 {
                     Classification::Decided(point) => point,
-                    Classification::Uncertain(reason) => return blocker(reason),
+                    Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
                 };
                 let chord_parameter = match chord
                     .parameter_at_certified_point(point.clone(), &self.data.policy)
@@ -2941,7 +2996,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     Classification::Decided(Some(parameter)) => parameter,
                     Classification::Decided(None) => continue,
                     Classification::Uncertain(reason) => {
-                        return blocker(reason);
+                        return self.uncertain_pair(pair, reason);
                     }
                 };
                 (point, chord_parameter)
@@ -2962,11 +3017,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         &regular_range,
                         &self.data.policy,
                     );
-                let (cross, dot) =
-                    match tangent_relation.map_err(|cause| self.invalid(parallel_index, cause))? {
-                        Classification::Decided(signs) => signs,
-                        Classification::Uncertain(reason) => return blocker(reason),
-                    };
+                let (cross, dot) = match tangent_relation
+                    .map_err(|cause| self.invalid(parallel_index, cause))?
+                {
+                    Classification::Decided(signs) => signs,
+                    Classification::Uncertain(reason) => return self.uncertain_pair(pair, reason),
+                };
                 if cross != RealSign::Zero || dot == RealSign::Zero {
                     return Err(self.invalid(
                         parallel_index,
@@ -3052,16 +3108,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         let (intersections, parameter_map) = match self.pair_classification(pair, discovery)? {
             Classification::Decided(result) => result,
             Classification::Uncertain(reason) => {
-                return Ok(RegionPairResult {
-                    contacts: Vec::new(),
-                    overlaps: Vec::new(),
-                    blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                });
+                return self.uncertain_pair(pair, reason);
             }
         };
         match intersections {
             BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped { contacts, overlaps } => {
-                let mut retained = Vec::with_capacity(contacts.len());
+                let mut retained = self.pair_workspace(pair, contacts.len())?;
                 for contact in contacts {
                     let cusp_parameter =
                         contact.location.endpoint_parameter().unwrap_or_else(|| {
@@ -3095,34 +3147,132 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 }
                 Ok(RegionPairResult {
                     contacts: retained,
-                    overlaps: overlaps
-                        .into_iter()
-                        .map(|source| {
+                    overlaps: self.pair_values(
+                        pair,
+                        overlaps.into_iter().map(|source| {
                             circle_overlap_evidence(
                                 CurveCircleOverlap2::Mapped(source),
                                 cusp_is_first,
                             )
-                        })
-                        .collect(),
+                        }),
+                    )?,
                     blockers: Vec::new(),
                 })
             }
             BezierAlgebraicCuspSemicircleRationalIntersections2::SelectedFiber {
                 contacts,
                 overlaps,
-            } => Ok(selected_fiber_cusp_result(
-                contacts,
-                overlaps,
-                cusp_is_first,
-            )),
+            } => self.selected_fiber_cusp_result(pair, contacts, overlaps, cusp_is_first),
             BezierAlgebraicCuspSemicircleRationalIntersections2::DegenerateProjection => {
-                Ok(RegionPairResult {
-                    contacts: Vec::new(),
-                    overlaps: Vec::new(),
-                    blockers: vec![RegionPairBlocker::Uncertain(UncertaintyReason::Unsupported)],
-                })
+                self.uncertain_pair(pair, UncertaintyReason::Unsupported)
             }
         }
+    }
+
+    /// Transport semicircle contacts and overlaps from the selected solution fiber. Each
+    /// contact keeps its correlated point and both parameters in arrangement operand order.
+    /// Reserve each output list before converting its correlated witnesses.
+    fn selected_fiber_cusp_result(
+        &self,
+        pair: &RegionCarrierPair,
+        contacts: Vec<BezierAlgebraicCuspSemicircleSelectedFiberContact2>,
+        overlaps: Vec<BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2>,
+        cusp_is_first: bool,
+    ) -> ExactCurveResult<RegionPairResult> {
+        let contacts = self.pair_values(
+            pair,
+            contacts.into_iter().map(|contact| {
+                let cusp_parameter = CurveParameter2::from_algebraic_cusp(contact.cusp_parameter());
+                let other_parameter =
+                    CurveParameter2::from_selected_fiber(contact.other_parameter().clone());
+                let tangent_cross_sign =
+                    orient_tangent_cross_sign(contact.tangent_cross_sign(), cusp_is_first);
+                let (first_parameter, second_parameter) = if cusp_is_first {
+                    (cusp_parameter, other_parameter)
+                } else {
+                    (other_parameter, cusp_parameter)
+                };
+                RegionPairContactEvidence::direct(
+                    first_parameter,
+                    second_parameter,
+                    Some(contact.point_evidence()),
+                    tangent_cross_sign != RealSign::Zero,
+                    Some(tangent_cross_sign),
+                )
+            }),
+        )?;
+        Ok(RegionPairResult {
+            contacts,
+            overlaps: self.pair_values(
+                pair,
+                overlaps.into_iter().map(|source| {
+                    circle_overlap_evidence(CurveCircleOverlap2::Selected(source), cusp_is_first)
+                }),
+            )?,
+            blockers: Vec::new(),
+        })
+    }
+
+    /// Transport semicircle–parallel contacts to the arrangement. Orient cross signs and
+    /// local tangent sides relative to the first operand while retaining the source point.
+    /// Block the pair if its list cannot be reserved.
+    fn retained_cusp_parallel_contacts_result(
+        &self,
+        pair: &RegionCarrierPair,
+        contacts: Vec<BezierAlgebraicCuspSemicircleRetainedParallelContact2>,
+        cusp_is_first: bool,
+    ) -> ExactCurveResult<RegionPairResult> {
+        let contacts = self.pair_values(
+            pair,
+            contacts.into_iter().map(|contact| {
+                let cusp_parameter = CurveParameter2::from_algebraic_cusp(contact.cusp_parameter());
+                let other_parameter = contact.other_parameter().clone();
+                let tangent_cross_sign =
+                    orient_tangent_cross_sign(contact.tangent_cross_sign(), cusp_is_first);
+                let tangent_topology =
+                    contact
+                        .tangent_topology()
+                        .and_then(|(dot, circle_side_of_parallel)| {
+                            let opposite = |side| match side {
+                                LineSide::Left => LineSide::Right,
+                                LineSide::Right => LineSide::Left,
+                                LineSide::On => LineSide::On,
+                            };
+                            let second_side_of_first = if cusp_is_first {
+                                if dot == RealSign::Positive {
+                                    opposite(circle_side_of_parallel)
+                                } else {
+                                    circle_side_of_parallel
+                                }
+                            } else {
+                                circle_side_of_parallel
+                            };
+                            (second_side_of_first != LineSide::On)
+                                .then_some((dot, second_side_of_first))
+                        });
+                let (first_parameter, second_parameter) = if cusp_is_first {
+                    (cusp_parameter, other_parameter)
+                } else {
+                    (other_parameter, cusp_parameter)
+                };
+                let evidence = RegionPairContactEvidence::direct(
+                    first_parameter,
+                    second_parameter,
+                    Some(contact.point_evidence()),
+                    tangent_cross_sign != RealSign::Zero,
+                    Some(tangent_cross_sign),
+                );
+                match tangent_topology {
+                    Some((dot, side)) => evidence.with_tangent_topology(dot, side),
+                    None => evidence,
+                }
+            }),
+        )?;
+        Ok(RegionPairResult {
+            contacts,
+            overlaps: Vec::new(),
+            blockers: Vec::new(),
+        })
     }
 
     /// Order the branches at a mapped zero-cross contact. The circle
@@ -3547,11 +3697,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 {
                     Classification::Decided(result) => result,
                     Classification::Uncertain(reason) => {
-                        return Ok(RegionPairResult {
-                            contacts: Vec::new(),
-                            overlaps: Vec::new(),
-                            blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                        });
+                        return self.uncertain_pair(pair, reason);
                     }
                 };
                 let contacts = result
@@ -3644,11 +3790,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 {
                     Classification::Decided(result) => result,
                     Classification::Uncertain(reason) => {
-                        return Ok(RegionPairResult {
-                            contacts: Vec::new(),
-                            overlaps: Vec::new(),
-                            blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                        });
+                        return self.uncertain_pair(pair, reason);
                     }
                 };
                 let contacts = result
@@ -3931,11 +4073,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                     },
                                 );
                             }
-                            return Ok(RegionPairResult {
-                                contacts: Vec::new(),
-                                overlaps: Vec::new(),
-                                blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                            });
+                            return self.uncertain_pair(pair, reason);
                         }
                     };
                     let mut contacts = intersections;
@@ -4137,13 +4275,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         let mut overlaps = Vec::new();
                         match self.pair_classification(pair, relation)? {
                             Classification::Uncertain(reason) => {
-                                let mut blockers = self.pair_workspace(pair, 1)?;
-                                blockers.push(RegionPairBlocker::Uncertain(reason));
-                                return Ok(RegionPairResult {
-                                    contacts,
-                                    overlaps,
-                                    blockers,
-                                });
+                                return self.uncertain_pair(pair, reason);
                             }
                             Classification::Decided(
                                 BezierAlgebraicChordPairIntersection2::Disjoint,
@@ -4425,11 +4557,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     "algebraic-chord-pair",
                     "unsupported",
                 );
-                Ok(RegionPairResult {
-                    contacts: Vec::new(),
-                    overlaps: Vec::new(),
-                    blockers: vec![RegionPairBlocker::Uncertain(UncertaintyReason::Unsupported)],
-                })
+                self.uncertain_pair(pair, UncertaintyReason::Unsupported)
             }
             RegionCarrierPairContext::CuspRational { cusp_is_first } => {
                 let (cusp, curve, curve_carrier, curve_index) = if *cusp_is_first {
@@ -4447,12 +4575,19 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         pair.first_carrier_index,
                     )
                 };
-                if let Classification::Decided(bounds) =
-                    curve_carrier.coarse_bounds(&self.data.policy)
-                    && cusp
-                        .semicircle()
-                        .certifiably_disjoint_from_bounds(bounds, &self.data.policy)
-                        .map_err(|cause| self.invalid(curve_index, cause))?
+                let cusp_index = if *cusp_is_first {
+                    pair.first_carrier_index
+                } else {
+                    pair.second_carrier_index
+                };
+                if let Some(bounds) = self
+                    .optional_pair_decision(pair, curve_carrier.coarse_bounds(&self.data.policy))?
+                    && self.optional_carrier_predicate(
+                        pair,
+                        cusp_index,
+                        cusp.semicircle()
+                            .certifiably_disjoint_from_bounds(bounds, &self.data.policy),
+                    )? == Some(true)
                 {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
@@ -4487,12 +4622,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     },
                 );
                 let rational = RationalBezier2::try_from_subcurve(curve)
-                    .map_err(|cause| self.invalid(pair.first_carrier_index, cause))?;
-                let cusp_index = if *cusp_is_first {
-                    pair.first_carrier_index
-                } else {
-                    pair.second_carrier_index
-                };
+                    .map_err(|cause| self.invalid(curve_index, cause))?;
                 if let Some((sibling_index, sibling_at_start, curve_at_start)) =
                     self.authored_supporting_circle_endpoint(cusp_index, curve_index, |_, _| true)
                     && cusp
@@ -4548,13 +4678,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 (curve_parameter, circle_parameter)
                             };
                             return Ok(RegionPairResult {
-                                contacts: vec![RegionPairContactEvidence::direct(
-                                    first_parameter,
-                                    second_parameter,
-                                    point,
-                                    false,
-                                    Some(RealSign::Zero),
-                                )],
+                                contacts: self.pair_values(
+                                    pair,
+                                    [RegionPairContactEvidence::direct(
+                                        first_parameter,
+                                        second_parameter,
+                                        point,
+                                        false,
+                                        Some(RealSign::Zero),
+                                    )],
+                                )?,
                                 overlaps: Vec::new(),
                                 blockers: Vec::new(),
                             });
@@ -4630,11 +4763,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 {
                     Classification::Decided(result) => result,
                     Classification::Uncertain(reason) => {
-                        return Ok(RegionPairResult {
-                            contacts: Vec::new(),
-                            overlaps: Vec::new(),
-                            blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                        });
+                        return self.uncertain_pair(pair, reason);
                     }
                 };
                 let (contacts, overlaps) = match intersections {
@@ -4642,23 +4771,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     BezierAlgebraicCuspSemicircleParallelIntersections2::RetainedContacts(
                         contacts,
                     ) => {
-                        return Ok(retained_cusp_parallel_contacts_result(
-                            contacts,
-                            *cusp_is_first,
-                        ));
+                        return self.retained_cusp_parallel_contacts_result(pair, contacts, *cusp_is_first);
                     }
                     BezierAlgebraicCuspSemicircleParallelIntersections2::SelectedFiber { contacts, overlaps } => {
-                        return Ok(selected_fiber_cusp_result(contacts, overlaps, *cusp_is_first));
+                        return self.selected_fiber_cusp_result(pair, contacts, overlaps, *cusp_is_first);
                     }
                     BezierAlgebraicCuspSemicircleParallelIntersections2::CoincidentCircleComponent
                     | BezierAlgebraicCuspSemicircleParallelIntersections2::DegenerateProjection => {
-                        return Ok(RegionPairResult {
-                            contacts: Vec::new(),
-                            overlaps: Vec::new(),
-                            blockers: vec![RegionPairBlocker::Uncertain(
-                                UncertaintyReason::Unsupported,
-                            )],
-                        });
+                        return self.uncertain_pair(pair, UncertaintyReason::Unsupported);
                     }
                 };
                 let parameter_map = if contacts
@@ -4672,17 +4792,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     {
                         Classification::Decided(map) => Some(map),
                         Classification::Uncertain(reason) => {
-                            return Ok(RegionPairResult {
-                                contacts: Vec::new(),
-                                overlaps: Vec::new(),
-                                blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                            });
+                            return self.uncertain_pair(pair, reason);
                         }
                     }
                 } else {
                     None
                 };
-                let mut retained = Vec::with_capacity(contacts.len());
+                let mut retained = self.pair_workspace(pair, contacts.len())?;
                 for contact in contacts {
                     let cusp_parameter = contact.retained_cusp_parameter().unwrap_or_else(|| {
                         parameter_map
@@ -4732,15 +4848,15 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 }
                 Ok(RegionPairResult {
                     contacts: retained,
-                    overlaps: overlaps
-                        .into_iter()
-                        .map(|source| {
+                    overlaps: self.pair_values(
+                        pair,
+                        overlaps.into_iter().map(|source| {
                             circle_overlap_evidence(
                                 CurveCircleOverlap2::Mapped(source),
                                 *cusp_is_first,
                             )
-                        })
-                        .collect(),
+                        }),
+                    )?,
                     blockers: Vec::new(),
                 })
             }
@@ -4812,11 +4928,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 {
                     Classification::Decided(result) => result,
                     Classification::Uncertain(reason) => {
-                        return Ok(RegionPairResult {
-                            contacts: Vec::new(),
-                            overlaps: Vec::new(),
-                            blockers: vec![RegionPairBlocker::Uncertain(reason)],
-                        });
+                        return self.uncertain_pair(pair, reason);
                     }
                 };
                 let mut retained = Vec::new();
