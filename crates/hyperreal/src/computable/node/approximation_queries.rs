@@ -142,6 +142,12 @@ impl Computable {
     /// An offset beyond the coarsest grid rounds a child sample at that grid.
     /// A reciprocal also panics if its divisor fails to separate on the usable
     /// grids or requires a finer divisor sample. Its probes use this same signal.
+    /// Square roots can transport the squared output grid through binary
+    /// offsets when an internal precision does not fit. A remaining
+    /// radicand demand below i32::MIN also panics before publication.
+    /// Direct roots of degrees three through nine transport offsets
+    /// similarly and can fall back to logarithmic reduction for a
+    /// positive radicand. That route has its own precision limits.
     /// Other kernels have their own precision limits. Large valid shifts
     /// can also request large integers. The underlying graph must satisfy each
     /// kernel's mathematical domain requirements.

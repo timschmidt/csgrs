@@ -173,6 +173,26 @@ fn sqrt_newton_word(previous: &BigInt, operand: &BigInt, shift: u32) -> Option<u
     Some(numerator.checked_div(previous)?.div_ceil(2))
 }
 
+/// Recover an integer root without guard bits when the usual working
+/// grid is unavailable. For d in 2..=9 let x = c * 2^(-d*p). Given
+/// a nonnegative integer A with |A - x| < 1, set m = floor(root_d(A)).
+/// Then x < A + 1 <= (m + 1)^d. For m >= 1, x > A - 1 >= (m - 1)^d.
+/// Thus m differs from root_d(x) by less than one unit, including
+/// when m is zero. A missing grid leaves the choice to the caller.
+/// A stopped sample is not a certificate. Integer rooting can allocate.
+fn root_on_output_grid(
+    signal: &Option<Signal>,
+    c: &Computable,
+    degree: u32,
+    p: Precision,
+) -> Option<BigInt> {
+    let sample = c.root_grid_sample(signal, degree, p)?;
+    if should_stop(signal) {
+        return Some(BigInt::zero());
+    }
+    Some(sample.nth_root(degree))
+}
+
 /// Approximate the nonnegative square root of an admitted nonnegative real c.
 /// On completed evaluation with representable internal precisions, the error
 /// is below one unit of 2^p. A retained Square child uses |child.approx(p)|
@@ -182,25 +202,27 @@ fn sqrt_newton_word(previous: &BigInt, operand: &BigInt, shift: u32) -> Option<u
 ///
 /// Use an integer-root seed when the planned msd/2-p is at most 59, and recursive
 /// Newton refinement above that threshold. The usual seed samples at 2*(p-4),
-/// takes an integer square root and rounds off four guard bits. If that checked
-/// precision calculation fails, use the older even-precision integer seed with
-/// 150 extra operand bits. A nonnegative seed operand fitting u128
-/// uses integer floor square root on that word. Each Newton step
-/// independently tries a checked word numerator before wide division.
-/// A wide numerator can still give a word-sized quotient. In that
-/// case halve the nonnegative quotient in a word so the cached
-/// result need not retain the allocation for a wider division.
-/// Both routes preserve the same integer rounding operation.
-/// The result-size estimate uses Rust's truncating msd/2, not a claim of an
-/// exact square-root binade for negative odd exponents.
+/// takes an integer square root and rounds off four guard bits. A
+/// nonnegative seed operand fitting u128 uses integer floor square root
+/// on that word. Each Newton step independently tries a checked word
+/// numerator before wide division. A wide numerator can still yield
+/// a word quotient. Halving that quotient in a word preserves rounding
+/// without retaining excess division capacity in the cache.
 ///
-/// Magnitude discovery can precede the explicit stop poll; c.msd uses c's own
-/// signal rather than the separate signal argument. That poll returns one as
-/// an interruption placeholder, while other paths delegate cancellation to
-/// children. No partial integer is a success receipt. Saturating/checked setup
-/// does not protect every later precision expression, recursion or allocation;
-/// negative raw radicands are not a typed domain error at this kernel boundary.
+/// Keep sampled exponents and planning arithmetic wide. Truncation of
+/// msd/2 is a size estimate, not an exact root binade for negative odd
+/// exponents. If a probe, seed or Newton grid falls outside the native
+/// range, sample the radicand on the squared output grid instead. A
+/// residual demand below i32::MIN after offset transport panics.
+///
+/// Magnitude probes and numerical children use the caller's signal.
+/// A stop can return an incomplete integer. The polls do not interrupt
+/// individual big-integer operations or bound allocation or total work.
+/// Negative raw radicands are outside this kernel's domain.
 fn sqrt(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
+    if should_stop(signal) {
+        return signed::ONE.deref().clone();
+    }
     // sqrt(x^2) is |x| even when x's sign is unresolved. Absolute value is
     // 1-Lipschitz, so applying it to one p-precision integer approximation
     // preserves the same one-unit error bound without evaluating x^2.
@@ -208,63 +230,73 @@ fn sqrt(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         return child.approx_signal(signal, p).abs();
     }
 
-    // Use a request-sized integer sqrt for moderate precision and recursive
-    // Newton refinement when the planned msd/2-p exceeds 59. Both paths use
-    // integer arithmetic.
-    let fp_prec: i32 = 59;
-    let fp_op_prec: i32 = 150;
-
-    let max_prec_needed = p.saturating_mul(2).saturating_sub(1);
+    let direct = || {
+        root_on_output_grid(signal, c, 2, p)
+            .expect("square-root radicand grid outside the available range")
+    };
+    let cutoff = 2 * i128::from(p) - 1;
     let (known_sign, planned_msd) = c.certified_sign_and_msd();
     if known_sign == Some(Sign::NoSign) {
         return Zero::zero();
     }
-    let msd = match planned_msd {
-        Some(Some(msd)) => msd,
-        _ => match c.msd(max_prec_needed) {
-            Some(msd) => msd,
-            None => {
-                let rough = c.approx_signal(signal, max_prec_needed);
-                if rough.is_zero() {
-                    return Zero::zero();
-                }
-                rough.magnitude().bits() as Precision - 1 + max_prec_needed
+    let msd = if let Some(Some(msd)) = planned_msd {
+        i128::from(msd)
+    } else {
+        let Ok(probe) = Precision::try_from(cutoff) else {
+            return direct();
+        };
+        if let Some(msd) = c.wide_msd(signal, probe) {
+            msd
+        } else {
+            if should_stop(signal) {
+                return signed::ONE.deref().clone();
             }
-        },
+            let rough = c.approx_signal(signal, probe);
+            if rough.is_zero() {
+                return Zero::zero();
+            }
+            msd_from_appr(probe, &rough)
+        }
     };
 
-    if msd <= max_prec_needed {
+    if msd <= cutoff {
         return Zero::zero();
     }
-
     if should_stop(signal) {
         return signed::ONE.deref().clone();
     }
 
     let result_msd = msd / 2;
-    let result_digits = result_msd - p;
-
-    if result_digits > fp_prec {
-        // Compute less precise approximation and use a Newton iter.
-        let appr_digits = result_digits / 2 + 6;
-        // This should be conservative.  Is fewer enough?
-        let appr_prec = result_msd - appr_digits;
-
+    let result_digits = result_msd - i128::from(p);
+    if result_digits > 59 {
+        // Check both grids before starting the recursive evaluation.
+        let coarse = result_msd - (result_digits / 2 + 6);
+        let Ok(prod_prec) = Precision::try_from(2 * coarse) else {
+            return direct();
+        };
+        let appr_prec = prod_prec / 2;
         let last_appr = sqrt(signal, c, appr_prec);
-        let prod_prec = 2 * appr_prec;
-
+        if should_stop(signal) {
+            return signed::ONE.deref().clone();
+        }
         let op_appr = c.approx_signal(signal, prod_prec);
+        if should_stop(signal) {
+            return signed::ONE.deref().clone();
+        }
 
         // Compute (last_appr * last_appr + op_appr)/(2 * last_appr),
         // adjusting the scale before division and rounding the final halving.
 
-        if let Ok(shift) = u32::try_from(appr_prec - p)
-            && let Some(result) = sqrt_newton_word(&last_appr, &op_appr, shift)
-        {
+        // For more than 59 digits the coarse request is strictly above p.
+        let shift = appr_prec.abs_diff(p);
+        if let Some(result) = sqrt_newton_word(&last_appr, &op_appr, shift) {
             return BigInt::from_biguint(Sign::Plus, super::node::grid_magnitude(result));
         }
         let prod_prec_scaled_numerator = (&last_appr * &last_appr) + op_appr;
-        let scaled_numerator = scale(prod_prec_scaled_numerator, appr_prec - p);
+        let scaled_numerator = scale(prod_prec_scaled_numerator, shift);
+        if should_stop(signal) {
+            return signed::ONE.deref().clone();
+        }
 
         let shifted_result = scaled_numerator / last_appr;
 
@@ -276,30 +308,19 @@ fn sqrt(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         // If A approximates 2^(2*g)*x within one, then floor(sqrt(A))
         // approximates 2^g*sqrt(x) within two, including near zero. Four
         // guard bits and final rounding therefore give error below 5/8 ulp.
-        // Size the integer root to this request. Retain the established seed
-        // below if the precision arithmetic cannot represent this request.
-        if let Some(op_prec) = p.checked_sub(4).and_then(|prec| prec.checked_mul(2)) {
-            let scaled_bi_appr = c.approx_signal(signal, op_prec);
-            if let Some(word) = scaled_bi_appr.to_u128() {
-                // The root fits in 64 bits. Add half a grid unit
-                // before dropping the four guard bits.
-                let rounded = (word.isqrt() + 8) >> 4;
-                return BigInt::from_biguint(Sign::Plus, super::node::grid_magnitude(rounded));
-            }
-            return scale(scaled_bi_appr.sqrt(), -4);
+        let Ok(op_prec) = Precision::try_from(2 * (i64::from(p) - 4)) else {
+            return direct();
+        };
+        let sample = c.approx_signal(signal, op_prec);
+        if should_stop(signal) {
+            return signed::ONE.deref().clone();
         }
-
-        // Use an approximation from the Num crate
-        // Make sure all precisions are even
-        let op_prec = (msd - fp_op_prec) & !1;
-        let working_prec = op_prec - fp_op_prec;
-
-        let scaled_bi_appr = c.approx_signal(signal, op_prec) << fp_op_prec;
-
-        let scaled_sqrt = scaled_bi_appr.sqrt();
-
-        let shift_count = working_prec / 2 - p;
-        shift(scaled_sqrt, shift_count)
+        if let Some(word) = sample.to_u128() {
+            // The root fits in 64 bits. Round off the four guard bits.
+            let rounded = (word.isqrt() + 8) >> 4;
+            return BigInt::from_biguint(Sign::Plus, super::node::grid_magnitude(rounded));
+        }
+        scale(sample.sqrt(), -4)
     }
 }
 
@@ -310,13 +331,13 @@ fn sqrt(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// at the guarded scale. Round their midpoint after removing four guard bits
 /// to achieve error below one unit of 2^p on completed evaluation.
 ///
-/// If the precision product cannot be represented, delegate to exp(ln(c)/degree).
-/// That fallback inherits logarithm's positive-domain requirement and the
-/// callees' precision/resource limits; it is not a proof of total behavior at
-/// extreme precisions. Negative odd roots belong to the checked Real symmetry
-/// wrapper, not this nonnegative kernel. There are no explicit stop polls
-/// around integer root/power arithmetic; child calls alone receive the signal,
-/// and a returned integer does not certify completion.
+/// If the guarded product falls outside the precision range, use a
+/// proved zero or transport offsets to sample the unguarded power
+/// directly. Only a remaining unavailable grid uses exp(ln(c)/degree).
+/// That route requires a positive child and inherits the logarithm's
+/// precision and work limits. Negative odd roots belong to Real's sign
+/// symmetry. Stop polls cannot interrupt a single integer operation.
+/// An interrupted integer carries no completion status.
 fn nth_root(signal: &Option<Signal>, c: &Computable, degree: u32, p: Precision) -> BigInt {
     // The only construction and deserialization paths validate this range.
     // Retain a release-mode guard because approximation kernels are the final
@@ -325,6 +346,10 @@ fn nth_root(signal: &Option<Signal>, c: &Computable, degree: u32, p: Precision) 
         (3..=Computable::MAX_DIRECT_NTH_ROOT_DEGREE).contains(&degree),
         "invalid direct nth-root degree {degree}"
     );
+
+    if should_stop(signal) {
+        return BigInt::zero();
+    }
 
     // Let t = root(c, degree) * 2^-p and z = t * 2^GUARD_BITS. Asking the
     // child for precision degree * (p - GUARD_BITS) produces an integer A
@@ -339,9 +364,14 @@ fn nth_root(signal: &Option<Signal>, c: &Computable, degree: u32, p: Precision) 
         .checked_sub(GUARD_BITS)
         .and_then(|precision| precision.checked_mul(Precision::try_from(degree).ok()?))
     else {
-        // The public bounded-degree constructor makes this reachable only for
-        // an extreme precision request. Avoid wrapping this precision product
-        // by delegating to exp/ln, which retains its own domain/resource limits.
+        if c.certified_sign_and_msd().0 == Some(Sign::NoSign) {
+            return BigInt::zero();
+        }
+        if let Some(root) = root_on_output_grid(signal, c, degree, p) {
+            return root;
+        }
+        // A finer untransportable demand can still have a symbolic
+        // logarithmic reduction. Retain that route for positive inputs.
         return c
             .clone()
             .ln()
@@ -353,13 +383,16 @@ fn nth_root(signal: &Option<Signal>, c: &Computable, degree: u32, p: Precision) 
     };
 
     let approximation = c.approx_signal(signal, child_precision);
-    if approximation <= BigInt::one() {
+    if should_stop(signal) || approximation <= BigInt::one() {
         return BigInt::zero();
     }
 
     let lower_power = approximation.magnitude() - BigUint::one();
     let upper_power = approximation.magnitude() + BigUint::one();
     let lower = lower_power.nth_root(degree);
+    if should_stop(signal) {
+        return BigInt::zero();
+    }
     let mut upper = upper_power.nth_root(degree);
     if upper.pow(degree) < upper_power {
         upper += BigUint::one();

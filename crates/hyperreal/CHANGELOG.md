@@ -4,6 +4,13 @@
 
 ### Certified enclosures
 
+- Preserve nonnegative roots across extreme binary scales. The
+  square-root evaluator keeps magnitude estimates wide, checks the
+  Newton grids before recursion and honors the caller's stop signal
+  during magnitude discovery. Direct roots through degree nine can
+  move binary offsets into the requested grid. A proved zero no
+  longer needs a logarithm. Some unrepresentable native demands
+  still panic, and integer operations have no total resource bound.
 - Evaluate fitting integer shifts, square-root seeds and Newton
   steps with checked word arithmetic. A fresh kernel sample can
   move into the cache when both neighboring grid integers fit in

@@ -31,6 +31,31 @@ impl Computable {
         }
     }
 
+    /// Sample the radicand in units of `2^(degree*p)` for a direct root
+    /// of degree 2 through 9. Move leading binary offsets into the grid
+    /// before converting to a native child request. A grid above i32::MAX
+    /// uses a sample there and nearest rounding, leaving less than half
+    /// a unit of inherited error plus at most half a unit of rounding.
+    /// Return None if the grid remains below i32::MIN or the offset sum
+    /// exceeds i64. This is a planning failure, never evidence of zero.
+    /// The caller checks interruption. Child work remains unbounded.
+    pub(super) fn root_grid_sample(
+        &self,
+        signal: &Option<Signal>,
+        degree: u32,
+        p: Precision,
+    ) -> Option<BigInt> {
+        let mut child = self;
+        let mut grid = i64::from(degree) * i64::from(p);
+        while let Approximation::Offset(inner, offset) = &child.internal.approximation {
+            grid = grid.checked_sub(i64::from(*offset))?;
+            child = inner;
+        }
+        let precision = Precision::try_from(grid.min(i64::from(Precision::MAX))).ok()?;
+        let sample = child.approx_signal(signal, precision);
+        Some(scale(sample, i64::from(precision) - grid))
+    }
+
     /// Borrow the immediate child of a retained Square node, otherwise return None.
     /// This syntactic inspection performs no refinement or algebraic recognition;
     /// a product of equal children or a square-valued expression need not match.

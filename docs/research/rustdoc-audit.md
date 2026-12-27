@@ -65874,6 +65874,92 @@ Local evidence branch `rustdoc-sqrt-seed-20261227` at
 `docs/evidence/2026-12-27-sqrt-seed`
 (540 files, 3,514,493 bytes, digest `b09033d8f64ddb68fff41c0d0547b6dc5dccb8b83e21117c66d8c95a28f1614e`).
 
+## Extreme root precision (27 December 2026)
+
+Reviewed the full exponential and root kernel source and the changed
+sections of its node, approximation and regression owners at
+`1c2e7523b` and on the resulting tree. Followed integer precision
+transport, the bound and numeric caches, sign shortcuts, stop handles
+and the callers in retained native expressions. P1, P4–P6, P10,
+P35–P37 apply.
+
+- `crates/hyperreal/src/computable/approximation/exp_sqrt.rs`
+- `crates/hyperreal/src/computable/approximation/precision_tests.rs`
+- `crates/hyperreal/src/computable/node/approximation_queries.rs`
+- `crates/hyperreal/src/computable/node/roots_inverse_hyperbolic.rs`
+
+**Reproduction.** The square root of `2^i32::MIN` on grid
+`p = i32::MIN / 2` must have sample one. A saturated zero cutoff
+gave zero. An entry-cancelled square root of atan(1/2) refined and
+cached the child despite the outer stop. At the coarsest precision
+a direct cube root attempted a reciprocal of zero during logarithmic
+reduction. A cube root of `2^(3*(p+1))` stored with three binary
+offsets panicked on the translated operand grid instead of returning
+two. Retained all four witnesses.
+
+**Correction.** Keep the square-root cutoff, sampled leading exponent,
+digit count and Newton planning wide. Validate the doubled coarse
+precision before recursion and use the positive grid gap for the
+numerator shift. Magnitude sampling uses the caller's signal. Poll
+at entry, after recursive and child sampling and before wide division.
+Do not publish an interrupted result while the stop remains asserted.
+
+If the guarded grid cannot be formed, transport leading offsets in
+the radicand request `degree*p` before narrowing. For a nonnegative
+sample A within one of x, put m = floor(root(A)). Then
+`x < A + 1 <= (m + 1)^degree` and, for positive m,
+`x > A - 1 >= (m - 1)^degree`. This gives the required strict unit
+bound without guard bits. No retained recipe is rewritten. Direct
+roots of degrees 3–9 also recognize proved zero on this route.
+
+A square-root operand grid that remains too fine can still panic
+through the native integer API. Checked that such failure leaves
+the root uncached and a modest retry succeeds. The residual higher
+root logarithmic route requires positivity. Individual large integer
+operations cannot be interrupted by a poll. No total work or
+allocation bound follows. The exponential and expm1 series still
+have distinct stop and range reduction behavior.
+
+**Evidence.** Added eight tests including 4,680 independently
+bracketed square-root cases with coarsening, seven exact extreme
+grids, wide cached exponents and cancellation. Covered zero and
+offsets at both precision endpoints and 28 fractional inputs with
+stop and retry across degrees 3–9. Thirteen optimized tests passed,
+including 678 directed square-root and 546 nearest-reference higher
+root MPFR comparisons. A separate serde client checked 35 fresh
+and repeated queries and unchanged recipes, matching between native
+and WASI. The [cost review](feature-tradeoffs.md#extreme-root-precision-27-december-2026)
+includes slower cold queries and both solver layouts.
+
+Passed 1,202 Hyperreal unit tests with four existing multi-billion-bit
+cases ignored, 20 scalar integrations, 357 Hypersolve tests including
+the fresh-process chamfer, 237 Hypercurve tests, 29 limit, lattice
+and interval tests and 70 doctests. Passed 32 focused Rust 1.95
+and nine WASI consumer tests, a WASI scalar library check, formatting
+and all-target all-feature Clippy with warnings denied for Hyperreal
+and Hypersolve. All-feature checks reached Hypercurve, Hyperpath,
+Hyperbrep and csgrs with two pre-existing unused documentation
+dependency warnings.
+
+Checked 10,161 declarations, 2,811 fields, re-exports, derived
+methods and links in public and private library builds plus three
+test views. Checked binary docs separately despite Cargo's output
+name warning. Matched 2,176 native, 1,304 MSRV and 236 WASI test
+registrations with documented expansions. Detected all eight test
+comment removals on scratch copies. Across 3,517 Rust files the
+scan found 1,253 documented locals, 101,215/103,006 literal
+declarations, 1,788 inner docs and three README inclusions.
+Refreshed shifted rows in `interval-inventory.tsv` with 4,878 local
+candidates and 3,526 unchanged external and historical rows.
+Verified 115 integration digests, 14 inventory tests, scope, fields,
+properties, archive and repository budget. Full workflow checks were
+waived. Whole-repository semantic and configuration review remains open.
+
+Local evidence branch `rustdoc-root-plan-20261227` at
+`5552b77b55e9d9d7d5a8156fac017c6616f4b9ca` retains
+`docs/evidence/2026-12-27-root-plan`
+(237 files, 1,339,843 bytes, digest `81bb4bd875181573f6d0742029c79789461641ae843f4fd8d66d4a3aea77ff72`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65899,11 +65985,13 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
+Follow [extreme root precision](#extreme-root-precision-27-december-2026)
+into the residual logarithmic reduction, the exp and expm1
+cancellation paths, guard limits and atomic signal transitions
+during integer division. Recheck small-grid latency.
 Follow [cold square-root enclosures](#cold-square-root-enclosures-27-december-2026)
-into direct integer reads, linear-frame publication, wider centers
-and nested cold kernels. Check extreme precision subtraction in
-Newton planning and cancellation before wide division. Revisit
-the measured cost of warm negative-scale lookups.
+into direct integer reads, linear-frame publication, wider centers,
+nested cold kernels and the cost of warm negative-scale lookups.
 Follow [ordered-field storage](#ordered-field-storage-27-december-2026)
 into coefficient clones, shared field allocations, remaining real Sturm
 rows and cancellation during cold selected-fiber replay. Check which

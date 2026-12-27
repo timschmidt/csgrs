@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Extreme root precision (27 December 2026)
+
+**Keep the wider planning arithmetic and cancellation checks.**
+The [root audit](rustdoc-audit.md#extreme-root-precision-27-december-2026)
+found a cached zero in place of one, child refinement after an
+entry stop and two higher-root panics on valid inputs at
+`1c2e7523b`. Binary offsets can make the required operand grid
+representable even when the original exponent product is outside
+i32. Retain those offsets in the expression. This fix adds no
+global precision, work or memory guarantee.
+
+The ordinary release probes matched on 18 square-root records,
+21 degree-three through degree-nine integer records, 28 serialized
+enclosure records and 42 selected-sign outcomes with work and
+dispatch. Measured allocation counts and requested bytes matched,
+including peak additional live bytes and bytes live at return in
+the two cold probes. The first use of process-wide constants can
+affect individual readings. These probes exclude stack, allocator
+overhead and external memory.
+
+Eight alternating pairs on CPU 15 compared medians of 101 batches.
+Positive changes mean slower execution. Each batch checked eight
+new cold values, 32 warm reads or three signs. Both versions ran
+the same allocator instrumentation.
+
+| Workload | Default link | Eight shuffled link pairs |
+| --- | ---: | ---: |
+| Cold √5 enclosure, 16–4,096 bits | +0.80% to +4.02% | Unmeasured |
+| Cold √5 integer, same grids | +0.76% to +3.27% | Unmeasured |
+| Cold roots of 5, degrees 3–9 at 16, 64 and 512 bits | −8.16% to −1.23% | Unmeasured |
+| Warm √5 and −3√5 enclosures | −3.47% to +0.68% | −1.98% to +2.00% |
+| Selected signs | −2.77% to +0.24% | +0.14% to +2.90% |
+
+The square-root slowdown is a cost of the retained correction on
+this build. Timing differences across layouts preclude a general
+speed claim. The cold square-root, warm enclosure and sign probes
+each grew 4,080 bytes. The higher-root probe grew 4,120 bytes.
+These are development executables. Recheck common small-grid
+latency together with interruption behavior before changing the
+precision planner again.
+
 ### Cold square-root enclosures (27 December 2026)
 
 **Keep the cold refusal fix.** The [regression](rustdoc-audit.md#cold-square-root-enclosures-27-december-2026)

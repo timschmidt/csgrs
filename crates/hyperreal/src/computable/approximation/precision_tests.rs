@@ -2,6 +2,174 @@
 
 use super::*;
 
+/// A grid below the native radicand range can still be exact after
+/// transporting a retained binary offset. Exercise both ends of the
+/// root precision range with small integers and verify reuse.
+#[test]
+fn square_root_extreme_offset_grids() {
+    for (n, offsets, p, expected) in [
+        (1, vec![i32::MIN], i32::MIN / 2, 1),
+        (4, vec![i32::MIN], i32::MIN / 2, 2),
+        (9, vec![i32::MIN], i32::MIN / 2 - 6, 192),
+        (18, vec![i32::MIN + 1], i32::MIN / 2 - 3, 48),
+        (25, vec![i32::MIN, i32::MIN], i32::MIN, 5),
+        (8, vec![i32::MAX], i32::MAX / 2 + 1, 2),
+        (9, vec![i32::MAX, i32::MAX], i32::MAX, 3),
+    ] {
+        let mut input = Computable::integer(n.into());
+        for offset in offsets {
+            input = raw(Approximation::Offset(input, offset));
+        }
+        let root = raw(Approximation::Sqrt(input));
+        assert_eq!(root.approx(p), BigInt::from(expected), "{n} at {p}");
+        assert_eq!(root.internal.cache_snapshot(), Some((p, expected.into())));
+        assert_eq!(root.approx(p), BigInt::from(expected));
+    }
+}
+
+/// Stopping a root query must not initiate magnitude refinement on
+/// an unflagged child. On retry, 0.46 < atan(1/2) < 0.47 by the
+/// alternating series, so its square root is between 173 and 176
+/// units on the requested grid.
+#[test]
+fn square_root_probe_respects_outer_cancellation() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let angle = raw(Approximation::AtanRational(
+        Rational::fraction(1, 2).unwrap(),
+    ));
+    let root = raw(Approximation::Sqrt(angle.clone()));
+    let stop = Some(Arc::new(AtomicBool::new(true)));
+    let _ = root.approx_signal(&stop, -8);
+    assert!(root.internal.cache_snapshot().is_none());
+    assert!(angle.internal.cache_snapshot().is_none());
+    let sample = root.approx(-8);
+    assert!(sample >= 173.into() && sample <= 176.into());
+}
+
+/// For n × 2^(2p + k), the target in root-grid units is sqrt(n × 2^k).
+/// Bound it strictly between the neighboring integers by squaring,
+/// including fractional radicands, near squares and the seed boundary.
+/// A second, coarser query must retain the same fine cache entry.
+#[test]
+fn square_root_boundary_brackets_survive_coarsening() {
+    for p in [
+        i32::MIN / 2 - 1,
+        i32::MIN / 2,
+        i32::MIN / 2 + 1,
+        i32::MIN / 2 + 3,
+        i32::MIN / 2 + 4,
+        i32::MAX / 2,
+        i32::MAX / 2 + 1,
+        i32::MAX / 2 + 2,
+    ] {
+        for k in -4_i32..=4 {
+            for n in 1..=65 {
+                let base = Computable::integer(n.into());
+                let scaled = raw(Approximation::Offset(base, p));
+                let input = raw(Approximation::Offset(scaled, p + k));
+                let root = raw(Approximation::Sqrt(input));
+                let first = root.approx(p);
+                for (gap, sample) in [(0, first.clone()), (1, root.approx(p + 1))] {
+                    let y = sample.to_i64().unwrap();
+                    let power = k - 2 * gap;
+                    let value = i64::from(n) << power.max(0);
+                    let divisor = 1_i64 << (-power).max(0);
+                    assert!(y >= 0 && (y == 0 || (y - 1).pow(2) * divisor < value));
+                    assert!(value < (y + 1).pow(2) * divisor);
+                }
+                assert_eq!(root.internal.cache_snapshot(), Some((p, first)));
+            }
+        }
+    }
+}
+
+/// The finest request for an unscaled unit would overflow the old
+/// digit count and requires a Newton operand below the native grid.
+/// Decline before starting a huge recursive sample. A modest retry
+/// must still produce the exact integer on the requested grid.
+#[test]
+fn square_root_unrepresentable_grid_preserves_retry() {
+    let root = raw(Approximation::Sqrt(Computable::one()));
+    assert!(std::panic::catch_unwind(|| root.approx(i32::MIN)).is_err());
+    assert!(root.internal.cache_snapshot().is_none());
+    assert_eq!(root.approx(-8), BigInt::from(256));
+    assert_eq!(root.approx(0), BigInt::one());
+}
+
+/// A retained radicand sample at the coarsest native precision
+/// may have a wider exponent. Refinement must use that exponent
+/// when selecting the seed, including on a fresh second root.
+#[test]
+fn square_root_wide_sample_exponent() {
+    let source = raw(Approximation::Offset(
+        Computable::integer(8.into()),
+        i32::MAX,
+    ));
+    assert_eq!(source.approx(i32::MAX), BigInt::from(8));
+    for extra in [0, 1, 10, 58, 59, 60, 120] {
+        let p = i32::MAX / 2 + 1 - extra;
+        let root = raw(Approximation::Sqrt(source.clone()));
+        assert_eq!(root.approx(p), BigInt::from(2) << extra);
+    }
+}
+
+/// Zero has an exact principal root on every grid. The extreme
+/// precision branch must not attempt a logarithm of zero.
+#[test]
+fn direct_nth_root_zero_on_extreme_grids() {
+    for degree in 3..=Computable::MAX_DIRECT_NTH_ROOT_DEGREE {
+        for p in [i32::MAX, i32::MIN] {
+            let root = Computable::zero().nth_root(degree);
+            assert_eq!(root.approx(p), BigInt::zero());
+            assert_eq!(root.internal.cache_snapshot(), Some((p, BigInt::zero())));
+        }
+    }
+}
+
+/// The degree-th root of 2^(degree*(p+1)) has sample two.
+/// Keep the exponent split into representable offsets and check
+/// the native precision endpoints without building a huge integer.
+#[test]
+fn direct_nth_root_offset_transport() {
+    for degree in 3..=Computable::MAX_DIRECT_NTH_ROOT_DEGREE {
+        for p in [i32::MAX, i32::MIN] {
+            let mut source = Computable::integer((1_u32 << degree).into());
+            for _ in 0..degree {
+                source = raw(Approximation::Offset(source, p));
+            }
+            let root = source.nth_root(degree);
+            assert_eq!(root.approx(p), BigInt::from(2), "degree {degree} at {p}");
+            assert_eq!(root.approx(p), BigInt::from(2));
+        }
+    }
+}
+
+/// On an extreme grid, test both sides of a perfect power and
+/// fractional radicands. An entry stop must leave both the root and
+/// the sampled integer's enclosing offset unpublished before retry.
+#[test]
+fn direct_nth_root_fractional_brackets_after_stop() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let stop = Some(Arc::new(AtomicBool::new(true)));
+    for degree in 3..=Computable::MAX_DIRECT_NTH_ROOT_DEGREE {
+        let p = i32::MIN;
+        let power = 2_i64.pow(degree + 1);
+        for n in [1_i64, power - 1, power, power + 1] {
+            let mut source = raw(Approximation::Offset(Computable::integer(n.into()), -1));
+            for _ in 0..degree {
+                source = raw(Approximation::Offset(source, p));
+            }
+            let root = source.clone().nth_root(degree);
+            let _ = root.approx_signal(&stop, p);
+            assert!(root.internal.cache_snapshot().is_none());
+            assert!(source.internal.cache_snapshot().is_none());
+            let y = root.approx(p).to_i64().unwrap();
+            assert!(y >= 0 && (y == 0 || 2 * (y - 1).pow(degree) < n));
+            assert!(n < 2 * (y + 1).pow(degree));
+        }
+    }
+}
+
 /// Compare the word Newton step with exact, unbounded quotient
 /// arithmetic. Exercise an odd quotient, overflow in each intermediate
 /// and both sides of the final shift boundary. A decline must leave
