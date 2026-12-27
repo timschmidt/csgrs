@@ -2534,16 +2534,23 @@ pub(super) fn selected_fiber_rebind_incidence(
 /// there and crosses its isolator. Every identity test and authority rebind is
 /// STRICT because this equation becomes construction evidence for a later
 /// product-box proof.
+/// A refused incidence copy or square-root grid stops deflation.
 pub(super) fn selected_fiber_simple_parameter(
     parameter: &BezierAlgebraicSelectedFiberParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicSelectedFiberParameter2>> {
     let strict = policy.strict_counterpart();
-    let mut incidence = parameter.data.authority.data.incidence.clone();
+    let mut incidence = decided!(
+        crate::storage::copy_bivariate(&parameter.data.authority.data.incidence),
+        Ok
+    );
     // Norm projections commonly duplicate every factor. Peeling an exact
     // bivariate square preserves the complete root set and avoids asking the
     // local Sturm engine to rediscover that structural multiplicity.
-    while let Some(square_root) = bivariate_exact_square_root(&incidence) {
+    while let Some(square_root) = decided!(
+        coefficient_storage(bivariate_exact_square_root(&incidence)),
+        Ok
+    ) {
         let old_count = incidence
             .coefficients
             .iter()
@@ -2600,6 +2607,7 @@ pub(super) fn selected_fiber_simple_parameter(
 /// on all three coordinate-face pairs then give a Poincare--Miranda existence
 /// proof. A strict Bernstein sign on the complete box instead proves the
 /// selected tuple is not a root.
+/// A refused slice table stops the box test before further refinement.
 pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
     source: &BezierAlgebraicSelectedFiberParameter2,
     image: &BezierAlgebraicSelectedFiberParameter2,
@@ -2695,8 +2703,10 @@ pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
         if trivariate_unit_cube_strict_bernstein_sign(restricted.clone(), &strict)?.is_some() {
             return Ok(Classification::Decided(false));
         }
-        let Some((coefficients, [0, 1])) = trivariate_axis_bivariate_coefficients(&restricted, 2)
-        else {
+        let Some((coefficients, [0, 1])) = decided!(
+            coefficient_storage(trivariate_axis_bivariate_coefficients(&restricted, 2)),
+            Ok
+        ) else {
             steps = next_steps(steps)?;
             continue;
         };
@@ -2761,6 +2771,7 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants(
 /// and test the first nonzero subresultant in the image variable. A known incidence
 /// binds source and image directly. Otherwise use the image’s base-dependent equation.
 /// A refused subresultant table stops the sequence at the current order.
+/// This also applies to axis slicing and reconstruction of the selected GCD.
 /// No later coefficient can certify this pair after a resource failure.
 pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_strict(
     source: &BezierAlgebraicSelectedFiberParameter2,
@@ -2789,7 +2800,7 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
     let specialize_degree = |polynomial: &TrivariatePolynomial|
      -> CurveResult<Classification<Option<TrivariatePolynomial>>> {
         let Some((mut coefficients, [0, 1])) =
-            trivariate_axis_bivariate_coefficients(polynomial, 2)
+            decided!(coefficient_storage(trivariate_axis_bivariate_coefficients(polynomial, 2)), Ok)
         else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -2819,7 +2830,7 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
                 Ok(Classification::Decided(None))
             }
             Classification::Decided(_) => Ok(Classification::Decided(
-                trivariate_from_axis_bivariate_coefficients(&coefficients, 2, [0, 1]),
+                decided!(coefficient_storage(trivariate_from_axis_bivariate_coefficients(&coefficients, 2, [0, 1])), Ok),
             )),
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
@@ -2850,14 +2861,19 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
         // it cannot vanish at the selected pair.
         return Ok(Classification::Decided(false));
     }
-    let Some((image_coefficients, [0, 1])) =
-        trivariate_axis_bivariate_coefficients(&image_incidence, 2)
-    else {
+    let Some((image_coefficients, [0, 1])) = decided!(
+        coefficient_storage(trivariate_axis_bivariate_coefficients(&image_incidence, 2)),
+        Ok
+    ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let Some((projected_coefficients, [0, 1])) =
-        trivariate_axis_bivariate_coefficients(&projected_incidence, 2)
-    else {
+    let Some((projected_coefficients, [0, 1])) = decided!(
+        coefficient_storage(trivariate_axis_bivariate_coefficients(
+            &projected_incidence,
+            2
+        )),
+        Ok
+    ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     let retained_root =
@@ -2923,8 +2939,14 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
             }
             continue;
         }
-        let Some(gcd) = trivariate_from_axis_bivariate_coefficients(&coefficients, 2, [0, 1])
-        else {
+        let Some(gcd) = decided!(
+            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+                &coefficients,
+                2,
+                [0, 1]
+            )),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         #[cfg(feature = "dispatch-trace")]

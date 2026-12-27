@@ -166,31 +166,33 @@ fn bivariate_square_root_add_term(
 ///
 /// Each step cancels the leading residual term. Success requires the
 /// entire residual to vanish under strict sign checks. Odd degrees,
-/// failed scalar operations, unresolved signs or a refused coefficient
-/// grid can all return `None`. This is a sufficient square test.
+/// failed scalar operations and unresolved signs give `Ok(None)`. This is
+/// a sufficient square test. A refused residual or root grid stops the
+/// proof with an error, including for the constant zero result.
 #[cold]
 #[inline(never)]
 pub fn bivariate_exact_square_root(
     polynomial: &BivariatePolynomial,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, std::collections::TryReserveError> {
+    let Some(metadata) = bivariate_exact_nonzero_metadata(polynomial) else {
+        return Ok(None);
+    };
     let Some((first_degree, second_degree, leading_first, leading_second, leading_square)) =
-        bivariate_exact_nonzero_metadata(polynomial)?
+        metadata
     else {
-        return Some(BivariatePolynomial::new(vec![vec![Real::zero()]]));
+        return Ok(Some(BivariatePolynomial::new(independent_zero_grid(1, 1)?)));
     };
     if !first_degree.is_multiple_of(2)
         || !second_degree.is_multiple_of(2)
         || !leading_first.is_multiple_of(2)
         || !leading_second.is_multiple_of(2)
     {
-        return None;
+        return Ok(None);
     }
     let root_first_count = first_degree / 2 + 1;
     let root_second_count = second_degree / 2 + 1;
-    let mut residual = BivariatePolynomial::new(try_zero_bivariate_coefficients(
-        first_degree + 1,
-        second_degree + 1,
-    )?);
+    let mut residual =
+        BivariatePolynomial::new(independent_zero_grid(first_degree + 1, second_degree + 1)?);
     for (target, source) in residual
         .coefficients
         .iter_mut()
@@ -200,10 +202,29 @@ pub fn bivariate_exact_square_root(
             *target = source.clone();
         }
     }
-    let mut root = BivariatePolynomial::new(try_zero_bivariate_coefficients(
-        root_first_count,
-        root_second_count,
-    )?);
+    let root =
+        BivariatePolynomial::new(independent_zero_grid(root_first_count, root_second_count)?);
+    Ok(cancel_square_terms(
+        residual,
+        root,
+        leading_first,
+        leading_second,
+        leading_square,
+    ))
+}
+
+/// Cancel the square from its leading term down in the preallocated
+/// grids. Each new term consumes a distinct root slot. Reject an
+/// unproved scalar operation, a repeated slot or any nonzero remainder.
+fn cancel_square_terms(
+    mut residual: BivariatePolynomial,
+    mut root: BivariatePolynomial,
+    leading_first: usize,
+    leading_second: usize,
+    leading_square: Real,
+) -> Option<BivariatePolynomial> {
+    let root_first_count = root.coefficients.len();
+    let root_second_count = root.coefficients[0].len();
     let leading = leading_square.clone().sqrt().ok()?;
     if strict_real_sign(&(&leading * &leading - leading_square))? != RealSign::Zero {
         return None;
@@ -1238,7 +1259,7 @@ mod tests {
     fn square_roots_and_bilinear_factors_reproduce_the_input() {
         let base = BivariatePolynomial::new(vec![vec![r(1), r(2)], vec![r(3)]]);
         let square = bivariate_multiply(&base, &base);
-        let root = bivariate_exact_square_root(&square).unwrap();
+        let root = bivariate_exact_square_root(&square).unwrap().unwrap();
         let (s, t) = (r(2), r(-5));
         let value = bivariate_evaluate_exact(&base, &s, &t);
         assert_eq!(
@@ -1250,6 +1271,7 @@ mod tests {
                 &square,
                 &BivariatePolynomial::new(vec![vec![r(1)]])
             ))
+            .unwrap()
             .is_none()
         );
 

@@ -2749,6 +2749,7 @@ pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
 /// the eliminant vanishes, test the selected fiber itself to distinguish
 /// a whole component from conjugate degeneracy. Isolated candidates still
 /// require replay in the original equation.
+/// A refused linear slice precludes a general projection retry.
 pub(super) fn selected_trivariate_third_axis_parameters_bounded(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -2804,13 +2805,16 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
             .cloned()
             .map(BivariatePolynomial::new)
     } else {
-        trivariate_linear_axis_coefficients(polynomial, 0)
-            .and_then(|(constant, linear, remaining)| {
-                (remaining == [1, 2]).then_some((constant, linear))
-            })
-            .and_then(|(constant, linear)| {
-                bivariate_linear_root_resultant(&constant, &linear, &first_defining)
-            })
+        decided!(
+            coefficient_storage(trivariate_linear_axis_coefficients(polynomial, 0)),
+            Ok
+        )
+        .and_then(|(constant, linear, remaining)| {
+            (remaining == [1, 2]).then_some((constant, linear))
+        })
+        .and_then(|(constant, linear)| {
+            bivariate_linear_root_resultant(&constant, &linear, &first_defining)
+        })
     };
     let first_projection = if let Some(projection) = direct_first_projection {
         projection

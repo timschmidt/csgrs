@@ -158,7 +158,7 @@ use hypersolve::trivariate_arithmetic::{
     trivariate_reduce_axis_mod_defining, trivariate_restrict_to_box_bounds,
     trivariate_specialize_axis_bivariate, trivariate_substitute_affine_axis,
     trivariate_substitute_product_axis, trivariate_substitute_sum_axis,
-    try_zero_trivariate_coefficients,
+    zero_trivariate_coefficients,
 };
 use std::borrow::Cow;
 use std::ops::ControlFlow;
@@ -7817,6 +7817,7 @@ fn selected_pair_square_root_expression_third_axis_parameters_from_projection(
 /// certified zero is necessarily the represented parameter triple.  This is
 /// a division-free fast authority for transverse roots; multiple roots fall
 /// through to the general exact signer.
+/// A refused axis grid returns a storage error without a box verdict.
 fn projected_selected_trivariate_candidate_has_box_root(
     incidence: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -7832,7 +7833,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
             third @ BezierParameter2::Algebraic(_),
         ) => {
             let Some((incidence, [1, 2])) =
-                trivariate_specialize_axis_bivariate(incidence, 0, first)
+                trivariate_specialize_axis_bivariate(incidence, 0, first)?
             else {
                 return Ok(false);
             };
@@ -7854,7 +7855,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
             third @ BezierParameter2::Algebraic(_),
         ) => {
             let Some((incidence, [0, 2])) =
-                trivariate_specialize_axis_bivariate(incidence, 1, second)
+                trivariate_specialize_axis_bivariate(incidence, 1, second)?
             else {
                 return Ok(false);
             };
@@ -7876,7 +7877,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
             BezierParameter2::Exact(third),
         ) => {
             let Some((incidence, [0, 1])) =
-                trivariate_specialize_axis_bivariate(incidence, 2, third)
+                trivariate_specialize_axis_bivariate(incidence, 2, third)?
             else {
                 return Ok(false);
             };
@@ -7887,7 +7888,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
         }
         (BezierParameter2::Exact(first), BezierParameter2::Exact(second), third) => {
             let Some((incidence, [1, 2])) =
-                trivariate_specialize_axis_bivariate(incidence, 0, first)
+                trivariate_specialize_axis_bivariate(incidence, 0, first)?
             else {
                 return Ok(false);
             };
@@ -7902,7 +7903,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
         }
         (first, BezierParameter2::Exact(second), BezierParameter2::Exact(third)) => {
             let Some((incidence, [0, 2])) =
-                trivariate_specialize_axis_bivariate(incidence, 1, second)
+                trivariate_specialize_axis_bivariate(incidence, 1, second)?
             else {
                 return Ok(false);
             };
@@ -7917,7 +7918,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
         }
         (BezierParameter2::Exact(first), second, BezierParameter2::Exact(third)) => {
             let Some((incidence, [1, 2])) =
-                trivariate_specialize_axis_bivariate(incidence, 0, first)
+                trivariate_specialize_axis_bivariate(incidence, 0, first)?
             else {
                 return Ok(false);
             };
@@ -7992,7 +7993,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
 
         let restricted = trivariate_restrict_to_parameter_box(incidence, &first, &second, &third);
         let Some((third_coefficients, remaining)) =
-            trivariate_axis_bivariate_coefficients(&restricted, 2)
+            trivariate_axis_bivariate_coefficients(&restricted, 2)?
         else {
             continue;
         };
@@ -8197,6 +8198,7 @@ fn projected_selected_trivariate_candidate_has_subresultant_root(
 /// Trim leading terms that vanish on the selected pair and use the resultant to exclude
 /// disjoint fibers. Correlate the candidate with the first surviving subresultant. Retry
 /// a degree limit without the initial cap and propagate unresolved predicates.
+/// A refused slice or reconstruction grid stops the subresultant search.
 fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_limit(
     projected_incidence: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -8220,9 +8222,13 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
     // Remove target-axis coefficients that vanish only in the selected pair
     // field. Retaining their globally nonzero conjugate values would give the
     // symbolic subresultant the wrong specialized degree.
-    let Some((mut target_coefficients, [0, 1])) =
-        trivariate_axis_bivariate_coefficients(projected_incidence, 2)
-    else {
+    let Some((mut target_coefficients, [0, 1])) = decided!(
+        coefficient_storage(trivariate_axis_bivariate_coefficients(
+            projected_incidence,
+            2
+        )),
+        Ok
+    ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     while let Some(coefficient) = target_coefficients.last() {
@@ -8239,9 +8245,14 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
             }
         }
     }
-    let Some(projected_incidence) =
-        trivariate_from_axis_bivariate_coefficients(&target_coefficients, 2, [0, 1])
-    else {
+    let Some(projected_incidence) = decided!(
+        coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+            &target_coefficients,
+            2,
+            [0, 1]
+        )),
+        Ok
+    ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     let constraint = decided!(
@@ -8382,9 +8393,14 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
             }
             continue;
         }
-        let Some(gcd) =
-            trivariate_from_axis_bivariate_coefficients(&report.coefficients, 2, [0, 1])
-        else {
+        let Some(gcd) = decided!(
+            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+                &report.coefficients,
+                2,
+                [0, 1]
+            )),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         if projected_selected_trivariate_candidate_has_box_root(

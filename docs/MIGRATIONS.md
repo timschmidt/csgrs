@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Tensor axis division and square proofs (2026-12-27)
+
+Match `AxisFactorError` from `trivariate_divide_linear_axis_factor`
+before inspecting the optional quotient. Only `Ok(None)` permits
+`trivariate_normalize_and_divide_linear_axis_factor` to remove shared
+content and try again. A failed proof can leave divisibility open.
+Retry a resource failure from the original tensor and factor.
+
+Handle `TryReserveError` first when slicing, specializing or rebuilding
+an axis with `trivariate_axis_bivariate_coefficients`,
+`trivariate_linear_axis_coefficients`, `trivariate_specialize_axis_bivariate`
+or `trivariate_from_axis_bivariate_coefficients`. The same applies to
+`bivariate_exact_square_root`. The inner option retains each operation's
+geometric or algebraic decline. Use `zero_trivariate_coefficients`
+in place of `try_zero_trivariate_coefficients` and handle the reservation
+result directly.
+
 ## Common components and diagonal division (2026-12-27)
 
 Match the `Classification` returned by `divide_bivariate_system_component`

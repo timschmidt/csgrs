@@ -61834,6 +61834,99 @@ Local evidence branch `rustdoc-deflation-20261227` at
 `docs/evidence/2026-12-27-deflation`
 (120 files, 622,490 bytes, digest `08706e5c9a51bb4069ed9f2a42e5f93f7894323860acbe1ae4d4c8f2738efe27`).
 
+## Tensor axis division and square proofs (27 December 2026)
+
+On `94f0606c3` the tensor normalizer could return a different exact
+factor and quotient after a refused allocation. Checked P5–6, P8–11,
+P14, P17–20 and P35–37 for finite ragged coefficient grids, stored
+axis powers, linear factors with bivariate coefficients, quadratic
+discriminants and repeated cubic factors. See `docs/MIGRATIONS.md` for
+the seven changed signatures. The direct-call inventory found 87
+existing uses across tracked Rust files and six additional test uses.
+All callers use the current interfaces.
+
+### Source and consumer review
+
+Read `crates/hypersolve/src/trivariate_arithmetic.rs` throughout.
+A slice records ascending powers and retains zero padding on both
+remaining axes. A stored extent of two permits a vanishing slope.
+Reconstruction accepts either retained axis order and requires at
+least one stored scalar. It preserves stored extents. The general
+tensor constructor separately trims structurally zero tails.
+
+For a divisor `a+bz`, divide the top slice by `b`, then divide each
+lower numerator `p[k]−a q[k]` by the same slope. The last condition
+is `p[0]−a q[0]=0`. Failure to prove a coefficient identity can
+decline this proposal. A refused row aborts the entire proof. Only
+an ordinary decline permits trying the primitive factor. The same
+rule applies when a cubic needs a second division to establish
+multiplicity. Cancellation and denied work preserve the receipt.
+
+Reviewed reservations in `crates/hypersolve/src/bivariate_arithmetic.rs`
+and square cancellation in `crates/hypersolve/src/exact_factor.rs`.
+The residual and the root need separate grids. A new term occupies
+a fresh root slot and the full residual must vanish. Checked the
+Hypercurve consumers in `crates/hypercurve/src/bezier_offset.rs`,
+`multivariate_sign.rs`, `recursive_quadratic.rs`, `fiber_sign.rs` and
+`algebraic_chord/tangent.rs` under that module. A refused slice or
+reconstruction stops the affected search, including specialization,
+face signs, selected GCD replay and chord support. Both branches of
+a doubled incidence must retain their selected zero and opposite
+derivative signs after square removal. The archive lists the precise
+paths. These are focused reviews outside the trivariate module.
+
+### Refusal and retry evidence
+
+The raw factor of `(1+y)(1+z)²` is `(1+y)(1+z)` with quotient `1+z`.
+Refusing the slice table or either padded slope copy used to return
+`1+z` as the factor. A product check alone misses the change. The
+three refusals now report storage failure. A retry reproduces the
+raw padded pair, quotient and product. The successful probe kept
+23 zero constructors and no unit constructors or common-scale calls.
+Four new tests and extended existing cases also exercise the
+primitive retry, discriminant products, cancellation, inherited
+work denial, selected signs and refused result rows.
+
+After warmup, the normalization probe used 45 allocation requests
+versus 47 on the parent. Quadratic splitting used 114 versus 118.
+The square proof used four in both. Retained requested bytes were
+unchanged at 912, 504 and 120 respectively. All three returned to
+baseline after drop. These observations do not bound peak allocation
+or runtime.
+
+Native focused runs passed 232 solver cases and 12 curve cases.
+All 49 doctests passed, including seven compile-fail checks.
+Both Rust 1.95 default and WASI all-feature runs passed seven cases.
+Formatting, all-feature all-target Clippy for both edited crates,
+11 registration tests and 99 repository checks passed. Optimized
+runs passed 113 curve unit tests and 256 integration cases across
+Hypercurve (150) and HyperBREP (106). Filters overlap.
+
+Verified 723 solver, 3,334 curve and 794 BREP unit registrations
+plus 164 storage, 21 arithmetic and 20 exact factoring cases in
+native expansions. Removing just the four new test comments from
+in-memory expansions exposed precisely those gaps. The default and
+WASI expansions matched their own lists.
+
+All-feature Hypersolve, Hypercurve and HyperBREP inventories covered
+6,942, 13,057 and 5,089 declarations and 2,276, 3,450 and 1,655
+fields. Checked 12 glob sources and the rendering of 26 private-build
+and 11 public contracts. Link checks covered 8,239
+private, 2,131 public and 9,870 test-mode pages. Checked derived methods in
+all views that had them. The two arithmetic test crates contain
+only functions, constants and modules. The source scan
+found 100,807 literal declarations, 1,776 inner module docs, three
+README inclusions and all 1,253 block-local declarations.
+
+Scalar storage, shared owners, bounded bilinear proposal generation,
+separable content and other optional tensor operations remain open.
+The inventories do not establish repository-wide semantic coverage.
+
+Local evidence branch `rustdoc-axisdivision-20261227` at
+`0dcbbd2a3cc83e3757c897fab011321b3e33fe97` retains
+`docs/evidence/2026-12-27-axisdivision`
+(89 files, 555,802 bytes, digest `791113e013f5c240a3dacf96c6f4459caad40fc45d6682b72f3aef07a3d41987`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61848,9 +61941,14 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [component deflation](#component-deflation-and-fiber-incidence-27-december-2026)
-into trivariate linear-axis division and normalization, including the
-fallback after raw division, and bounded bilinear factor proposals.
+Follow [axis division](#tensor-axis-division-and-square-proofs-27-december-2026)
+into bounded bilinear proposals, lifted slices, scale recovery and
+exact checks in `exact_factor.rs`. Trace separable axis content through
+univariate GCD and quotient storage, the initial tensor copy and
+selected signs. Check the sum and product substitutions, embedding
+of bivariate axes, rectangularization, defining-polynomial reduction,
+dense conversion, box restriction and arithmetic that still use
+optional or infallible storage paths.
 Trace remaining projection rows, vertical supports, separator and
 slab tables, local field failures and shared multiplicity owners.
 Check the original pair copy before source projection, then unchecked

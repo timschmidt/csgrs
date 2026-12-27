@@ -37721,7 +37721,7 @@ fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
     let primitive = TrivariatePolynomial {
         coefficients: primitive_coefficients,
     };
-    let mut positive_coefficients = try_zero_trivariate_coefficients([26, 26, 26]).unwrap();
+    let mut positive_coefficients = zero_trivariate_coefficients([26, 26, 26]).unwrap();
     positive_coefficients[0][0][0] = Real::one();
     positive_coefficients[25][0][0] = Real::one();
     positive_coefficients[0][25][0] = Real::one();

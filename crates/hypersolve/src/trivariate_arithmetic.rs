@@ -8,14 +8,16 @@ use crate::bivariate_components::parameter_component_bivariate_polynomial_system
 use crate::curve_resultant::{
     BivariatePolynomial, BivariatePolynomialAxisFactorStatus, BivariatePolynomialComponentStatus,
     CurveIntersectionResultantConfig, CurveResultantParameter, TrivariatePolynomial,
-    divide_bivariate_polynomial_exact, divide_univariate_polynomial_exact,
+    divide_bivariate_for_proof, divide_univariate_polynomial_exact,
     extract_bivariate_polynomial_system_axis_factors,
-    greatest_common_divisor_univariate_polynomials_exact,
+    greatest_common_divisor_univariate_polynomials_exact, zero_grid,
 };
 use crate::exact_factor::*;
+use crate::integer_interpolation::reserved_row;
 use crate::real_interval::strict_real_sign;
 use crate::root_isolation::trim_polynomial_slice;
 use crate::work_budget::{BudgetExceeded, exhaustion};
+use std::collections::TryReserveError;
 
 /// A balanced product of 24 multi-affine factors occupies 25^3 controls. Keep
 /// this split limit for the specialized factor search. Consumers can continue
@@ -34,26 +36,18 @@ pub const MAX_FIRST_BILINEAR_FACTOR_PROPOSALS: usize = 64;
 /// exactness.
 pub const MAX_BOUNDED_BILINEAR_FACTOR_PROPOSALS: usize = 256;
 
-/// Allocates a zero coefficient tensor with the given extents, or `None` on
-/// allocation failure.
-pub fn try_zero_trivariate_coefficients(dimensions: [usize; 3]) -> Option<Vec<Vec<Vec<Real>>>> {
-    dimensions[0]
-        .checked_mul(dimensions[1])?
-        .checked_mul(dimensions[2])?;
-    let mut coefficients = Vec::new();
-    coefficients.try_reserve_exact(dimensions[0]).ok()?;
-    for _ in 0..dimensions[0] {
-        let mut rows = Vec::new();
-        rows.try_reserve_exact(dimensions[1]).ok()?;
-        for _ in 0..dimensions[1] {
-            let mut row = Vec::new();
-            row.try_reserve_exact(dimensions[2]).ok()?;
-            row.resize_with(dimensions[2], Real::zero);
-            rows.push(row);
-        }
-        coefficients.push(rows);
+/// Allocate a rectangular tensor with one exact zero per cell. An overflowing
+/// extent product or refused plane, table or coefficient row drops the whole
+/// tensor. Allocation inside individual scalars is separate.
+pub fn zero_trivariate_coefficients(
+    dimensions: [usize; 3],
+) -> Result<Vec<Vec<Vec<Real>>>, TryReserveError> {
+    let [planes, rows, columns] = dimensions;
+    let mut coefficients = reserved_table(planes, &[rows, columns])?;
+    for _ in 0..planes {
+        coefficients.push(independent_zero_grid(rows, columns)?);
     }
-    Some(coefficients)
+    Ok(coefficients)
 }
 
 impl TrivariatePolynomial {
@@ -89,7 +83,7 @@ impl TrivariatePolynomial {
             .map(Vec::len)
             .max()
             .unwrap_or(0);
-        let mut coefficients = try_zero_trivariate_coefficients([a_count, b_count, c_count])?;
+        let mut coefficients = zero_trivariate_coefficients([a_count, b_count, c_count]).ok()?;
         for (ab, ac, sign) in [
             (positive_ab, positive_ac, 1_i8),
             (negative_ab, negative_ac, -1_i8),
@@ -130,7 +124,7 @@ impl TrivariatePolynomial {
         }
         let dimensions: [usize; 3] =
             std::array::from_fn(|index| if index == axis { coefficients.len() } else { 1 });
-        let mut tensor = try_zero_trivariate_coefficients(dimensions)?;
+        let mut tensor = zero_trivariate_coefficients(dimensions).ok()?;
         for (power, coefficient) in coefficients.iter().enumerate() {
             let mut index = [0; 3];
             index[axis] = power;
@@ -245,7 +239,7 @@ impl TrivariatePolynomial {
             first.2.max(second.2),
         );
         let mut coefficients =
-            try_zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2])?;
+            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
         for (first_index, rows) in coefficients.iter_mut().enumerate() {
             for (second_index, row) in rows.iter_mut().enumerate() {
                 for (third_index, coefficient) in row.iter_mut().enumerate() {
@@ -269,7 +263,7 @@ impl TrivariatePolynomial {
     pub fn scale(&self, scale: &Real) -> Option<Self> {
         let dimensions = self.dimensions();
         let mut coefficients =
-            try_zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2])?;
+            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
         for (target_rows, source_rows) in coefficients.iter_mut().zip(&self.coefficients) {
             for (target_row, source_row) in target_rows.iter_mut().zip(source_rows) {
                 for (target, source) in target_row.iter_mut().zip(source_row) {
@@ -300,7 +294,7 @@ impl TrivariatePolynomial {
             return None;
         }
         let mut coefficients =
-            try_zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2])?;
+            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
         for (term, scale) in terms {
             if scale.zero_status() == ZeroKnowledge::Zero {
                 continue;
@@ -347,7 +341,7 @@ impl TrivariatePolynomial {
             return None;
         }
         let mut coefficients =
-            try_zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2])?;
+            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
         for (first, second, subtract) in terms {
             for (first_a, first_rows) in first.coefficients.iter().enumerate() {
                 for (second_a, first_row) in first_rows.iter().enumerate() {
@@ -603,7 +597,7 @@ pub fn trivariate_divide_axis_content(
     // Even when the divisor exceeds the stored degree, a zero fiber has
     // the scalar zero quotient. Exact division still rejects nonzero remainders.
     counts[axis] = counts[axis].saturating_sub(content.len() - 1).max(1);
-    let mut coefficients = try_zero_trivariate_coefficients(counts)?;
+    let mut coefficients = zero_trivariate_coefficients(counts).ok()?;
     for first_other in 0..counts[remaining[0]] {
         for second_other in 0..counts[remaining[1]] {
             let fiber = trivariate_axis_fiber(polynomial, axis, first_other, second_other)?;
@@ -756,11 +750,18 @@ pub fn trivariate_substitute_affine_axis(
     Ok(Some(BivariatePolynomial::new(reduced)))
 }
 
-/// Splits the polynomial into bivariate coefficients of ascending powers along `axis`, with the remaining axes in ascending order.
+/// Ascending coefficient grids for one tensor axis paired with the
+/// original axis indices of their rows and columns, in that order.
+pub type TrivariateAxisSlices = (Vec<BivariatePolynomial>, [usize; 2]);
+
+/// Split ascending powers of `axis` into rectangular bivariate grids.
+/// Preserve stored extents, fill ragged gaps with zero and return the other
+/// axes in ascending order. An invalid axis or empty extent gives `Ok(None)`.
+/// A refused table or row returns an error without partial slices.
 pub fn trivariate_axis_bivariate_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Option<(Vec<BivariatePolynomial>, [usize; 2])> {
+) -> Result<Option<TrivariateAxisSlices>, TryReserveError> {
     trivariate_axis_slices_in_range(polynomial, axis, 1..=usize::MAX)
 }
 
@@ -770,14 +771,14 @@ fn trivariate_axis_slices_in_range(
     polynomial: &TrivariatePolynomial,
     axis: usize,
     admitted_counts: std::ops::RangeInclusive<usize>,
-) -> Option<(Vec<BivariatePolynomial>, [usize; 2])> {
+) -> Result<Option<TrivariateAxisSlices>, TryReserveError> {
     if axis >= 3 {
-        return None;
+        return Ok(None);
     }
     let dimensions = polynomial.dimensions();
     let counts = [dimensions.0, dimensions.1, dimensions.2];
     if !admitted_counts.contains(&counts[axis]) {
-        return None;
+        return Ok(None);
     }
     let remaining = match axis {
         0 => [1, 2],
@@ -788,55 +789,61 @@ fn trivariate_axis_slices_in_range(
     let first_count = counts[remaining[0]];
     let second_count = counts[remaining[1]];
     if first_count == 0 || second_count == 0 {
-        return None;
+        return Ok(None);
     }
-    let mut coefficients = Vec::new();
-    coefficients.try_reserve_exact(counts[axis]).ok()?;
+    let mut coefficients = reserved_row(counts[axis])?;
     for _ in 0..counts[axis] {
-        coefficients.push(try_zero_bivariate_coefficients(first_count, second_count)?);
+        coefficients.push(BivariatePolynomial::new(independent_zero_grid(
+            first_count,
+            second_count,
+        )?));
     }
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
                 let exponents = [first, second, third];
-                coefficients[exponents[axis]][exponents[remaining[0]]][exponents[remaining[1]]] +=
-                    coefficient;
+                coefficients[exponents[axis]].coefficients[exponents[remaining[0]]]
+                    [exponents[remaining[1]]] += coefficient;
             }
         }
     }
-    Some((
-        coefficients
-            .into_iter()
-            .map(BivariatePolynomial::new)
-            .collect(),
-        remaining,
-    ))
+    Ok(Some((coefficients, remaining)))
 }
 
-/// Evaluates `axis` at `parameter`, returning the bivariate result and its remaining axes.
+/// Evaluate ascending slices by Horner's rule, returning the other axes
+/// in ascending order. An invalid axis or empty extent gives `Ok(None)`.
+/// A refused slice or intermediate sum grid stops evaluation.
 pub fn trivariate_specialize_axis_bivariate(
     polynomial: &TrivariatePolynomial,
     axis: usize,
     parameter: &Real,
-) -> Option<(BivariatePolynomial, [usize; 2])> {
-    let (coefficients, remaining) = trivariate_axis_bivariate_coefficients(polynomial, axis)?;
-    let value = coefficients.into_iter().rev().fold(
-        BivariatePolynomial::new(vec![vec![Real::zero()]]),
-        |value, coefficient| bivariate_add(&bivariate_scale(value, parameter), &coefficient),
-    );
-    Some((value, remaining))
+) -> Result<Option<(BivariatePolynomial, [usize; 2])>, TryReserveError> {
+    let Some((coefficients, remaining)) = trivariate_axis_bivariate_coefficients(polynomial, axis)?
+    else {
+        return Ok(None);
+    };
+    let mut value = BivariatePolynomial::new(zero_grid(1, 1)?);
+    for coefficient in coefficients.into_iter().rev() {
+        value = bivariate_scale(value, parameter).sum(&coefficient)?;
+    }
+    Ok(Some((value, remaining)))
 }
 
-/// Split exactly two stored powers along `axis` into a constant and slope.
-/// The slope can vanish. This inspects the tensor extent without proving
-/// a mathematical degree or trimming higher slices. Remaining axes are in ascending order.
+/// Split exactly two stored powers into a constant and a possibly zero
+/// slope with the remaining axes in ascending order. Invalid axes, empty
+/// extents and other stored power counts give `Ok(None)` before allocation.
+/// A refused table or row returns an error.
 pub fn trivariate_linear_axis_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Option<(BivariatePolynomial, BivariatePolynomial, [usize; 2])> {
-    let (coefficients, remaining) = trivariate_axis_slices_in_range(polynomial, axis, 2..=2)?;
-    let [constant, linear]: [BivariatePolynomial; 2] = coefficients.try_into().ok()?;
-    Some((constant, linear, remaining))
+) -> Result<Option<(BivariatePolynomial, BivariatePolynomial, [usize; 2])>, TryReserveError> {
+    let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(polynomial, axis, 2..=2)?
+    else {
+        return Ok(None);
+    };
+    let [constant, linear]: [BivariatePolynomial; 2] =
+        coefficients.try_into().expect("exactly two stored powers");
+    Ok(Some((constant, linear, remaining)))
 }
 
 /// Embeds a bivariate polynomial on two of the three axes.
@@ -860,7 +867,7 @@ pub fn trivariate_from_bivariate_axes(
     let mut dimensions = [1; 3];
     dimensions[axes[0]] = first_count;
     dimensions[axes[1]] = second_count;
-    let mut coefficients = try_zero_trivariate_coefficients(dimensions)?;
+    let mut coefficients = zero_trivariate_coefficients(dimensions).ok()?;
     for (first, row) in polynomial.coefficients.iter().enumerate() {
         for (second, value) in row.iter().enumerate() {
             let mut exponents = [0; 3];
@@ -874,36 +881,39 @@ pub fn trivariate_from_bivariate_axes(
 
 /// Assemble ascending `axis` powers in the supplied axis permutation. Empty
 /// slices contribute zero if at least one slice has a stored scalar. An invalid
-/// permutation, no scalar storage or a failed reservation gives `None`.
+/// permutation or no stored scalar gives `Ok(None)`. A refused tensor
+/// returns an error before any partial result can escape.
 #[cold]
 #[inline(never)]
 pub fn trivariate_from_axis_bivariate_coefficients(
     coefficients: &[BivariatePolynomial],
     axis: usize,
     remaining: [usize; 2],
-) -> Option<TrivariatePolynomial> {
+) -> Result<Option<TrivariatePolynomial>, TryReserveError> {
     let mut axes = [axis, remaining[0], remaining[1]];
     axes.sort_unstable();
     if coefficients.is_empty() || axes != [0, 1, 2] {
-        return None;
+        return Ok(None);
     }
     let first_count = coefficients
         .iter()
         .map(|coefficient| coefficient.coefficients.len())
-        .max()?;
+        .max()
+        .unwrap_or_default();
     let second_count = coefficients
         .iter()
         .flat_map(|coefficient| &coefficient.coefficients)
         .map(Vec::len)
-        .max()?;
+        .max()
+        .unwrap_or_default();
     if second_count == 0 {
-        return None;
+        return Ok(None);
     }
     let mut counts = [0; 3];
     counts[axis] = coefficients.len();
     counts[remaining[0]] = first_count;
     counts[remaining[1]] = second_count;
-    let mut result = try_zero_trivariate_coefficients(counts)?;
+    let mut result = zero_trivariate_coefficients(counts)?;
     for (power, coefficient) in coefficients.iter().enumerate() {
         for (first, row) in coefficient.coefficients.iter().enumerate() {
             for (second, value) in row.iter().enumerate() {
@@ -915,45 +925,79 @@ pub fn trivariate_from_axis_bivariate_coefficients(
             }
         }
     }
-    Some(TrivariatePolynomial {
+    Ok(Some(TrivariatePolynomial {
         coefficients: result,
-    })
+    }))
 }
 
-/// Divides exactly by `factor[0] + factor[1] * axis`, returning `None` when the division is not exact.
+/// Prove divisibility by `factor[0] + factor[1] * axis` by descending
+/// coefficient division and a final zero remainder. Reassemble the exact
+/// quotient in the original axis order. Invalid axes, fewer than two stored
+/// powers, zero slope, inexact division and unresolved signs give `Ok(None)`.
+/// This decline does not prove irreducibility. A refused coefficient buffer
+/// or exhausted work scope stops the proof without a partial quotient.
 #[cold]
 #[inline(never)]
 pub fn trivariate_divide_linear_axis_factor(
     polynomial: &TrivariatePolynomial,
     axis: usize,
     factor: &[BivariatePolynomial; 2],
-) -> Option<TrivariatePolynomial> {
-    let (coefficients, remaining) = trivariate_axis_bivariate_coefficients(polynomial, axis)?;
-    let degree = coefficients.len().checked_sub(1)?;
-    if degree == 0 || bivariate_exact_nonzero_metadata(&factor[1])?.is_none() {
-        return None;
+) -> Result<Option<TrivariatePolynomial>, AxisFactorError> {
+    if let Some(exceeded) = exhaustion() {
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
-    let zero = BivariatePolynomial::new(vec![vec![Real::zero()]]);
-    let mut quotient = vec![zero; degree];
+    let Some((coefficients, remaining)) = trivariate_axis_bivariate_coefficients(polynomial, axis)?
+    else {
+        return Ok(None);
+    };
+    let degree = coefficients.len() - 1;
+    let usable =
+        degree != 0 && matches!(bivariate_exact_nonzero_metadata(&factor[1]), Some(Some(_)));
+    if let Some(exceeded) = exhaustion() {
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
+    }
+    if !usable {
+        return Ok(None);
+    }
+    let mut quotient = reserved_row(degree)?;
+    let zero = BivariatePolynomial::new(zero_grid(1, 1)?);
+    for _ in 1..degree {
+        quotient.push(BivariatePolynomial::new(zero.copy_coefficients()?));
+    }
+    quotient.push(zero);
+    let subtract_product = |slice: &BivariatePolynomial, term: &BivariatePolynomial| {
+        let product =
+            try_bivariate_multiply(&factor[0], term).ok_or(AxisFactorError::StorageUnavailable)?;
+        slice.difference(&product).map_err(AxisFactorError::from)
+    };
     for power in (1..=degree).rev() {
+        let difference;
         let numerator = if power == degree {
-            coefficients[power].clone()
+            &coefficients[power]
         } else {
-            bivariate_subtract(
-                &coefficients[power],
-                &try_bivariate_multiply(&factor[0], &quotient[power])?,
-            )
+            difference = subtract_product(&coefficients[power], &quotient[power])?;
+            &difference
         };
-        quotient[power - 1] = divide_bivariate_polynomial_exact(&numerator, &factor[1])?;
+        let term = divide_bivariate_for_proof(numerator, &factor[1])?;
+        if let Some(exceeded) = exhaustion() {
+            return Err(AxisFactorError::BudgetExceeded(exceeded));
+        }
+        let Some(term) = term else {
+            return Ok(None);
+        };
+        quotient[power - 1] = term;
     }
-    let remainder = bivariate_subtract(
-        &coefficients[0],
-        &try_bivariate_multiply(&factor[0], &quotient[0])?,
-    );
-    if bivariate_exact_nonzero_metadata(&remainder)?.is_some() {
-        return None;
+    let remainder = subtract_product(&coefficients[0], &quotient[0])?;
+    let exact = matches!(bivariate_exact_nonzero_metadata(&remainder), Some(None));
+    if let Some(exceeded) = exhaustion() {
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
-    trivariate_from_axis_bivariate_coefficients(&quotient, axis, remaining)
+    if !exact {
+        return Ok(None);
+    }
+    Ok(trivariate_from_axis_bivariate_coefficients(
+        &quotient, axis, remaining,
+    )?)
 }
 
 /// Substitute `lower + (upper - lower) * t` independently on each axis. Zero
@@ -1043,8 +1087,15 @@ pub enum AxisFactorError {
         /// First denied work or growth request in the enclosing operation.
         BudgetExceeded,
     ),
-    /// A required axis content or GCD buffer could not be reserved.
+    /// A checked slice, division, content or reconstruction buffer was refused.
     StorageUnavailable,
+}
+
+impl From<TryReserveError> for AxisFactorError {
+    /// Preserve a refused coefficient buffer across the factor search.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 /// Reduce shared axis factors, then accept common-component quotients while their total storage bidegree decreases.
@@ -1115,8 +1166,9 @@ fn bivariate_remove_common_factors(
 /// Removes coefficient content only when the raw rational-function factor is
 /// not already an exact polynomial divisor. Whole-tensor division remains the
 /// authority in either case.
-/// [`AxisFactorError`] distinguishes denied work from a refused content row.
-/// Neither error establishes whether the proposal divides.
+/// Only an ordinary decline permits normalization. A storage or work
+/// failure in either proof returns [`AxisFactorError`] immediately, so
+/// resource pressure cannot move content between factor and quotient.
 #[cold]
 #[inline(never)]
 pub fn trivariate_normalize_and_divide_linear_axis_factor(
@@ -1125,15 +1177,12 @@ pub fn trivariate_normalize_and_divide_linear_axis_factor(
     raw: [BivariatePolynomial; 2],
     config: CurveIntersectionResultantConfig,
 ) -> Result<Option<([BivariatePolynomial; 2], TrivariatePolynomial)>, AxisFactorError> {
-    if let Some(exceeded) = exhaustion() {
-        return Err(AxisFactorError::BudgetExceeded(exceeded));
-    }
-    if let Some(quotient) = trivariate_divide_linear_axis_factor(polynomial, axis, &raw) {
+    if let Some(quotient) = trivariate_divide_linear_axis_factor(polynomial, axis, &raw)? {
         return Ok(Some((raw, quotient)));
     }
     let primitive = bivariate_remove_common_factors(raw, config)?;
     Ok(
-        trivariate_divide_linear_axis_factor(polynomial, axis, &primitive)
+        trivariate_divide_linear_axis_factor(polynomial, axis, &primitive)?
             .map(|quotient| (primitive, quotient)),
     )
 }
@@ -1167,15 +1216,16 @@ fn trivariate_rational_multi_affine_factor_from_scale(
         return Ok(None);
     };
     Ok(
-        trivariate_from_axis_bivariate_coefficients(&factor_coefficients, axis, remaining)
+        trivariate_from_axis_bivariate_coefficients(&factor_coefficients, axis, remaining)?
             .map(|factor| (factor, quotient)),
     )
 }
 
 /// Splits a quadratic tensor axis when its bivariate discriminant is an exact
 /// square, then verifies each recovered factor by exact tensor division.
-/// A denied common-factor normalization returns [`AxisFactorError`] with
-/// either the original work receipt or a separate storage failure.
+/// A declined discriminant or factor proof yields no split. Refusing a
+/// checked grid or result table discards all candidates. Denied work
+/// retains its receipt in [`AxisFactorError`].
 #[cold]
 #[inline(never)]
 pub fn trivariate_quadratic_axis_factorizations(
@@ -1186,7 +1236,7 @@ pub fn trivariate_quadratic_axis_factorizations(
     if let Some(exceeded) = exhaustion() {
         return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
-    let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(polynomial, axis, 3..=3)
+    let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(polynomial, axis, 3..=3)?
     else {
         return Ok(None);
     };
@@ -1195,34 +1245,33 @@ pub fn trivariate_quadratic_axis_factorizations(
     else {
         return Ok(None);
     };
-    let (Some(linear_square), Some(constant_quadratic)) = (
-        try_bivariate_multiply(&linear, &linear),
-        try_bivariate_multiply(&constant, &quadratic),
-    ) else {
-        return Ok(None);
-    };
-    let discriminant = bivariate_subtract(
-        &linear_square,
-        &bivariate_scale(constant_quadratic, &Real::from(4_i8)),
-    );
-    let Some(square_root) = bivariate_exact_square_root(&discriminant) else {
+    let linear_square =
+        try_bivariate_multiply(&linear, &linear).ok_or(AxisFactorError::StorageUnavailable)?;
+    let constant_quadratic =
+        try_bivariate_multiply(&constant, &quadratic).ok_or(AxisFactorError::StorageUnavailable)?;
+    let discriminant =
+        linear_square.difference(&bivariate_scale(constant_quadratic, &Real::from(4_i8)))?;
+    let square_root = bivariate_exact_square_root(&discriminant)?;
+    if let Some(exceeded) = exhaustion() {
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
+    }
+    let Some(square_root) = square_root else {
         return Ok(None);
     };
     let doubled_quadratic = bivariate_scale(quadratic, &Real::from(2_i8));
-    let mut factorizations: Vec<(TrivariatePolynomial, TrivariatePolynomial)> =
-        Vec::with_capacity(2);
-    for constant in [
-        bivariate_add(&linear, &square_root),
-        bivariate_subtract(&linear, &square_root),
-    ] {
-        let raw = [constant, doubled_quadratic.clone()];
+    let mut factorizations: Vec<(TrivariatePolynomial, TrivariatePolynomial)> = reserved_row(2)?;
+    for constant in [linear.sum(&square_root)?, linear.difference(&square_root)?] {
+        let raw = [
+            constant,
+            BivariatePolynomial::new(doubled_quadratic.copy_coefficients()?),
+        ];
         let Some((factor_coefficients, quotient)) =
             trivariate_normalize_and_divide_linear_axis_factor(polynomial, axis, raw, config)?
         else {
             continue;
         };
         let Some(factor) =
-            trivariate_from_axis_bivariate_coefficients(&factor_coefficients, axis, remaining)
+            trivariate_from_axis_bivariate_coefficients(&factor_coefficients, axis, remaining)?
         else {
             return Ok(None);
         };
@@ -1249,7 +1298,9 @@ pub fn trivariate_quadratic_axis_factorizations(
 /// coefficient towers, exhausted proposal budgets, or degenerate slices make
 /// no claim. Exhausting the shared operation budget during normalization is
 /// returned separately from those mathematical and scheduling limitations.
-/// A refused checked content row returns [`AxisFactorError::StorageUnavailable`].
+/// A refused checked axis slice, division or reconstruction buffer returns
+/// [`AxisFactorError::StorageUnavailable`]. This guarantee does not cover
+/// every allocation in bilinear proposal generation or scalar arithmetic.
 #[cold]
 #[inline(never)]
 pub fn trivariate_rational_multi_affine_axis_factorizations(
@@ -1264,8 +1315,14 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
         polynomial,
         axis,
         4..=MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS,
-    ) else {
+    )?
+    else {
         return Ok(None);
+    };
+    let single_split = |factorization| {
+        let mut result = reserved_row(1)?;
+        result.push(factorization);
+        Ok(Some(result))
     };
     let exhaustive = coefficients.len() <= MAX_EXHAUSTIVE_MULTI_AFFINE_COEFFICIENTS;
     // Try the first proved slice factors before enumerating every divisor. The
@@ -1355,7 +1412,7 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                                     config,
                                 )?
                             {
-                                return Ok(Some(vec![factorization]));
+                                return single_split(factorization);
                             }
                             continue;
                         }
@@ -1400,7 +1457,7 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                                 else {
                                     continue;
                                 };
-                                return Ok(Some(vec![factorization]));
+                                return single_split(factorization);
                             }
                         }
                     }

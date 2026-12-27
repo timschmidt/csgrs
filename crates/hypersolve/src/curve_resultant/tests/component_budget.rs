@@ -317,8 +317,12 @@ fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_di
             .try_into()
             .unwrap();
         let polynomial = TrivariatePolynomial::multiply(
-            &trivariate_from_axis_bivariate_coefficients(&factor, axis, remaining).unwrap(),
-            &trivariate_from_axis_bivariate_coefficients(&cofactor, axis, remaining).unwrap(),
+            &trivariate_from_axis_bivariate_coefficients(&factor, axis, remaining)
+                .unwrap()
+                .unwrap(),
+            &trivariate_from_axis_bivariate_coefficients(&cofactor, axis, remaining)
+                .unwrap()
+                .unwrap(),
         )
         .unwrap();
         let normalize = || {
@@ -350,8 +354,9 @@ fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_di
         let retry = with_budget(allowance(2), normalize);
         let actual = retry.result.unwrap().unwrap().unwrap();
         assert_eq!(actual, expected);
-        let recovered =
-            trivariate_from_axis_bivariate_coefficients(&actual.0, axis, remaining).unwrap();
+        let recovered = trivariate_from_axis_bivariate_coefficients(&actual.0, axis, remaining)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             TrivariatePolynomial::multiply(&recovered, &actual.1).unwrap(),
             polynomial
@@ -369,6 +374,9 @@ fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_di
         let exhausted = with_budget(WorkBudget::ZERO, || {
             assert!(consume(WorkKind::RootRefinement, 1).is_err());
             assert_eq!(denied_kind(), WorkKind::RootRefinement);
+            assert!(
+                matches!(trivariate_divide_linear_axis_factor(&polynomial, axis, &factor), Err(AxisFactorError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::RootRefinement)
+            );
             assert!(
                 trivariate_quadratic_axis_factorizations(&polynomial, axis, Default::default())
                     .is_err()

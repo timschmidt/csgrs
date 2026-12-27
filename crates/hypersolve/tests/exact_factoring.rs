@@ -349,18 +349,20 @@ fn bivariate_square_roots_square_back_and_non_squares_are_rejected() {
         (r(-1), [2, 1]),
     ]);
     let square = mul2(&base, &base);
-    let root = bivariate_exact_square_root(&square).unwrap();
+    let root = bivariate_exact_square_root(&square).unwrap().unwrap();
     // The root is +base or -base: fix the sign at (0, 0), where base = 1.
     let sign = eval2(&root, &r(0), &r(0));
     assert!(rational(&sign) == Rational::one() || rational(&sign) == -Rational::one());
     assert_polynomial2(&root, [2, 1], |s, t| &sign * eval2(&base, s, t));
 
-    let zero = bivariate_exact_square_root(&BivariatePolynomial::new(vec![vec![r(0)]])).unwrap();
+    let zero = bivariate_exact_square_root(&BivariatePolynomial::new(vec![vec![r(0)]]))
+        .unwrap()
+        .unwrap();
     assert_polynomial2(&zero, [1, 1], |_, _| Real::zero());
 
     // 2s^2 = (sqrt(2) s)^2 has an irrational square root.
     let doubled = bi(&[(r(2), [2, 0])]);
-    let root = bivariate_exact_square_root(&doubled).unwrap();
+    let root = bivariate_exact_square_root(&doubled).unwrap().unwrap();
     for (s, t) in [(r(1), r(0)), (r(3), r(-2)), (q(1, 2), r(5))] {
         let value = eval2(&root, &s, &t);
         assert_zero(&(&value * &value - eval2(&doubled, &s, &t)));
@@ -377,10 +379,10 @@ fn bivariate_square_roots_square_back_and_non_squares_are_rejected() {
         bi(&[(r(1), [2, 0]), (r(1), [1, 2])]),
         bi(&[(r(1), [2, 0]), (r(2), [1, 0]), (r(2), [0, 0])]),
     ] {
-        assert!(bivariate_exact_square_root(&non_square).is_none());
+        assert!(bivariate_exact_square_root(&non_square).unwrap().is_none());
     }
     let undecided = BivariatePolynomial::new(vec![vec![r(1), undecided_zero()]]);
-    assert!(bivariate_exact_square_root(&undecided).is_none());
+    assert!(bivariate_exact_square_root(&undecided).unwrap().is_none());
 }
 
 /// Compare nested evaluation with the independent monomial expansion of a rational bivariate quadratic on a determining grid.

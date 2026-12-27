@@ -1430,6 +1430,7 @@ impl BezierAlgebraicChord2 {
     /// Circle normal frames use this direction even where the parallel's
     /// derivative reverses. The traversal predicate above applies that scale
     /// only when the actual parallel tangent is requested.
+    /// A refused line tensor leaves the sign uncertain with a storage failure.
     pub(in crate::bezier_offset) fn tangent_cross_dot_parallel_source_linear_combination_sign(
         &self,
         parallel: &BezierParallel2,
@@ -1508,17 +1509,23 @@ impl BezierAlgebraicChord2 {
         );
         let support = decided!(self.independent_support_system(policy)?, Ok);
         let differential = parallel.differential()?;
-        let Some(line_x) = trivariate_from_axis_bivariate_coefficients(
-            std::slice::from_ref(&support.line_x),
-            2,
-            [0, 1],
+        let Some(line_x) = decided!(
+            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+                std::slice::from_ref(&support.line_x),
+                2,
+                [0, 1],
+            )),
+            Ok
         ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let Some(line_y) = trivariate_from_axis_bivariate_coefficients(
-            std::slice::from_ref(&support.line_y),
-            2,
-            [0, 1],
+        let Some(line_y) = decided!(
+            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+                std::slice::from_ref(&support.line_y),
+                2,
+                [0, 1],
+            )),
+            Ok
         ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };

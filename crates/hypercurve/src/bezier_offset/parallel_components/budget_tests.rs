@@ -220,8 +220,12 @@ fn trivariate_factor_sign_propagates_normalization_exhaustion_before_policy_fall
     let first = [polynomial(&[&[1, 1], &[1]]), polynomial(&[&[1], &[1]])];
     let second = [polynomial(&[&[2, 3], &[2]]), polynomial(&[&[2, 1]])];
     let product = TrivariatePolynomial::multiply(
-        &trivariate_from_axis_bivariate_coefficients(&first, 0, [1, 2]).unwrap(),
-        &trivariate_from_axis_bivariate_coefficients(&second, 0, [1, 2]).unwrap(),
+        &trivariate_from_axis_bivariate_coefficients(&first, 0, [1, 2])
+            .unwrap()
+            .unwrap(),
+        &trivariate_from_axis_bivariate_coefficients(&second, 0, [1, 2])
+            .unwrap()
+            .unwrap(),
     )
     .unwrap();
     let parameter = BezierParameter2::Exact(r!(1 / 4));
@@ -1484,4 +1488,45 @@ fn selector_boundary_storage() {
         Classification::Uncertain(UncertaintyReason::StorageUnavailable)
     );
     assert_eq!(run(), Classification::Decided(vec![branch.clone()]));
+}
+
+/// Refuse the axis slices and the final pair for (1+x)³. Neither a
+/// different split nor a later approximate sign may replace the failure.
+#[test]
+fn axis_division_storage_repeated_factor_sign() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row};
+    use hypersolve::trivariate_arithmetic::AxisFactorError;
+    let source =
+        TrivariatePolynomial::from_axis_polynomial(&[1, 3, 3, 1].map(Real::from), 0).unwrap();
+    let split = || trivariate_repeated_cubic_axis_factorizations(&source, 0);
+    let pairs = matching_rows::<(TrivariatePolynomial, TrivariatePolynomial)>(1, || {
+        assert!(split().unwrap().is_some());
+    });
+    assert_eq!(
+        refuse_matching_row::<(TrivariatePolynomial, TrivariatePolynomial), _>(1, pairs - 1, split),
+        Err(AxisFactorError::StorageUnavailable)
+    );
+    let parameter = BezierParameter2::Exact(r!(1 / 4));
+    let sign = || {
+        trivariate_content_and_bounded_factor_sign(&source, &parameter, &parameter, &parameter)
+            .unwrap()
+    };
+    assert_eq!(
+        refuse_matching_row::<BivariatePolynomial, _>(4, 0, sign),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(sign(), Classification::Decided(Some(RealSign::Positive)));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let specialize = || {
+            trivariate_parameter_triple_sign_by_refinement(
+                &source, &parameter, &parameter, &parameter, &policy,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            refuse_matching_row::<BivariatePolynomial, _>(4, 0, specialize),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(specialize(), Classification::Decided(RealSign::Positive));
+    }
 }

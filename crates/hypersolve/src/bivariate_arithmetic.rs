@@ -715,8 +715,21 @@ pub fn try_zero_bivariate_coefficients(
     first_count: usize,
     second_count: usize,
 ) -> Option<Vec<Vec<Real>>> {
-    first_count.checked_mul(second_count)?;
     independent_zero_grid(first_count, second_count).ok()
+}
+
+/// Reserve the outer table of a rectangular grid or tensor. Check every
+/// prefix of its extent product before allocating the first row. An
+/// overflow requests an impossible capacity for the nonempty vector
+/// headers so the caller receives the standard capacity error.
+pub(crate) fn reserved_table<T>(
+    rows: usize,
+    inner: &[usize],
+) -> Result<Vec<Vec<T>>, TryReserveError> {
+    let cells = inner
+        .iter()
+        .try_fold(rows, |n, &extent| n.checked_mul(extent));
+    reserved_row(cells.map_or(usize::MAX, |_| rows))
 }
 
 /// Preserve per-cell zero construction for arithmetic that counts those
@@ -726,7 +739,7 @@ pub(crate) fn independent_zero_grid(
     rows: usize,
     columns: usize,
 ) -> Result<Vec<Vec<Real>>, TryReserveError> {
-    let mut coefficients = reserved_row(rows)?;
+    let mut coefficients = reserved_table(rows, &[columns])?;
     for _ in 0..rows {
         let mut row = reserved_row(columns)?;
         row.resize_with(columns, Real::zero);

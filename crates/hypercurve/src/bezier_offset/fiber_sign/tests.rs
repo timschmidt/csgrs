@@ -798,3 +798,42 @@ fn paired_selected_roots_stop_after_a_denied_strict_pass() {
         );
     }
 }
+
+/// Peeling the squared incidence must stop on refusal of either the
+/// initial copy or the residual. Retry on both branches and check that
+/// the simple root still obeys the original fourth-degree identity.
+#[test]
+fn axis_division_storage_selected_square() {
+    use crate::bezier_offset::refuse_matching_row;
+    for upper in [false, true] {
+        let point = selected(base(), incidence(1, true), upper);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let simplify = || selected_fiber_simple_parameter(&point, &policy).unwrap();
+            for skip in 0..2 {
+                assert!(matches!(
+                    refuse_matching_row::<Real, _>(5, skip, simplify),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+            }
+            let Classification::Decided(simple) = simplify() else {
+                panic!("the squared incidence must simplify");
+            };
+            assert_sign(&simple, &predicate(0), RealSign::Zero, &policy);
+            let derivative = bivariate_parameter_derivative(
+                &simple.data.authority.data.incidence,
+                CurveResultantParameter::Second,
+            );
+            // The positive leading coefficient in alpha selects -I.
+            assert_sign(
+                &simple,
+                &derivative,
+                if upper {
+                    RealSign::Negative
+                } else {
+                    RealSign::Positive
+                },
+                &policy,
+            );
+        }
+    }
+}

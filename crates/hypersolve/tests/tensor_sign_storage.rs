@@ -978,7 +978,9 @@ fn refused_axis_content_reaches_topology_and_tensor_callers() {
     );
 
     let primitive = [1, 2].map(|n| BivariatePolynomial::new(vec![ints(&[n, 1])]));
-    let source = trivariate_from_axis_bivariate_coefficients(&primitive, 2, [0, 1]).unwrap();
+    let source = trivariate_from_axis_bivariate_coefficients(&primitive, 2, [0, 1])
+        .unwrap()
+        .unwrap();
     let normalize = || {
         trivariate_normalize_and_divide_linear_axis_factor(
             &source,
@@ -992,6 +994,16 @@ fn refused_axis_content_reaches_topology_and_tensor_callers() {
         Err(AxisFactorError::StorageUnavailable)
     );
     let (actual, quotient) = normalize().unwrap().unwrap();
+    // Refuse reconstruction after the raw proposal declined and the
+    // primitive quotient was proved. No normalized pair may escape.
+    assert_eq!(
+        refuse_final_row::<Real, _>(1, normalize),
+        Err(AxisFactorError::StorageUnavailable)
+    );
+    assert_eq!(
+        normalize().unwrap().unwrap(),
+        (actual.clone(), quotient.clone())
+    );
     assert_eq!(actual, primitive);
     assert_eq!(quotient.coefficients, vec![vec![ints(&[1])]]);
 }
@@ -6400,4 +6412,104 @@ fn repeated_component_storage() {
     assert_eq!(fiber.roots().len(), 1);
     assert_eq!(fiber.roots()[0].exact_root, Some(Real::zero()));
     assert_eq!(fiber.repeated_factor_indices().unwrap(), &[vec![0]]);
+}
+
+/// For (1+y)(1+z)² the raw divisor owns 1+y. A failed slope copy
+/// must never return the primitive divisor with 1+y in its quotient.
+#[test]
+fn axis_division_storage_preserves_raw_content() {
+    use hypersolve::{BivariatePolynomial as P, TrivariatePolynomial, trivariate_arithmetic::*};
+    let source = TrivariatePolynomial {
+        coefficients: vec![vec![ints(&[1, 2, 1]), ints(&[1, 2, 1])]],
+    };
+    let raw = [
+        P::new(vec![ints(&[1, 1])]),
+        P::new(vec![ints(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])]),
+    ];
+    let normalize = |pair| {
+        trivariate_normalize_and_divide_linear_axis_factor(&source, 2, pair, Default::default())
+    };
+    let pair = raw.clone();
+    assert_eq!(
+        refuse_row::<P, _>(3, || normalize(pair)),
+        Err(AxisFactorError::StorageUnavailable)
+    );
+    for skip in 0..2 {
+        let pair = raw.clone();
+        assert_eq!(
+            refuse_matching_row::<Real, _>(13, skip, || normalize(pair)),
+            Err(AxisFactorError::StorageUnavailable)
+        );
+    }
+    let divide = || trivariate_divide_linear_axis_factor(&source, 2, &raw);
+    assert_eq!(
+        refuse_final_row::<Real, _>(2, divide),
+        Err(AxisFactorError::StorageUnavailable)
+    );
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+        assert!(
+            matches!(divide(), Err(AxisFactorError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::Cancellation)
+        );
+        assert!(
+            matches!(normalize(raw.clone()), Err(AxisFactorError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::Cancellation)
+        );
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let (factor, quotient) = normalize(raw.clone()).unwrap().unwrap();
+    assert_eq!(factor, raw);
+    assert_eq!(quotient.coefficients, vec![vec![ints(&[1, 1])]]);
+    assert_eq!(divide().unwrap().unwrap(), quotient);
+    let rebuilt = trivariate_from_axis_bivariate_coefficients(&factor, 2, [0, 1])
+        .unwrap()
+        .unwrap();
+    assert_eq!(rebuilt.multiply(&quotient).unwrap(), source);
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(|| normalize(raw.clone()), 0, 23, 0);
+}
+
+/// The discriminant of z²+2(1+y¹²)z is 4(1+y¹²)². Refuse both
+/// products, subtraction and square cancellation. A complete retry
+/// must split the tensor and certify each product independently.
+#[test]
+fn axis_division_storage_discriminant_and_slices() {
+    use hypersolve::{
+        BivariatePolynomial as P, exact_factor::bivariate_exact_square_root,
+        trivariate_arithmetic::*,
+    };
+    let linear = ints(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+    let slices = [
+        P::new(vec![ints(&[0])]),
+        P::new(vec![linear.clone()]),
+        P::new(vec![ints(&[1])]),
+    ];
+    let build = || trivariate_from_axis_bivariate_coefficients(&slices, 2, [0, 1]);
+    assert!(refuse_row::<Vec<Real>, _>(13, build).is_err());
+    let source = build().unwrap().unwrap();
+    let split = || trivariate_quadratic_axis_factorizations(&source, 2, Default::default());
+    for skip in 0..4 {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(25, skip, split),
+            Err(AxisFactorError::StorageUnavailable)
+        );
+    }
+    let square = slices[1].product(&slices[1]).unwrap();
+    let root = || bivariate_exact_square_root(&square);
+    assert!(refuse_row::<Real, _>(13, root).is_err());
+    assert_eq!(root().unwrap().unwrap().coefficients, vec![linear]);
+    let specialize = || trivariate_specialize_axis_bivariate(&source, 2, &Real::one());
+    assert!(refuse_final_row::<Real, _>(13, specialize).is_err());
+    assert_eq!(
+        specialize().unwrap().unwrap().0.coefficients,
+        vec![ints(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2])]
+    );
+    let pairs = split().unwrap().unwrap();
+    assert!(!pairs.is_empty());
+    for (factor, quotient) in pairs {
+        assert_eq!(factor.multiply(&quotient).unwrap(), source);
+    }
 }

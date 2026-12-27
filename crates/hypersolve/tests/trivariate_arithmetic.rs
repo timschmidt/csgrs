@@ -330,7 +330,7 @@ fn sample_polynomial() -> TrivariatePolynomial {
 /// Check each stored zero and reject impossible extent products and native-word capacity requests.
 #[test]
 fn zero_tensors_report_shape_overflow_and_capacity_failure() {
-    let zero = try_zero_trivariate_coefficients([2, 3, 4]).unwrap();
+    let zero = zero_trivariate_coefficients([2, 3, 4]).unwrap();
     assert_eq!(zero.len(), 2);
     for rows in &zero {
         assert_eq!(rows.len(), 3);
@@ -339,15 +339,15 @@ fn zero_tensors_report_shape_overflow_and_capacity_failure() {
             assert!(row.iter().all(|value| rational(value) == Rational::zero()));
         }
     }
-    assert!(try_zero_trivariate_coefficients([usize::MAX, 2, 1]).is_none());
+    assert!(zero_trivariate_coefficients([usize::MAX, 2, 1]).is_err());
     #[cfg(target_pointer_width = "64")]
     {
-        assert!(try_zero_trivariate_coefficients([1 << 40, 1 << 40, 1]).is_none());
+        assert!(zero_trivariate_coefficients([1 << 40, 1 << 40, 1]).is_err());
         // Each extent product fits in `usize`, but no reservation of that many
         // planes, rows or coefficients can be satisfied.
-        assert!(try_zero_trivariate_coefficients([1 << 62, 1, 1]).is_none());
-        assert!(try_zero_trivariate_coefficients([1, 1 << 62, 1]).is_none());
-        assert!(try_zero_trivariate_coefficients([1, 1, 1 << 62]).is_none());
+        assert!(zero_trivariate_coefficients([1 << 62, 1, 1]).is_err());
+        assert!(zero_trivariate_coefficients([1, 1 << 62, 1]).is_err());
+        assert!(zero_trivariate_coefficients([1, 1, 1 << 62]).is_err());
     }
     #[cfg(not(target_pointer_width = "64"))]
     {
@@ -359,10 +359,7 @@ fn zero_tensors_report_shape_overflow_and_capacity_failure() {
             [1, unreservable, 1],
             [1, 1, unreservable],
         ] {
-            assert!(
-                try_zero_trivariate_coefficients(shape).is_none(),
-                "{shape:?}"
-            );
+            assert!(zero_trivariate_coefficients(shape).is_err(), "{shape:?}");
         }
     }
 }
@@ -780,8 +777,9 @@ fn sum_product_and_affine_substitutions_match_composition() {
 fn axis_bivariate_slices_rebuild_and_specialize_the_tensor() {
     let polynomial = sample_polynomial();
     for axis in 0..3 {
-        let (coefficients, remaining) =
-            trivariate_axis_bivariate_coefficients(&polynomial, axis).unwrap();
+        let (coefficients, remaining) = trivariate_axis_bivariate_coefficients(&polynomial, axis)
+            .unwrap()
+            .unwrap();
         assert_eq!(remaining, other_axes(axis));
         assert_eq!(coefficients.len(), extents(&polynomial)[axis]);
         // Each slice keeps the source degree on its own axes, which bounds
@@ -805,21 +803,29 @@ fn axis_bivariate_slices_rebuild_and_specialize_the_tensor() {
             },
             |point| eval3(&polynomial, point),
         );
-        let rebuilt =
-            trivariate_from_axis_bivariate_coefficients(&coefficients, axis, remaining).unwrap();
+        let rebuilt = trivariate_from_axis_bivariate_coefficients(&coefficients, axis, remaining)
+            .unwrap()
+            .unwrap();
         assert_polynomial3(&rebuilt, [2, 2, 1], |point| eval3(&polynomial, point));
         for parameter in nodes(4) {
             let (specialized, axes) =
-                trivariate_specialize_axis_bivariate(&polynomial, axis, &parameter).unwrap();
+                trivariate_specialize_axis_bivariate(&polynomial, axis, &parameter)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(axes, remaining);
             assert_polynomial2(&specialized, [2, 2], |u, w| {
                 let point = point_with([(axis, &parameter), (remaining[0], u), (remaining[1], w)]);
                 eval3(&polynomial, refs(&point))
             });
         }
-        assert!(trivariate_from_axis_bivariate_coefficients(&[], axis, remaining).is_none());
+        assert!(
+            trivariate_from_axis_bivariate_coefficients(&[], axis, remaining)
+                .unwrap()
+                .is_none()
+        );
         assert!(
             trivariate_from_axis_bivariate_coefficients(&coefficients, axis, [axis, remaining[0]])
+                .unwrap()
                 .is_none()
         );
         assert!(
@@ -828,19 +834,36 @@ fn axis_bivariate_slices_rebuild_and_specialize_the_tensor() {
                 axis,
                 remaining
             )
+            .unwrap()
             .is_none()
         );
     }
-    assert!(trivariate_axis_bivariate_coefficients(&polynomial, 3).is_none());
-    assert!(trivariate_specialize_axis_bivariate(&polynomial, 3, &r(1)).is_none());
+    assert!(
+        trivariate_axis_bivariate_coefficients(&polynomial, 3)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        trivariate_specialize_axis_bivariate(&polynomial, 3, &r(1))
+            .unwrap()
+            .is_none()
+    );
     let empty = TrivariatePolynomial {
         coefficients: Vec::new(),
     };
-    assert!(trivariate_axis_bivariate_coefficients(&empty, 0).is_none());
+    assert!(
+        trivariate_axis_bivariate_coefficients(&empty, 0)
+            .unwrap()
+            .is_none()
+    );
     let hollow = TrivariatePolynomial {
         coefficients: vec![Vec::new()],
     };
-    assert!(trivariate_axis_bivariate_coefficients(&hollow, 0).is_none());
+    assert!(
+        trivariate_axis_bivariate_coefficients(&hollow, 0)
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Reconstructing from wholly empty rows cannot publish a tensor without any
@@ -857,11 +880,13 @@ fn axis_reconstruction_requires_scalar_storage_across_its_slices() {
                     axis,
                     retained
                 )
+                .unwrap()
                 .is_none()
             );
             let slices = [empty.clone(), bi(&[(r(3), [0, 1])])];
-            let polynomial =
-                trivariate_from_axis_bivariate_coefficients(&slices, axis, retained).unwrap();
+            let polynomial = trivariate_from_axis_bivariate_coefficients(&slices, axis, retained)
+                .unwrap()
+                .unwrap();
             let mut bounds = [0; 3];
             bounds[axis] = 1;
             bounds[retained[1]] = 1;
@@ -885,8 +910,9 @@ fn linear_axis_coefficients_and_bivariate_embeddings_are_exact() {
         (r(2), [0, 1, 0]),
         (r(-1), [1, 1, 1]),
     ]);
-    let (constant, linear, remaining) =
-        trivariate_linear_axis_coefficients(&linear_in_y, 1).unwrap();
+    let (constant, linear, remaining) = trivariate_linear_axis_coefficients(&linear_in_y, 1)
+        .unwrap()
+        .unwrap();
     assert_eq!(remaining, [0, 2]);
     assert!(
         degrees2(&constant)
@@ -899,8 +925,16 @@ fn linear_axis_coefficients_and_bivariate_embeddings_are_exact() {
         |[x, y, z]| eval2(&constant, x, z) + y * eval2(&linear, x, z),
         |point| eval3(&linear_in_y, point),
     );
-    assert!(trivariate_linear_axis_coefficients(&sample_polynomial(), 0).is_none());
-    assert!(trivariate_linear_axis_coefficients(&linear_in_y, 3).is_none());
+    assert!(
+        trivariate_linear_axis_coefficients(&sample_polynomial(), 0)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        trivariate_linear_axis_coefficients(&linear_in_y, 3)
+            .unwrap()
+            .is_none()
+    );
 
     let surface = bi(&[
         (r(2), [0, 0]),
@@ -928,24 +962,46 @@ fn linear_axis_division_recovers_the_exact_cofactor() {
     for axis in 0..3 {
         let (factor, polynomial) = factored_fixture(axis);
         let factor_tensor = embed_axis(&factor, axis);
-        let quotient = trivariate_divide_linear_axis_factor(&polynomial, axis, &factor).unwrap();
+        let quotient = trivariate_divide_linear_axis_factor(&polynomial, axis, &factor)
+            .unwrap()
+            .unwrap();
         assert_product3(&quotient, &factor_tensor, &polynomial);
 
         // A nonzero remainder, a vanishing axis coefficient, a constant axis
         // and an undecided axis coefficient each make no division claim.
         let mut shifted = polynomial.clone();
         shifted.coefficients[0][0][0] += r(1);
-        assert!(trivariate_divide_linear_axis_factor(&shifted, axis, &factor).is_none());
+        assert!(
+            trivariate_divide_linear_axis_factor(&shifted, axis, &factor)
+                .unwrap()
+                .is_none()
+        );
         let zero_axis = [factor[0].clone(), bi(&[(r(0), [0, 0])])];
-        assert!(trivariate_divide_linear_axis_factor(&polynomial, axis, &zero_axis).is_none());
+        assert!(
+            trivariate_divide_linear_axis_factor(&polynomial, axis, &zero_axis)
+                .unwrap()
+                .is_none()
+        );
         let constant_axis = embed_axis(&[bi(&[(r(1), [1, 1])])], axis);
-        assert!(trivariate_divide_linear_axis_factor(&constant_axis, axis, &factor).is_none());
+        assert!(
+            trivariate_divide_linear_axis_factor(&constant_axis, axis, &factor)
+                .unwrap()
+                .is_none()
+        );
         let undecided = [factor[0].clone(), bi(&[(undecided_zero(), [0, 0])])];
-        assert!(trivariate_divide_linear_axis_factor(&polynomial, axis, &undecided).is_none());
+        assert!(
+            trivariate_divide_linear_axis_factor(&polynomial, axis, &undecided)
+                .unwrap()
+                .is_none()
+        );
         // t is not divisible by u * t: its leading coefficient 1 is not a multiple of u.
         let bare_axis = embed_axis(&[bi(&[(r(0), [0, 0])]), bi(&[(r(1), [0, 0])])], axis);
         let by_u = [bi(&[(r(0), [0, 0])]), bi(&[(r(1), [1, 0])])];
-        assert!(trivariate_divide_linear_axis_factor(&bare_axis, axis, &by_u).is_none());
+        assert!(
+            trivariate_divide_linear_axis_factor(&bare_axis, axis, &by_u)
+                .unwrap()
+                .is_none()
+        );
     }
 }
 
@@ -1391,7 +1447,11 @@ fn specialized_axis_searches_decline_before_coefficient_arithmetic() {
         let source = tri(&[(r(1), powers)]);
         reset();
         with_recording(|| {
-            assert!(trivariate_linear_axis_coefficients(&source, axis).is_none());
+            assert!(
+                trivariate_linear_axis_coefficients(&source, axis)
+                    .unwrap()
+                    .is_none()
+            );
             assert!(
                 trivariate_quadratic_axis_factorizations(&source, axis, config)
                     .unwrap()
@@ -1405,8 +1465,11 @@ fn specialized_axis_searches_decline_before_coefficient_arithmetic() {
         });
         assert_eq!(take_trace().operation_count("real", "add"), 0);
         reset();
-        let (slices, _) =
-            with_recording(|| trivariate_axis_bivariate_coefficients(&source, axis).unwrap());
+        let (slices, _) = with_recording(|| {
+            trivariate_axis_bivariate_coefficients(&source, axis)
+                .unwrap()
+                .unwrap()
+        });
         assert_eq!(
             take_trace().operation_count("real", "add"),
             (MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS + 1) as u64

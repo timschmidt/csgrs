@@ -2,6 +2,7 @@
 //! bivariate, trivariate and quadrivariate parameter polynomials.
 
 use super::*;
+use hypersolve::trivariate_arithmetic::AxisFactorError;
 
 /// Test whether every stored coefficient signs as zero under the supplied policy.
 /// An empty tensor passes. An undecided coefficient prevents a zero result.
@@ -412,20 +413,19 @@ pub(super) fn trivariate_affinely_related_parameter_sign(
 /// These expressions only propose polynomial coefficient pairs. Common
 /// bivariate content is removed when necessary, and exact division of the full
 /// tensor is the final authority, so neither a vanishing invariant nor a
-/// rational-function candidate can create a false factor.
+/// rational-function candidate can create a false factor. The same factor
+/// must divide the first quotient. A refused grid or result row stops
+/// both the proof and the caller's search for alternative splits.
 #[cold]
 #[inline(never)]
 pub(super) fn trivariate_repeated_cubic_axis_factorizations(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Result<
-    Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>,
-    hypersolve::trivariate_arithmetic::AxisFactorError,
-> {
+) -> Result<Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>, AxisFactorError> {
     if let Some(exceeded) = hypersolve::work_budget::exhaustion() {
-        return Err(hypersolve::trivariate_arithmetic::AxisFactorError::BudgetExceeded(exceeded));
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
-    let Some((raw, remaining)) = trivariate_repeated_cubic_factor_coefficients(polynomial, axis)
+    let Some((raw, remaining)) = trivariate_repeated_cubic_factor_coefficients(polynomial, axis)?
     else {
         return Ok(None);
     };
@@ -438,92 +438,101 @@ pub(super) fn trivariate_repeated_cubic_axis_factorizations(
     else {
         return Ok(None);
     };
-    if trivariate_divide_linear_axis_factor(&quotient, axis, &factor_coefficients).is_none() {
+    if trivariate_divide_linear_axis_factor(&quotient, axis, &factor_coefficients)?.is_none() {
         return Ok(None);
     }
-    Ok(
-        trivariate_from_axis_bivariate_coefficients(&factor_coefficients, axis, remaining)
-            .map(|factor| vec![(factor, quotient)]),
-    )
+    let Some(factor) =
+        trivariate_from_axis_bivariate_coefficients(&factor_coefficients, axis, remaining)?
+    else {
+        return Ok(None);
+    };
+    let mut result = Vec::new();
+    result.try_reserve_exact(1)?;
+    result.push((factor, quotient));
+    Ok(Some(result))
 }
 
 /// Propose constant and linear coefficients of a repeated factor along a cubic
 /// axis. Reject a nonzero derivative remainder or an inconsistent triple-root
-/// invariant. The caller must still divide the original tensor and its quotient.
+/// invariant. A refused grid is an error. The caller must still divide the
+/// original tensor and its quotient.
 fn trivariate_repeated_cubic_factor_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Option<([BivariatePolynomial; 2], [usize; 2])> {
-    let (coefficients, remaining) = trivariate_axis_bivariate_coefficients(polynomial, axis)?;
-    let [constant, linear, quadratic, cubic]: [BivariatePolynomial; 4] =
-        coefficients.try_into().ok()?;
-    let _ = bivariate_exact_nonzero_metadata(&cubic)??;
-    if cubic_specialization_rejects_repeated_factor([&constant, &linear, &quadratic, &cubic]) {
-        return None;
+) -> Result<Option<([BivariatePolynomial; 2], [usize; 2])>, AxisFactorError> {
+    let Some((coefficients, remaining)) = trivariate_axis_bivariate_coefficients(polynomial, axis)?
+    else {
+        return Ok(None);
+    };
+    let Ok([constant, linear, quadratic, cubic]): Result<[_; 4], _> = coefficients.try_into()
+    else {
+        return Ok(None);
+    };
+    if !matches!(bivariate_exact_nonzero_metadata(&cubic), Some(Some(_)))
+        || cubic_specialization_rejects_repeated_factor([&constant, &linear, &quadratic, &cubic])
+    {
+        return Ok(None);
     }
 
-    let quadratic_square = try_bivariate_multiply(&quadratic, &quadratic)?;
-    let cubic_linear = try_bivariate_multiply(&cubic, &linear)?;
-    let delta_zero = bivariate_subtract(
-        &quadratic_square,
-        &bivariate_scale(cubic_linear.clone(), &Real::from(3_i8)),
-    );
-    let raw = if bivariate_exact_nonzero_metadata(&delta_zero)?.is_none() {
+    let product = |first: &BivariatePolynomial, second: &BivariatePolynomial| {
+        try_bivariate_multiply(first, second).ok_or(AxisFactorError::StorageUnavailable)
+    };
+    let quadratic_square = product(&quadratic, &quadratic)?;
+    let cubic_linear = product(&cubic, &linear)?;
+    let Classification::Decided(copy) = crate::storage::copy_bivariate(&cubic_linear) else {
+        return Err(AxisFactorError::StorageUnavailable);
+    };
+    let delta_zero = quadratic_square.difference(&bivariate_scale(copy, &Real::from(3_i8)))?;
+    let Some(delta_support) = bivariate_exact_nonzero_metadata(&delta_zero) else {
+        return Ok(None);
+    };
+    let raw = if delta_support.is_none() {
         // Delta-one vanishes exactly for a triple root once delta-zero does.
         // Reject x^3+d and related square-free cubics before component work.
-        let quadratic_cube = try_bivariate_multiply(&quadratic_square, &quadratic)?;
-        let cubic_quadratic_linear = try_bivariate_multiply(&cubic_linear, &quadratic)?;
-        let cubic_square = try_bivariate_multiply(&cubic, &cubic)?;
-        let cubic_square_constant = try_bivariate_multiply(&cubic_square, &constant)?;
-        let delta_one = bivariate_add(
-            &bivariate_subtract(
-                &bivariate_scale(quadratic_cube, &Real::from(2_i8)),
-                &bivariate_scale(cubic_quadratic_linear, &Real::from(9_i8)),
-            ),
-            &bivariate_scale(cubic_square_constant, &Real::from(27_i8)),
-        );
-        if bivariate_exact_nonzero_metadata(&delta_one)?.is_some() {
-            return None;
+        let quadratic_cube = product(&quadratic_square, &quadratic)?;
+        let cubic_quadratic_linear = product(&cubic_linear, &quadratic)?;
+        let cubic_square = product(&cubic, &cubic)?;
+        let cubic_square_constant = product(&cubic_square, &constant)?;
+        let delta_one = bivariate_scale(quadratic_cube, &Real::from(2_i8))
+            .difference(&bivariate_scale(cubic_quadratic_linear, &Real::from(9_i8)))?
+            .sum(&bivariate_scale(cubic_square_constant, &Real::from(27_i8)))?;
+        if !matches!(bivariate_exact_nonzero_metadata(&delta_one), Some(None)) {
+            return Ok(None);
         }
         drop(delta_zero);
         drop(constant);
         drop(linear);
         [quadratic, bivariate_scale(cubic, &Real::from(3_i8))]
     } else {
-        let quadratic_linear = try_bivariate_multiply(&quadratic, &linear)?;
-        let cubic_constant = try_bivariate_multiply(&cubic, &constant)?;
-        let factor_constant = bivariate_subtract(
-            &quadratic_linear,
-            &bivariate_scale(cubic_constant, &Real::from(9_i8)),
-        );
+        let quadratic_linear = product(&quadratic, &linear)?;
+        let cubic_constant = product(&cubic, &constant)?;
+        let factor_constant =
+            quadratic_linear.difference(&bivariate_scale(cubic_constant, &Real::from(9_i8)))?;
         let factor_linear = bivariate_scale(delta_zero, &Real::from(2_i8));
         // At x=-factor_constant/factor_linear, the derivative numerator
         // must vanish for a repeated root. This cheap structural rejection
         // keeps square-free cubics out of general component extraction.
-        let constant_square = try_bivariate_multiply(&factor_constant, &factor_constant)?;
-        let constant_linear = try_bivariate_multiply(&factor_constant, &factor_linear)?;
-        let linear_square = try_bivariate_multiply(&factor_linear, &factor_linear)?;
-        let derivative_remainder = bivariate_add(
-            &bivariate_subtract(
-                &bivariate_scale(
-                    try_bivariate_multiply(&cubic, &constant_square)?,
-                    &Real::from(3_i8),
-                ),
-                &bivariate_scale(
-                    try_bivariate_multiply(&quadratic, &constant_linear)?,
+        let constant_square = product(&factor_constant, &factor_constant)?;
+        let constant_linear = product(&factor_constant, &factor_linear)?;
+        let linear_square = product(&factor_linear, &factor_linear)?;
+        let derivative_remainder =
+            bivariate_scale(product(&cubic, &constant_square)?, &Real::from(3_i8))
+                .difference(&bivariate_scale(
+                    product(&quadratic, &constant_linear)?,
                     &Real::from(2_i8),
-                ),
-            ),
-            &try_bivariate_multiply(&linear, &linear_square)?,
-        );
-        if bivariate_exact_nonzero_metadata(&derivative_remainder)?.is_some() {
-            return None;
+                ))?
+                .sum(&product(&linear, &linear_square)?)?;
+        if !matches!(
+            bivariate_exact_nonzero_metadata(&derivative_remainder),
+            Some(None)
+        ) {
+            return Ok(None);
         }
         drop((constant, linear, quadratic, cubic));
         [factor_constant, factor_linear]
     };
     drop((quadratic_square, cubic_linear));
-    Some((raw, remaining))
+    Ok(Some((raw, remaining)))
 }
 
 /// Try the independent-parameter sign, then an exact common-root witness for two
@@ -574,6 +583,7 @@ pub(super) fn signed_bivariate_at_parameter_pair_refinement_first(
 /// A vanishing slope leaves the constant term. Otherwise a zero resultant and
 /// opposite endpoint signs identify the selected root of the defining equation.
 /// Without either witness this path contributes no sign.
+/// A refused slice returns a storage error before another axis is tried.
 pub(super) fn trivariate_linear_axis_resultant_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -592,7 +602,7 @@ pub(super) fn trivariate_linear_axis_resultant_sign(
             continue;
         };
         let Some((constant, linear, remaining)) =
-            trivariate_linear_axis_coefficients(polynomial, axis)
+            trivariate_linear_axis_coefficients(polynomial, axis)?
         else {
             continue;
         };
@@ -918,6 +928,7 @@ pub(super) fn trivariate_factored_component_sign(
 /// Zero in either factor decides the product. Other products require both signs.
 /// The remaining split depth limits recursive searches. Shared work exhaustion
 /// is reported independently of an unsuccessful bounded search.
+/// A refused factor buffer stops the search before another axis or split.
 pub(super) fn trivariate_bounded_factor_sign_with_budget(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -992,12 +1003,12 @@ pub(super) fn trivariate_bounded_factor_sign_with_budget(
         let factorizations = match factorizations {
             Ok(Some(factorizations)) => factorizations,
             Ok(None) => continue,
-            Err(hypersolve::trivariate_arithmetic::AxisFactorError::StorageUnavailable) => {
+            Err(AxisFactorError::StorageUnavailable) => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::StorageUnavailable,
                 ));
             }
-            Err(hypersolve::trivariate_arithmetic::AxisFactorError::BudgetExceeded(_)) => {
+            Err(AxisFactorError::BudgetExceeded(_)) => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
                 ));
@@ -1135,6 +1146,7 @@ pub(super) fn selected_parameter_representations<const N: usize>(
 /// factorizations. If refinement completes without separation, strict policy
 /// reports uncertainty and the permitted terminal records an approximate zero.
 /// A previously exhausted scope declines even the constant-zero shortcut.
+/// A refused specialization grid stops the sign query before refinement.
 #[cold]
 pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     polynomial: &TrivariatePolynomial,
@@ -1156,9 +1168,12 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
         let BezierParameter2::Exact(parameter) = parameter else {
             continue;
         };
-        let Some((specialized, remaining_axes)) =
-            trivariate_specialize_axis_bivariate(polynomial, axis, parameter)
-        else {
+        let Some((specialized, remaining_axes)) = decided!(
+            coefficient_storage(trivariate_specialize_axis_bivariate(
+                polynomial, axis, parameter
+            )),
+            Ok
+        ) else {
             continue;
         };
         return signed_bivariate_at_parameter_pair(
@@ -1416,7 +1431,7 @@ pub(super) fn quadrivariate_specialize_axis_trivariate(
         _ => unreachable!(),
     };
     let dimensions = remaining.map(|remaining| polynomial.dimensions()[remaining]);
-    let mut coefficients = try_zero_trivariate_coefficients(dimensions)?;
+    let mut coefficients = zero_trivariate_coefficients(dimensions).ok()?;
     let mut fiber = Vec::new();
     fiber
         .try_reserve_exact(polynomial.dimensions()[axis])
