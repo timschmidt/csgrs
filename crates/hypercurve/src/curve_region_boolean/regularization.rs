@@ -16,7 +16,7 @@ use crate::bezier_region::add_ray_winding;
 use hypersolve::BivariatePolynomial;
 
 /// An unaddressable index space is a storage failure even with unlimited work.
-fn index_overflow() -> ExactCurveError {
+pub(super) fn index_overflow() -> ExactCurveError {
     ExactCurveError::blocked_unattributed(
         CurveOperation2::Boolean,
         UncertaintyReason::StorageUnavailable,
@@ -36,10 +36,7 @@ pub(super) fn regularization_counts(
 
 /// Reserve a complete run of equal-winding sector links before copying it.
 fn append_links(links: &mut Vec<(usize, usize)>, pairs: &[(usize, usize)]) -> ExactCurveResult<()> {
-    ExactCurveError::decided(
-        CurveOperation2::Boolean,
-        crate::storage::reserve_for_append(links, pairs.len()),
-    )?;
+    reserve_boolean_entries(links, pairs.len())?;
     links.extend_from_slice(pairs);
     Ok(())
 }

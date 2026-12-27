@@ -28,8 +28,8 @@ mod ownership_tests;
 mod point_location;
 mod point_ray;
 mod query_bounds;
-pub(crate) use query_bounds::certified_f64_enclosure;
 use query_bounds::*;
+pub(crate) use query_bounds::{certified_f64_enclosure, f64_box};
 #[cfg(test)]
 mod retained_circular_tests;
 use corner_edit::*;

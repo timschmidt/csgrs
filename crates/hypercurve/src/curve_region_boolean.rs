@@ -35,6 +35,7 @@ use crate::policy::resolve_certified_operation;
 use crate::rational_bezier_general::{
     RationalBezierOverlapParameterCorrespondence2, exact_contact_point_evidence,
 };
+use crate::storage::{self, require_slots};
 use crate::{
     Aabb2, ArcArcIntersection, Axis2, BezierArrangementFragment2, BezierArrangementGraph2,
     BezierEndpoint, BezierLineContactRelation, BezierLineCrossingDirection,
@@ -897,10 +898,7 @@ fn record_regularized_vertex_sectors(
     vertex: usize,
     pairs: &[(usize, usize)],
 ) -> ExactCurveResult<()> {
-    ExactCurveError::decided(
-        CurveOperation2::Boolean,
-        crate::storage::reserve_for_append(vertex_sector_links, pairs.len()),
-    )?;
+    reserve_boolean_entries(vertex_sector_links, pairs.len())?;
     vertex_sector_links.extend(pairs.iter().map(|&(first, second)| (vertex, first, second)));
     Ok(())
 }
@@ -2524,20 +2522,20 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Collect pair events, resolve shared vertices and split each carrier in
     /// its own parameter domain. Keep overlap endpoints and separate visits
     /// at self-contacts. Failed ordering, projection or crossing proofs that
-    /// exhaust resources block publication of the split table.
+    /// exhaust resources block publication of the split table. Each
+    /// authored carrier seeds two cuts. Cusps, contacts and overlap
+    /// endpoints may add more. Drop all rows on refused growth or
+    /// cancellation, including a refusal during final vertex indexing.
     fn build_split_topology(&self) -> ExactCurveResult<CurveRegionSplitTopology> {
-        let mut events = vec![Vec::new(); self.data.carriers.len()];
+        Self::check_reconstruction_work()?;
+        let mut events = seed_loop_topology_vertices(&self.data.carriers)?;
         let mut contact_points = Vec::<ContactVertex>::new();
         let mut contact_lookup = ContactPointIndex::default();
         let mut deferred_contact_matches = Vec::<(usize, usize, UncertaintyReason)>::new();
         let mut merge_vertices = Vec::new();
         let mut uncertain_contact_matches = Vec::new();
         let mut deferred_event_ordering = false;
-        let mut next_topology_vertex = 0_usize;
-        let mut contact_vertex_counts = Vec::<usize>::new();
-        let mut transition_candidates = Vec::<Option<TransitionContactCandidate>>::new();
-        let mut reclassification_vertices = Vec::<bool>::new();
-        seed_loop_topology_vertices(&self.data.carriers, &mut events, &mut next_topology_vertex);
+        let mut next_topology_vertex = self.data.carriers.len();
         for (carrier_index, carrier) in self.data.carriers.iter().enumerate() {
             let CurveSupport2::Parallel(parallel) = &carrier.geometry else {
                 continue;
@@ -2564,16 +2562,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 // A cusp is a branch boundary even when no other carrier
                 // meets it. Later normal offsets and fillet center loci need
                 // one derivative orientation on each open arrangement edge.
-                events[carrier_index].push(CarrierEvent {
-                    parameter,
-                    topology_vertex: Some(next_topology_vertex),
-                });
+                append(
+                    &mut events[carrier_index],
+                    CarrierEvent {
+                        parameter,
+                        topology_vertex: Some(next_topology_vertex),
+                    },
+                )?;
                 next_topology_vertex += 1;
             }
         }
-        contact_vertex_counts.resize(next_topology_vertex, 0);
-        transition_candidates.resize(next_topology_vertex, None);
-        reclassification_vertices.resize(next_topology_vertex, false);
+        let mut contact_vertex_counts = filled(next_topology_vertex, 0_usize)?;
+        let mut transition_candidates = filled(next_topology_vertex, None)?;
+        let mut reclassification_vertices = filled(next_topology_vertex, false)?;
         let mut overlaps = Vec::<CarrierOverlap>::new();
         for pair in &self.data.pairs {
             let result = self.pair_result(pair)?;
@@ -2701,7 +2702,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 if let (Some(first_vertex), Some(second_vertex)) = (first_existing, second_existing)
                     && first_vertex != second_vertex
                 {
-                    merge_vertices.push(second_vertex);
+                    append(&mut merge_vertices, second_vertex)?;
                 }
                 uncertain_contact_matches.clear();
                 let mut matching_contact_index = None;
@@ -2711,12 +2712,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 // contact for every contact.
                 let mut distinct_vertices: Vec<Option<bool>> = Vec::new();
                 let mut distinct_current_vertex = None;
-                let candidates = contact_lookup.candidates(contact.point());
-                let candidates: Box<dyn Iterator<Item = usize>> = match &candidates {
-                    Some(candidates) => Box::new(candidates.iter().copied()),
-                    None => Box::new(0..contact_points.len()),
-                };
-                for existing_index in candidates {
+                let candidates = contact_lookup.candidates(contact.point())?;
+                let count = candidates.as_ref().map_or(contact_points.len(), Vec::len);
+                for position in 0..count {
+                    let existing_index = candidates.as_ref().map_or(position, |row| row[position]);
                     let existing = &contact_points[existing_index];
                     if topology_vertex == Some(existing.topology_vertex) {
                         matching_contact_index.get_or_insert(existing_index);
@@ -2727,7 +2726,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             if distinct_current_vertex != Some(current_vertex) {
                                 distinct_current_vertex = Some(current_vertex);
                                 distinct_vertices.clear();
-                                distinct_vertices.resize(next_topology_vertex, None);
+                                reserve_boolean_entries(
+                                    &mut distinct_vertices,
+                                    contact_vertex_counts.len(),
+                                )?;
+                                distinct_vertices.resize(contact_vertex_counts.len(), None);
                             }
                             let vertex = existing.topology_vertex;
                             if let Some(answer) = distinct_vertices[vertex] {
@@ -2764,7 +2767,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             if vertex != existing.topology_vertex
                                 && !merge_vertices.contains(&existing.topology_vertex)
                             {
-                                merge_vertices.push(existing.topology_vertex);
+                                append(&mut merge_vertices, existing.topology_vertex)?;
                             }
                         } else {
                             topology_vertex = Some(existing.topology_vertex);
@@ -2794,7 +2797,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 if vertex != existing.topology_vertex
                                     && !merge_vertices.contains(&existing.topology_vertex)
                                 {
-                                    merge_vertices.push(existing.topology_vertex);
+                                    append(&mut merge_vertices, existing.topology_vertex)?;
                                 }
                             } else {
                                 topology_vertex = Some(existing.topology_vertex);
@@ -2821,7 +2824,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                     if vertex != existing.topology_vertex
                                         && !merge_vertices.contains(&existing.topology_vertex)
                                     {
-                                        merge_vertices.push(existing.topology_vertex);
+                                        append(&mut merge_vertices, existing.topology_vertex)?;
                                     }
                                 } else {
                                     topology_vertex = Some(existing.topology_vertex);
@@ -2884,7 +2887,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                     if vertex != existing.topology_vertex
                                         && !merge_vertices.contains(&existing.topology_vertex)
                                     {
-                                        merge_vertices.push(existing.topology_vertex);
+                                        append(&mut merge_vertices, existing.topology_vertex)?;
                                     }
                                 } else {
                                     topology_vertex = Some(existing.topology_vertex);
@@ -2893,16 +2896,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             }
                             Classification::Decided(false) => {}
                             Classification::Uncertain(reason) => {
-                                uncertain_contact_matches.push((existing_index, reason));
+                                append(&mut uncertain_contact_matches, (existing_index, reason))?;
                             }
                         }
                     }
                 }
-                let topology_vertex = topology_vertex.unwrap_or_else(|| {
-                    let vertex = next_topology_vertex;
-                    next_topology_vertex += 1;
-                    vertex
-                });
+                let topology_vertex = match topology_vertex {
+                    Some(vertex) => vertex,
+                    None => append_contact_vertex(
+                        &mut contact_vertex_counts,
+                        &mut transition_candidates,
+                        &mut reclassification_vertices,
+                    )?,
+                };
                 for previous_vertex in merge_vertices
                     .iter()
                     .copied()
@@ -2914,7 +2920,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         previous_vertex,
                         topology_vertex,
                     );
-                    contact_lookup.merge_vertex(previous_vertex, topology_vertex);
+                    contact_lookup.merge_vertex(previous_vertex, topology_vertex)?;
                     for overlap in &mut overlaps {
                         overlap.replace_topology_vertex(previous_vertex, topology_vertex);
                     }
@@ -2973,23 +2979,25 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         }
                     }
                 }
-                contact_points.push(ContactVertex {
-                    point,
-                    topology_vertex,
-                    carrier_indices: [pair.first_carrier_index, pair.second_carrier_index],
-                    parameters: retained_parameters.clone(),
-                });
+                append(
+                    &mut contact_points,
+                    ContactVertex {
+                        point,
+                        topology_vertex,
+                        carrier_indices: [pair.first_carrier_index, pair.second_carrier_index],
+                        parameters: retained_parameters.clone(),
+                    },
+                )?;
                 // A matched record stores no point, but the contact's own
                 // point is the same certified point and supplies its box.
-                contact_lookup.push(contact_index, contact.point(), topology_vertex);
+                contact_lookup.push(contact_index, contact.point(), topology_vertex)?;
                 for &(existing_index, reason) in &uncertain_contact_matches {
-                    deferred_contact_matches.push((existing_index, contact_index, reason));
+                    append(
+                        &mut deferred_contact_matches,
+                        (existing_index, contact_index, reason),
+                    )?;
                 }
-                if contact_vertex_counts.len() <= topology_vertex {
-                    contact_vertex_counts.resize(topology_vertex + 1, 0);
-                    transition_candidates.resize(topology_vertex + 1, None);
-                    reclassification_vertices.resize(topology_vertex + 1, false);
-                }
+
                 contact_vertex_counts[topology_vertex] += 1;
                 reclassification_vertices[topology_vertex] = true;
                 transition_candidates[topology_vertex] = if contact_vertex_counts[topology_vertex]
@@ -3061,11 +3069,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         &self.data.policy,
                     )
                     .map_err(|cause| self.invalid(pair.second_carrier_index, cause))?;
-                    let topology_vertex = first_existing.or(second_existing).unwrap_or_else(|| {
-                        let vertex = next_topology_vertex;
-                        next_topology_vertex += 1;
-                        vertex
-                    });
+                    let topology_vertex = match first_existing.or(second_existing) {
+                        Some(vertex) => vertex,
+                        None => append_contact_vertex(
+                            &mut contact_vertex_counts,
+                            &mut transition_candidates,
+                            &mut reclassification_vertices,
+                        )?,
+                    };
                     if let Some(previous_vertex) = second_existing
                         && previous_vertex != topology_vertex
                     {
@@ -3075,7 +3086,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             previous_vertex,
                             topology_vertex,
                         );
-                        contact_lookup.merge_vertex(previous_vertex, topology_vertex);
+                        contact_lookup.merge_vertex(previous_vertex, topology_vertex)?;
                         for retained_overlap in &mut overlaps {
                             retained_overlap
                                 .replace_topology_vertex(previous_vertex, topology_vertex);
@@ -3089,11 +3100,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         transition_candidates[topology_vertex] = None;
                         transition_candidates[previous_vertex] = None;
                     }
-                    if contact_vertex_counts.len() <= topology_vertex {
-                        contact_vertex_counts.resize(topology_vertex + 1, 0);
-                        transition_candidates.resize(topology_vertex + 1, None);
-                        reclassification_vertices.resize(topology_vertex + 1, false);
-                    }
+
                     // An overlap endpoint may reuse the vertex of one
                     // already-certified point contact. Keep that contact:
                     // the face kernel has exact sector formulas for a branch
@@ -3139,19 +3146,22 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 contact_points.len(),
                                 Some(&point),
                                 topology_vertex,
-                            );
-                            contact_points.push(ContactVertex {
-                                point: Some(point),
-                                topology_vertex,
-                                carrier_indices: [
-                                    pair.first_carrier_index,
-                                    pair.second_carrier_index,
-                                ],
-                                parameters: [
-                                    first_parameters[index].clone(),
-                                    second_parameters[index].clone(),
-                                ],
-                            });
+                            )?;
+                            append(
+                                &mut contact_points,
+                                ContactVertex {
+                                    point: Some(point),
+                                    topology_vertex,
+                                    carrier_indices: [
+                                        pair.first_carrier_index,
+                                        pair.second_carrier_index,
+                                    ],
+                                    parameters: [
+                                        first_parameters[index].clone(),
+                                        second_parameters[index].clone(),
+                                    ],
+                                },
+                            )?;
                         }
                     }
                 }
@@ -3163,15 +3173,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     second_parameters[0].clone(),
                     second_parameters[1].clone(),
                 );
-                overlaps.push(CarrierOverlap {
-                    first_carrier_index: pair.first_carrier_index,
-                    second_carrier_index: pair.second_carrier_index,
-                    first_range,
-                    second_range,
-                    first_endpoint_vertices,
-                    second_endpoint_vertices,
-                    orientation: overlap.orientation,
-                });
+                append(
+                    &mut overlaps,
+                    CarrierOverlap {
+                        first_carrier_index: pair.first_carrier_index,
+                        second_carrier_index: pair.second_carrier_index,
+                        first_range,
+                        second_range,
+                        first_endpoint_vertices,
+                        second_endpoint_vertices,
+                        orientation: overlap.orientation,
+                    },
+                )?;
             }
         }
         if deferred_event_ordering {
@@ -3206,38 +3219,38 @@ impl<'a> CurveRegionBooleanContext<'a> {
             validate_carrier_event_separation(&events, &self.data.carriers, &self.data.policy)?;
         }
 
-        let mut exact_contact_point_index_by_vertex = vec![usize::MAX; next_topology_vertex];
+        let mut exact_contact_point_index_by_vertex =
+            filled(contact_vertex_counts.len(), usize::MAX)?;
         for (contact_index, contact) in contact_points.iter().enumerate() {
             if matches!(contact.point, Some(CurvePoint2(CurvePointData2::Exact(_)))) {
                 exact_contact_point_index_by_vertex[contact.topology_vertex] = contact_index;
             }
         }
-        let split_fragments = self
-            .data
-            .carriers
-            .iter()
-            .enumerate()
-            .map(|(carrier_index, carrier)| {
-                if let CurveSupport2::Polynomial(branch) = &carrier.geometry {
-                    return split_polynomial_carrier(
+        let split_fragments = ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            crate::storage::collect_exact(self.data.carriers.iter().enumerate().map(
+                |(carrier_index, carrier)| {
+                    if let CurveSupport2::Polynomial(branch) = &carrier.geometry {
+                        return split_polynomial_carrier(
+                            carrier,
+                            branch,
+                            &events[carrier_index],
+                            &contact_points,
+                            &self.data.policy,
+                        );
+                    }
+                    split_carrier(
                         carrier,
-                        branch,
                         &events[carrier_index],
                         &contact_points,
+                        &exact_contact_point_index_by_vertex,
                         &self.data.policy,
-                    );
-                }
-                split_carrier(
-                    carrier,
-                    &events[carrier_index],
-                    &contact_points,
-                    &exact_contact_point_index_by_vertex,
-                    &self.data.policy,
-                )
-                .map_err(|cause| self.invalid(carrier_index, cause))
-            })
-            .collect::<ExactCurveResult<Vec<_>>>()?;
-        let mut transverse_vertices = Vec::with_capacity(transition_candidates.len());
+                    )
+                    .map_err(|cause| self.invalid(carrier_index, cause))
+                },
+            ))?,
+        )?;
+        let mut transverse_vertices = boolean_workspace(transition_candidates.len())?;
         for (vertex, candidate) in transition_candidates.iter_mut().enumerate() {
             let Some(candidate) = candidate else {
                 transverse_vertices.push(false);
@@ -3255,25 +3268,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 }
             }
         }
-        let contact_candidates = transition_candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(vertex, candidate)| {
-                candidate.clone().map(|candidate| (vertex, candidate))
-            })
-            .collect();
-        let transverse_contacts = transition_candidates
-            .into_iter()
-            .zip(&transverse_vertices)
-            .enumerate()
-            .filter_map(|(vertex, (candidate, transverse))| {
-                if *transverse {
-                    candidate.map(|candidate| (vertex, candidate))
-                } else {
-                    None
+        let mut contact_candidates = contact_map(transition_candidates.iter().flatten().count())?;
+        let mut transverse_contacts =
+            contact_map(transverse_vertices.iter().filter(|&&v| v).count())?;
+        for (vertex, candidate) in transition_candidates.into_iter().enumerate() {
+            if let Some(candidate) = candidate {
+                if transverse_vertices[vertex] {
+                    transverse_contacts.insert(vertex, candidate.clone());
                 }
-            })
-            .collect();
+                contact_candidates.insert(vertex, candidate);
+            }
+        }
+        Self::check_reconstruction_work()?;
         Ok(CurveRegionSplitTopology {
             split_fragments,
             overlaps,
@@ -3289,6 +3295,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Try direct witnesses on ordinary pieces before cusp semicircles. A
     /// geometric blocker permits a different seed. Reject inconsistent labels
     /// and replay an unresolved piece to report its remaining blocker.
+    /// Reuse the crossing map, reserve each label row before filling it,
+    /// and check cancellation before returning the complete topology.
     fn build_boolean_topology(&self) -> ExactCurveResult<CurveRegionBooleanTopology> {
         let CurveRegionSplitTopology {
             split_fragments,
@@ -3298,36 +3306,32 @@ impl<'a> CurveRegionBooleanContext<'a> {
             transverse_vertices: all_transverse_vertices,
             mut reclassification_vertices,
         } = self.build_split_topology()?;
-        let mut transverse_vertices = vec![false; all_transverse_vertices.len()];
-        let transverse_contacts = all_transverse_contacts
-            .into_iter()
-            .filter_map(|(vertex, contact)| {
-                if contact.interior_on_both_carriers {
-                    transverse_vertices[vertex] = true;
-                    Some((vertex, contact))
-                } else {
-                    // At a carrier endpoint the adjacent authored branch, not
-                    // this individual carrier tangent, determines which side
-                    // crosses. Stop run propagation and classify the next
-                    // open fragment directly instead of silently carrying the
-                    // pre-contact face label through a certified crossing.
-                    reclassification_vertices[vertex] = true;
-                    None
-                }
-            })
-            .collect();
-        let mut classified_split_fragments = split_fragments
-            .into_iter()
-            .map(|fragments| {
+        let mut transverse_vertices = filled(all_transverse_vertices.len(), false)?;
+        // Endpoint contacts require the adjacent authored branch. Keep
+        // those vertices as propagation barriers and reuse the map for
+        // crossings with two certified interior visits.
+        let mut transverse_contacts = all_transverse_contacts;
+        transverse_contacts.retain(|&vertex, contact| {
+            if contact.interior_on_both_carriers {
+                transverse_vertices[vertex] = true;
+            } else {
+                reclassification_vertices[vertex] = true;
+            }
+            contact.interior_on_both_carriers
+        });
+        let mut classified_split_fragments = boolean_workspace(split_fragments.len())?;
+        for fragments in split_fragments {
+            let mut row = boolean_workspace(fragments.len())?;
+            row.extend(
                 fragments
                     .into_iter()
                     .map(|split| ClassifiedSplitCarrierFragment {
                         split,
                         location: None,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
+                    }),
+            );
+            classified_split_fragments.push(row);
+        }
         let mut point_classification_count = 0_usize;
         for (carrier_index, fragments) in classified_split_fragments.iter_mut().enumerate() {
             for classified in fragments {
@@ -3458,6 +3462,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             }
             loop_start = loop_end;
         }
+        Self::check_reconstruction_work()?;
         Ok(CurveRegionBooleanTopology {
             split_fragments: classified_split_fragments,
             overlaps,
@@ -3903,65 +3908,60 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Combine the union loops with opposite material sides for intersection
     /// loops. Remove shared arrangement references and cancel structurally
     /// repeated boundaries before unary regularization. Empty cancellation
-    /// is a valid result. Report normalization failures as Boolean failures.
+    /// is a valid result. Reserve the maximum loop and side counts before
+    /// cloning loops. A refused table or interrupted merge stops even a
+    /// complete cancellation. Loop payloads can allocate separately.
+    /// Report normalization failures as Boolean failures.
     fn compose_xor_from_exact_regions(
         &self,
         union: &CurveRegion2,
         intersection: &CurveRegion2,
     ) -> ExactCurveResult<CurveRegion2> {
-        let mut filled_sides = match union.filled_side_is_left_raw(&self.data.policy) {
-            Ok(Classification::Decided(sides)) => sides.to_vec(),
+        Self::check_reconstruction_work()?;
+        let union_sides = match union.filled_side_is_left_raw(&self.data.policy) {
+            Ok(Classification::Decided(sides)) => sides,
             Ok(Classification::Uncertain(reason)) => return Err(self.blocked(0, reason)),
             Err(cause) => return Err(self.invalid(0, cause)),
         };
-        let intersection_filled_sides =
-            match intersection.filled_side_is_left_raw(&self.data.policy) {
-                Ok(Classification::Decided(sides)) => sides,
-                Ok(Classification::Uncertain(reason)) => return Err(self.blocked(0, reason)),
-                Err(cause) => return Err(self.invalid(0, cause)),
-            };
-        filled_sides.extend(intersection_filled_sides.iter().map(|side| !side));
-        // XOR is the union with the intersection removed. Concatenating those
-        // boundaries preserves the set, including loops whose filled side was
-        // flipped, but shared edges are not yet a normalized boundary.
-        let mut union_loops = union
-            .boundary_loops()
-            .iter()
-            .cloned()
-            // Both derived regions reuse the operands' source records. Strip
-            // those records before combining them into one independent region.
-            .map(crate::CurveRegionBoundaryLoop2::without_arrangement_sources)
-            .collect::<Vec<_>>();
-        union_loops.extend(
-            intersection
+        let intersection_sides = match intersection.filled_side_is_left_raw(&self.data.policy) {
+            Ok(Classification::Decided(sides)) => sides,
+            Ok(Classification::Uncertain(reason)) => return Err(self.blocked(0, reason)),
+            Err(cause) => return Err(self.invalid(0, cause)),
+        };
+        let count = union
+            .len()
+            .checked_add(intersection.len())
+            .ok_or_else(regularization::index_overflow)?;
+        let mut loops = boolean_workspace(count)?;
+        let mut sides = boolean_workspace(count)?;
+        Self::check_reconstruction_work()?;
+        // The derived regions share operand source indices. Detach those
+        // indices when copying into a single independent boundary.
+        loops.extend(
+            union
                 .boundary_loops()
                 .iter()
                 .cloned()
                 .map(crate::CurveRegionBoundaryLoop2::without_arrangement_sources),
         );
-        let union_count = union.boundary_loops().len();
-        let mut loops = union_loops;
-        let mut sides = filled_sides;
-        let intersection_loops = loops.split_off(union_count);
-        let mut intersection_sides = sides.split_off(union_count);
-        // A structurally repeated loop contributes even-odd twice and is not
-        // admissible region evidence. Cancel those pairs before publication;
-        // partial edge coincidence still goes through unary regularization.
-        for (intersection_loop, intersection_side) in intersection_loops
-            .into_iter()
-            .zip(intersection_sides.drain(..))
-        {
+        sides.extend_from_slice(union_sides);
+        // Subtract the intersection by flipping its material sides. Cancel
+        // repeated fragment sequences before admission. Partial seams still
+        // require unary regularization.
+        for (boundary, &side) in intersection.boundary_loops().iter().zip(intersection_sides) {
+            Self::check_reconstruction_work()?;
             if let Some(index) = loops
                 .iter()
-                .position(|union_loop| union_loop.fragments() == intersection_loop.fragments())
+                .position(|existing| existing.fragments() == boundary.fragments())
             {
                 loops.remove(index);
                 sides.remove(index);
             } else {
-                loops.push(intersection_loop);
-                sides.push(intersection_side);
+                loops.push(boundary.clone().without_arrangement_sources());
+                sides.push(!side);
             }
         }
+        Self::check_reconstruction_work()?;
         if loops.is_empty() {
             return CurveRegion2::empty()
                 .with_regularized_filled_left_topology(&self.data.policy)
@@ -4567,6 +4567,39 @@ fn filled<T: Clone>(len: usize, value: T) -> ExactCurveResult<Vec<T>> {
     let mut slots = boolean_workspace(len)?;
     slots.resize(len, value);
     Ok(slots)
+}
+
+/// Assign a fresh vertex after the authored endpoints and cusps. The
+/// three rows use the same index. Drop the split attempt if any row fails.
+fn append_contact_vertex(
+    counts: &mut Vec<usize>,
+    candidates: &mut Vec<Option<TransitionContactCandidate>>,
+    reclassify: &mut Vec<bool>,
+) -> ExactCurveResult<usize> {
+    let vertex = counts.len();
+    append(counts, 0)?;
+    append(candidates, None)?;
+    append(reclassify, false)?;
+    Ok(vertex)
+}
+
+/// Reserve space for the known number of distinct transition vertices.
+/// Each vertex contributes at most one entry, even after merges.
+fn contact_map(count: usize) -> ExactCurveResult<HashMap<usize, TransitionContactCandidate>> {
+    let mut map = HashMap::new();
+    ExactCurveError::decided(
+        CurveOperation2::Boolean,
+        crate::storage::reserve(count, |n| map.try_reserve(n)),
+    )?;
+    Ok(map)
+}
+
+/// Admit a complete run of incidence entries before moving or copying any.
+fn reserve_boolean_entries<T>(row: &mut Vec<T>, count: usize) -> ExactCurveResult<()> {
+    ExactCurveError::decided(
+        CurveOperation2::Boolean,
+        crate::storage::reserve_for_append(row, count),
+    )
 }
 
 /// Append an arrangement entry whose total count depends on local incidence.
@@ -5401,7 +5434,7 @@ fn split_polynomial_carrier(
                 .map_err(invalid)?,
         )
     };
-    let mut boundaries = events.to_vec();
+    let mut boundaries = require_slots(storage::copy(events)).map_err(invalid)?;
     for index in 1..boundaries.len() {
         let mut cursor = index;
         while cursor > 0 && compare(&boundaries[cursor], &boundaries[cursor - 1])? == Ordering::Less
@@ -5433,7 +5466,8 @@ fn split_polynomial_carrier(
             .map(crate::CurveOutcome::into_value)
             .map_err(|error| error.with_operation(CurveOperation2::Boolean))
     };
-    let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
+    let mut output =
+        require_slots(storage::workspace(boundaries.len().saturating_sub(1))).map_err(invalid)?;
     for pair in boundaries.windows(2) {
         if compare(&pair[0], &pair[1])? == Ordering::Equal {
             if matches!((pair[0].topology_vertex, pair[1].topology_vertex), (Some(first), Some(second)) if first != second)
@@ -5478,6 +5512,8 @@ fn split_polynomial_carrier(
 /// cusp semicircles to their own splitters. Other carriers retry refinement up
 /// to eight steps and return the final error if no attempt completes.
 /// A resource refusal ends refinement at the first failed attempt.
+/// Boundary, comparison and output buffers are reserved by each splitter.
+/// The reservation covers the slots, excluding storage within cloned cuts.
 fn split_carrier(
     carrier: &RegionCarrier,
     events: &[CarrierEvent],
@@ -5512,6 +5548,7 @@ fn split_carrier(
                 policy,
             ) {
                 Ok(fragments) => return Ok(fragments),
+                Err(CurveError::StorageUnavailable) => return Err(CurveError::StorageUnavailable),
                 Err(error @ CurveError::UncertainFiniteCurveProjection { reason })
                     if reason.is_resource_failure() =>
                 {
@@ -5550,21 +5587,22 @@ fn split_carrier_with_refinement(
     if matches!(carrier.geometry, CurveSupport2::Parallel(_)) {
         return split_analytic_carrier(carrier, events, max_refinement_steps, policy);
     }
+    // Validate every chart before refining the first isolator.
     let parameters = events
         .iter()
-        .map(|event| {
-            event
-                .parameter
-                .as_bezier_parameter()
-                .ok_or_else(|| {
-                    CurveError::Topology("algebraic cusp cut reached the Bezier split path".into())
-                })
-                .cloned()
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|parameter| parameter.refined_isolating_interval(max_refinement_steps, policy))
-        .collect::<Vec<_>>();
+        .map(|event| event.parameter.as_bezier_parameter());
+    if parameters.clone().any(|parameter| parameter.is_none()) {
+        return Err(CurveError::Topology(
+            "algebraic cusp cut reached the Bezier split path".into(),
+        ));
+    }
+    let mut cuts = require_slots(storage::workspace(events.len()))?;
+    cuts.extend(parameters.map(|parameter| {
+        parameter
+            .expect("validated Bezier cut")
+            .clone()
+            .refined_isolating_interval(max_refinement_steps, policy)
+    }));
     let range = BezierParameterRange2::new_validated(
         carrier
             .start
@@ -5581,9 +5619,9 @@ fn split_carrier_with_refinement(
         carrier
             .geometry
             .bezier()
-            .split_at_parameters_refined(&range, &parameters, policy)?,
+            .split_at_parameters_refined(&range, &cuts, policy)?,
     )?;
-    let mut output = Vec::new();
+    let mut output = require_slots(storage::workspace(materialization.fragments().len()))?;
     for fragment in materialization.fragments() {
         let Some((start, end)) = fragment_range(fragment) else {
             return Err(CurveError::Topology(
@@ -5729,7 +5767,7 @@ fn split_selected_fiber_carrier(
             CurveSupport2::Parallel(parallel.clone())
         }
     };
-    let mut boundaries = events.to_vec();
+    let mut boundaries = require_slots(storage::copy(events))?;
     for index in 1..boundaries.len() {
         let mut cursor = index;
         while cursor > 0 {
@@ -5747,7 +5785,7 @@ fn split_selected_fiber_carrier(
         }
     }
 
-    let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
+    let mut output = require_slots(storage::workspace(boundaries.len().saturating_sub(1)))?;
     for pair in boundaries.windows(2) {
         match require_retained_proof(
             pair[0]
@@ -5824,14 +5862,15 @@ fn split_algebraic_chord_carrier(
                     end.topology_vertex,
                 )
             };
-            return Ok(vec![SplitCarrierFragment {
+            return require_slots(storage::singleton(SplitCarrierFragment {
                 fragment,
                 start_topology_vertex,
                 end_topology_vertex,
-            }]);
+            }));
         }
     }
-    let mut boundaries = (0..events.len()).collect::<Vec<_>>();
+    let mut boundaries = require_slots(storage::workspace(events.len()))?;
+    boundaries.extend(0..events.len());
     let mut comparisons = HashMap::new();
     let mut compare =
         |first_index: usize, second_index: usize| -> CurveResult<Classification<Ordering>> {
@@ -5845,6 +5884,9 @@ fn split_algebraic_chord_carrier(
                 policy,
             )?;
             if let Classification::Decided(order) = result {
+                if comparisons.capacity() - comparisons.len() < 2 {
+                    require_slots(storage::reserve(2, |count| comparisons.try_reserve(count)))?;
+                }
                 comparisons.insert((first_index, second_index), order);
                 comparisons.insert((second_index, first_index), order.reverse());
             }
@@ -5865,7 +5907,7 @@ fn split_algebraic_chord_carrier(
         }
     }
 
-    let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
+    let mut output = require_slots(storage::workspace(boundaries.len().saturating_sub(1)))?;
     for pair in boundaries.windows(2) {
         match require_retained_proof(compare(pair[0], pair[1])?, |reason| {
             format!("algebraic chord split interval remained uncertain: {reason:?}")
@@ -6094,11 +6136,11 @@ fn split_algebraic_cusp_carrier(
         } else {
             [events[start].topology_vertex, events[end].topology_vertex]
         };
-        return Ok(vec![SplitCarrierFragment {
+        return require_slots(storage::singleton(SplitCarrierFragment {
             fragment: BezierSplitFragment2::AlgebraicCuspSemicircle(fragment.clone()),
             start_topology_vertex,
             end_topology_vertex,
-        }]);
+        }));
     }
 
     let boundaries = if events.len() == 3
@@ -6121,13 +6163,11 @@ fn split_algebraic_cusp_carrier(
         // as strict interior. Its finite-domain order is therefore exactly
         // start, cut, end; rebuilding two independent angular comparisons
         // would discard that stronger incidence certificate.
-        vec![
-            events[start].clone(),
-            events[interior].clone(),
-            events[end].clone(),
-        ]
+        let mut ordered = require_slots(storage::workspace(3))?;
+        ordered.extend([start, interior, end].map(|index| events[index].clone()));
+        ordered
     } else {
-        let mut boundaries = events.to_vec();
+        let mut boundaries = require_slots(storage::copy(events))?;
         for index in 1..boundaries.len() {
             let mut cursor = index;
             while cursor > 0 {
@@ -6149,7 +6189,7 @@ fn split_algebraic_cusp_carrier(
         boundaries
     };
 
-    let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
+    let mut output = require_slots(storage::workspace(boundaries.len().saturating_sub(1)))?;
     for pair in boundaries.windows(2) {
         match require_retained_proof(
             pair[0]
@@ -6211,22 +6251,19 @@ fn split_analytic_carrier(
     max_refinement_steps: usize,
     policy: &CurveContext,
 ) -> Result<Vec<SplitCarrierFragment>, CurveError> {
-    let mut boundaries = events
-        .iter()
-        .map(|event| {
-            let parameter = event.parameter.as_bezier_parameter().ok_or_else(|| {
-                CurveError::Topology("algebraic cusp cut reached an analytic carrier".into())
-            })?;
-            Ok(CarrierEvent {
-                parameter: CurveParameter2::from(
-                    parameter
-                        .clone()
-                        .refined_isolating_interval(max_refinement_steps, policy),
-                ),
-                topology_vertex: event.topology_vertex,
-            })
+    let mut boundaries = require_slots(storage::collect_exact(events.iter().map(|event| {
+        let parameter = event.parameter.as_bezier_parameter().ok_or_else(|| {
+            CurveError::Topology("algebraic cusp cut reached an analytic carrier".into())
+        })?;
+        Ok::<_, CurveError>(CarrierEvent {
+            parameter: CurveParameter2::from(
+                parameter
+                    .clone()
+                    .refined_isolating_interval(max_refinement_steps, policy),
+            ),
+            topology_vertex: event.topology_vertex,
         })
-        .collect::<Result<Vec<_>, CurveError>>()?;
+    }))?)?;
     for index in 1..boundaries.len() {
         let mut cursor = index;
         while cursor > 0 {
@@ -6244,7 +6281,7 @@ fn split_analytic_carrier(
         }
     }
 
-    let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
+    let mut output = require_slots(storage::workspace(boundaries.len().saturating_sub(1)))?;
     for pair in boundaries.windows(2) {
         let Some(start) = pair[0].parameter.as_bezier_parameter().cloned() else {
             return Err(CurveError::Topology(
@@ -7722,7 +7759,8 @@ fn push_contact_carrier_event(
 
 /// Reuse equal parameters or a shared vertex on a certified injective image. Fill in
 /// missing vertex ownership and return the deferred-order flag and canonical slot. Check
-/// work before mutating the list.
+/// work before mutating the list. A fresh cut needs a fallible slot.
+/// A refused growth leaves the previous cuts intact.
 fn push_carrier_event_internal(
     events: &mut Vec<CarrierEvent>,
     parameter: CurveParameter2,
@@ -7772,6 +7810,12 @@ fn push_carrier_event_internal(
             }
         }
     }
+    ExactCurveError::decided_for(
+        CurveOperation2::Boolean,
+        carrier.family,
+        crate::storage::reserve_for_append(events, 1),
+    )?;
+    crate::policy::check_curve_work().map_err(invalid)?;
     events.push(CarrierEvent {
         parameter,
         topology_vertex,
@@ -7781,12 +7825,17 @@ fn push_carrier_event_internal(
 
 /// Assign one vertex to each consecutive pair of authored fragments, closing each
 /// contiguous operand loop. Use certified traversal endpoints directly without comparing
-/// parameters.
+/// parameters. The end vertex of carrier i has index i. Reserve the
+/// complete pair of slots per carrier before inserting either endpoint.
+/// A refused row discards the entire table.
 fn seed_loop_topology_vertices(
     carriers: &[RegionCarrier],
-    events: &mut [Vec<CarrierEvent>],
-    next_topology_vertex: &mut usize,
-) {
+) -> ExactCurveResult<Vec<Vec<CarrierEvent>>> {
+    let mut events = boolean_workspace(carriers.len())?;
+    for _ in carriers {
+        events.push(boolean_workspace(2)?);
+    }
+    CurveRegionBooleanContext::check_reconstruction_work()?;
     let mut loop_start = 0_usize;
     while loop_start < carriers.len() {
         let operand = carriers[loop_start].operand;
@@ -7804,8 +7853,7 @@ fn seed_loop_topology_vertices(
             } else {
                 current_index + 1
             };
-            let vertex = *next_topology_vertex;
-            *next_topology_vertex += 1;
+            let vertex = current_index;
             // Carrier construction has already certified a nonempty ordered
             // domain. Authored endpoint events therefore need no predicate;
             // later contact insertion still performs exact deduplication.
@@ -7820,6 +7868,7 @@ fn seed_loop_topology_vertices(
         }
         loop_start = loop_end;
     }
+    Ok(events)
 }
 
 /// Borrow the first parameter visited along the boundary, using the upper chart bound
@@ -8018,23 +8067,27 @@ fn validate_carrier_event_separation(
 /// coordinates directly, or take the outward corners of a strict point box.
 /// A scalar may supply an exact rational or certified rational bounds. If any
 /// required bound is unavailable, the caller must keep the contact eligible.
-fn exact_contact_point_box(point: &CurvePoint2) -> Option<[f64; 4]> {
-    use crate::bezier_region::certified_f64_enclosure;
-    if let Some(point) = point.coordinates() {
-        let [x_low, x_high] = certified_f64_enclosure(point.x())?;
-        let [y_low, y_high] = certified_f64_enclosure(point.y())?;
-        return Some([x_low, x_high, y_low, y_high]);
-    }
-    let Classification::Decided(bounds) = point.bounds_with_policy(&CurveContext::STRICT).value
-    else {
-        return None;
+/// A resource failure on the strict bounds path stops the split.
+fn exact_contact_point_box(point: &CurvePoint2) -> ExactCurveResult<Option<[f64; 4]>> {
+    use crate::bezier_region::{certified_f64_enclosure, f64_box};
+    let bounds = if let Some(point) = point.coordinates() {
+        certified_f64_enclosure(point.x()).and_then(|[x_low, x_high]| {
+            certified_f64_enclosure(point.y()).map(|[y_low, y_high]| [x_low, x_high, y_low, y_high])
+        })
+    } else {
+        ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            crate::policy::optional_predicate(
+                point.bounds_with_policy(&CurveContext::STRICT).value,
+            ),
+        )?
+        .as_ref()
+        .and_then(f64_box)
     };
-    Some([
-        certified_f64_enclosure(bounds.min().x())?[0],
-        certified_f64_enclosure(bounds.max().x())?[1],
-        certified_f64_enclosure(bounds.min().y())?[0],
-        certified_f64_enclosure(bounds.max().y())?[1],
-    ])
+    ExactCurveError::decided(
+        CurveOperation2::Boolean,
+        crate::policy::decided_after_work(bounds),
+    )
 }
 
 /// Spatial candidates for contact deduplication.
@@ -8045,8 +8098,10 @@ fn exact_contact_point_box(point: &CurvePoint2) -> Option<[f64; 4]> {
 /// (selected or unrepresented points) are always candidates.
 #[derive(Default)]
 struct ContactPointIndex {
-    /// Boxed contacts grouped by the numerical order of their left x endpoint.
-    by_x_low: std::collections::BTreeMap<u64, Vec<usize>>,
+    /// Pairs of left x key and contact index. The set bits of the length,
+    /// from high to low, give the lengths of consecutive sorted runs.
+    /// All entries share one fallibly grown buffer.
+    by_x_low: Vec<(u64, usize)>,
     /// Certified boxes keyed by contact insertion index, including inherited vertex boxes.
     boxes: Vec<Option<[f64; 4]>>,
     /// Contacts whose position cannot be excluded by any query box.
@@ -8093,49 +8148,80 @@ impl ContactPointIndex {
         }
     }
 
-    /// Grow the parallel vertex tables together, initially with no bounds or contacts.
-    fn ensure_vertex(&mut self, vertex: usize) {
-        if self.vertex_boxes.len() <= vertex {
-            self.vertex_boxes.resize(vertex + 1, None);
-            self.vertex_incidences.resize_with(vertex + 1, Vec::new);
+    /// Reserve both tables before extending either one. A new vertex
+    /// starts without a box or contacts, even when its ID skips a range.
+    fn ensure_vertex(&mut self, vertex: usize) -> ExactCurveResult<()> {
+        let len = vertex
+            .checked_add(1)
+            .ok_or_else(regularization::index_overflow)?;
+        if len > self.vertex_boxes.len() {
+            let count = len - self.vertex_boxes.len();
+            reserve_boolean_entries(&mut self.vertex_boxes, count)?;
+            reserve_boolean_entries(&mut self.vertex_incidences, count)?;
+            self.vertex_boxes.resize(len, None);
+            self.vertex_incidences.resize_with(len, Vec::new);
         }
+        Ok(())
     }
 
-    /// Append the next contact, reusing the vertex box if the point supplies none.
-    fn push(&mut self, index: usize, point: Option<&CurvePoint2>, vertex: usize) {
+    /// Reuse the vertex box when a contact supplies none. Reserve all
+    /// memberships before committing a contact. A failed attempt may
+    /// leave spare slots but cannot change query results.
+    fn push(
+        &mut self,
+        index: usize,
+        point: Option<&CurvePoint2>,
+        vertex: usize,
+    ) -> ExactCurveResult<()> {
         debug_assert_eq!(index, self.boxes.len());
-        self.ensure_vertex(vertex);
-        // A contact without its own point shares its vertex representative.
-        let bounds = point
-            .and_then(exact_contact_point_box)
-            .or(self.vertex_boxes[vertex]);
+        self.ensure_vertex(vertex)?;
+        let bounds = match point {
+            Some(point) => exact_contact_point_box(point)?.or(self.vertex_boxes[vertex]),
+            None => self.vertex_boxes[vertex],
+        };
+        reserve_boolean_entries(&mut self.boxes, 1)?;
+        reserve_boolean_entries(&mut self.vertex_incidences[vertex], 1)?;
+        if bounds.is_some() {
+            reserve_boolean_entries(&mut self.by_x_low, 1)?;
+        } else {
+            reserve_boolean_entries(&mut self.unboxed, 1)?;
+        }
+        CurveRegionBooleanContext::check_reconstruction_work()?;
         self.boxes.push(bounds);
         self.vertex_incidences[vertex].push(index);
         match bounds {
             Some(bounds) => {
-                self.by_x_low
-                    .entry(Self::key(bounds[0]))
-                    .or_default()
-                    .push(index);
+                self.by_x_low.push((Self::key(bounds[0]), index));
+                // Incrementing the length joins equal-sized trailing runs.
+                // Only the suffix for the lowest set bit needs ordering.
+                let len = self.by_x_low.len();
+                self.by_x_low[len & (len - 1)..].sort_unstable();
                 self.max_width = self
                     .max_width
                     .max(Self::width_upper_bound(bounds[0], bounds[1]));
-                if self.vertex_boxes[vertex].is_none() {
-                    self.vertex_boxes[vertex] = Some(bounds);
-                }
+                self.vertex_boxes[vertex].get_or_insert(bounds);
             }
             None => self.unboxed.push(index),
         }
+        Ok(())
     }
 
-    /// Move incidences to the surviving vertex and supply its missing box if possible.
-    fn merge_vertex(&mut self, from: usize, to: usize) {
-        self.ensure_vertex(from.max(to));
+    /// Reserve the surviving row before detaching any incidence. A
+    /// successful merge supplies the missing vertex box if possible.
+    fn merge_vertex(&mut self, from: usize, to: usize) -> ExactCurveResult<()> {
+        if from == to {
+            return Ok(());
+        }
+        self.ensure_vertex(from.max(to))?;
+        let count = self.vertex_incidences[from].len();
+        reserve_boolean_entries(&mut self.vertex_incidences[to], count)?;
+        CurveRegionBooleanContext::check_reconstruction_work()?;
         let moved = std::mem::take(&mut self.vertex_incidences[from]);
         self.vertex_incidences[to].extend(moved);
         if self.vertex_boxes[to].is_none() {
             self.vertex_boxes[to] = self.vertex_boxes[from];
         }
+        Ok(())
     }
 
     /// Borrow the current membership. An unseen or merged-away vertex has no incidences.
@@ -8148,25 +8234,43 @@ impl ContactPointIndex {
     /// Ascending candidate indices, or `None` when every contact must be
     /// examined because the query has no certified box. An overlapping box
     /// only admits the pair to the subsequent exact comparison.
-    fn candidates(&self, point: Option<&CurvePoint2>) -> Option<Vec<usize>> {
-        let bounds = point.and_then(exact_contact_point_box)?;
+    /// Search each sorted run independently. Return no partial list on
+    /// storage refusal or cancellation, even if some runs were complete.
+    fn candidates(&self, point: Option<&CurvePoint2>) -> ExactCurveResult<Option<Vec<usize>>> {
+        let Some(point) = point else {
+            return Ok(None);
+        };
+        let Some(bounds) = exact_contact_point_box(point)? else {
+            return Ok(None);
+        };
         let low = Self::key(bounds[0] - self.max_width);
         let high = Self::key(bounds[1]);
-        let mut candidates = self.unboxed.clone();
-        for indices in self.by_x_low.range(low..=high).map(|(_, indices)| indices) {
-            for &index in indices {
+        let mut candidates = ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            crate::storage::copy(&self.unboxed),
+        )?;
+        let mut runs = self.by_x_low.as_slice();
+        while !runs.is_empty() {
+            let (prefix, run) = runs.split_at(runs.len() & (runs.len() - 1));
+            runs = prefix;
+            let start = run.partition_point(|&(key, _)| key < low);
+            for &(key, index) in &run[start..] {
+                if key > high {
+                    break;
+                }
                 let other = self.boxes[index].expect("indexed contacts have boxes");
                 if other[1] >= bounds[0]
                     && other[0] <= bounds[1]
                     && other[3] >= bounds[2]
                     && other[2] <= bounds[3]
                 {
-                    candidates.push(index);
+                    append(&mut candidates, index)?;
                 }
             }
         }
         candidates.sort_unstable();
-        Some(candidates)
+        CurveRegionBooleanContext::check_reconstruction_work()?;
+        Ok(Some(candidates))
     }
 }
 

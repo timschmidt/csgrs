@@ -1,7 +1,19 @@
 //! Fallible collection growth for curve kernels. Reservation covers collection
 //! slots. The elements may have separate allocation and work requirements.
 
-use crate::{Classification, UncertaintyReason::StorageUnavailable};
+use crate::{Classification, CurveError, CurveResult, UncertaintyReason::StorageUnavailable};
+
+/// Convert a refused collection reservation into the native storage error.
+/// Preserve other reasons if the storage layer also reports interrupted work.
+pub(crate) fn require_slots<T>(value: Classification<T>) -> CurveResult<T> {
+    match value {
+        Classification::Decided(value) => Ok(value),
+        Classification::Uncertain(StorageUnavailable) => Err(CurveError::StorageUnavailable),
+        Classification::Uncertain(reason) => {
+            Err(CurveError::UncertainFiniteCurveProjection { reason })
+        }
+    }
+}
 
 /// Allocate a single immutable owner, with no weak references. A refused
 /// allocation drops the supplied value before it can enter any proof cache.

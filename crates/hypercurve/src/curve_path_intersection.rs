@@ -759,14 +759,27 @@ mod tests {
                 outcome.result.unwrap_err().kind(),
                 crate::WorkKind::Cancellation
             );
-            // Refuse the second path's split list after the first path was split.
-            assert_eq!(
-                with_refused_workspace(1, 1, || context.build_topology()).unwrap_err(),
-                ExactCurveError::blocked_unattributed(
-                    CurveOperation2::Arrangement,
-                    UncertaintyReason::StorageUnavailable
-                )
-            );
+            // The two upper lines each need one row. The lower path
+            // then reserves its parameter buckets, split list and line row.
+            for skip in [0, 1, 4] {
+                assert_eq!(
+                    with_refused_workspace(1, skip, || context.build_topology()).unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::Arrangement,
+                        CurveFamily2::Line,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            for skip in [2, 3] {
+                assert_eq!(
+                    with_refused_workspace(1, skip, || context.build_topology()).unwrap_err(),
+                    ExactCurveError::blocked_unattributed(
+                        CurveOperation2::Arrangement,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
             let topology = context.build_topology().unwrap();
             assert!(topology.result().is_disjoint());
             assert_eq!(topology.result().candidate_curve_pair_count(), 0);
@@ -798,7 +811,7 @@ mod tests {
                 &token,
                 || {
                     let result =
-                        crate::storage::interrupt_workspace(1, 1, Some(token.clone()), split);
+                        crate::storage::interrupt_workspace(1, 3, Some(token.clone()), split);
                     assert_eq!(
                         result.unwrap_err(),
                         ExactCurveError::blocked_unattributed(

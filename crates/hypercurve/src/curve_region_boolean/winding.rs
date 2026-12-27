@@ -8,22 +8,9 @@
 //! arithmetic failures leave prior winding evidence and validity intact.
 
 use crate::policy::check_curve_work;
-use crate::{Classification, CurveError, CurveResult, UncertaintyReason, storage};
+use crate::storage::require_slots;
+use crate::{CurveError, CurveResult, storage};
 use std::collections::{HashMap, VecDeque};
-
-/// Convert a refused collection reservation into the native storage error.
-/// Preserve other reasons if the storage layer also reports interrupted work.
-fn require_slots<T>(value: Classification<T>) -> CurveResult<T> {
-    match value {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(UncertaintyReason::StorageUnavailable) => {
-            Err(CurveError::StorageUnavailable)
-        }
-        Classification::Uncertain(reason) => {
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
-        }
-    }
-}
 
 /// One directed equation between local edge sides in the winding graph.
 #[derive(Clone, Copy, Debug)]

@@ -6185,6 +6185,12 @@ fn boolean_split_preserves_denial_and_retry() {
                 })
             ));
         });
+        // A one-shot allocation refusal must not disappear in the
+        // next isolator refinement attempt.
+        assert!(matches!(
+            crate::storage::with_refused_workspace(2, 0, split),
+            Err(CurveError::StorageUnavailable)
+        ));
         let pieces = split().unwrap();
         assert_eq!(pieces.len(), 1);
         let (start, end) = fragment_range(&pieces[0].fragment).unwrap();
@@ -7686,9 +7692,41 @@ fn xor_composition_fallback_removes_coincident_seams() {
         assert_locations(&xor, &overlap_samples);
         assert_locations(&public_xor, &overlap_samples);
 
-        let identical = context
-            .compose_xor_from_exact_regions(&left, &left)
-            .unwrap();
+        // Two equal loops would cancel completely. Refusing either
+        // merge table or cancelling at the last reservation must take
+        // precedence over publishing the empty result.
+        let cancel_pair = || context.compose_xor_from_exact_regions(&left, &left);
+        assert!(cancel_pair().unwrap().is_empty());
+        for skip in 0..2 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(2, skip, cancel_pair).unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::StorageUnavailable,
+                )
+            );
+        }
+        let token = crate::CancellationToken::new();
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert_eq!(
+                    crate::storage::interrupt_workspace(2, 1, Some(token.clone()), cancel_pair)
+                        .unwrap_err(),
+                    ExactCurveError::blocked_unattributed(
+                        CurveOperation2::Boolean,
+                        UncertaintyReason::BudgetExhausted,
+                    )
+                );
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let identical = cancel_pair().unwrap();
         assert!(identical.is_empty());
         assert_eq!(
             identical.classify_point_raw(&pt!(1, 1), &policy).unwrap(),
@@ -9185,6 +9223,10 @@ fn endpoint_only_boolean_splits_preserve_work_refusal() {
                     topology_vertex: Some(v),
                 });
                 let split = || split_carrier(&carrier, &events, &[], &[], &policy);
+                assert!(matches!(
+                    crate::storage::with_refused_workspace(1, 0, split),
+                    Err(CurveError::StorageUnavailable)
+                ));
                 crate::test_support::after_denial(|| {
                     assert!(
                         matches!(
@@ -9302,6 +9344,25 @@ fn carrier_event_insertion_preserves_work_refusal() {
         let carrier = injective_test_carrier();
         for contact in [false, true] {
             let mut events = Vec::new();
+            let refused = crate::storage::with_refused_workspace(1, 0, || {
+                push_carrier_event_internal(
+                    &mut events,
+                    carrier.start.clone(),
+                    Some(7),
+                    &carrier,
+                    contact,
+                    &policy,
+                )
+            });
+            assert_eq!(
+                refused.unwrap_err(),
+                ExactCurveError::blocked(
+                    CurveOperation2::Boolean,
+                    carrier.family,
+                    UncertaintyReason::StorageUnavailable
+                )
+            );
+            assert!(events.is_empty());
             for n in 0..=1 {
                 let mut push = || {
                     push_carrier_event_internal(
@@ -10508,7 +10569,8 @@ fn orientation_line_storage_retry() {
                 .certified()
                 .unwrap()
         };
-        for skip in [0, 1] {
+        // Four uncut line rows precede the two winding vectors.
+        for skip in 0..6 {
             assert_eq!(
                 crate::storage::with_refused_workspace(1, skip, query),
                 Err(ExactCurveError::blocked(
@@ -10528,7 +10590,7 @@ fn orientation_line_storage_retry() {
             crate::WorkBudget::UNLIMITED,
             &token,
             || {
-                let result = crate::storage::interrupt_workspace(1, 1, Some(token.clone()), || {
+                let result = crate::storage::interrupt_workspace(1, 5, Some(token.clone()), || {
                     path.simple_loop_orientation()
                 });
                 assert_eq!(
@@ -11622,4 +11684,95 @@ fn regularization_retained_successor_map_preserves_open_slots() {
             cause: CurveError::Topology(_)
         })
     ));
+}
+
+/// A square contributes exactly two authenticated cuts per carrier.
+/// Refusal of either the carrier table or an endpoint row must block
+/// the split and leave the context usable for a complete retry.
+#[test]
+fn split_topology_square_storage_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let square = square_region(0, 0, 4, 4);
+        let context = CurveRegionBooleanContext::try_new_unary(&square, &policy).unwrap();
+        let split = || context.build_split_topology();
+        for (len, skip) in [(4, 0), (2, 0), (2, 3)] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(len, skip, split).unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::StorageUnavailable
+                ),
+            );
+        }
+        let topology = split().unwrap();
+        assert_eq!(topology.split_fragments.len(), 4);
+        for (i, row) in topology.split_fragments.iter().enumerate() {
+            assert_eq!(row.len(), 1);
+            assert_eq!(row[0].start_topology_vertex, Some((i + 3) % 4));
+            assert_eq!(row[0].end_topology_vertex, Some(i));
+        }
+    }
+}
+
+/// The two off-diagonal crossings add two vertices to the eight authored
+/// corners. A refused vertex table must not publish either a partial split
+/// or a partial classification. Reuse the original context for each retry.
+#[test]
+fn split_topology_crossing_table_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let left = square_region(0, 0, 2, 2);
+        let right = square_region(1, 1, 3, 3);
+        let context = CurveRegionBooleanContext::try_new(&left, &right, &policy).unwrap();
+        let query = || context.build_boolean_topology();
+        for skip in 0..3 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(10, skip, query).unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::StorageUnavailable
+                ),
+            );
+        }
+        let token = crate::CancellationToken::new();
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert_eq!(
+                    crate::storage::interrupt_workspace(10, 2, Some(token.clone()), query)
+                        .unwrap_err(),
+                    ExactCurveError::blocked_unattributed(
+                        CurveOperation2::Boolean,
+                        UncertaintyReason::BudgetExhausted
+                    )
+                );
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let result = crate::test_support::certified(
+            crate::policy::resolve_certified_operation(&policy, |_| query()).unwrap(),
+        );
+        assert_eq!(result.transverse_contacts.len(), 2);
+        let lengths: Vec<_> = result.split_fragments.iter().map(Vec::len).collect();
+        assert_eq!(lengths, [1, 2, 2, 1, 2, 1, 1, 2]);
+        let output = context
+            .build_boolean_region_from_topology(BooleanOp::Intersection, &result)
+            .unwrap();
+        assert_eq!(output.len(), 1);
+        for (point, expected) in [
+            (half_point(3, 3), RegionPointLocation::Inside),
+            (pt!(1, 2), RegionPointLocation::Boundary),
+            (pt!(2, 1), RegionPointLocation::Boundary),
+            (half_point(5, 3), RegionPointLocation::Outside),
+        ] {
+            assert_eq!(
+                decided(output.classify_point_raw(&point, &policy).unwrap()),
+                expected
+            );
+        }
+    }
 }

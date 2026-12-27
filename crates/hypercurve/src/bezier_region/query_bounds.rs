@@ -143,7 +143,7 @@ pub(crate) fn certified_f64_enclosure(value: &Real) -> Option<[f64; 2]> {
 }
 
 /// Enclose both extrema of each Cartesian coordinate, in xmin, xmax, ymin, ymax order.
-fn f64_box(bounds: &Aabb2) -> Option<[f64; 4]> {
+pub(crate) fn f64_box(bounds: &Aabb2) -> Option<[f64; 4]> {
     Some([
         certified_f64_enclosure(bounds.min().x())?[0],
         certified_f64_enclosure(bounds.max().x())?[1],

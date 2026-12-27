@@ -60359,11 +60359,131 @@ Local evidence branch `rustdoc-axis-20261226` at
 `docs/evidence/2026-12-26-axis`
 (89 files, 453,801 bytes, digest `5becc257dfa9db4e67e022a81c10630d763f776360715e452b15111f75371652`).
 
+## Split events and contact index storage (26 December 2026)
+
+**Scope.** From `6ee73fed356d3e15979bf456e9973b5ee14e73dc`,
+followed Hypercurve's Boolean split table from authored endpoints and
+cusp cuts through contact matching, incidence merges, parameter ordering,
+carrier splitting, crossing certification and classification of the open
+pieces. Reviewed the shared slot conversion in storage and winding,
+the region box helper, regularization reservations and the two path
+test callers. This covers changes to those paths under P4, P6, P14–P15,
+P17–P20 and P35–P37. It does not certify all surrounding algorithms.
+
+**Failure and retry.** Six added witnesses failed on the parent. Refusing
+storage did not reach the intended event, index, merge or split rows.
+Once the splitter could report a storage failure, its isolator retry
+loop could hide that failure behind a successful second attempt.
+The retained regression requires immediate failure. A later independent
+query can still succeed. The parent also reproduced a stale refusal in
+`filtered_path_work_retry`. The second one-slot request belonged to
+a line on the upper path. Cover both upper lines, the lower path's
+two tables and its single line separately. Cancel on the lower split
+list. In the orientation case, cover the four new line rows and the
+two winding vectors, with cancellation on the final copy.
+
+**Index.** Reserve each contact's box, vertex incidence and search
+membership before inserting. Reserve the destination before moving a
+merged row. The binary digits of the boxed count partition one vector
+into sorted runs. Appending joins the trailing runs and sorts that
+suffix in place. Search every run over the closed x range expanded
+by the width bound, check both axes and include all unboxed entries.
+Return candidates in insertion order. Without certified query bounds,
+scan all contacts. Exact matching still decides incidence. A resource
+failure during strict box construction stops the operation.
+
+The index tests compare each of 257 insertion prefixes with direct
+selection and retain the extreme-coordinate and selected-root cases.
+They exercise sparse indices, refusal before each membership, merge
+and candidate collection, and complete retry. Two overlapping squares
+give eight source rows, ten vertices, two transverse contacts and
+twelve pieces. Under both policies, deny each ten-slot table and
+cancel at the last one, then use the certified retry for intersection
+and check interior, boundary and exterior points.
+
+**Derived XOR.** The identical-loop witness missed the intended
+reservation before the fix. The fallback now reserves an upper bound
+of one entry per union or intersection loop for each of two tables.
+Compare each intersection loop by its ordered fragments before
+cloning it. Remove both entries on a match or append the detached
+loop with its material side flipped. Keep unary regularization for
+partial seams. Refusal of either table and cancellation during the
+last reservation must be reported even when no loops would survive.
+Retry, common horizontal seams and nested hole ownership pass under
+both policies.
+
+**Paired diagnostic.** In isolated parent and edited builds, intersect
+six vertical with six horizontal strips. Each of four fresh processes
+per build checked both policies, all 144 crossings, 336 fragments,
+certification and the four exact corners in cyclic order for each of
+36 unit squares. Separate checks exercised the derived XOR on identical,
+overlapping and nested squares. Dispatch vectors for each operation
+matched on every run. Median
+times for topology and reconstruction in unoptimized binaries went
+from 324.7 to 311.2 ms under STRICT and 320.8 to 310.3 ms under
+APPROXIMATE_512 on this shared host. These are diagnostic samples.
+They establish neither a speedup nor a bound on arbitrary inputs.
+The row reservations cover collection slots. Deep copies, expression
+payloads and total work still require separate accounting.
+
+**Generated documentation.** Hypercurve's all-feature native and
+wasm32-wasip1 private JSON builds each covered 13,036 library
+declarations, 314 named re-exports and 175 implementation members.
+The named local library inventories agree by source position, kind
+and name. With test helpers enabled the counts are 14,150 native
+and 14,147 WASI declarations, 314 named exports and 182 implementation
+members each. The difference consists of two layout modules and one
+contour-depth module gated on 64-bit pointers. Both builds checked
+3,450 library fields and 3,466 with test helpers. No source files
+were absent in either all-feature test view. All 24 absent from the
+default test view were present with all features.
+
+The separate compiler expansion and harness comparisons found
+3,168/3,168 documented default tests, 3,270/3,270 native all-feature
+tests and 3,266/3,266 on WASI. The fourth missing test on WASI
+is a pointer-width assertion inside an otherwise shared path module.
+The repeated two unnamed re-exports and compiler-derived functions
+are separate from named declaration coverage. HTML checks covered
+2,320 private and 671 public derived methods on the native build.
+Link checks passed across Hypercurve and HyperBREP on 6,890 native
+pages and 5,859 private WASI pages. These automated inventories
+do not establish a line-by-line review of all files or targets.
+
+HyperBREP likewise matched by name, kind and source location across
+the two platforms. Both inventories covered 5,089 library declarations
+and 5,385 with test helpers, 191 named exports, 172 implementation
+members and 1,655 or 1,657 fields respectively. The nine unnamed
+re-exports remain separate. Private HTML binding checks and 1,203
+derived method checks on 502 pages passed on each. The expanded
+test counts were 787/787 native and 786/786 WASI. The only native-only
+registration exercises concurrent chart restrictions with scoped
+threads. All five native and four WASI curve storage cases passed.
+
+**Validation.** Passed 694 distinct all-feature Hypercurve unit tests,
+102 default tests, 22 WASI tests through Node, 72 selected integration
+cases, 16 HyperBREP face-chart cases and 13 doctests. Five additional
+release integration targets passed 49 tests, including fresh-process
+NURBS fillet and rational-trim replay, work budgets, path orientation
+and repeated chamfers. The 13 existing open-path stress cases stayed
+ignored. The earlier pre-XOR-fix debug run was stopped during replay
+and is excluded from the counts. Both release runs completed.
+Passed workspace formatting, stable all-target all-feature Clippy for
+both crates with warnings denied, WASI test compilation, 99 repository
+and audit checks and ten test-checker cases. Cargo still warns about
+the optional curvo and i_overlay dependencies. Nightly still reports
+trait-depth warnings for polynomial map sharing and curve carrier
+traits and, on the host, work budget tests. Full CI was waived.
+
+Local evidence branch `rustdoc-events-20261226` at
+`3e75ef4e8fc95e049c23fb6c26dd4eb1766c1762` retains
+`docs/evidence/2026-12-26-events`
+(104 files, 446,272 bytes, digest `8173fccd9de9562ee279322736d2652c9833d623133f4d01a227a0b8cd01c1a5`).
+
 ## Next work
 
-Follow [successor storage](#retained-winding-successor-storage-and-native-mesh-normals-26-december-2026)
-into split-event rows, contact indices, deep fragment clones and
-the derived XOR loop merge. Check separate comparison and
+Follow [split and contact storage](#split-events-and-contact-index-storage-26-december-2026)
+into deep fragment and loop clones, cached filled-side evidence and
+shared owners at region publication. Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
