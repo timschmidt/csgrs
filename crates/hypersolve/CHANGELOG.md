@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Rational Bernstein sign queries return `PolynomialProofError`
+  on cancellation, work denial or unavailable storage. Each split
+  of the two bounds consumes one shared refinement unit.
+- `scale_polynomial_sum` scales both summands and preserves
+  zero high coefficients in one checked row.
 - Handle the outer reservation error on Bernstein subdivision batches
   and rational interval sign queries. Subdivision keeps deferred
   siblings on the heap. A failed row reservation clears its partition

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Bernstein sign work and storage (2026-12-27)
+
+`rational_interval_bernstein_strict_sign` now returns
+`Result<Option<RealSign>, PolynomialProofError>`. Use
+`PolynomialProofError::StorageUnavailable` for a failed reservation
+and keep the receipt in `PolynomialProofError::BudgetExceeded`.
+Only `Ok(None)` allows a stronger sign test. It does not establish
+a zero. A direct hull certificate still needs no refinement units.
+
+Allow one `RootRefinement` unit per attempted midpoint split of
+both interval bounds together. In Hypercurve, include each
+enclosure pass and any subsequent exact fiber splits in the
+operation budget. Retrying after a denial requires a fresh scope.
+The outer Bernstein root report table still uses `TryReserveError`.
+
 ## Bernstein storage failures (2026-12-27)
 
 `subdivide_bernstein_univariate_polynomial_interval_roots` returns

@@ -5,12 +5,12 @@
 //! the consuming predicate, never to interval arithmetic.
 
 use std::cmp::Ordering;
-use std::collections::TryReserveError;
 
 use hyperreal::{Rational as HyperRational, Real, RealSign, ZeroKnowledge};
 use num::bigint::Sign;
 
-use crate::curve_resultant::BivariatePolynomial;
+use crate::curve_resultant::{BivariatePolynomial, PolynomialProofError};
+use crate::work_budget::{self, WorkKind};
 
 /// Exact STRICT sign: a structural zero, else a certified predicate sign.
 pub(crate) fn strict_real_sign(value: &Real) -> Option<RealSign> {
@@ -360,13 +360,30 @@ impl RealInterval {
 /// rational intervals `[lower, upper]`, by bounded de Casteljau subdivision.
 /// Returns `Ok(None)` for an empty control net, reversed bounds, or failure to
 /// certify a single sign. Subdivision stops at an unresolved node at depth
-/// ten or after at least 256 visited nodes. These cutoffs apply to subdivision,
-/// independently of the root refinement counter. A failed row or stack
-/// reservation returns [`TryReserveError`]. The size and internal
-/// allocations of individual integers remain unbounded here.
+/// ten or after at least 256 visited nodes. A failed bound at a shared
+/// endpoint also ends the search. None of these outcomes proves a root.
+///
+/// Each attempted midpoint split costs one [`WorkKind::RootRefinement`]
+/// unit for the lower and upper bounds together. A direct convex hull
+/// proof needs none. Work denial or cancellation preserves the receipt in
+/// [`PolynomialProofError::BudgetExceeded`]. A refused table or stack
+/// reservation returns [`PolynomialProofError::StorageUnavailable`].
+/// The counter does not bound integer sizes or scalar allocations.
 pub fn rational_interval_bernstein_strict_sign(
     controls: Vec<[HyperRational; 2]>,
-) -> Result<Option<RealSign>, TryReserveError> {
+) -> Result<Option<RealSign>, PolynomialProofError> {
+    work_budget::check_work()?;
+    let result = certify_bernstein_bounds(controls);
+    work_budget::check_work()?;
+    result
+}
+
+/// Try the convex hull first, then traverse dyadic children left first.
+/// Keep the independent positive scales of both integer bounds intact.
+/// The caller checks the work scope on entry and before publication.
+fn certify_bernstein_bounds(
+    controls: Vec<[HyperRational; 2]>,
+) -> Result<Option<RealSign>, PolynomialProofError> {
     use crate::integer_interpolation::reserved_row;
     use crate::root_isolation::midpoint_subdivide_integer_bernstein;
 
@@ -413,6 +430,7 @@ pub fn rational_interval_bernstein_strict_sign(
     let mut certified_sign = None;
     let mut visited = 0_usize;
     while let Some(([lower, upper], depth)) = pending.pop() {
+        work_budget::check_work()?;
         visited += 1;
         let segment_sign =
             if strict_bernstein_bound(lower.iter().map(|value| value.sign()), Sign::Plus) {
@@ -434,6 +452,7 @@ pub fn rational_interval_bernstein_strict_sign(
             return Ok(None);
         }
 
+        work_budget::consume(WorkKind::RootRefinement, 1)?;
         pending.try_reserve(2)?;
         let Some((lower_left, lower_right)) = midpoint_subdivide_integer_bernstein(lower)? else {
             return Ok(None);
@@ -441,6 +460,14 @@ pub fn rational_interval_bernstein_strict_sign(
         let Some((upper_left, upper_right)) = midpoint_subdivide_integer_bernstein(upper)? else {
             return Ok(None);
         };
+        // The original endpoints force the only possible strict sign.
+        // Every further partition keeps this midpoint. Its bound must
+        // certify that sign for this interval proof to succeed.
+        if (positive_endpoints && lower_right[0].sign() != Sign::Plus)
+            || (negative_endpoints && upper_right[0].sign() != Sign::Minus)
+        {
+            return Ok(None);
+        }
         pending.push(([lower_right, upper_right], depth + 1));
         pending.push(([lower_left, upper_left], depth + 1));
     }

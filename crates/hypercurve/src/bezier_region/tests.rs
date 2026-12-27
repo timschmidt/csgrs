@@ -12467,6 +12467,65 @@ fn algebraic_ray_retains_selected_endpoint_ownership() {
     }
 }
 
+/// A horizontal ray at (1/√2, 0) misses y=6(t−1/2)²+1/2.
+/// Eight center bisections leave the sign split outstanding. A denied
+/// split must not publish zero winding, even on a reversed fragment.
+#[test]
+fn retained_ray_winding_bernstein_sign_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let BezierParameter2::Algebraic(root) = sqrt_half_algebraic_parameter(&policy) else {
+            panic!("the ray origin needs a selected abscissa");
+        };
+        let carrier =
+            RationalBezier2::try_new(vec![p(0, 0), p(1, 0)], vec![Real::one(); 2]).unwrap();
+        let image =
+            RationalBezierAlgebraicPointImage2::from_parametric_source(carrier, root, &policy)
+                .unwrap();
+        let query = crate::tests::decided(image.predicate_evaluator(&policy).unwrap());
+        assert!(matches!(
+            query.retained_parameter(),
+            BezierParameter2::Algebraic(_)
+        ));
+        for reversed in [false, true] {
+            let fragment = AlgebraicRayRationalFragment2 {
+                curve: RationalBezier2::try_new(
+                    vec![p(2, 2), p(3, -1), p(4, 2)],
+                    vec![Real::one(); 3],
+                )
+                .unwrap(),
+                retained_range: Some(CurveParameterRange2::unit()),
+                reversed,
+            };
+            let winding = || {
+                algebraic_point_rational_curve_ray_winding(
+                    &fragment,
+                    &query,
+                    &Real::one(),
+                    &Real::zero(),
+                    &policy,
+                )
+                .unwrap()
+            };
+            let limit = |refinements| WorkBudget {
+                refinements,
+                promotions: 0,
+            };
+            let denied = with_budget(limit(8), || {
+                assert_eq!(
+                    winding(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(denied.usage.refinements, 8);
+            let retry = with_budget(limit(9), winding);
+            assert_eq!(retry.result.unwrap(), Classification::Decided(0));
+            assert_eq!(retry.usage.refinements, 9);
+        }
+    }
+}
+
 /// A double contact contributes zero on the retained interval. A triple crossing changes sign under reversal.
 #[test]
 fn algebraic_retained_range_ray_winding_handles_crossing_multiplicity() {

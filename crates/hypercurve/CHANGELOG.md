@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Budget for each Bernstein sign split in a Bézier fiber proof,
+  including unsuccessful interval passes and exact subdivision.
+  Denied splits stop the proof before projection.
 - A Bézier fiber exclusion proof reports `StorageUnavailable` when
   it cannot reserve the rational Bernstein controls or split buffers.
 - Bézier chord speeds, parallel points and semicircle contacts

@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bernstein fiber sign work (27 December 2026)
+
+**Retain the split charges and checked midpoint arithmetic.** The
+[fiber sign review](rustdoc-audit.md#bernstein-fiber-sign-work-27-december-2026)
+compared five closed-fiber queries under both policies with
+`1f8b92261`. The hull, one-split and two-split certificates
+needed 0, 2 and 3 refinements including the retained center.
+The two tangent queries declined exclusion after 8 and 60 units.
+The latter outcomes still require projection for root discovery.
+
+All ten unrestricted decisions and recorded dispatch rows matched.
+Stopping at an inconclusive shared midpoint reduced the ½ tangent
+from 805 allocation requests to 262 (30,134 to 9,830 requested
+bytes). The ⅓ tangent still reaches the local depth cutoffs.
+Scaling sums in place saved 24 requests there (1,149 to 1,125).
+The three successful exclusions retained their allocation counts.
+
+Two pinned pairs of 51 samples showed 46.6–48.4% lower median
+time on the ½ tangent. The other median changes ranged from
+−1.0% to +4.1%. In four longer pairs of 151 samples each,
+the median of paired changes was −50.0% and −49.8% on the ½
+tangent under STRICT and APPROXIMATE_512 respectively. The ⅓
+tangent gave +3.0% and −1.2%. Individual repeats reached +12.3%.
+Recheck the deeper path on a broader workload. Each sample timed
+50 warmed certificate calls. The development test executable with
+the same probe grew from 63,246,584 to 63,250,304 bytes. Shipped
+size and peak live memory were not measured.
+
 ### Bernstein subdivision storage (27 December 2026)
 
 **Keep checked buffers and iterative traversal.** The

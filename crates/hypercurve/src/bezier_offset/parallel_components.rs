@@ -1347,6 +1347,10 @@ pub(super) fn bivariate_restrict_to_parameter_box(
 /// that coordinate and bounded midpoint subdivision. A zero at either endpoint
 /// precludes the certificate. False leaves the fiber for exact projection,
 /// including when every control evaluates to zero. Resource failures propagate.
+/// Charge one refinement for each attempted fiber split, including those
+/// in unsuccessful enclosure passes and the exact fallback. A fallback
+/// node still unresolved at depth eight or after at least 64 visits
+/// declines exclusion without claiming a root.
 pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
     polynomial: &BivariatePolynomial,
     retained: &BezierAlgebraicParameter2,
@@ -1454,12 +1458,10 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
                 };
                 intervals.push(bounds);
             }
-            let sign = decided!(
-                coefficient_storage(rational_interval_bernstein_strict_sign(intervals)),
-                Ok
-            );
-            if sign.is_some() {
-                return Ok(Decided(true));
+            match rational_interval_bernstein_strict_sign(intervals) {
+                Ok(Some(_)) => return Ok(Decided(true)),
+                Ok(None) => {}
+                Err(error) => return Ok(Uncertain(error.reason())),
             }
         }
 
@@ -1512,6 +1514,9 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         let mut certified_sign = None;
         let mut visited = 0_usize;
         while let Some((controls, depth)) = pending.pop() {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
+            }
             visited += 1;
             let mut signs = decided!(workspace(controls.len()), Ok);
             for control in &controls {
@@ -1568,6 +1573,9 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
                 return Ok(Decided(false));
             }
 
+            if hypersolve::work_budget::consume(crate::WorkKind::RootRefinement, 1).is_err() {
+                return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
+            }
             let mut work = controls;
             let degree = work.len().saturating_sub(1);
             let mut left = decided!(workspace(work.len()), Ok);
@@ -1577,8 +1585,16 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
             let half = (Real::one() / Real::from(2_i8))?;
             for level in 1..=degree {
                 for index in 0..=degree - level {
-                    work[index] =
-                        polynomial_scale(&polynomial_add(&work[index], &work[index + 1]), &half);
+                    work[index] = decided!(
+                        coefficient_storage(
+                            hypersolve::bivariate_arithmetic::scale_polynomial_sum(
+                                &work[index],
+                                &work[index + 1],
+                                &half,
+                            )
+                        ),
+                        Ok
+                    );
                 }
                 left.push(decided!(copy(&work[0]), Ok));
                 right.push(decided!(copy(&work[degree - level]), Ok));

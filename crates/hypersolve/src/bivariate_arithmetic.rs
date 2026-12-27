@@ -811,6 +811,27 @@ pub fn polynomial_add_scaled(
     Ok(row)
 }
 
+/// Return `scale * (first + second)` in ascending powers. In contrast
+/// to [`polynomial_add_scaled`], the factor applies to both operands.
+/// Missing high powers contribute zero. Preserve the longer input length
+/// even when leading terms cancel, including at a Bernstein midpoint.
+///
+/// Reserve one output row before any arithmetic, add in coefficient
+/// order and scale in place. Individual scalars can allocate separately.
+pub fn scale_polynomial_sum(
+    first: &[Real],
+    second: &[Real],
+    scale: &Real,
+) -> Result<Vec<Real>, TryReserveError> {
+    let values = sum_coefficients(first, second);
+    let mut row = reserved_row(values.len())?;
+    row.extend(values);
+    for coefficient in &mut row {
+        *coefficient = &*coefficient * scale;
+    }
+    Ok(row)
+}
+
 /// Exact univariate difference in ascending power coefficients.
 pub fn polynomial_subtract(first: &[Real], second: &[Real]) -> Vec<Real> {
     let length = first.len().max(second.len());

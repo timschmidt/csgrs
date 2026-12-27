@@ -19,6 +19,14 @@ requires a strictly positive lower endpoint. Both paths use
 from zero is proved. The Bernstein sign test now rejects any reversed
 control pair before trying a sign certificate.
 
+The Bernstein sign filter charges one shared refinement for each
+midpoint split of both bounds. A bound that fails to certify the
+required sign at the midpoint ends this pass because both children
+keep that point. `Ok(None)` permits a stronger proof. Preserve
+`PolynomialProofError` on storage or work failure. The
+[fiber sign review](rustdoc-audit.md#bernstein-fiber-sign-work-27-december-2026)
+traces this distinction into Hypercurve's exclusion and winding tests.
+
 For `nonnegative_square_root`, no grid means exact scalar roots for
 positive endpoints. With a grid, nonrational radicands first receive
 outward dyadic bounds. A negative lower radicand bound clips to zero.

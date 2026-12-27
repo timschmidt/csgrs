@@ -483,7 +483,8 @@ fn reversed_bernstein_control_bounds_cannot_certify_a_sign() {
         vec![[h(-1, 1), h(-2, 1)], [h(-3, 1), h(-3, 1)]],
     ] {
         assert_eq!(
-            rational_interval_bernstein_strict_sign(bounds).expect("Bernstein sign storage"),
+            rational_interval_bernstein_strict_sign(bounds)
+                .expect("unrestricted Bernstein sign proof"),
             None
         );
     }
@@ -500,12 +501,12 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(2, 1)),
             point(h(1, 2))
         ]))
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Positive)
     );
     assert_eq!(
         rational_interval_bernstein_strict_sign(controls(&[(h(-2, 1), h(-1, 1)), point(h(-3, 1))]))
-            .expect("Bernstein sign storage"),
+            .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Negative)
     );
     // (t - 1/2)^2 + 1/16 has a negative middle control but is positive on
@@ -516,7 +517,7 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(-3, 16)),
             point(h(5, 16)),
         ]))
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Positive)
     );
     // -(t - 1/2)^2 - 1/16 is negative throughout.
@@ -526,14 +527,14 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(3, 16)),
             point(h(-5, 16)),
         ]))
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Negative)
     );
     // t - 1/2 changes sign, (t - 1/2)^2 touches zero, and an interval of
     // controls containing (t - 1/2)^2 cannot be certified either.
     assert_eq!(
         rational_interval_bernstein_strict_sign(controls(&[point(h(-1, 2)), point(h(1, 2))]))
-            .expect("Bernstein sign storage"),
+            .expect("unrestricted Bernstein sign proof"),
         None
     );
     assert_eq!(
@@ -542,7 +543,7 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(-1, 4)),
             point(h(1, 4)),
         ]))
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         None
     );
     assert_eq!(
@@ -551,11 +552,12 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             (h(-1, 2), h(1, 1)),
             (h(1, 4), h(1, 2)),
         ]))
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         None
     );
     assert_eq!(
-        rational_interval_bernstein_strict_sign(Vec::new()).expect("Bernstein sign storage"),
+        rational_interval_bernstein_strict_sign(Vec::new())
+            .expect("unrestricted Bernstein sign proof"),
         None
     );
 }
@@ -577,7 +579,8 @@ fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
         [lower, upper]
     });
     assert_eq!(
-        rational_interval_bernstein_strict_sign(bounds.to_vec()).expect("Bernstein sign storage"),
+        rational_interval_bernstein_strict_sign(bounds.to_vec())
+            .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Positive)
     );
     assert_eq!(
@@ -587,7 +590,7 @@ fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
                 .map(|[lower, upper]| [-upper, -lower])
                 .collect(),
         )
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Negative)
     );
 
@@ -599,14 +602,14 @@ fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
     });
     assert_eq!(
         rational_interval_bernstein_strict_sign(tangent_bounds.to_vec())
-            .expect("Bernstein sign storage"),
+            .expect("unrestricted Bernstein sign proof"),
         None
     );
 
     let endpoint_bounds = [[-scale.clone(), scale], [h(1, 7), h(1, 5)]];
     assert_eq!(
         rational_interval_bernstein_strict_sign(endpoint_bounds.to_vec())
-            .expect("Bernstein sign storage"),
+            .expect("unrestricted Bernstein sign proof"),
         None
     );
 }
@@ -629,5 +632,103 @@ fn opposite_signs_are_only_certified_strict_pairs() {
             );
             assert_eq!(strict_signs_are_opposite(first, second), expected);
         }
+    }
+}
+
+/// Controls [2,−3,8] give 16(t−5/16)²+7/16. The first split still
+/// leaves a mixed left child. One more split proves strict positivity.
+/// Denial and cancellation must reach the caller even inside a scope.
+#[test]
+fn bernstein_sign_work_and_retry() {
+    use hypersolve::PolynomialProofError::BudgetExceeded;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, consume, exhaustion, with_budget,
+        with_cancellable_budget,
+    };
+    let run = |values: [i64; 3]| {
+        rational_interval_bernstein_strict_sign(
+            values
+                .map(|n| [Rational::new(n), Rational::new(n)])
+                .to_vec(),
+        )
+    };
+    let blocked = |values| {
+        let result = run(values);
+        let receipt = exhaustion().expect("work scope must be interrupted");
+        assert_eq!(result, Err(BudgetExceeded(receipt)));
+    };
+    for (values, expected) in [
+        ([2, -3, 8], RealSign::Positive),
+        ([-2, 3, -8], RealSign::Negative),
+    ] {
+        for refinements in 0..2 {
+            let denied = with_budget(
+                WorkBudget {
+                    refinements,
+                    promotions: 0,
+                },
+                || {
+                    assert_eq!(run([1, 0, 1]), Ok(Some(RealSign::Positive)));
+                    blocked(values);
+                    blocked([1, 0, 1]);
+                },
+            );
+            let error = denied.result.unwrap_err();
+            assert_eq!(error.kind(), WorkKind::RootRefinement);
+            assert_eq!((error.used(), error.requested()), (refinements as u64, 1));
+            assert_eq!(denied.usage.refinements, refinements);
+        }
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 2,
+                promotions: 0,
+            },
+            || run(values),
+        );
+        assert_eq!(retry.result.unwrap(), Ok(Some(expected)));
+        assert_eq!(retry.usage.refinements, 2);
+    }
+    let prior = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        blocked([1, 1, 1]);
+    });
+    assert_eq!(
+        prior.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    let token = CancellationToken::new();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        blocked([2, -1, 2]);
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(cancelled.usage.refinements, 0);
+    assert_eq!(run([2, -1, 2]), Ok(Some(RealSign::Positive)));
+}
+
+/// A zero at the midpoint persists on both children. The double root
+/// at 1/3 stays inside a mixed cell down to the local depth cutoff.
+/// Neither filter miss is a denial when the last split was admitted.
+#[test]
+fn bernstein_sign_midpoint_and_depth_cutoffs() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    for (values, refinements) in [
+        ([1, -1, 1], 1),
+        ([-1, 1, -1], 1),
+        ([1, -2, 4], 10),
+        ([-1, 2, -4], 10),
+    ] {
+        let net = values
+            .map(|v| [Rational::new(v), Rational::new(v)])
+            .to_vec();
+        let trial = with_budget(
+            WorkBudget {
+                refinements,
+                promotions: 0,
+            },
+            || rational_interval_bernstein_strict_sign(net),
+        );
+        assert_eq!(trial.result.unwrap(), Ok(None));
+        assert_eq!(trial.usage.refinements, refinements);
     }
 }

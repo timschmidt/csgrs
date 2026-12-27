@@ -142,7 +142,7 @@ fn bernstein_certification_is_a_polynomial_contract_not_controlwise_strict_sign(
             [zero.clone(), zero.clone()],
             [one.clone(), one.clone()],
         ])
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Positive)
     );
     // [1, -1/10, 1] has minimum 9/20. Mixed controls require subdivision.
@@ -153,7 +153,8 @@ fn bernstein_certification_is_a_polynomial_contract_not_controlwise_strict_sign(
         [one.clone(), one.clone()],
     ];
     assert_eq!(
-        rational_interval_bernstein_strict_sign(mixed.clone()).expect("Bernstein sign storage"),
+        rational_interval_bernstein_strict_sign(mixed.clone())
+            .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Positive)
     );
     let negative = mixed
@@ -161,7 +162,8 @@ fn bernstein_certification_is_a_polynomial_contract_not_controlwise_strict_sign(
         .map(|[lower, upper]| [-upper, -lower])
         .collect();
     assert_eq!(
-        rational_interval_bernstein_strict_sign(negative).expect("Bernstein sign storage"),
+        rational_interval_bernstein_strict_sign(negative)
+            .expect("unrestricted Bernstein sign proof"),
         Some(RealSign::Negative)
     );
     // [1,-1,1] vanishes at 1/2, so a closed-domain strict sign is unavailable.
@@ -172,15 +174,16 @@ fn bernstein_certification_is_a_polynomial_contract_not_controlwise_strict_sign(
             [minus_one.clone(), minus_one],
             [one.clone(), one.clone()],
         ])
-        .expect("Bernstein sign storage"),
+        .expect("unrestricted Bernstein sign proof"),
         None
     );
     assert_eq!(
-        rational_interval_bernstein_strict_sign(vec![[zero, one]]).expect("Bernstein sign storage"),
+        rational_interval_bernstein_strict_sign(vec![[zero, one]])
+            .expect("unrestricted Bernstein sign proof"),
         None
     );
     assert_eq!(
-        rational_interval_bernstein_strict_sign(vec![]).expect("Bernstein sign storage"),
+        rational_interval_bernstein_strict_sign(vec![]).expect("unrestricted Bernstein sign proof"),
         None
     );
 }

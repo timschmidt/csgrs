@@ -16,7 +16,11 @@
 //! recursive-field refinements, and selected-fiber/local-field promotions.
 //! The shared ordered-field Bernstein isolator, selected-fiber Sturm isolator,
 //! reusable fiber-root refiner, and retained local-field root refinements also
-//! participate. Complete ordered-field Sturm discovery charges each dyadic
+//! participate. The rational interval Bernstein sign filter charges one
+//! refinement for a split of both bounds together. Hypercurve also charges
+//! each split of its exact polynomial controls in the fiber sign fallback.
+//! A failed sign filter can consume work before projection starts.
+//! Complete ordered-field Sturm discovery charges each dyadic
 //! subdivision, including exclusion of separately emitted exact roots.
 //! Its root counts and coefficient arithmetic are not bounded by that counter.
 //! Reusable Sturm chains and polynomial nonnegativity certificates are outside
@@ -136,7 +140,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Maximum admitted work of each kind in a synchronous operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WorkBudget {
-    /// Root isolation subdivisions, singleton refinements, and selected-field bound comparisons.
+    /// Root and Bernstein sign subdivisions, singleton refinements and selected-field bound comparisons.
     pub refinements: usize,
     /// Admitted algebraic projection, lifting, and common-factor attempts.
     pub promotions: usize,
@@ -190,7 +194,7 @@ impl CancellationToken {
 /// Actual work admitted by a budget, including nested operations.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WorkUsage {
-    /// Admitted root subdivisions, singleton refinements, and selected-field bound comparisons.
+    /// Admitted root and Bernstein sign subdivisions, singleton refinements and selected-field bound comparisons.
     pub refinements: usize,
     /// Admitted algebraic-promotion attempts.
     pub promotions: usize,
@@ -199,7 +203,7 @@ pub struct WorkUsage {
 /// The resource whose next unit could not be admitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkKind {
-    /// One root subdivision, singleton refinement, or selected-field bound comparison.
+    /// One root or Bernstein sign subdivision, singleton refinement or selected-field bound comparison.
     RootRefinement,
     /// One algebraic projection/promotion attempt.
     AlgebraicPromotion,

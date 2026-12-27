@@ -8466,14 +8466,21 @@ fn bernstein_storage_interval_sign_retry() {
         let b = Rational::fraction(-1, 2).unwrap();
         vec![[a.clone(), a.clone()], [b.clone(), b], [a.clone(), a]]
     };
+    let refused = Err(PolynomialProofError::StorageUnavailable);
     let bounds = controls();
-    assert!(refuse_row::<&Rational, _>(3, || sign(bounds)).is_err());
+    assert_eq!(refuse_row::<&Rational, _>(3, || sign(bounds)), refused);
     for skip in 0..6 {
         let bounds = controls();
-        assert!(refuse_matching_row::<num::BigInt, _>(3, skip, || sign(bounds)).is_err());
+        assert_eq!(
+            refuse_matching_row::<num::BigInt, _>(3, skip, || sign(bounds)),
+            refused
+        );
     }
     let bounds = controls();
-    assert!(refuse_row::<([Vec<num::BigInt>; 2], u8), _>(4, || sign(bounds)).is_err());
+    assert_eq!(
+        refuse_row::<([Vec<num::BigInt>; 2], u8), _>(4, || sign(bounds)),
+        refused
+    );
     assert_eq!(sign(controls()).unwrap(), Some(RealSign::Positive));
     #[cfg(feature = "dispatch-trace")]
     {
@@ -8487,4 +8494,29 @@ fn bernstein_storage_interval_sign_retry() {
             2
         );
     }
+}
+
+/// The midpoint of the first two controls of (2t−1)² is exactly
+/// zero. Keep its slot, preserve ragged high powers and require only
+/// one allocation for the sum and subsequent scaling.
+#[test]
+fn bernstein_scaled_sum_storage() {
+    use hypersolve::bivariate_arithmetic::scale_polynomial_sum;
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let first = ints(&[1]);
+    let second = ints(&[-1]);
+    let midpoint = || scale_polynomial_sum(&first, &second, &half);
+    assert!(refuse_row::<Real, _>(1, midpoint).is_err());
+    ROW.set(Some((Layout::array::<Real>(1).unwrap(), 1)));
+    let value = midpoint().unwrap();
+    assert_eq!(ROW.take(), Some((Layout::array::<Real>(1).unwrap(), 0)));
+    assert_eq!(value, ints(&[0]));
+    let a = ints(&[1, -6, 8, -4, 0, 2, 0]);
+    let b = ints(&[3, 4, -8]);
+    for (first, second) in [(&a, &b), (&b, &a)] {
+        let run = || scale_polynomial_sum(first, second, &half);
+        assert!(refuse_row::<Real, _>(7, run).is_err());
+        assert_eq!(run().unwrap(), ints(&[2, -1, 0, -2, 0, 1, 0]));
+    }
+    assert!(scale_polynomial_sum(&[], &[], &half).unwrap().is_empty());
 }

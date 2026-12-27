@@ -1564,3 +1564,89 @@ fn fiber_exclusion_bernstein_storage_retry() {
         assert_eq!(excludes(), Classification::Decided(true));
     }
 }
+
+/// At the selected root 1/2 a center refinement finishes in one step.
+/// The positive fiber then needs one sign split. The tangent defeats
+/// five enclosure passes, then needs a fresh center refinement and an
+/// exact split. The final denial in either path must prevent fallback.
+#[test]
+fn fiber_exclusion_bernstein_work_retry() {
+    use hypersolve::work_budget::with_budget;
+    let root = BezierAlgebraicParameter2::try_isolate(
+        BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 4.into()])
+            .unwrap(),
+        BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+    )
+    .unwrap();
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (coefficients, steps, excluded) in [([2, -6, 6], 2, true), ([1, -4, 4], 8, false)] {
+            let query = polynomial(&[&coefficients]);
+            let test = || {
+                bivariate_fiber_has_strict_sign_certificate(&query, &root, &range, &policy).unwrap()
+            };
+            let limit = |refinements| WorkBudget {
+                refinements,
+                promotions: usize::MAX,
+            };
+            let full = with_budget(WorkBudget::UNLIMITED, test);
+            assert_eq!(full.result.unwrap(), Classification::Decided(excluded));
+            assert_eq!(full.usage.refinements, steps);
+            for refinements in 1..steps {
+                let denied = with_budget(limit(refinements), || {
+                    assert_eq!(
+                        test(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                assert_eq!(denied.usage.refinements, refinements);
+            }
+            if !excluded {
+                // The last work unit admits the exact split. After its
+                // two endpoint copies, refuse the first averaged row.
+                let prefix = matching_rows::<Real>(1, || {
+                    let denied = with_budget(limit(steps - 1), test);
+                    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                });
+                let interrupted = with_budget(limit(steps), || {
+                    refuse_matching_row::<Real, _>(1, prefix + 2, test)
+                });
+                assert_eq!(
+                    interrupted.result.unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert_eq!(interrupted.usage, full.usage);
+            }
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                let result = dispatch_trace::with_recording(test);
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(result, Classification::Decided(excluded));
+                let (advances, scales, additions, products) = if excluded {
+                    (1, 2, 9, 0)
+                } else {
+                    (6, 10, 15, 3)
+                };
+                assert_eq!(
+                    trace.path_count("hypercurve", "bezier-parameter-refinement", "advance"),
+                    advances
+                );
+                assert_eq!(
+                    trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                    scales
+                );
+                assert_eq!(
+                    trace.path_count("real", "add", "same-symbolic-basis"),
+                    additions
+                );
+                assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
+            }
+            let retry = with_budget(limit(steps), test);
+            assert_eq!(retry.result.unwrap(), Classification::Decided(excluded));
+            assert_eq!(retry.usage, full.usage);
+        }
+    }
+}

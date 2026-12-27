@@ -64428,6 +64428,79 @@ Local evidence branch `rustdoc-bernstein-storage-20261227` at
 `docs/evidence/2026-12-27-bernstein-storage`
 (90 files, 853,450 bytes, digest `9af343b9bf44e8db08fc1b4266ea994b82c8b64bfc5ce0cb75b8fdc42af44117`).
 
+## Bernstein fiber sign work (27 December 2026)
+
+**P6, P8, P10, P11, P14, P19, P35–P37.** On `1f8b92261`,
+rational controls [2,−1,2] certified positivity after cancellation
+and with zero refinement allowance. Even a direct hull proof ignored
+a prior denial. Refusing either one-coefficient row in the original
+exact midpoint expression aborted an isolated process.
+
+Reviewed the [interval filter](../../crates/hypersolve/src/real_interval.rs)
+and the [exact fiber fallback](../../crates/hypercurve/src/bezier_offset/parallel_components.rs)
+against the [shared work scope](../../crates/hypersolve/src/work_budget.rs).
+The filter checks work before inspecting controls and before publication.
+One attempted dyadic split charges both bounds together. The original
+endpoint intervals force the only possible sign. If the shared
+midpoint bound cannot establish it, every partition below keeps
+that endpoint. Declining this certificate leaves the underlying
+root question open. A local depth or visit cutoff likewise permits
+another proof. A [polynomial proof error](../../crates/hypersolve/src/curve_resultant.rs)
+preserves a refusal and stops fallback.
+
+The [scaled sum](../../crates/hypersolve/src/bivariate_arithmetic.rs)
+adds ascending coefficients before scaling the same checked row.
+Zero padding and high slots survive cancellation. The
+[allocation tests](../../crates/hypersolve/tests/tensor_sign_storage.rs)
+distinguish refused storage from work denial. Read the six
+[migration tests](../../crates/hypersolve/tests/real_interval_migration_contract.rs)
+including the 784 integer interval pairs, radical composition, domain
+checks and Bernstein minima. The [enclosure tests](../../crates/hypersolve/tests/real_interval_enclosures.rs)
+exercise one and two splits, both signs, a dyadic zero and a double
+root at ⅓, denial, cancellation and retry.
+
+The [fiber regression](../../crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs)
+requires two units for 6t²−6t+2 at a selected center of ½ and
+eight for (2t−1)². The latter includes five unsuccessful interval
+passes and one exact split. Refusing the first exact average
+reports storage failure with all eight charges retained. Pinned
+center advances, primitive integer scalings, real sums and products
+under both policies. Checked propagation into
+[retained winding](../../crates/hypercurve/src/bezier_region/point_location.rs)
+and three [semicircle calls](../../crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs).
+The [ray regression](../../crates/hypercurve/src/bezier_region/tests.rs)
+starts at (1/√2, 0). Eight center steps exhaust the allowance before
+the sign split. Nine units certify zero winding in both directions.
+
+Passed 729 solver unit tests, 248 integration tests, 25 doctests,
+63 Hypercurve unit tests and 12 curve work-budget tests. The selected
+release, Rust 1.95 and WASI solver runs passed 62, 85 and 80 cases.
+Checked 6,970 solver and 13,064 curve declarations, public and
+private links, fields, derived members, rendered signatures and
+test builds. Matched expanded registrations for both native libraries,
+the three changed integration targets and the solver profiles. Each
+of five isolated comment removals exposed its own regression.
+
+Formatting, all-feature all-target Clippy for both crates and
+downstream checks through csgrs passed. Cargo reported the existing
+unused dependencies `csgrs-wasm-docs` and `doc-image-embed`.
+The source scan found 101,002 literal descriptions in 102,782
+declarations, 1,777 inner module descriptions, three README
+inclusions and all 1,253 local descriptions. Refreshed 51 interval
+candidates. The owner waived the full workflow matrix.
+
+The [cost record](feature-tradeoffs.md#bernstein-fiber-sign-work-27-december-2026)
+separates exclusion from inconclusive sign tests. Split counts
+do not bound coefficient growth, individual scalar allocations
+or the cost of later projection. This review extends prior
+whole-file records only for the sections examined. The remaining
+file and configuration audit stays open.
+
+Local evidence branch `rustdoc-fiber-subdivision-20261227` at
+`11c012a65aa8f4418c9cfafe3573156e7ae3c470` retains
+`docs/evidence/2026-12-27-fiber-subdivision`
+(71 files, 831,943 bytes, digest `b2149c334ae71e10f773b46443a3e85adfdc1f95518b4916e58d9b770916ea7b`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64453,9 +64526,10 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [Bernstein subdivision storage](#bernstein-subdivision-storage-27-december-2026)
-into polynomial sums and scales in the exact fiber fallback,
-the sign filter's separate work limits and the cost of repeated
+Follow [Bernstein fiber sign work](#bernstein-fiber-sign-work-27-december-2026)
+into retained center enclosure copies and repeated passes over
+unchanged exact bounds. Check sum and scale buffers for the two
+parallel line equations and the cost of repeated subdivision
 endpoint searches. Check retained evidence clones, optional sign
 and basis queries, and the rational witness replacement copy for
 line contacts.

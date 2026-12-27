@@ -3828,7 +3828,8 @@ pub fn primitive_bivariate_fiber_component_exact(
     )
 }
 
-/// Resource failure during exact polynomial division, GCD or factor discovery.
+/// Resource failure during a polynomial proof, including Bernstein sign
+/// subdivision, exact division, GCD and factor discovery.
 /// Exact division can reject a candidate without failing the search.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PolynomialProofError {
@@ -3837,12 +3838,12 @@ pub enum PolynomialProofError {
         /// First denied work or growth request in the enclosing operation.
         crate::work_budget::BudgetExceeded,
     ),
-    /// A checked proposal, slice, division, content or reconstruction buffer was refused.
+    /// A checked coefficient, subdivision or proof buffer was refused.
     StorageUnavailable,
 }
 
 impl From<TryReserveError> for PolynomialProofError {
-    /// Preserve a refused coefficient buffer across the factor search.
+    /// Preserve a refused buffer across the polynomial proof.
     fn from(_: TryReserveError) -> Self {
         Self::StorageUnavailable
     }
