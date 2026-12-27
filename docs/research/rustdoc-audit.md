@@ -60782,6 +60782,82 @@ Local evidence branch `rustdoc-traits-20261226` at
 `docs/evidence/2026-12-26-traits`
 (101 files, 293,279 bytes, digest `e5ac292551e0c460d3330932cb8cb8eac388f6f01150dd50711cbc547750d729`).
 
+## Hypercurve comparison dependencies (26 December 2026)
+
+**Ownership and regression.** At `bad8ac30425265d70a661deb2b17b4dcdb3e9b42`
+all-target Clippy reported unused Curvo and i_overlay dependencies in
+`crates/hypercurve/Cargo.toml`. Checking just the package with all
+features also flagged Cavalier. The public comparison runner uses
+all three and nalgebra. Five private offset tests also used Cavalier.
+Putting all the adapters in development dependencies would compile
+them for ordinary Hypercurve tests. A development-only declaration in
+the new package failed private Rustdoc for the benchmark (P35–P37).
+
+Reviewed the workspace and lockfile changes, all of
+`crates/hypercurve/benchmarks/Cargo.toml` and the changed imports in
+`crates/hypercurve/benchmarks/comparative.rs`. Verified the rest of the
+previously reviewed runner against the parent byte for byte.
+The unpublished package owns only the comparison bench and the manual
+peer tests. Removed the feature and updated the live callers, README,
+comparison guide and `docs/MIGRATIONS.md`. Historical checkpoint commands
+describe their original revisions.
+
+**Offset drivers.** Reviewed the five test entries in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`, the affected
+fixture setup, dispatch and controls in
+`crates/hypercurve/src/bezier_offset/conversion_tests/manual_offsets.rs`
+and both new files in full. Exact inputs stay in the unit harness.
+In `crates/hypercurve/benchmarks/manual_offsets.rs`, checked bulges,
+negative left distances for outward offsets, the doubled radius after
+similarity, the separate transform timings and the second offset of
+every oblique output. In `crates/hypercurve/tests/support/offset_bench.rs`,
+checked mode defaults, parsing, preflight, warmups, timed counts and
+the existing cancellation regression. XOR alone can hide failed calls.
+
+**Matched work.** The new `crates/hypercurve/scripts/test-comparative-bench.sh`
+failed on all four direct edges on the parent. It checks both the
+all-feature library and default test dependencies, six public rows
+and nine single-iteration Cavalier counts in the Hypercurve workflow.
+The default test tree was byte-identical. The normal all-feature tree
+fell from 114 to 41 distinct package name/version pairs including the
+root. Verified all 580 locked records and 552 registry archive hashes.
+
+All 74 default rows and 16 projected rows from one cell matched in order,
+implementation and checksum. The optimized runner grew from 23,506,176
+to 23,507,544 bytes. All 49 exact or control modes and nine binary64
+modes matched the original completion flags and counts at one timed
+iteration. The two targets also rejected each other's circle modes,
+zero iterations and malformed warmups. Counts and timings cannot
+establish geometric equality or a speed change.
+
+**Checks.** Stable release passed four guide and four runner tests,
+the five pathological tests including 268 exact Booleans on 67 pairs,
+and the shared peer completion regression. Rust 1.95.0 passed the
+guide and runner tests, both default unit checks, the peer check and
+the two manual lens selections at 32 timed iterations. Both lens
+checksums were zero with complete samples. Default WASI ran both
+unit checks and listed all five exact drivers.
+
+Checked the private library, test helpers and both new Cargo targets.
+The runner's direct-text inventory reports 132 of 144 items. All 12
+remaining derived members passed the rendered-page check. Verified
+25 fields, all six non-harness peer items, 3,283 expanded unit tests
+and six peer registrations against the executables. Checked links on
+4,106 private Hypercurve pages, 87 runner pages, seven manual pages
+and 4,106 WASI pages. The block-local inventory found literal
+docs on 1,252 of 1,252 declarations.
+
+Formatting, strict Clippy, native and bare WebAssembly library checks,
+workflow path and checkpoint tests, the prepared gate tests and strict
+pedantic zizmor passed. The full CI suite was waived. This entry
+records the changed areas and automated inventories. The whole-stack
+semantic review remains open.
+
+Local evidence branch `rustdoc-comparative-20261226` at
+`a786faabddffa52d2d0af423638e64f6983f82e8` retains
+`docs/evidence/2026-12-26-comparative`
+(103 files, 511,343 bytes, digest `584c04495858857e5d393204c8a9acd849569261b27a9753feb6e51cb9a493f0`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -60806,8 +60882,7 @@ and [fuzz test harnesses](#retained-winding-successor-storage-and-native-mesh-no
 to other feature and cross-target configurations.
 See [demo and worker checks](#demo-startup-projection-and-worker-receipts-26-december-2026)
 for the missing SynapsCAD API needed to compile the OpenSCAD worker.
-Resolve Cargo's comparative benchmark dependency warnings while keeping
-the optional engines out of ordinary library and test builds. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
+For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
 investigate how to verify build provenance when external types
 render without links or two builds print identical aliases.
 Review the extra scalar allocations during mixed face partition.

@@ -2553,16 +2553,12 @@ dependencies = [
 name = "hypercurve"
 version = "0.4.0"
 dependencies = [
- "cavalier_contours",
- "curvo",
  "geo",
  "hyperinterval",
  "hyperlimit",
  "hyperreal",
  "hypersolve",
  "hypertri",
- "i_overlay 7.0.3",
- "nalgebra 0.35.0",
  "num",
  "once_cell",
  "perf-atlas",
@@ -2572,6 +2568,20 @@ dependencies = [
  "tempfile",
  "toml 0.8.23",
  "triomphe",
+]
+
+[[package]]
+name = "hypercurve-benchmarks"
+version = "0.1.0"
+dependencies = [
+ "cavalier_contours",
+ "curvo",
+ "geo",
+ "hypercurve",
+ "hyperreal",
+ "i_overlay 7.0.3",
+ "nalgebra 0.35.0",
+ "num",
 ]
 
 [[package]]

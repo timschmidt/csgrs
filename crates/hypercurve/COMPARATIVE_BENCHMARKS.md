@@ -1,10 +1,13 @@
 # Comparative benchmarks
 
-[`benches/comparative.rs`](benches/comparative.rs) times public geometry calls.
-Run the default suite from the workspace root with
+[`comparative.rs`](benchmarks/comparative.rs) times public geometry calls.
+The unpublished [benchmark package](benchmarks/Cargo.toml) owns the peer
+adapters. Selecting it runs Hypercurve with its default features.
+
+Run the default suite from the workspace root on a native host.
 
 ```sh
-cargo bench -p hypercurve --locked --features comparative-benchmarks --bench comparative
+cargo bench --locked -p hypercurve-benchmarks --bench comparative
 ```
 
 For a smoke run, set one iteration and one sample. Omit both filters below
@@ -13,7 +16,14 @@ to exercise all default rows. The mixed-family tiers require a separate opt-in.
 ```sh
 HYPERCURVE_COMPARE_ITERS=1 HYPERCURVE_COMPARE_SAMPLES=1 \
 HYPERCURVE_COMPARE_GROUP=star64 HYPERCURVE_COMPARE_IMPL=hypercurve \
-  cargo bench -p hypercurve --locked --features comparative-benchmarks --bench comparative
+  cargo bench --locked -p hypercurve-benchmarks --bench comparative
+```
+
+Build private Rustdoc for the runner, fixtures and adapters with
+
+```sh
+cargo rustdoc --locked -p hypercurve-benchmarks --bench comparative -- --document-private-items
+cargo rustdoc --locked -p hypercurve-benchmarks --test manual_offsets -- --document-private-items
 ```
 
 ## What the rows measure
@@ -74,7 +84,7 @@ To check one projected pair across the four polygon adapters, run
 ```sh
 HYPERCURVE_COMPARE_PATHOLOGICAL_TIERS=100mb HYPERCURVE_PATHOLOGICAL_CELL_LIMIT=1 \
 HYPERCURVE_COMPARE_GROUP=pathological_ HYPERCURVE_COMPARE_ITERS=1 HYPERCURVE_COMPARE_SAMPLES=1 \
-  cargo bench -p hypercurve --locked --features comparative-benchmarks --bench comparative
+  cargo bench --locked -p hypercurve-benchmarks --bench comparative
 ```
 
 Tier names describe estimated native cell counts. Actual memory depends on
@@ -82,7 +92,41 @@ the selected inputs and adapters. Sampling all eight curve families at common
 parameters loses source geometry. Hypercurve's exact polygon decisions in
 these rows apply to the adopted binary64 vertices.
 
-Geo uses i_overlay internally, so its row includes a different API and
-conversion layer over the same clipping engine. The engines have different
-numeric, fill, degeneracy, join and output conventions. Interpret timings
-alongside those contracts and the versions pinned in `Cargo.lock`.
+Geo also uses i_overlay internally. The direct adapter and Geo can select
+different versions. Check both entries in the workspace `Cargo.lock`
+before attributing a timing difference to conversion overhead. The engines
+also differ in numeric, fill, degeneracy, join and output conventions.
+
+## Manual offset comparisons
+
+The five ignored Hypercurve unit tests exercise private exact constructions.
+Their [Cavalier counterparts](benchmarks/manual_offsets.rs) use binary64
+polylines in the benchmark package. Run the same test filter in each package.
+For example, compare first offsets of the lens formed by two unit circles.
+
+```sh
+HYPERCURVE_PAIR_MAPPED_LENS_BENCH_MODE=exact_offset \
+  cargo test --locked --release -p hypercurve --lib benchmark_pair_mapped_lens_offset_driver -- --ignored --nocapture
+HYPERCURVE_PAIR_MAPPED_LENS_BENCH_MODE=cavalier_f64_offset \
+  cargo test --locked --release -p hypercurve-benchmarks --test manual_offsets benchmark_pair_mapped_lens_offset_driver -- --ignored --nocapture
+```
+
+Use `HYPERCURVE_<fixture>_BENCH_MODE` to select the operation. The same
+prefix with `WARMUP` or `ITERS` in place of `MODE` sets the warmup or
+timed count. Each driver defaults to one warmup. Timed counts must be
+positive. The first listed Cavalier mode is the default for that fixture.
+
+| Fixture | Default iterations | Cavalier modes |
+| --- | ---: | --- |
+| `MAPPED_CIRCLE` | 64 | `cavalier`, `cavalier_transform`, `cavalier_transformed_offset`, `cavalier_transform_offset` |
+| `RATIONAL_MAPPED_CAP` | 32 | `cavalier_f64_offset` |
+| `PAIR_MAPPED_LENS` | 32 | `cavalier_f64_offset` |
+| `NESTED_CHORD_CAP` | 32 | `cavalier_f64_offset` |
+| `OBLIQUE_CHORD_CAP` | 8 | `cavalier_f64_offset`, `cavalier_f64_reoffset` |
+
+Read the exact mode names on the [unit tests](src/bezier_offset/conversion_tests.rs).
+Both targets use the [same timing checks](tests/support/offset_bench.rs).
+Discard a row with `complete=false`. Completion requires a nonzero preflight
+count and the same count on every warmup and timed call. XOR can cancel
+on an even number of calls. Counts of loops, fragments or vertices are
+specific to the operation and cannot establish agreement between models.

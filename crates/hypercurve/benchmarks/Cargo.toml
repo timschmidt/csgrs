@@ -1,0 +1,28 @@
+[package]
+name = "hypercurve-benchmarks"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95.0"
+description = "Compare Hypercurve with polygon and spline libraries on shared fixtures"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bench]]
+name = "comparative"
+path = "comparative.rs"
+harness = false
+
+[[test]]
+name = "manual_offsets"
+path = "manual_offsets.rs"
+
+# Cargo rustdoc --bench needs the same extern crates as the timed executable.
+[dependencies]
+hypercurve = { path = ".." }
+hyperreal = { path = "../../hyperreal", default-features = false }
+num = { version = "0.4.3", features = ["num-bigint"] }
+cavalier_contours = "0.7.0"
+curvo = "0.1.91"
+geo = "0.33.1"
+i_overlay = { version = "7.0.2", default-features = false }
+nalgebra = "0.35"

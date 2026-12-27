@@ -21501,7 +21501,6 @@ fn selected_circle_partition_coalescing_obeys_terminal_policy() {
 }
 
 /// Workloads and completion checks for the five manual offset drivers.
-#[cfg(feature = "comparative-benchmarks")]
 mod manual_offsets;
 
 /// Manual matched benchmark for the private correlated-circle carrier.
@@ -21510,11 +21509,8 @@ mod manual_offsets;
 /// `mapped`, `exact_partition`, `unsplit`, `disabled`,
 /// `transformed_mapped`, `transformed_exact_partition`,
 /// `transformed_unsplit`, `transformed_disabled`, `transform_mapped`,
-/// `transform_exact_partition`, `transform_unsplit`, `transform_disabled`,
-/// `cavalier`, `cavalier_transform`, `cavalier_transformed_offset`, or
-/// `cavalier_transform_offset` through
+/// `transform_exact_partition`, `transform_unsplit` or `transform_disabled` through
 /// `HYPERCURVE_MAPPED_CIRCLE_BENCH_MODE`.
-#[cfg(feature = "comparative-benchmarks")]
 #[test]
 #[ignore = "manual performance checkpoint driver"]
 fn benchmark_correlated_circle_partition_offset_driver() {
@@ -21529,10 +21525,8 @@ fn benchmark_correlated_circle_partition_offset_driver() {
 /// `exact_offset`, `parallel_construct`, `parallel_exact_offset`,
 /// `parallel_prebuilt_exact_offset`,
 /// `two_parallel_construct`, `two_parallel_exact_offset`,
-/// `two_parallel_prebuilt_exact_offset`, their `disabled` controls, or
-/// `cavalier_f64_offset` through
+/// `two_parallel_prebuilt_exact_offset`, or their `disabled` controls through
 /// `HYPERCURVE_RATIONAL_MAPPED_CAP_BENCH_MODE`.
-#[cfg(feature = "comparative-benchmarks")]
 #[test]
 #[ignore = "manual performance checkpoint driver"]
 fn benchmark_nonendpoint_rational_mapped_cap_offset_driver() {
@@ -21542,10 +21536,9 @@ fn benchmark_nonendpoint_rational_mapped_cap_offset_driver() {
 /// Manual matched benchmark for the exact circle-pair mapped lens.
 ///
 /// Run with `--release --all-features -- --ignored --nocapture` and select
-/// `construct`, `exact_offset`, `prebuilt_exact_offset`, their `disabled`
-/// controls, or `cavalier_f64_offset` through
+/// `construct`, `exact_offset`, `prebuilt_exact_offset`, or their `disabled`
+/// controls through
 /// `HYPERCURVE_PAIR_MAPPED_LENS_BENCH_MODE`.
-#[cfg(feature = "comparative-benchmarks")]
 #[test]
 #[ignore = "manual performance checkpoint driver"]
 fn benchmark_pair_mapped_lens_offset_driver() {
@@ -21557,10 +21550,8 @@ fn benchmark_pair_mapped_lens_offset_driver() {
 /// constructs the same physical cap without the overlap transport.
 ///
 /// Run with `--release --all-features -- --ignored --nocapture` and select
-/// the `mapped_*`, `direct_*`, corresponding `*_disabled`, or
-/// `cavalier_f64_offset` lane through
+/// the `mapped_*`, `direct_*` or corresponding `*_disabled` lane through
 /// `HYPERCURVE_NESTED_CHORD_CAP_BENCH_MODE`.
-#[cfg(feature = "comparative-benchmarks")]
 #[test]
 #[ignore = "manual performance checkpoint driver"]
 fn benchmark_nested_chord_mapped_cap_offset_driver() {
@@ -21572,9 +21563,7 @@ fn benchmark_nested_chord_mapped_cap_offset_driver() {
 /// retained exact parallel produced by the first bevel offset.
 ///
 /// Run with `--release --all-features -- --ignored --nocapture` and select
-/// construction, first-offset, re-offset, matched disabled, or Cavalier
-/// binary64 context through `HYPERCURVE_OBLIQUE_CHORD_CAP_BENCH_MODE`.
-#[cfg(feature = "comparative-benchmarks")]
+/// construction, first-offset, re-offset or matched disabled control through `HYPERCURVE_OBLIQUE_CHORD_CAP_BENCH_MODE`.
 #[test]
 #[ignore = "manual performance checkpoint driver"]
 fn benchmark_independent_oblique_chord_cap_offset_driver() {

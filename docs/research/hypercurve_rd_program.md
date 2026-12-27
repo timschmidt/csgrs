@@ -1165,7 +1165,7 @@ cargo bench --locked -p hypercurve --bench bezier_split_materialization
 cargo bench --locked -p hypercurve --bench bezier_tangent_order
 cargo bench --locked -p hypercurve --bench offset
 cargo bench --locked -p hypercurve --bench editing
-cargo bench --locked -p hypercurve --features comparative-benchmarks --bench comparative
+cargo bench --locked -p hypercurve-benchmarks --bench comparative
 cargo test --locked --test successive_operations
 cargo test --locked --release --test successive_operations -- --ignored
 cargo bench --locked --bench successive_operations

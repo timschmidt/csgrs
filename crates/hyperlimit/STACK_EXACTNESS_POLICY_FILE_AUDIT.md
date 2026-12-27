@@ -506,7 +506,7 @@ certification, and symbolic simplification).
 - [x] `hypercurve/benches/bezier_tangent_order.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.
 - [x] `hypercurve/benches/bspline.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.
 - [x] `hypercurve/benches/common/pathological.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.
-- [x] `hypercurve/benches/comparative.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.
+- [x] `hypercurve/benchmarks/comparative.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.
 - [x] `hypercurve/benches/containment.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.
 - [x] `hypercurve/benches/curve_path.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.
 - [x] `hypercurve/benches/dispatch_trace.rs` — signals: `scalar`; disposition: reviewed in Hypercurve audit; see crate summary below.

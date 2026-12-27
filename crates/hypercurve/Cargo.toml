@@ -28,14 +28,6 @@ num = { version = "0.4.3", features = ["num-bigint"] }
 svg = { version = "0.18", optional = true }
 svgtypes = { version = "0.16.1", optional = true }
 
-# The comparative bench pulls in OS randomness through curvo. Bare Wasm
-# library builds have no such backend, even when all features are enabled.
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-cavalier_contours = { version = "0.7.0", optional = true }
-curvo = { version = "0.1.91", optional = true }
-i_overlay = { version = "7.0.2", default-features = false, optional = true }
-nalgebra = { version = "0.35", optional = true }
-
 [dev-dependencies]
 geo = "0.33.1"
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
@@ -59,12 +51,6 @@ dispatch-trace = ["hyperreal/dispatch-trace", "hyperlimit/dispatch-trace", "hype
 triangulation = ["dep:hypertri"]
 svg = ["dep:svg", "dep:svgtypes", "hyperreal/serde"]
 hershey = []
-comparative-benchmarks = [
-    "dep:cavalier_contours",
-    "dep:curvo",
-    "dep:i_overlay",
-    "dep:nalgebra",
-]
 
 [[example]]
 name = "perf_atlas"
@@ -163,11 +149,6 @@ required-features = ["triangulation"]
 [[bench]]
 name = "finite_projection"
 harness = false
-
-[[bench]]
-name = "comparative"
-harness = false
-required-features = ["comparative-benchmarks"]
 
 [[bench]]
 name = "pathological_regions"

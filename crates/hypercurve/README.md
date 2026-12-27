@@ -608,7 +608,6 @@ uncertainty as empty geometry.
 | `triangulation` | no | Exact linear and finite-region triangulation through Hypertri |
 | `svg` | no | SVG import/export and exact round-trip extension |
 | `hershey` | no | Compiled Hershey stroke fonts and native curve-string text |
-| `comparative-benchmarks` | no | Third-party benchmark adapters only. The comparison benchmark is unavailable on `wasm32-unknown-unknown`, where Cargo omits its dependencies. |
 
 From the repository root, check the library or run the arrangement example.
 
@@ -640,7 +639,8 @@ cargo test -p hypercurve --release --locked --all-features --lib selected_fiber_
 cargo test -p hypercurve --release --locked --all-features --test hypercurve_curve_region_stroke -- --ignored
 ```
 
-Detailed benchmark definitions and interpretation live in
+The separate `hypercurve-benchmarks` workspace package compares public
+operations across libraries. Definitions and interpretation live in
 [PERFORMANCE.md](PERFORMANCE.md) and
 [COMPARATIVE_BENCHMARKS.md](COMPARATIVE_BENCHMARKS.md). Fuzz target ownership
 and replay instructions live in [fuzz/README.md](fuzz/README.md). These are

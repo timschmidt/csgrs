@@ -102,7 +102,7 @@ required-features = ["curve", "stl-io", "obj-io"]
 
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "crates/hypercurve/benchmarks"]
 # Nested packages keep their own lockfiles and are built from their own
 # directories; hypervoxel owns its voxelis crates, and comparisons requires
 # the external exactCorelib C++ oracle and serialized native tests.

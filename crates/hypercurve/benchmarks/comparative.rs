@@ -1,9 +1,9 @@
 //! Compare public geometry calls on shared fixtures. Rows retain each
 //! implementation's own numeric model, output representation and guarantees.
-//! See COMPARATIVE_BENCHMARKS.md for selection, checks and interpretation.
+//! See ../COMPARATIVE_BENCHMARKS.md for selection, checks and interpretation.
 
 /// Shared timing and completion checks, also exercised by integration tests.
-#[path = "common/comparative_runner.rs"]
+#[path = "../benches/common/comparative_runner.rs"]
 mod comparative_runner;
 use crate::support::IntoCertified;
 use comparative_runner::{Runner, completed};
@@ -13,7 +13,7 @@ use comparative_runner::{Runner, completed};
 mod support;
 use hypercurve::CurveFamily2;
 /// Native mixed-family cells and their common finite projections.
-#[path = "common/pathological.rs"]
+#[path = "../benches/common/pathological.rs"]
 mod pathological_fixture;
 
 use std::env;

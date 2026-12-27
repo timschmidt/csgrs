@@ -11,6 +11,13 @@ Update callers directly. The former names in the entries below identify
 code to change. Remove superseded API names in the same change.
 Versioned data formats keep their own documented replay rules.
 
+Remove the Hypercurve feature `comparative-benchmarks`. Run the public
+comparison suite with `cargo bench --locked -p hypercurve-benchmarks --bench comparative`.
+For the five manual offset drivers, select `-p hypercurve --lib` for
+exact modes and `-p hypercurve-benchmarks --test manual_offsets` for
+Cavalier modes. The [comparison guide](../crates/hypercurve/COMPARATIVE_BENCHMARKS.md#manual-offset-comparisons)
+lists the filters and iteration controls.
+
 Replace `solid::renormalized(&mesh)` with `mesh.clone()`. Native
 triangle meshes share positions, indices and construction evidence
 across clones. They store no face normals to rebuild. For a unit face

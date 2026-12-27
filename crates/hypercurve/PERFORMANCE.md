@@ -1882,7 +1882,7 @@ two-quadratic reduction.
 ```bash
 cargo bench --bench offset
 HYPERCURVE_COMPARE_GROUP=bezier_offset/open_cubic \
-  cargo bench --features comparative-benchmarks --bench comparative
+  cargo bench --locked -p hypercurve-benchmarks --bench comparative
 ```
 
 ## Retained affine de Casteljau optimization

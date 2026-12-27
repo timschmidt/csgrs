@@ -69,10 +69,10 @@ jobs:
             crates/hypercurve/examples/hypercurve_ui -> target
 
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt -p hypercurve -p hypercurve-benchmarks --check
 
       - name: Run strict Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked -p hypercurve -p hypercurve-benchmarks --all-targets --all-features -- -D warnings
 
       - name: Check all library features on bare WebAssembly
         run: cargo check --locked --lib --all-features --target wasm32-unknown-unknown
@@ -83,6 +83,8 @@ jobs:
         run: |
           cargo doc --locked --no-deps --no-default-features --document-private-items
           cargo doc --locked --no-deps --all-features --document-private-items
+          cargo rustdoc --locked -p hypercurve-benchmarks --bench comparative -- --document-private-items
+          cargo rustdoc --locked -p hypercurve-benchmarks --test manual_offsets -- --document-private-items
 
       - name: Check private documentation for all fuzz targets
         working-directory: crates/hypercurve/fuzz
@@ -105,6 +107,9 @@ jobs:
           # The 268-Boolean regression must run all 67 cells even when benchmarks are capped.
           HYPERCURVE_PATHOLOGICAL_CELL_LIMIT: "1"
         run: cargo test --release --locked --all-features --no-fail-fast -- --test-threads=2
+
+      - name: Check comparison dependencies and benchmark rows
+        run: scripts/test-comparative-bench.sh
 
       - name: Check zero-iteration straight-skeleton benchmark
         run: scripts/test-straight-skeleton-bench.sh --release --all-features

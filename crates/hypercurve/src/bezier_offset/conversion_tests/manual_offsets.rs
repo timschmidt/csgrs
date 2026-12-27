@@ -1,9 +1,11 @@
-//! Manual comparative offset workloads. Each mode returns a nonzero count
+//! Manual exact offset workloads. Each mode returns a nonzero count
 //! for its expected nonempty output or control. A zero signals a failed
 //! construction or missing output. The count checks detect incomplete or
 //! inconsistent runs. They cannot establish geometric equivalence between
 //! exact regions and the binary64 comparison polylines.
 
+#[path = "../../../tests/support/offset_bench.rs"]
+mod offset_bench;
 use super::{
     BezierAlgebraicChord2, BezierAlgebraicChordAxisDirection2,
     BezierAlgebraicCuspSemicircleChordIntersections2, BezierAlgebraicCuspSemicircleFragment2,
@@ -17,9 +19,8 @@ use super::{
     region_parameter, synthetic_reducible_cusp_semicircle,
 };
 use crate::test_support::certified;
-use cavalier_contours::polyline::{PlineSource, PlineSourceMut as _, Polyline};
+use offset_bench::{report, settings};
 use std::hint::black_box;
-use std::time::{Duration, Instant};
 use triomphe::Arc;
 
 /// An undecided contact or fragment prevents building the benchmark input.
@@ -51,62 +52,6 @@ fn fragment_count(result: crate::CurveOutcome<CurveRegion2>) -> usize {
         .iter()
         .map(|boundary| boundary.fragments().len())
         .sum()
-}
-
-/// Require every call to reproduce the nonzero preflight count. Keep all
-/// iterations even on a mismatch. Only timed samples contribute to the XOR
-/// checksum, which can cancel for both successful and failed runs.
-fn measure(
-    mut operation: impl FnMut() -> usize,
-    warmups: u64,
-    iterations: u64,
-) -> (bool, Duration, usize) {
-    assert!(iterations > 0);
-    let expected = operation();
-    let mut complete = expected != 0;
-    for _ in 0..warmups {
-        complete &= black_box(operation()) == expected;
-    }
-    let started = Instant::now();
-    let mut checksum = 0;
-    for _ in 0..iterations {
-        let sample = black_box(operation());
-        complete &= sample == expected;
-        checksum ^= sample;
-    }
-    (complete, started.elapsed(), checksum)
-}
-
-/// Keep the checkpoint fields common to all five drivers. Counts are
-/// compared within a mode, never across representations or operations.
-fn report(name: &str, mode: &str, warmups: u64, iterations: u64, operation: impl FnMut() -> usize) {
-    let (complete, elapsed, checksum) = measure(operation, warmups, iterations);
-    println!(
-        "{name} mode={mode} complete={complete} iterations={iterations} elapsed_ns={} ns_per_iter={:.3} checksum={checksum}",
-        elapsed.as_nanos(),
-        elapsed.as_secs_f64() * 1.0e9 / iterations as f64,
-    );
-}
-
-/// Two lost results can cancel in XOR. Exercise preflight, warmup and
-/// each timed slot independently, including a changed nonzero count.
-#[test]
-fn completion_requires_every_sample() {
-    for (samples, expected, checksum) in [
-        ([2, 2, 2, 2], true, 0),
-        ([0, 0, 0, 0], false, 0),
-        ([0, 2, 2, 2], false, 0),
-        ([2, 0, 2, 2], false, 0),
-        ([2, 2, 0, 2], false, 2),
-        ([2, 2, 2, 0], false, 2),
-        ([2, 2, 0, 0], false, 0),
-        ([2, 2, 3, 3], false, 0),
-    ] {
-        let mut calls = samples.into_iter();
-        let (complete, _, sum) = measure(|| calls.next().unwrap(), 1, 2);
-        assert_eq!(calls.next(), None);
-        assert_eq!((complete, sum), (expected, checksum), "{samples:?}");
-    }
 }
 
 /// Time offset or similarity for a split, mapped or unsplit circle and its controls.
@@ -184,16 +129,7 @@ pub(super) fn correlated_circle_partition() {
         .unwrap()
     };
 
-    let mode =
-        std::env::var("HYPERCURVE_MAPPED_CIRCLE_BENCH_MODE").unwrap_or_else(|_| "mapped".into());
-    let iterations = std::env::var("HYPERCURVE_MAPPED_CIRCLE_BENCH_ITERS")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(64);
-    let warmups = std::env::var("HYPERCURVE_MAPPED_CIRCLE_BENCH_WARMUP")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(1);
+    let (mode, warmups, iterations) = settings("MAPPED_CIRCLE", "mapped", 64);
 
     let transform = Similarity2::try_from_real_affine(
         Real::zero(),
@@ -205,79 +141,37 @@ pub(super) fn correlated_circle_partition() {
     )
     .unwrap();
     let source = match mode.as_str() {
-        "mapped" | "disabled" | "transform_mapped" | "transform_disabled" => Some(region("mapped")),
-        "exact_partition" | "transform_exact_partition" => Some(region("exact")),
-        "unsplit" | "transform_unsplit" => Some(region("unsplit")),
-        "transformed_mapped" | "transformed_disabled" => Some(certified(
+        "mapped" | "disabled" | "transform_mapped" | "transform_disabled" => region("mapped"),
+        "exact_partition" | "transform_exact_partition" => region("exact"),
+        "unsplit" | "transform_unsplit" => region("unsplit"),
+        "transformed_mapped" | "transformed_disabled" => certified(
             region("mapped")
                 .transform_similarity_with_policy(&transform, &policy)
                 .unwrap(),
-        )),
-        "transformed_exact_partition" => Some(certified(
+        ),
+        "transformed_exact_partition" => certified(
             region("exact")
                 .transform_similarity_with_policy(&transform, &policy)
                 .unwrap(),
-        )),
-        "transformed_unsplit" => Some(certified(
+        ),
+        "transformed_unsplit" => certified(
             region("unsplit")
                 .transform_similarity_with_policy(&transform, &policy)
                 .unwrap(),
-        )),
-        "cavalier"
-        | "cavalier_transform"
-        | "cavalier_transformed_offset"
-        | "cavalier_transform_offset" => None,
+        ),
         _ => panic!("unknown HYPERCURVE_MAPPED_CIRCLE_BENCH_MODE={mode:?}"),
     };
-    let mut cavalier = Polyline::new_closed();
-    cavalier.add(1.0, 0.0, 1.0);
-    cavalier.add(-1.0, 0.0, 1.0);
-    let transform_cavalier = || {
-        let mut transformed = Polyline::new_closed();
-        for vertex in cavalier.iter_vertexes() {
-            transformed.add(5.0 - 2.0 * vertex.y, -3.0 + 2.0 * vertex.x, vertex.bulge);
-        }
-        transformed
-    };
-    let transformed_cavalier = (mode == "cavalier_transformed_offset").then(transform_cavalier);
-
     let operation = || match mode.as_str() {
         "mapped" | "exact_partition" | "unsplit" => source
-            .as_ref()
-            .unwrap()
             .offset_with_policy(half.clone(), &crate::OffsetCornerStyle2::Round, &policy)
             .map_or(0, fragment_count),
         "transformed_mapped" | "transformed_exact_partition" | "transformed_unsplit" => source
-            .as_ref()
-            .unwrap()
             .offset_with_policy(Real::one(), &crate::OffsetCornerStyle2::Round, &policy)
             .map_or(0, fragment_count),
         "transform_mapped" | "transform_exact_partition" | "transform_unsplit" => source
-            .as_ref()
-            .unwrap()
             .transform_similarity_with_policy(&transform, &policy)
             .map_or(0, fragment_count),
-        "disabled" | "transformed_disabled" | "transform_disabled" => {
-            source.as_ref().unwrap().boundary_loops().len()
-        }
-        "cavalier" => cavalier
-            .parallel_offset(black_box(-0.5))
-            .iter()
-            .map(PlineSource::vertex_count)
-            .sum(),
-        "cavalier_transform" => transform_cavalier().vertex_count(),
-        "cavalier_transformed_offset" => transformed_cavalier
-            .as_ref()
-            .unwrap()
-            .parallel_offset(black_box(-1.0))
-            .iter()
-            .map(PlineSource::vertex_count)
-            .sum(),
-        "cavalier_transform_offset" => transform_cavalier()
-            .parallel_offset(black_box(-1.0))
-            .iter()
-            .map(PlineSource::vertex_count)
-            .sum(),
+        "disabled" | "transformed_disabled" | "transform_disabled" => source.boundary_loops().len(),
         _ => unreachable!(),
     };
     report(
@@ -489,23 +383,7 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
         panic!("the reflected analytic cut must remain mapped");
     };
 
-    // t^2=1/2 on the rational quarter maps exactly to
-    // (1/3, 2*sqrt(2)/3). The minor-arc bulge is 3-2*sqrt(2).
-    let sqrt_two = 2.0_f64.sqrt();
-    let mut cavalier = Polyline::new_closed();
-    cavalier.add(1.0 / 3.0, 2.0 * sqrt_two / 3.0, 3.0 - 2.0 * sqrt_two);
-    cavalier.add(-1.0 / 3.0, 2.0 * sqrt_two / 3.0, 0.0);
-
-    let mode = std::env::var("HYPERCURVE_RATIONAL_MAPPED_CAP_BENCH_MODE")
-        .unwrap_or_else(|_| "exact_offset".into());
-    let iterations = std::env::var("HYPERCURVE_RATIONAL_MAPPED_CAP_BENCH_ITERS")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(32);
-    let warmups = std::env::var("HYPERCURVE_RATIONAL_MAPPED_CAP_BENCH_WARMUP")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(1);
+    let (mode, warmups, iterations) = settings("RATIONAL_MAPPED_CAP", "exact_offset", 32);
     let distance = r!(1 / 8);
     let cap_from_arc = |arc: BezierAlgebraicCuspSemicircleFragment2| -> Option<CurveRegion2> {
         let Classification::Decided(Some(chord_end)) =
@@ -591,11 +469,6 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
             1
         }
         "two_parallel_prebuilt_disabled" => prebuilt_control(&prebuilt_two_parallel_cap),
-        "cavalier_f64_offset" => cavalier
-            .parallel_offset(black_box(-0.125))
-            .iter()
-            .map(PlineSource::vertex_count)
-            .sum(),
         _ => panic!("unknown HYPERCURVE_RATIONAL_MAPPED_CAP_BENCH_MODE={mode:?}"),
     };
     report(
@@ -709,21 +582,7 @@ pub(super) fn pair_mapped_lens() {
             .map(fragment_count)
     };
 
-    let sqrt_three = 3.0_f64.sqrt();
-    let mut cavalier = Polyline::new_closed();
-    cavalier.add(0.5, -sqrt_three / 2.0, 1.0 / sqrt_three);
-    cavalier.add(0.5, sqrt_three / 2.0, 1.0 / sqrt_three);
-
-    let mode = std::env::var("HYPERCURVE_PAIR_MAPPED_LENS_BENCH_MODE")
-        .unwrap_or_else(|_| "exact_offset".into());
-    let iterations = std::env::var("HYPERCURVE_PAIR_MAPPED_LENS_BENCH_ITERS")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(32);
-    let warmups = std::env::var("HYPERCURVE_PAIR_MAPPED_LENS_BENCH_WARMUP")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(1);
+    let (mode, warmups, iterations) = settings("PAIR_MAPPED_LENS", "exact_offset", 32);
     let operation = || match mode.as_str() {
         "construct" => lens().map_or(0, |region| region.boundary_loops().len()),
         "exact_offset" => lens().as_ref().and_then(offset).unwrap_or(0),
@@ -733,11 +592,6 @@ pub(super) fn pair_mapped_lens() {
             .unwrap_or(0),
         "prebuilt_disabled" => prebuilt_control(&prebuilt),
         "construct_disabled" | "disabled" => 1,
-        "cavalier_f64_offset" => cavalier
-            .parallel_offset(black_box(-0.125))
-            .iter()
-            .map(PlineSource::vertex_count)
-            .sum(),
         _ => panic!("unknown HYPERCURVE_PAIR_MAPPED_LENS_BENCH_MODE={mode:?}"),
     };
     report(
@@ -892,20 +746,7 @@ pub(super) fn nested_chord_mapped_cap() {
             .map(fragment_count)
     };
 
-    let mut cavalier = Polyline::new_closed();
-    cavalier.add(0.6, 0.8, 1.0 / 3.0);
-    cavalier.add(-0.6, 0.8, 0.0);
-
-    let mode = std::env::var("HYPERCURVE_NESTED_CHORD_CAP_BENCH_MODE")
-        .unwrap_or_else(|_| "mapped_exact_offset".into());
-    let iterations = std::env::var("HYPERCURVE_NESTED_CHORD_CAP_BENCH_ITERS")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(32);
-    let warmups = std::env::var("HYPERCURVE_NESTED_CHORD_CAP_BENCH_WARMUP")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(1);
+    let (mode, warmups, iterations) = settings("NESTED_CHORD_CAP", "mapped_exact_offset", 32);
     let operation = || match mode.as_str() {
         "mapped_construct" => cap(true).map_or(0, |region| region.boundary_loops().len()),
         "mapped_exact_offset" => cap(true).as_ref().and_then(offset).unwrap_or(0),
@@ -922,11 +763,6 @@ pub(super) fn nested_chord_mapped_cap() {
         "mapped_prebuilt_disabled" => prebuilt_control(&prebuilt_mapped),
         "direct_prebuilt_disabled" => prebuilt_control(&prebuilt_direct),
         "mapped_disabled" | "direct_disabled" => 1,
-        "cavalier_f64_offset" => cavalier
-            .parallel_offset(black_box(-0.125))
-            .iter()
-            .map(PlineSource::vertex_count)
-            .sum(),
         _ => panic!("unknown HYPERCURVE_NESTED_CHORD_CAP_BENCH_MODE={mode:?}"),
     };
     report(
@@ -1048,29 +884,7 @@ pub(super) fn independent_oblique_chord_cap() {
     let prebuilt_cap = cap();
     let prebuilt_first_offset = prebuilt_cap.as_ref().and_then(first_offset);
 
-    let root_51 = 51.0_f64.sqrt();
-    let mut cavalier = Polyline::new_closed();
-    cavalier.add(
-        0.42 + 2.0 * root_51 / 25.0,
-        0.56 - 3.0 * root_51 / 50.0,
-        (3.0_f64 / 17.0).sqrt(),
-    );
-    cavalier.add(
-        0.42 - 2.0 * root_51 / 25.0,
-        0.56 + 3.0 * root_51 / 50.0,
-        0.0,
-    );
-
-    let mode = std::env::var("HYPERCURVE_OBLIQUE_CHORD_CAP_BENCH_MODE")
-        .unwrap_or_else(|_| "prebuilt_reoffset".into());
-    let iterations = std::env::var("HYPERCURVE_OBLIQUE_CHORD_CAP_BENCH_ITERS")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(8);
-    let warmups = std::env::var("HYPERCURVE_OBLIQUE_CHORD_CAP_BENCH_WARMUP")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap())
-        .unwrap_or(1);
+    let (mode, warmups, iterations) = settings("OBLIQUE_CHORD_CAP", "prebuilt_reoffset", 8);
     let operation = || match mode.as_str() {
         "construct" => cap().map_or(0, |region| region.boundary_loops().len()),
         "exact_offset" => cap()
@@ -1094,17 +908,6 @@ pub(super) fn independent_oblique_chord_cap() {
         "construct_disabled" | "disabled" => 1,
         "prebuilt_disabled" => prebuilt_control(&prebuilt_cap),
         "prebuilt_reoffset_disabled" => prebuilt_control(&prebuilt_first_offset),
-        "cavalier_f64_offset" => cavalier
-            .parallel_offset(black_box(-0.125))
-            .iter()
-            .map(PlineSource::vertex_count)
-            .sum(),
-        "cavalier_f64_reoffset" => cavalier
-            .parallel_offset(black_box(-0.125))
-            .iter()
-            .flat_map(|polyline| polyline.parallel_offset(black_box(-0.0625)))
-            .map(|polyline| polyline.vertex_count())
-            .sum(),
         _ => panic!("unknown HYPERCURVE_OBLIQUE_CHORD_CAP_BENCH_MODE={mode:?}"),
     };
     report(

@@ -10,7 +10,7 @@ JSON file. Re-run the same lanes from a clean checkout:
 ```sh
 HYPERCURVE_COMPARE_SAMPLES=7 \
 HYPERCURVE_COMPARE_SAMPLE_MS=50 \
-cargo bench --features comparative-benchmarks --bench comparative
+cargo bench --locked -p hypercurve-benchmarks --bench comparative
 
 HYPERCURVE_PATHOLOGICAL_TIERS=100mb \
 cargo bench --bench pathological_regions
