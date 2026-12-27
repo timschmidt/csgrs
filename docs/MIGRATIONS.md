@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Affine proofs for selected roots (2026-12-27)
+
+Handle the outer `Result` from `translated_algebraic_root_difference`
+and `algebraic_root_affine_relation` before inspecting the optional
+certificate. Propagate `StorageUnavailable` and `BudgetExhausted`.
+Retry with fresh resources. Only `Ok(None)` leaves the caller free
+to try another proof in this attempt.
+
+The translation certificate gives `left - right`. Negate it to get
+the offset from left to right. The affine certificate already gives
+the scale and offset for `right = scale * left + offset`. A missing
+certificate leaves that equation open. It can also indicate invalid
+input, so keep the original isolators and their validation evidence.
+
 ## Isolated Bézier parameter transfer (2026-12-27)
 
 When evaluating or replaying a rational point, retain its source

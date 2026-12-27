@@ -1028,7 +1028,7 @@ pub fn compare_algebraic_root_representations_by_difference<'a>(
             None,
         );
     }
-    let translation = match translation_for_proof(
+    let translation = match translated_algebraic_root_difference(
         &refinement.refined_left,
         &refinement.refined_right,
         config.policy,
@@ -1154,31 +1154,33 @@ pub fn compare_algebraic_root_representations_by_difference<'a>(
 /// candidate is accepted only after affine construction and an exact
 /// common-root proof on the translated isolator, so unrelated polynomials
 /// cannot turn the coefficient heuristic into topology evidence.
-/// This optional projection returns `None` for unrelated roots, inconclusive
-/// predicates and resource stops. Use [difference comparison](compare_algebraic_root_representations_by_difference)
-/// for ordering with explicit proof-storage diagnostics.
+///
+/// Both policies require certified evidence. `Ok(None)` means the inputs
+/// failed local replay, the equations lack equal degree or rational coefficients,
+/// or no translation was certified. It does not rule out an affine map.
+/// A refused proof row returns `StorageUnavailable`. Denied work or
+/// observed cancellation returns `BudgetExhausted`. Retry these errors
+/// in a fresh scope before attempting another proof. The work scope
+/// does not bound all scalar arithmetic or allocation.
 pub fn translated_algebraic_root_difference(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> Option<Real> {
-    translation_for_proof(left, right, policy).ok().flatten()
-}
-
-/// Check the inferred offset before using its negative as the difference.
-/// Only a completed but unproved candidate permits a different construction.
-fn translation_for_proof(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
-    policy: PredicatePolicy,
 ) -> Result<Option<Real>, UncertaintyReason> {
-    let Some(offset) = translation_offset(left, right) else {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    let offset = translation_offset(left, right);
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    let Some(offset) = offset else {
         return Ok(None);
     };
-    Ok(
-        affine_candidate_certified(left, right, Real::one(), offset.clone(), policy)?
-            .then(|| -offset),
-    )
+    Ok(affine_candidate_certified(
+        left,
+        right,
+        Real::one(),
+        offset.clone(),
+        policy.certified_only(),
+    )?
+    .then(|| -offset))
 }
 
 /// Infer the shift of two equal-degree rational polynomials from the
@@ -1237,7 +1239,9 @@ fn affine_candidate_certified(
         .representation
         .as_ref()
         .expect("a transformed affine root retains its representation");
-    match admitted_represented_roots_share_isolated_common_root(transformed, right, policy) {
+    let proof = admitted_represented_roots_share_isolated_common_root(transformed, right, policy);
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    match proof {
         Err(SturmError::StorageUnavailable) => Err(UncertaintyReason::StorageUnavailable),
         result => Ok(result == Ok(true)),
     }
@@ -1252,25 +1256,22 @@ fn affine_candidate_certified(
 /// candidates.  A candidate is returned only after [`transform_algebraic_root_affine`]
 /// and an exact common-root proof certify the selected isolating intervals;
 /// coefficient inference alone is never accepted as evidence.
-/// `None` includes invalid inputs, inconclusive proofs and unavailable
-/// resources. It does not prove that the roots are independent.
-/// Use [`crate::represented_affine_relation`] to retain a resource stop
-/// and allow a separate identity proof across different equations.
+///
+/// `Ok(None)` includes failed local replay, unequal degrees and
+/// inconclusive candidates. It does not prove independence. Use
+/// [`crate::represented_affine_relation`] to also test equality across
+/// different equations. A refused proof row (`StorageUnavailable`) or
+/// interrupted work (`BudgetExhausted`) stops the search before any
+/// further candidate. Scalar arithmetic and allocation can still grow
+/// with the degree and coefficient complexity.
 pub fn algebraic_root_affine_relation(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
-) -> Option<AlgebraicRootAffineRelation> {
-    affine_relation_for_proof(left, right).ok().flatten()
-}
-
-/// Certify the first successful scale in the original candidate order.
-/// No certificate leaves the relation open. A resource stop precludes
-/// further substitution or elimination in the current attempt.
-pub(crate) fn affine_relation_for_proof(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
 ) -> Result<Option<AlgebraicRootAffineRelation>, UncertaintyReason> {
-    let Some(candidates) = affine_candidates(left, right) else {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    let candidates = affine_candidates(left, right);
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    let Some(candidates) = candidates else {
         return Ok(None);
     };
     for scale in candidates.scales.into_iter().flatten() {

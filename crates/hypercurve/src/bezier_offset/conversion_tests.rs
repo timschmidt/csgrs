@@ -5,6 +5,62 @@
 
 use hypersolve::algebraic_root_affine_relation;
 
+/// The positive sixth root of two maps to its translate by 1/2 and
+/// to the positive sixth root of 128 by doubling. After copying both
+/// source equations, refuse either the image or its common-root proof.
+/// A refused translation must never reach the general affine fallback.
+#[test]
+fn parameter_row_affine_proof_refusal() {
+    use crate::test_support::strict_parameter;
+    let selected = |coefficients: &[i32], lower: i32| {
+        BezierParameter2::Algebraic(strict_parameter(
+            coefficients.iter().copied().map(Real::from).collect(),
+            Real::from(lower),
+            Real::from(lower + 1),
+        ))
+    };
+    let left = selected(&[-2, 0, 0, 0, 0, 0, 1], 1);
+    let shifted = selected(&[-127, -12, 60, -160, 240, -192, 64], 1);
+    let twice = selected(&[-128, 0, 0, 0, 0, 0, 1], 2);
+    // For doubling, the trial translation uses one row. The translated
+    // isolator and (2,3] are disjoint, so it needs no common-root copy.
+    for (right, first, expected, sign) in [
+        (&shifted, 2, (r!(1), r!(1 / 2)), RealSign::Zero),
+        (&twice, 3, (r!(2), r!(0)), RealSign::Positive),
+    ] {
+        let relation = || exact_parameter_affine_relation(&left, right);
+        for skip in [first, first + 1] {
+            assert_eq!(
+                refuse_matching_row::<Real, _>(7, skip, relation),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        assert_eq!(relation(), Ok(Some(expected)));
+
+        // (2y − 2x − 1)z with z = x. The second pair has an identity
+        // certificate even if the first proof runs out of storage.
+        let polynomial = trivariate_multi_affine([0, -1, 0, 2, 0, -2, 0, 0]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || {
+                trivariate_affinely_related_parameter_sign(
+                    &polynomial,
+                    &left,
+                    right,
+                    &left,
+                    &policy,
+                )
+            };
+            for skip in [first, first + 1] {
+                assert_eq!(
+                    refuse_matching_row::<Real, _>(7, skip, query),
+                    Err(CurveError::StorageUnavailable)
+                );
+            }
+            assert_eq!(query(), Ok(Some(sign)));
+        }
+    }
+}
+
 /// The linear and quadratic selectors both pick 1/2. Refusing the other
 /// axis's defining equation stops common-root replay in either orientation.
 #[test]
@@ -49024,11 +49080,10 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     // These axes have no rational affine relation. A proved relation over
     // the richer exact Real coefficient field does not make them equal.
     assert!(
-        !algebraic_root_affine_relation(&first, &second).is_some_and(|relation| relation
-            .scale
-            .exact_rational_ref()
-            .is_some()
-            && relation.offset.exact_rational_ref().is_some())
+        !algebraic_root_affine_relation(&first, &second)
+            .unwrap()
+            .is_some_and(|relation| relation.scale.exact_rational_ref().is_some()
+                && relation.offset.exact_rational_ref().is_some())
     );
 
     let selected_axis =

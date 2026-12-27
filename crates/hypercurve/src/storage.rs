@@ -1,17 +1,26 @@
 //! Fallible collection growth for curve kernels. Reservation covers collection
 //! slots. The elements may have separate allocation and work requirements.
 
-use crate::{Classification, CurveError, CurveResult, UncertaintyReason::StorageUnavailable};
+use crate::{
+    Classification, CurveError, CurveResult, UncertaintyReason,
+    UncertaintyReason::StorageUnavailable,
+};
 
 /// Convert a refused collection reservation into the native storage error.
 /// Preserve other reasons if the storage layer also reports interrupted work.
 pub(crate) fn require_slots<T>(value: Classification<T>) -> CurveResult<T> {
     match value {
         Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(StorageUnavailable) => Err(CurveError::StorageUnavailable),
-        Classification::Uncertain(reason) => {
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
-        }
+        Classification::Uncertain(reason) => Err(proof_error(reason)),
+    }
+}
+
+/// Keep a refused proof allocation distinct from an interrupted or
+/// inconclusive projection, including when a solver returns a raw reason.
+pub(crate) fn proof_error(reason: UncertaintyReason) -> CurveError {
+    match reason {
+        StorageUnavailable => CurveError::StorageUnavailable,
+        _ => CurveError::UncertainFiniteCurveProjection { reason },
     }
 }
 

@@ -159,7 +159,10 @@ pub(super) fn parameter_bounds(parameter: &BezierParameter2) -> (&Real, &Real) {
 
 /// Returns `(scale, offset)` only after exact evidence proves
 /// `second = scale * first + offset`.
-/// Failure to reserve either source equation stops the search.
+/// Two scalars give a translation directly. Two isolated roots require
+/// strict replay, first for translation and then for a general affine map.
+/// Mixed inputs and unproved candidates yield `None`. Refused equation
+/// or proof storage and interrupted solver work stop before fallback.
 pub(super) fn exact_parameter_affine_relation(
     first: &BezierParameter2,
     second: &BezierParameter2,
@@ -175,10 +178,13 @@ pub(super) fn exact_parameter_affine_relation(
                 &first,
                 &second,
                 hypersolve::PredicatePolicy::STRICT,
-            ) {
+            )
+            .map_err(crate::storage::proof_error)?
+            {
                 return Ok(Some((Real::one(), -difference)));
             }
             hypersolve::algebraic_root_affine_relation(&first, &second)
+                .map_err(crate::storage::proof_error)?
                 .map(|relation| (relation.scale, relation.offset))
         }
         (BezierParameter2::Exact(_), BezierParameter2::Algebraic(_))

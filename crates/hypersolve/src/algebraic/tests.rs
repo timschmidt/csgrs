@@ -554,10 +554,13 @@ fn algebraic_root_comparison_and_sign_replay_cached_valid_payloads() {
     assert!(difference.difference.is_none());
     assert_eq!(represented_root_sign(&stale, PredicatePolicy::STRICT), None);
     assert_eq!(
-        translated_algebraic_root_difference(&stale, &valid, PredicatePolicy::STRICT),
+        translated_algebraic_root_difference(&stale, &valid, PredicatePolicy::STRICT).unwrap(),
         None
     );
-    assert_eq!(algebraic_root_affine_relation(&stale, &valid), None);
+    assert_eq!(
+        algebraic_root_affine_relation(&stale, &valid).unwrap(),
+        None
+    );
 }
 
 /// A witnessed point supplies tighter bounds than its outer interval and can decide the
@@ -1020,15 +1023,15 @@ fn algebraic_root_difference_certifies_exact_translation_beyond_512_bits() {
 
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         assert_eq!(
-            translated_algebraic_root_difference(&left, &right, policy),
+            translated_algebraic_root_difference(&left, &right, policy).unwrap(),
             Some(-epsilon.clone())
         );
         assert_eq!(
-            translated_algebraic_root_difference(&right, &left, policy),
+            translated_algebraic_root_difference(&right, &left, policy).unwrap(),
             Some(epsilon.clone())
         );
         assert_eq!(
-            algebraic_root_affine_relation(&left, &right),
+            algebraic_root_affine_relation(&left, &right).unwrap(),
             Some(AlgebraicRootAffineRelation {
                 scale: Real::one(),
                 offset: epsilon.clone(),
@@ -1096,14 +1099,14 @@ fn algebraic_root_affine_relation_certifies_scale_and_offset_beyond_512_bits() {
     };
 
     assert_eq!(
-        algebraic_root_affine_relation(&left, &right),
+        algebraic_root_affine_relation(&left, &right).unwrap(),
         Some(AlgebraicRootAffineRelation {
             scale: scale.clone(),
             offset: epsilon.clone(),
         })
     );
     assert_eq!(
-        algebraic_root_affine_relation(&right, &left),
+        algebraic_root_affine_relation(&right, &left).unwrap(),
         Some(AlgebraicRootAffineRelation {
             scale: Real::from(2_i8),
             offset: -(Real::from(2_i8) * epsilon.clone()),
@@ -1150,8 +1153,9 @@ fn affine_relations_preserve_exact_real_coefficients_and_selected_orientation() 
         )
         .representation
         .unwrap();
-        let relation =
-            algebraic_root_affine_relation(&root, &image).expect("exact cubic chart transport");
+        let relation = algebraic_root_affine_relation(&root, &image)
+            .unwrap()
+            .expect("exact cubic chart transport");
         assert_eq!(relation.scale, scale);
         assert_eq!(relation.offset, offset);
     }
@@ -1167,6 +1171,7 @@ fn affine_relations_preserve_exact_real_coefficients_and_selected_orientation() 
         .representation
         .unwrap();
         let relation = algebraic_root_affine_relation(&root, &image)
+            .unwrap()
             .expect("exact nonrational scale and offset");
         assert_eq!(relation.scale, scale);
         assert_eq!(relation.offset, Real::pi());
@@ -1185,7 +1190,11 @@ fn affine_inference_replays_selection_instead_of_only_matching_coefficients() {
         real(1),
     );
     let right = selected_interval_root(left.polynomial_coefficients.clone(), real(1), real(2));
-    assert!(algebraic_root_affine_relation(&left, &right).is_none());
+    assert!(
+        algebraic_root_affine_relation(&left, &right)
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// A unit isolator touching zero and its constant coefficient can certify positive,

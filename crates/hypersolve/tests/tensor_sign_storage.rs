@@ -2109,6 +2109,86 @@ fn refused_shared_root_comparison() {
     }
 }
 
+/// Refuse the transformed polynomial and the first common-root copy.
+/// Translating by 1/2 gives a difference of −1/2. Doubling needs the
+/// centered coefficient proof because translation alone cannot certify it.
+#[test]
+fn affine_proof_storage_and_retry() {
+    use hypersolve::{algebraic_root_affine_relation, translated_algebraic_root_difference};
+    use support::{int, q, root};
+    let left = root(&[-2, 0, 0, 0, 0, 0, 1], int(1), int(2));
+    let shifted = root(&[-127, -12, 60, -160, 240, -192, 64], int(1), int(2));
+    let twice = root(&[-128, 0, 0, 0, 0, 0, 1], int(2), int(3));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let translate = || translated_algebraic_root_difference(&left, &shifted, policy);
+        for skip in [0, 1] {
+            assert_eq!(
+                refuse_matching_row::<Real, _>(7, skip, translate),
+                Err(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(translate(), Ok(Some(q(-1, 2))));
+        assert_eq!(
+            translated_algebraic_root_difference(&left, &twice, policy),
+            Ok(None)
+        );
+    }
+    let scale = || algebraic_root_affine_relation(&left, &twice);
+    for skip in [0, 1] {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(7, skip, scale),
+            Err(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let relation = scale().unwrap().unwrap();
+    assert_eq!((relation.scale, relation.offset), (int(2), int(0)));
+}
+
+/// A prior denial or cancellation stops even a degree mismatch before
+/// reporting a missing certificate. Zero available units alone still
+/// permit a direct, uncharged identity proof on the same source.
+#[test]
+fn affine_proof_work_stops_before_candidate_selection() {
+    use hypersolve::{
+        algebraic_root_affine_relation, translated_algebraic_root_difference,
+        work_budget::{
+            CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+        },
+    };
+    use support::{int, root};
+    let left = root(&[-2, 0, 1], int(1), int(2));
+    let cubic = root(&[-2, 0, 0, 1], int(1), int(2));
+    let translate =
+        |other| translated_algebraic_root_difference(&left, other, PredicatePolicy::STRICT);
+    let affine = |other| algebraic_root_affine_relation(&left, other);
+    let check = || {
+        for other in [&left, &cubic] {
+            assert_eq!(translate(other), Err(UncertaintyReason::BudgetExhausted));
+            assert_eq!(affine(other), Err(UncertaintyReason::BudgetExhausted));
+        }
+    };
+    let denied = with_budget(WorkBudget::ZERO, || {
+        assert!(consume(WorkKind::RootRefinement, 1).is_err());
+        check();
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let token = CancellationToken::new();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        check();
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    with_budget(WorkBudget::ZERO, || {
+        assert_eq!(translate(&cubic), Ok(None));
+        assert_eq!(affine(&cubic), Ok(None));
+        assert_eq!(translate(&left), Ok(Some(int(0))));
+        let identity = affine(&left).unwrap().unwrap();
+        assert_eq!((identity.scale, identity.offset), (int(1), int(0)));
+    })
+    .result
+    .unwrap();
+}
+
 /// The second polynomial is 64((x−1/2)⁶−2). After checking the two
 /// independent rows, the translated selection needs a fresh proof.
 #[test]
@@ -2373,6 +2453,20 @@ fn shared_root_dispatch_counts() {
     let twice = root(&[-128, 0, 0, 0, 0, 0, 1], int(2), int(3));
     let negative = root(&p, int(-2), int(-1));
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        dispatch_trace::reset();
+        let translation = dispatch_trace::with_recording(|| {
+            hypersolve::translated_algebraic_root_difference(&base, &shift, policy)
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(translation, Ok(Some(support::q(-1, 2))));
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            15
+        );
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            6
+        );
         for (left, right, rounds, expected, comparisons, rows) in [
             (&other, &fifth, 16, Equal, 11, 6),
             (&base, &shift, 0, Less, 19, 8),
@@ -2406,6 +2500,7 @@ fn shared_root_dispatch_counts() {
         dispatch_trace::reset();
         let relation =
             dispatch_trace::with_recording(|| algebraic_root_affine_relation(&base, right))
+                .unwrap()
                 .unwrap();
         let trace = dispatch_trace::take_trace();
         assert_eq!(relation.scale, int(scale));

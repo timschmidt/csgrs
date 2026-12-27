@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle the outer `Result` from `translated_algebraic_root_difference`
+  and `algebraic_root_affine_relation`. Refused proof storage and
+  interrupted work stop the search. `Ok(None)` leaves the relation open.
 - Use `BivariatePolynomial::compose_homogeneous` to distinguish insufficient
   degree, refused power tables or coefficient grids, and interrupted work.
 - Use `BivariatePolynomial::exact_quotient` to distinguish a declined

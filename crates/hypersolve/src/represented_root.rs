@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
-use crate::algebraic::affine_relation_for_proof;
+use crate::algebraic::algebraic_root_affine_relation;
 use crate::bivariate_arithmetic::polynomial_derivative;
 use crate::classification::{Classification, UncertaintyReason};
 use crate::radical_expression::TwoSquareRootExpression;
@@ -417,7 +417,7 @@ pub fn represented_affine_coordinate(
                 offset: Real::zero(),
             })
         } else {
-            match affine_relation_for_proof(base, source) {
+            match algebraic_root_affine_relation(base, source) {
                 Ok(candidate) => candidate,
                 Err(reason) => return Classification::Uncertain(reason),
             }
@@ -978,7 +978,7 @@ fn build_tensor_coordinates(
                     scale: Real::one(),
                     offset: Real::zero(),
                 }
-            } else if let Some(relation) = affine_relation_for_proof(source, coordinate)?
+            } else if let Some(relation) = algebraic_root_affine_relation(source, coordinate)?
                 && let (Some(scale), Some(offset)) = (
                     rational_tensor_constant(&relation.scale),
                     rational_tensor_constant(&relation.offset),
@@ -1181,7 +1181,7 @@ pub fn represented_affine_relation(
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         }
     } else {
-        match affine_relation_for_proof(left, right) {
+        match algebraic_root_affine_relation(left, right) {
             Err(reason) => return Classification::Uncertain(reason),
             Ok(Some(relation)) => return Classification::Decided(Some(relation)),
             Ok(None) => {}
@@ -1563,7 +1563,7 @@ fn unit_scale_proof(
         return Ok(scales);
     }
 
-    if let Some(relation) = affine_relation_for_proof(left, right)?
+    if let Some(relation) = algebraic_root_affine_relation(left, right)?
         && strict_compare_reals(&relation.offset, &Real::zero()) == Some(Ordering::Equal)
     {
         if strict_compare_reals(&relation.scale, &Real::one()) == Some(Ordering::Equal) {
@@ -1682,7 +1682,7 @@ fn collapse_tensor_sources(
                         offset: Real::zero(),
                     })
                 } else {
-                    affine_relation_for_proof(&sources[retained], &sources[removed])?
+                    algebraic_root_affine_relation(&sources[retained], &sources[removed])?
                 };
                 let Some(relation) = relation else {
                     continue;

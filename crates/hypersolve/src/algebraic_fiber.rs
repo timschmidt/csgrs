@@ -251,7 +251,7 @@ impl AlgebraicField {
             },
         );
         use crate::algebraic::{
-            AlgebraicRootComparisonStatus as Status, affine_relation_for_proof,
+            AlgebraicRootComparisonStatus as Status, algebraic_root_affine_relation,
         };
         let relation = match comparison.comparison.status {
             Status::InvalidEvidence => return Err(AlgebraicFieldError::InvalidEvidence),
@@ -264,7 +264,7 @@ impl AlgebraicField {
             _ => {
                 // Local division can remove factors. Try the original presentation first.
                 let infer = |source| {
-                    affine_relation_for_proof(source, root).map_err(|reason| match reason {
+                    algebraic_root_affine_relation(source, root).map_err(|reason| match reason {
                         UncertaintyReason::StorageUnavailable => {
                             AlgebraicFieldError::StorageUnavailable
                         }

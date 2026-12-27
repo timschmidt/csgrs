@@ -15,7 +15,7 @@ use hyperreal::Real;
 
 use crate::algebraic::{
     AlgebraicRootAffineRelation, AlgebraicRootRepresentation, AlgebraicRootValidationReport,
-    AlgebraicRootValidationStatus, affine_relation_for_proof,
+    AlgebraicRootValidationStatus, algebraic_root_affine_relation,
     validate_algebraic_root_representation,
 };
 use crate::algebraic_fiber::{
@@ -800,7 +800,7 @@ pub(crate) fn select_tensor_image(
                     offset: Real::zero(),
                 }
             } else {
-                match affine_relation_for_proof(source, source_roots[source_index]) {
+                match algebraic_root_affine_relation(source, source_roots[source_index]) {
                     Ok(Some(candidate)) => candidate,
                     Err(crate::classification::UncertaintyReason::StorageUnavailable) => {
                         return unavailable_image_storage(eliminated_source_count);
@@ -2541,7 +2541,10 @@ mod tests {
             },
         };
         let sources = [source(0, -2, -1), source(1, 0, 1)];
-        assert!(crate::algebraic_root_affine_relation(&sources[0], &sources[1]).is_none());
+        assert_eq!(
+            crate::algebraic_root_affine_relation(&sources[0], &sources[1]),
+            Ok(None)
+        );
         let relation = sum_relation(2, Real::zero());
         let interval = IsolatedRootInterval {
             lower: real(-2),

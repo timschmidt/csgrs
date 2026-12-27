@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine proofs for selected roots (27 December 2026)
+
+**Keep the typed proof failures.** The
+[affine proof audit](rustdoc-audit.md#affine-proofs-for-selected-roots-27-december-2026)
+measured strict Bézier parameter substitution for the positive sixth
+root of two under translation by ½, doubling and reflection about
+zero. Each debug process ran those cases in order, three times each.
+All 27 paired results matched the parent in exact scale, offset,
+allocation count and requested bytes. First calls took 669 requests
+for 25,136 bytes, 172 for 8,880 bytes and 141 for 7,352 bytes
+respectively. Only the translation began with a fresh process.
+
+The debug Hypercurve test executable including the probe and new
+regressions grew by 20,480 bytes. The counters cover the calling
+thread. They provide no peak memory, elapsed time or shipped binary
+measurement. Revisit the added work polls with full contact workloads.
+
 ### Isolated Bézier parameter transfer (27 December 2026)
 
 **Keep the checked equation copy and work polls.** The

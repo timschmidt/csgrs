@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Bézier sign queries now stop if a translation or affine proof
+  cannot reserve its image or common-root row. Retry with the original
+  parameters after restoring storage.
 - Split preview lines use their displayed chord without claiming
   the source line's support. Collapsed chords block the split. Tiny
   tolerances retain the distinction between zero and a positive distance.

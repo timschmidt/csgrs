@@ -63957,6 +63957,122 @@ Local evidence branch `rustdoc-parameter-row-20261227` at
 `docs/evidence/2026-12-27-parameter-row`
 (102 files, 804,659 bytes, digest `eb0028949d1c79e579bb85c2c70faf0e791cf03b75da45f334756fee962167a0`).
 
+## Affine proofs for selected roots (27 December 2026)
+
+**P6, P8, P10, P14, P19, P35–P37.** On `2f01f6768`, selected
+the positive sixth root of two and its translate by ½ on (1,2].
+Refusing either seven-slot proof row after the two defining
+equations still produced the map (1,½). Both public solver
+queries returned `None` on refusal. Hypercurve took the missing
+translation as permission to try centered coefficients. The
+fallback obtained the correct map while losing the refusal.
+
+### Certificate and callers
+
+In [algebraic.rs](../../crates/hypersolve/src/algebraic.rs),
+reviewed input replay, normalized coefficient differences,
+centered scale inference and common-root replay. The two public
+functions now return the proof result directly. Removed both
+private entry points. Translation uses rational coefficients of
+equal degree and returns the negative of the inferred shift.
+Affine inference checks the first informative centered power,
+trying the principal scale before its opposite for even powers.
+With no informative coefficient it tries unit scale. Neither
+inference alone certifies the selected real branches.
+
+Both proofs poll for denied work before and after inference
+and after common-root testing. A rejected reservation or observed
+work stop reaches the caller before another proof. Only certified
+predicates enter translation evidence under either policy.
+`Ok(None)` can include failed local replay and cannot certify
+independence. The [caller changes](../MIGRATIONS.md#affine-proofs-for-selected-roots-2026-12-27)
+preserve the distinction from the broader represented relation,
+which can also test identity across degrees. Work polling does
+not bound all coefficient arithmetic or scalar allocations.
+
+Traced the changed calls in [represented_root.rs](../../crates/hypersolve/src/represented_root.rs),
+[algebraic_fiber.rs](../../crates/hypersolve/src/algebraic_fiber.rs)
+and [algebraic_tensor_image.rs](../../crates/hypersolve/src/algebraic_tensor_image.rs).
+Tensor coordinates still require rational substitutions to share
+an axis. Field transport tries the original source first. Checked
+the unit-scale and dense substitution paths separately. In
+[multivariate_sign.rs](../../crates/hypercurve/src/bezier_offset/multivariate_sign.rs)
+the first certified map wins. Both queries use the same
+[error conversion](../../crates/hypercurve/src/storage.rs) as
+checked workspace requests. Followed errors through bivariate
+replay and the ordered trivariate axis pairs.
+
+### Regressions and measurements
+
+- [Solver regressions](../../crates/hypersolve/tests/tensor_sign_storage.rs)
+  refuse the transformed equation and common-root copy, then
+  recover −½ for the difference and (2,0) for doubling. Checked
+  cancellation and prior denial even with unequal degrees.
+  A zero allowance still permits uncharged identity proofs.
+  Translation retained 15 rational comparisons and six primitive
+  rows under each policy. Existing dispatch checks passed.
+- [Curve regressions](../../crates/hypercurve/src/bezier_offset/conversion_tests.rs)
+  preserve both original refusals and the same two failures on
+  the scaling path. For z = x, (2y − 2x − 1)z must vanish on the
+  translation and be positive on doubling. Both policies stopped
+  before using the other identity pair, then recovered these signs.
+  Existing stale payload, conjugate selection, nonrational scale
+  and separation beyond 512 bits in
+  [algebraic/tests.rs](../../crates/hypersolve/src/algebraic/tests.rs)
+  now require successful completion before checking certificates.
+- [All 27 paired probes](feature-tradeoffs.md#affine-proofs-for-selected-roots-27-december-2026)
+  matched exact maps, request counts and bytes. The debug test
+  executable grew by 20,480 bytes. No speed or shipped size claim.
+
+### Checks and documentation scope
+
+Passed 726 Hypersolve library tests and 349 integration tests
+across five targets. The release run passed 816 Hypercurve tests
+including the separately enabled selected-fiber Boolean case,
+and 21 Hyperpath tests. Also ran the represented scalar quotient
+and affine refusal tests explicitly in release mode. Passed 52
+doctests, formatting for both changed crates, all-target all-feature
+Clippy with warnings denied for all three crates and downstream
+compilation through Hyperbrep and csgrs. The root manifest warned
+about unused `csgrs-wasm-docs` and `doc-image-embed`. Rust 1.95
+defaults passed 19 selected tests and all-feature WASI passed 20,
+plus all 21 Hyperpath tests on each. Node warned about experimental
+WASI support. Full CI was waived.
+
+Private library JSON, public and private HTML, derived members,
+fields and links passed for all three crates. Checked both solver
+return types and rendered certificate and refusal descriptions,
+plus the two private curve contracts. Library JSON included 6,959
+directly documented Hypersolve declarations and 13,064 Hypercurve
+declarations. Test builds covered the 22 and 109 respective source
+paths absent from the ordinary libraries. Native expansion matched
+726 solver, 214 storage, 3,365 curve and 21 path registrations.
+Removing each new test comment separately detected just that gap.
+Also reconciled expansions on Rust 1.95 and WASI.
+
+Of 102,747 parsed repository declarations, 100,967 had literal
+descriptions, 1,777 resolved to module docs and three included
+READMEs. All 1,253 block-local declarations had literal docs.
+Refreshed 505 interval candidates in seven changed owners, removing
+the two redundant entries. Interval, test registration, budget,
+property, field, scope and archive checks passed. This inventory
+does not close repository-wide semantic review.
+
+**Open comparison issue.** On both revisions and under both
+policies, denied one refinement unit before difference comparison
+with zero rounds. The inner report still gave equality for the
+same selection, less for the doubled root and `Undecided` for the
+translate. The enclosing scope and `represented_order` preserved
+the denial. Fresh retries recovered all three orders. The raw
+comparison status has no dedicated work-exhaustion variant. On
+the revised build cancellation also left direct and refinement
+reports at equality, overlap or less for the same three pairs.
+
+Local evidence branch `rustdoc-affine-proof-20261227` at
+`0b110cc976994197c97db3bad75fdd873beefc99` retains
+`docs/evidence/2026-12-27-affine-proof`
+(77 files, 692,027 bytes, digest `3fc3b3ed63db1b7ba9c75ce10e2b376247c5b1939e9338ee486819da2e34efd2`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63982,10 +64098,11 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [isolated parameter transfer](#isolated-bézier-parameter-transfer-27-december-2026)
-into translation and affine proof storage, the public optional solver
-projections and retained evidence clones. Preserve both seven-slot
-failures and check for propagation past the first fallback.
+Follow [affine proofs](#affine-proofs-for-selected-roots-27-december-2026)
+into comparison reports after work denial, refinement history,
+retained evidence clones and optional sign and basis queries. Check
+both direct comparison and difference construction, including field
+transport and path consumers.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition
