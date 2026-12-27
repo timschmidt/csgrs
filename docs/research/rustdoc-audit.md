@@ -59892,14 +59892,80 @@ Local evidence branch `rustdoc-sparse-20261226` at
 `docs/evidence/2026-12-26-sparse`
 (49 files, 175,914 bytes, digest `e1b100483854b102b367eaddac220e7f1610194974e5e147e369426d8cc27b84`).
 
+## Exterior winding seed refusals (26 December 2026)
+
+**Reproduction.** Replayed both [sparse solver follow-up witnesses](#sparse-boolean-winding-retries-26-december-2026)
+on `449eaa0cc`. For a clockwise lens between (6,0) and (10,0),
+the upper and lower quadratic controls (8,4) and (8,−4) give no
+affine seed. An injected storage refusal for the first uncached
+box still returned two reversed actions. Adding a counterclockwise
+square from (0,0) to (2,2) supplied exterior probe targets. A
+refused intersection still returned all six actions. P4, P6,
+P14–15, P17–20 and P35–37 apply.
+
+**Repair.** Preserve refused coarse bounds, chord construction,
+intersection, contact order, blocker separation and split containment
+decisions. The global exterior seed can skip an inconclusive ray
+or use a transverse first event when it proves every geometric
+blocker lies beyond that event. It must first scan the entire report
+for resource refusals, including those behind overlaps. Retain the
+participating families in report order. The local probe obstruction
+check uses the same search. A failed intersection with an invalid
+input also propagates its error.
+
+Under both policies the tests check storage and work refusals,
+a cold cache after a refused box, geometric fallback and retry in
+the same arrangement. The lens arcs reverse and point to one another
+as successors. All four square edges retain forward traversal. The
+coincident-square control checks the position of the actual refused
+pair behind a geometric blocker.
+
+**Reading.** Reviewed the exterior seed, its optional evidence and
+the caller's face lookup in
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`.
+Reviewed report blockers, cached bounds, line predicates and probe
+entry in `crates/hypercurve/src/curve_region_boolean.rs` and the
+affected fixtures in
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`.
+Shared the existing lens constructor in
+`crates/hypercurve/src/region_pipeline_tests.rs` within the test
+crate and added its source and registrations to
+`scripts/test-hypercurve-rustdoc.py`. The two injection sites do
+not cover all arithmetic or every allocation inside a probe.
+
+**Documentation.** The default and all-feature Hypercurve private
+inventories found prose on 12,398 and 13,031 declarations, increasing
+to 13,446 and 14,141 with test helpers. Matched 3,152 and 3,254
+documented registrations to the corresponding executables. All 24
+source files absent in the default test view appeared with all
+features. Checked 2,320 private and 671 public rendered derived
+methods and links on 6,887 Hypercurve and HyperBREP pages. Removing
+the disjoint test registration, lens helper prose or pipeline
+registrations triggered diagnostics.
+
+**Checks.** Passed 341 distinct all-feature units, 25 default cases,
+66 Hypercurve integration cases, 16 HyperBREP face charts, 13 doctests
+and ten inventory tests. Workspace formatting, stable all-target
+Clippy for both crates, WASI test compilation and warning-denied
+public and private Rustdoc passed. Two Cargo manifest warnings and
+three nightly test trait-depth warnings remain. Full CI was waived.
+
+Local evidence branch `rustdoc-exterior-20261226` at
+`2d10efdf5e360540307ba326c8ad5fece52e3241` retains
+`docs/evidence/2026-12-26-exterior`
+(49 files, 138,336 bytes, digest `401230f918ec3af6c71892a50b2f3a180d3279e73922bcd373fb8efcb5d4755f`).
+
 ## Next work
 
-Follow [sparse winding retries](#sparse-boolean-winding-retries-26-december-2026)
-through the two reproduced exterior refusals. Check the exterior ray's
-coarse bounds, chord creation, intersection and contact comparisons
-for resource refusals treated as unusable geometry. Follow split
-actions into the reconstruction vectors. Exercise cold line fits
-on tied rays with an unresolved geometric certificate.
+Follow [exterior winding seeds](#exterior-winding-seed-refusals-26-december-2026)
+into `intersect_algebraic_probe_carriers` in
+`crates/hypercurve/src/curve_region_boolean.rs`. Check the source
+derivative, sign, boxed contact, carrier and curve tables and
+candidate pairs for resource loss, including refusal and same-context
+retry at a known Bézier endpoint. Exercise the separate comparison
+and blocker-ordering paths at an exterior seed. Follow split actions
+into the reconstruction vectors. Exercise cold line fits on tied
+rays with an unresolved geometric certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
 through the remaining vectors and endpoint append for linear Bézier,
 rational and circle pairs in `curve_region_boolean/pair_kernels.rs`,

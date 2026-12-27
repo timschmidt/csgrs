@@ -879,7 +879,7 @@ fn retained_certified_nonlinear_line_image_uses_authoritative_roles() {
 
 /// Join opposite parabolic arcs using the integer midpoint abscissa of the even-width
 /// fixture.
-fn quadratic_lens_path(left_x: i32, right_x: i32, height: i32) -> CurvePath2 {
+pub(crate) fn quadratic_lens_path(left_x: i32, right_x: i32, height: i32) -> CurvePath2 {
     CurvePath2::try_new(vec![
         QuadraticBezier2::new(
             p(left_x, 0),

@@ -9449,6 +9449,90 @@ fn exterior_probe_obstruction_checks_all_pairs() {
                 blocker(reason),
             ]));
         assert_eq!(report.probe_obstruction(), Some(reason));
+        let (pair, failure) = report.probe_resource_failure().unwrap();
+        assert_eq!(failure, reason);
+        assert!(std::ptr::eq(pair, &report.blockers()[1]));
+    }
+}
+
+/// A clockwise quadratic lens has no affine seed. Its two arcs survive
+/// reversed, with one another as successors. An unavailable coarse box
+/// can decline geometrically, but a refused one must leave its cache cold.
+#[test]
+fn exterior_seed_lens_requires_box_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let lens = crate::region_pipeline_tests::quadratic_lens_path(6, 10, 4);
+        let raw = CurveRegion2::try_from_boundary_paths_raw(&[lens], &policy).unwrap();
+        let mut context = CurveRegionBooleanContext::try_new_unary(&raw, &policy).unwrap();
+        let topology = context.build_split_topology().unwrap();
+        for reason in [
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+            UncertaintyReason::Predicate,
+        ] {
+            for carrier in &mut context.data.carriers {
+                carrier.bounds.take();
+            }
+            INJECTED_BOUND_FAILURE.set(Some((0, reason)));
+            let select = || context.regularized_fragment_actions(&topology, None);
+            let first = select();
+            assert_eq!(INJECTED_BOUND_FAILURE.get(), None);
+            if reason.is_resource_failure() {
+                assert_eq!(first.unwrap_err(), context.blocked(0, reason));
+                assert!(context.data.carriers[0].bounds.get().is_none());
+            } else {
+                assert_eq!(
+                    first.unwrap().actions,
+                    [[RegionFragmentAction::KeepReversed]; 2]
+                );
+            }
+            let retry = select().unwrap();
+            assert_eq!(retry.actions, [[RegionFragmentAction::KeepReversed]; 2]);
+            assert_eq!(retry.successor_edge_ids, [1, 0]);
+        }
+    }
+}
+
+/// The square supplies four chord targets while the disjoint lens still
+/// needs an absolute winding. A geometric decline may try another ray.
+/// A failed allocation or exhausted budget must stop the current selection.
+#[test]
+fn exterior_seed_disjoint_probe_refusal() {
+    use RegionFragmentAction::{Keep, KeepReversed};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let lens = crate::region_pipeline_tests::quadratic_lens_path(6, 10, 4);
+        let rect = square_region(0, 0, 2, 2);
+        let square = CurvePath2::try_new(rect.boundary_loops()[0].curves().to_vec()).unwrap();
+        let raw = CurveRegion2::try_from_boundary_paths_raw(&[square, lens], &policy).unwrap();
+        let context = CurveRegionBooleanContext::try_new_unary(&raw, &policy).unwrap();
+        let topology = context.build_split_topology().unwrap();
+        let expected = [
+            [Keep],
+            [Keep],
+            [Keep],
+            [Keep],
+            [KeepReversed],
+            [KeepReversed],
+        ];
+        let select = || context.regularized_fragment_actions(&topology, None);
+        for reason in [
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+            UncertaintyReason::Boundary,
+        ] {
+            INJECTED_PROBE_FAILURE.set(Some(reason));
+            let first = select();
+            assert_eq!(INJECTED_PROBE_FAILURE.get(), None);
+            if reason.is_resource_failure() {
+                assert_eq!(first.unwrap_err(), context.blocked(0, reason));
+            } else {
+                assert_eq!(first.unwrap().actions, expected);
+            }
+            let retry = select().unwrap();
+            assert_eq!(retry.actions, expected);
+            assert_eq!(retry.successor_edge_ids[..4], [NO_REGULARIZED_EDGE; 4]);
+            assert_eq!(retry.successor_edge_ids[4..], [5, 4]);
+        }
     }
 }
 

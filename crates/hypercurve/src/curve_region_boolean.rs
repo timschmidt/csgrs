@@ -1458,16 +1458,20 @@ impl BoundaryIntersectionResult2 {
         &self.data.blockers
     }
 
+    /// Find the first resource refusal in report order, retaining the
+    /// responsible pair even when a nearer contact could seed the exterior.
+    fn probe_resource_failure(&self) -> Option<(&BoundaryIntersectionBlocker2, UncertaintyReason)> {
+        self.blockers().iter().find_map(|blocker| {
+            let reason = blocker.uncertainty_reason()?;
+            reason.is_resource_failure().then_some((blocker, reason))
+        })
+    }
+
     /// Select the reason a probe cannot count crossings. A resource failure
     /// anywhere in the report takes priority over an overlap or earlier
     /// geometric blocker. Otherwise preserve the usual overlap-first order.
     fn probe_obstruction(&self) -> Option<UncertaintyReason> {
-        if let Some(reason) = self
-            .blockers()
-            .iter()
-            .filter_map(BoundaryIntersectionBlocker2::uncertainty_reason)
-            .find(|reason| reason.is_resource_failure())
-        {
+        if let Some((_, reason)) = self.probe_resource_failure() {
             return Some(reason);
         }
         if !self.overlaps().is_empty() {
@@ -4067,8 +4071,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(crate::error::optional_exact_proof(fit)? == Some(true))
     }
 
-    /// Turn an inconclusive line test into a declined merge. Exhaustion or
-    /// refused storage blocks reconstruction even if a predicate decided.
+    /// Decline an inconclusive line merge or exterior ray. Refused storage
+    /// or exhausted work blocks the attempt even if another ray is available.
     fn optional_line_predicate<T>(decision: Classification<T>) -> ExactCurveResult<Option<T>> {
         match crate::policy::optional_predicate(decision) {
             Classification::Decided(value) => Ok(value),

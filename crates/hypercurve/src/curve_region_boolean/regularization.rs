@@ -136,6 +136,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Rebuild inferred actions after disabling a contradictory component.
     ///
     /// Resource failures in a geometric seed stop propagation immediately.
+    /// An exterior probe may bypass geometric blockers proved strictly
+    /// beyond its first transverse event. A refused pair anywhere in the
+    /// report blocks that probe before overlap or contact selection.
     /// A geometrically undecided split may inherit a neighbor's action at a degree-two
     /// authored continuation where no boundary crosses. A discarded duplicate
     /// cannot supply that proof. Unresolved splits block publication and
@@ -919,11 +922,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
         if !exact_local_seeds_cover_arrangement {
             let mut retained_bounds = boolean_workspace(self.data.carriers.len())?;
             for carrier in &self.data.carriers {
-                let cached = carrier.coarse_bounds(&self.data.policy);
-                let bounds = match cached {
-                    Classification::Decided(bounds) => Some(bounds.clone()),
-                    Classification::Uncertain(_) => None,
-                };
+                let bounds = ExactCurveError::decided_for(
+                    CurveOperation2::Boolean,
+                    carrier.family,
+                    crate::policy::optional_predicate(carrier.coarse_bounds(&self.data.policy)),
+                )?
+                .cloned();
                 retained_bounds.push(bounds);
             }
             if retained_bounds.len() == self.data.carriers.len() {
@@ -966,7 +970,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                     (Axis2::Y, true) => bounds.min().y(),
                                     (Axis2::Y, false) => bounds.max().y(),
                                 };
-                                compare_reals(value, boundary, &self.data.policy)
+                                let order = compare_reals(value, boundary, &self.data.policy);
+                                Self::check_reconstruction_work()?;
+                                order
                                     == Some(if negative_side {
                                         Ordering::Less
                                     } else {
@@ -978,18 +984,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 } else {
                                     Ordering::Less
                                 };
-                                match chord
-                                    .endpoints_strict_axis_order_to_real(
-                                        axis,
-                                        value,
-                                        expected,
-                                        &self.data.policy,
-                                    )
-                                    .map_err(|cause| self.invalid(carrier_index, cause))?
-                                {
-                                    Classification::Decided(outside) => outside,
-                                    Classification::Uncertain(_) => false,
-                                }
+                                Self::optional_line_predicate(
+                                    chord
+                                        .endpoints_strict_axis_order_to_real(
+                                            axis,
+                                            value,
+                                            expected,
+                                            &self.data.policy,
+                                        )
+                                        .map_err(|cause| self.invalid(carrier_index, cause))?,
+                                )? == Some(true)
                             } else {
                                 false
                             };
@@ -1067,39 +1071,59 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         let Some(outside) = outside else {
                             continue;
                         };
-                        let probe = match crate::BezierAlgebraicChord2::try_new(
-                            CurvePoint2::from(outside),
-                            CurvePoint2::from(target.clone()),
-                            &self.data.policy,
-                        )
-                        .map_err(|cause| self.invalid(0, cause))?
-                        {
-                            Classification::Decided(probe) => probe,
-                            Classification::Uncertain(_) => continue,
+                        let line_error = |cause| {
+                            ExactCurveError::invalid(
+                                CurveOperation2::Boolean,
+                                CurveFamily2::Line,
+                                cause,
+                            )
                         };
-                        let evidence = match self.intersect_algebraic_probe_boundary(probe, None) {
-                            Ok(evidence) if evidence.overlaps().is_empty() => evidence,
-                            Ok(_) | Err(_) => continue,
+                        let Some(probe) = Self::optional_line_predicate(
+                            crate::BezierAlgebraicChord2::try_new(
+                                CurvePoint2::from(outside),
+                                CurvePoint2::from(target.clone()),
+                                &self.data.policy,
+                            )
+                            .map_err(line_error)?,
+                        )?
+                        else {
+                            continue;
                         };
+                        let Some(evidence) = crate::error::optional_exact_proof(
+                            self.intersect_algebraic_probe_boundary(probe, None),
+                        )?
+                        else {
+                            continue;
+                        };
+                        if let Some((pair, reason)) = evidence.probe_resource_failure() {
+                            return Err(ExactCurveError::blocked_pair(
+                                CurveOperation2::Boolean,
+                                pair.first().curve().family(),
+                                pair.second().curve().family(),
+                                reason,
+                            ));
+                        }
+                        if !evidence.overlaps().is_empty() {
+                            continue;
+                        }
                         let mut contacts = boolean_workspace(evidence.contacts().len())?;
                         contacts.extend(evidence.contacts());
                         let mut ordered = true;
                         for index in 1..contacts.len() {
                             let mut cursor = index;
                             while cursor > 0 {
-                                let order = match contacts[cursor]
-                                    .first_parameter()
-                                    .cmp_by_refinement(
-                                        contacts[cursor - 1].first_parameter(),
-                                        &self.data.policy,
-                                    )
-                                    .map_err(|cause| self.invalid(0, cause))?
-                                {
-                                    Classification::Decided(order) => order,
-                                    Classification::Uncertain(_) => {
-                                        ordered = false;
-                                        break;
-                                    }
+                                let Some(order) = Self::optional_line_predicate(
+                                    contacts[cursor]
+                                        .first_parameter()
+                                        .cmp_by_refinement(
+                                            contacts[cursor - 1].first_parameter(),
+                                            &self.data.policy,
+                                        )
+                                        .map_err(line_error)?,
+                                )?
+                                else {
+                                    ordered = false;
+                                    break;
                                 };
                                 if order != Ordering::Less {
                                     break;
@@ -1148,21 +1172,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 let after = if let CurveSupport2::Line(chord) = &carrier.geometry {
                                     let mut after = true;
                                     for endpoint in [chord.start(), chord.end()] {
-                                        match crate::BezierAlgebraicChord2::point_axis_order(
+                                        let order = crate::BezierAlgebraicChord2::point_axis_order(
                                             endpoint,
                                             contact_point,
                                             probe_axis,
                                             &self.data.policy,
                                         )
-                                        .map_err(|cause| self.invalid(carrier_index, cause))?
+                                        .map_err(|cause| self.invalid(carrier_index, cause))?;
+                                        if Self::optional_line_predicate(order)?
+                                            != Some(expected_endpoint_order)
                                         {
-                                            Classification::Decided(order)
-                                                if order == expected_endpoint_order => {}
-                                            Classification::Decided(_)
-                                            | Classification::Uncertain(_) => {
-                                                after = false;
-                                                break;
-                                            }
+                                            after = false;
+                                            break;
                                         }
                                     }
                                     after
@@ -1180,14 +1201,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                     } else {
                                         Ordering::Greater
                                     };
-                                    crate::BezierAlgebraicChord2::point_axis_order_to_real(
-                                        contact_point,
-                                        probe_axis,
-                                        boundary,
-                                        &self.data.policy,
-                                    )
-                                    .map_err(|cause| self.invalid(carrier_index, cause))?
-                                        == Classification::Decided(expected_contact_order)
+                                    let order =
+                                        crate::BezierAlgebraicChord2::point_axis_order_to_real(
+                                            contact_point,
+                                            probe_axis,
+                                            boundary,
+                                            &self.data.policy,
+                                        )
+                                        .map_err(|cause| self.invalid(carrier_index, cause))?;
+                                    ExactCurveError::decided_for(
+                                        CurveOperation2::Boolean,
+                                        carrier.family,
+                                        crate::policy::optional_predicate(order),
+                                    )? == Some(expected_contact_order)
                                 } else {
                                     false
                                 };
@@ -1214,15 +1240,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 topology.split_fragments[carrier_index].iter().enumerate()
                             {
                                 let range = split.fragment.curve_region_parameter_range();
-                                let start = parameter
-                                    .cmp_by_refinement(range.start(), &self.data.policy)
-                                    .map_err(|cause| self.invalid(carrier_index, cause))?;
-                                let end = parameter
-                                    .cmp_by_refinement(range.end(), &self.data.policy)
-                                    .map_err(|cause| self.invalid(carrier_index, cause))?;
-                                if start == Classification::Decided(Ordering::Greater)
-                                    && end == Classification::Decided(Ordering::Less)
-                                {
+                                let compare = |endpoint| {
+                                    let order = parameter
+                                        .cmp_by_refinement(endpoint, &self.data.policy)
+                                        .map_err(|cause| self.invalid(carrier_index, cause))?;
+                                    ExactCurveError::decided_for(
+                                        CurveOperation2::Boolean,
+                                        self.data.carriers[carrier_index].family,
+                                        crate::policy::optional_predicate(order),
+                                    )
+                                };
+                                let start = compare(range.start())?;
+                                let end = compare(range.end())?;
+                                if start == Some(Ordering::Greater) && end == Some(Ordering::Less) {
                                     containing_split = Some(split_index);
                                     break;
                                 }
