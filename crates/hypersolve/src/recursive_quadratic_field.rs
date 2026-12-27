@@ -86,18 +86,46 @@ pub enum RecursiveQuadraticField {
 }
 
 /// Shared source selections and speed radicands for the four base coefficient terms.
+///
+/// Refinement and scalar witnesses belong to the ordered selections
+/// supplied to [`RecursiveQuadraticField::base`]. Build a fresh base
+/// to change an axis or either radicand. Even a sole owner cannot
+/// replace a source underneath a previously refined bracket.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticBaseField;
+/// use hypersolve::AlgebraicRootRepresentation;
+/// use std::sync::Arc;
+///
+/// fn replace_axis(base: &mut Arc<RecursiveQuadraticBaseField>, root: AlgebraicRootRepresentation) {
+///     let _ = base.source_box(8).unwrap();
+///     Arc::get_mut(base).unwrap().sources[0] = root;
+/// }
+/// ```
+///
+/// Compact witnesses are proved by the constructor. Callers may
+/// inspect them without installing an unrelated scalar.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticBaseField;
+/// use hyperreal::Real;
+///
+/// fn replace_witness(base: &mut RecursiveQuadraticBaseField) {
+///     base.source_real_witnesses[0] = Some(Real::zero());
+/// }
+/// ```
 #[derive(Debug)]
 pub struct RecursiveQuadraticBaseField {
     /// Ordered roots at which the dense tensor axes are evaluated.
-    pub sources: Vec<AlgebraicRootRepresentation>,
+    sources: Vec<AlgebraicRootRepresentation>,
     /// Exact scalar for each source when available directly or through a proved low-degree factor.
-    pub source_real_witnesses: Vec<Option<Real>>,
+    source_real_witnesses: Vec<Option<Real>>,
     /// Shared per-axis isolation progress, allocated on the first positive refinement request.
     source_refinement: OnceLock<Mutex<RecursiveQuadraticSourceRefinement>>,
     /// Radicand of the first speed generator, expressed on the source axes.
-    pub first_speed_squared: DenseTensorPolynomial,
+    first_speed_squared: DenseTensorPolynomial,
     /// Radicand of the second speed generator on the same axes.
-    pub second_speed_squared: DenseTensorPolynomial,
+    second_speed_squared: DenseTensorPolynomial,
 }
 
 /// Refinement state reused by enclosures over the base tuple.
@@ -2439,11 +2467,33 @@ impl RecursiveQuadraticValue {
 }
 
 impl RecursiveQuadraticBaseField {
+    /// Original ordered root selections, one per tensor axis. Use
+    /// [`Self::source_box`] to request the latest certified brackets.
+    pub fn sources(&self) -> &[AlgebraicRootRepresentation] {
+        &self.sources
+    }
+
+    /// Scalar witnesses in [`Self::sources`] order. A missing entry
+    /// leaves the selected root authoritative for that axis.
+    pub fn source_real_witnesses(&self) -> &[Option<Real>] {
+        &self.source_real_witnesses
+    }
+
+    /// Radicand of the first speed generator on the original source axes.
+    pub fn first_speed_squared(&self) -> &DenseTensorPolynomial {
+        &self.first_speed_squared
+    }
+
+    /// Radicand of the second speed generator on the same ordered axes.
+    pub fn second_speed_squared(&self) -> &DenseTensorPolynomial {
+        &self.second_speed_squared
+    }
+
     /// Return one complete tuple of certified brackets. A zero request
     /// reuses available progress. Exact scalar witnesses give point boxes.
     /// A refused table, equation copy or refinement returns its reason.
     /// Earlier axes may keep completed progress for retry. Scalar internals
-    /// allocate separately. The source and witness arrays must correspond.
+    /// allocate separately. The constructor pairs sources with witnesses.
     pub fn source_box(
         &self,
         refinement_steps: usize,

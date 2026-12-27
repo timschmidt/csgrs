@@ -1782,7 +1782,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 Some((projection, parameter)) => decided!(
                     projected_selected_dense_candidate_box_incidence(
                         projection,
-                        &system.base.sources,
+                        system.base.sources(),
                         parameter,
                         64,
                         64,

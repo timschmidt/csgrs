@@ -1744,9 +1744,9 @@ impl BezierAlgebraicChord2 {
             };
             eprintln!(
                 "support tangent cross direct-join={joined} fields=({}+{},{}+{})",
-                first_base.sources.len(),
+                first_base.sources().len(),
                 first_extensions.len(),
-                second_base.sources.len(),
+                second_base.sources().len(),
                 second_extensions.len(),
             );
         }

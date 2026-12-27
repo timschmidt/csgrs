@@ -63030,6 +63030,77 @@ Local evidence branch `rustdoc-root-refinement-20261227` at
 `docs/evidence/2026-12-27-root-refinement`
 (118 files, 1,213,907 bytes, digest `250bdb8d744f51e4adab083f5c739510356b4e370529ebfef37a9dbdee64c6e6`).
 
+## Recursive field inputs (27 December 2026)
+
+The [refinement review](#root-refinement-and-field-enclosures-27-december-2026)
+reproduced stale evidence on `b4ec9ead1b6415c18042b04be09bb0a8402f0069`
+and its parent. After refining the positive cube root of two on (1, 2]
+for eight steps, a sole owner could use `Arc::get_mut` to substitute
+the positive cube root of nine on (2, 3]. The next zero-step request
+reported the new equation with the old bracket entirely below two.
+Both direct-write doctests compiled before the change.
+
+Hypersolve owns the ordered selections, compact witnesses, speed
+radicands and per-axis cache (P4, P6, P10, P11, P18, P19, P35–P37).
+A base now exposes only shared borrows of those four inputs and
+derived data. The [migration](../MIGRATIONS.md#recursive-field-inputs-2026-12-27)
+uses the existing constructor to admit changed data with fresh
+refinement state. Interval isolation and radicand validity remain
+caller obligations. This change does not alter the root solver,
+field layout or authority of an already admitted selection.
+
+Reviewed the base declaration, construction, equality and enclosure
+paths and their use by selected polynomial joins, definition encoding
+and replay. Migrated the tests for recursive fields, witnesses and
+tensor storage and all 70 Hypercurve field reads identified in the
+all-target build. These span the algebraic chord parallel, point and
+tangent kernels, cusp frames, parallel points, recursive field and
+quadratic projections and conversion tests. The circle target keeps
+the shared-handle shortcut and uses the solver's structural comparison
+in the same order. The archived paths and patch delimit this review.
+
+- The two compile-fail doctests now reject source and witness writes.
+  `rebuilt_base_keeps_disjoint_cubic_brackets_separate` checks fresh
+  and warmed boxes with the same symbol on both cubics. All 24 root
+  and 12 field observations matched the parent including dispatch
+  counts and policy observations. No timing or size claim follows.
+- Stable all-feature runs passed 1,315 solver tests on 24 targets,
+  272 optimized solver cases, 50 doctests across the three crates,
+  194 optimized curve cases including the 15 direct callers and
+  21 optimized path cases. The independent-source query remains
+  ignored and open as recorded in the preceding review. Formatting,
+  all-target all-feature Clippy on solver and curve, and downstream
+  checks of Hyperbrep, Hyperpath and csgrs passed. The two csgrs
+  manifest warnings matched the parent.
+- Rust 1.95 default and WASI all-feature runs exercised the new
+  regression and matched their expanded lists. Directly invoking
+  the native replay parent in WASI trapped. The repository's
+  native-parent driver verified four fresh WASI children, including
+  all three native-matched join records. The remaining 24 direct
+  replay and join cases passed. Both profiles also passed the
+  50 field and three witness cases.
+- Private inventories matched 23,444 declarations, 1,554 named
+  re-exports, 409 authored trait implementation members and 6,970
+  fields. Checked all five private base fields and the four shared
+  accessors in JSON and both HTML views. Derived and link checks
+  passed. Seven stable expansions matched 3,631 documented tests.
+  Removing only the new test comment detected that exact gap.
+  Scope counted 100,872 literal docs among 102,651 declarations,
+  1,776 inner docs, three README inclusions and 1,253 documented
+  locals. Repository checks passed 99 cases plus 11 registration
+  and 13 interval checks. Refreshed 91 lexical candidates in eight
+  owners. Full CI was waived. These inventories do not establish
+  repository-wide semantic coverage.
+
+A separate value-level probe installed −1 through a clone of a stored
+one. The cached scalar sign was negative while direct reconstruction
+gave positive. The base change leaves this value cache issue open.
+
+Local evidence branch `rustdoc-field-identity-20261227` at
+`4b6757da1dc3ff2382e42d2c4bc8557caaaa9a19` retains
+`docs/evidence/2026-12-27-field-identity`
+(88 files, 488,529 bytes, digest `0791052b7b67bc5220cc6dca64cd3baf116b3ed8fa7de559796e94e7ce5762d2`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63045,11 +63116,11 @@ attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
 Follow [root refinement](#root-refinement-and-field-enclosures-27-december-2026)
-through the reproduced stale base selection after mutation and the
-native Bézier refusal. Audit the 64 cumulative Bézier calls and six
-chord-bound calls. Check independent-source field joins separately.
-Exercise the isolated parameter row, exact linear witness lookup and
-retained evidence clones.
+through the native Bézier refusal. Audit the 64 cumulative Bézier
+calls and six chord-bound calls. Follow [base input ownership](#recursive-field-inputs-27-december-2026)
+into extension radicands, retained scalar witnesses and their consumers.
+Check independent-source field joins separately. Exercise the isolated
+parameter row, exact linear witness lookup and retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

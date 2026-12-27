@@ -48,21 +48,55 @@ fn base_retains_exact_source_witnesses_only_where_they_are_proved() {
     )
     .expect("matching ranks");
     let base = base_arc(&field);
-    assert_eq!(base.source_real_witnesses.len(), 3);
+    assert_eq!(base.source_real_witnesses().len(), 3);
     assert_real_eq(
-        base.source_real_witnesses[0]
+        base.source_real_witnesses()[0]
             .as_ref()
             .expect("point witness"),
         &fraction(1, 2),
     );
     // The quadratic source has a proved compact witness; the cubic does not.
     assert_real_eq(
-        base.source_real_witnesses[1]
+        base.source_real_witnesses()[1]
             .as_ref()
             .expect("quadratic witness"),
         &root_of(2),
     );
-    assert!(base.source_real_witnesses[2].is_none());
+    assert!(base.source_real_witnesses()[2].is_none());
+}
+
+/// Warming a cubic bracket must not affect a replacement axis, even
+/// with the same symbol. A clone shares progress only for its own base.
+#[test]
+fn rebuilt_base_keeps_disjoint_cubic_brackets_separate() {
+    let first = cube_root_two();
+    let second = selected_root(
+        vec![real(-9), real(0), real(0), real(1)],
+        real(2),
+        real(3),
+        2,
+    )
+    .unwrap();
+    let one = constant_tensor(1, real(1));
+    let original = RecursiveQuadraticField::base(vec![first.clone()], one.clone(), one).unwrap();
+    let base = base_arc(&original);
+    let warm = base.source_box(8).unwrap();
+    assert_real_lt(&warm[0].interval.upper, &second.interval.lower);
+    assert_eq!(base.sources(), std::slice::from_ref(&first));
+
+    let rebuilt = RecursiveQuadraticField::base(
+        vec![second.clone()],
+        base.first_speed_squared().clone(),
+        base.second_speed_squared().clone(),
+    )
+    .unwrap();
+    let replacement = base_arc(&rebuilt);
+    assert_eq!(replacement.sources(), std::slice::from_ref(&second));
+    assert_eq!(replacement.source_box(0).unwrap(), [second]);
+    let refined = replacement.source_box(8).unwrap();
+    assert_real_lt(&real(2), &refined[0].interval.lower);
+    assert_real_lt(&refined[0].interval.upper, &real(3));
+    assert_eq!(base_arc(&original.clone()).source_box(0).unwrap(), warm);
 }
 
 /// Clones share the owner used for field arithmetic. Separately built bases can agree on sources and speeds.

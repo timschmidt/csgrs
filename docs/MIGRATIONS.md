@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Recursive field inputs (2026-12-27)
+
+Read the defining data of a `RecursiveQuadraticBaseField` through
+`sources()`, `source_real_witnesses()`, `first_speed_squared()` and
+`second_speed_squared()`. The first two return slices in tensor axis
+order. Each speed accessor borrows its polynomial. Use `source_box`
+for refined brackets.
+
+To change a source or speed, call `RecursiveQuadraticField::base`
+with the new ordered tuple and both matching radicands. The constructor
+checks dimensions and local selection evidence, derives fresh witnesses
+and starts with an empty refinement cache. The caller still establishes
+isolation for interval selections and validity of the speed radicands.
+Construct dependent values in the new field. A clone shares the original
+field and its refinement progress.
+
 ## Root refinement and field enclosures (2026-12-27)
 
 For a one-shot request use `hypersolve::refine_source_bounds` in

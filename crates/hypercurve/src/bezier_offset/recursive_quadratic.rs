@@ -20,7 +20,7 @@ pub(super) fn recursive_quadratic_pair_value(
     radical: DenseTensorPolynomial,
     branch: i8,
 ) -> Option<RecursiveQuadraticValue> {
-    let zero = DenseTensorPolynomial::zero(vec![1; base.sources.len()])?;
+    let zero = DenseTensorPolynomial::zero(vec![1; base.sources().len()])?;
     RecursiveQuadraticValue::from_base(
         base.clone(),
         TwoSquareRootExpression {
@@ -86,14 +86,14 @@ pub(super) fn recursive_merge_projective_point_fields(
     let (first_base, _) = field.base_and_extension_path();
     let (second_base, _) = point.denominator.field().base_and_extension_path();
     let (sources, first_axes, second_axes) =
-        recursive_quadratic_source_union(&first_base.sources, &second_base.sources);
+        recursive_quadratic_source_union(first_base.sources(), second_base.sources());
     let embed_first = |polynomial: &DenseTensorPolynomial| {
         dense_tensor_embed_axes(polynomial, sources.len(), &first_axes)
             .and_then(|polynomial| dense_reduce_selected_tuple_relations(polynomial, &sources))
     };
     let (Some(first_speed_squared), Some(second_speed_squared)) = (
-        embed_first(&first_base.first_speed_squared),
-        embed_first(&first_base.second_speed_squared),
+        embed_first(first_base.first_speed_squared()),
+        embed_first(first_base.second_speed_squared()),
     ) else {
         return Ok(Classification::Decided(None));
     };
@@ -289,15 +289,15 @@ pub(super) fn recursive_quadratic_target_embedding(
     target: &AlgebraicRootRepresentation,
 ) -> Option<BezierRecursiveQuadraticTargetEmbedding2> {
     let (sources, source_axes, target_axes) =
-        recursive_quadratic_source_union(&base.sources, std::slice::from_ref(target));
+        recursive_quadratic_source_union(base.sources(), std::slice::from_ref(target));
     let embed_base = |polynomial: &DenseTensorPolynomial| {
         let embedded = dense_tensor_embed_axes(polynomial, sources.len(), &source_axes)?;
         Some(dense_reduce_selected_tuple_relations(embedded.clone(), &sources).unwrap_or(embedded))
     };
     let target_field = RecursiveQuadraticField::base(
         sources.clone(),
-        embed_base(&base.first_speed_squared)?,
-        embed_base(&base.second_speed_squared)?,
+        embed_base(base.first_speed_squared())?,
+        embed_base(base.second_speed_squared())?,
     )?;
     let RecursiveQuadraticField::Base(target_base) = &target_field else {
         unreachable!("a target-augmented recursive field begins at its dense base")
@@ -960,7 +960,7 @@ pub(super) fn recursive_projective_point_source_in_field(
         BezierRecursiveProjectivePointSource2::Algebraic(point) => {
             let (base, _) = field.base_and_extension_path();
             let Some(axis) = base
-                .sources
+                .sources()
                 .iter()
                 .position(|source| source == point.parameter())
             else {
@@ -977,7 +977,7 @@ pub(super) fn recursive_projective_point_source_in_field(
                 // all other extents are one. Only storage can prevent its
                 // construction or the three zero radical coefficients.
                 let polynomial = DenseTensorPolynomial::from_axis_polynomial(
-                    base.sources.len(),
+                    base.sources().len(),
                     axis,
                     coefficients,
                 )
@@ -1012,11 +1012,11 @@ pub(super) fn recursive_projective_point_source_in_field(
                 let (source_base, _) = point.denominator.field().base_and_extension_path();
                 let (target_base, _) = field.base_and_extension_path();
                 let axes = source_base
-                    .sources
+                    .sources()
                     .iter()
                     .map(|source| {
                         target_base
-                            .sources
+                            .sources()
                             .iter()
                             .position(|target| target == source)
                     })
@@ -1281,14 +1281,14 @@ pub(super) fn recursive_projective_evidence_points(
                 let (active_base, active_path) = field.base_and_extension_path();
                 let (incoming_base, incoming_path) = point_field.base_and_extension_path();
                 let shared_sources = active_base
-                    .sources
+                    .sources()
                     .iter()
-                    .filter(|source| incoming_base.sources.contains(source))
+                    .filter(|source| incoming_base.sources().contains(source))
                     .count();
                 eprintln!(
                     "recursive parallel tuple fields bases=({},{}) shared-sources={} extensions=({},{}) same-base={} equivalent-base={}",
-                    active_base.sources.len(),
-                    incoming_base.sources.len(),
+                    active_base.sources().len(),
+                    incoming_base.sources().len(),
                     shared_sources,
                     active_path.len(),
                     incoming_path.len(),
@@ -2234,7 +2234,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
         ));
     }
     let candidates =
-        match selected_dense_last_axis_parameters(&projection, &base.sources, domain, policy)? {
+        match selected_dense_last_axis_parameters(&projection, base.sources(), domain, policy)? {
             Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(candidates)) => {
                 candidates
             }

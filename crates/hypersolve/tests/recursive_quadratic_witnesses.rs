@@ -58,7 +58,7 @@ fn padded_constants_preserve_the_unwitnessed_selected_source() {
     let RecursiveQuadraticField::Base(base) = &field else {
         unreachable!()
     };
-    assert!(base.source_real_witnesses[0].is_none());
+    assert!(base.source_real_witnesses()[0].is_none());
     let quarter = (real(1) / real(4)).unwrap();
     for expected in [real(0), quarter, real(-7)] {
         let value = value(&field, vec![3], vec![expected.clone(), real(0), real(0)]);

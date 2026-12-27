@@ -1048,9 +1048,9 @@ impl BezierAnalyticParallelPoint2 {
                     line.denominator.field().base_and_extension_path();
                 eprintln!(
                     "retained projective tangent fields=({}+{},{}+{}) shared-base={} line-lifts={} tangent-lifts={}",
-                    tangent_base.sources.len(),
+                    tangent_base.sources().len(),
                     tangent_extensions.len(),
-                    line_base.sources.len(),
+                    line_base.sources().len(),
                     line_extensions.len(),
                     Arc::ptr_eq(&tangent_base, &line_base),
                     line.lifted_to(&tangent.denominator.field()).is_some(),
@@ -1120,9 +1120,9 @@ impl BezierAnalyticParallelPoint2 {
             let (line_base, line_extensions) = line.denominator.field().base_and_extension_path();
             eprintln!(
                 "retained polynomial tangent fields=({}+{},{}+{}) shared-base={} query-lifts={} authority-lifts={}",
-                authority_base.sources.len(),
+                authority_base.sources().len(),
                 authority_extensions.len(),
-                line_base.sources.len(),
+                line_base.sources().len(),
                 line_extensions.len(),
                 Arc::ptr_eq(&authority_base, &line_base),
                 coefficients

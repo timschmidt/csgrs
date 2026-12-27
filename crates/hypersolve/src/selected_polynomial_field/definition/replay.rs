@@ -241,7 +241,7 @@ impl Reader<'_> {
                         &expression.product,
                     ]
                     .iter()
-                    .all(|p| p.dimensions().len() == field.sources.len()),
+                    .all(|p| p.dimensions().len() == field.sources().len()),
                 )?;
                 Admitted::NativeValue(
                     RecursiveQuadraticValue::from_base(field, expression.clone())

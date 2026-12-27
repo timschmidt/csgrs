@@ -110,10 +110,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         coefficients: &[RecursiveQuadraticValue],
     ) -> Option<DenseTensorPolynomial> {
         let (base, projection) = recursive_quadratic_polynomial_projection(coefficients.to_vec())?;
-        (Arc::ptr_eq(&base, &self.base)
-            || (base.sources == self.base.sources
-                && base.first_speed_squared == self.base.first_speed_squared
-                && base.second_speed_squared == self.base.second_speed_squared))
+        (Arc::ptr_eq(&base, &self.base) || recursive_quadratic_bases_equivalent(&base, &self.base))
             .then_some(projection)
     }
 
@@ -434,7 +431,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
         policy.strict_predicate_pass(|| {
-            selected_dense_last_axis_parameters(polynomial, &self.base.sources, domain, policy)
+            selected_dense_last_axis_parameters(polynomial, self.base.sources(), domain, policy)
         })
     }
 
@@ -488,7 +485,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         policy.strict_predicate_pass(|| {
             selected_dense_last_axis_parameters_with_incident_domain(
                 polynomial,
-                &self.base.sources,
+                self.base.sources(),
                 domain,
                 policy,
             )
@@ -513,7 +510,7 @@ impl BezierRecursiveCircleTargetSystem2 {
                 univariate
             } else {
                 let univariate = decided!(
-                    selected_dense_last_axis_univariate(projection, &self.base.sources, policy,)?,
+                    selected_dense_last_axis_univariate(projection, self.base.sources(), policy,)?,
                     Ok
                 );
                 let _ = self.incidence_univariate.set(univariate);
@@ -734,7 +731,7 @@ impl BezierRecursiveFixedDistanceSystem2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
         policy.strict_predicate_pass(|| {
-            selected_dense_last_axis_parameters(projection, &self.base.sources, domain, policy)
+            selected_dense_last_axis_parameters(projection, self.base.sources(), domain, policy)
         })
     }
 
@@ -1947,7 +1944,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                 // coefficient field. Reuse its certified root identity before
                 // another bisection, singleton sign query or scalar projection.
                 let base = self.field.base_and_extension_path().0;
-                for source in &base.sources {
+                for source in base.sources() {
                     let sign = policy.bounded_exact_predicate_pass(
                         || -> CurveResult<Classification<Option<RealSign>>> {
                             let Some((root, std::cmp::Ordering::Equal)) =
@@ -2067,7 +2064,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         }
         let univariate = selected_dense_last_axis_univariate(
             &projection,
-            &base.sources,
+            base.sources(),
             &policy.strict_counterpart(),
         )?;
         let univariate = decided!(classification_after_work(univariate), Ok);
@@ -2339,7 +2336,7 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
         policy.strict_predicate_pass(|| {
-            selected_dense_last_axis_parameters(projection, &self.base.sources, domain, policy)
+            selected_dense_last_axis_parameters(projection, self.base.sources(), domain, policy)
         })
     }
 
@@ -2868,8 +2865,8 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         source_refinement_steps: usize,
         coefficient_precision: i32,
     ) -> Classification<BezierRecursiveProjectiveChordParallelIntervalSystem2> {
-        let mut sources = decided!(crate::storage::workspace(self.base.sources.len()));
-        for (index, source) in self.base.sources.iter().enumerate() {
+        let mut sources = decided!(crate::storage::workspace(self.base.sources().len()));
+        for (index, source) in self.base.sources().iter().enumerate() {
             let refined = decided!(hypersolve::refine_source_bounds(
                 source,
                 source_refinement_steps
@@ -4310,11 +4307,11 @@ impl BezierRecursiveProjectiveParameter2 {
                 let (source_base, _) = coefficient_field.base_and_extension_path();
                 let (target_base, _) = authority.field.base_and_extension_path();
                 let Some(axes) = source_base
-                    .sources
+                    .sources()
                     .iter()
                     .map(|source| {
                         target_base
-                            .sources
+                            .sources()
                             .iter()
                             .position(|target| target == source)
                     })
@@ -5930,7 +5927,7 @@ impl BezierRecursiveQuadraticParallelEvaluation2 {
         if certificate.sources.len() != self.embedding.source_axes.len() {
             return Classification::Decided(None);
         }
-        let base = &self.embedding.target_base.sources;
+        let base = self.embedding.target_base.sources();
         let mut sources = decided!(crate::storage::workspace(base.len()));
         for source in base {
             sources.push(decided!(hypersolve::refine_source_bounds(source, 0)));

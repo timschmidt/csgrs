@@ -157,7 +157,7 @@ impl Input {
             }
             Self::NativeField(RecursiveQuadraticField::Base(v)) => Node::NativeBase {
                 sources: v
-                    .sources
+                    .sources()
                     .iter()
                     .map(|root| SelectedPolynomialRootDefinition {
                         constraint_index: root.constraint_index,
@@ -169,8 +169,8 @@ impl Input {
                         exact_root: root.interval.exact_root.clone(),
                     })
                     .collect(),
-                first_speed_squared: v.first_speed_squared.clone(),
-                second_speed_squared: v.second_speed_squared.clone(),
+                first_speed_squared: v.first_speed_squared().clone(),
+                second_speed_squared: v.second_speed_squared().clone(),
             },
             Self::NativeField(RecursiveQuadraticField::Extension(v)) => Node::NativeExtension {
                 parent: id(Self::NativeField(v.parent.clone())),

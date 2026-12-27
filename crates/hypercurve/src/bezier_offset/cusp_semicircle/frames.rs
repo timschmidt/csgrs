@@ -852,7 +852,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             let exact = source.exact_point_witness().cloned();
             let mut relation = None;
             if exact.is_none() {
-                for (axis, candidate) in base.sources.iter().enumerate() {
+                for (axis, candidate) in base.sources().iter().enumerate() {
                     if let Some(proof) = decided!(
                         optional_specialization(represented_affine_relation(candidate, &source)),
                         Ok
@@ -881,7 +881,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         composed[0] += coefficient;
                     }
                     let polynomial = DenseTensorPolynomial::from_axis_polynomial(
-                        base.sources.len(),
+                        base.sources().len(),
                         *axis,
                         &polynomial_trim_structural_zeros(composed),
                     )?;

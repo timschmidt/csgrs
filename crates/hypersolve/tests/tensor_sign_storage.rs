@@ -7551,7 +7551,7 @@ fn refinement_field_refusal() {
     let unit = support::constant(1, Real::one());
     let field = RecursiveQuadraticField::base(sources.to_vec(), unit.clone(), unit).unwrap();
     let (base, _) = field.base_and_extension_path();
-    assert!(base.source_real_witnesses[0].is_none());
+    assert!(base.source_real_witnesses()[0].is_none());
     let one = field.constant(Real::one()).unwrap();
     let unavailable = UncertaintyReason::StorageUnavailable;
     let sign = || one.bounded_interval_sign(8..=8);

@@ -1378,12 +1378,12 @@ impl BezierAlgebraicChordPairPoint2 {
             let (base, extensions) = incidence.field().base_and_extension_path();
             eprintln!(
                 "pair flat determinant merged field sources={} extensions={} incidence-zero={} denominator-zero={}",
-                base.sources.len(),
+                base.sources().len(),
                 extensions.len(),
                 incidence.is_structurally_zero(),
                 denominator.is_structurally_zero(),
             );
-            for (index, source) in base.sources.iter().enumerate() {
+            for (index, source) in base.sources().iter().enumerate() {
                 eprintln!(
                     "pair flat source index={index} constraint={} symbol={:?} ordinal={} degree={} interval=({:?},{:?}) exact={} compact-degree={:?} real-witness={}",
                     source.constraint_index,
@@ -3966,9 +3966,9 @@ impl BezierAlgebraicChordParallelPoint2 {
                 origin.denominator.field().base_and_extension_path();
             eprintln!(
                 "general analytic side fields line={}+{} point={}+{} shared-base={} line-lifts={} point-lifts={}",
-                line_base.sources.len(),
+                line_base.sources().len(),
                 line_extensions.len(),
-                point_base.sources.len(),
+                point_base.sources().len(),
                 point_extensions.len(),
                 Arc::ptr_eq(&line_base, &point_base),
                 origin.denominator.field().lift(&line_a).is_some(),
