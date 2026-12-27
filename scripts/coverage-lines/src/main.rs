@@ -186,7 +186,8 @@ impl Listing {
     }
 
     /// Extract a mapped line and its hit flag. Blank count columns and
-    /// unrelated record types carry no measurement. Invalid counts fail.
+    /// unrelated record types carry no measurement. Invalid counts and
+    /// mapped line numbers outside the host index range fail the report.
     fn measurement(
         self,
         line: &str,
@@ -205,13 +206,21 @@ impl Listing {
             },
             Self::Annotated => {
                 let mut fields = line.splitn(3, '|');
-                let Some(number) = fields.next().and_then(|n| n.trim().parse().ok()) else {
-                    return Ok(None);
-                };
+                let number = fields.next().unwrap_or_default().trim();
                 let Some(count) = fields.next().map(str::trim).filter(|n| !n.is_empty())
                 else {
                     return Ok(None);
                 };
+                // Ignore annotations without a numeric line column. Once a
+                // line starts with a signed or unsigned number, parse errors
+                // must invalidate the report instead of dropping a miss.
+                let digits = number.strip_prefix(['+', '-']).unwrap_or(number);
+                if !digits.starts_with(|c: char| c.is_ascii_digit()) {
+                    return Ok(None);
+                }
+                let number = number
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid source line: {line}"))?;
                 if fields.next().is_none() {
                     return Err(format!("invalid annotated source line: {line}").into());
                 }
@@ -222,7 +231,8 @@ impl Listing {
 }
 
 /// Union hits by physical source path and line. Foreign sections and
-/// test-only lines do not enter the denominator. Stale line numbers fail.
+/// test-only lines do not enter the denominator. Resolve absolute names
+/// before testing crate membership. Stale line numbers fail.
 fn summarize(
     crate_dir: &Path,
     library: &BTreeSet<PathBuf>,
@@ -235,7 +245,7 @@ fn summarize(
         let line = line?;
         if let Some(path) = listing.source(&line) {
             current = None;
-            if !path.starts_with(crate_dir) {
+            if !path.is_absolute() {
                 continue;
             }
             let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());

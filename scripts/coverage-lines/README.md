@@ -20,7 +20,8 @@ as unknown. Macro-generated code, associated items with separate cfg guards
 and expression-level cfg can contribute counts when LLVM maps them to a
 retained source line. The gate streams LLVM's LCOV export for each executable.
 Each record names its source even when the executable maps just one file.
-Paths from LLVM and the ordinary library depfiles resolve to the same physical
+Absolute LLVM paths are resolved before checking whether they belong to the
+crate. LLVM paths and ordinary library depfiles identify the same physical
 source, including modules loaded through a relative `#[path]` attribute.
 The gate counts each mapped physical line once across configurations and
 credits a hit if any mapping executed it. Rustdoc item

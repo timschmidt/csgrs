@@ -153,3 +153,58 @@ fn lcov_unions_physical_lines_across_path_spellings() {
         );
     }
 }
+
+/// A path can enter the crate through its parent. Its missed definition
+/// must lower the total even when the direct spelling has only hits.
+#[test]
+fn lcov_resolves_source_aliases_before_filtering_the_crate() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let direct = tests.join("fixture/src/lib.rs");
+    let alias = tests.join("../tests/fixture/src/lib.rs");
+    let listing = format!(
+        "SF:{}\nDA:4,1\nend_of_record\nSF:{}\nDA:17,0\nend_of_record\n",
+        direct.display(),
+        alias.display()
+    );
+    let output = report(&["--lcov"], &listing, "50");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        ["TOTAL", "2", "1", "1", "50.00%"]
+    );
+    assert!(!report(&["--lcov"], &listing, "50.001").status.success());
+}
+
+/// Even if every valid mapping is a hit, an invalid index must prevent
+/// the CLI from printing a passing summary.
+fn reject_annotated_index(index: &str) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/src/lib.rs");
+    let listing = format!(
+        "{}:\n4|1|fn before() {{}}\n{index}|0|fn after() {{}}\n",
+        source.display()
+    );
+    let output = report(&[], &listing, "100");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("invalid source line"));
+}
+
+/// A decimal line number beyond the host index range is still a measurement.
+#[test]
+fn annotated_line_number_overflow_invalidates_the_report() {
+    reject_annotated_index("18446744073709551616");
+}
+
+/// Treat a signed negative index as malformed source data.
+#[test]
+fn negative_annotated_line_number_invalidates_the_report() {
+    reject_annotated_index("-1");
+}
