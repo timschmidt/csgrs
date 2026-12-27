@@ -4,19 +4,7 @@ use super::*;
 use crate::CurveParameterRange2;
 use std::borrow::Cow;
 
-/// Attribute an undecidable cut or incidence to its original support.
-/// A recorded work refusal takes precedence over a later geometric answer.
-fn decided<T>(
-    value: Classification<T>,
-    operation: CurveOperation2,
-    family: CurveFamily2,
-) -> ExactCurveResult<T> {
-    ExactCurveError::decided_for(
-        operation,
-        family,
-        crate::policy::classification_after_work(value),
-    )
-}
+use super::decided_corner as decided;
 
 /// Compare two cuts in the same parameter chart under the requested policy.
 /// Preserve invalid comparisons and blockers with their corner operation.
@@ -102,14 +90,21 @@ impl AuthoredCircularDomain2 {
                 operation,
                 family,
             )?;
-            sweeps.push((
-                chord,
-                if support.is_clockwise() {
-                    LineSide::Left
-                } else {
-                    LineSide::Right
-                },
-            ));
+            decided(
+                crate::storage::push(
+                    &mut sweeps,
+                    (
+                        chord,
+                        if support.is_clockwise() {
+                            LineSide::Left
+                        } else {
+                            LineSide::Right
+                        },
+                    ),
+                ),
+                operation,
+                family,
+            )?;
         }
         Ok(Self { sweeps })
     }
@@ -422,8 +417,16 @@ impl Curve2 {
                         operation,
                         family,
                     )? {
-                        parameters.push(CurveParameter2::from(parameter));
-                        contact_points.push(point);
+                        decided(
+                            crate::storage::push(&mut parameters, CurveParameter2::from(parameter)),
+                            operation,
+                            family,
+                        )?;
+                        decided(
+                            crate::storage::push(&mut contact_points, point),
+                            operation,
+                            family,
+                        )?;
                     }
                 }
                 parameters
@@ -491,11 +494,15 @@ impl Curve2 {
                 {
                     seam = Some((parameter.clone(), point.clone()));
                 }
-                cuts.push(CornerCut2 {
-                    parameter: Some(parameter),
-                    point,
-                    placement: CornerPlacement2::Trim,
-                });
+                cuts.push(
+                    operation,
+                    family,
+                    CornerCut2 {
+                        parameter: Some(parameter),
+                        point,
+                        placement: CornerPlacement2::Trim,
+                    },
+                )?;
             }
         }
         if mode == CurveCornerMode2::TrimOrExtend {
@@ -517,7 +524,7 @@ impl Curve2 {
                     {
                         continue;
                     }
-                    cuts.push(cut.clone());
+                    cuts.push(operation, family, cut.clone())?;
                 }
             }
         }
@@ -536,25 +543,30 @@ struct FilletSourceChart2<'a> {
     source_map: Option<(Real, Real)>,
     /// Lazily shared across opposite chart pairings for this one solve.
     /// The inner cache tracks the predicate policy used for sweep evidence.
-    circular_domain: OnceLock<Arc<PolicyEvaluationCache<AuthoredCircularDomain2>>>,
+    circular_domain: once_cell::sync::OnceCell<Box<PolicyEvaluationCache<AuthoredCircularDomain2>>>,
 }
 
 impl FilletSourceChart2<'_> {
     /// Share sweep membership work only for a circular chart allowed to
     /// extend beyond the authored curve. Trim-only charts need no exclusion.
+    /// The chart owns the cache. An allocation refusal leaves it empty for retry.
     fn circular_domain_cache(
         &self,
         circular: bool,
         mode: CurveCornerMode2,
-    ) -> Option<Arc<PolicyEvaluationCache<AuthoredCircularDomain2>>> {
-        (circular && self.source_map.is_some() && mode == CurveCornerMode2::TrimOrExtend).then(
-            || {
-                Arc::clone(
-                    self.circular_domain
-                        .get_or_init(|| Arc::new(PolicyEvaluationCache::new())),
-                )
-            },
-        )
+        family: CurveFamily2,
+    ) -> ExactCurveResult<Option<&PolicyEvaluationCache<AuthoredCircularDomain2>>> {
+        if !circular || self.source_map.is_none() || mode != CurveCornerMode2::TrimOrExtend {
+            return Ok(None);
+        }
+        let cache = self.circular_domain.get_or_try_init(|| {
+            decided(
+                crate::storage::boxed(PolicyEvaluationCache::new()),
+                CurveOperation2::Fillet,
+                family,
+            )
+        })?;
+        Ok(Some(cache.as_ref()))
     }
 
     /// Prepare the incident end for the preceding side or the start for
@@ -586,6 +598,7 @@ impl Curve2 {
     /// order. Retain affine source maps for contact selection and replay.
     /// A single span keeps its original curve, including any restriction.
     /// Lowering or spline decomposition can fail under the active policy.
+    /// A failed reservation blocks this family before pairing any charts.
     fn finite_fillet_charts(
         &self,
         policy: &CurveContext,
@@ -593,17 +606,20 @@ impl Curve2 {
         let operation = CurveOperation2::Fillet;
         if let Some(spans) = self.restricted_source_spans(policy, operation)? {
             if spans.len() > 1 {
-                return Ok(spans
-                    .iter()
-                    .map(|span| FilletSourceChart2 {
-                        curve: Cow::Owned(Curve2::from_retained_fragment(span.fragment.clone())),
-                        source_map: Some({
-                            let (scale, offset) = span.source_affine();
-                            (scale, offset.clone())
-                        }),
-                        circular_domain: OnceLock::new(),
-                    })
-                    .collect());
+                let mut charts = decided(
+                    crate::storage::workspace(spans.len()),
+                    operation,
+                    self.family(),
+                )?;
+                charts.extend(spans.iter().map(|span| FilletSourceChart2 {
+                    curve: Cow::Owned(Curve2::from_retained_fragment(span.fragment.clone())),
+                    source_map: Some({
+                        let (scale, offset) = span.source_affine();
+                        (scale, offset.clone())
+                    }),
+                    circular_domain: once_cell::sync::OnceCell::new(),
+                }));
+                return Ok(charts);
             }
         } else if matches!(
             self.geometry(),
@@ -611,24 +627,31 @@ impl Curve2 {
         ) {
             let spans = self.native_bezier_fragments_for_operation(policy, operation)?;
             if spans.len() > 1 {
-                return Ok(spans
-                    .iter()
-                    .map(|span| {
-                        let (start, end) = span.parameter_range();
-                        FilletSourceChart2 {
-                            curve: Cow::Owned(span.clone().into_curve()),
-                            source_map: Some((end - start, start.clone())),
-                            circular_domain: OnceLock::new(),
-                        }
-                    })
-                    .collect());
+                let mut charts = decided(
+                    crate::storage::workspace(spans.len()),
+                    operation,
+                    self.family(),
+                )?;
+                charts.extend(spans.iter().map(|span| {
+                    let (start, end) = span.parameter_range();
+                    FilletSourceChart2 {
+                        curve: Cow::Owned(span.clone().into_curve()),
+                        source_map: Some((end - start, start.clone())),
+                        circular_domain: once_cell::sync::OnceCell::new(),
+                    }
+                }));
+                return Ok(charts);
             }
         }
-        Ok(vec![FilletSourceChart2 {
-            curve: Cow::Borrowed(self),
-            source_map: None,
-            circular_domain: OnceLock::new(),
-        }])
+        decided(
+            crate::storage::singleton(FilletSourceChart2 {
+                curve: Cow::Borrowed(self),
+                source_map: None,
+                circular_domain: once_cell::sync::OnceCell::new(),
+            }),
+            operation,
+            self.family(),
+        )
     }
 }
 
@@ -670,14 +693,20 @@ impl CurvePath2 {
         if previous_charts.len() == 1 && next_charts.len() == 1 {
             return Ok(None);
         }
-        let previous_sources = previous_charts
-            .iter()
-            .map(|chart| chart.prepare(true, policy))
-            .collect::<ExactCurveResult<Vec<_>>>()?;
-        let next_sources = next_charts
-            .iter()
-            .map(|chart| chart.prepare(false, policy))
-            .collect::<ExactCurveResult<Vec<_>>>()?;
+        let previous_sources = ExactCurveError::decided(
+            operation,
+            crate::policy::classification_after_work(crate::storage::collect_exact(
+                previous_charts
+                    .iter()
+                    .map(|chart| chart.prepare(true, policy)),
+            )?),
+        )?;
+        let next_sources = ExactCurveError::decided(
+            operation,
+            crate::policy::classification_after_work(crate::storage::collect_exact(
+                next_charts.iter().map(|chart| chart.prepare(false, policy)),
+            )?),
+        )?;
         let mut candidates = [Vec::new(), Vec::new()];
         for (previous_chart_index, (previous_chart, previous_source)) in
             previous_charts.iter().zip(&previous_sources).enumerate()
@@ -712,8 +741,16 @@ impl CurvePath2 {
                 // A chart owns one circular support. Share its authored-sweep
                 // decision across all opposite charts during constrained selection.
                 let circular_domains = [
-                    previous_chart.circular_domain_cache(previous_arc.is_some(), domains[0].mode()),
-                    next_chart.circular_domain_cache(next_arc.is_some(), domains[1].mode()),
+                    previous_chart.circular_domain_cache(
+                        previous_arc.is_some(),
+                        domains[0].mode(),
+                        previous.family(),
+                    )?,
+                    next_chart.circular_domain_cache(
+                        next_arc.is_some(),
+                        domains[1].mode(),
+                        next.family(),
+                    )?,
                 ];
                 let placement = curve_fillet::PathFilletPlacement2::new(
                     self,
@@ -743,17 +780,23 @@ impl CurvePath2 {
                     Some(&binding),
                     policy,
                 )?;
-                for solution in solutions.into_solutions() {
+                for solution in solutions.into_candidate_iter() {
                     let clockwise = solution.clockwise;
                     if let Some(path) = placement.publish(solution, radius, policy)? {
-                        candidates[usize::from(clockwise)].push(path);
+                        ExactCurveError::decided(
+                            operation,
+                            crate::policy::classification_after_work(crate::storage::push(
+                                &mut candidates[usize::from(clockwise)],
+                                path,
+                            )),
+                        )?;
                     }
                 }
             }
         }
         let mut solutions = CornerSolutionAccumulator::Empty;
         for candidate in candidates.into_iter().flatten() {
-            solutions.push(candidate);
+            solutions.push(operation, candidate)?;
         }
         Ok(Some(
             solutions.finish(CurveCornerNoSolution2::OutsideTrimDomain),

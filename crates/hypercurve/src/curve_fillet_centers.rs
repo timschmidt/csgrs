@@ -1503,15 +1503,22 @@ pub(super) struct FilletCenters2 {
 
 impl FilletCenters2 {
     /// Append an isolated center in solve order, allocating overflow storage only after
-    /// filling both inline slots.
-    pub(super) fn push(&mut self, witness: FilletCenterWitness2) {
+    /// filling both inline slots. A refusal stops the fillet before selection.
+    pub(super) fn push(&mut self, witness: FilletCenterWitness2) -> ExactCurveResult<()> {
         if self.first.is_none() {
             self.first = Some(witness);
         } else if self.second.is_none() {
             self.second = Some(witness);
         } else {
-            self.overflow.push(witness);
+            ExactCurveError::decided(
+                CurveOperation2::Fillet,
+                crate::policy::classification_after_work(crate::storage::push(
+                    &mut self.overflow,
+                    witness,
+                )),
+            )?;
         }
+        Ok(())
     }
 
     /// Visit isolated witnesses in insertion order. Component constraints and
@@ -1625,7 +1632,7 @@ pub(super) fn solve_carrier_fillet_corner(
                             constraints,
                             policy,
                         )?;
-                        match candidates.append(solutions) {
+                        match candidates.append(CurveOperation2::Fillet, solutions)? {
                             Some(CurveCornerNoSolution2::DegenerateCandidate) => {
                                 saw_degenerate = true
                             }
@@ -1729,7 +1736,7 @@ pub(super) fn solve_carrier_fillet_corner(
                             CurveCornerNoSolution2::DegenerateCandidate,
                         )
                     };
-                    match candidates.append(solutions) {
+                    match candidates.append(CurveOperation2::Fillet, solutions)? {
                         Some(CurveCornerNoSolution2::DegenerateCandidate) => saw_degenerate = true,
                         Some(CurveCornerNoSolution2::OutsideTrimDomain) => {
                             saw_outside_domain = true
@@ -1785,7 +1792,7 @@ pub(super) fn solve_carrier_fillet_corner(
                                 saw_unsatisfied = true;
                                 continue;
                             }
-                            candidates.push(candidate);
+                            candidates.push(CurveOperation2::Fillet, candidate)?;
                         }
                         FilletCornerSelection2::Outside => saw_outside_domain = true,
                         FilletCornerSelection2::Degenerate => saw_degenerate = true,
@@ -2261,7 +2268,7 @@ pub(super) fn retain_cusp_parallel_fillet_contact(
             canonical_anchor_curve: None,
             deferred_arc_contact: None,
         }),
-    });
+    })?;
     Ok(())
 }
 
@@ -2339,12 +2346,12 @@ pub(super) fn fillet_offset_centers(
                     previous_parameter,
                     next_parameter,
                     retained_anchor_evidence: None,
-                });
+                })
             };
             match relation {
                 crate::LineCircleRelation::Disjoint => {}
                 crate::LineCircleRelation::Tangent { point, line_param } => {
-                    push(point, line_param);
+                    push(point, line_param)?;
                 }
                 crate::LineCircleRelation::Secant {
                     first_point,
@@ -2352,8 +2359,8 @@ pub(super) fn fillet_offset_centers(
                     second_point,
                     second_param,
                 } => {
-                    push(first_point, first_param);
-                    push(second_point, second_param);
+                    push(first_point, first_param)?;
+                    push(second_point, second_param)?;
                 }
                 crate::LineCircleRelation::Uncertain { reason } => {
                     return Err(ExactCurveError::blocked(
@@ -2393,7 +2400,7 @@ pub(super) fn fillet_offset_centers(
                     previous_parameter: None,
                     next_parameter: None,
                     retained_anchor_evidence: None,
-                });
+                })?;
             }
             crate::CircleCircleRelation::Secant {
                 first_point,
@@ -2405,14 +2412,14 @@ pub(super) fn fillet_offset_centers(
                     previous_parameter: None,
                     next_parameter: None,
                     retained_anchor_evidence: None,
-                });
+                })?;
                 centers.push(FilletCenterWitness2 {
                     source_frames: [None, None],
                     point: second_point.into(),
                     previous_parameter: None,
                     next_parameter: None,
                     retained_anchor_evidence: None,
-                });
+                })?;
             }
             crate::CircleCircleRelation::Coincident => {
                 centers.coincident = Some(FilletCenterCoincidence2::Support)
@@ -2510,7 +2517,14 @@ pub(super) fn fillet_offset_centers(
                     .map_err(|cause| {
                         ExactCurveError::invalid(CurveOperation2::Fillet, bezier_family, cause)
                     })? {
-                    Classification::Decided(exterior) => parameters.extend(exterior),
+                    Classification::Decided(exterior) => {
+                        decided_corner(
+                            crate::storage::reserve_for_append(&mut parameters, exterior.len()),
+                            CurveOperation2::Fillet,
+                            bezier_family,
+                        )?;
+                        parameters.extend(exterior);
+                    }
                     Classification::Uncertain(reason) => {
                         return Err(ExactCurveError::blocked(
                             CurveOperation2::Fillet,
@@ -2565,7 +2579,7 @@ pub(super) fn fillet_offset_centers(
                     previous_parameter: bezier_is_previous.then(|| bezier_parameter.clone()),
                     next_parameter: (!bezier_is_previous).then_some(bezier_parameter),
                     retained_anchor_evidence,
-                });
+                })?;
             }
         }
         (
@@ -2779,7 +2793,14 @@ pub(super) fn fillet_offset_centers(
                                         return Err(blocked(reason));
                                     }
                                 }
-                                parameters.push((parameter, Some(range.clone())));
+                                decided_corner(
+                                    crate::storage::push(
+                                        &mut parameters,
+                                        (parameter, Some(range.clone())),
+                                    ),
+                                    CurveOperation2::Fillet,
+                                    parallel_family,
+                                )?;
                             }
                         }
                         Classification::Uncertain(reason) => return Err(blocked(reason)),
@@ -2793,6 +2814,11 @@ pub(super) fn fillet_offset_centers(
                     Classification::Decided(crate::BezierParallelIncidence2::Parameters(
                         contacts,
                     )) => {
+                        decided_corner(
+                            crate::storage::reserve_for_append(&mut parameters, contacts.len()),
+                            CurveOperation2::Fillet,
+                            parallel_family,
+                        )?;
                         parameters.extend(contacts.into_iter().map(|parameter| (parameter, None)));
                     }
                     Classification::Uncertain(reason) => return Err(blocked(reason)),
@@ -2816,6 +2842,11 @@ pub(super) fn fillet_offset_centers(
                     Classification::Decided(crate::BezierParallelIncidence2::Parameters(
                         exterior,
                     )) => {
+                        decided_corner(
+                            crate::storage::reserve_for_append(&mut parameters, exterior.len()),
+                            CurveOperation2::Fillet,
+                            parallel_family,
+                        )?;
                         parameters.extend(exterior.into_iter().map(|parameter| (parameter, None)))
                     }
                     Classification::Uncertain(reason) => {
@@ -3030,7 +3061,7 @@ pub(super) fn fillet_offset_centers(
                     previous_parameter,
                     next_parameter,
                     retained_anchor_evidence,
-                });
+                })?;
             }
         }
         (FilletOffsetCarrier2::AlgebraicCusp { .. }, FilletOffsetCarrier2::Parallel { .. })
@@ -3382,7 +3413,7 @@ pub(super) fn fillet_offset_centers(
                                         deferred_arc_contact: None,
                                     },
                                 ),
-                            });
+                            })?;
                         }
 
                         for overlap in overlaps {
@@ -3611,7 +3642,11 @@ pub(super) fn fillet_offset_centers(
                             ));
                         }
                     };
-                    let mut chart_contacts = Vec::with_capacity(2);
+                    let mut chart_contacts = decided_corner(
+                        crate::storage::workspace(2),
+                        CurveOperation2::Fillet,
+                        arc_family,
+                    )?;
                     match intersections {
                         crate::bezier_offset::BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts => {}
                         crate::bezier_offset::BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
@@ -3689,13 +3724,7 @@ pub(super) fn fillet_offset_centers(
                                     policy,
                                 )?
                                 .unwrap_or(direct_point);
-                                chart_contacts.push((
-                                    arc_parameter,
-                                    cusp_parameter,
-                                    tangent_cross,
-                                    tangent_dot,
-                                    point,
-                                ));
+                                decided_corner(crate::storage::push(&mut chart_contacts,(arc_parameter,cusp_parameter,tangent_cross,tangent_dot,point)),CurveOperation2::Fillet,arc_family)?;
                             }
                         }
                         crate::bezier_offset::BezierAlgebraicCuspSemicirclePairIntersections2::EndpointContacts(contacts) => {
@@ -3804,13 +3833,7 @@ pub(super) fn fillet_offset_centers(
                                 } else {
                                     None
                                 };
-                                chart_contacts.push((
-                                    arc_parameter,
-                                    cusp_parameter,
-                                    tangent_cross,
-                                    tangent_dot,
-                                    point,
-                                ));
+                                decided_corner(crate::storage::push(&mut chart_contacts,(arc_parameter,cusp_parameter,tangent_cross,tangent_dot,point)),CurveOperation2::Fillet,arc_family)?;
                             }
                         }
                         crate::bezier_offset::BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(_) => {
@@ -3915,7 +3938,7 @@ pub(super) fn fillet_offset_centers(
                                     contact_seed: Some(contact_seed),
                                 }),
                             }),
-                        });
+                        })?;
                     }
                 }
             }
@@ -4280,7 +4303,7 @@ pub(super) fn fillet_offset_centers(
                                         deferred_arc_contact: None,
                                     }),
                                 )? {
-                                    centers.push(witness);
+                                    centers.push(witness)?;
                                 } else {
                                     centers.outside_domain = true;
                                 }
@@ -4337,7 +4360,7 @@ pub(super) fn fillet_offset_centers(
                                     point,
                                     None,
                                 )? {
-                                    centers.push(witness);
+                                    centers.push(witness)?;
                                 } else {
                                     centers.outside_domain = true;
                                 }
@@ -4484,7 +4507,7 @@ pub(super) fn fillet_offset_centers(
                         canonical_anchor_curve: None,
                         deferred_arc_contact: None,
                     }),
-                });
+                })?;
                 return Ok(centers);
             }
             let tangent_cross = tangent_relation(true)?;
@@ -4544,7 +4567,7 @@ pub(super) fn fillet_offset_centers(
                     canonical_anchor_curve: None,
                     deferred_arc_contact: None,
                 }),
-            });
+            })?;
         }
         (
             FilletOffsetCarrier2::AlgebraicChord { .. },
@@ -4611,10 +4634,12 @@ pub(super) fn fillet_offset_centers(
                     ));
                 }
             };
-            let mut contacts = base_contacts
-                .into_iter()
-                .map(|contact| (contact, false))
-                .collect::<Vec<_>>();
+            let mut contacts = decided_corner(
+                crate::storage::workspace(base_contacts.len()),
+                CurveOperation2::Fillet,
+                cusp_family,
+            )?;
+            contacts.extend(base_contacts.into_iter().map(|contact| (contact, false)));
             if cusp_mode == CurveCornerMode2::TrimOrExtend {
                 let complementary = cusp_support.semicircle().complementary_half();
                 let complementary_contacts = match complementary
@@ -4666,7 +4691,11 @@ pub(super) fn fillet_offset_centers(
                         }
                     };
                     if !at_start && !at_end {
-                        contacts.push((contact, true));
+                        decided_corner(
+                            crate::storage::push(&mut contacts, (contact, true)),
+                            CurveOperation2::Fillet,
+                            cusp_family,
+                        )?;
                     }
                 }
             }
@@ -4726,7 +4755,7 @@ pub(super) fn fillet_offset_centers(
                         canonical_anchor_curve: None,
                         deferred_arc_contact: None,
                     }),
-                });
+                })?;
             }
         }
         (FilletOffsetCarrier2::AlgebraicChord { .. }, FilletOffsetCarrier2::Arc { .. })
@@ -4845,18 +4874,18 @@ pub(super) fn fillet_offset_centers(
                         previous_parameter: None,
                         next_parameter: None,
                         retained_anchor_evidence: None,
-                    });
+                    })
                 };
                 match relation {
                     crate::LineCircleRelation::Disjoint => {}
-                    crate::LineCircleRelation::Tangent { point, .. } => push(point),
+                    crate::LineCircleRelation::Tangent { point, .. } => push(point)?,
                     crate::LineCircleRelation::Secant {
                         first_point,
                         second_point,
                         ..
                     } => {
-                        push(first_point);
-                        push(second_point);
+                        push(first_point)?;
+                        push(second_point)?;
                     }
                     crate::LineCircleRelation::Uncertain { reason } => {
                         return Err(ExactCurveError::blocked(
@@ -4987,7 +5016,11 @@ pub(super) fn fillet_offset_centers(
                             continue;
                         }
                     }
-                    contacts.push((contact, circle.clone()));
+                    decided_corner(
+                        crate::storage::push(&mut contacts, (contact, circle.clone())),
+                        CurveOperation2::Fillet,
+                        arc_family,
+                    )?;
                 }
             }
             let mut dot = match offset_circle
@@ -5062,7 +5095,7 @@ pub(super) fn fillet_offset_centers(
                             contact_seed: Some(contact_seed),
                         }),
                     }),
-                });
+                })?;
             }
         }
         (FilletOffsetCarrier2::AlgebraicChord { .. }, FilletOffsetCarrier2::Parallel { .. })
@@ -5231,7 +5264,7 @@ pub(super) fn fillet_offset_centers(
                         canonical_anchor_curve: None,
                         deferred_arc_contact: None,
                     }),
-                });
+                })?;
             }
         }
         (FilletOffsetCarrier2::AlgebraicChord { .. }, FilletOffsetCarrier2::Line { .. })
@@ -5335,7 +5368,7 @@ pub(super) fn fillet_offset_centers(
                     canonical_anchor_curve: None,
                     deferred_arc_contact: None,
                 }),
-            });
+            })?;
             return Ok(centers);
         }
         (
@@ -5404,7 +5437,7 @@ pub(super) fn fillet_offset_centers(
                 next_parameter: retained_parameter(next_source, next_support, next_family)?,
                 point: point.into(),
                 retained_anchor_evidence: None,
-            });
+            })?;
         }
     }
     Ok(centers)
@@ -6506,7 +6539,7 @@ pub(super) fn solve_line_fillet_corner(
                     saw_unsatisfied = true;
                     continue;
                 }
-                candidates.push(candidate);
+                candidates.push(CurveOperation2::Fillet, candidate)?;
             }
             None => {
                 return Err(ExactCurveError::blocked(

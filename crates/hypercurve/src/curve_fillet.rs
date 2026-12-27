@@ -288,7 +288,11 @@ impl FilletConstraintBinding2<'_> {
                     }
                     _ => parameter,
                 };
-                FilletContactSelection2::Parameters(vec![parameter])
+                FilletContactSelection2::Parameters(decided_corner(
+                    crate::storage::singleton(parameter),
+                    CurveOperation2::Fillet,
+                    family,
+                )?)
             }
             Some(CurveFilletContact2::Point(point)) => {
                 let support = match source {
@@ -639,7 +643,11 @@ pub(super) fn constrained_coincident_circular_fillet(
                 }
             }
             if !duplicate {
-                endpoints.push(center);
+                decided_corner(
+                    crate::storage::push(&mut endpoints, center),
+                    CurveOperation2::Fillet,
+                    families[0],
+                )?;
             }
         }
     }
@@ -665,16 +673,19 @@ pub(super) fn constrained_coincident_circular_fillet(
     }
     let mut candidates = CornerSolutionAccumulator::Empty;
     for center in endpoints {
-        candidates.append(constrained_coincident_fillet_at_center(
-            offsets,
-            center,
-            clockwise,
-            retain_selected_circle_endpoints,
-            domains,
-            families,
-            binding,
-            policy,
-        )?);
+        candidates.append(
+            CurveOperation2::Fillet,
+            constrained_coincident_fillet_at_center(
+                offsets,
+                center,
+                clockwise,
+                retain_selected_circle_endpoints,
+                domains,
+                families,
+                binding,
+                policy,
+            )?,
+        )?;
     }
     Ok(candidates.finish(CurveCornerNoSolution2::OutsideTrimDomain))
 }
@@ -904,7 +915,7 @@ pub(super) fn replay_coincident_linear_parallel_fillet(
         .no_solution_reason()
         .unwrap_or(CurveCornerNoSolution2::UnsatisfiedConstraints);
     let mut candidates = CornerSolutionAccumulator::Empty;
-    for mut corner in solutions.into_solutions() {
+    for mut corner in solutions.into_candidate_iter() {
         let cut = if axis == 0 {
             &mut corner.previous
         } else {
@@ -922,7 +933,7 @@ pub(super) fn replay_coincident_linear_parallel_fillet(
         {
             continue;
         }
-        candidates.push(corner);
+        candidates.push(CurveOperation2::Fillet, corner)?;
     }
     Ok(candidates.finish(empty_reason))
 }
@@ -1224,7 +1235,7 @@ pub(super) fn constrained_fillet_centers(
             )?;
             let mut parameters = [None, None];
             parameters[axis] = Some(parameter);
-            centers.push(witness(center, parameters));
+            centers.push(CurveOperation2::Fillet, witness(center, parameters))?;
         }
         return Ok(Some(
             centers.finish(CurveCornerNoSolution2::UnsatisfiedConstraints),
@@ -1459,7 +1470,11 @@ pub(super) fn fillet_at_center(
                 let (parameters, certified_center) =
                     if let Some(parameter) = selected.parameter(axis == 0) {
                         (
-                            FilletContactSelection2::Parameters(vec![parameter.clone()]),
+                            FilletContactSelection2::Parameters(decided_corner(
+                                crate::storage::singleton(parameter.clone()),
+                                CurveOperation2::Fillet,
+                                families[axis],
+                            )?),
                             true,
                         )
                     } else if matches!(requested, FilletContactSelection2::Any) {
@@ -1550,10 +1565,13 @@ pub(super) fn fillet_at_center(
                     {
                         continue;
                     }
-                    contacts.push(FilletContactWitness2 {
-                        cut,
-                        center_parameter: Some(parameter),
-                    });
+                    contacts.push(
+                        CurveOperation2::Fillet,
+                        FilletContactWitness2 {
+                            cut,
+                            center_parameter: Some(parameter),
+                        },
+                    )?;
                 }
                 let reason =
                     if binding.is_some_and(|binding| binding.request.contacts[axis].is_some()) {
@@ -1639,7 +1657,9 @@ pub(super) fn fillet_at_center(
                 families,
                 policy,
             )? {
-                FilletCornerSelection2::Selected(corner) => candidates.push(corner),
+                FilletCornerSelection2::Selected(corner) => {
+                    candidates.push(CurveOperation2::Fillet, corner)?
+                }
                 FilletCornerSelection2::Outside | FilletCornerSelection2::Degenerate => (),
             }
         }
@@ -1716,7 +1736,9 @@ struct FilletContactWitness2 {
 
 /// Collect all incident parameter values for a requested point. Deduplicate equal values
 /// while retaining distinct visits. A constant matching image leaves the entire axis
-/// available.
+/// available. A refused visit aborts the query before any candidate
+/// can be selected. Compact the certified visits in discovery order.
+/// The prefix holds only first occurrences of each parameter value.
 fn fillet_point_parameters(
     support: &BezierParallel2,
     point: &CurvePoint2,
@@ -1727,6 +1749,7 @@ fn fillet_point_parameters(
     policy: &CurveContext,
 ) -> ExactCurveResult<FilletContactSelection2> {
     let mut all = false;
+    let mut failure = None;
     let mut parameters = Vec::new();
     let visited = support
         .visit_point_incidence_evidence(
@@ -1737,7 +1760,14 @@ fn fillet_point_parameters(
             policy,
             &mut |parameter| {
                 if let Some(parameter) = parameter {
-                    parameters.push(parameter.clone());
+                    if let Err(error) = decided_corner(
+                        crate::storage::push(&mut parameters, parameter.clone()),
+                        CurveOperation2::Fillet,
+                        family,
+                    ) {
+                        failure = Some(error);
+                        return std::ops::ControlFlow::Break(());
+                    }
                 } else {
                     all = true;
                 }
@@ -1748,7 +1778,7 @@ fn fillet_point_parameters(
     match visited {
         Classification::Decided(std::ops::ControlFlow::Continue(())) => (),
         Classification::Decided(std::ops::ControlFlow::Break(())) => {
-            unreachable!("complete constraint visit")
+            return Err(failure.expect("only a refused visit stops enumeration"));
         }
         Classification::Uncertain(reason) => {
             return Err(ExactCurveError::blocked(
@@ -1761,11 +1791,12 @@ fn fillet_point_parameters(
     if all {
         return Ok(FilletContactSelection2::Any);
     }
-    let mut unique: Vec<CurveParameter2> = Vec::new();
-    'parameters: for parameter in parameters {
-        for previous in &unique {
+    let mut retained = 0;
+    'parameters: for index in 0..parameters.len() {
+        let parameter = &parameters[index];
+        for previous in &parameters[..retained] {
             match previous
-                .same_value(&parameter, policy)
+                .same_value(parameter, policy)
                 .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?
             {
                 Classification::Decided(true) => continue 'parameters,
@@ -1779,9 +1810,11 @@ fn fillet_point_parameters(
                 }
             }
         }
-        unique.push(parameter);
+        parameters.swap(retained, index);
+        retained += 1;
     }
-    Ok(FilletContactSelection2::Parameters(unique))
+    parameters.truncate(retained);
+    Ok(FilletContactSelection2::Parameters(parameters))
 }
 
 /// Allowed source locations on one axis of a continuous fillet component.
@@ -1870,6 +1903,11 @@ pub(super) fn parallel_pair_centers(
     let mut selected_cells = [Vec::new(), Vec::new()];
     if let Some(constraints) = normal_constraints {
         for axis in 0..2 {
+            selected_cells[axis] = decided_corner(
+                crate::storage::workspace(cells[axis].len()),
+                CurveOperation2::Fillet,
+                families[axis],
+            )?;
             for range in cells[axis] {
                 selected_cells[axis].push(
                     match constraints[axis]
@@ -1962,6 +2000,11 @@ pub(super) fn parallel_pair_centers(
             if !intersections.is_complete() {
                 return Err(blocked(crate::UncertaintyReason::Predicate));
             }
+            decided_corner(
+                crate::storage::reserve_for_append(&mut centers.components, components.len()),
+                CurveOperation2::Fillet,
+                families[0],
+            )?;
             centers.components.extend(components);
             'contacts: for contact in intersections.contacts() {
                 let parameters = [contact.first_parameter(), contact.second_parameter()];
@@ -2041,7 +2084,7 @@ pub(super) fn parallel_pair_centers(
                         }),
                     }
                 };
-                centers.push(center);
+                centers.push(center)?;
             }
         }
     }
@@ -2240,7 +2283,7 @@ impl FilletComponentReplay2<'_, '_> {
                         replay.select(component, [first, second], &mut selected_pairs, policy)?
                         && binding.matches(&corner, policy)?
                     {
-                        candidates.push(corner);
+                        candidates.push(CurveOperation2::Fillet, corner)?;
                     }
                 }
             }
@@ -2406,7 +2449,11 @@ impl FilletComponentReplay2<'_, '_> {
                 return Ok(None);
             }
         }
-        selected_pairs.push(selected.clone());
+        decided_corner(
+            crate::storage::push(selected_pairs, selected.clone()),
+            CurveOperation2::Fillet,
+            data.families[0],
+        )?;
         let pairs = [self.parallel(0), self.parallel(1)];
         let mut ranges = [None, None];
         for (axis, range) in ranges.iter_mut().enumerate() {
@@ -2485,7 +2532,7 @@ pub(super) struct PathFilletPlacement2<'a> {
     /// Policy-qualified caches of the authored circular domains used for extension
     /// checks.
     circular_domains:
-        [Option<Arc<PolicyEvaluationCache<curve_corner_domain::AuthoredCircularDomain2>>>; 2],
+        [Option<&'a PolicyEvaluationCache<curve_corner_domain::AuthoredCircularDomain2>>; 2],
 }
 
 impl<'a> PathFilletPlacement2<'a> {
@@ -2500,7 +2547,7 @@ impl<'a> PathFilletPlacement2<'a> {
         authored_maps: [Option<&(Real, Real)>; 2],
         arcs: [Option<Arc<RetainedRationalCornerArc2>>; 2],
         promoted: [Option<&'a crate::BezierParallelFragment2>; 2],
-        circular_domains: [Option<Arc<PolicyEvaluationCache<curve_corner_domain::AuthoredCircularDomain2>>>;
+        circular_domains: [Option<&'a PolicyEvaluationCache<curve_corner_domain::AuthoredCircularDomain2>>;
             2],
     ) -> Self {
         let source_maps = std::array::from_fn(|axis| {
@@ -2600,7 +2647,6 @@ impl<'a> PathFilletPlacement2<'a> {
             } else if let Some(circle) = &self.arcs[axis] {
                 let domain = match resolve_cached_evaluation(
                     self.circular_domains[axis]
-                        .as_deref()
                         .expect("an incident circular chart retains its domain cache"),
                     policy,
                     |attempt| match curve_corner_domain::AuthoredCircularDomain2::new(
@@ -3009,6 +3055,61 @@ fn fillet_corner_from_cuts(
 mod tests {
     use super::*;
     use crate::test_support::{assert_same_point as same, ratio as q};
+
+    /// The retraced quadratic x=(2t−1)² reaches (1,0) at both
+    /// endpoints. A failed list insertion cannot turn a point constraint
+    /// into an empty axis or remove one of those visits.
+    #[test]
+    fn contact_visit_storage() {
+        let point = Point2::from_values(1, 0);
+        let support =
+            QuadraticBezier2::new(point.clone(), Point2::from_values(-1, 0), point.clone())
+                .parallel_left(Real::zero())
+                .unwrap();
+        let family = CurveFamily2::QuadraticBezier;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || {
+                fillet_point_parameters(
+                    &support,
+                    &point.clone().into(),
+                    &CurveParameterRange2::unit(),
+                    None,
+                    false,
+                    family,
+                    &policy,
+                )
+            };
+            let check = || {
+                let FilletContactSelection2::Parameters(hits) = run().unwrap() else {
+                    panic!("two isolated visits must constrain the axis")
+                };
+                assert_eq!(hits.len(), 2);
+                for value in [Real::zero(), Real::one()] {
+                    let expected = CurveParameter2::from(value);
+                    assert_eq!(
+                        hits.iter()
+                            .filter(|hit| hit.same_value(&expected, &policy).unwrap()
+                                == Classification::Decided(true))
+                            .count(),
+                        1
+                    );
+                }
+            };
+            check();
+            let Err(ExactCurveError::Blocked(blocker)) =
+                crate::storage::interrupt_growth::<CurveParameter2, _>(0, None, run)
+            else {
+                panic!("the refused contact must abort selection")
+            };
+            assert_eq!(blocker.operation(), CurveOperation2::Fillet);
+            assert_eq!(blocker.family(), Some(family));
+            assert_eq!(
+                blocker.reason(),
+                crate::UncertaintyReason::StorageUnavailable
+            );
+            check();
+        }
+    }
 
     /// Reverse the left parallels at distances `41/64` and `5/8` from `(3t/8,9t²/64)`.
     /// They join at `(0,41/64)` and admit a continuous family at radius `1/128`. With

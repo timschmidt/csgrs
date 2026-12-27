@@ -349,8 +349,10 @@ pub enum CurveCornerNoSolution2 {
 
 /// Complete exact solutions for one corner-edit request.
 ///
-/// Candidate order is deterministic. Chamfers order trim/trim, trim/extension,
-/// extension/trim, then extension/extension whenever those candidates exist.
+/// Candidate order is deterministic. Chamfers group trim/trim, trim/extension,
+/// extension/trim, then extension/extension, with the incoming side first.
+/// A zero setback keeps its junction and counts as a trim for ordering.
+/// Each group preserves discovery order, including distinct source visits.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveCornerSolutions2<T> {
     /// The supported exact system has no admissible solution.
@@ -381,12 +383,25 @@ impl<T> CurveCornerSolutions2<T> {
     }
 
     /// Takes the finite exact candidates in deterministic order.
+    /// A unique candidate needs a new vector. Use [`Self::solutions`]
+    /// to inspect the candidates without allocating.
     pub fn into_solutions(self) -> Vec<T> {
         match self {
             Self::NoSolution(_) => Vec::new(),
             Self::Unique(candidate) => vec![candidate],
             Self::Multiple(candidates) => candidates,
         }
+    }
+
+    /// Consume a solve without allocating a temporary list for the unique
+    /// case. Callers that distinguish exclusions must read the reason first.
+    fn into_candidate_iter(self) -> impl Iterator<Item = T> {
+        let (one, many) = match self {
+            Self::NoSolution(_) => (None, Vec::new()),
+            Self::Unique(value) => (Some(value), Vec::new()),
+            Self::Multiple(values) => (None, values),
+        };
+        one.into_iter().chain(many)
     }
 
     /// Returns the number of exact candidates.
@@ -3011,7 +3026,9 @@ impl CurvePath2 {
     /// its coordinates and parameters are already available.
     ///
     /// A cancelled or exhausted work scope blocks publication, including a
-    /// no-solution result. Retry in a fresh scope with sufficient resources.
+    /// no-solution result. A refused reservation for contacts or surviving
+    /// candidates reports `StorageUnavailable` and discards the entire set.
+    /// Retry in a fresh scope with sufficient resources.
     pub fn chamfer_vertex_by_setbacks(
         &self,
         vertex_index: usize,
@@ -3118,7 +3135,7 @@ impl CurvePath2 {
             previous.family(),
             policy,
         )?;
-        let solutions = try_map_corner_solutions(solutions, |solution| {
+        let reconstruct = |solution: ChamferCorner2| {
             if previous_index == next_index
                 && !previous.corner_cuts_leave_authored_interval(
                     &solution.previous,
@@ -3203,8 +3220,16 @@ impl CurvePath2 {
                 policy,
             )
             .map(Some)
+        };
+        let mut order = ChamferOrder::default();
+        let paths = filter_map_corner_solutions(CurveOperation2::Chamfer, solutions, |solution| {
+            order.record(
+                solution.previous.placement,
+                solution.next.placement,
+                reconstruct(solution)?,
+            )
         })?;
-        Ok(compact_optional_corner_solutions(solutions))
+        Ok(order.finish(paths))
     }
 
     /// Solves and applies an exact circular fillet of the requested radius.
@@ -3236,7 +3261,9 @@ impl CurvePath2 {
     /// circular support still uses its analytic incident domain.
     ///
     /// A cancelled or exhausted work scope blocks publication, including a
-    /// no-solution result. Retry in a fresh scope with sufficient resources.
+    /// no-solution result. A refused reservation for contacts or surviving
+    /// candidates reports `StorageUnavailable` and discards the entire set.
+    /// Retry in a fresh scope with sufficient resources.
     pub fn fillet_vertex(
         &self,
         vertex_index: usize,
@@ -3338,10 +3365,9 @@ impl CurvePath2 {
             Some(&binding),
             policy,
         )?;
-        Ok(compact_optional_corner_solutions(try_map_corner_solutions(
-            solutions,
-            |solution| placement.publish(solution, radius, policy),
-        )?))
+        filter_map_corner_solutions(CurveOperation2::Fillet, solutions, |solution| {
+            placement.publish(solution, radius, policy)
+        })
     }
 
     /// Find the incoming and outgoing curves at a vertex. Index zero joins
@@ -4533,6 +4559,95 @@ impl CornerTrimCut2 {
     }
 }
 
+/// Track the publication order of surviving chamfers without reordering
+/// incidence, reconstruction or region normalization predicates. Already
+/// grouped candidates need only four counts, including the unique case.
+#[derive(Default)]
+pub(crate) struct ChamferOrder {
+    /// Group sizes indexed by incoming and outgoing extension bits.
+    counts: [usize; 4],
+    /// Empty until the first inversion. Then one group number per survivor,
+    /// reused as a destination permutation at publication.
+    groups: Vec<usize>,
+}
+
+impl ChamferOrder {
+    /// Record only successful reconstructions, after any smooth-seam
+    /// reclassification. A refused permutation blocks the entire edit.
+    pub(crate) fn record<T>(
+        &mut self,
+        previous: CornerPlacement2,
+        next: CornerPlacement2,
+        candidate: Option<T>,
+    ) -> ExactCurveResult<Option<T>> {
+        if candidate.is_none() {
+            return Ok(None);
+        }
+        let group = 2 * usize::from(previous == CornerPlacement2::Extension)
+            + usize::from(next == CornerPlacement2::Extension);
+        if self.groups.is_empty() && self.counts[group + 1..].iter().any(|&count| count != 0) {
+            // The earlier groups were in order, so their counts reconstruct the prefix.
+            let len = self.counts.iter().sum::<usize>() + 1;
+            self.groups = ExactCurveError::decided(
+                CurveOperation2::Chamfer,
+                crate::policy::classification_after_work(crate::storage::workspace(len)),
+            )?;
+            for (index, count) in self.counts.into_iter().enumerate() {
+                self.groups.extend(std::iter::repeat_n(index, count));
+            }
+        }
+        if !self.groups.is_empty() {
+            ExactCurveError::decided(
+                CurveOperation2::Chamfer,
+                crate::policy::classification_after_work(crate::storage::push(
+                    &mut self.groups,
+                    group,
+                )),
+            )?;
+        }
+        self.counts[group] += 1;
+        Ok(candidate)
+    }
+
+    /// Assign consecutive destinations in discovery order within each
+    /// group and apply the permutation in place. The input must contain
+    /// exactly the recorded survivors, still in reconstruction order.
+    pub(crate) fn finish<T>(
+        mut self,
+        mut solutions: CurveCornerSolutions2<T>,
+    ) -> CurveCornerSolutions2<T> {
+        debug_assert_eq!(
+            self.counts.iter().sum::<usize>(),
+            solutions.candidate_count()
+        );
+        if self.groups.is_empty() {
+            return solutions;
+        }
+        let CurveCornerSolutions2::Multiple(values) = &mut solutions else {
+            unreachable!("a placement inversion requires two survivors")
+        };
+        let mut start = 0;
+        let mut offsets = self.counts.map(|count| {
+            let first = start;
+            start += count;
+            first
+        });
+        for slot in &mut self.groups {
+            let next = &mut offsets[*slot];
+            *slot = *next;
+            *next += 1;
+        }
+        for i in 0..values.len() {
+            while self.groups[i] != i {
+                let target = self.groups[i];
+                self.groups.swap(i, target);
+                values.swap(i, target);
+            }
+        }
+        solutions
+    }
+}
+
 /// Pair of incident cuts defining the directed straight connector.
 #[derive(Clone, Debug)]
 pub(crate) struct ChamferCorner2 {
@@ -4750,6 +4865,20 @@ impl FilletCorner2 {
     }
 }
 
+/// Attribute an undecidable cut or incidence to its original support.
+/// A recorded work refusal takes precedence over a later geometric answer.
+fn decided_corner<T>(
+    value: Classification<T>,
+    operation: CurveOperation2,
+    family: CurveFamily2,
+) -> ExactCurveResult<T> {
+    ExactCurveError::decided_for(
+        operation,
+        family,
+        crate::policy::classification_after_work(value),
+    )
+}
+
 /// Collect candidates in solve order without allocating a vector for the empty or unique
 /// case.
 enum CornerSolutionAccumulator<T> {
@@ -4768,17 +4897,29 @@ enum CornerSolutionAccumulator<T> {
 }
 
 impl<T> CornerSolutionAccumulator<T> {
-    /// Append in discovery order, moving the first candidate into a vector only on the
-    /// second insertion.
-    fn push(&mut self, candidate: T) {
-        *self = match std::mem::replace(self, Self::Empty) {
-            Self::Empty => Self::One(candidate),
-            Self::One(first) => Self::Multiple(vec![first, candidate]),
-            Self::Multiple(mut candidates) => {
-                candidates.push(candidate);
-                Self::Multiple(candidates)
+    /// Keep the first candidate inline. A second needs two slots, and
+    /// further results may need growth. Refusal aborts the entire edit.
+    fn push(&mut self, operation: CurveOperation2, candidate: T) -> ExactCurveResult<()> {
+        match self {
+            Self::Empty => *self = Self::One(candidate),
+            Self::One(_) => {
+                let mut values = ExactCurveError::decided(
+                    operation,
+                    crate::policy::classification_after_work(crate::storage::workspace(2)),
+                )?;
+                let Self::One(first) = std::mem::replace(self, Self::Empty) else {
+                    unreachable!()
+                };
+                values.push(first);
+                values.push(candidate);
+                *self = Self::Multiple(values);
             }
-        };
+            Self::Multiple(values) => ExactCurveError::decided(
+                operation,
+                crate::policy::classification_after_work(crate::storage::push(values, candidate)),
+            )?,
+        }
+        Ok(())
     }
 
     /// Expose the accumulated multiplicity, using the supplied exclusion reason only for
@@ -4791,19 +4932,18 @@ impl<T> CornerSolutionAccumulator<T> {
         }
     }
 
-    /// Append all candidates from one solve or return its exclusion reason without
-    /// changing existing candidates.
-    fn append(&mut self, solutions: CurveCornerSolutions2<T>) -> Option<CurveCornerNoSolution2> {
-        match solutions {
-            CurveCornerSolutions2::NoSolution(reason) => return Some(reason),
-            CurveCornerSolutions2::Unique(candidate) => self.push(candidate),
-            CurveCornerSolutions2::Multiple(candidates) => {
-                for candidate in candidates {
-                    self.push(candidate);
-                }
-            }
+    /// Append surviving solutions in solve order. Forward a proved
+    /// exclusion to the caller and stop immediately on a storage failure.
+    fn append(
+        &mut self,
+        operation: CurveOperation2,
+        solutions: CurveCornerSolutions2<T>,
+    ) -> ExactCurveResult<Option<CurveCornerNoSolution2>> {
+        let reason = solutions.no_solution_reason();
+        for candidate in solutions.into_candidate_iter() {
+            self.push(operation, candidate)?;
         }
-        None
+        Ok(reason)
     }
 }
 
@@ -4814,20 +4954,31 @@ struct CornerCuts2 {
     first: Option<CornerCut2>,
     /// Second admissible cut before overflow storage is needed.
     second: Option<CornerCut2>,
-    /// Additional contacts of higher multiplicity in discovery order.
+    /// Distinct contacts beyond the first two in discovery order.
     overflow: Vec<CornerCut2>,
 }
 
 impl CornerCuts2 {
-    /// Fill the two inline slots in sequence before appending to overflow.
-    fn push(&mut self, cut: CornerCut2) {
+    /// Keep two cuts inline. Report failed growth with the incident
+    /// family so callers cannot pair an incomplete set of contacts.
+    fn push(
+        &mut self,
+        operation: CurveOperation2,
+        family: CurveFamily2,
+        cut: CornerCut2,
+    ) -> ExactCurveResult<()> {
         if self.first.is_none() {
             self.first = Some(cut);
         } else if self.second.is_none() {
             self.second = Some(cut);
         } else {
-            self.overflow.push(cut);
+            decided_corner(
+                crate::storage::push(&mut self.overflow, cut),
+                operation,
+                family,
+            )?;
         }
+        Ok(())
     }
 
     /// Visit all cuts in insertion order regardless of storage location.
@@ -6007,55 +6158,27 @@ impl<'a> ExactCornerBezier2<'a> {
     }
 }
 
-/// Remove excluded candidates in order and recompute multiplicity. Preserve an existing
-/// exclusion and report an empty filtered set as outside the trim domain.
-pub(crate) fn compact_optional_corner_solutions<T>(
-    solutions: CurveCornerSolutions2<Option<T>>,
-) -> CurveCornerSolutions2<T> {
-    let mut candidates = match solutions {
-        CurveCornerSolutions2::NoSolution(reason) => {
-            return CurveCornerSolutions2::NoSolution(reason);
-        }
-        CurveCornerSolutions2::Unique(Some(candidate)) => {
-            return CurveCornerSolutions2::Unique(candidate);
-        }
-        CurveCornerSolutions2::Unique(None) => {
-            return CurveCornerSolutions2::NoSolution(
-                crate::CurveCornerNoSolution2::OutsideTrimDomain,
-            );
-        }
-        CurveCornerSolutions2::Multiple(candidates) => {
-            candidates.into_iter().flatten().collect::<Vec<_>>()
-        }
-    };
-    match candidates.len() {
-        0 => CurveCornerSolutions2::NoSolution(crate::CurveCornerNoSolution2::OutsideTrimDomain),
-        1 => CurveCornerSolutions2::Unique(
-            candidates
-                .pop()
-                .expect("one retained corner candidate remains"),
-        ),
-        _ => CurveCornerSolutions2::Multiple(candidates),
-    }
-}
-
-/// Transform every surviving solution in order, preserving multiplicity and no-solution
-/// reasons. Stop on the first error without returning partial candidates.
-pub(crate) fn try_map_corner_solutions<T, U>(
+/// Reconstruct candidates in solve order and keep only admitted results.
+/// Preserve a prior exclusion. If reconstruction excludes every candidate,
+/// report an empty trim domain. Allocation or callback failure discards
+/// the entire prefix. A sole survivor needs no output vector.
+pub(crate) fn filter_map_corner_solutions<T, U>(
+    operation: CurveOperation2,
     solutions: CurveCornerSolutions2<T>,
-    mut map: impl FnMut(T) -> ExactCurveResult<U>,
+    mut map: impl FnMut(T) -> ExactCurveResult<Option<U>>,
 ) -> ExactCurveResult<CurveCornerSolutions2<U>> {
-    match solutions {
-        CurveCornerSolutions2::NoSolution(reason) => Ok(CurveCornerSolutions2::NoSolution(reason)),
-        CurveCornerSolutions2::Unique(candidate) => {
-            map(candidate).map(CurveCornerSolutions2::Unique)
+    curve_operation_with_work(operation, None, || {
+        let reason = solutions
+            .no_solution_reason()
+            .unwrap_or(CurveCornerNoSolution2::OutsideTrimDomain);
+        let mut mapped = CornerSolutionAccumulator::Empty;
+        for candidate in solutions.into_candidate_iter() {
+            if let Some(value) = map(candidate)? {
+                mapped.push(operation, value)?;
+            }
         }
-        CurveCornerSolutions2::Multiple(candidates) => candidates
-            .into_iter()
-            .map(map)
-            .collect::<ExactCurveResult<Vec<_>>>()
-            .map(CurveCornerSolutions2::Multiple),
-    }
+        Ok(mapped.finish(reason))
+    })
 }
 
 /// Poll shared work on entry and before publishing a curve operation,
@@ -6212,10 +6335,13 @@ fn combine_chamfer_cuts(
         for next in next_cuts.iter() {
             match previous.point.same_point(&next.point, policy) {
                 Classification::Decided(true) => continue,
-                Classification::Decided(false) => candidates.push(ChamferCorner2 {
-                    previous: previous.clone(),
-                    next: next.clone(),
-                }),
+                Classification::Decided(false) => candidates.push(
+                    CurveOperation2::Chamfer,
+                    ChamferCorner2 {
+                        previous: previous.clone(),
+                        next: next.clone(),
+                    },
+                )?,
                 Classification::Uncertain(reason) => {
                     return Err(ExactCurveError::blocked(
                         CurveOperation2::Chamfer,

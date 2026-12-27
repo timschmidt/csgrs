@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[cfg(test)]
+#[path = "curve_corner_cuts/storage_tests.rs"]
+mod storage_tests;
+
 /// Compare two represented chart coordinates under the caller's policy. Attribute
 /// unresolved order to the operation and original curve family.
 pub(super) fn compare_corner_parameter(
@@ -389,11 +393,15 @@ fn polynomial_chamfer_cuts(
     let corner = branch.endpoint(!previous);
     let mut cuts = CornerCuts2::default();
     if setback_sign == RealSign::Zero {
-        cuts.push(CornerCut2 {
-            parameter: Some(corner_parameter.clone()),
-            point: corner,
-            placement: CornerPlacement2::Corner,
-        });
+        cuts.push(
+            operation,
+            family,
+            CornerCut2 {
+                parameter: Some(corner_parameter.clone()),
+                point: corner,
+                placement: CornerPlacement2::Corner,
+            },
+        )?;
         return Ok(cuts);
     }
     // A selected finite branch does not certify its continuation beyond the
@@ -424,11 +432,15 @@ fn polynomial_chamfer_cuts(
             policy,
         )?;
         if lower.is_gt() && upper.is_lt() {
-            cuts.push(CornerCut2 {
-                parameter: Some(parameter),
-                point,
-                placement: CornerPlacement2::Trim,
-            });
+            cuts.push(
+                operation,
+                family,
+                CornerCut2 {
+                    parameter: Some(parameter),
+                    point,
+                    placement: CornerPlacement2::Trim,
+                },
+            )?;
         }
     }
     Ok(cuts)
@@ -518,11 +530,15 @@ pub(super) fn algebraic_cusp_chamfer_cuts(
         } else {
             CurveParameter2::from_algebraic_cusp(parameter)
         };
-        cuts.push(CornerCut2 {
-            parameter: Some(parameter),
-            point,
-            placement,
-        });
+        cuts.push(
+            operation,
+            family,
+            CornerCut2 {
+                parameter: Some(parameter),
+                point,
+                placement,
+            },
+        )?;
     }
     Ok(cuts)
 }
@@ -587,7 +603,7 @@ pub(super) fn algebraic_chord_chamfer_cuts(
         if let Some(cut) = algebraic_chord_corner_cut_from_support_point(
             chord, point, previous, mode, operation, family, policy,
         )? {
-            cuts.push(cut);
+            cuts.push(operation, family, cut)?;
         }
     }
     Ok(cuts)
@@ -778,11 +794,15 @@ pub(super) fn selected_fiber_chamfer_cuts(
         };
         let point =
             analytic_parallel_point_evidence(&parallel, &parameter, operation, family, policy)?;
-        cuts.push(CornerCut2 {
-            parameter: Some(parameter),
-            point,
-            placement,
-        });
+        cuts.push(
+            operation,
+            family,
+            CornerCut2 {
+                parameter: Some(parameter),
+                point,
+                placement,
+            },
+        )?;
     }
     Ok(cuts)
 }
@@ -862,11 +882,15 @@ pub(super) fn analytic_parallel_chamfer_cuts(
             family,
             policy,
         )?;
-        cuts.push(CornerCut2 {
-            parameter: Some(parameter),
-            point,
-            placement,
-        });
+        cuts.push(
+            operation,
+            family,
+            CornerCut2 {
+                parameter: Some(parameter),
+                point,
+                placement,
+            },
+        )?;
     }
     Ok(cuts)
 }
@@ -958,11 +982,15 @@ pub(super) fn bezier_chamfer_cuts(
         )?;
         let parameter =
             Some(source.curve_parameter(&parameter.into(), operation, family, policy)?);
-        cuts.push(CornerCut2 {
-            parameter,
-            point,
-            placement,
-        });
+        cuts.push(
+            operation,
+            family,
+            CornerCut2 {
+                parameter,
+                point,
+                placement,
+            },
+        )?;
     }
     Ok(cuts)
 }
@@ -1087,7 +1115,7 @@ pub(super) fn arc_chamfer_cuts(
             )?,
         };
         if let Some(cut) = cut {
-            cuts.push(cut)
+            cuts.push(operation, family, cut)?
         }
     }
     Ok(cuts)
@@ -1410,11 +1438,15 @@ pub(super) fn line_chamfer_cuts(
     if interior_after_zero == std::cmp::Ordering::Greater
         && interior_before_one == std::cmp::Ordering::Less
     {
-        cuts.push(CornerCut2 {
-            point: line.point_at(interior_parameter.clone()).into(),
-            parameter: exact_corner_parameter(interior_parameter),
-            placement: CornerPlacement2::Trim,
-        });
+        cuts.push(
+            operation,
+            family,
+            CornerCut2 {
+                point: line.point_at(interior_parameter.clone()).into(),
+                parameter: exact_corner_parameter(interior_parameter),
+                placement: CornerPlacement2::Trim,
+            },
+        )?;
     }
     if mode == CurveCornerMode2::TrimOrExtend {
         let extension_parameter = if previous {
@@ -1422,11 +1454,15 @@ pub(super) fn line_chamfer_cuts(
         } else {
             -ratio
         };
-        cuts.push(CornerCut2 {
-            point: line.point_at(extension_parameter.clone()).into(),
-            parameter: exact_corner_parameter(extension_parameter),
-            placement: CornerPlacement2::Extension,
-        });
+        cuts.push(
+            operation,
+            family,
+            CornerCut2 {
+                point: line.point_at(extension_parameter.clone()).into(),
+                parameter: exact_corner_parameter(extension_parameter),
+                placement: CornerPlacement2::Extension,
+            },
+        )?;
     }
     Ok(cuts)
 }

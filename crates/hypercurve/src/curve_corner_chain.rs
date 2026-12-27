@@ -158,6 +158,7 @@ impl<'a> CurveCornerChain2<'a> {
     /// setback stays at the vertex. Positive setbacks can cross certified
     /// smooth circle seams. Only the requested mode can allow a true extension.
     /// Reject an invalid vertex or design value before publishing candidates.
+    /// Return the surviving placement order for use after region normalization.
     pub(super) fn chamfer_vertex_by_setbacks(
         &self,
         vertex_index: usize,
@@ -165,7 +166,10 @@ impl<'a> CurveCornerChain2<'a> {
         next_setback: Real,
         mode: CurveCornerMode2,
         policy: &CurveContext,
-    ) -> ExactCurveResult<CurveCornerSolutions2<Vec<BezierSplitFragment2>>> {
+    ) -> ExactCurveResult<(
+        CurveCornerSolutions2<Vec<BezierSplitFragment2>>,
+        ChamferOrder,
+    )> {
         let fragment_count = self.fragments().len();
         if vertex_index >= fragment_count || (vertex_index == 0 && !self.closed) {
             return Err(curve_region_edit_error(
@@ -236,67 +240,71 @@ impl<'a> CurveCornerChain2<'a> {
             next_family,
             policy,
         )?;
-        let solutions = try_map_corner_solutions(solutions, |solution| {
-            let (mut previous_cut, mut next_cut) =
-                solution.into_retained_cut_evidence().ok_or_else(|| {
-                    ExactCurveError::blocked(
+        let mut order = ChamferOrder::default();
+        let chains =
+            filter_map_corner_solutions(CurveOperation2::Chamfer, solutions, |solution| {
+                let (mut previous_cut, mut next_cut) =
+                    solution.into_retained_cut_evidence().ok_or_else(|| {
+                        ExactCurveError::blocked(
+                            CurveOperation2::Chamfer,
+                            previous_family,
+                            UncertaintyReason::Unsupported,
+                        )
+                    })?;
+                let mut previous_cut_index = previous_index;
+                let mut next_cut_index = next_index;
+                if previous_has_smooth_run {
+                    match rebind_retained_cusp_run_cut(
+                        self,
+                        previous_index,
+                        previous_index,
+                        true,
+                        true,
+                        &mut previous_cut,
                         CurveOperation2::Chamfer,
-                        previous_family,
-                        UncertaintyReason::Unsupported,
-                    )
-                })?;
-            let mut previous_cut_index = previous_index;
-            let mut next_cut_index = next_index;
-            if previous_has_smooth_run {
-                match rebind_retained_cusp_run_cut(
-                    self,
-                    previous_index,
-                    previous_index,
-                    true,
-                    true,
-                    &mut previous_cut,
-                    CurveOperation2::Chamfer,
-                    policy,
-                )? {
-                    Some(index) => previous_cut_index = index,
-                    None if mode == CurveCornerMode2::TrimOrExtend
-                        && previous_cut.placement == CornerPlacement2::Extension => {}
-                    None => return Ok(None),
+                        policy,
+                    )? {
+                        Some(index) => previous_cut_index = index,
+                        None if mode == CurveCornerMode2::TrimOrExtend
+                            && previous_cut.placement == CornerPlacement2::Extension => {}
+                        None => return Ok(None),
+                    }
                 }
-            }
-            if next_has_smooth_run {
-                match rebind_retained_cusp_run_cut(
-                    self,
-                    next_index,
-                    next_index,
-                    false,
-                    true,
-                    &mut next_cut,
-                    CurveOperation2::Chamfer,
-                    policy,
-                )? {
-                    Some(index) => next_cut_index = index,
-                    None if mode == CurveCornerMode2::TrimOrExtend
-                        && next_cut.placement == CornerPlacement2::Extension => {}
-                    None => return Ok(None),
+                if next_has_smooth_run {
+                    match rebind_retained_cusp_run_cut(
+                        self,
+                        next_index,
+                        next_index,
+                        false,
+                        true,
+                        &mut next_cut,
+                        CurveOperation2::Chamfer,
+                        policy,
+                    )? {
+                        Some(index) => next_cut_index = index,
+                        None if mode == CurveCornerMode2::TrimOrExtend
+                            && next_cut.placement == CornerPlacement2::Extension => {}
+                        None => return Ok(None),
+                    }
                 }
-            }
-            if (previous_has_smooth_run || next_has_smooth_run)
-                && previous_cut_index == next_cut_index
-            {
-                return Ok(None);
-            }
-            self.reconstruct_chamfer(
-                previous_cut_index,
-                next_cut_index,
-                previous_cut,
-                next_cut,
-                previous_retained_arc.as_deref(),
-                next_retained_arc.as_deref(),
-                policy,
-            )
-        })?;
-        Ok(compact_optional_corner_solutions(solutions))
+                if (previous_has_smooth_run || next_has_smooth_run)
+                    && previous_cut_index == next_cut_index
+                {
+                    return Ok(None);
+                }
+                let placements = (previous_cut.placement, next_cut.placement);
+                let chain = self.reconstruct_chamfer(
+                    previous_cut_index,
+                    next_cut_index,
+                    previous_cut,
+                    next_cut,
+                    previous_retained_arc.as_deref(),
+                    next_retained_arc.as_deref(),
+                    policy,
+                )?;
+                order.record(placements.0, placements.1, chain)
+            })?;
+        Ok((chains, order))
     }
 
     /// Replays already selected cuts; contact solving remains with the source
@@ -1145,11 +1153,9 @@ impl<'a> CurveCornerChain2<'a> {
             binding.as_ref(),
             policy,
         )?;
-        Ok(crate::curve::compact_optional_corner_solutions(
-            try_map_corner_solutions(solutions, |solution| {
-                placement.publish(solution, radius, policy)
-            })?,
-        ))
+        filter_map_corner_solutions(CurveOperation2::Fillet, solutions, |solution| {
+            placement.publish(solution, radius, policy)
+        })
     }
 
     /// Reconstruct solved cuts over both complete source domains. A deferred
@@ -4405,7 +4411,8 @@ mod tests {
             })
             .unwrap();
             assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
-            let CurveCornerSolutions2::Unique(chamfered) = outcome.value else {
+            let (solutions, order) = outcome.value;
+            let CurveCornerSolutions2::Unique(chamfered) = order.finish(solutions) else {
                 panic!("the open algebraic setback has one exact solution")
             };
             assert_eq!(chamfered.len(), 3);
@@ -4427,7 +4434,8 @@ mod tests {
             })
             .unwrap();
             assert_eq!(repeated.certainty, crate::CurveCertainty::Certified);
-            let CurveCornerSolutions2::Unique(repeated) = repeated.value else {
+            let (solutions, order) = repeated.value;
+            let CurveCornerSolutions2::Unique(repeated) = order.finish(solutions) else {
                 panic!("a retained open chamfer must accept another exact setback")
             };
             assert_eq!(repeated.len(), 4);

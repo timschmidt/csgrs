@@ -71,9 +71,9 @@ use crate::bezier_topology::exact_polynomial_line_contact_relation_from_directio
 use crate::classify::LineSide;
 use crate::classify::{classified_real_sign, compare_reals, is_zero, real_sign};
 use crate::curve::{
-    CornerPlacement2, CornerTrimCut2, RetainedFilletFrame2, compact_optional_corner_solutions,
-    exact_corner_carrier, solve_exact_chamfer_corner, solve_exact_fillet_corner,
-    try_map_corner_solutions, validate_corner_design_value,
+    ChamferOrder, CornerPlacement2, CornerTrimCut2, RetainedFilletFrame2, exact_corner_carrier,
+    filter_map_corner_solutions, solve_exact_chamfer_corner, solve_exact_fillet_corner,
+    validate_corner_design_value,
 };
 use crate::curve::{RetainedFilletRadialFrame2, resolve_curve_operation};
 use crate::curve_support::CurveSupport2;
@@ -4501,7 +4501,9 @@ impl CurveRegion2 {
     /// and the absence of parallel cusps on the actual replacement range.
     ///
     /// A cancelled or exhausted work scope blocks publication, including a
-    /// no-solution result. Retry in a fresh scope with sufficient resources.
+    /// no-solution result. A refused reservation for contacts or surviving
+    /// candidates reports `StorageUnavailable` and discards the entire set.
+    /// Retry in a fresh scope with sufficient resources.
     pub fn chamfer_loop_vertex_by_setbacks(
         &self,
         loop_index: usize,
@@ -4559,16 +4561,24 @@ impl CurveRegion2 {
             curve_region_edit_error(CurveOperation2::Chamfer, CurveError::InvalidCurveRange)
         })?;
         let chain = CurveCornerChain2::new(boundary.fragments(), true);
-        let solutions = chain.chamfer_vertex_by_setbacks(
+        let (solutions, order) = chain.chamfer_vertex_by_setbacks(
             vertex_index,
             previous_setback,
             next_setback,
             mode,
             policy,
         )?;
-        try_map_corner_solutions(solutions, |fragments| {
-            self.with_corner_chain_replaced(loop_index, fragments, CurveOperation2::Chamfer, policy)
-        })
+        let regions =
+            filter_map_corner_solutions(CurveOperation2::Chamfer, solutions, |fragments| {
+                self.with_corner_chain_replaced(
+                    loop_index,
+                    fragments,
+                    CurveOperation2::Chamfer,
+                    policy,
+                )
+                .map(Some)
+            })?;
+        Ok(order.finish(regions))
     }
 
     /// Solves a boundary-loop circular fillet from an exact radius.
@@ -4584,7 +4594,9 @@ impl CurveRegion2 {
     /// exact or algebraic cuts without endpoint materialization.
     ///
     /// A cancelled or exhausted work scope blocks publication, including a
-    /// no-solution result. Retry in a fresh scope with sufficient resources.
+    /// no-solution result. A refused reservation for contacts or surviving
+    /// candidates reports `StorageUnavailable` and discards the entire set.
+    /// Retry in a fresh scope with sufficient resources.
     pub fn fillet_loop_vertex(
         &self,
         loop_index: usize,
@@ -4632,8 +4644,9 @@ impl CurveRegion2 {
         })?;
         let chain = CurveCornerChain2::new(boundary.fragments(), true);
         let solutions = chain.fillet_vertex(vertex_index, request, mode, policy)?;
-        try_map_corner_solutions(solutions, |fragments| {
+        filter_map_corner_solutions(CurveOperation2::Fillet, solutions, |fragments| {
             self.with_corner_chain_replaced(loop_index, fragments, CurveOperation2::Fillet, policy)
+                .map(Some)
         })
     }
 
