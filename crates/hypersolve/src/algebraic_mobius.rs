@@ -13,6 +13,7 @@ use hyperlimit::{PredicatePolicy, compare_reals};
 use crate::algebraic::sort_reals_with_policy;
 use hyperreal::{Rational, Real};
 
+use crate::PolynomialProofError;
 use crate::algebraic::trim_polynomial;
 use crate::algebraic::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
@@ -20,11 +21,14 @@ use crate::algebraic::{
     reversing_interval_requires_refinement, transform_input_failure,
     validate_algebraic_root_representation, validate_transported_root_image,
 };
+use crate::algebraic_rational_image::polynomial_mul;
+use crate::integer_interpolation::{array_row, reserved_row};
 use crate::root_isolation::{
     ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IsolatedRootInterval,
     IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
     polynomial_vanishes_at_owned_root, refine_isolated_univariate_polynomial_interval,
 };
+use crate::work_budget::check_work;
 
 /// Status for constructing a linear-fractional image of an algebraic root.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -47,7 +51,7 @@ pub enum AlgebraicRootMobiusTransformStatus {
     Undecided,
     /// The enclosing work scope denied a proof step or stopped publication.
     BudgetExhausted,
-    /// Pole or endpoint refinement or image selection could not reserve a row.
+    /// Refinement, homogeneous substitution or image selection could not reserve a row.
     StorageUnavailable,
 }
 
@@ -224,23 +228,45 @@ pub fn transform_algebraic_root_mobius(
         }
     }
 
-    let Some(polynomial_coefficients) = mobius_transformed_polynomial(
+    let polynomial_coefficients = match mobius_transformed_polynomial(
         &root.polynomial_coefficients,
         &numerator_scale,
         &numerator_offset,
         &denominator_scale,
         &denominator_offset,
         policy,
-    ) else {
-        return mobius_report(
-            AlgebraicRootMobiusTransformStatus::Undecided,
-            numerator_scale,
-            numerator_offset,
-            denominator_scale,
-            denominator_offset,
-            None,
-            Some("could not construct transformed polynomial exactly".to_owned()),
-        );
+    ) {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return mobius_report(
+                AlgebraicRootMobiusTransformStatus::Undecided,
+                numerator_scale,
+                numerator_offset,
+                denominator_scale,
+                denominator_offset,
+                None,
+                Some("could not construct transformed polynomial exactly".to_owned()),
+            );
+        }
+        Err(error) => {
+            let status = match error {
+                PolynomialProofError::StorageUnavailable => {
+                    AlgebraicRootMobiusTransformStatus::StorageUnavailable
+                }
+                PolynomialProofError::BudgetExceeded(_) => {
+                    AlgebraicRootMobiusTransformStatus::BudgetExhausted
+                }
+            };
+            return mobius_report(
+                status,
+                numerator_scale,
+                numerator_offset,
+                denominator_scale,
+                denominator_offset,
+                None,
+                None,
+            );
+        }
     };
     let Some(interval) = mobius_transformed_interval(
         &root.interval,
@@ -668,8 +694,14 @@ fn exact_mobius_image(
 /// Each trailing zero in the input contributes a factor of `c*x + d`.
 /// Callers using the result for root finding must retain the original
 /// denominator guard. This formal substitution also accepts singular maps.
-/// Empty input or an undecided coefficient trim returns `None`. Output degree
-/// uses the certified part of the supplied policy.
+/// Empty input or an undecided coefficient trim returns `Ok(None)`. A
+/// nonempty zero polynomial yields one zero coefficient. Only certified
+/// signs may determine the degree, even under the approximate policy.
+///
+/// A refused row or stopped work scope returns [`PolynomialProofError`]
+/// without an alternative expansion or partial output. Work checks poll
+/// between steps without charging refinement units. Scalar arithmetic
+/// and its integer storage have no separate bound here.
 pub fn compose_univariate_polynomial_linear_fractional(
     polynomial: &[Real],
     numerator_scale: &Real,
@@ -677,7 +709,7 @@ pub fn compose_univariate_polynomial_linear_fractional(
     denominator_scale: &Real,
     denominator_offset: &Real,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
     // `mobius_transformed_polynomial` accepts the forward root map
     // `y = (a*x+b)/(c*x+d)` and performs its inverse substitution. Supplying
     // the inverse map here makes that same authority perform the requested
@@ -707,8 +739,12 @@ fn mobius_transformed_polynomial(
     denominator_scale: &Real,
     denominator_offset: &Real,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
-    if polynomial
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
+    check_work()?;
+    if polynomial.is_empty() {
+        return Ok(None);
+    }
+    let row = if polynomial
         .iter()
         .chain([
             numerator_scale,
@@ -718,35 +754,35 @@ fn mobius_transformed_polynomial(
         ])
         .all(|coefficient| coefficient.exact_rational_ref().is_some())
     {
-        return mobius_transformed_polynomial_horner(
+        Some(mobius_transformed_polynomial_horner(
+            polynomial,
+            numerator_scale,
+            numerator_offset,
+            denominator_scale,
+            denominator_offset,
+        )?)
+    } else if let Some(transformed) = mobius_transformed_polynomial_real_horner(
+        polynomial,
+        numerator_scale,
+        numerator_offset,
+        denominator_scale,
+        denominator_offset,
+        policy,
+    )? {
+        Some(transformed)
+    } else {
+        check_work()?;
+        mobius_transformed_polynomial_power_sum(
             polynomial,
             numerator_scale,
             numerator_offset,
             denominator_scale,
             denominator_offset,
             policy,
-        );
-    }
-
-    if let Some(transformed) = mobius_transformed_polynomial_real_horner(
-        polynomial,
-        numerator_scale,
-        numerator_offset,
-        denominator_scale,
-        denominator_offset,
-        policy,
-    ) {
-        return Some(transformed);
-    }
-
-    mobius_transformed_polynomial_power_sum(
-        polynomial,
-        numerator_scale,
-        numerator_offset,
-        denominator_scale,
-        denominator_offset,
-        policy,
-    )
+        )?
+    };
+    check_work()?;
+    Ok(row)
 }
 
 /// Accumulate the inverse numerator and denominator powers by homogeneous
@@ -758,14 +794,15 @@ fn mobius_transformed_polynomial_real_horner(
     denominator_scale: &Real,
     denominator_offset: &Real,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
     let inverse_numerator = (-numerator_offset.clone(), denominator_offset);
     let inverse_denominator = (numerator_scale, -denominator_scale.clone());
-    let mut transformed = Vec::with_capacity(polynomial.len());
-    transformed.push(polynomial.last()?.clone());
-    let mut denominator_power = Vec::with_capacity(polynomial.len());
+    let mut transformed = reserved_row(polynomial.len())?;
+    transformed.push(polynomial.last().expect("nonempty substitution").clone());
+    let mut denominator_power = reserved_row(polynomial.len())?;
     denominator_power.push(Real::one());
     for coefficient in polynomial[..polynomial.len() - 1].iter().rev() {
+        check_work()?;
         real_polynomial_mul_linear_in_place(
             &mut transformed,
             &inverse_numerator.0,
@@ -780,7 +817,7 @@ fn mobius_transformed_polynomial_real_horner(
             *target = target.clone() + coefficient.clone() * basis.clone();
         }
     }
-    trim_polynomial(transformed, policy)
+    Ok(trim_polynomial(transformed, policy))
 }
 
 /// Multiply nonempty ascending coefficients by constant + linear·x. The caller
@@ -805,60 +842,86 @@ fn mobius_transformed_polynomial_power_sum(
     denominator_scale: &Real,
     denominator_offset: &Real,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
-    let degree = polynomial.len().checked_sub(1)?;
-    let inverse_numerator = vec![-numerator_offset.clone(), denominator_offset.clone()];
-    let inverse_denominator = vec![numerator_scale.clone(), -denominator_scale.clone()];
-    let mut transformed = vec![Real::zero(); degree + 1];
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
+    let degree = polynomial.len() - 1;
+    let inverse_numerator = [-numerator_offset.clone(), denominator_offset.clone()];
+    let inverse_denominator = [numerator_scale.clone(), -denominator_scale.clone()];
+    let mut transformed = reserved_row(polynomial.len())?;
+    transformed.resize(polynomial.len(), Real::zero());
     for (power, coefficient) in polynomial.iter().enumerate() {
-        let left = polynomial_pow(&inverse_numerator, power);
-        let right = polynomial_pow(&inverse_denominator, degree - power);
-        let mut term = polynomial_mul(&left, &right);
+        check_work()?;
+        let left = polynomial_pow(&inverse_numerator, power)?;
+        let right = polynomial_pow(&inverse_denominator, degree - power)?;
+        let mut term = polynomial_mul(&left, &right)?;
         for value in &mut term {
             *value = value.clone() * coefficient.clone();
         }
-        polynomial_accumulate(&mut transformed, &term);
+        // Complementary exponents give exactly degree + 1 slots.
+        debug_assert_eq!(term.len(), transformed.len());
+        for (sum, value) in transformed.iter_mut().zip(term) {
+            *sum = sum.clone() + value;
+        }
     }
-    trim_polynomial(transformed, policy)
+    Ok(trim_polynomial(transformed, policy))
 }
 
 /// Perform homogeneous Horner evaluation on rational inputs. A constant inverse
-/// denominator uses a scalar power. Empty or nonrational input gives None.
+/// denominator uses a scalar power. The caller verified a nonempty
+/// rational input and map. Both work rows and the output are fallible.
 fn mobius_transformed_polynomial_horner(
     polynomial: &[Real],
     numerator_scale: &Real,
     numerator_offset: &Real,
     denominator_scale: &Real,
     denominator_offset: &Real,
-    _policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
+) -> Result<Vec<Real>, PolynomialProofError> {
     let inverse_numerator = (
-        -numerator_offset.exact_rational_ref()?,
-        denominator_offset.exact_rational_ref()?,
+        -numerator_offset
+            .exact_rational_ref()
+            .expect("verified rational input"),
+        denominator_offset
+            .exact_rational_ref()
+            .expect("verified rational input"),
     );
     let inverse_denominator = (
-        numerator_scale.exact_rational_ref()?,
-        -denominator_scale.exact_rational_ref()?,
+        numerator_scale
+            .exact_rational_ref()
+            .expect("verified rational input"),
+        -denominator_scale
+            .exact_rational_ref()
+            .expect("verified rational input"),
     );
-    let mut transformed = Vec::with_capacity(polynomial.len());
-    transformed.push(polynomial.last()?.exact_rational_ref()?.clone());
+    let mut transformed = reserved_row(polynomial.len())?;
+    transformed.push(
+        polynomial
+            .last()
+            .expect("nonempty substitution")
+            .exact_rational_ref()
+            .expect("verified rational row")
+            .clone(),
+    );
     if inverse_denominator.1.is_zero() {
         let mut denominator_power = Rational::one();
         for coefficient in polynomial[..polynomial.len() - 1].iter().rev() {
+            check_work()?;
             rational_polynomial_mul_linear_in_place(
                 &mut transformed,
                 &inverse_numerator.0,
                 inverse_numerator.1,
             );
             denominator_power = &denominator_power * inverse_denominator.0;
-            transformed[0] =
-                &transformed[0] + coefficient.exact_rational_ref()? * &denominator_power;
+            transformed[0] = &transformed[0]
+                + coefficient
+                    .exact_rational_ref()
+                    .expect("verified rational input")
+                    * &denominator_power;
         }
-        return Some(trim_rational_polynomial_into_reals(transformed));
+        return trim_rational_polynomial_into_reals(transformed);
     }
-    let mut denominator_power = Vec::with_capacity(polynomial.len());
+    let mut denominator_power = reserved_row(polynomial.len())?;
     denominator_power.push(Rational::one());
     for coefficient in polynomial[..polynomial.len() - 1].iter().rev() {
+        check_work()?;
         rational_polynomial_mul_linear_in_place(
             &mut transformed,
             &inverse_numerator.0,
@@ -869,21 +932,28 @@ fn mobius_transformed_polynomial_horner(
             inverse_denominator.0,
             &inverse_denominator.1,
         );
-        let coefficient = coefficient.exact_rational_ref()?;
+        let coefficient = coefficient
+            .exact_rational_ref()
+            .expect("verified rational input");
         for (target, basis) in transformed.iter_mut().zip(&denominator_power) {
             *target = &*target + coefficient * basis;
         }
     }
-    Some(trim_rational_polynomial_into_reals(transformed))
+    trim_rational_polynomial_into_reals(transformed)
 }
 
 /// Remove high zero coefficients, retaining one for a nonempty zero polynomial,
 /// then embed the remaining rationals as exact scalars.
-fn trim_rational_polynomial_into_reals(mut polynomial: Vec<Rational>) -> Vec<Real> {
+fn trim_rational_polynomial_into_reals(
+    mut polynomial: Vec<Rational>,
+) -> Result<Vec<Real>, PolynomialProofError> {
     while polynomial.len() > 1 && polynomial.last().is_some_and(Rational::is_zero) {
         polynomial.pop();
     }
-    polynomial.into_iter().map(Real::from).collect()
+    check_work()?;
+    let mut row = reserved_row(polynomial.len())?;
+    row.extend(polynomial.into_iter().map(Real::from));
+    Ok(row)
 }
 
 /// Multiply nonempty rational coefficients by a linear factor in descending
@@ -1131,36 +1201,13 @@ fn rational_product_order(left: &Rational, right: &Rational) -> Ordering {
 
 /// Raise a nonempty coefficient vector to an integer power by repeated
 /// convolution. Exponent zero yields the constant polynomial one.
-fn polynomial_pow(base: &[Real], exponent: usize) -> Vec<Real> {
-    let mut result = vec![Real::one()];
+fn polynomial_pow(base: &[Real], exponent: usize) -> Result<Vec<Real>, PolynomialProofError> {
+    let mut result = array_row([Real::one()])?;
     for _ in 0..exponent {
-        result = polynomial_mul(&result, base);
+        check_work()?;
+        result = polynomial_mul(&result, base)?;
     }
-    result
-}
-
-/// Convolve two nonempty ascending coefficient vectors. High zero terms
-/// remain available for homogeneous degree bookkeeping.
-fn polynomial_mul(left: &[Real], right: &[Real]) -> Vec<Real> {
-    let mut product = vec![Real::zero(); left.len() + right.len() - 1];
-    for (left_index, left_coefficient) in left.iter().enumerate() {
-        for (right_index, right_coefficient) in right.iter().enumerate() {
-            let index = left_index + right_index;
-            product[index] =
-                product[index].clone() + left_coefficient.clone() * right_coefficient.clone();
-        }
-    }
-    product
-}
-
-/// Add coefficients by power, extending the accumulator with zeros as needed.
-fn polynomial_accumulate(target: &mut Vec<Real>, term: &[Real]) {
-    if target.len() < term.len() {
-        target.resize(term.len(), Real::zero());
-    }
-    for (index, coefficient) in term.iter().enumerate() {
-        target[index] = target[index].clone() + coefficient.clone();
-    }
+    Ok(result)
 }
 
 /// Retain all four supplied map coefficients with the terminal status, optional
@@ -1722,7 +1769,6 @@ mod tests {
             &numerator_offset,
             &denominator_scale,
             &denominator_offset,
-            PredicatePolicy::APPROXIMATE_512,
         )
         .unwrap();
         let power_sum = mobius_transformed_polynomial_power_sum(
@@ -1733,6 +1779,7 @@ mod tests {
             &denominator_offset,
             PredicatePolicy::APPROXIMATE_512,
         )
+        .unwrap()
         .unwrap();
 
         assert_eq!(horner, power_sum);
@@ -1762,6 +1809,7 @@ mod tests {
             &denominator_offset,
             PredicatePolicy::STRICT,
         )
+        .unwrap()
         .unwrap();
         let power_sum = mobius_transformed_polynomial_power_sum(
             &polynomial,
@@ -1771,6 +1819,7 @@ mod tests {
             &denominator_offset,
             PredicatePolicy::STRICT,
         )
+        .unwrap()
         .unwrap();
 
         assert_eq!(horner.len(), power_sum.len());
@@ -1795,6 +1844,7 @@ mod tests {
             &Real::one(),
             PredicatePolicy::STRICT,
         )
+        .unwrap()
         .unwrap();
 
         assert_eq!(transformed, vec![real(-1), real(4), real(-2)]);
@@ -1840,7 +1890,9 @@ mod tests {
             &real(0),
             &real(1),
             policy,
-        ) {
+        )
+        .unwrap()
+        {
             assert_eq!(coefficients.len(), 2);
             for (actual, expected) in coefficients.iter().zip(&polynomial) {
                 assert_eq!(
@@ -1869,7 +1921,8 @@ mod tests {
                 &real(-1),
                 &real(1),
                 PredicatePolicy::STRICT,
-            );
+            )
+            .unwrap();
             assert_eq!(result, Some(expected));
         }
     }
@@ -1936,7 +1989,7 @@ mod tests {
                 &denominator_scale,
                 &denominator_offset,
                 PredicatePolicy::STRICT,
-            );
+            ).unwrap();
             let power_sum = mobius_transformed_polynomial_power_sum(
                 &polynomial,
                 &numerator_scale,
@@ -1944,7 +1997,7 @@ mod tests {
                 &denominator_scale,
                 &denominator_offset,
                 PredicatePolicy::STRICT,
-            );
+            ).unwrap();
 
             prop_assert!(horner.is_some());
             prop_assert!(power_sum.is_some());
@@ -1983,7 +2036,6 @@ mod tests {
                 &numerator_offset,
                 &denominator_scale,
                 &denominator_offset,
-                PredicatePolicy::APPROXIMATE_512,
             );
             let power_sum = mobius_transformed_polynomial_power_sum(
                 &polynomial,
@@ -1992,9 +2044,9 @@ mod tests {
                 &denominator_scale,
                 &denominator_offset,
                 PredicatePolicy::APPROXIMATE_512,
-            );
+            ).unwrap();
 
-            prop_assert_eq!(horner, power_sum);
+            prop_assert_eq!(Some(horner.unwrap()), power_sum);
         }
 
         /// Check invertible, pole-free integer-root images against direct division and their canonical linear equations.

@@ -65143,6 +65143,101 @@ Local evidence branch `rustdoc-root-replay-20261227` at
 `docs/evidence/2026-12-27-root-replay`
 (106 files, 1,048,494 bytes, digest `e068db4a4dcfe58b49839a928b382678392b7f8e1d8d3a64c1d85b022db50834`).
 
+## Homogeneous composition and preview (27 December 2026)
+
+Reviewed Hypersolve substitution and Hypercurve parameter and image
+publication against `7d8d1c1de` under P4, P6, P8–11, P14–15, P18–20
+and P35–37. The inputs include ascending finite coefficient rows,
+represented algebraic roots, affine and fractional maps, open incident
+rays and rational Bézier images on shared parameter handles.
+
+- Checked rational and symbolic Horner steps, fallback powers, root
+  transport and report construction in
+  `crates/hypersolve/src/algebraic_mobius.rs`. A supplied high zero
+  still contributes to homogeneous degree. Even a singular substitution
+  has a formal polynomial image. Only a selected root queries the
+  fraction's domain. An unresolved trim can try another expansion.
+  A denied work scope or refused row cannot. Work polling charges
+  no refinement units and imposes no scalar memory bound. Reviewed
+  the shared ascending convolution in
+  `crates/hypersolve/src/algebraic_rational_image.rs`, including
+  empty factors, output length and the two error conversions.
+- Read the new tests throughout
+  `crates/hypersolve/tests/tensor_sign_storage/mobius.rs` and
+  checked the allocator and module wiring in
+  `crates/hypersolve/tests/tensor_sign_storage.rs`. Refusing a
+  three-rational row for the constant fraction (x+1)/(x+1) aborted
+  on the parent. The revised code reports unavailable storage and
+  retries to −(x+1)² for the source t²−2. Tested both symbolic rows,
+  the selected positive reciprocal of the sixth root of two and
+  preservation of the first denial even on empty input.
+- Reviewed the composition sweep in
+  `crates/hypersolve/examples/perf_atlas.rs` and its completion
+  control in `crates/hypersolve/examples/perf_atlas/tests.rs`.
+  The existing polynomial outcome adapter distinguishes a produced
+  zero row, a declined degree and a typed refusal. Verified the
+  caller transition in `docs/MIGRATIONS.md` and both changelogs.
+- In `crates/hypercurve/src/bezier_parameter.rs`, traced the four map
+  coefficients, original denominator, traversal sign and open ray
+  bounds. Reused the matched explicit and principal policy scope in
+  `crates/hypercurve/src/policy.rs`. It brackets publication with
+  work checks and suspends preview while preserving enclosing
+  observations. Matched direct callers including the subcurve
+  weight in `crates/hypercurve/src/rational_bezier_general.rs`.
+- In `crates/hypercurve/src/bezier_parameter/conversion_tests/root_owners.rs`
+  reproduced a nonconstant chart mapping to zero and identity success
+  after refusal. Preview also returned an empty list for a root at
+  2⁻¹²⁰⁰ on the positive ray. Tested both orientations, both preview
+  policies, ordinary and square-free isolation and return to preview.
+  The affine denominator uses a scalar. Only the varying denominator
+  requires a second rational row. Refusing the actual rows blocks
+  both public maps and retry produces the expected sixth-degree equations.
+- Reviewed conic power conversion, point and jet lookup, retention
+  and cycle avoidance in `crates/hypercurve/src/bezier_algebraic_image.rs`
+  and the corresponding general rational paths. The tests in
+  `crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs`
+  reproduced a 144-byte allocation abort and all four cache writes
+  from preview. Refusing each basis row now blocks a point or jet.
+  After retry, (2t²,4t²) at the positive root of 2t²−1 gives (1,2)
+  and second derivative (4,8). Preview can read a strict cache hit
+  with zero work. This fixture establishes the publication rule,
+  without claiming that every preview value differs from its strict image.
+
+The [tradeoff record](feature-tradeoffs.md#homogeneous-composition-and-preview-27-december-2026)
+covers 20 paired composition cases. Output, dispatch and requested
+allocation totals matched. Short symbolic inputs cost up to 5.54%
+more in the paired medians. The previously recorded 31 integer digit
+allocation aborts remain open.
+
+- Passed both crates' formatting and all-feature all-target Clippy.
+  Native selections passed 69 solver unit tests, 249 integrations,
+  15 atlas tests, 468 curve unit tests, 103 curve integrations and
+  44 doctests. Rust 1.95 and WASI each passed 119 overlapping
+  cases. All-feature downstream checking reached csgrs with the
+  existing unused manifest dependencies `csgrs-wasm-docs` and
+  `doc-image-embed`. Passed 13 Hyperbrep and three SVG replay tests.
+  Full CI was waived.
+- Public and private library documentation passed field, link and
+  derived checks. The test builds accounted for all
+  22 Hypersolve and 114 Hypercurve source files absent from the
+  ordinary inventories. The two atlas examples initially shared a
+  test output directory. Isolating the Hypersolve example resolved
+  those mixed links. All 89 pages of its test build passed.
+- Native expansions matched 4,398 documented tests across both
+  libraries, storage integration and atlas. Removing the 11 new test
+  comments from temporary expansions exposed exactly those omissions.
+  Minimum compiler and WASI expansions matched 4,255 and 4,373
+  documented tests across the two libraries and storage suite.
+  Verified 1,246 local declarations, 1,787 inner module comments,
+  three README inclusions and 115 integration digests. Refreshed six
+  lexical inventory blocks. These inventories do not establish a
+  repository-wide semantic review.
+
+Local evidence branch `rustdoc-root-images-20261227` at
+`96a31f08e9992e9c04d85b7235408067b68d680e` retains
+`docs/evidence/2026-12-27-root-images`
+(103 files, 947,794 bytes, digest `0cdeb755593f9ebb74c31bef2ca10e5f77357ad3ef90b5a9f32da3526ac4f703`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65168,12 +65263,13 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [scalar reconstruction and preview](#scalar-reconstruction-and-preview-27-december-2026)
-into projective and incident-ray scalar transfers and cached native
-coordinate images. Check preview-only decisions on shared selections
-across nested policies. Trace fallible digit storage for the derivative,
-common scales and basis conversion without regressing wide division.
-Check Hypersolve’s ordered-field subdivision and fallback buffers.
+Follow [homogeneous composition and preview](#homogeneous-composition-and-preview-27-december-2026)
+into projective weight restriction, cold point and jet reductions,
+retained coordinate replay, and preview comparisons at unit-interval
+endpoints. Probe power-sum fallback allocation independently of
+Horner. Trace fallible digit storage for the derivative, common scales
+and basis conversion without regressing wide division. Check
+Hypersolve’s ordered-field subdivision and fallback buffers.
 Revisit [source root multiplicity](#source-root-multiplicity-27-december-2026)
 for batches that retain only part of a deflated polynomial.
 Measure the generic GCD on restricted batches with symbolic

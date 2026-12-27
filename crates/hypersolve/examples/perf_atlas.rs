@@ -1352,14 +1352,14 @@ fn polynomial_algebra(atlas: &mut Atlas) {
             &degrees,
             |m, rng| poly(kind, m as usize, rng),
             |p| {
-                compose_univariate_polynomial_linear_fractional(
+                polynomial_outcome(compose_univariate_polynomial_linear_fractional(
                     p,
                     &int(3),
                     &int(1),
                     &int(2),
                     &int(5),
                     POLICY,
-                )
+                ))
             },
         );
     }

@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Homogeneous composition and preview (27 December 2026)
+
+**Keep fallible substitution and preview isolation.** The
+[regressions](rustdoc-audit.md#homogeneous-composition-and-preview-27-december-2026)
+cover two allocator aborts, a lost ray root, collapsed chart orientation
+and publication after denial. Preview no longer writes shared rational
+point or derivative images, so a later exact query may repeat work.
+
+Against `7d8d1c1de`, eight alternating release pairs on CPU 15
+measured 101 samples per input. Each sample averaged three complete
+calls including output destruction. The maps were `(3x + 1)/(cx + 5)`.
+The table gives median paired changes in elapsed time.
+
+| Input coefficients | c = 0 STRICT | c = 0 APPROXIMATE_512 | c = 2 STRICT | c = 2 APPROXIMATE_512 |
+| --- | ---: | ---: | ---: | ---: |
+| 3 rational | +1.93% | +1.93% | +1.89% | +2.08% |
+| 9 rational | +0.04% | −0.11% | +0.17% | +0.27% |
+| 24 rational | −0.56% | −0.42% | −0.44% | −0.32% |
+| 4 including √2 | +5.07% | +5.54% | +4.09% | +3.91% |
+| 8 including √2 | +1.92% | +2.07% | +2.59% | +2.67% |
+
+All 20 cases matched in output, recorded dispatch, allocation count
+and total requested bytes. The development probe grew from 2,918,504
+to 2,932,272 bytes. These measurements cover composition alone.
+They exclude shipped sizes, peak memory, fallback timing and the
+cost of rebuilding a preview image. Recheck small symbolic inputs
+at phase close while retaining work polls and typed storage failure.
+
 ### Scalar reconstruction and preview (27 December 2026)
 
 **Keep the cache and candidate storage fixes.** Against `08320cb03`,

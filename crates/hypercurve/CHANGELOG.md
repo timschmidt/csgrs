@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve chart orientation and open incident-ray membership when
+  preview rounds a nonzero value to zero. Preview can read certified
+  rational point and derivative images without populating their caches.
+- Propagate refusal of homogeneous substitution and conic coefficient
+  rows. A denied scope blocks even an identity parameter map.
 - Preview equality, sign tests and scalar searches leave shared
   scalar witnesses and search results unchanged. A bracket with
   symbolic bounds no longer prevents rational reconstruction after

@@ -1101,9 +1101,9 @@ impl<T> PolicyEvaluationCache<T> {
 /// Evaluate one publishable carrier fact under its requested predicate policy.
 /// The stored slots can retain a certified proof or an observed terminal fallback.
 /// Both the explicit context and nested principal queries must exclude preview signs.
-fn evaluate_carrier_fact<T, E>(
+pub(crate) fn evaluate_carrier_fact<T, E>(
     context: &CurveContext,
-    evaluate: &mut impl FnMut(&CurveContext) -> Result<Classification<T>, E>,
+    evaluate: impl FnOnce(&CurveContext) -> Result<Classification<T>, E>,
 ) -> Result<Classification<T>, E> {
     decided!(decided_after_work(()), Ok);
     evaluate_without_preview(context, evaluate).map(classification_after_work)

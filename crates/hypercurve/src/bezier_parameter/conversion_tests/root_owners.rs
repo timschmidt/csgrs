@@ -543,3 +543,126 @@ fn preview_linear_sign_leaves_scalar_unset() {
     assert_eq!(sign(), RealSign::Zero);
     assert_eq!(root.scalar(), Some(&exact));
 }
+
+/// Even when binary64 rounds a nonzero scale to zero, the forward
+/// map must retain its orientation and must not turn into a constant.
+#[test]
+fn preview_keeps_chart_orientation_below_binary64_range() {
+    let source = BezierParameter2::Algebraic(sqrt_half_parameter());
+    let tiny = r!(2).powi_i64(-1200).unwrap();
+    for preview in [
+        crate::CurvePreviewOptions::try_strict(0.0, 0.0).unwrap(),
+        crate::CurvePreviewOptions::try_approximate_512(0.0, 0.0).unwrap(),
+    ] {
+        for scale in [tiny.clone(), -&tiny] {
+            let numerator = [r!(0), scale.clone()];
+            let denominator = [r!(1), r!(1)];
+            let expected = source.projective_image(&numerator, &denominator).unwrap();
+            assert!(matches!(expected, BezierParameter2::Algebraic(_)));
+            let affine = source.affine_image(&scale, &r!(0)).unwrap();
+            preview.evaluate(|| {
+                let policy = crate::policy::principal_context();
+                assert_eq!(real_sign(&scale, &policy), Some(RealSign::Zero));
+                assert_eq!(
+                    source.projective_image(&numerator, &denominator).unwrap(),
+                    expected
+                );
+                assert_eq!(source.affine_image(&scale, &r!(0)).unwrap(), affine);
+                assert_eq!(real_sign(&scale, &policy), Some(RealSign::Zero));
+            });
+        }
+    }
+}
+
+/// An enclosing work refusal applies even to the identity chart and
+/// exact inputs. It must precede any decision about poles or scale.
+#[test]
+fn denied_chart_cannot_publish_a_parameter() {
+    for root in [
+        BezierParameter2::Exact(r!(1 / 2)),
+        BezierParameter2::Algebraic(sqrt_half_parameter()),
+    ] {
+        let identity = [r!(0), r!(1)];
+        let one = [r!(1), r!(0)];
+        let affine = || root.affine_image(&r!(1), &r!(0));
+        let projective = || root.projective_image(&identity, &one);
+        crate::test_support::after_denial(|| {
+            blocked(affine(), BudgetExhausted);
+            blocked(projective(), BudgetExhausted);
+        });
+        assert_eq!(affine().unwrap(), root);
+        assert_eq!(projective().unwrap(), root);
+    }
+}
+
+/// Homogeneous Horner refusal must reach the public result. On retry
+/// y = 2x satisfies y⁶ = 128 and y = 1/x satisfies 2y⁶ = 1.
+#[test]
+fn chart_coefficient_refusal_retries() {
+    use crate::bezier_offset::refuse_matching_row;
+    let root = BezierParameter2::Algebraic(strict_parameter(
+        vec![r!(-2), r!(0), r!(0), r!(0), r!(0), r!(0), r!(1)],
+        r!(1),
+        r!(2),
+    ));
+    let affine = || root.affine_image(&r!(2), &r!(0));
+    let reciprocal = || root.projective_image(&[r!(1), r!(0)], &[r!(0), r!(1)]);
+    // Only a varying denominator needs its own rational power row.
+    for failure in [
+        refuse_matching_row::<hyperreal::Rational, _>(7, 0, affine),
+        refuse_matching_row::<Real, _>(7, 0, affine),
+        refuse_matching_row::<Real, _>(7, 0, reciprocal),
+    ] {
+        blocked(failure, StorageUnavailable);
+    }
+    for skip in 0..2 {
+        blocked(
+            refuse_matching_row::<hyperreal::Rational, _>(7, skip, reciprocal),
+            StorageUnavailable,
+        );
+    }
+    for (result, constant, leading) in [(affine(), r!(-128), r!(1)), (reciprocal(), r!(1), r!(-2))]
+    {
+        let BezierParameter2::Algebraic(image) = result.unwrap() else {
+            panic!("lost the sixth-root selection");
+        };
+        assert_eq!(
+            image.polynomial().coefficients(),
+            &[constant, r!(0), r!(0), r!(0), r!(0), r!(0), leading]
+        );
+    }
+}
+
+/// A representable positive root remains inside the open incident ray
+/// even when binary64 cannot distinguish it from the excluded anchor.
+#[test]
+fn preview_preserves_incident_ray_membership() {
+    let tiny = r!(2).powi_i64(-1200).unwrap();
+    for (root, direction) in [
+        (tiny.clone(), BezierParameterRayDirection2::Increasing),
+        (-tiny, BezierParameterRayDirection2::Decreasing),
+    ] {
+        let polynomial =
+            BezierParameterPolynomial::try_new_power_basis(vec![-&root, r!(1)]).unwrap();
+        let isolate = || polynomial.isolate_incident_ray_roots(&r!(0), direction);
+        let expected = vec![BezierParameter2::Exact(root)];
+        assert_eq!(isolate().unwrap(), expected);
+        for preview in [
+            crate::CurvePreviewOptions::try_strict(0.0, 0.0).unwrap(),
+            crate::CurvePreviewOptions::try_approximate_512(0.0, 0.0).unwrap(),
+        ] {
+            preview.evaluate(|| {
+                assert_eq!(isolate().unwrap(), expected);
+                let policy = crate::policy::principal_context();
+                assert_eq!(
+                    decided_ok(polynomial.isolate_square_free_incident_ray_roots(
+                        &r!(0),
+                        direction,
+                        &policy
+                    )),
+                    expected
+                );
+            });
+        }
+    }
+}

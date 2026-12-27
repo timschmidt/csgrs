@@ -2351,6 +2351,8 @@ impl RationalBezier2 {
     /// parameter interval. A proved pole returns a boundary blocker; an
     /// unresolved denominator preserves its predicate reason without creating
     /// an affine point image.
+    /// Only fully transformed images computed outside edge preview are
+    /// stored on the parameter. Preview may read an existing exact entry.
     pub(crate) fn point_at_algebraic_parameter(
         &self,
         parameter: &crate::BezierAlgebraicParameter2,
@@ -2370,6 +2372,7 @@ impl RationalBezier2 {
         )?;
         decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(image) = &image
+            && !policy.is_edge_preview()
             && image.status() == crate::BezierAlgebraicImageStatus::Transformed
         {
             // Retained expressions own this parameter, so storing them here
@@ -2389,6 +2392,8 @@ impl RationalBezier2 {
     /// constructed in one quotient-recurrence pass, reusing each preceding
     /// numerator and denominator power rather than rebuilding lower-order
     /// derivatives. An order-`k` coordinate is represented as `A_k/D^(k+1)`.
+    /// Only fully transformed images computed outside edge preview are
+    /// stored on the parameter. Preview may read an existing exact entry.
     pub(crate) fn derivatives_at_algebraic_parameter(
         &self,
         parameter: &crate::BezierAlgebraicParameter2,
@@ -2413,6 +2418,7 @@ impl RationalBezier2 {
         )?;
         decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(images) = &images
+            && !policy.is_edge_preview()
             && images
                 .iter()
                 .all(|image| image.status() == crate::BezierAlgebraicImageStatus::Transformed)
@@ -3378,7 +3384,7 @@ impl RationalBezier2 {
                 &Real::zero(),
                 &Real::one(),
                 policy.predicate_policy(),
-            ) {
+            )? {
                 Some(coefficients) => coefficients,
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             };

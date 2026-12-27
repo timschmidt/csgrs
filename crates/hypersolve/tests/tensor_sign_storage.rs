@@ -8555,3 +8555,7 @@ fn affine_restriction_storage_and_retry() {
         assert_eq!(result.coefficients[index], [expected, ints(&[0; 7])]);
     }
 }
+
+/// Homogeneous composition and reciprocal root selection under row refusal.
+#[path = "tensor_sign_storage/mobius.rs"]
+mod mobius;

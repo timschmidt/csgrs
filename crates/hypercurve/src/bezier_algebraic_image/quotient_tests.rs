@@ -388,3 +388,64 @@ fn retained_velocity_needs_a_shared_scalar_parameter() {
         }
     }
 }
+
+/// A preview may consume a certified point or jet. Its own decisions
+/// must never populate either persistent parameter cache.
+#[test]
+fn preview_cannot_seed_coordinate_caches() {
+    for preview in [
+        crate::CurvePreviewOptions::try_strict(0.0, 0.0).unwrap(),
+        crate::CurvePreviewOptions::try_approximate_512(0.0, 0.0).unwrap(),
+    ] {
+        let conic = quadratic();
+        let general = RationalBezier2::from(conic.clone());
+        let root = sqrt_half_parameter();
+        let evaluate = |policy: &CurveContext| {
+            decided_ok(conic.point_at_algebraic_parameter(&root, policy));
+            decided_ok(general.point_at_algebraic_parameter(&root, policy));
+            decided_ok(conic.derivatives_at_algebraic_parameter(&root, 2, policy));
+            decided_ok(general.derivatives_at_algebraic_parameter(&root, 2, policy));
+        };
+        let cached = || {
+            [
+                root.cached_rational_quadratic_point_image(&conic).is_some(),
+                root.cached_rational_bezier_point_image(&general).is_some(),
+                decided(root.cached_rational_quadratic_derivative_images(&conic, 2)).is_some(),
+                decided(root.cached_rational_bezier_derivative_images(&general, 2)).is_some(),
+            ]
+        };
+        let render = || preview.evaluate(|| evaluate(&crate::policy::principal_context()));
+        render();
+        assert_eq!(cached(), [false; 4]);
+        evaluate(&CurveContext::STRICT);
+        assert_eq!(cached(), [true; 4]);
+        with_budget(WorkBudget::ZERO, render).result.unwrap();
+    }
+}
+
+/// Refuse each numerator and the shared denominator before either the
+/// affine projection or a derivative can publish a partial conic.
+#[test]
+fn conic_power_rows_retry() {
+    use crate::bezier_offset::refuse_matching_row;
+    let conic = quadratic();
+    let root = sqrt_half_parameter();
+    let policy = CurveContext::STRICT;
+    let point = || conic.point_at_algebraic_parameter(&root, &policy);
+    let jet = || conic.derivatives_at_algebraic_parameter(&root, 2, &policy);
+    for skip in 0..3 {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(3, skip, point),
+            Ok(Classification::Uncertain(StorageUnavailable))
+        );
+        assert_eq!(
+            refuse_matching_row::<Real, _>(3, skip, jet),
+            Ok(Classification::Uncertain(StorageUnavailable))
+        );
+    }
+    assert_eq!(decided_ok(point()).exact_point(&policy), Some(pt!(1, 2)));
+    assert_eq!(
+        decided_ok(decided_ok(jet())[1].scalar_vector_witness(&policy)),
+        Some((r!(4), r!(8)))
+    );
+}

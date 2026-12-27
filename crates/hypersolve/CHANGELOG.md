@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle the outer `PolynomialProofError` from
+  `compose_univariate_polynomial_linear_fractional`. A denied work
+  scope or unavailable coefficient row also blocks a Möbius root
+  transform. Neither failure permits another expansion.
 - Handle `TryReserveError` from `polynomial_restrict_to_interval`
   and `trivariate_restrict_to_box_bounds`. Both use in-place
   affine Horner steps and retain zero high powers.

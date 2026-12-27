@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Homogeneous polynomial composition (2026-12-27)
+
+Handle the outer `Result` from Hypersolve’s
+`compose_univariate_polynomial_linear_fractional`. Propagate
+`PolynomialProofError::BudgetExceeded` with its original receipt or
+`PolynomialProofError::StorageUnavailable` before inspecting the
+optional row. Hypercurve now propagates either failure at all four
+call sites. The performance atlas counts only a produced row.
+
+`Ok(None)` means the input was empty or the degree remained
+undecided. A nonempty zero polynomial gives `Ok(Some(vec![Real::zero()]))`.
+For a row of length `n + 1`, composition clears the denominator
+to power `n`, including any high zero coefficients in that count.
+Keep the original denominator guard when selecting roots. For
+example, substituting `(x + 1)/(x + 1)` into `t² − 2` gives
+`−(x + 1)²`, whose only zero is excluded from the fraction’s domain.
+
 ## Rational denominator clearing (2026-12-27)
 
 Keep the slice of references alive while consuming

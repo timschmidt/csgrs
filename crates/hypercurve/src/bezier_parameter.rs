@@ -851,8 +851,11 @@ impl BezierParameterPolynomial {
     /// value also retains it when a strict singleton bracket can be recovered.
     /// Otherwise the represented scalar is returned, as for rational values.
     /// A denied work scope blocks the whole list, including an empty result.
-    /// Refusal to copy an isolated root's defining polynomial also blocks
+    /// A refused composition row or source polynomial copy also blocks
     /// the list. A represented scalar cannot replace that lost evidence.
+    /// Preview rounding is suspended for substitution, root isolation
+    /// and open-endpoint comparisons. The requested predicate policy
+    /// still governs isolation and its certainty observations.
     pub fn isolate_incident_ray_roots(
         &self,
         anchor: &Real,
@@ -907,55 +910,57 @@ impl BezierParameterPolynomial {
         square_free: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
-        decided!(crate::policy::decided_after_work(()), Ok);
-        let signed_unit = match direction {
-            BezierParameterRayDirection2::Decreasing => -Real::one(),
-            BezierParameterRayDirection2::Increasing => Real::one(),
-        };
-        let numerator_scale = &signed_unit - anchor;
-        let transformed = match compose_univariate_polynomial_linear_fractional(
-            &self.coefficients,
-            &numerator_scale,
-            anchor,
-            &-Real::one(),
-            &Real::one(),
-            policy.predicate_policy(),
-        ) {
-            Some(transformed) => transformed,
-            None => {
-                return Ok(crate::policy::classification_after_work(
-                    Classification::Uncertain(UncertaintyReason::RealSign),
-                ));
+        crate::policy::evaluate_carrier_fact(policy, |policy| {
+            let signed_unit = match direction {
+                BezierParameterRayDirection2::Decreasing => -Real::one(),
+                BezierParameterRayDirection2::Increasing => Real::one(),
+            };
+            let numerator_scale = &signed_unit - anchor;
+            let transformed = match compose_univariate_polynomial_linear_fractional(
+                &self.coefficients,
+                &numerator_scale,
+                anchor,
+                &-Real::one(),
+                &Real::one(),
+                policy.predicate_policy(),
+            )? {
+                Some(transformed) => transformed,
+                None => {
+                    return Ok(crate::policy::classification_after_work(
+                        Classification::Uncertain(UncertaintyReason::RealSign),
+                    ));
+                }
+            };
+            let transformed = decided!(
+                Self::try_new_power_basis_with_policy(transformed, policy)?,
+                Ok
+            );
+            let compact_roots = match if square_free {
+                transformed.isolate_square_free_unit_interval_roots(policy)?
+            } else {
+                transformed.isolate_unit_interval_roots_with_policy(policy)?
+            } {
+                Classification::Decided(roots) => roots,
+                Classification::Uncertain(reason) => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+            };
+            let zero = BezierParameter2::Exact(Real::zero());
+            let one = BezierParameter2::Exact(Real::one());
+            let mut roots = decided!(crate::storage::workspace(compact_roots.len()), Ok);
+            for compact in compact_roots {
+                let after_zero =
+                    decided!(compact.cmp_by_refinement_with_policy(&zero, policy)?, Ok);
+                let before_one = decided!(compact.cmp_by_refinement_with_policy(&one, policy)?, Ok);
+                if after_zero != Ordering::Greater || before_one != Ordering::Less {
+                    continue;
+                }
+                roots.push(map_compact_incident_ray_root(
+                    self, compact, anchor, direction,
+                )?);
             }
-        };
-        let transformed = decided!(
-            Self::try_new_power_basis_with_policy(transformed, policy)?,
-            Ok
-        );
-        let compact_roots = match if square_free {
-            transformed.isolate_square_free_unit_interval_roots(policy)?
-        } else {
-            transformed.isolate_unit_interval_roots_with_policy(policy)?
-        } {
-            Classification::Decided(roots) => roots,
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
-        let zero = BezierParameter2::Exact(Real::zero());
-        let one = BezierParameter2::Exact(Real::one());
-        let mut roots = decided!(crate::storage::workspace(compact_roots.len()), Ok);
-        for compact in compact_roots {
-            let after_zero = decided!(compact.cmp_by_refinement_with_policy(&zero, policy)?, Ok);
-            let before_one = decided!(compact.cmp_by_refinement_with_policy(&one, policy)?, Ok);
-            if after_zero != Ordering::Greater || before_one != Ordering::Less {
-                continue;
-            }
-            roots.push(map_compact_incident_ray_root(
-                self, compact, anchor, direction,
-            )?);
-        }
-        Ok(crate::policy::decided_after_work(roots))
+            Ok(Classification::Decided(roots))
+        })
     }
 
     /// Returns whether this polynomial changes sign at a certified root.
@@ -2148,9 +2153,10 @@ impl BezierParameter2 {
     /// its defining relation, isolator and source identity without requiring
     /// a stored scalar. Negative scales reverse the isolator endpoints.
     /// The scale must be certified nonzero under strict predicates, even in
-    /// a provisional evaluation scope; zero or unresolved scales return an
-    /// error. Refused chart or root storage blocks a new selection.
-    /// The identity chart reuses the existing handle.
+    /// a provisional or preview scope. Zero or unresolved scales return an
+    /// error. A refused substitution row, chart or root blocks selection.
+    /// A denied operation blocks even the identity, which otherwise
+    /// reuses the existing handle.
     pub fn affine_image(&self, scale: &Real, offset: &Real) -> crate::ExactCurveResult<Self> {
         self.affine_image_unbounded(scale, offset, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -2175,59 +2181,60 @@ impl BezierParameter2 {
         // An affine chart is retained construction evidence. Even when the
         // caller permits terminal 512-bit equality, its orientation and
         // transformed polynomial must be selected under STRICT.
-        let strict = policy.strict_counterpart();
-        let scale_sign = match real_sign(scale, &strict) {
-            Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-            Some(RealSign::Zero) => return Err(CurveError::InvalidBezierRange),
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
-        if scale == &Real::one() && offset.zero_status() == hyperreal::ZeroKnowledge::Zero {
-            return Ok(Classification::Decided(self.clone()));
-        }
-        let parameter = match self {
-            Self::Exact(parameter) => {
-                return Ok(Classification::Decided(Self::Exact(
-                    scale * parameter + offset,
-                )));
+        crate::policy::evaluate_carrier_fact(&policy.strict_counterpart(), |strict| {
+            let scale_sign = match real_sign(scale, strict) {
+                Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
+                Some(RealSign::Zero) => return Err(CurveError::InvalidBezierRange),
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            };
+            if scale == &Real::one() && offset.zero_status() == hyperreal::ZeroKnowledge::Zero {
+                return Ok(Classification::Decided(self.clone()));
             }
-            Self::Algebraic(parameter) => parameter,
-        };
-        let coefficients = match compose_univariate_polynomial_linear_fractional(
-            parameter.polynomial().coefficients(),
-            &Real::one(),
-            &-offset.clone(),
-            &Real::zero(),
-            scale,
-            strict.predicate_policy(),
-        ) {
-            Some(coefficients) => coefficients,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
-        let polynomial = decided!(
-            BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, &strict,)?,
-            Ok
-        );
-        let first = scale * parameter.interval().start() + offset;
-        let second = scale * parameter.interval().end() + offset;
-        let interval = match scale_sign {
-            RealSign::Positive => BezierParameterInterval {
-                start: first,
-                end: second,
-            },
-            RealSign::Negative => BezierParameterInterval {
-                start: second,
-                end: first,
-            },
-            RealSign::Zero => unreachable!(),
-        };
-        let mapped = BezierAlgebraicParameter2::from_certified_projective_image(
-            polynomial,
-            interval,
-            parameter,
-            [offset.clone(), scale.clone()],
-            [Real::one(), Real::zero()],
-        )?;
-        Ok(Classification::Decided(Self::Algebraic(mapped)))
+            let parameter = match self {
+                Self::Exact(parameter) => {
+                    return Ok(Classification::Decided(Self::Exact(
+                        scale * parameter + offset,
+                    )));
+                }
+                Self::Algebraic(parameter) => parameter,
+            };
+            let coefficients = match compose_univariate_polynomial_linear_fractional(
+                parameter.polynomial().coefficients(),
+                &Real::one(),
+                &-offset.clone(),
+                &Real::zero(),
+                scale,
+                strict.predicate_policy(),
+            )? {
+                Some(coefficients) => coefficients,
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            };
+            let polynomial = decided!(
+                BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, strict,)?,
+                Ok
+            );
+            let first = scale * parameter.interval().start() + offset;
+            let second = scale * parameter.interval().end() + offset;
+            let interval = match scale_sign {
+                RealSign::Positive => BezierParameterInterval {
+                    start: first,
+                    end: second,
+                },
+                RealSign::Negative => BezierParameterInterval {
+                    start: second,
+                    end: first,
+                },
+                RealSign::Zero => unreachable!(),
+            };
+            let mapped = BezierAlgebraicParameter2::from_certified_projective_image(
+                polynomial,
+                interval,
+                parameter,
+                [offset.clone(), scale.clone()],
+                [Real::one(), Real::zero()],
+            )?;
+            Ok(Classification::Decided(Self::Algebraic(mapped)))
+        })
     }
 
     /// Applies a finite projective image while retaining selected-root evidence.
@@ -2236,8 +2243,9 @@ impl BezierParameter2 {
     /// certified nonzero at this parameter; a pole or unresolved proof returns
     /// a typed error. This check also applies to constant ratios. Each midpoint
     /// used to separate a coprime denominator from the selected root consumes
-    /// a shared root refinement. A denied refinement or a refused root
-    /// or chart owner blocks the image.
+    /// a shared root refinement. A denied scope or a refused coefficient
+    /// row, root or chart owner blocks the image. Determinant and pole
+    /// decisions exclude preview rounding and terminal approximation.
     /// A constant image may return an exact scalar. No cached root-count or
     /// sign claim supplied by a caller is accepted.
     pub fn projective_image(
@@ -2267,101 +2275,110 @@ impl BezierParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         policy.strict_predicate_pass(|| {
-            match signed_coefficients_at_parameter(denominator, self, policy)? {
-                Classification::Decided(RealSign::Zero) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-                }
-                Classification::Decided(_) => {}
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            }
-            let map = |value: &Real| -> CurveResult<Real> {
-                ((&numerator[0] + &numerator[1] * value)
-                    / (&denominator[0] + &denominator[1] * value))
-                    .map_err(CurveError::from)
-            };
-            if let Self::Exact(value) = self {
-                return Ok(Classification::Decided(Self::Exact(map(value)?)));
-            }
-            let determinant = &numerator[1] * &denominator[0] - &numerator[0] * &denominator[1];
-            let orientation = match real_sign(&determinant, policy) {
-                Some(RealSign::Zero) => {
-                    for index in [0, 1] {
-                        if matches!(
-                            real_sign(&denominator[index], policy),
-                            Some(RealSign::Positive | RealSign::Negative)
-                        ) {
-                            return Ok(Classification::Decided(Self::Exact(
-                                (&numerator[index] / &denominator[index])?,
-                            )));
-                        }
+            crate::policy::evaluate_carrier_fact(policy, |policy| {
+                match signed_coefficients_at_parameter(denominator, self, policy)? {
+                    Classification::Decided(RealSign::Zero) => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                     }
-                    return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+                    Classification::Decided(_) => {}
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
-                Some(sign) => sign,
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-            };
-            if denominator[1].zero_status() == hyperreal::ZeroKnowledge::Zero {
-                return self.affine_image_unbounded(
-                    &(&numerator[1] / &denominator[0])?,
-                    &(&numerator[0] / &denominator[0])?,
-                    policy,
-                );
-            }
-            let mut refined = self.clone();
-            let parameter = loop {
-                let Self::Algebraic(parameter) = &refined else {
-                    let Self::Exact(value) = &refined else {
-                        unreachable!()
-                    };
-                    return Ok(Classification::Decided(Self::Exact(map(value)?)));
+                let map = |value: &Real| -> CurveResult<Real> {
+                    ((&numerator[0] + &numerator[1] * value)
+                        / (&denominator[0] + &denominator[1] * value))
+                        .map_err(CurveError::from)
                 };
-                let lower = real_sign(
-                    &Real::eval_poly(denominator, parameter.interval().start()),
-                    policy,
-                );
-                let upper = real_sign(
-                    &Real::eval_poly(denominator, parameter.interval().end()),
-                    policy,
-                );
-                if matches!(lower, Some(RealSign::Positive | RealSign::Negative)) && lower == upper
-                {
-                    break parameter;
+                if let Self::Exact(value) = self {
+                    return Ok(Classification::Decided(Self::Exact(map(value)?)));
                 }
-                let next = decided!(refined.clone().refined_isolating_interval(1, policy)?, Ok);
-                if next == refined {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                let determinant = &numerator[1] * &denominator[0] - &numerator[0] * &denominator[1];
+                let orientation = match real_sign(&determinant, policy) {
+                    Some(RealSign::Zero) => {
+                        for index in [0, 1] {
+                            if matches!(
+                                real_sign(&denominator[index], policy),
+                                Some(RealSign::Positive | RealSign::Negative)
+                            ) {
+                                return Ok(Classification::Decided(Self::Exact(
+                                    (&numerator[index] / &denominator[index])?,
+                                )));
+                            }
+                        }
+                        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+                    }
+                    Some(sign) => sign,
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                };
+                if denominator[1].zero_status() == hyperreal::ZeroKnowledge::Zero {
+                    return self.affine_image_unbounded(
+                        &(&numerator[1] / &denominator[0])?,
+                        &(&numerator[0] / &denominator[0])?,
+                        policy,
+                    );
                 }
-                refined = next;
-            };
-            let Some(coefficients) = compose_univariate_polynomial_linear_fractional(
-                parameter.polynomial().coefficients(),
-                &-denominator[0].clone(),
-                &numerator[0],
-                &denominator[1],
-                &-numerator[1].clone(),
-                policy.predicate_policy(),
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-            };
-            let polynomial = decided!(
-                BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy,)?,
-                Ok
-            );
-            let first = map(parameter.interval().start())?;
-            let second = map(parameter.interval().end())?;
-            let (start, end) = if orientation == RealSign::Positive {
-                (first, second)
-            } else {
-                (second, first)
-            };
-            let mapped = BezierAlgebraicParameter2::from_certified_projective_image(
-                polynomial,
-                BezierParameterInterval { start, end },
-                parameter,
-                numerator.clone(),
-                denominator.clone(),
-            )?;
-            Ok(Classification::Decided(Self::Algebraic(mapped)))
+                let mut refined = self.clone();
+                let parameter = loop {
+                    let Self::Algebraic(parameter) = &refined else {
+                        let Self::Exact(value) = &refined else {
+                            unreachable!()
+                        };
+                        return Ok(Classification::Decided(Self::Exact(map(value)?)));
+                    };
+                    let lower = real_sign(
+                        &Real::eval_poly(denominator, parameter.interval().start()),
+                        policy,
+                    );
+                    let upper = real_sign(
+                        &Real::eval_poly(denominator, parameter.interval().end()),
+                        policy,
+                    );
+                    if matches!(lower, Some(RealSign::Positive | RealSign::Negative))
+                        && lower == upper
+                    {
+                        break parameter;
+                    }
+                    let next = decided!(refined.clone().refined_isolating_interval(1, policy)?, Ok);
+                    if next == refined {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                    }
+                    refined = next;
+                };
+                let Some(coefficients) = compose_univariate_polynomial_linear_fractional(
+                    parameter.polynomial().coefficients(),
+                    &-denominator[0].clone(),
+                    &numerator[0],
+                    &denominator[1],
+                    &-numerator[1].clone(),
+                    policy.predicate_policy(),
+                )?
+                else {
+                    return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+                };
+                let polynomial = decided!(
+                    BezierParameterPolynomial::try_new_power_basis_with_policy(
+                        coefficients,
+                        policy,
+                    )?,
+                    Ok
+                );
+                let first = map(parameter.interval().start())?;
+                let second = map(parameter.interval().end())?;
+                let (start, end) = if orientation == RealSign::Positive {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                let mapped = BezierAlgebraicParameter2::from_certified_projective_image(
+                    polynomial,
+                    BezierParameterInterval { start, end },
+                    parameter,
+                    numerator.clone(),
+                    denominator.clone(),
+                )?;
+                Ok(Classification::Decided(Self::Algebraic(mapped)))
+            })
         })
     }
 

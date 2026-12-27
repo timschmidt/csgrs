@@ -208,3 +208,28 @@ fn monic_draw_preserves_signed_roots_and_rootless_status() {
         assert!(interval.upper >= int(-1));
     }
 }
+
+/// A completed empty-input query has no homogeneous degree to measure.
+/// Only a produced row counts, and work or storage failures keep their cause.
+#[test]
+fn composition_requires_an_output_row() {
+    use hypersolve::PolynomialProofError::StorageUnavailable;
+    use perf_atlas::Outcome;
+    let evaluate = |p: &[Real]| {
+        polynomial_outcome(compose_univariate_polynomial_linear_fractional(
+            p,
+            &int(3),
+            &int(1),
+            &int(2),
+            &int(5),
+            POLICY,
+        ))
+    };
+    assert!(evaluate(&[int(0)]).succeeded());
+    let declined = evaluate(&[]);
+    assert!(!declined.succeeded());
+    assert_eq!(declined, Err(None));
+    let failure = polynomial_outcome::<Vec<Real>>(Err(StorageUnavailable));
+    assert!(!failure.succeeded());
+    assert_eq!(failure, Err(Some(StorageUnavailable)));
+}

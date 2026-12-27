@@ -2587,6 +2587,8 @@ impl RationalQuadraticBezier2 {
     /// become an exact curve point; a pole returns a boundary blocker and an
     /// unresolved denominator retains its predicate reason. See the exactness model for the exact-object
     /// boundary and the Bernstein curve model for the homogeneous conic equations.
+    /// Only fully transformed images computed outside edge preview are
+    /// stored on the parameter. Preview may read an existing exact entry.
     pub(crate) fn point_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
@@ -2596,9 +2598,11 @@ impl RationalQuadraticBezier2 {
         if let Some(image) = parameter.cached_rational_quadratic_point_image(self) {
             return Ok(crate::policy::decided_after_work(image));
         }
-        let image = rational_point_image(parameter, rational_point_coefficients(self), policy)?;
+        let point = decided!(rational_point_coefficients(self), Ok);
+        let image = rational_point_image(parameter, point, policy)?;
         decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(image) = &image
+            && !policy.is_edge_preview()
             && image.status() == crate::BezierAlgebraicImageStatus::Transformed
         {
             // Retained expressions own this parameter, so storing them here
@@ -2616,6 +2620,8 @@ impl RationalQuadraticBezier2 {
     ///
     /// The returned vector stores orders `1..=max_order`; order `k` is retained
     /// as a rational image with denominator `D^(k+1)`.
+    /// Only fully transformed images computed outside edge preview are
+    /// stored on the parameter. Preview may read an existing exact entry.
     pub(crate) fn derivatives_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
@@ -2629,7 +2635,7 @@ impl RationalQuadraticBezier2 {
         ) {
             return Ok(crate::policy::decided_after_work(images));
         }
-        let point = rational_point_coefficients(self);
+        let point = decided!(rational_point_coefficients(self), Ok);
         let images = rational_derivative_images_from_power_basis(
             parameter,
             point.x_numerator,
@@ -2640,6 +2646,7 @@ impl RationalQuadraticBezier2 {
         )?;
         decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(images) = &images
+            && !policy.is_edge_preview()
             && images
                 .iter()
                 .all(|image| image.status() == BezierAlgebraicImageStatus::Transformed)
@@ -3105,7 +3112,16 @@ fn cubic_tangent_coefficients(curve: &CubicBezier2) -> CurveResult<CoordinatePol
 }
 
 /// Expand the two weighted coordinate numerators and weight of a rational quadratic Bézier.
-fn rational_point_coefficients(curve: &RationalQuadraticBezier2) -> RationalCoordinatePolynomials {
+/// Move each power row into checked storage. Refusing one row withholds
+/// the entire triple so neither a point nor its jet sees a partial basis.
+fn rational_point_coefficients(
+    curve: &RationalQuadraticBezier2,
+) -> Classification<RationalCoordinatePolynomials> {
+    let power = |controls: [&Real; 3]| {
+        let mut row = decided!(crate::storage::workspace(controls.len()));
+        row.extend(quadratic_bernstein_to_power(controls));
+        Classification::Decided(row)
+    };
     let weighted_x = [
         curve.start().x() * curve.start_weight(),
         curve.control().x() * curve.control_weight(),
@@ -3121,11 +3137,11 @@ fn rational_point_coefficients(curve: &RationalQuadraticBezier2) -> RationalCoor
         curve.control_weight().clone(),
         curve.end_weight().clone(),
     ];
-    RationalCoordinatePolynomials {
-        x_numerator: quadratic_bernstein_to_power(weighted_x.each_ref()).into(),
-        y_numerator: quadratic_bernstein_to_power(weighted_y.each_ref()).into(),
-        denominator: quadratic_bernstein_to_power(weights.each_ref()).into(),
-    }
+    Classification::Decided(RationalCoordinatePolynomials {
+        x_numerator: decided!(power(weighted_x.each_ref())),
+        y_numerator: decided!(power(weighted_y.each_ref())),
+        denominator: decided!(power(weights.each_ref())),
+    })
 }
 
 /// Return the constant and linear coefficients of a quadratic Bézier derivative on one axis, with

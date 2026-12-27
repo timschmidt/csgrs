@@ -1887,13 +1887,17 @@ fn polynomial_sub(left: &[Real], right: &[Real]) -> Result<Vec<Real>, SturmError
 }
 
 /// Convolve the two ascending power arrays, treating empty storage as a zero factor.
-fn polynomial_mul(left: &[Real], right: &[Real]) -> Result<Vec<Real>, SturmError> {
+/// Keep all high slots for homogeneous substitution. Saturating an
+/// unaddressable length makes the checked reservation fail before any
+/// product is formed. Only row reservation can fail here.
+pub(crate) fn polynomial_mul(
+    left: &[Real],
+    right: &[Real],
+) -> Result<Vec<Real>, std::collections::TryReserveError> {
     let len = if left.is_empty() || right.is_empty() {
         1
     } else {
-        left.len()
-            .checked_add(right.len() - 1)
-            .ok_or(SturmError::StorageUnavailable)?
+        left.len().saturating_add(right.len() - 1)
     };
     let mut product = reserved_row(len)?;
     product.resize(len, Real::zero());
