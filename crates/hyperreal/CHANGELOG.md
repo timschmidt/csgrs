@@ -4,6 +4,12 @@
 
 ### Certified enclosures
 
+- Respect the evaluator's stop signal when planning nested
+  exponentials. A stopped `expm1` skips operand sampling and series
+  planning. A stopped `exp` constructor can retain the exact
+  exponential without probing an unrepresentable child grid.
+  Keep the stop asserted through return and discard interrupted
+  samples before retrying.
 - Preserve nonnegative roots across extreme binary scales. The
   square-root evaluator keeps magnitude estimates wide, checks the
   Newton grids before recursion and honors the caller's stop signal

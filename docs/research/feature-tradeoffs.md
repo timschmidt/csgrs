@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Exponential cancellation (27 December 2026)
+
+**Keep the signal checks and the shared exponential planner.**
+The [cancellation audit](rustdoc-audit.md#exponential-cancellation-27-december-2026)
+found two panics after a stop, an unnecessary cache write and
+a reduction that followed the child's stop flag. Planning under
+the requested signal preserves the exact expression for retry.
+
+Against `14f5ad615`, all 24 completed exponential cases matched on
+samples, dispatch, allocation calls, requested bytes and incremental
+peak and retained bytes. The test used fresh serialized inputs for
+`exp` and `expm1` at 64 and 256 fractional bits, with shared constants
+allowed to warm. Across eight alternating pairs the case medians
+ranged from −1.94% to +1.76%. With eight shuffled text layouts they
+ranged from −1.99% to +0.56%.
+
+The selected-root control preserved 42 sign, usage and trace records
+and all 28 first and warm allocation records. Its median changes
+ranged from −5.49% to +2.46% and from −1.43% to +2.44% with shuffled
+layouts. Other builds ran during measurement. These timings establish
+no general speed change. The two development executables grew by
+2,160 and 2,272 bytes respectively. Shipped size and total memory
+remain unmeasured. Recheck latency and size when reviewing cancellation
+through nested logarithms and the remaining precision limits.
+
 ### Extreme root precision (27 December 2026)
 
 **Keep the wider planning arithmetic and cancellation checks.**

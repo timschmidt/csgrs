@@ -167,10 +167,20 @@ impl Computable {
     /// paths only; the approximation kernel checks its own valid range.
     ///
     /// The result denotes a positive real for every defined real input. Construction
-    /// may approximate the argument to select a reduction, and an unrepresentable
-    /// binary scale leaves a deferred node. Neither lazy construction nor the finite
-    /// correction loop guarantees bounded evaluation work or memory.
+    /// may approximate the argument to select a reduction. An observed stop
+    /// during planning or an unrepresentable binary scale leaves a deferred
+    /// exponential. The result has no outer stop signal. Neither construction
+    /// nor the finite correction loop bounds evaluation work or memory.
     pub fn exp(self) -> Computable {
+        let signal = self.signal.clone();
+        self.plan_exp(&signal)
+    }
+
+    /// Choose the exact exponential representation under the supplied signal.
+    /// Nested evaluations pass their own signal, including None, so an operand's
+    /// independent attachment cannot control optional sampling or reduction.
+    /// Exact identities and structural shortcuts need no numerical probe.
+    pub(super) fn plan_exp(self, signal: &Option<Signal>) -> Computable {
         let exact_rational = self.exact_rational();
         if exact_rational.as_ref().is_some_and(Rational::is_one) {
             // e^1 is the shared cached constant, not a fresh PrescaledExp node.
@@ -203,7 +213,7 @@ impl Computable {
             }
             if msd >= 4 {
                 crate::trace_dispatch!("computable", "exp", "structural-large-range-reduction");
-                if let Some(reduced) = self.reduced_exp(&self.signal) {
+                if let Some(reduced) = self.reduced_exp(signal) {
                     crate::trace_dispatch!("computable", "exp", "ln2-range-reduction");
                     return reduced;
                 }
@@ -215,13 +225,18 @@ impl Computable {
                 return self.prescaled_exp();
             }
         }
-        let low_prec: Precision = -4;
-        let rough_appr: BigInt = self.approx(low_prec);
+        if should_stop(signal) {
+            return self.prescaled_exp();
+        }
+        let rough_appr = self.approx_signal(signal, -4);
+        if should_stop(signal) {
+            return self.prescaled_exp();
+        }
         // At precision -4, an approximation outside +/-8 implies |x| > 0.5.
         if rough_appr > *signed::EIGHT || rough_appr < -signed::EIGHT.clone() {
             // Keep the Taylor kernel near zero by subtracting k*ln(2), then reapply
             // the scale as a binary shift. This avoids slow huge-argument series work.
-            if let Some(reduced) = self.reduced_exp(&self.signal) {
+            if let Some(reduced) = self.reduced_exp(signal) {
                 crate::trace_dispatch!("computable", "exp", "ln2-range-reduction");
                 return reduced;
             }
@@ -242,8 +257,9 @@ impl Computable {
     /// its exact sign when available, since exp(x)-1 has the sign of real x.
     /// The kernel can evaluate near zero without subtracting rounded near-one
     /// values, and checks the range before choosing its series or general fallback.
-    /// The new wrapper has no outer signal and starts without a magnitude cache;
-    /// this is not a total-work or cancellation-outcome API.
+    /// The new wrapper starts without an outer signal or magnitude cache.
+    /// Evaluation uses the caller's signal even when planning the fallback.
+    /// Keep a stop asserted through return and discard the interrupted sample.
     pub fn expm1(self) -> Computable {
         if self
             .exact_rational()

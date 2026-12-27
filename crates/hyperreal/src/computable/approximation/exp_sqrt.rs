@@ -10,9 +10,10 @@
 /// small Taylor series and its coarse-zero shortcut. Larger arguments first
 /// try ln(2) reduction, then binary scaling and repeated squares. The term-count
 /// estimate sizes guard precision; it is not a loop or total-work budget.
-/// Cancellation polls can return zero or a partial series sum, so this bare
-/// integer is not a completion receipt. Precision arithmetic elsewhere is
-/// unchecked, and fallback construction/evaluation has no total resource bound.
+/// Poll before sampling and after operand reads. Use the caller's signal
+/// for reduction and repeated squaring. An interrupted zero cannot certify
+/// the value. A series grid outside i32 panics on a running request, and
+/// fallback construction and evaluation have no total resource bound.
 fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     if should_stop(signal) {
         return Zero::zero();
@@ -21,6 +22,9 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // can fail. Serialized nodes also reach this boundary directly. Prove the
     // small-series domain before its coarse-zero shortcut or fixed error budget.
     let rough = (!c.exp_argument_is_known_small()).then(|| c.approx_signal(signal, -4));
+    if should_stop(signal) {
+        return Zero::zero();
+    }
     // |16*c - rough| < 1. If rough < 16*min(p,0), then c < min(p,0)
     // and 0 < exp(c) < 2^p, since e > 2. Answer this precision request
     // without constructing a magnitude-dependent nested square graph. The
@@ -33,9 +37,6 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         return Zero::zero();
     }
     if let Some(rough) = rough.filter(|value| value.magnitude() > signed::EIGHT.magnitude()) {
-        if should_stop(signal) {
-            return Zero::zero();
-        }
         if let Some(reduced) = c.reduced_exp(signal) {
             return reduced.approx_signal(signal, p);
         }
@@ -47,8 +48,11 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         let steps = i32::try_from(rough.magnitude().bits())
             .expect("exponential input magnitude fits precision")
             - 3;
-        let mut reduced = c.clone().shift_left(-steps).exp();
+        let mut reduced = c.clone().shift_left(-steps).plan_exp(signal);
         for _ in 0..steps {
+            if should_stop(signal) {
+                return Zero::zero();
+            }
             reduced = reduced.square();
         }
         return reduced.approx_signal(signal, p);
@@ -69,6 +73,9 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     let op_prec = p - 3;
 
     let op_appr = c.approx_signal(signal, op_prec);
+    if should_stop(signal) {
+        return Zero::zero();
+    }
 
     // Error in argument results in error of < 3/8 ulp.
     // Sum of term eval. rounding error is < 1/16 ulp.
@@ -87,7 +94,7 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 
     while current_term.magnitude() > &max_trunc_error {
         if should_stop(signal) {
-            break;
+            return Zero::zero();
         }
         n += 1;
         current_term = scale(current_term * &op_appr, op_prec) / n;
@@ -105,12 +112,15 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// starting at c when the coarse sample establishes |c| < 9/16; larger
 /// magnitudes fall back to an exact exp(c)-1 graph.
 ///
-/// There is no initial stop poll: sign shortcuts may return immediately and
-/// operand sampling may run before the series checks cancellation. A stopped
-/// series can return a partial sum; publication belongs to the enclosing
-/// approximation machinery. Guard precision is not a total-work bound, and
-/// unchecked precision arithmetic does not support every i32 endpoint.
+/// Poll before sampling and after operand reads. Plan the fallback with
+/// the evaluator's signal. An interrupted zero carries no error bound.
+/// Keep the signal asserted until the enclosing cache writer has returned.
+/// A running series request can panic if its guard grid falls outside i32.
+/// Guard precision does not bound total work.
 fn expm1(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
+    if should_stop(signal) {
+        return Zero::zero();
+    }
     // For x <= 0, -1 < exp(x) - 1 <= 0. Use a retained sign proof without
     // evaluating the operand or walking its expression graph.
     if p >= 1
@@ -122,17 +132,21 @@ fn expm1(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         return Zero::zero();
     }
 
-    let low_prec = -4;
-    let rough = c.approx_signal(signal, low_prec);
+    let rough = c.approx_signal(signal, -4);
+    if should_stop(signal) {
+        return Zero::zero();
+    }
     // rough <= 8 proves c < 9/16, including the one-unit error. There is
     // no lower-bound requirement: exp(c) - 1 is always greater than -1.
     if p >= 1 && rough <= *signed::EIGHT {
         return Zero::zero();
     }
     if rough > *signed::EIGHT || rough < -signed::EIGHT.clone() {
-        return c
-            .clone()
-            .exp()
+        let exponential = c.clone().plan_exp(signal);
+        if should_stop(signal) {
+            return Zero::zero();
+        }
+        return exponential
             .add(Computable::one().negate())
             .approx_signal(signal, p);
     }
@@ -140,6 +154,9 @@ fn expm1(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     let calc_precision = series_working_precision(p, 2, 4);
     let op_prec = p - 3;
     let op_appr = c.approx_signal(signal, op_prec);
+    if should_stop(signal) {
+        return Zero::zero();
+    }
     let max_trunc_error = BigUint::one()
         << usize::try_from(p - 4 - calc_precision).expect("truncation shift is nonnegative");
     let mut n: i32 = 1;
@@ -148,7 +165,7 @@ fn expm1(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 
     while current_term.magnitude() > &max_trunc_error {
         if should_stop(signal) {
-            break;
+            return Zero::zero();
         }
         n += 1;
         current_term = scale(current_term * &op_appr, op_prec) / n;
@@ -378,7 +395,7 @@ fn nth_root(signal: &Option<Signal>, c: &Computable, degree: u32, p: Precision) 
             .multiply(Computable::rational(
                 Rational::from_bigint_fraction(BigInt::one(), BigUint::from(degree)).unwrap(),
             ))
-            .exp()
+            .plan_exp(signal)
             .approx_signal(signal, p);
     };
 

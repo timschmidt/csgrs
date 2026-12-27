@@ -65960,6 +65960,80 @@ Local evidence branch `rustdoc-root-plan-20261227` at
 `docs/evidence/2026-12-27-root-plan`
 (237 files, 1,339,843 bytes, digest `81bb4bd875181573f6d0742029c79789461641ae843f4fd8d66d4a3aea77ff72`).
 
+## Exponential cancellation (27 December 2026)
+
+Reviewed the range reduction tests and the exponential sections of
+the node and approximation kernels at `14f5ad615` and after the fix.
+Followed signal attachment, cache publication, the residual direct
+root caller and the Real wrappers. P4–P6, P10 and P35–P37 apply.
+
+- `crates/hyperreal/src/computable/approximation/exp_sqrt.rs`
+- `crates/hyperreal/src/computable/node/exp_trig.rs`
+- `crates/hyperreal/src/computable/node/range_reduction_tests.rs`
+
+**Reproduction.** A stopped evaluation of `expm1(16)` populated
+the input cache. A stopped quarter at the finest grid reached a
+series planning panic. Conversely, a running request for
+`expm1(17 ln(2))` with a stopped child fell back during reduction.
+The unflagged control used one successful reduction. Separately,
+constructing the exponential of two shifted by `i32::MAX` with a
+stop already asserted panicked on the optional grid −4 probe.
+
+**Correction.** Use one planner for construction and nested
+exponential requests. The latter supply their evaluation signal,
+including an explicit absence of a signal. Poll before the optional
+probe and after reading it. A stopped construction can retain the
+exact deferred expression. Both kernels poll before sampling and
+after operand reads. The binary fallback checks between squares.
+The exponential step of the residual direct root path uses the
+same planner. Its logarithm has separate limits.
+
+Keep a stop asserted through return and discard interrupted samples.
+The native integer API carries no completion receipt. A poll cannot
+interrupt a single integer operation. Running requests can still
+exceed the series guard grid. Neither an arbitrary work bound nor
+a guarantee for racing signal changes follows.
+
+**Evidence.** Added four regressions and a control for the running
+precision failure. Checked both retry brackets independently with
+80 rational Taylor terms and a geometric remainder. The overridden
+child case gives exactly `131071 * 2^32` with one reduction and zero
+fallbacks. Matched twelve external client outputs on native and
+WASI. All 16 optimized tests passed, including directed MPFR checks
+for construction, deferred evaluation and cache order. The
+[cost record](feature-tradeoffs.md#exponential-cancellation-27-december-2026)
+covers 24 fresh exponential samples and the selected-root controls.
+
+Passed 1,207 Hyperreal unit tests with four existing cases ignored,
+43 scalar integrations, 357 Hypersolve tests including the second
+chamfer in a fresh process, 237 Hypercurve tests, 29 limit, lattice
+and interval tests and 70 doctests. Passed 47 focused Rust 1.95 and
+nine WASI tests, a WASI Hyperreal library check, formatting and
+all-target all-feature Clippy with warnings denied for Hyperreal
+and Hypersolve. All-feature checks reached Hypercurve, Hyperpath,
+Hyperbrep and csgrs with two existing unused doc dependency warnings.
+
+Checked 10,162 declarations and 2,811 fields across the two libraries,
+plus re-exports, derived methods, public and private links and three
+test views. Checked the binary separately despite Cargo's output
+name warning. Matched 2,181 native, 1,308 MSRV and 236 WASI test
+registrations to documented expansions. Verified the rendered
+contracts and detected all five missing comments on copies of the
+expanded tests, retaining the panic attribute.
+
+The 3,517-file Rust scan recorded 1,253 documented locals,
+101,221/103,012 literal declarations, 1,788 inner docs and three
+README inclusions. The 4,878 local interval candidates and 3,526
+other rows remained unchanged. Verified 115 integration digests,
+14 inventory tests, scope, fields, properties, archive and budget.
+Full workflow checks were waived. Whole-repository semantic and
+configuration review remains open.
+
+Local evidence branch `rustdoc-exp-reduction-20261227` at
+`a5e055a43d7a7a6e5930546e10fa43e4581a3a76` retains
+`docs/evidence/2026-12-27-exp-reduction`
+(157 files, 1,029,086 bytes, digest `3b40c0494138be6aa7c731ec5288353f00f1056ae1e9a1d4e5767da84ddc14a3`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65985,10 +66059,12 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
+Follow [exponential cancellation](#exponential-cancellation-27-december-2026)
+into the unchecked trig magnitude cast and shifted-exponent sum,
+nested logarithm sampling, guard grid limits and signal transitions.
 Follow [extreme root precision](#extreme-root-precision-27-december-2026)
-into the residual logarithmic reduction, the exp and expm1
-cancellation paths, guard limits and atomic signal transitions
-during integer division. Recheck small-grid latency.
+into the residual logarithmic reduction, cancellation during integer
+division and small-grid latency.
 Follow [cold square-root enclosures](#cold-square-root-enclosures-27-december-2026)
 into direct integer reads, linear-frame publication, wider centers,
 nested cold kernels and the cost of warm negative-scale lookups.
