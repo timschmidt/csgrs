@@ -11,6 +11,10 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+tracy-client = { workspace = true, optional = true }
+
+# Only the two interactive examples need the renderer and voxel storage.
+[dev-dependencies]
 voxelis.workspace = true
 bevy_egui.workspace = true
 bevy_panorbit_camera.workspace = true
@@ -19,7 +23,6 @@ bevy.workspace = true
 egui_plot.workspace = true
 fastnoise-lite.workspace = true
 humanize-bytes.workspace = true
-tracy-client = { workspace = true, optional = true }
 
 [features]
 default = ["memory_stats"]

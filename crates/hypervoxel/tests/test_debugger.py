@@ -18,8 +18,14 @@ def cargo(*args):
     return subprocess.check_output(["cargo", *args], cwd=ROOT, text=True)
 
 
-class PackageNotices(unittest.TestCase):
-    """Check the provenance files that accompany independently packaged workspace members."""
+class WorkspacePackages(unittest.TestCase):
+    """Check package provenance and the dependency boundary of the Bevy examples."""
+
+    def test_bevy_library_has_no_default_dependencies(self):
+        """The documentation-only library can build without a renderer or voxel storage."""
+        tree = cargo("tree", "--locked", "-p", "voxelis-bevy", "--edges", "normal",
+                     "--depth", "1", "--prefix", "none", "--format", "{p}")
+        self.assertEqual([line.split()[0] for line in tree.splitlines()], ["voxelis-bevy"])
 
     def test_voxelis_notices(self):
         """Verify the Cargo file list and exact contents against the bundled upstream texts."""
