@@ -11,47 +11,56 @@
 
 use hyperreal::{Real, RealSign};
 use num::{BigInt, BigUint, Integer, One, Signed, ToPrimitive};
+use std::collections::TryReserveError;
 
 use crate::bivariate_arithmetic::*;
 use crate::curve_resultant::{
-    BivariatePolynomial, divide_bivariate_polynomial_exact, divide_univariate_polynomial_exact,
-    greatest_common_divisor_univariate_polynomials_exact,
+    BivariatePolynomial, divide_bivariate_for_proof, divide_polynomial_for_proof, zero_grid,
 };
+use crate::integer_interpolation::reserved_row;
 use crate::real_interval::strict_real_sign;
+use crate::root_isolation::{SturmError, copy_row, gcd_for_proof};
+use crate::trivariate_arithmetic::AxisFactorError;
+use crate::work_budget::check_work;
 
 /// Search for a nonzero rational root using divisors of the primitive integer
 /// coefficients. Supply ascending powers with a nonzero constant and leading
 /// coefficient. Each of those two magnitudes must be at most one billion after
 /// clearing denominators and content. A missing result can also mean that the
-/// input or candidate search was outside these limits.
-pub fn exact_rational_polynomial_root(polynomial: &[Real]) -> Option<Real> {
+/// input or candidate search was outside these limits. A refused
+/// rational, integer or divisor table returns an error. This does not
+/// bound the cost of individual scalar operations or integer limbs.
+pub fn exact_rational_polynomial_root(
+    polynomial: &[Real],
+) -> Result<Option<Real>, TryReserveError> {
     /// Largest primitive constant or leading magnitude admitted to trial divisor enumeration.
     const MAX_RATIONAL_ROOT_FACTOR: u64 = 1_000_000_000;
 
     if polynomial.len() < 2 {
-        return None;
+        return Ok(None);
     }
-    let coefficients = polynomial
-        .iter()
-        .map(Real::exact_rational)
-        .collect::<Option<Vec<_>>>()?;
+    let mut coefficients = reserved_row(polynomial.len())?;
+    for term in polynomial {
+        let Some(value) = term.exact_rational() else {
+            return Ok(None);
+        };
+        coefficients.push(value);
+    }
     let common_denominator = coefficients
         .iter()
         .fold(BigUint::one(), |common, coefficient| {
             common.lcm(coefficient.denominator())
         });
-    let mut integer_coefficients = coefficients
-        .iter()
-        .map(|coefficient| {
-            let scale = &common_denominator / coefficient.denominator();
-            let magnitude = BigInt::from(coefficient.numerator().clone()) * BigInt::from(scale);
-            if coefficient.is_negative() {
-                -magnitude
-            } else {
-                magnitude
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut integer_coefficients = reserved_row(coefficients.len())?;
+    integer_coefficients.extend(coefficients.iter().map(|coefficient| {
+        let scale = &common_denominator / coefficient.denominator();
+        let magnitude = BigInt::from(coefficient.numerator().clone()) * BigInt::from(scale);
+        if coefficient.is_negative() {
+            -magnitude
+        } else {
+            magnitude
+        }
+    }));
     let content = integer_coefficients
         .iter()
         .fold(BigInt::from(0_i8), |content, coefficient| {
@@ -63,34 +72,43 @@ pub fn exact_rational_polynomial_root(polynomial: &[Real]) -> Option<Real> {
             *coefficient /= &content;
         }
     }
-    let constant = integer_coefficients[0].abs().to_u64()?;
-    let leading = integer_coefficients.last()?.abs().to_u64()?;
+    let (Some(constant), Some(leading)) = (
+        integer_coefficients[0].abs().to_u64(),
+        integer_coefficients[polynomial.len() - 1].abs().to_u64(),
+    ) else {
+        return Ok(None);
+    };
     if constant == 0
         || leading == 0
         || constant > MAX_RATIONAL_ROOT_FACTOR
         || leading > MAX_RATIONAL_ROOT_FACTOR
     {
-        return None;
+        return Ok(None);
     }
-    let numerators = positive_divisors(constant);
-    let denominators = positive_divisors(leading);
+    let numerators = positive_divisors(constant)?;
+    let denominators = positive_divisors(leading)?;
     for numerator in numerators {
         for factor_denominator in &denominators {
             if numerator.gcd(factor_denominator) != 1 {
                 continue;
             }
-            let numerator = i64::try_from(numerator).ok()?;
+            let Ok(numerator) = i64::try_from(numerator) else {
+                return Ok(None);
+            };
             for signed_numerator in [numerator, -numerator] {
-                let candidate = Real::new(
-                    hyperreal::Rational::fraction(signed_numerator, *factor_denominator).ok()?,
-                );
+                let Ok(ratio) =
+                    hyperreal::Rational::fraction(signed_numerator, *factor_denominator)
+                else {
+                    return Ok(None);
+                };
+                let candidate = Real::new(ratio);
                 if Real::eval_poly(polynomial, &candidate).definitely_zero() {
-                    return Some(candidate);
+                    return Ok(Some(candidate));
                 }
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// Exact support of a nonzero bivariate polynomial: its degree in each
@@ -322,39 +340,69 @@ struct RationalRootSearch {
     residual: Vec<Real>,
 }
 
+/// Keep an unavailable division or GCD row distinct from a declined
+/// arithmetic proof. Neither can certify a new factor.
+fn factor_row(proof: Result<Vec<Real>, SturmError>) -> Result<Option<Vec<Real>>, AxisFactorError> {
+    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+    match proof {
+        Ok(row) => Ok(Some(row)),
+        Err(SturmError::StorageUnavailable) => Err(AxisFactorError::StorageUnavailable),
+        Err(
+            SturmError::Undecided
+            | SturmError::ZeroPolynomial
+            | SturmError::EmptyPolynomial
+            | SturmError::ReversedInterval,
+        ) => Ok(None),
+    }
+}
+
 /// Divide out each rational root found, retaining multiplicity and the undivided
 /// residual. The search can stop with rational roots still in that residual.
+/// A refused row discards all previously removed roots.
 #[cold]
 #[inline(never)]
-fn exact_rational_univariate_roots(mut polynomial: Vec<Real>) -> Option<RationalRootSearch> {
-    let mut roots = Vec::with_capacity(polynomial.len().saturating_sub(1));
+fn exact_rational_univariate_roots(
+    mut polynomial: Vec<Real>,
+) -> Result<Option<RationalRootSearch>, AxisFactorError> {
+    let mut roots = reserved_row(polynomial.len().saturating_sub(1))?;
     loop {
-        while polynomial.len() > 1 && strict_real_sign(polynomial.last()?)? == RealSign::Zero {
-            polynomial.pop();
+        while polynomial.len() > 1 {
+            match strict_real_sign(&polynomial[polynomial.len() - 1]) {
+                Some(RealSign::Zero) => {
+                    polynomial.pop();
+                }
+                Some(_) => break,
+                None => return Ok(None),
+            }
         }
         if polynomial.len() <= 1 {
             break;
         }
-        let root = if strict_real_sign(&polynomial[0])? == RealSign::Zero {
-            Real::zero()
-        } else {
-            let Some(root) = exact_rational_polynomial_root(&polynomial) else {
-                break;
-            };
-            root
+        let root = match strict_real_sign(&polynomial[0]) {
+            None => return Ok(None),
+            Some(RealSign::Zero) => Real::zero(),
+            Some(_) => {
+                let Some(root) = exact_rational_polynomial_root(&polynomial)? else {
+                    break;
+                };
+                root
+            }
         };
         let factor = [-root.clone(), Real::one()];
-        let quotient = divide_univariate_polynomial_exact(&polynomial, &factor)?;
-        if quotient.len() >= polynomial.len() {
-            return None;
+        let length = polynomial.len();
+        let Some(quotient) = factor_row(divide_polynomial_for_proof(polynomial, &factor))? else {
+            return Ok(None);
+        };
+        if quotient.len() >= length {
+            return Ok(None);
         }
         roots.push(root);
         polynomial = quotient;
     }
-    (!roots.is_empty()).then_some(RationalRootSearch {
+    Ok((!roots.is_empty()).then_some(RationalRootSearch {
         roots,
         residual: polynomial,
-    })
+    }))
 }
 
 /// Return the determinant after deleting column `omitted` from a 3×4
@@ -400,11 +448,12 @@ pub fn bivariate_trim_exact(mut polynomial: BivariatePolynomial) -> Option<Bivar
 /// the caller must check the proposed factor by exact bivariate division.
 /// If no minor is proved nonzero, three provably equal roots still give
 /// the factor `x - roots[0]`. Otherwise a missing pivot, failed division
-/// or unproved dependence on x can prevent reconstruction.
+/// or unproved dependence on x can prevent reconstruction. A refused
+/// proposal grid returns an error before the factor can be tested.
 pub fn bivariate_bilinear_factor_from_roots(
     samples: [&Real; 3],
     roots: [&Real; 3],
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
     let rows: [[Real; 4]; 3] = std::array::from_fn(|index| {
         [
             Real::one(),
@@ -427,32 +476,38 @@ pub fn bivariate_bilinear_factor_from_roots(
             Some(RealSign::Negative | RealSign::Positive)
         )
     });
-    if pivot.is_none() {
+    let mut grid = reserved_row(2)?;
+    let Some(pivot) = pivot else {
         let repeated = roots[1..]
             .iter()
             .all(|root| strict_real_sign(&(*root - roots[0])) == Some(RealSign::Zero));
-        return repeated
-            .then(|| {
-                BivariatePolynomial::new(vec![
-                    vec![-roots[0].clone(), Real::zero()],
-                    vec![Real::one(), Real::zero()],
-                ])
-            })
-            .and_then(bivariate_trim_exact);
+        if !repeated {
+            return Ok(None);
+        }
+        grid.push(copy_row(&[-roots[0].clone(), Real::zero()])?);
+        grid.push(copy_row(&[Real::one(), Real::zero()])?);
+        return Ok(bivariate_trim_exact(BivariatePolynomial::new(grid)));
+    };
+    let mut constant = reserved_row(2)?;
+    let mut linear = reserved_row(2)?;
+    for (index, coefficient) in coefficients.iter().enumerate() {
+        let Ok(value) = coefficient / pivot else {
+            return Ok(None);
+        };
+        if index < 2 {
+            constant.push(value);
+        } else {
+            linear.push(value);
+        }
     }
-    let pivot = pivot?;
-    let normalized = coefficients
-        .iter()
-        .map(|coefficient| (coefficient / pivot).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let factor = BivariatePolynomial::new(vec![
-        vec![normalized[0].clone(), normalized[1].clone()],
-        vec![normalized[2].clone(), normalized[3].clone()],
-    ]);
-    bivariate_exact_nonzero_metadata(&BivariatePolynomial::new(vec![
-        factor.coefficients[1].clone(),
-    ]))??;
-    bivariate_trim_exact(factor)
+    // Check x dependence before restoring the constant row.
+    grid.push(linear);
+    let mut factor = BivariatePolynomial::new(grid);
+    if !matches!(bivariate_exact_nonzero_metadata(&factor), Some(Some(_))) {
+        return Ok(None);
+    }
+    factor.coefficients.insert(0, constant);
+    Ok(bivariate_trim_exact(factor))
 }
 
 /// Reject a proposed linear factor only when its defined root differs from
@@ -492,12 +547,14 @@ fn bivariate_bilinear_factor_matches_roots_at_sample(
 }
 
 /// Find a nonconstant common divisor of the nonzero coefficient rows
-/// in the second variable. Return `None` for zero input, constant
-/// content or a declined exact GCD.
-fn bivariate_second_parameter_content(polynomial: &BivariatePolynomial) -> Option<Vec<Real>> {
+/// in the second variable. Return `Ok(None)` for zero input, constant
+/// content or a declined exact GCD. A refused row stops the search.
+fn bivariate_second_parameter_content(
+    polynomial: &BivariatePolynomial,
+) -> Result<Option<Vec<Real>>, AxisFactorError> {
     let mut content: Option<Vec<Real>> = None;
     for row in &polynomial.coefficients {
-        let mut fiber = row.clone();
+        let mut fiber = copy_row(row)?;
         while fiber
             .last()
             .is_some_and(|coefficient| strict_real_sign(coefficient) == Some(RealSign::Zero))
@@ -510,45 +567,60 @@ fn bivariate_second_parameter_content(polynomial: &BivariatePolynomial) -> Optio
         content = Some(match content {
             None => fiber,
             Some(previous) => {
-                greatest_common_divisor_univariate_polynomials_exact(&previous, &fiber)?
+                let Some(gcd) = factor_row(gcd_for_proof(
+                    previous,
+                    fiber,
+                    hyperlimit::PredicatePolicy::STRICT,
+                ))?
+                else {
+                    return Ok(None);
+                };
+                gcd
             }
         });
         if content.as_ref().is_none_or(|content| content.len() <= 1) {
-            return None;
+            return Ok(None);
         }
     }
-    content.filter(|content| content.len() > 1)
+    Ok(content.filter(|content| content.len() > 1))
 }
 
 /// For a factor independent of the second variable, attach one linear
 /// factor at a time from rational roots of the quotient's row content.
 /// Return only products that divide the original polynomial exactly.
 /// Missing content, roots or proofs can leave the list empty.
+/// A failed reservation discards even the earlier verified products.
 fn bivariate_attach_second_parameter_content(
     polynomial: &BivariatePolynomial,
     factor: &BivariatePolynomial,
     quotient: &BivariatePolynomial,
-) -> Vec<(BivariatePolynomial, BivariatePolynomial)> {
+) -> Result<Vec<(BivariatePolynomial, BivariatePolynomial)>, AxisFactorError> {
     if factor.coefficients.iter().any(|row| {
         row.get(1)
             .is_some_and(|coefficient| strict_real_sign(coefficient) != Some(RealSign::Zero))
     }) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let Some(content) = bivariate_second_parameter_content(quotient) else {
-        return Vec::new();
+    let Some(content) = bivariate_second_parameter_content(quotient)? else {
+        return Ok(Vec::new());
     };
-    exact_rational_univariate_roots(content)
-        .map(|search| search.roots)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|root| {
-            let content_factor = BivariatePolynomial::new(vec![vec![-root, Real::one()]]);
-            let expanded = bivariate_trim_exact(try_bivariate_multiply(factor, &content_factor)?)?;
-            let quotient = divide_bivariate_polynomial_exact(polynomial, &expanded)?;
-            Some((expanded, quotient))
-        })
-        .collect()
+    let Some(search) = exact_rational_univariate_roots(content)? else {
+        return Ok(Vec::new());
+    };
+    let mut attached = reserved_row(search.roots.len())?;
+    for root in search.roots {
+        let mut grid = reserved_row(1)?;
+        grid.push(copy_row(&[-root, Real::one()])?);
+        let product = try_bivariate_multiply(factor, &BivariatePolynomial::new(grid))
+            .ok_or(AxisFactorError::StorageUnavailable)?;
+        let Some(expanded) = bivariate_trim_exact(product) else {
+            continue;
+        };
+        if let Some(quotient) = divide_bivariate_for_proof(polynomial, &expanded)? {
+            attached.push((expanded, quotient));
+        }
+    }
+    Ok(attached)
 }
 
 /// Recovers up to `maximum_factorizations` distinct bilinear divisors visible
@@ -558,15 +630,21 @@ fn bivariate_attach_second_parameter_content(
 /// fourth specialization rejects a proposal only when its removed roots and
 /// undivided residual both exclude the proposed root. Exact division verifies
 /// the surviving factors. An empty result does not prove irreducibility.
+///
+/// The proposal and output limits bound this enumeration only. Either
+/// limit permits a shorter list. A refused coefficient row, factor table
+/// or shared work request discards the entire list. Scalar allocations
+/// have a separate cost.
 #[cold]
 #[inline(never)]
 pub fn bivariate_bilinear_factorizations_bounded(
     polynomial: &BivariatePolynomial,
     maximum_factorizations: usize,
     maximum_proposals: usize,
-) -> Vec<(BivariatePolynomial, BivariatePolynomial)> {
+) -> Result<Vec<(BivariatePolynomial, BivariatePolynomial)>, AxisFactorError> {
+    check_work().map_err(AxisFactorError::BudgetExceeded)?;
     if maximum_factorizations == 0 || maximum_proposals == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     /// Each triple proposes a factor and leaves one independent fiber for rejection.
     const SAMPLE_TRIPLES: [[usize; 3]; 4] = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]];
@@ -576,24 +654,30 @@ pub fn bivariate_bilinear_factorizations_bounded(
         Real::from(-1_i8),
         Real::from(2_i8),
     ];
-    let fibers = samples.each_ref().map(|sample| {
-        exact_rational_univariate_roots(bivariate_specialize_second(polynomial, sample))
-            .unwrap_or_default()
-    });
-    let mut factorizations = Vec::with_capacity(3);
+    let mut fibers: [RationalRootSearch; 4] = Default::default();
+    for (fiber, sample) in fibers.iter_mut().zip(&samples) {
+        let terms = second_specialization_terms(polynomial, sample);
+        let mut row = reserved_row(terms.len())?;
+        row.extend(terms);
+        *fiber = exact_rational_univariate_roots(row)?.unwrap_or_default();
+        check_work().map_err(AxisFactorError::BudgetExceeded)?;
+    }
+    let mut factorizations = reserved_row(maximum_factorizations.min(3))?;
     let mut proposals = 0_usize;
-    for [first, second, third] in SAMPLE_TRIPLES {
+    'triples: for [first, second, third] in SAMPLE_TRIPLES {
         for first_root in &fibers[first].roots {
             for second_root in &fibers[second].roots {
                 for third_root in &fibers[third].roots {
+                    check_work().map_err(AxisFactorError::BudgetExceeded)?;
                     if proposals >= maximum_proposals {
-                        return factorizations;
+                        break 'triples;
                     }
                     proposals += 1;
                     let Some(factor) = bivariate_bilinear_factor_from_roots(
                         [&samples[first], &samples[second], &samples[third]],
                         [first_root, second_root, third_root],
-                    ) else {
+                    )?
+                    else {
                         continue;
                     };
                     if factorizations
@@ -612,32 +696,34 @@ pub fn bivariate_bilinear_factorizations_bounded(
                     }) {
                         continue;
                     }
-                    let Some(quotient) = divide_bivariate_polynomial_exact(polynomial, &factor)
-                    else {
+                    let Some(quotient) = divide_bivariate_for_proof(polynomial, &factor)? else {
                         continue;
                     };
                     for expanded in
-                        bivariate_attach_second_parameter_content(polynomial, &factor, &quotient)
+                        bivariate_attach_second_parameter_content(polynomial, &factor, &quotient)?
                     {
                         if !factorizations
                             .iter()
                             .any(|(existing, _)| existing == &expanded.0)
                         {
+                            factorizations.try_reserve(1)?;
                             factorizations.push(expanded);
                             if factorizations.len() == maximum_factorizations {
-                                return factorizations;
+                                break 'triples;
                             }
                         }
                     }
+                    factorizations.try_reserve(1)?;
                     factorizations.push((factor, quotient));
                     if factorizations.len() == maximum_factorizations {
-                        return factorizations;
+                        break 'triples;
                     }
                 }
             }
         }
     }
-    factorizations
+    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+    Ok(factorizations)
 }
 
 /// Read the coefficients of 1, y, x and xy, padding absent entries with zero.
@@ -876,106 +962,120 @@ pub fn quadratic_bernstein_to_power([start, control, end]: [&Real; 3]) -> [Real;
 
 /// Enumerate a positive integer’s divisors in ascending order, counting its square root once.
 /// The rational-root search limits the input before this trial-division scan.
-fn positive_divisors(value: u64) -> Vec<u64> {
+/// A refused low or high half discards the complete enumeration.
+fn positive_divisors(value: u64) -> Result<Vec<u64>, TryReserveError> {
     let mut low = Vec::new();
     let mut high = Vec::new();
     let mut divisor = 1_u64;
     while divisor <= value / divisor {
         if value.is_multiple_of(divisor) {
+            low.try_reserve(1)?;
             low.push(divisor);
             let paired = value / divisor;
             if paired != divisor {
+                high.try_reserve(1)?;
                 high.push(paired);
             }
         }
         divisor += 1;
     }
-    high.reverse();
-    low.extend(high);
-    low
+    low.try_reserve(high.len())?;
+    low.extend(high.into_iter().rev());
+    Ok(low)
+}
+
+/// Maximum stored power count across all slices for one coordinate.
+/// An absent row cannot establish a column extent. A stored empty row
+/// establishes width zero.
+fn lift_extent(coefficients: &[BivariatePolynomial], coordinate: usize) -> Option<usize> {
+    match coordinate {
+        0 => coefficients
+            .iter()
+            .map(|grid| grid.coefficients.len())
+            .max(),
+        1 => coefficients
+            .iter()
+            .flat_map(|grid| &grid.coefficients)
+            .map(Vec::len)
+            .max(),
+        _ => None,
+    }
+}
+
+/// Read one stored term in lift and retained order. Callers supply
+/// coordinate 0 or 1 and use zero for a missing entry in the ragged grid.
+fn lift_entry(
+    grid: &BivariatePolynomial,
+    coordinate: usize,
+    lift: usize,
+    retained: usize,
+) -> Option<&Real> {
+    let (row, column) = if coordinate == 0 {
+        (lift, retained)
+    } else {
+        (retained, lift)
+    };
+    grid.coefficients.get(row)?.get(column)
 }
 
 /// Returns one `(axis, retained)` bivariate coefficient slice at a fixed power
 /// of the other coefficient coordinate. Axis 0 selects rows and axis
 /// 1 selects columns. Missing coefficients contribute zero, even for
 /// a power beyond the degree. An invalid axis or no stored extent
-/// from which to derive the retained width gives `None`.
+/// from which to derive the retained width gives `Ok(None)`. A refused
+/// output table or row returns an error.
 pub fn trivariate_axis_lift_power_slice(
     coefficients: &[BivariatePolynomial],
     lift_coordinate: usize,
     lift_power: usize,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
     if lift_coordinate >= 2 {
-        return None;
+        return Ok(None);
     }
-    let retained_count = if lift_coordinate == 0 {
-        coefficients
-            .iter()
-            .flat_map(|coefficient| &coefficient.coefficients)
-            .map(Vec::len)
-            .max()?
-    } else {
-        coefficients
-            .iter()
-            .map(|coefficient| coefficient.coefficients.len())
-            .max()?
+    let Some(retained_count) = lift_extent(coefficients, 1 - lift_coordinate) else {
+        return Ok(None);
     };
-    let mut slice = vec![vec![Real::zero(); retained_count]; coefficients.len()];
+    let mut slice = zero_grid(coefficients.len(), retained_count)?;
     for (coefficient, target_row) in coefficients.iter().zip(&mut slice) {
         for (retained_power, target) in target_row.iter_mut().enumerate() {
-            let value = if lift_coordinate == 0 {
-                coefficient
-                    .coefficients
-                    .get(lift_power)
-                    .and_then(|row| row.get(retained_power))
-            } else {
-                coefficient
-                    .coefficients
-                    .get(retained_power)
-                    .and_then(|row| row.get(lift_power))
-            };
+            let value = lift_entry(coefficient, lift_coordinate, lift_power, retained_power);
             if let Some(value) = value {
                 *target = value.clone();
             }
         }
     }
-    Some(BivariatePolynomial::new(slice))
+    Ok(Some(BivariatePolynomial::new(slice)))
 }
 
 /// Find the highest lift power with a certified nonzero coefficient. All
 /// higher slices must be certified zero. An unresolved leading slice, a
-/// zero tensor or an axis outside 0 and 1 gives `None`.
+/// zero tensor or an axis outside 0 and 1 gives `Ok(None)`. A refused
+/// slice stops the search before any lower degree can be returned.
 pub fn trivariate_axis_lift_degree(
     coefficients: &[BivariatePolynomial],
     lift_coordinate: usize,
-) -> Option<usize> {
-    let count = if lift_coordinate == 0 {
-        coefficients
-            .iter()
-            .map(|coefficient| coefficient.coefficients.len())
-            .max()?
-    } else {
-        coefficients
-            .iter()
-            .flat_map(|coefficient| &coefficient.coefficients)
-            .map(Vec::len)
-            .max()?
+) -> Result<Option<usize>, TryReserveError> {
+    let Some(count) = lift_extent(coefficients, lift_coordinate) else {
+        return Ok(None);
     };
     for power in (0..count).rev() {
-        let slice = trivariate_axis_lift_power_slice(coefficients, lift_coordinate, power)?;
+        let Some(slice) = trivariate_axis_lift_power_slice(coefficients, lift_coordinate, power)?
+        else {
+            return Ok(None);
+        };
         let mut unresolved = false;
         for coefficient in slice.coefficients.iter().flatten() {
             match strict_real_sign(coefficient) {
-                Some(RealSign::Negative | RealSign::Positive) => return Some(power),
+                Some(RealSign::Negative | RealSign::Positive) => return Ok(Some(power)),
                 Some(RealSign::Zero) => {}
                 None => unresolved = true,
             }
         }
         if unresolved {
-            return None;
+            return Ok(None);
         }
     }
-    None
+    Ok(None)
 }
 
 /// Returns the constant or first-order Taylor slice after translating the lift
@@ -983,96 +1083,73 @@ pub fn trivariate_axis_lift_degree(
 /// evaluate the lift polynomial at the anchor, or its first derivative
 /// when `derivative` is true. Missing coefficients contribute zero.
 /// An axis outside 0 and 1, missing grid extents or a derivative power
-/// outside `i64` gives `None`.
+/// outside `i64` gives `Ok(None)`. A refused output grid or scratch
+/// fiber returns an error without publishing a partial expansion.
 pub fn trivariate_axis_lift_taylor_slice(
     coefficients: &[BivariatePolynomial],
     lift_coordinate: usize,
     anchor: &Real,
     derivative: bool,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, TryReserveError> {
     if lift_coordinate >= 2 {
-        return None;
+        return Ok(None);
     }
-    let retained_count = if lift_coordinate == 0 {
-        coefficients
-            .iter()
-            .flat_map(|coefficient| &coefficient.coefficients)
-            .map(Vec::len)
-            .max()?
-    } else {
-        coefficients
-            .iter()
-            .map(|coefficient| coefficient.coefficients.len())
-            .max()?
+    let Some(retained_count) = lift_extent(coefficients, 1 - lift_coordinate) else {
+        return Ok(None);
     };
-    let lift_count = if lift_coordinate == 0 {
-        coefficients
-            .iter()
-            .map(|coefficient| coefficient.coefficients.len())
-            .max()?
-    } else {
-        coefficients
-            .iter()
-            .flat_map(|coefficient| &coefficient.coefficients)
-            .map(Vec::len)
-            .max()?
+    let Some(lift_count) = lift_extent(coefficients, lift_coordinate) else {
+        return Ok(None);
     };
-    let mut slice = vec![vec![Real::zero(); retained_count]; coefficients.len()];
+    let mut slice = zero_grid(coefficients.len(), retained_count)?;
+    let mut fiber = reserved_row(lift_count)?;
     for (coefficient, target_row) in coefficients.iter().zip(&mut slice) {
         for (retained_power, target) in target_row.iter_mut().enumerate() {
-            let mut fiber = Vec::with_capacity(lift_count);
+            fiber.clear();
             for lift_power in 0..lift_count {
-                let value = if lift_coordinate == 0 {
-                    coefficient
-                        .coefficients
-                        .get(lift_power)
-                        .and_then(|row| row.get(retained_power))
-                } else {
-                    coefficient
-                        .coefficients
-                        .get(retained_power)
-                        .and_then(|row| row.get(lift_power))
-                };
+                let value = lift_entry(coefficient, lift_coordinate, lift_power, retained_power);
                 fiber.push(value.cloned().unwrap_or_else(Real::zero));
             }
             if derivative {
-                fiber = fiber
-                    .into_iter()
-                    .enumerate()
-                    .skip(1)
-                    .map(|(power, coefficient)| {
-                        Some(coefficient * Real::from(i64::try_from(power).ok()?))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                for power in 1..fiber.len() {
+                    let Ok(multiplier) = i64::try_from(power) else {
+                        return Ok(None);
+                    };
+                    fiber[power - 1] = fiber[power].clone() * Real::from(multiplier);
+                }
+                fiber.pop();
             }
             *target = Real::eval_poly(&fiber, anchor);
         }
     }
-    Some(BivariatePolynomial::new(slice))
+    Ok(Some(BivariatePolynomial::new(slice)))
 }
 
 /// Probe a linear anchor factor against the Taylor slice. A certified nonzero
 /// ratio at a defined sample proposes a lift scale for subsequent exact division.
 /// Try retained coordinates 0, ±1, ±2 and ±3 in that order. Higher anchor
-/// rows must be certified zero. A failed product or lack of a usable sample
-/// returns `None` and does not exclude a lift at other coordinates.
+/// rows must be certified zero. No usable sample gives `Ok(None)` and
+/// leaves other coordinates open. A refused product grid or shared
+/// work denial stops the lift and discards any proposed scale.
 pub fn rational_multi_affine_lift_scale(
     first_taylor_slice: &BivariatePolynomial,
     anchor_factor: &BivariatePolynomial,
     top_factor: &BivariatePolynomial,
     anchor_quotient: &BivariatePolynomial,
-) -> Option<Real> {
+) -> Result<Option<Real>, AxisFactorError> {
+    check_work().map_err(AxisFactorError::BudgetExceeded)?;
     let [constant_row, linear_row, higher_rows @ ..] = anchor_factor.coefficients.as_slice() else {
-        return None;
+        return Ok(None);
     };
     if higher_rows
         .iter()
         .flatten()
         .any(|c| strict_real_sign(c) != Some(RealSign::Zero))
     {
-        return None;
+        check_work().map_err(AxisFactorError::BudgetExceeded)?;
+        return Ok(None);
     }
-    let base = try_bivariate_multiply(top_factor, anchor_quotient)?;
+    let base = try_bivariate_multiply(top_factor, anchor_quotient)
+        .ok_or(AxisFactorError::StorageUnavailable)?;
     for retained in [0_i8, 1, -1, 2, -2, 3, -3].map(Real::from) {
         let constant = Real::eval_poly(constant_row, &retained);
         let linear = Real::eval_poly(linear_row, &retained);
@@ -1100,31 +1177,39 @@ pub fn rational_multi_affine_lift_scale(
             strict_real_sign(&scale),
             Some(RealSign::Negative | RealSign::Positive)
         ) {
-            return Some(scale);
+            check_work().map_err(AxisFactorError::BudgetExceeded)?;
+            return Ok(Some(scale));
         }
     }
-    None
+    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+    Ok(None)
 }
 
 /// Construct the factor A + (l−anchor) scale T from two bilinear slices A and T.
-/// Return `None` for an invalid lift coordinate or a slice with higher terms
+/// Return `Ok(None)` for an invalid lift coordinate or a slice with higher terms
 /// that cannot be certified zero. The two returned grids multiply the
 /// outer powers zero and one. The caller verifies the proposed factor
-/// by exact division.
+/// by exact division. A refused grid discards both coefficients.
 pub fn rational_multi_affine_lift_factor_coefficients(
     anchor_factor: &BivariatePolynomial,
     top_factor: &BivariatePolynomial,
     scale: &Real,
     anchor: &Real,
     lift_coordinate: usize,
-) -> Option<[BivariatePolynomial; 2]> {
+) -> Result<Option<[BivariatePolynomial; 2]>, TryReserveError> {
     if lift_coordinate >= 2 {
-        return None;
+        return Ok(None);
     }
-    let anchor_terms = bivariate_bilinear_coefficients(anchor_factor)?;
-    let top_terms = bivariate_bilinear_coefficients(top_factor)?;
-    let mut result =
-        std::array::from_fn(|_| BivariatePolynomial::new(vec![vec![Real::zero(); 2]; 2]));
+    let Some(anchor_terms) = bivariate_bilinear_coefficients(anchor_factor) else {
+        return Ok(None);
+    };
+    let Some(top_terms) = bivariate_bilinear_coefficients(top_factor) else {
+        return Ok(None);
+    };
+    let mut result = [
+        BivariatePolynomial::new(zero_grid(2, 2)?),
+        BivariatePolynomial::new(zero_grid(2, 2)?),
+    ];
     for (axis_power, target) in result.iter_mut().enumerate() {
         for retained_power in 0..2 {
             let index = 2 * axis_power + retained_power;
@@ -1140,7 +1225,7 @@ pub fn rational_multi_affine_lift_factor_coefficients(
             }
         }
     }
-    Some(result)
+    Ok(Some(result))
 }
 
 /// Aligns three projective slice factors exactly. If `A`, `B`, and `T` are
@@ -1238,7 +1323,9 @@ mod tests {
     #[test]
     fn rational_roots_and_metadata_are_exact() {
         // (2x - 1)(x + 3) = 2x^2 + 5x - 3.
-        let root = exact_rational_polynomial_root(&[r(-3), r(5), r(2)]).unwrap();
+        let root = exact_rational_polynomial_root(&[r(-3), r(5), r(2)])
+            .unwrap()
+            .unwrap();
         assert_eq!(Real::eval_poly(&[r(-3), r(5), r(2)], &root), Real::zero());
         // 3 + 4st + 5s^2 has degrees (2, 1) and leading term 5s^2.
         let polynomial = BivariatePolynomial::new(vec![vec![r(3)], vec![r(0), r(4)], vec![r(5)]]);
@@ -1279,7 +1366,7 @@ mod tests {
         let first = BivariatePolynomial::new(vec![vec![r(-2)], vec![r(1), r(1)]]);
         let second = BivariatePolynomial::new(vec![vec![r(1), r(3)], vec![r(-1)]]);
         let product = bivariate_multiply(&first, &second);
-        let factorizations = bivariate_bilinear_factorizations_bounded(&product, 4, 64);
+        let factorizations = bivariate_bilinear_factorizations_bounded(&product, 4, 64).unwrap();
         assert!(!factorizations.is_empty());
         for (left, right) in factorizations {
             for (s, t) in [(r(0), r(0)), (r(3), r(-2)), (r(-1), r(4))] {

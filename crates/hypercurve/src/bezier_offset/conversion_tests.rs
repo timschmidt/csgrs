@@ -55,6 +55,7 @@ fn bivariate_bilinear_factorizations(
         usize::MAX,
         usize::MAX,
     )
+    .unwrap()
 }
 
 /// Select a unique constrained fillet on an oblique chord with independent endpoint
@@ -30593,6 +30594,30 @@ fn rational_multi_affine_axis_factorization_replays_three_distinct_factors() {
     );
 }
 
+/// After the 25 rows of the first axis split, refuse the leading
+/// degree probe and then its top slice. Neither failure may redirect
+/// the sign proof to another axis. At the origin the value is 12.
+#[test]
+fn bilinear_storage_lift_sign() {
+    use crate::bezier_offset::refuse_matching_row;
+    let mut product = trivariate_multi_affine_product([
+        [1, 2, -1, 3, 2, -2, 4, 1],
+        [2, -1, 3, 1, -3, 2, 1, 2],
+        [3, 1, 2, -2, 1, 4, -1, 3],
+        [2, 3, 1, -1, -2, 1, 3, 2],
+    ]);
+    product.coefficients[0][0].resize(13, Real::zero());
+    let zero = BezierParameter2::Exact(Real::zero());
+    let sign = || trivariate_bounded_factor_sign(&product, &zero, &zero, &zero).unwrap();
+    for skip in [25, 30] {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(13, skip, sign),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    assert_eq!(sign(), Classification::Decided(Some(RealSign::Positive)));
+}
+
 /// Recover a divisor on each axis of a product of four distinct
 /// multi-affine factors and verify every reported quotient.
 #[test]
@@ -30840,6 +30865,7 @@ fn bilinear_factorization_recovers_a_constant_specialized_root() {
         [&samples[0], &samples[1], &samples[2]],
         [&root, &root, &root],
     )
+    .unwrap()
     .expect("a rank-deficient constant root must retain its axis factor");
     assert_eq!(
         factor,

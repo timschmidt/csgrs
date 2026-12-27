@@ -220,11 +220,19 @@ pub fn bivariate_specialize_first(polynomial: &BivariatePolynomial, value: &Real
 
 /// Substitutes an exact value for the second parameter, leaving a polynomial in the first.
 pub fn bivariate_specialize_second(polynomial: &BivariatePolynomial, value: &Real) -> Vec<Real> {
+    second_specialization_terms(polynomial, value).collect()
+}
+
+/// Evaluate one row per ascending first power. A consumer that needs
+/// checked storage can reserve the exact output length before evaluation.
+pub(crate) fn second_specialization_terms<'a>(
+    polynomial: &'a BivariatePolynomial,
+    value: &'a Real,
+) -> impl ExactSizeIterator<Item = Real> + 'a {
     polynomial
         .coefficients
         .iter()
         .map(|row| Real::eval_poly(row, value))
-        .collect()
 }
 
 /// Return the ascending coefficients of `P(x,x)`. Sum entries with

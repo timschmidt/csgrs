@@ -6513,3 +6513,128 @@ fn axis_division_storage_discriminant_and_slices() {
         assert_eq!(factor.multiply(&quotient).unwrap(), source);
     }
 }
+
+/// One root triple for (x−1)(x+3)(y−2) yields the attached divisor
+/// (x−1)(y−2) before x−1. Refuse the first proof, its attachment,
+/// then a later proof after both pairs would already be available.
+#[test]
+fn bilinear_storage_discards_partial_proposals() {
+    use hypersolve::{
+        BivariatePolynomial as P,
+        exact_factor::bivariate_bilinear_factorizations_bounded,
+        trivariate_arithmetic::AxisFactorError,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let padded = P::new(vec![
+        ints(&[6, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ints(&[-4, 2]),
+        ints(&[-2, 1]),
+    ]);
+    let search =
+        |limit, triples| bivariate_bilinear_factorizations_bounded(&padded, limit, triples);
+    let first = || search(8, 1);
+    for skip in [0, 1] {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(13, skip, first),
+            Err(AxisFactorError::StorageUnavailable)
+        );
+    }
+    assert_eq!(
+        refuse_matching_row::<Real, _>(13, 2, || search(8, 256)),
+        Err(AxisFactorError::StorageUnavailable)
+    );
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+        assert!(
+            matches!(first(), Err(AxisFactorError::BudgetExceeded(denied)) if denied.kind() == WorkKind::Cancellation)
+        );
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let a = P::new(vec![ints(&[2, -1]), ints(&[-2, 1])]);
+    let b = P::new(vec![ints(&[3]), ints(&[1])]);
+    let c = P::new(vec![ints(&[-1]), ints(&[1])]);
+    let d = P::new(vec![ints(&[-6, 3]), ints(&[-2, 1])]);
+    let expected = [
+        (a.clone(), b.clone()),
+        (c.clone(), d.clone()),
+        (d, c),
+        (b, a),
+    ];
+    assert_eq!(search(1, 1).unwrap(), expected[..1]);
+    assert_eq!(first().unwrap(), expected[..2]);
+    assert_eq!(search(8, 256).unwrap(), expected);
+    let compact = P::new(vec![ints(&[6, -3]), ints(&[-4, 2]), ints(&[-2, 1])]);
+    for (factor, quotient) in expected {
+        assert_eq!(factor.product(&quotient).unwrap(), compact);
+    }
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(first, 2, 77, 14);
+}
+
+/// Check x¹²−1 by substitution. Denial of the coefficient or
+/// integer table must stop before a missing root could be inferred.
+#[test]
+fn bilinear_storage_rational_root_tables() {
+    use hypersolve::exact_factor::exact_rational_polynomial_root;
+    let coefficients = ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let solve = || exact_rational_polynomial_root(&coefficients);
+    assert!(refuse_row::<hyperreal::Rational, _>(13, solve).is_err());
+    assert!(refuse_row::<num::BigInt, _>(13, solve).is_err());
+    let root = solve().unwrap().unwrap();
+    assert_eq!(root, Real::one());
+    assert_eq!(Real::eval_poly(&coefficients, &root), Real::zero());
+}
+
+/// Slice y¹² at fixed powers and translate it about one. Its first
+/// Taylor coefficient is 12. A failed grid cannot certify degree zero
+/// or skip a retained coordinate while proposing the lift scale.
+#[test]
+fn bilinear_storage_lift_rows() {
+    use hypersolve::{
+        BivariatePolynomial as P, exact_factor::*, trivariate_arithmetic::AxisFactorError,
+    };
+    let top = P::new(vec![ints(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])]);
+    let coefficients = std::slice::from_ref(&top);
+    let one = Real::one();
+    let power = || trivariate_axis_lift_power_slice(coefficients, 0, 0);
+    let degree = || trivariate_axis_lift_degree(coefficients, 0);
+    let taylor = || trivariate_axis_lift_taylor_slice(coefficients, 1, &one, true);
+    assert!(refuse_row::<Real, _>(13, power).is_err());
+    assert!(refuse_row::<Real, _>(13, degree).is_err());
+    assert!(refuse_row::<Real, _>(13, taylor).is_err());
+    assert_eq!(degree().unwrap(), Some(0));
+    assert_eq!(
+        trivariate_axis_lift_degree(coefficients, 1).unwrap(),
+        Some(12)
+    );
+    assert_eq!(power().unwrap().unwrap(), top);
+    let derivative = taylor().unwrap().unwrap();
+    assert_eq!(derivative.coefficients, vec![ints(&[12])]);
+    let linear = P::new(vec![ints(&[-1]), ints(&[1])]);
+    let unit = P::new(vec![ints(&[1])]);
+    let scale = || rational_multi_affine_lift_scale(&derivative, &linear, &top, &unit);
+    assert_eq!(
+        refuse_row::<Real, _>(13, scale),
+        Err(AxisFactorError::StorageUnavailable)
+    );
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let cancel = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+        cancel.cancel();
+        let Err(AxisFactorError::BudgetExceeded(denied)) = scale() else {
+            panic!("a cancelled lift must preserve its denial");
+        };
+        assert_eq!(denied.kind(), WorkKind::Cancellation);
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(scale().unwrap(), Some(Real::from(12)));
+    let propose =
+        || rational_multi_affine_lift_factor_coefficients(&linear, &unit, &Real::from(12), &one, 0);
+    assert!(refuse_final_row::<Real, _>(2, propose).is_err());
+    let [constant, slope] = propose().unwrap().unwrap();
+    assert_eq!(constant.coefficients, vec![ints(&[-13, 0]), ints(&[12, 0])]);
+    assert_eq!(slope.coefficients, vec![ints(&[1, 0]), ints(&[0, 0])]);
+}

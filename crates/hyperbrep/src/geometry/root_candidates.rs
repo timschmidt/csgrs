@@ -78,8 +78,10 @@ pub(crate) fn certified_scalar_point(
 /// Propose represented roots for ascending powers. Strip proved factors
 /// of x with one zero proposal, then record each rational root before
 /// attempting exact division. Try radicals on the remaining polynomial.
-/// A failed reservation, work refusal or cancellation discards the list,
-/// including any roots already found by deflation.
+/// Work denial, cancellation or a refused candidate buffer discards
+/// the list. A refused rational search table stops the query before radical proposals.
+/// If the separate quotient step returns no proof, including when it
+/// cannot reserve a row, deflation stops with the proposals found so far.
 pub(super) fn exact_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec<Real>> {
     use hypersolve::curve_resultant::divide_univariate_polynomial_exact;
     use hypersolve::exact_factor::exact_rational_polynomial_root;
@@ -98,7 +100,7 @@ pub(super) fn exact_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec
     }
     let mut deflated;
     loop {
-        let Some(root) = exact_rational_polynomial_root(polynomial) else {
+        let Some(root) = exact_rational_polynomial_root(polynomial)? else {
             append_geometry(&mut candidates, radical_root_candidates(polynomial)?)?;
             break;
         };
@@ -117,8 +119,9 @@ pub(super) fn exact_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec
 /// Peel off rational quadratic factors in discovery order until the
 /// remaining degree is at most four or the bounded search fails. Keep
 /// only the current quotient, independent of the number of factors.
-/// An undecided family contributes no proposals. Domain and resource
-/// errors end the entire search.
+/// An undecided family contributes no proposals. Propagated domain
+/// and resource errors end the entire search. A missed quadratic
+/// division can still hide a refused quotient row.
 fn radical_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec<Real>> {
     let proposals = |result: GeometryResult<Vec<Real>>| match result {
         Err(error) if error.allows_alternative_proof() => Ok(Vec::new()),
@@ -193,7 +196,8 @@ fn factor_samples(
 /// Interpolate a quadratic factor from its signed divisors at 0, 1
 /// and −1. Search only nonzero samples of magnitude at most 10⁶.
 /// Accept a triple only after exact division. A search miss leaves
-/// the polynomial unresolved. Refused tables propagate exhaustion.
+/// the polynomial unresolved. Refused sample and divisor tables propagate
+/// exhaustion. An unavailable division row skips that proposal.
 fn rational_quadratic_factor(
     polynomial: &[Real],
 ) -> GeometryResult<Option<([Real; 3], Vec<Real>)>> {
@@ -374,6 +378,8 @@ fn cubic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
 /// `s² = 2m − p > 0` splits it into `y² − s y + m + q/(2s)` and
 /// `y² + s y + m − q/(2s)`. Missing the split yields no candidates.
 /// The caller still proves equality with the selected parameter.
+/// A refused rational table ends the resolvent search with exhaustion.
+/// An unavailable quotient row ends it without a split.
 fn quartic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
     use hypersolve::exact_factor::exact_rational_polynomial_root;
     let divide = |a: Real, b: &Real| (a / b).map_err(GeometryError::Numeric);
@@ -431,7 +437,7 @@ fn quartic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
         while resolvent.len() > 1 {
             let m = if resolvent[0].definitely_zero() {
                 Real::zero()
-            } else if let Some(m) = exact_rational_polynomial_root(resolvent) {
+            } else if let Some(m) = exact_rational_polynomial_root(resolvent)? {
                 m
             } else {
                 break;

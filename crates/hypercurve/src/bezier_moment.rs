@@ -1546,7 +1546,8 @@ fn integrate_polynomial_over_cubic_power(
 
 /// Integrate a proper fraction over a square-free cubic. Split off the sole real root by
 /// rational search or Cardano, or sum three logarithmic residues at the trigonometric
-/// roots. An undecided or zero discriminant gives `None`.
+/// roots. An undecided or zero discriminant gives `None`. A refused
+/// rational search table stops integration before Cardano's formula.
 fn integrate_quadratic_over_cubic(
     numerator: &[Real],
     denominator: &[Real],
@@ -1560,7 +1561,7 @@ fn integrate_quadratic_over_cubic(
     let half_q = (depressed_q.clone() / Real::from(2_i8))?;
     match compare_reals(&cardano_discriminant, &Real::zero(), policy) {
         Some(std::cmp::Ordering::Greater) => {
-            let root = if let Some(root) = exact_rational_polynomial_root(denominator) {
+            let root = if let Some(root) = exact_rational_polynomial_root(denominator)? {
                 root
             } else {
                 let square_root = cardano_discriminant.sqrt()?;
@@ -1952,7 +1953,8 @@ fn integrate_linear_over_irreducible_quadratic_power(
 
 /// Deflate each available exact rational root with its multiplicity. Accept the remainder
 /// only as a verified quadratic power or pair. The bounded rational-root search can miss
-/// factors, so `None` leaves reducibility open.
+/// factors, so `None` leaves reducibility open. A refused coefficient,
+/// factor or rational search table discards the entire decomposition.
 fn exact_rational_polynomial_factors(
     polynomial: &[Real],
     policy: &CurveContext,
@@ -1960,10 +1962,10 @@ fn exact_rational_polynomial_factors(
     if polynomial.len() < 2 {
         return Err(CurveError::InvalidBezierPolynomial);
     }
-    let mut remaining = polynomial.to_vec();
-    let mut factors = Vec::with_capacity(polynomial.len() - 1);
+    let mut remaining = require_projection(crate::storage::copy(polynomial))?;
+    let mut factors = require_projection(crate::storage::workspace(polynomial.len() - 1))?;
     while remaining.len() > 1 {
-        let Some(root) = exact_rational_polynomial_root(&remaining) else {
+        let Some(root) = exact_rational_polynomial_root(&remaining)? else {
             if let Some(factor) = exact_repeated_irreducible_quadratic_factor(&remaining, policy)? {
                 factors.push(factor);
                 return Ok(Some(factors));
@@ -2057,7 +2059,8 @@ fn exact_repeated_irreducible_quadratic_factor(
 
 /// Try rational roots of the monic quartic’s cubic resolvent as sums of the two constant
 /// terms. Deflate each rejected candidate only after a zero remainder check. Failure to
-/// find a pair yields `None`.
+/// find a pair yields `None`. A refused rational search table stops
+/// the resolvent search before a different candidate can be tried.
 fn exact_irreducible_quadratic_pair_factors(
     polynomial: &[Real],
     policy: &CurveContext,
@@ -2086,7 +2089,7 @@ fn exact_irreducible_quadratic_pair_factors(
         Real::one(),
     ];
     while resolvent.len() > 1 {
-        let Some(sum) = exact_rational_polynomial_root(&resolvent) else {
+        let Some(sum) = exact_rational_polynomial_root(&resolvent)? else {
             return Ok(None);
         };
         if let Some(factors) = irreducible_quadratic_pair_from_resolvent_root(
@@ -3069,12 +3072,32 @@ mod tests {
         assert_eq!(quartic_weight.area_moments_contribution().unwrap(), None);
     }
 
+    /// Recover the multiplicity of the sole root of (1+t)¹². Neither
+    /// policy may try a quadratic decomposition on a refused root table.
+    #[test]
+    fn bilinear_storage_weight_factor_retry() {
+        use crate::bezier_offset::refuse_matching_row;
+        let weight = [1, 12, 66, 220, 495, 792, 924, 792, 495, 220, 66, 12, 1].map(Real::from);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let factor = || exact_rational_polynomial_factors(&weight, &policy);
+            assert!(matches!(
+                refuse_matching_row::<hyperreal::Rational, _>(13, 0, factor),
+                Err(CurveError::StorageUnavailable)
+            ));
+            let factors = factor().unwrap().unwrap();
+            assert!(
+                matches!(factors.as_slice(), [ExactPolynomialFactor::Linear {root, multiplicity:12}] if *root == Real::from(-1))
+            );
+        }
+    }
+
     /// Use the rational root −1 and irreducible factor `t²+1` of the cubic weight.
     /// Compare the midpoint pieces under the approximate policy.
     #[test]
     fn cubic_weight_moments_with_one_real_root_agree_after_midpoint_split() {
         assert_eq!(
-            exact_rational_polynomial_root(&[Real::one(), Real::one(), Real::one(), Real::one(),]),
+            exact_rational_polynomial_root(&[Real::one(), Real::one(), Real::one(), Real::one(),])
+                .unwrap(),
             Some(Real::from(-1_i8))
         );
         let one_third = r!(1 / 3);

@@ -257,37 +257,59 @@ fn undecided_zero() -> Real {
 fn rational_root_search_returns_only_true_rational_roots() {
     // (3x - 2)(x^2 + 1): 2/3 is the only real root.
     let cubic = [r(-2), r(3), r(-2), r(3)];
-    let root = exact_rational_polynomial_root(&cubic).unwrap();
+    let root = exact_rational_polynomial_root(&cubic).unwrap().unwrap();
     assert_equal(&root, &q(2, 3));
     assert_equal(&eval1(&cubic, &root), &Real::zero());
     // Integer content and rational coefficients reach the same root.
     assert_equal(
-        &exact_rational_polynomial_root(&[r(-4), r(6)]).unwrap(),
+        &exact_rational_polynomial_root(&[r(-4), r(6)])
+            .unwrap()
+            .unwrap(),
         &q(2, 3),
     );
     assert_equal(
-        &exact_rational_polynomial_root(&[q(-1, 3), q(1, 2)]).unwrap(),
+        &exact_rational_polynomial_root(&[q(-1, 3), q(1, 2)])
+            .unwrap()
+            .unwrap(),
         &q(2, 3),
     );
     assert_equal(
-        &exact_rational_polynomial_root(&[r(5), r(1)]).unwrap(),
+        &exact_rational_polynomial_root(&[r(5), r(1)])
+            .unwrap()
+            .unwrap(),
         &r(-5),
     );
     // (4x + 3)(2x - 5) has two rational roots; either is a valid answer.
     let quadratic = [r(-15), r(-14), r(8)];
-    let root = exact_rational_polynomial_root(&quadratic).unwrap();
+    let root = exact_rational_polynomial_root(&quadratic).unwrap().unwrap();
     assert_equal(&eval1(&quadratic, &root), &Real::zero());
 
     // No rational roots exist, so no answer may be returned.
-    assert!(exact_rational_polynomial_root(&[r(-2), r(0), r(1)]).is_none());
-    assert!(exact_rational_polynomial_root(&[r(1), r(0), r(1)]).is_none());
+    assert!(
+        exact_rational_polynomial_root(&[r(-2), r(0), r(1)])
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        exact_rational_polynomial_root(&[r(1), r(0), r(1)])
+            .unwrap()
+            .is_none()
+    );
     // 2x^2 + x + 4 has discriminant -31; its candidate list includes the
     // non-reduced pair 2/2.
-    assert!(exact_rational_polynomial_root(&[r(4), r(1), r(2)]).is_none());
-    assert!(exact_rational_polynomial_root(&[r(5)]).is_none());
-    assert!(exact_rational_polynomial_root(&[]).is_none());
+    assert!(
+        exact_rational_polynomial_root(&[r(4), r(1), r(2)])
+            .unwrap()
+            .is_none()
+    );
+    assert!(exact_rational_polynomial_root(&[r(5)]).unwrap().is_none());
+    assert!(exact_rational_polynomial_root(&[]).unwrap().is_none());
     let root_two = Real::from(2).sqrt().unwrap();
-    assert!(exact_rational_polynomial_root(&[root_two, r(1)]).is_none());
+    assert!(
+        exact_rational_polynomial_root(&[root_two, r(1)])
+            .unwrap()
+            .is_none()
+    );
 
     // Outside the bounded search, any answer must still be a root.
     let huge = Real::from(2).powi_i64(70).unwrap();
@@ -297,7 +319,7 @@ fn rational_root_search_returns_only_true_rational_roots() {
         vec![r(1), r(3_000_000_000)],
         vec![r(1), huge],
     ] {
-        if let Some(root) = exact_rational_polynomial_root(&polynomial) {
+        if let Some(root) = exact_rational_polynomial_root(&polynomial).unwrap() {
             assert_equal(&eval1(&polynomial, &root), &Real::zero());
         }
     }
@@ -458,6 +480,7 @@ fn bilinear_factor_from_roots_vanishes_on_the_sampled_curve() {
         [&samples[0], &samples[1], &samples[2]],
         [&roots[0], &roots[1], &roots[2]],
     )
+    .unwrap()
     .unwrap();
     assert!(
         proposed.coefficients.len() <= 2 && proposed.coefficients.iter().all(|row| row.len() <= 2)
@@ -481,6 +504,7 @@ fn bilinear_factor_from_roots_vanishes_on_the_sampled_curve() {
         [&samples[0], &samples[1], &samples[2]],
         [&repeated, &repeated, &repeated],
     )
+    .unwrap()
     .unwrap();
     for y in nodes(4) {
         assert_equal(&eval2(&constant, &repeated, &y), &Real::zero());
@@ -493,7 +517,9 @@ fn bilinear_factor_from_roots_vanishes_on_the_sampled_curve() {
     if let Some(proposal) = bivariate_bilinear_factor_from_roots(
         [&samples[0], &samples[0], &samples[0]],
         [&first_root, &second_root, &third_root],
-    ) {
+    )
+    .unwrap()
+    {
         for root in [&first_root, &second_root, &third_root] {
             assert_equal(&eval2(&proposal, root, &samples[0]), &Real::zero());
         }
@@ -523,18 +549,26 @@ fn bounded_bilinear_factorizations_multiply_back() {
             assert_product2(factor, quotient, polynomial);
         }
     };
-    let factorizations = bivariate_bilinear_factorizations_bounded(&product, 4, 64);
+    let factorizations = bivariate_bilinear_factorizations_bounded(&product, 4, 64).unwrap();
     assert!(!factorizations.is_empty());
     check(&factorizations, &product);
-    let single = bivariate_bilinear_factorizations_bounded(&product, 1, 64);
+    let single = bivariate_bilinear_factorizations_bounded(&product, 1, 64).unwrap();
     assert_eq!(single.len(), 1);
     check(&single, &product);
     check(
-        &bivariate_bilinear_factorizations_bounded(&product, 4, 1),
+        &bivariate_bilinear_factorizations_bounded(&product, 4, 1).unwrap(),
         &product,
     );
-    assert!(bivariate_bilinear_factorizations_bounded(&product, 0, 64).is_empty());
-    assert!(bivariate_bilinear_factorizations_bounded(&product, 4, 0).is_empty());
+    assert!(
+        bivariate_bilinear_factorizations_bounded(&product, 0, 64)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        bivariate_bilinear_factorizations_bounded(&product, 4, 0)
+            .unwrap()
+            .is_empty()
+    );
 
     // (x - 1)(y - 2)(x + 3): the y-content of a cofactor is attached to the
     // y-independent factor x - 1 as a further bilinear divisor.
@@ -545,11 +579,11 @@ fn bounded_bilinear_factorizations_multiply_back() {
         ),
         &bi(&[(r(3), [0, 0]), (r(1), [1, 0])]),
     );
-    let factorizations = bivariate_bilinear_factorizations_bounded(&content, 8, 256);
+    let factorizations = bivariate_bilinear_factorizations_bounded(&content, 8, 256).unwrap();
     assert!(!factorizations.is_empty());
     check(&factorizations, &content);
     check(
-        &bivariate_bilinear_factorizations_bounded(&content, 1, 256),
+        &bivariate_bilinear_factorizations_bounded(&content, 1, 256).unwrap(),
         &content,
     );
 
@@ -558,13 +592,17 @@ fn bounded_bilinear_factorizations_multiply_back() {
         &bi(&[(r(-1), [0, 0]), (r(1), [1, 0])]),
         &bi(&[(r(1), [1, 0]), (r(1), [0, 1])]),
     );
-    let factorizations = bivariate_bilinear_factorizations_bounded(&contentless, 4, 64);
+    let factorizations = bivariate_bilinear_factorizations_bounded(&contentless, 4, 64).unwrap();
     assert!(!factorizations.is_empty());
     check(&factorizations, &contentless);
 
     // x^2 + y^2 + 1 is irreducible, so it has no bilinear divisor.
     let irreducible = bi(&[(r(1), [2, 0]), (r(1), [0, 2]), (r(1), [0, 0])]);
-    assert!(bivariate_bilinear_factorizations_bounded(&irreducible, 4, 64).is_empty());
+    assert!(
+        bivariate_bilinear_factorizations_bounded(&irreducible, 4, 64)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// At y=0,1,−1 the fiber is x(x−y−3). At y=2 the bounded divisor
@@ -577,7 +615,7 @@ fn partial_fourth_fiber_root_search_preserves_a_valid_bilinear_divisor() {
     let m = r(1_000_000_000);
     let cofactor = bi(&[(r(1), [1, 0]), (-m.clone(), [2, 1]), (m, [2, 3])]);
     let product = mul2(&factor, &cofactor);
-    let factors = bivariate_bilinear_factorizations_bounded(&product, 16, 128);
+    let factors = bivariate_bilinear_factorizations_bounded(&product, 16, 128).unwrap();
     let (recovered, quotient) = factors
         .iter()
         .find(|(candidate, _)| {
@@ -742,7 +780,9 @@ fn lift_fixture() -> Vec<BivariatePolynomial> {
 fn axis_lift_slices_read_powers_values_and_derivatives() {
     let coefficients = lift_fixture();
     for power_index in 0..3 {
-        let slice = trivariate_axis_lift_power_slice(&coefficients, 0, power_index).unwrap();
+        let slice = trivariate_axis_lift_power_slice(&coefficients, 0, power_index)
+            .unwrap()
+            .unwrap();
         assert_eq!(slice.coefficients.len(), 3);
         for (axis_power, row) in slice.coefficients.iter().enumerate() {
             assert_eq!(row.len(), 2);
@@ -755,7 +795,9 @@ fn axis_lift_slices_read_powers_values_and_derivatives() {
         }
     }
     for power_index in 0..2 {
-        let slice = trivariate_axis_lift_power_slice(&coefficients, 1, power_index).unwrap();
+        let slice = trivariate_axis_lift_power_slice(&coefficients, 1, power_index)
+            .unwrap()
+            .unwrap();
         for (axis_power, row) in slice.coefficients.iter().enumerate() {
             assert_eq!(row.len(), 3);
             for (retained, value) in row.iter().enumerate() {
@@ -766,15 +808,29 @@ fn axis_lift_slices_read_powers_values_and_derivatives() {
             }
         }
     }
-    assert!(trivariate_axis_lift_power_slice(&coefficients, 2, 0).is_none());
-    assert!(trivariate_axis_lift_power_slice(&[], 0, 0).is_none());
-    assert_eq!(trivariate_axis_lift_degree(&coefficients, 0), Some(2));
-    assert_eq!(trivariate_axis_lift_degree(&coefficients, 1), Some(1));
+    assert!(
+        trivariate_axis_lift_power_slice(&coefficients, 2, 0)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        trivariate_axis_lift_power_slice(&[], 0, 0)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
-        trivariate_axis_lift_degree(&[bi(&[(r(0), [1, 1])])], 0),
+        trivariate_axis_lift_degree(&coefficients, 0).unwrap(),
+        Some(2)
+    );
+    assert_eq!(
+        trivariate_axis_lift_degree(&coefficients, 1).unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        trivariate_axis_lift_degree(&[bi(&[(r(0), [1, 1])])], 0).unwrap(),
         None
     );
-    assert_eq!(trivariate_axis_lift_degree(&[], 1), None);
+    assert_eq!(trivariate_axis_lift_degree(&[], 1).unwrap(), None);
 
     // Values and first derivatives of each C_k along the lift coordinate.
     let value = |k: usize, a: &Real, b: &Real| eval2(&coefficients[k], a, b);
@@ -791,6 +847,7 @@ fn axis_lift_slices_read_powers_values_and_derivatives() {
     for anchor in [r(1), r(0), r(-1), q(5, 3)] {
         for (lift, derivative) in [(0, false), (0, true), (1, false), (1, true)] {
             let slice = trivariate_axis_lift_taylor_slice(&coefficients, lift, &anchor, derivative)
+                .unwrap()
                 .unwrap();
             assert_eq!(slice.coefficients.len(), coefficients.len());
             for (k, row) in slice.coefficients.iter().enumerate() {
@@ -807,9 +864,17 @@ fn axis_lift_slices_read_powers_values_and_derivatives() {
             }
         }
     }
-    assert!(trivariate_axis_lift_taylor_slice(&[], 0, &r(1), false).is_none());
+    assert!(
+        trivariate_axis_lift_taylor_slice(&[], 0, &r(1), false)
+            .unwrap()
+            .is_none()
+    );
     for derivative in [false, true] {
-        assert!(trivariate_axis_lift_taylor_slice(&coefficients, 2, &r(1), derivative).is_none());
+        assert!(
+            trivariate_axis_lift_taylor_slice(&coefficients, 2, &r(1), derivative)
+                .unwrap()
+                .is_none()
+        );
     }
 }
 
@@ -820,11 +885,17 @@ fn lift_degree_respects_unknown_higher_coefficients() {
     let unknown = undecided_zero();
     for axis in 0..2 {
         let mut terms = vec![(r(1), [0, 0]), (unknown.clone(), [1, 1])];
-        assert_eq!(trivariate_axis_lift_degree(&[bi(&terms)], axis), None);
+        assert_eq!(
+            trivariate_axis_lift_degree(&[bi(&terms)], axis).unwrap(),
+            None
+        );
         let mut powers = [0, 0];
         powers[axis] = 1;
         terms.push((r(2), powers));
-        assert_eq!(trivariate_axis_lift_degree(&[bi(&terms)], axis), Some(1));
+        assert_eq!(
+            trivariate_axis_lift_degree(&[bi(&terms)], axis).unwrap(),
+            Some(1)
+        );
     }
 }
 
@@ -838,32 +909,44 @@ fn multi_affine_lift_validates_both_input_supports() {
             let nonlinear = bi(&[(r(1), [1, 0]), (coefficient.clone(), powers)]);
             for (a, t) in [(&nonlinear, &linear), (&linear, &nonlinear)] {
                 assert!(
-                    rational_multi_affine_lift_factor_coefficients(a, t, &r(1), &r(0), 0).is_none()
+                    rational_multi_affine_lift_factor_coefficients(a, t, &r(1), &r(0), 0)
+                        .unwrap()
+                        .is_none()
                 );
             }
         }
     }
     let padded = bi(&[(r(1), [1, 0]), (r(0), [2, 2])]);
     let expected =
-        rational_multi_affine_lift_factor_coefficients(&linear, &linear, &r(1), &r(0), 0).unwrap();
+        rational_multi_affine_lift_factor_coefficients(&linear, &linear, &r(1), &r(0), 0)
+            .unwrap()
+            .unwrap();
     assert_eq!(
         Some(expected),
-        rational_multi_affine_lift_factor_coefficients(&padded, &padded, &r(1), &r(0), 0)
+        rational_multi_affine_lift_factor_coefficients(&padded, &padded, &r(1), &r(0), 0).unwrap()
     );
     // With unit Taylor data a truncated anchor x would propose scale one.
     // A genuine or unresolved quadratic term prevents using that linear probe.
     let unit = bi(&[(r(1), [0, 0])]);
     assert_eq!(
-        rational_multi_affine_lift_scale(&unit, &padded, &unit, &unit),
+        rational_multi_affine_lift_scale(&unit, &padded, &unit, &unit).unwrap(),
         Some(r(1))
     );
     for coefficient in [r(1), undecided_zero()] {
         let anchor = bi(&[(r(1), [1, 0]), (coefficient, [2, 0])]);
-        assert!(rational_multi_affine_lift_scale(&unit, &anchor, &unit, &unit).is_none());
+        assert!(
+            rational_multi_affine_lift_scale(&unit, &anchor, &unit, &unit)
+                .unwrap()
+                .is_none()
+        );
     }
     for rows in [vec![], vec![vec![r(1)]]] {
         let anchor = BivariatePolynomial::new(rows);
-        assert!(rational_multi_affine_lift_scale(&linear, &anchor, &linear, &linear).is_none());
+        assert!(
+            rational_multi_affine_lift_scale(&linear, &anchor, &linear, &linear)
+                .unwrap()
+                .is_none()
+        );
     }
 }
 
@@ -905,6 +988,7 @@ fn multi_affine_lift_scales_and_coefficients_recover_the_factor() {
             &anchor,
             lift_coordinate,
         )
+        .unwrap()
         .unwrap();
         // Affine in the lift and retained coordinates, so the rebuilt factor
         // has degree at most one in each variable.
@@ -939,6 +1023,7 @@ fn multi_affine_lift_scales_and_coefficients_recover_the_factor() {
     }
     assert!(
         rational_multi_affine_lift_factor_coefficients(&anchor_factor, &t0, &scale, &anchor, 2)
+            .unwrap()
             .is_none()
     );
 
@@ -977,12 +1062,15 @@ fn multi_affine_lift_scales_and_coefficients_recover_the_factor() {
         &scaled(&t0, 2),
         &anchor_quotient,
     )
+    .unwrap()
     .unwrap();
     assert_equal(&lift_scale, &q(1, 2));
     // A slice with no axis-linear coefficient has no root to probe.
     let flat = BivariatePolynomial::new(vec![vec![r(1), r(1)], vec![r(0), r(0)]]);
     assert!(
-        rational_multi_affine_lift_scale(&first_taylor, &flat, &t0, &anchor_quotient).is_none()
+        rational_multi_affine_lift_scale(&first_taylor, &flat, &t0, &anchor_quotient)
+            .unwrap()
+            .is_none()
     );
 }
 

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Bilinear proposals and tensor lifts (2026-12-27)
+
+Handle `AxisFactorError` from `bivariate_bilinear_factorizations_bounded`
+and `rational_multi_affine_lift_scale` before using the factor list
+or optional scale. A resource failure invalidates the whole attempt,
+including any pairs already proved. Retry from the original inputs.
+An empty successful list leaves irreducibility open.
+
+Handle `TryReserveError` before matching the optional value from
+`exact_rational_polynomial_root`, `bivariate_bilinear_factor_from_roots`,
+`trivariate_axis_lift_degree`, `trivariate_axis_lift_power_slice`,
+`trivariate_axis_lift_taylor_slice` and
+`rational_multi_affine_lift_factor_coefficients`. Only `Ok(None)`
+permits the caller to continue with another proposal strategy.
+
 ## Tensor axis division and square proofs (2026-12-27)
 
 Match `AxisFactorError` from `trivariate_divide_linear_axis_factor`

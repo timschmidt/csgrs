@@ -61927,6 +61927,107 @@ Local evidence branch `rustdoc-axisdivision-20261227` at
 `docs/evidence/2026-12-27-axisdivision`
 (89 files, 555,802 bytes, digest `791113e013f5c240a3dacf96c6f4459caad40fc45d6682b72f3aef07a3d41987`).
 
+## Bilinear proposals and tensor lifts (27 December 2026)
+
+On `43561a2ba` a refused proof row could remove a factor, change
+the order of proposals or leave an apparently complete search.
+Two more refusals aborted the process. Reviewed P5–6, P8–11, P14,
+P17–20 and P35–37 for finite ascending coefficient rows, rational
+specializations, ragged lift grids and bounded first-degree proposals.
+See `docs/MIGRATIONS.md` for the eight changed APIs. All 71 original
+direct calls in tracked Rust sources use the new signatures. The
+regressions add eight calls.
+
+### Source and consumer review
+
+Read `crates/hypersolve/src/exact_factor.rs` throughout. The rational
+search clears denominators and divides out content. Its trial divisors
+require primitive constant and leading magnitudes in 1 through 10⁹.
+Failure to find a root leaves reducibility open. At each of four
+specializations, keep removed roots and the undivided residual.
+Three roots can propose a bilinear factor. The fourth fiber can reject
+it only when neither the removed roots nor the residual allow it.
+Acceptance requires exact division. A factor independent of the second
+variable can also acquire one linear factor of the quotient content.
+Check the expanded factor against the original polynomial.
+
+Checked the specialization iterator in
+`crates/hypersolve/src/bivariate_arithmetic.rs` and both lift schedules in
+`crates/hypersolve/src/trivariate_arithmetic.rs`. Read missing grid
+entries as zero. Scan descending powers for the leading slice and stop
+on an unresolved higher slice. The first derivative at an anchor gives
+the first Taylor coefficient. Reuse one reserved fiber, overwriting
+each entry only after its last read. A scale from a regular sample or
+two aligned anchors still requires a complete tensor division. Proposal
+limits bound enumeration. A refused proof or proposal buffer invalidates
+the whole attempt, including earlier verified pairs.
+
+Checked the consumers in `crates/hypercurve/src/bezier_moment.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` and
+`crates/hyperbrep/src/geometry/root_candidates.rs`. A refused rational
+search table stops the affected moment, deflation or resolvent search.
+The curve caller reports storage failure and the BREP caller reports
+numeric exhaustion. These are focused reviews outside the factor module.
+
+### Refusal and retry evidence
+
+For `(x−1)(x+3)(y−2)`, one triple gives `(x−1)(y−2)` before `x−1`.
+Refusing the first proof used to return no pairs. Refusing the
+attachment left only the second pair. A later refusal with a larger
+proposal limit was silently skipped. All three now return storage
+failure. The 13-entry lift and rational tables now report reservation
+errors in place of process aborts. The tests in
+`crates/hypersolve/tests/tensor_sign_storage.rs` check cancellation,
+ordered pairs under both limits, multiplication, substitution, both
+lift coordinates, scale and reconstruction. The independent identities
+in `crates/hypersolve/tests/exact_factoring.rs` retain their original
+assertions. Curve retries recover a positive quartic sign at the origin
+and the root −1 with multiplicity 12 under both moment policies.
+
+The successful first-triple control kept two common-scale calls,
+77 zero and 14 one constructors and no approximation events.
+Across 36 products, ordered factors, Taylor derivatives and complete
+dispatch snapshots matched the parent. Checked products and derivative
+coefficients independently. After warmup the first-triple probe used
+418 allocation requests versus 426 on the parent. The Taylor probe
+used three versus 15. Retained requested bytes stayed at 1,752 and 648
+respectively and returned to baseline after drop. Neither measurement
+bounds peak memory or runtime.
+
+The native filters passed 235 solver tests, 48 curve tests and 18
+BREP tests. All 49 doctests passed, including seven compile-fail
+cases. Optimized runs passed 149 curve unit tests, 150 curve
+integration tests and 106 BREP integration tests. Filters overlap.
+The Rust 1.95 default profile passed 11 tests and WASI with all
+features passed 12, including dispatch tracing. Formatting,
+all-feature all-target Clippy for the three crates, 11 registration
+tests and 99 repository checks passed.
+
+Compared native expansions to 723 solver, 3,336 curve and 794 BREP
+unit registrations and 167 storage, 21 arithmetic and 20 exact
+factoring cases. Removing only the new test comments in memory exposed
+exactly those five gaps. Default and WASI profiles matched their own
+test lists. The three all-feature inventories covered 6,946, 13,057
+and 5,089 declarations and 2,276, 3,450 and 1,655 fields respectively.
+Reviewed 12 glob sources, 25 private-build and 10 public contracts.
+Checked derived methods and links across 8,243 private, 2,131 public
+and 9,874 test-mode pages. The source scan found 100,816 literal
+declarations, 1,776 inner module docs, three README inclusions and
+all 1,253 block-local declarations.
+
+A separate probe refused the dividend copy of `x¹²−1` against `x−1`.
+The univariate quotient and GCD interfaces still returned `None`.
+Retry recovered twelve unit coefficients and the linear divisor.
+A BREP caller can therefore stop with earlier proposals after the
+separate division step. The checked root search does not address this
+path. Individual scalar allocations, other optional tensor operations
+and full semantic coverage of the repository remain open.
+
+Local evidence branch `rustdoc-bilinear-20261227` at
+`acfa0a71496d1f93fbbb1a777986577b7b877da6` retains
+`docs/evidence/2026-12-27-bilinear`
+(101 files, 580,821 bytes, digest `1a202304a20868f69e6e012543098ce27223d2e42e8766cde954a7a589aa65b6`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61941,11 +62042,13 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [axis division](#tensor-axis-division-and-square-proofs-27-december-2026)
-into bounded bilinear proposals, lifted slices, scale recovery and
-exact checks in `exact_factor.rs`. Trace separable axis content through
-univariate GCD and quotient storage, the initial tensor copy and
-selected signs. Check the sum and product substitutions, embedding
+Follow [bilinear proposals](#bilinear-proposals-and-tensor-lifts-27-december-2026)
+into the refused univariate GCD and quotient rows. Start with the
+`x¹²−1` witness. Exercise HyperBREP root deflation and revolution
+residuals, selected parameters, primitive tangents, rational maps,
+separable axis content, the initial tensor copy and selected signs.
+Check linear and quadratic constraint resultants, interval composition
+and weight deflation buffers. Check the sum and product substitutions, embedding
 of bivariate axes, rectangularization, defining-polynomial reduction,
 dense conversion, box restriction and arithmetic that still use
 optional or infallible storage paths.

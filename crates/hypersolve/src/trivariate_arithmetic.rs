@@ -1078,8 +1078,8 @@ pub fn trivariate_restrict_to_box_bounds(
     }
 }
 
-/// Resource failure during exact trivariate factor discovery.
-/// A proposal that fails exact division is still a successful `None`.
+/// Resource failure during bivariate or trivariate factor discovery.
+/// Exact division can reject a candidate without failing the search.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum AxisFactorError {
     /// A shared work scope declined the attempt. Preserve its original receipt.
@@ -1087,7 +1087,7 @@ pub enum AxisFactorError {
         /// First denied work or growth request in the enclosing operation.
         BudgetExceeded,
     ),
-    /// A checked slice, division, content or reconstruction buffer was refused.
+    /// A checked proposal, slice, division, content or reconstruction buffer was refused.
     StorageUnavailable,
 }
 
@@ -1207,7 +1207,8 @@ fn trivariate_rational_multi_affine_factor_from_scale(
         scale,
         anchor,
         lift_coordinate,
-    ) else {
+    )?
+    else {
         return Ok(None);
     };
     let Some((factor_coefficients, quotient)) =
@@ -1298,9 +1299,9 @@ pub fn trivariate_quadratic_axis_factorizations(
 /// coefficient towers, exhausted proposal budgets, or degenerate slices make
 /// no claim. Exhausting the shared operation budget during normalization is
 /// returned separately from those mathematical and scheduling limitations.
-/// A refused checked axis slice, division or reconstruction buffer returns
-/// [`AxisFactorError::StorageUnavailable`]. This guarantee does not cover
-/// every allocation in bilinear proposal generation or scalar arithmetic.
+/// A refused proposal, slice, division or reconstruction buffer returns
+/// [`AxisFactorError::StorageUnavailable`]. The search discards previous
+/// progress on resource failure. Scalar arithmetic has its own costs.
 #[cold]
 #[inline(never)]
 pub fn trivariate_rational_multi_affine_axis_factorizations(
@@ -1320,6 +1321,9 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
         return Ok(None);
     };
     let single_split = |factorization| {
+        if let Some(exceeded) = exhaustion() {
+            return Err(AxisFactorError::BudgetExceeded(exceeded));
+        }
         let mut result = reserved_row(1)?;
         result.push(factorization);
         Ok(Some(result))
@@ -1350,7 +1354,7 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
             continue;
         }
         for lift_coordinate in 0..2 {
-            let Some(lift_degree) = trivariate_axis_lift_degree(&coefficients, lift_coordinate)
+            let Some(lift_degree) = trivariate_axis_lift_degree(&coefficients, lift_coordinate)?
             else {
                 return Ok(None);
             };
@@ -1358,7 +1362,7 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                 continue;
             }
             let Some(top_slice) =
-                trivariate_axis_lift_power_slice(&coefficients, lift_coordinate, lift_degree)
+                trivariate_axis_lift_power_slice(&coefficients, lift_coordinate, lift_degree)?
             else {
                 return Ok(None);
             };
@@ -1366,7 +1370,7 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                 &top_slice,
                 maximum_factorizations,
                 maximum_proposals,
-            );
+            )?;
             if top_factorizations.is_empty() {
                 continue;
             }
@@ -1376,7 +1380,8 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                     lift_coordinate,
                     &anchor,
                     false,
-                ) else {
+                )?
+                else {
                     return Ok(None);
                 };
                 let Some(first_taylor_slice) = trivariate_axis_lift_taylor_slice(
@@ -1384,14 +1389,15 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                     lift_coordinate,
                     &anchor,
                     true,
-                ) else {
+                )?
+                else {
                     return Ok(None);
                 };
                 for (anchor_factor, anchor_quotient) in bivariate_bilinear_factorizations_bounded(
                     &anchor_slice,
                     maximum_factorizations,
                     maximum_proposals,
-                ) {
+                )? {
                     for (top_factor, _) in &top_factorizations {
                         if !align_anchors {
                             if let Some(scale) = rational_multi_affine_lift_scale(
@@ -1399,7 +1405,7 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                                 &anchor_factor,
                                 top_factor,
                                 &anchor_quotient,
-                            ) && let Some(factorization) =
+                            )? && let Some(factorization) =
                                 trivariate_rational_multi_affine_factor_from_scale(
                                     polynomial,
                                     axis,
@@ -1425,7 +1431,8 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                                 lift_coordinate,
                                 &other_anchor,
                                 false,
-                            ) else {
+                            )?
+                            else {
                                 return Ok(None);
                             };
                             let anchor_delta = &other_anchor - &anchor;
@@ -1433,7 +1440,7 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                                 &other_slice,
                                 maximum_factorizations,
                                 maximum_proposals,
-                            ) {
+                            )? {
                                 let Some(scale) = rational_multi_affine_lift_scale_from_anchor_pair(
                                     &anchor_factor,
                                     &other_factor,
@@ -1464,6 +1471,9 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
                 }
             }
         }
+    }
+    if let Some(exceeded) = exhaustion() {
+        return Err(AxisFactorError::BudgetExceeded(exceeded));
     }
     Ok(None)
 }
