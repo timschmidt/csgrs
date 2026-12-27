@@ -14,6 +14,45 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational root reconstruction (27 December 2026)
+
+**Keep checked rows and charge every attempted split.** On
+`329982c4f`, the public scalar query aborted when denied either
+integer coefficients or residues. The [audit](rustdoc-audit.md#rational-root-reconstruction-27-december-2026)
+also found three uncharged bisections after two Bernstein splits.
+The repaired projection of (3t − 1)(1 + t²) needs five refinements
+to certify 1/3 from the unit domain. Four now block the query.
+
+The sieve and bracket filters borrow the same power coefficients
+and share denominator clearing. Only the sieve removes content.
+Its GCD can stop at one. A symbolic coefficient declines before
+any scaling arithmetic. An earlier version allocated eight bytes
+on the first symbolic input and could have built a large common
+denominator for a prefix. The new tests cover both positions.
+
+Eight pairs of release runs alternated order on CPU 15. Each
+run took 101 samples per case. The probes use a non-test library
+and count allocator requests on the calling thread, charging the
+full requested size on resize. The time column gives the median
+paired change in the per-run median time for a completed call.
+
+| Query | Requests before → after | Bytes before → after | Time |
+| --- | ---: | ---: | ---: |
+| Sieve for 5(3t − 1)(1 + t²)/7 | 37 → 25 | 448 → 328 | −9.57% |
+| Exclude rational roots of 2t² − 1 | 25 → 9 | 316 → 164 | −57.88% |
+| Sieve for (3t − 1)(1 + t¹⁵) | 92 → 25 | 1,780 → 796 | −21.75% |
+| Strict reconstruction of 1/3 from the unit interval | 426 → 414 | 8,624 → 8,504 | −1.27% |
+| Strict isolation and scalar query on the same cubic | 555 → 543 | 17,288 → 17,168 | −1.68% |
+
+The two complete cubic queries under approximate policy also saved
+12 requests and 120 bytes each. Their paired times changed by
+−0.91% and −1.90%. The symbolic decline still took 13 ns versus
+8 ns on the parent with zero allocation requests in both. Retain
+the shared work checks even for an unsuccessful search. The
+development probe grew from 4,835,848 to 4,855,736 bytes. These
+measurements do not establish peak memory, shipped binary size
+or end-to-end intersection performance.
+
 ### Integer bracket signs (27 December 2026)
 
 **Keep checked storage for the two sign filters.** The

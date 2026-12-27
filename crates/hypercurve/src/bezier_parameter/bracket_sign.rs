@@ -4,6 +4,7 @@
 //! inside it. Failure to separate leaves the root and its proof untouched.
 //! Only the coefficient scale and row capacities survive a change of bracket.
 
+use super::integer_polynomial::{scaled_coefficients, scaled_integer};
 use super::*;
 use crate::policy::{check_curve_work, curve_result_with_work};
 use crate::storage::{require_slots, workspace};
@@ -32,17 +33,6 @@ struct IntegerBracket {
     end: BigInt,
     /// Common positive endpoint denominator q.
     scale: BigInt,
-}
-
-/// Multiply by a known positive multiple of the canonical denominator.
-/// Keeping the common content avoids a second normalization of a sign test.
-fn scaled_integer(value: &HyperRational, scale: &BigUint) -> BigInt {
-    let magnitude = BigInt::from(value.numerator() * (scale / value.denominator()));
-    if value.is_negative() {
-        -magnitude
-    } else {
-        magnitude
-    }
 }
 
 impl IntegerBracket {
@@ -157,29 +147,9 @@ impl<'a> BracketSign<'a> {
         if !self.scaled.is_empty() {
             return Ok(true);
         }
-        if self
-            .coefficients
-            .iter()
-            .any(|c| c.exact_rational_ref().is_none())
-        {
+        let Some(scaled) = require_slots(scaled_coefficients(self.coefficients))? else {
             return Ok(false);
-        }
-        let rationals = self
-            .coefficients
-            .iter()
-            .map(|c| c.exact_rational_ref().expect("verified rational row"));
-        let mut common = BigUint::one();
-        for value in rationals.clone() {
-            check_curve_work()?;
-            if !value.denominator().is_one() {
-                common = common.lcm(value.denominator());
-            }
-        }
-        let mut scaled = require_slots(workspace(self.coefficients.len()))?;
-        for value in rationals {
-            check_curve_work()?;
-            scaled.push(scaled_integer(value, &common));
-        }
+        };
         self.scaled = scaled;
         Ok(true)
     }

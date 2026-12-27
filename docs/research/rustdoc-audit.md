@@ -64648,6 +64648,76 @@ Local evidence branch `rustdoc-integer-brackets-20261227` at
 `docs/evidence/2026-12-27-integer-brackets`
 (105 files, 1,498,564 bytes, digest `377a0a5f061893be1a9cca9e1a79bf3d6e708d02ff0624a38ef6a5d583972e4b`).
 
+## Rational root reconstruction (27 December 2026)
+
+**P6, P8, P10, P14, P19, P20, P35–P37.** On `329982c4f`,
+refusing a 544-byte signed integer row or a 68-byte residue
+row aborted separate release processes. Each called
+`represented_exact_point` for the single unit root of
+(3t − 1)(1 + t¹⁵). Both repaired processes reported an evaluation
+blocker with `StorageUnavailable` and recovered 1/3 on retry.
+
+Read `crates/hypercurve/src/bezier_parameter/integer_polynomial.rs`
+line by line, including the limb reduction and all its tests.
+Checked the shared conversion in
+`crates/hypercurve/src/bezier_parameter/bracket_sign.rs`
+and traced all three consumers of the denominator bound in
+`crates/hypercurve/src/bezier_parameter.rs`. The coefficient
+scale is positive and preserves zero high powers. The sieve
+divides out common content before testing any prime. Only a
+rootless reduction at a prime coprime to the lead rules out a
+rational root. The test with primitive lead −200,560,490,130
+skips all eleven primes. Continued fractions and polynomial
+replay still reject the positive irrational root. Symbolic
+coefficients decline before computing a scale. Declining the
+rational search leaves the selected algebraic parameter intact.
+
+Checked the square-free caller and projection test in
+`crates/hypercurve/src/rational_bezier_general.rs` and the
+budget description in `crates/hypercurve/src/policy.rs`.
+The projection of (3t − 1)(1 + t²) used two Bernstein splits
+to reach [1/4, 1/2] and three uncharged splits to narrow below
+1/18. The parent reported two units with a limit of four.
+The revised projection exhausts four and completes at five
+under both policies. A midpoint hit costs one attempt. An
+already narrow interval, a rootless reduction and a symbolic
+decline consume none. Polling during conversion and replay
+leaves scalar arithmetic and limb storage unbounded.
+
+Refusal tests cover both rows during Sturm isolation, resultant
+projection and scalar recovery. Cancellation leaves the shared
+witness and completed-miss caches cold. Verified clone reuse on
+retry. Compared 34 complete dispatch records and results and 32
+budget cases under both policies. Only the intended reconstruction
+charges changed on completed queries. The [cost record](feature-tradeoffs.md#rational-root-reconstruction-27-december-2026)
+includes the slower symbolic decline and a rejected intermediate
+version that allocated before checking the coefficient family.
+
+Passed 247 Hypercurve unit tests, 12 work-budget tests and 19
+doctests. All 29 focused tests passed natively, on Rust 1.95 and
+on WASI. After adding the final allocation regression, rebuilt
+the two cross-configuration inventories that had observed different
+source revisions during compilation and expansion. Final native,
+Rust 1.95 and WASI inventories matched 3,383, 3,287 and 3,378
+documented tests. Removing each of seven test comments independently
+exposed just that omission. Checked 13,075 library declarations,
+field coverage, derived members, rendered contracts, public and
+private links and the test build.
+
+The source inventory found 101,026 literal descriptions in 102,809
+declarations, 1,780 inner module descriptions, three README inclusions
+and all 1,253 block-local descriptions. Refreshed 60 lexical interval
+candidates. Hypercurve formatting, all-feature all-target Clippy,
+repository checks and downstream checks through csgrs passed. Cargo
+repeated unused dependency warnings for `csgrs-wasm-docs` and
+`doc-image-embed`. The owner waived the full workflow matrix.
+Whole-repository semantic and configuration review remains open.
+
+Local evidence branch `rustdoc-rational-sieve-20261227` at
+`81b13f0026e2acdbf6fd7604bf67f3eee7441f73` retains
+`docs/evidence/2026-12-27-rational-sieve`
+(121 files, 675,809 bytes, digest `b1a7939c6a312b4738988147e201b4abcd38511fa9f75c5d7ad53f5b11d6ade9`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64673,9 +64743,11 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [integer bracket signs](#integer-bracket-signs-27-december-2026)
-into rational root candidates and the separate content-removing
-integer sieve. Measure the small-degree conversion path with checked
+Follow [rational root reconstruction](#rational-root-reconstruction-27-december-2026)
+into the represented boundary list, sorted boundary variations,
+pending Sturm intervals and isolated root buffers. Check denominator
+clearing and the pending cells in square-free Bernstein isolation.
+Measure the small-degree conversion path with checked
 storage and work polling intact. Check when an unchanged exact hull
 can safely avoid repeated subdivision without losing a work receipt.
 Check sum and scale buffers for the two parallel line equations and

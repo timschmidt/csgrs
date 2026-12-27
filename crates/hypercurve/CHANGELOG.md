@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Square-free Bézier projections count each bisection used to recover
+  a rational parameter against the refinement budget. A refused
+  integer or residue row stops the search with `StorageUnavailable`.
+  Retrying the same isolated root can still recover its exact value.
 - Retained Bézier sign tests report a storage failure if the integer
   coefficient or enclosure rows cannot be reserved. Successive brackets
   in one proof share the coefficient scale and reuse two scratch rows.

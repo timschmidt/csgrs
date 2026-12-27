@@ -50,6 +50,9 @@ use hypersolve::work_budget::{self, WorkKind};
 mod bracket_sign;
 use bracket_sign::BracketSign;
 
+mod integer_polynomial;
+use integer_polynomial::rational_root_denominator_bound;
+
 mod represented_roots;
 use represented_roots::exact_low_degree_root_candidates;
 pub(crate) use represented_roots::selected_quadratic_scalar;
@@ -446,55 +449,66 @@ impl BezierParameterPolynomial {
     /// The polynomial changes sign across the interval, so exact bisection
     /// narrows it below the rational-root denominator bound's separation
     /// without a Sturm sequence; continued fractions then name the only
-    /// possible rational candidate.
+    /// possible rational candidate. Each attempted split consumes one
+    /// root refinement, including a midpoint hit. A bracket already
+    /// narrow enough needs none. A missing rational representation
+    /// declines the shortcut. A refused row or split blocks projection.
     pub(crate) fn square_free_rational_root_in_interval(
         &self,
         interval: &BezierParameterInterval,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
-        let Some(denominator_bound) = rational_root_denominator_bound(self) else {
-            return Ok(Classification::Decided(None));
-        };
-        let (Some(mut start), Some(mut end)) = (
-            real_as_big_rational(interval.start()),
-            real_as_big_rational(interval.end()),
-        ) else {
-            return Ok(Classification::Decided(None));
-        };
-        let sign_at = |value: &BigRational| -> CurveResult<Option<RealSign>> {
-            Ok(real_sign(
-                &self.evaluate(&real_from_big_rational(value)?),
-                policy,
-            ))
-        };
-        let Some(start_sign) = sign_at(&start)? else {
-            return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-        };
-        let two = BigInt::from(2_u8);
-        let bound = BigInt::from(denominator_bound);
-        let target_width = BigRational::new(BigInt::one(), &two * &bound * &bound);
-        while &end - &start >= target_width {
-            let midpoint = (&start + &end) / &two;
-            match sign_at(&midpoint)? {
-                Some(RealSign::Zero) => {
-                    return Ok(Classification::Decided(Some(real_from_big_rational(
-                        &midpoint,
-                    )?)));
+        crate::policy::classify_result_with_work(|| {
+            let Some(denominator_bound) = decided!(rational_root_denominator_bound(self), Ok)
+            else {
+                return Ok(Classification::Decided(None));
+            };
+            let (Some(mut start), Some(mut end)) = (
+                real_as_big_rational(interval.start()),
+                real_as_big_rational(interval.end()),
+            ) else {
+                return Ok(Classification::Decided(None));
+            };
+            let sign_at = |value: &BigRational| -> CurveResult<Option<RealSign>> {
+                Ok(real_sign(
+                    &self.evaluate(&real_from_big_rational(value)?),
+                    policy,
+                ))
+            };
+            let Some(start_sign) = sign_at(&start)? else {
+                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+            };
+            let two = BigInt::from(2_u8);
+            let bound = BigInt::from(denominator_bound);
+            let target_width = BigRational::new(BigInt::one(), &two * &bound * &bound);
+            while &end - &start >= target_width {
+                if work_budget::consume(WorkKind::RootRefinement, 1).is_err() {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
                 }
-                Some(sign) if sign == start_sign => start = midpoint,
-                Some(_) => end = midpoint,
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                let midpoint = (&start + &end) / &two;
+                match sign_at(&midpoint)? {
+                    Some(RealSign::Zero) => {
+                        return Ok(Classification::Decided(Some(real_from_big_rational(
+                            &midpoint,
+                        )?)));
+                    }
+                    Some(sign) if sign == start_sign => start = midpoint,
+                    Some(_) => end = midpoint,
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                }
             }
-        }
-        let narrowed = decided!(
-            BezierParameterInterval::try_new_with_policy(
-                real_from_big_rational(&start)?,
-                real_from_big_rational(&end)?,
-                policy,
-            )?,
-            Ok
-        );
-        reconstruct_rational_root(self, &narrowed, (&start + &end) / &two, &bound, policy)
+            let narrowed = decided!(
+                BezierParameterInterval::try_new_with_policy(
+                    real_from_big_rational(&start)?,
+                    real_from_big_rational(&end)?,
+                    policy,
+                )?,
+                Ok
+            );
+            reconstruct_rational_root(self, &narrowed, (&start + &end) / &two, &bound, policy)
+        })
     }
 
     /// Removes every factor at the supplied exact values. Callers retaining a
@@ -1960,6 +1974,8 @@ impl BezierAlgebraicParameter2 {
     /// preventing a later query from supplying a witness. Clones share both
     /// the completed search and any learned scalar. A denied operation
     /// blocks even a cache hit and cannot publish a new search result.
+    /// A refused integer or residue row reports `StorageUnavailable`
+    /// and leaves reconstruction open for retry through any clone.
     #[inline]
     pub fn represented_exact_point(&self) -> crate::ExactCurveResult<Option<Real>> {
         self.represented_exact_point_with_policy(&crate::policy::principal_context())
@@ -2009,7 +2025,8 @@ impl BezierAlgebraicParameter2 {
         let result = if self.data.polynomial.degree() == 1 {
             self.represented_linear_root(policy)?
         } else {
-            let Some(denominator_bound) = rational_root_denominator_bound(&self.data.polynomial)
+            let Some(denominator_bound) =
+                decided!(rational_root_denominator_bound(&self.data.polynomial), Ok)
             else {
                 return self.cache_decided_represented_exact_point(Classification::Decided(None));
             };
@@ -4512,100 +4529,6 @@ impl PartialEq<crate::ParamRange> for BezierParameterRange2 {
     }
 }
 
-/// Clears rational denominators and divides out integer content. The magnitude
-/// of the primitive leading coefficient bounds every reduced rational-root
-/// denominator. Absent rational coefficients, degenerate input or a rootless
-/// modular reduction yield no search bound.
-fn rational_root_denominator_bound(polynomial: &BezierParameterPolynomial) -> Option<BigUint> {
-    let rationals = polynomial
-        .coefficients()
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()?;
-    let common_denominator = rationals.iter().fold(BigUint::one(), |common, value| {
-        common.lcm(value.denominator())
-    });
-    let mut content = BigUint::zero();
-    let mut integer_coefficients = Vec::with_capacity(rationals.len());
-    for rational in rationals {
-        let magnitude = rational.numerator() * (&common_denominator / rational.denominator());
-        if !magnitude.is_zero() {
-            content = if content.is_zero() {
-                magnitude.clone()
-            } else {
-                content.gcd(&magnitude)
-            };
-        }
-        integer_coefficients.push(BigInt::from_biguint(rational.sign(), magnitude));
-    }
-    let leading_magnitude = integer_coefficients.last()?.magnitude().clone();
-    if content.is_zero() || leading_magnitude.is_zero() {
-        return None;
-    }
-    let content_integer = BigInt::from(content.clone());
-    for coefficient in &mut integer_coefficients {
-        *coefficient /= &content_integer;
-    }
-    if !could_have_rational_root_modulo_small_primes(&integer_coefficients) {
-        return None;
-    }
-    Some(leading_magnitude / content)
-}
-
-/// Rejects rational roots by reduction modulo primes not dividing the lead.
-///
-/// A reduced rational root `a/b` of a primitive integer polynomial has
-/// `b` dividing the leading coefficient. For a prime that does not divide
-/// that coefficient, `b` is invertible in the finite field, so `a/b` must
-/// appear as a root of the reduced polynomial. One rootless reduction is
-/// therefore a complete exact rejection; surviving every small prime merely
-/// falls through to bounded rational reconstruction.
-fn could_have_rational_root_modulo_small_primes(coefficients: &[BigInt]) -> bool {
-    /// Trial prime fields for the rootless-reduction filter.
-    const PRIMES: [u32; 11] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31];
-    let leading = coefficients
-        .last()
-        .expect("nonempty polynomial has a leading coefficient");
-    let mut residues = Vec::with_capacity(coefficients.len());
-    for prime in PRIMES {
-        let leading_residue = bigint_modulo_u32(leading, prime);
-        if leading_residue == 0 {
-            continue;
-        }
-        residues.clear();
-        residues.extend(
-            coefficients
-                .iter()
-                .map(|coefficient| bigint_modulo_u32(coefficient, prime)),
-        );
-        let has_root = (0..prime).any(|candidate| {
-            residues.iter().rev().fold(0_u64, |value, coefficient| {
-                (value * u64::from(candidate) + u64::from(*coefficient)) % u64::from(prime)
-            }) == 0
-        });
-        if !has_root {
-            return false;
-        }
-    }
-    true
-}
-
-/// Folds base-2³² limbs modulo a nonzero modulus and returns the least
-/// nonnegative residue, accounting for the sign of the original integer.
-fn bigint_modulo_u32(value: &BigInt, modulus: u32) -> u32 {
-    debug_assert_ne!(modulus, 0);
-    let modulus = u64::from(modulus);
-    let radix = (u64::from(u32::MAX) + 1) % modulus;
-    let magnitude_residue = value.iter_u32_digits().rev().fold(0_u64, |residue, digit| {
-        (residue * radix + u64::from(digit) % modulus) % modulus
-    });
-    if value.sign() == num::bigint::Sign::Minus && magnitude_residue != 0 {
-        (modulus - magnitude_residue) as u32
-    } else {
-        magnitude_residue as u32
-    }
-}
-
 /// Copies an already represented rational into the continued-fraction domain.
 /// A symbolic scalar with no borrowed rational representation yields `None`.
 fn real_as_big_rational(value: &Real) -> Option<BigRational> {
@@ -4646,6 +4569,7 @@ fn reconstruct_rational_root(
     let mut previous_denominator = BigInt::one();
     let mut current_denominator = BigInt::zero();
     while !denominator.is_zero() {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let (quotient, remainder) = numerator.div_rem(&denominator);
         let next_numerator = &quotient * &current_numerator + &previous_numerator;
         let next_denominator = &quotient * &current_denominator + &previous_denominator;
@@ -5689,7 +5613,7 @@ fn search_interval_roots(
         Classification::Decided(sequence) => Arc::new(sequence),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
-    let rational_root_denominator_bound = rational_root_denominator_bound(polynomial);
+    let rational_root_denominator_bound = decided!(rational_root_denominator_bound(polynomial), Ok);
     trace.sturm_sequence_builds += 1;
     let mut boundaries = vec![domain_start.clone()];
     for root in represented_roots {
@@ -8974,7 +8898,10 @@ mod conversion_tests {
                     let result = root
                         .represented_rational_root_with_sequence(
                             &policy,
-                            rational_root_denominator_bound(&polynomial).unwrap(),
+                            crate::test_support::decided(rational_root_denominator_bound(
+                                &polynomial,
+                            ))
+                            .unwrap(),
                             &sequence,
                             Some(&mut trace),
                         )
@@ -9001,47 +8928,21 @@ mod conversion_tests {
     #[test]
     fn modular_sieve_rejects_only_rootless_rational_reductions() {
         assert_eq!(
-            rational_root_denominator_bound(&polynomial(&[-1, 0, 2])),
+            crate::test_support::decided(rational_root_denominator_bound(&polynomial(&[-1, 0, 2]))),
             None
         );
         assert_eq!(
-            rational_root_denominator_bound(&polynomial(&[1, -4, 4])),
+            crate::test_support::decided(rational_root_denominator_bound(&polynomial(&[1, -4, 4]))),
             Some(BigUint::from(4_u8))
         );
         // (2t - 1)(2t² - 1) retains reconstruction because one of its
         // three roots is rational.
         assert_eq!(
-            rational_root_denominator_bound(&polynomial(&[1, -2, -2, 4])),
+            crate::test_support::decided(rational_root_denominator_bound(&polynomial(&[
+                1, -2, -2, 4
+            ]))),
             Some(BigUint::from(4_u8))
         );
-    }
-
-    /// Compare small-modulus arithmetic with floor remainders for signed values including a
-    /// 200-bit input.
-    #[test]
-    fn native_small_modulus_matches_bigint_floor_remainder() {
-        let wide = (BigInt::one() << 200_usize) + BigInt::from(123_456_789_u64);
-        let values = [
-            BigInt::zero(),
-            BigInt::from(1_i8),
-            BigInt::from(-1_i8),
-            BigInt::from(i128::MAX),
-            BigInt::from(i128::MIN),
-            wide.clone(),
-            -wide,
-        ];
-        for prime in [2_u32, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31] {
-            let modulus = BigInt::from(prime);
-            for value in &values {
-                assert_eq!(
-                    bigint_modulo_u32(value, prime),
-                    value
-                        .mod_floor(&modulus)
-                        .to_u32()
-                        .expect("small-prime residue fits u32")
-                );
-            }
-        }
     }
 
     /// Check endpoint values of a polynomial with transcendental and radical coefficients.
@@ -9973,7 +9874,10 @@ mod conversion_tests {
                         coefficients[degree + 1] += denominator * coefficient;
                     }
                     assert!(
-                        rational_root_denominator_bound(&polynomial(&coefficients)).is_some(),
+                        crate::test_support::decided(rational_root_denominator_bound(&polynomial(
+                            &coefficients
+                        )))
+                        .is_some(),
                         "known root {numerator}/{denominator} was rejected for {coefficients:?}"
                     );
                 }

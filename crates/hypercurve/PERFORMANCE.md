@@ -4619,6 +4619,13 @@ Clippy, warning-denied rustdoc, and the library WASM build passed. Focused
 AddressSanitizer campaigns completed 1,000 algebraic-parameter executions and
 2,509 region-Boolean corpus executions without a finding.
 
+The [December storage and work audit](../../docs/research/feature-tradeoffs.md#rational-root-reconstruction-27-december-2026)
+keeps the same prime fields. The shared scale preserves all coefficient
+slots for sign enclosures. The sieve additionally divides out common
+integer content before testing a prime. Square-free projection now
+charges the bisections after isolation as well. The earlier Boolean
+timings above predate these changes.
+
 ### Lazy alternate contact-point evidence
 
 Implicit-conic contact replay asks the conic operand for exact point evidence

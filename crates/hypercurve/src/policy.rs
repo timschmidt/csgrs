@@ -220,8 +220,11 @@ pub fn with_strict_topology<T>(evaluate: impl FnOnce() -> T) -> T {
 /// errors remain inside the callback's return type.
 ///
 /// Units, nesting, thread behavior, and current instrumentation limits are
-/// documented in [`hypersolve::work_budget`]. This limits admitted refinement
-/// and promotion attempts, not wall-clock time or coefficient sizes.
+/// documented in [`hypersolve::work_budget`]. For square-free Bézier
+/// projections, each bisection toward a rational witness costs one
+/// refinement in addition to the splits needed for isolation. Testing
+/// the denominator bound and replaying a candidate cost no refinement
+/// units. These counts leave time and coefficient sizes unbounded.
 ///
 /// ```
 /// use std::cmp::Ordering;

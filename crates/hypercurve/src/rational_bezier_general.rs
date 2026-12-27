@@ -8885,6 +8885,62 @@ mod tests {
         }
     }
 
+    /// (3t − 1)(1 + t²) has a single unit root. Two Bernstein
+    /// splits separate it from the domain boundaries in [1/4, 1/2].
+    /// Three more splits narrow the bracket below 1/18 for replay.
+    #[test]
+    fn resultant_projection_charges_rational_bisections() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+
+        let polynomial =
+            BezierParameterPolynomial::try_new_power_basis(vec![r!(-1), r!(3), r!(-1), r!(3)])
+                .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || {
+                project_resultant_roots(
+                    &polynomial,
+                    CurveParameterDomain2::new(&CurveParameterRange2::unit(), None),
+                    &policy,
+                )
+            };
+            for denied in [
+                crate::storage::refuse_workspace_for::<num::BigInt, _>(4, query),
+                crate::storage::refuse_workspace_for::<u32, _>(4, query),
+            ] {
+                assert!(matches!(
+                    denied,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
+            let run = |refinements| {
+                with_budget(
+                    WorkBudget {
+                        refinements,
+                        ..WorkBudget::UNLIMITED
+                    },
+                    query,
+                )
+            };
+            for limit in [0, 4] {
+                let denied = run(limit);
+                assert_eq!(denied.usage.refinements, limit);
+                assert!(
+                    matches!(denied.result, Err(reason) if reason.kind() == WorkKind::RootRefinement)
+                );
+            }
+            let retry = run(5);
+            assert_eq!(retry.usage.refinements, 5);
+            let Classification::Decided(ResultantParameterProjection::Parameters(roots)) =
+                retry.result.unwrap().unwrap()
+            else {
+                panic!("the rational unit root must survive projection")
+            };
+            assert!(matches!(roots.as_slice(), [BezierParameter2::Exact(t)] if t == &r!(1/3)));
+        }
+    }
+
     /// The only unit root of 2t² − 1 is positive. Losing either coefficient
     /// buffer must stop the projection even when ordinary isolation could
     /// recover the same value without the optional square-free polynomial.
