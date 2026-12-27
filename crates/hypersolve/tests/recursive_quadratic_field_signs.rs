@@ -900,7 +900,7 @@ fn sign_at_projected_zero_replays_the_authored_sheet() {
 #[test]
 fn exact_value_sources_carry_their_witness() {
     // A representation passed through `from_exact_value` keeps its witness.
-    let point = AlgebraicRootRepresentation::from_exact_value(&root_of(5));
+    let point = AlgebraicRootRepresentation::from_exact_value(&root_of(5)).unwrap();
     let field = RecursiveQuadraticField::base(
         vec![point.clone()],
         constant_tensor(1, real(1)),

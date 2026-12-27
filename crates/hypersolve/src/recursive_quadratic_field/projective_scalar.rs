@@ -191,6 +191,7 @@ impl RecursiveQuadraticProjectiveScalar {
     /// quotient when a consumer needs its joint field construction. The
     /// projection path uses this quotient's enclosures to select the image
     /// root and can report uncertainty when projection or isolation falls short.
+    /// A refused witness or source row stops projection with storage uncertainty.
     pub fn represented_value<C: SelectedAlgebraContext>(
         &self,
         policy: &C,
@@ -201,8 +202,12 @@ impl RecursiveQuadraticProjectiveScalar {
         if let (Some(numerator), Some(denominator)) = (exact_numerator, exact_denominator)
             && let Ok(inverse) = denominator.inverse_ref_assuming_nonzero()
         {
-            let representation =
-                AlgebraicRootRepresentation::from_exact_value(&(numerator * inverse));
+            let representation = crate::decided!(
+                crate::classification::coefficient_storage(
+                    AlgebraicRootRepresentation::from_exact_value(&(numerator * inverse))
+                ),
+                Ok
+            );
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypersolve",
@@ -227,29 +232,40 @@ impl RecursiveQuadraticProjectiveScalar {
         // General exact coefficient substitution remains available when some
         // axes are unresolved. The original field still owns source replay.
         let has_unresolved_source = base.source_real_witnesses.iter().any(Option::is_none);
-        let mut sources = base
-            .sources
-            .iter()
-            .zip(&base.source_real_witnesses)
-            .map(|(source, witness)| {
-                let Some(witness) = witness else {
-                    return source.clone();
-                };
-                let mut compact = AlgebraicRootRepresentation::from_exact_value(witness);
-                if !has_unresolved_source
-                    && !compact
+        let mut sources = crate::decided!(
+            crate::classification::coefficient_storage(crate::integer_interpolation::reserved_row(
+                base.sources.len().max(1)
+            ),),
+            Ok
+        );
+        for (source, witness) in base.sources.iter().zip(&base.source_real_witnesses) {
+            if let Some(witness) = witness {
+                let mut compact = crate::decided!(
+                    crate::classification::coefficient_storage(
+                        AlgebraicRootRepresentation::from_exact_value(witness),
+                    ),
+                    Ok
+                );
+                if has_unresolved_source
+                    || compact
                         .polynomial_coefficients
                         .iter()
-                        .all(|coefficient| coefficient.exact_rational_ref().is_some())
+                        .all(|c| c.exact_rational_ref().is_some())
                 {
-                    return source.clone();
+                    compact.constraint_index = source.constraint_index;
+                    compact.symbol = source.symbol;
+                    compact.interval_index = source.interval_index;
+                    sources.push(compact);
+                    continue;
                 }
-                compact.constraint_index = source.constraint_index;
-                compact.symbol = source.symbol;
-                compact.interval_index = source.interval_index;
-                compact
-            })
-            .collect::<Vec<_>>();
+            }
+            sources.push(crate::decided!(
+                crate::classification::coefficient_storage(
+                    crate::represented_root::copy_represented_root(source),
+                ),
+                Ok
+            ));
+        }
         if sources.is_empty() {
             // The tensor-image authority requires at least one selected axis.
             // A constant exact-zero axis is certified independent and removed
@@ -262,7 +278,12 @@ impl RecursiveQuadraticProjectiveScalar {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
             relation = with_dummy_axis;
-            sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero()));
+            sources.push(crate::decided!(
+                crate::classification::coefficient_storage(
+                    AlgebraicRootRepresentation::from_exact_value(&Real::zero())
+                ),
+                Ok
+            ));
         }
         Ok(represented_tensor_coordinate_refined(
             &relation,

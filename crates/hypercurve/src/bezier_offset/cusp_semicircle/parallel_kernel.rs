@@ -2337,12 +2337,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 candidate = native.clone();
             }
             let incidence_certified = incidence_certified || normal_contact.is_some();
-            let interval_incidence = if incidence_certified {
-                None
+            let interval_incidence = if !incidence_certified && transverse_projection {
+                system.expression_root_by_interval(&system.circle, &candidate)?
             } else {
-                transverse_projection
-                    .then(|| system.expression_root_by_interval(&system.circle, &candidate))
-                    .flatten()
+                None
             };
             if !incidence_certified && interval_incidence == Some(false) {
                 continue;
@@ -2357,8 +2355,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             } else {
                 None
             };
-            let interval_location =
-                normal_location.or_else(|| system.contact_location_by_interval(&candidate));
+            let interval_location = match normal_location {
+                Some(location) => Some(location),
+                None => system.contact_location_by_interval(&candidate)?,
+            };
             if interval_location == Some(None) {
                 continue;
             }
@@ -2381,7 +2381,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             } else if normal_contact.is_some() {
                 Some(RealSign::Zero)
             } else {
-                system.polynomial_interval_sign(&system.tangent_cross_source, &candidate)
+                system.polynomial_interval_sign(&system.tangent_cross_source, &candidate)?
             };
             let needs_incidence_replay = !incidence_certified && interval_incidence != Some(true);
             let evaluation = if needs_incidence_replay

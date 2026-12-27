@@ -408,7 +408,7 @@ pub(super) fn assign(
         event.factor_indices = Some(root_factors(evidence, &event.parameter, &event.roots)?);
     }
     for slab in &mut topology.slabs {
-        let parameter = AlgebraicRootRepresentation::from_exact_value(&slab.sample);
+        let parameter = AlgebraicRootRepresentation::from_exact_value(&slab.sample)?;
         let factors = root_factors(evidence, &parameter, &slab.roots)?;
         for (arc, factors) in slab.arcs.iter_mut().zip(factors) {
             // Distinct square-free factors cannot meet inside a projection

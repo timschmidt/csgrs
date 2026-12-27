@@ -439,7 +439,7 @@ impl BivariateCurveTopology {
             {
                 return Err(BivariateTopologyError::ParameterOutsideDomain);
             }
-            let parameter = AlgebraicRootRepresentation::from_exact_value(&parameter);
+            let parameter = AlgebraicRootRepresentation::from_exact_value(&parameter)?;
             let roots = isolate(&self.equation, &parameter, &self.domain.second, config)?;
             let factor_indices = self
                 .repeated
@@ -666,7 +666,7 @@ fn decompose_finite(
     let mut rows = topology_row(1)?;
     rows.push(projection);
     let mut projection_equation = BivariatePolynomial::new(rows);
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero())?;
     let intervals = isolate(&projection_equation, &zero, &domain.first, config.fiber)?;
     let projection = projection_equation
         .coefficients
@@ -719,7 +719,7 @@ fn decompose_finite(
         )?;
         let roots = isolate(
             &equation,
-            &AlgebraicRootRepresentation::from_exact_value(&sample),
+            &AlgebraicRootRepresentation::from_exact_value(&sample)?,
             &domain.second,
             config.fiber,
         )?;
@@ -1084,7 +1084,7 @@ fn connect(
         if separated {
             // No branch can cross a separator anywhere in this strip. Root
             // counts on the rational side therefore give exact event incidence.
-            let parameter = AlgebraicRootRepresentation::from_exact_value(&candidate);
+            let parameter = AlgebraicRootRepresentation::from_exact_value(&candidate)?;
             let mut root_counts = topology_row(separators.len().saturating_sub(1))?;
             for pair in separators.windows(2) {
                 let lower = if order(&pair[0], &domain.second[0])? == Ordering::Less {
@@ -1145,7 +1145,7 @@ fn fiber_count_requires_exact_completion() {
     use AlgebraicFiberRootCountStatus as Status;
     use BivariateTopologyError as Error;
     let equation = BivariatePolynomial::new(vec![vec![Real::from(-1), Real::zero(), Real::one()]]);
-    let parameter = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let parameter = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     let count = || {
         count_bivariate_fiber_roots_at_algebraic_parameter_closed(
             &equation,

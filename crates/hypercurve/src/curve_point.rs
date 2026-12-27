@@ -597,8 +597,12 @@ impl CurvePoint2 {
                 ) else {
                     return Classification::Uncertain(UncertaintyReason::Unsupported);
                 };
-                let exact_x = AlgebraicRootRepresentation::from_exact_value(exact.x());
-                let exact_y = AlgebraicRootRepresentation::from_exact_value(exact.y());
+                let exact_x = decided!(crate::storage::coefficient_storage(
+                    AlgebraicRootRepresentation::from_exact_value(exact.x())
+                ));
+                let exact_y = decided!(crate::storage::coefficient_storage(
+                    AlgebraicRootRepresentation::from_exact_value(exact.y())
+                ));
                 match (
                     crate::bezier_arrangement::represented_roots_equal(x, &exact_x, policy),
                     crate::bezier_arrangement::represented_roots_equal(y, &exact_y, policy),

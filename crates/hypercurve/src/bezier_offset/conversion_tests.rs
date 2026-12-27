@@ -1001,7 +1001,7 @@ fn formula_roots_compare_in_their_existing_native_coefficient_field() {
         let one = DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::one()]).unwrap();
         let field = RecursiveQuadraticField::base(
             [&lower, &upper]
-                .map(bezier_parameter_root_representation)
+                .map(|p| bezier_parameter_root_representation(p).unwrap())
                 .into(),
             one.clone(),
             one,
@@ -2530,7 +2530,7 @@ fn recursive_scalar_comparison_replays_exact_equality_before_approximation() {
 fn recursive_local_root_orders_against_close_coefficient_generators() {
     let half = r!(1 / 2);
     let native = algebraic_parameter(vec![-half, Real::zero(), Real::one()]);
-    let source = bezier_parameter_root_representation(&native);
+    let source = bezier_parameter_root_representation(&native).unwrap();
     let one = DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::one()]).unwrap();
     let base =
         RecursiveQuadraticField::base(vec![source.clone(), source], one.clone(), one).unwrap();
@@ -2587,12 +2587,12 @@ fn recursive_local_root_orders_against_close_coefficient_generators() {
                 };
                 let selected = root.as_recursive_projective().unwrap();
                 let lower_order = represented_order_to_real(
-                    &bezier_parameter_root_representation(&native),
+                    &bezier_parameter_root_representation(&native).unwrap(),
                     &selected.data.lower,
                     &CurveContext::STRICT,
                 );
                 let upper_order = represented_order_to_real(
-                    &bezier_parameter_root_representation(&native),
+                    &bezier_parameter_root_representation(&native).unwrap(),
                     &selected.data.upper,
                     &CurveContext::STRICT,
                 );
@@ -2973,7 +2973,7 @@ fn retained_parameter_import_keeps_original_axes_and_tower() {
     let foreign = algebraic_parameter(vec![-third, Real::zero(), Real::zero(), Real::one()]);
     assert!(parameter.scalar().is_none());
     assert!(foreign.scalar().is_none());
-    let source = bezier_parameter_root_representation(&parameter);
+    let source = bezier_parameter_root_representation(&parameter).unwrap();
     let one = DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::one()]).unwrap();
     let base =
         RecursiveQuadraticField::base(vec![source.clone(), source], one.clone(), one).unwrap();
@@ -3366,7 +3366,8 @@ fn recursive_projective_bounds_enclose_scaled_nested_radicals() {
         -half.clone(),
         Real::zero(),
         Real::one(),
-    ]));
+    ]))
+    .unwrap();
     let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()]).unwrap();
     let field = RecursiveQuadraticField::base(vec![source], one.clone(), one).unwrap();
     let RecursiveQuadraticField::Base(base) = &field else {
@@ -3451,7 +3452,8 @@ fn recursive_projective_bounds_keep_unwitnessed_source_fallback() {
         Real::zero(),
         Real::zero(),
         Real::one(),
-    ]));
+    ]))
+    .unwrap();
     let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()]).unwrap();
     let field = RecursiveQuadraticField::base(vec![source], one.clone(), one).unwrap();
     let RecursiveQuadraticField::Base(base) = &field else {
@@ -3499,7 +3501,8 @@ fn recursive_scalar_native_replay_preserves_selected_source_authority() {
         -half,
         Real::zero(),
         Real::one(),
-    ]));
+    ]))
+    .unwrap();
     let value = Real::one()
         + Real::from(2_i8).sqrt().unwrap()
         + Real::from(3_i8).sqrt().unwrap()
@@ -3599,7 +3602,8 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
         r!(-1 / 2),
         Real::zero(),
         Real::one(),
-    ]));
+    ]))
+    .unwrap();
     let constant = |value| DenseTensorPolynomial::try_new(vec![1], vec![value]).unwrap();
     let field = RecursiveQuadraticField::base(
         vec![source],
@@ -3685,7 +3689,8 @@ fn recursive_scalar_publication_accepts_general_exact_witnesses() {
         -half.clone(),
         Real::zero(),
         Real::one(),
-    ]));
+    ]))
+    .unwrap();
     let constant = |value| DenseTensorPolynomial::try_new(vec![1], vec![value]).unwrap();
     let field = RecursiveQuadraticField::base(
         vec![source.clone()],
@@ -3886,7 +3891,8 @@ fn recursive_sign_replays_correlated_real_witness_before_deep_intervals() {
         -half.clone(),
         Real::zero(),
         Real::one(),
-    ]));
+    ]))
+    .unwrap();
     let constant = |value| DenseTensorPolynomial::try_new(vec![1], vec![value]).unwrap();
     let field =
         RecursiveQuadraticField::base(vec![source], constant(half), constant(Real::one())).unwrap();
@@ -3955,7 +3961,7 @@ fn recursive_real_witnesses_do_not_require_unused_selected_generators() {
         Real::zero(),
         Real::one(),
     ]);
-    let source = bezier_parameter_root_representation(&parameter);
+    let source = bezier_parameter_root_representation(&parameter).unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
     let coordinate =
         DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::zero(), Real::one()]).unwrap();
@@ -4017,7 +4023,7 @@ fn recursive_real_witnesses_do_not_require_unused_selected_generators() {
 fn retained_real_witnesses_collapse_recursive_source_box_coefficients() {
     let half = r!(1 / 2);
     let source_parameter = algebraic_parameter(vec![-half, Real::zero(), Real::one()]);
-    let source = bezier_parameter_root_representation(&source_parameter);
+    let source = bezier_parameter_root_representation(&source_parameter).unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()])
         .expect("the recursive base must retain its unit");
     let two = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::from(2_i8)])
@@ -4154,7 +4160,8 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
     let third = r!(1 / 3);
     let expected = |value: &Real| Real::one() + value + value * value;
     for value in [third.clone(), -third.clone(), coefficient] {
-        let source = bezier_parameter_root_representation(&BezierParameter2::Exact(value.clone()));
+        let source =
+            bezier_parameter_root_representation(&BezierParameter2::Exact(value.clone())).unwrap();
         let witnesses = [Some(value.clone())];
         for source_witnesses in [None, Some(witnesses.as_slice())] {
             let interval = hypersolve::represented_root::dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
@@ -4186,7 +4193,8 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
             }
         }
     }
-    let mut source = bezier_parameter_root_representation(&BezierParameter2::Exact(r!(1 / 2)));
+    let mut source =
+        bezier_parameter_root_representation(&BezierParameter2::Exact(r!(1 / 2))).unwrap();
     source.interval.lower = third.clone();
     source.interval.upper = Real::from(2_i8) * third;
     // The selected point survives widening its isolator.
@@ -6904,8 +6912,8 @@ fn mapped_circle_rational_cache_preserves_consumed_policy() {
 /// without inheriting a previous operation's terminal decision.
 #[test]
 fn mapped_circle_diameter_cache_preserves_consumed_policy() {
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let frame = BezierRepresentedSelectedRadialCircleFrame2 {
         center: [zero.clone(), zero.clone()],
         unit_radial: [one, zero],
@@ -24025,7 +24033,7 @@ fn dense_projection_does_not_square_an_absent_radical() {
         Some(dense_test_polynomial(&[-3, 0, 3])),
     );
     // The first coefficient is absent only after source-root reduction.
-    let source = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let source = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let expression = TwoSquareRootExpression {
         rational: dense_test_polynomial(&[1, -4, 4])
             .insert_independent_axis(0)
@@ -24285,7 +24293,7 @@ fn retained_chord_incidence_replays_independently_allocated_coefficient_fields()
         };
         let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()]).unwrap();
         let field = RecursiveQuadraticField::base(
-            vec![bezier_parameter_root_representation(&alpha)],
+            vec![bezier_parameter_root_representation(&alpha).unwrap()],
             one.clone(),
             one,
         )
@@ -24464,8 +24472,8 @@ fn retained_polynomial_base_roots_select_the_nonnegative_sheet_on_any_axis() {
             algebraic_parameter(vec![-half.clone(), Real::zero(), Real::one()]),
         ] {
             let sources = vec![
-                bezier_parameter_root_representation(&BezierParameter2::Exact(Real::pi())),
-                bezier_parameter_root_representation(&parameter),
+                bezier_parameter_root_representation(&BezierParameter2::Exact(Real::pi())).unwrap(),
+                bezier_parameter_root_representation(&parameter).unwrap(),
             ];
             let one = DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::one()]).unwrap();
             let target =
@@ -26484,7 +26492,7 @@ fn recursive_order_refusal_stops_candidate_component_replay() {
         let evaluation = decided_ok(system.candidate_evaluation(&candidate, &policy)).unwrap();
         let certificate = BezierDenseSelectedCandidateBox2 {
             sources: system.base.sources.clone(),
-            candidate: bezier_parameter_root_representation(&candidate),
+            candidate: bezier_parameter_root_representation(&candidate).unwrap(),
         };
         let incidence = evaluation.expression_value(&system.incidence).unwrap();
         for (value, expected) in [
@@ -26513,6 +26521,7 @@ fn selected_square_root_source(radicand: Real) -> AlgebraicRootRepresentation {
         Real::zero(),
         Real::one(),
     ]))
+    .unwrap()
 }
 
 /// A recursive field over `sources` with unit speed radicals.
@@ -30173,7 +30182,8 @@ fn dense_tuple_sign_binds_exact_points_and_preserves_the_selected_root() {
         Real::zero(),
         Real::zero(),
         Real::one(),
-    ]));
+    ]))
+    .unwrap();
     source.constraint_index = 23;
     source.symbol = hypersolve::SymbolId(29);
     assert!(source.exact_point_witness().is_none());
@@ -30182,7 +30192,7 @@ fn dense_tuple_sign_binds_exact_points_and_preserves_the_selected_root() {
             let point = Real::from(scale) * Real::from(2).sqrt().unwrap();
             assert!(point.exact_rational_ref().is_none());
             let mut sources = vec![source.clone(); 2];
-            sources[known_axis] = AlgebraicRootRepresentation::from_exact_value(&point);
+            sources[known_axis] = AlgebraicRootRepresentation::from_exact_value(&point).unwrap();
             // Q(k,x)=(k^2-2)x^2+kx-1, with x=cbrt(1/2).
             // For k=+sqrt(2), x>3/4 and k>4/3 prove Q>0;
             // for k=-sqrt(2), Q<0. No approximate oracle is needed.
@@ -30207,7 +30217,7 @@ fn dense_tuple_sign_binds_exact_points_and_preserves_the_selected_root() {
 #[test]
 fn dense_tuple_point_sources_keep_their_algebraic_relations() {
     let point = Real::from(2).sqrt().unwrap();
-    let sources = [AlgebraicRootRepresentation::from_exact_value(&point)];
+    let sources = [AlgebraicRootRepresentation::from_exact_value(&point).unwrap()];
     let polynomial = dense_test_polynomial(&[-2, 0, 1]);
     assert_eq!(
         dense_polynomial_tuple_sign(&polynomial, &sources, &CurveContext::STRICT).unwrap(),
@@ -31498,12 +31508,15 @@ fn multiplicative_root_relation_rejects_a_different_selected_root() {
     let second = algebraic_parameter(vec![-third, Real::zero(), Real::zero(), Real::one()]);
     let foreign = algebraic_parameter(vec![-fifth, Real::zero(), Real::zero(), Real::one()]);
 
-    assert!(!exact_parameter_binary_relation(
-        &first,
-        &second,
-        &foreign,
-        hypersolve::AlgebraicRootArithmeticOp::Multiply,
-    ));
+    assert!(
+        !exact_parameter_binary_relation(
+            &first,
+            &second,
+            &foreign,
+            hypersolve::AlgebraicRootArithmeticOp::Multiply,
+        )
+        .unwrap()
+    );
 }
 
 /// Check the addition relation against both the exact scalar result and a foreign
@@ -31518,18 +31531,24 @@ fn exact_real_parameter_relation_accepts_the_exact_arithmetic_status() {
     let result = BezierParameter2::Exact(result_value.clone());
     let foreign = BezierParameter2::Exact(result_value + Real::one());
 
-    assert!(exact_parameter_binary_relation(
-        &left,
-        &right,
-        &result,
-        hypersolve::AlgebraicRootArithmeticOp::Add,
-    ));
-    assert!(!exact_parameter_binary_relation(
-        &left,
-        &right,
-        &foreign,
-        hypersolve::AlgebraicRootArithmeticOp::Add,
-    ));
+    assert!(
+        exact_parameter_binary_relation(
+            &left,
+            &right,
+            &result,
+            hypersolve::AlgebraicRootArithmeticOp::Add,
+        )
+        .unwrap()
+    );
+    assert!(
+        !exact_parameter_binary_relation(
+            &left,
+            &right,
+            &foreign,
+            hypersolve::AlgebraicRootArithmeticOp::Add,
+        )
+        .unwrap()
+    );
 }
 
 /// Keep the linear content of the highest slice when recovering the
@@ -31578,18 +31597,24 @@ fn additive_cubic_three_field_zero_is_exact_in_every_axis_order() {
     let sum = algebraic_parameter(sum_defining);
     let fifth = r!(1 / 5);
     let foreign = algebraic_parameter(vec![-fifth, Real::zero(), Real::zero(), Real::one()]);
-    assert!(exact_parameter_binary_relation(
-        &summands[0],
-        &summands[1],
-        &sum,
-        hypersolve::AlgebraicRootArithmeticOp::Add,
-    ));
-    assert!(!exact_parameter_binary_relation(
-        &summands[0],
-        &summands[1],
-        &foreign,
-        hypersolve::AlgebraicRootArithmeticOp::Add,
-    ));
+    assert!(
+        exact_parameter_binary_relation(
+            &summands[0],
+            &summands[1],
+            &sum,
+            hypersolve::AlgebraicRootArithmeticOp::Add,
+        )
+        .unwrap()
+    );
+    assert!(
+        !exact_parameter_binary_relation(
+            &summands[0],
+            &summands[1],
+            &foreign,
+            hypersolve::AlgebraicRootArithmeticOp::Add,
+        )
+        .unwrap()
+    );
 
     for sum_axis in 0..3 {
         let summand_axes = (0..3).filter(|axis| *axis != sum_axis).collect::<Vec<_>>();
@@ -34916,7 +34941,7 @@ fn independently_encoded_rotated_recursive_circles_intersect_exactly() {
 #[test]
 fn selected_partition_radials_preserve_a_quarter_turn() {
     let selected = |linear: i8, lower: i8, upper: i8| {
-        let mut root = AlgebraicRootRepresentation::from_exact_value(&Real::from(upper));
+        let mut root = AlgebraicRootRepresentation::from_exact_value(&Real::from(upper)).unwrap();
         root.polynomial_coefficients = vec![Real::zero(), Real::from(linear), Real::one()];
         root.interval.lower = Real::from(lower);
         root.interval.exact_root = None;
@@ -34971,9 +34996,9 @@ fn selected_partition_radials_preserve_a_quarter_turn() {
 /// zero refinement steps. The caller can reuse the other coordinate unchanged.
 #[test]
 fn selected_point_bounds_reject_a_stale_bracket() {
-    let mut stale = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let mut stale = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     stale.interval.upper = Real::zero();
-    let good = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let good = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     for (x, y) in [(&stale, &good), (&good, &stale)] {
         assert_eq!(
             represented_point_bounds_refined(x, y, 0),
@@ -35132,8 +35157,8 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
     );
     assert!(represented_roots_strictly_equal(&root, &factored));
 
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let first = BezierRepresentedSelectedRadialCircleFrame2 {
         center: [root.clone(), zero.clone()],
         unit_radial: [one.clone(), zero.clone()],
@@ -36638,7 +36663,7 @@ fn selected_frame_import_preserves_every_independent_point() {
                 let one =
                     DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
                 let field = RecursiveQuadraticField::base(
-                    vec![bezier_parameter_root_representation(&parameter)],
+                    vec![bezier_parameter_root_representation(&parameter).unwrap()],
                     one.clone(),
                     one,
                 )
@@ -39014,8 +39039,8 @@ fn selected_dense_kernel_projects_cubic_past_foreign_wide_components() {
         panic!("the source polynomial must own two selected roots");
     };
     let sources = [
-        bezier_parameter_root_representation(first),
-        bezier_parameter_root_representation(second),
+        bezier_parameter_root_representation(first).unwrap(),
+        bezier_parameter_root_representation(second).unwrap(),
     ];
     let difference =
         DenseTensorPolynomial::from_axis_polynomial(3, 0, &[Real::zero(), Real::one()])
@@ -43824,7 +43849,7 @@ fn represented_chord_unit_direction_keeps_reached_work_limits() {
             assert_eq!(
                 hypersolve::represented_strict_order(
                     actual,
-                    &AlgebraicRootRepresentation::from_exact_value(&value)
+                    &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
                 ),
                 Some(std::cmp::Ordering::Equal)
             );
@@ -43851,7 +43876,7 @@ fn represented_contact_point_recovers_both_sheets_and_preserves_refusal() {
         )
     };
     for x in [-4, 4] {
-        let radical = AlgebraicRootRepresentation::from_exact_value(&Real::from(x));
+        let radical = AlgebraicRootRepresentation::from_exact_value(&Real::from(x)).unwrap();
         let denied = with_budget(WorkBudget::ZERO, || {
             consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
             assert_eq!(
@@ -43867,11 +43892,12 @@ fn represented_contact_point_recovers_both_sheets_and_preserves_refusal() {
             panic!("a fresh scope must recover the selected contact");
         };
         for (coordinate, value) in point.iter().zip([x, 3]) {
-            let expected = AlgebraicRootRepresentation::from_exact_value(&Real::from(value));
+            let expected =
+                AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap();
             assert!(represented_roots_strictly_equal(coordinate, &expected));
         }
     }
-    let invalid = AlgebraicRootRepresentation::from_exact_value(&Real::from(3));
+    let invalid = AlgebraicRootRepresentation::from_exact_value(&Real::from(3)).unwrap();
     assert_eq!(
         solve(&invalid),
         Classification::Uncertain(UncertaintyReason::Unsupported)
@@ -43890,7 +43916,7 @@ fn represented_point_bounds_preserve_refinement_refusal_and_retry() {
         panic!("the positive root is irrational")
     };
     let x = parameter_representation(&root, &CurveContext::STRICT);
-    let y = AlgebraicRootRepresentation::from_exact_value(&Real::from(3));
+    let y = AlgebraicRootRepresentation::from_exact_value(&Real::from(3)).unwrap();
     let mut bounds = None;
     let denied = with_budget(WorkBudget::ZERO, || {
         bounds = Some(represented_point_bounds_refined(&x, &y, 8));
@@ -43918,7 +43944,7 @@ fn represented_point_bounds_preserve_refinement_refusal_and_retry() {
 #[test]
 fn represented_circle_half_plane_keeps_reached_work_limit() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
-    let exact = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+    let exact = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
     let frame = BezierRepresentedSelectedRadialCircleFrame2 {
         center: [exact(0), exact(0)],
         unit_radial: [exact(1), exact(0)],
@@ -43959,7 +43985,7 @@ fn represented_circle_contact_requires_its_selected_discriminant() {
         |n: i32| DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::from(n)]).unwrap();
     let radial = [constant(1), constant(0)];
     let zero = [constant(0), constant(0)];
-    let radical = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let radical = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let locate = |discriminant: i32| {
         represented_tensor_circle_contact_location_parameter(
             &radial,
@@ -44048,7 +44074,7 @@ fn analytic_tangent_unit_direction_cancels_shared_point_fields() {
                         assert_eq!(
                             compare_algebraic_representations_with_policy(
                                 actual,
-                                &AlgebraicRootRepresentation::from_exact_value(&expected),
+                                &AlgebraicRootRepresentation::from_exact_value(&expected).unwrap(),
                                 &policy,
                             ),
                             Some(std::cmp::Ordering::Equal)
@@ -44357,10 +44383,12 @@ fn recursive_parallel_interval_filter_preserves_exact_zeros() {
         // At t=0 and t=1 the parallel is strictly outside the circle.
         for (parameter, expected) in [(0_i8, false), (1, false), (2, true)] {
             assert_eq!(
-                system.expression_root_by_interval(
-                    &system.circle,
-                    &BezierParameter2::Exact(Real::from(parameter)),
-                ),
+                system
+                    .expression_root_by_interval(
+                        &system.circle,
+                        &BezierParameter2::Exact(Real::from(parameter)),
+                    )
+                    .unwrap(),
                 Some(expected),
                 "source parameter {parameter}"
             );
@@ -45191,7 +45219,7 @@ fn parallel_normal_recursive_frame_preserves_source_parameter_and_positive_speed
                     assert!(extensions.is_empty());
                     assert_eq!(
                         base.sources,
-                        vec![bezier_parameter_root_representation(&parameter)]
+                        vec![bezier_parameter_root_representation(&parameter).unwrap()]
                     );
                     assert_eq!(frame.normal_denominator, Real::one());
                     let assert_coordinate =
@@ -48702,7 +48730,7 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     let discriminant =
         DenseTensorPolynomial::from_axis_polynomial(3, 0, &[Real::from(2_i8)]).unwrap();
     let radical = square_root_algebraic_root_representation(
-        &AlgebraicRootRepresentation::from_exact_value(&Real::from(2_i8)),
+        &AlgebraicRootRepresentation::from_exact_value(&Real::from(2_i8)).unwrap(),
         1,
     );
     let AlgebraicRootSquareRootStatus::Transformed = radical.status else {
@@ -49780,7 +49808,7 @@ fn local_parallel_endpoint_clipping_reuses_a_coefficient_root() {
         let native = BezierParameter2::Algebraic(native);
         let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
         let field = RecursiveQuadraticField::base(
-            vec![bezier_parameter_root_representation(&native)],
+            vec![bezier_parameter_root_representation(&native).unwrap()],
             one.clone(),
             one,
         )
@@ -50344,7 +50372,7 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
             .unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
     let field = RecursiveQuadraticField::base(
-        vec![AlgebraicRootRepresentation::from_exact_value(&Real::zero())],
+        vec![AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap()],
         one.clone(),
         one,
     )
@@ -51507,7 +51535,7 @@ fn weighted_selected_center_tangent_line_stays_recursive() {
 fn recursive_projective_center_projects_complete_nonlinear_fixed_distance() {
     let half = r!(1 / 2);
     let center = algebraic_parameter(vec![-half, Real::zero(), Real::one()]);
-    let center_source = bezier_parameter_root_representation(&center);
+    let center_source = bezier_parameter_root_representation(&center).unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()])
         .expect("the shallow recursive base must retain its unit");
     let coordinate =
@@ -57750,7 +57778,7 @@ fn nonlinear_parameter_component_maps_recursive_projective_scalars_locally() {
     let half = fraction(1, 2);
     let eighth = fraction(1, 8);
     let source_parameter = algebraic_parameter(vec![-half.clone(), Real::zero(), Real::one()]);
-    let source_representation = bezier_parameter_root_representation(&source_parameter);
+    let source_representation = bezier_parameter_root_representation(&source_parameter).unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()])
         .expect("the recursive component base must retain its unit");
     let coordinate =
@@ -62283,7 +62311,7 @@ fn represented_common_center_preserves_work_refusal_and_retries() {
         for (coordinate, value) in center.sources.iter().zip([0, -1]) {
             assert!(represented_roots_strictly_equal(
                 coordinate,
-                &AlgebraicRootRepresentation::from_exact_value(&Real::from(value))
+                &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
             ));
         }
     }
@@ -63183,8 +63211,8 @@ fn represented_quarter_replay_preserves_work_refusal() {
 fn represented_contact_sign_preserves_denial() {
     let query = || {
         represented_circle_contact_location_parameter_from_dot_cross(
-            AlgebraicRootRepresentation::from_exact_value(&Real::one()),
-            AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
+            AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap(),
+            AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap(),
             &Real::one(),
         )
         .unwrap()
@@ -63211,7 +63239,7 @@ fn represented_contact_sign_preserves_denial() {
 #[test]
 fn represented_radial_rotation_preserves_denial_and_scale() {
     let vector = |x: i8, y: i8| {
-        [x, y].map(|c| AlgebraicRootRepresentation::from_exact_value(&Real::from(c)))
+        [x, y].map(|c| AlgebraicRootRepresentation::from_exact_value(&Real::from(c)).unwrap())
     };
     let first = vector(1, 0);
     for (x, y) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
@@ -63510,4 +63538,75 @@ fn reduction_storage_selected_constraint() {
         panic!("expected the original selection")
     };
     assert_eq!(unchanged.polynomial().coefficients(), original);
+}
+
+/// The two positive-sheet expressions √2 t−1 and (√2+√8)t−3
+/// cross at 1/√2 and exclude t=1. A refused source or target
+/// selector must never supply a face sign or an exclusion.
+#[test]
+fn point_equation_faces() {
+    let scalar =
+        |n: i32| DenseTensorPolynomial::from_axis_polynomial(2, 1, &[Real::from(n)]).unwrap();
+    let t =
+        DenseTensorPolynomial::from_axis_polynomial(2, 1, &[Real::zero(), Real::one()]).unwrap();
+    let pair = TwoSquareRootExpression {
+        rational: scalar(-3),
+        first: t.clone(),
+        second: t.clone(),
+        product: scalar(0),
+    };
+    let a = scalar(2);
+    let b = scalar(8);
+    let m = scalar(-1);
+    let sources = [AlgebraicRootRepresentation::from_exact_value(&Real::from(3)).unwrap()];
+    assert_eq!(
+        refuse_matching_row::<Real, _>(2, 0, || sources_with_target(
+            &sources,
+            64,
+            || -> BezierParameter2 { panic!("target refinement started after a refused source") }
+        )),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let crossing = algebraic_parameter(vec![(-1).into(), 0.into(), 2.into()]);
+    for (target, expected) in [(crossing, true), (BezierParameter2::Exact(1.into()), false)] {
+        for two in [false, true] {
+            let run = || {
+                if two {
+                    dense_two_positive_square_root_transverse_root(&pair, &a, &b, &sources, &target)
+                } else {
+                    dense_positive_square_root_transverse_root(&m, &t, &a, &sources, &target)
+                }
+            };
+            let stopped = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(2, run),
+                stopped
+            );
+            assert_eq!(refuse_matching_row::<Real, _>(2, 0, run), stopped);
+            if !expected {
+                assert_eq!(refuse_matching_row::<Real, _>(2, 1, run), stopped);
+            }
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                assert_eq!(
+                    trace::with_recording(run),
+                    Classification::Decided(Some(expected))
+                );
+                let snapshot = trace::take_trace();
+                let factor = if two { 2 } else { 1 };
+                assert_eq!(
+                    snapshot.path_count("real", "mul", "exact-rational"),
+                    factor * if expected { 6 } else { 2 }
+                );
+                assert_eq!(
+                    snapshot.path_count("real", "constructor", "zero"),
+                    factor * if expected { 9 } else { 3 }
+                );
+                assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+            }
+            assert_eq!(run(), Classification::Decided(Some(expected)));
+        }
+    }
 }

@@ -24,7 +24,7 @@ fn horner_evaluation_retains_a_coefficient_with_unresolved_sign() {
         let h = hidden_positive();
         let polynomial = [Real::zero(), h.clone()];
         for x in [Real::one(), Real::zero()] {
-            let point = AlgebraicRootRepresentation::from_exact_value(&x);
+            let point = AlgebraicRootRepresentation::from_exact_value(&x).unwrap();
             let value = evaluate_polynomial_at_algebraic_root(&point, &polynomial, policy);
             assert_eq!(
                 value.exact_value,
@@ -47,7 +47,7 @@ fn horner_evaluation_retains_a_coefficient_with_unresolved_sign() {
 /// zero can produce the certified-pole outcome, including after preparing or batching the map.
 #[test]
 fn rational_images_preserve_the_domain_of_a_tiny_nonzero_denominator() {
-    let point = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let point = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
         let numerator = [Real::one()];
         for (den, zero) in [(hidden_positive(), false), (Real::zero(), true)] {
@@ -94,7 +94,7 @@ fn scalar_arithmetic_never_replaces_a_nonzero_product_with_zero() {
     let root = represented_roots::sqrt2();
     assert!(root.exact_point_witness().is_none());
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
-        let h = AlgebraicRootRepresentation::from_exact_value(&hidden_positive());
+        let h = AlgebraicRootRepresentation::from_exact_value(&hidden_positive()).unwrap();
         let product = arithmetic_algebraic_root_representations(
             &root,
             Some(&h),
@@ -284,7 +284,7 @@ fn affine_image_keeps_unresolved_translated_neighbors_distinct() {
     use hypersolve::{AlgebraicRootValidationStatus, represented_affine_coordinate};
     let source = tightly_selected_quadratic(true);
     let offset = Real::pi();
-    let scalar = AlgebraicRootRepresentation::from_exact_value(&offset);
+    let scalar = AlgebraicRootRepresentation::from_exact_value(&offset).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let image = transform_algebraic_root_affine(&source, Real::one(), offset.clone(), policy);
         assert_eq!(image.status, AlgebraicRootAffineTransformStatus::Undecided);
@@ -396,7 +396,7 @@ fn mobius_reports_a_certified_selected_pole() {
     let two = Real::from(2);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for root in [
-            AlgebraicRootRepresentation::from_exact_value(&two),
+            AlgebraicRootRepresentation::from_exact_value(&two).unwrap(),
             represented_roots::point_isolator(&[-2, 1], two.clone()),
             represented_roots::root(&[6, -5, 1], Real::one(), two.clone()),
         ] {
@@ -429,7 +429,7 @@ fn mobius_reports_a_certified_selected_pole() {
         );
         represented_roots::assert_selects(&report.representation.unwrap(), &Real::one());
         let radical = Real::from(2).sqrt().unwrap();
-        let at_radical = AlgebraicRootRepresentation::from_exact_value(&radical);
+        let at_radical = AlgebraicRootRepresentation::from_exact_value(&radical).unwrap();
         let report = transform_algebraic_root_mobius(
             &at_radical,
             Real::zero(),
@@ -478,7 +478,7 @@ fn mobius_foreign_pole_refinement_can_retry() {
     let cancelled = work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
         token.cancel();
         // Even a rational point needs permission to publish its exact witness.
-        let point = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+        let point = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
         let report = transform_algebraic_root_mobius(
             &point,
             Real::zero(),
@@ -717,7 +717,7 @@ fn rational_map_pruning_checks_its_closed_target() {
     use hypersolve::{
         AlgebraicPolynomialValueInterval, transform_algebraic_root_rational_image_in_interval,
     };
-    let source = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let source = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let coefficients = [Real::one()];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let map = AlgebraicRootRationalMap::new(
@@ -767,7 +767,7 @@ fn tiny_point_terminal_records_approximation_only_when_authorized() {
     use hyperreal::RealSign;
     use hypersolve::{classification::Classification, represented_policy_sign};
     use represented_roots::{Mode, Policy};
-    let point = AlgebraicRootRepresentation::from_exact_value(&hidden_positive());
+    let point = AlgebraicRootRepresentation::from_exact_value(&hidden_positive()).unwrap();
     let policy = Policy::new(Mode::Approximate);
     assert_eq!(
         represented_policy_sign(&point, &policy),
@@ -832,7 +832,7 @@ fn retained_census_respects_witnessed_and_partitioned_endpoints() {
 /// Both quotient identities need only the nonvanishing proof.
 #[test]
 fn quotient_identities_use_nonvanishing_without_ordering_the_root() {
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     for linear in [-1, 1] {
         let root = represented_roots::root(&[-1, linear, 1], (-1).into(), 1.into());
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -858,9 +858,9 @@ fn quotient_identities_use_nonvanishing_without_ordering_the_root() {
 /// An undecided constant term in x−h with h=2⁻²⁰⁴⁸ cannot certify a pole.
 #[test]
 fn arithmetic_division_distinguishes_a_selected_zero_from_an_unresolved_domain() {
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
-    let tiny_point = AlgebraicRootRepresentation::from_exact_value(&hidden_positive());
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
+    let tiny_point = AlgebraicRootRepresentation::from_exact_value(&hidden_positive()).unwrap();
     let selected_zero = represented_roots::root(&[0, 1, 1], (-1).into(), 1.into());
     let other = represented_roots::sqrt2();
     let tiny = represented_roots::unchecked_root(
@@ -914,8 +914,8 @@ fn arithmetic_division_distinguishes_a_selected_zero_from_an_unresolved_domain()
 #[test]
 fn zero_denominator_preserves_admission_and_work_failures() {
     use hypersolve::work_budget::{self, WorkBudget, WorkKind};
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let mut stale = one.clone();
     stale.polynomial_coefficients[0] = Real::zero();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

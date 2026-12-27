@@ -190,39 +190,42 @@ pub(super) fn exact_parameter_affine_relation(
 /// Hypersolve constructs the arithmetic image as an exact represented root;
 /// the separate difference comparison then proves that the image is the
 /// selected result root rather than a foreign conjugate.
+/// Failure to prove a relation declines this substitution. Refused storage stops the search.
 pub(super) fn exact_parameter_binary_relation(
     left: &BezierParameter2,
     right: &BezierParameter2,
     result: &BezierParameter2,
     operation: hypersolve::AlgebraicRootArithmeticOp,
-) -> bool {
-    let represent = |parameter: &BezierParameter2| match parameter {
-        BezierParameter2::Exact(parameter) => {
-            AlgebraicRootRepresentation::from_exact_value(parameter)
-        }
-        BezierParameter2::Algebraic(parameter) => {
-            certified_parameter_representation(parameter, &CurveContext::STRICT)
-        }
-    };
-    let left = represent(left);
-    let right = represent(right);
-    let result = represent(result);
+) -> CurveResult<bool> {
+    let left = bezier_parameter_root_representation(left)?;
+    let right = bezier_parameter_root_representation(right)?;
+    let result = bezier_parameter_root_representation(result)?;
     let arithmetic = hypersolve::arithmetic_algebraic_root_representations(
         &left,
         Some(&right),
         operation,
         hypersolve::PredicatePolicy::STRICT,
     );
-    if !crate::bezier_algebraic_image::algebraic_arithmetic_succeeded(&arithmetic.status) {
-        return false;
+    match arithmetic.status {
+        hypersolve::AlgebraicRootArithmeticStatus::StorageUnavailable => {
+            return Err(CurveError::StorageUnavailable);
+        }
+        hypersolve::AlgebraicRootArithmeticStatus::BudgetExhausted => {
+            return Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted,
+            });
+        }
+        _ if !crate::bezier_algebraic_image::algebraic_arithmetic_succeeded(&arithmetic.status) => {
+            return Ok(false);
+        }
+        _ => {}
     }
-    let Some(candidate) = arithmetic.result_representation.or_else(|| {
-        arithmetic
-            .exact_result
-            .as_ref()
-            .map(AlgebraicRootRepresentation::from_exact_value)
-    }) else {
-        return false;
+    let candidate = if let Some(root) = arithmetic.result_representation {
+        root
+    } else if let Some(point) = arithmetic.exact_result {
+        AlgebraicRootRepresentation::from_exact_value(&point)?
+    } else {
+        return Ok(false);
     };
     let comparison = hypersolve::compare_algebraic_root_representations_by_difference(
         &candidate,
@@ -233,11 +236,14 @@ pub(super) fn exact_parameter_binary_relation(
         },
     )
     .comparison;
-    matches!(
+    if comparison.status == hypersolve::AlgebraicRootComparisonStatus::StorageUnavailable {
+        return Err(CurveError::StorageUnavailable);
+    }
+    Ok(matches!(
         comparison.status,
         hypersolve::AlgebraicRootComparisonStatus::Compared
             | hypersolve::AlgebraicRootComparisonStatus::SameRepresentation
-    ) && comparison.ordering == Some(std::cmp::Ordering::Equal)
+    ) && comparison.ordering == Some(std::cmp::Ordering::Equal))
 }
 
 /// Arithmetic to replay when substituting one selected parameter in terms of two
@@ -338,7 +344,7 @@ pub(super) fn trivariate_binary_related_parameter_sign(
                 parameters[right_axis],
                 parameters[result_axis],
                 relation.operation(),
-            ) {
+            )? {
                 continue;
             }
             let reduced = match relation {
@@ -1124,16 +1130,19 @@ pub(super) fn trivariate_exceeds_bounded_symbolic_schedule(
 
 /// Build strict root representations in input order, preserving the defining
 /// equation and interval of each isolated parameter for dense sign replay.
+/// A refused scalar equation drops the prefix before tuple replay.
 pub(super) fn selected_parameter_representations<const N: usize>(
     parameters: [&BezierParameter2; N],
-) -> [AlgebraicRootRepresentation; N] {
+) -> CurveResult<[AlgebraicRootRepresentation; N]> {
     let strict = CurveContext::STRICT;
-    parameters.map(|parameter| match parameter {
-        BezierParameter2::Exact(parameter) => {
-            AlgebraicRootRepresentation::from_exact_value(parameter)
-        }
-        BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, &strict),
-    })
+    let mut roots = std::array::from_fn(|_| None);
+    for (slot, parameter) in roots.iter_mut().zip(parameters) {
+        *slot = Some(match parameter {
+            BezierParameter2::Exact(value) => AlgebraicRootRepresentation::from_exact_value(value)?,
+            BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, &strict),
+        });
+    }
+    Ok(roots.map(|root| root.expect("every input supplied one root")))
 }
 
 /// Sign the power-basis tensor at three selected parameters. Specialize a
@@ -1183,7 +1192,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
         let Some(polynomial) = polynomial.to_dense_polynomial() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let sources = selected_parameter_representations(parameters);
+        let sources = selected_parameter_representations(parameters)?;
         return dense_polynomial_tuple_sign_owned(polynomial, &sources, policy);
     }
     let mut first_refinement = BezierParameterRefinement2::new(first, policy);
@@ -1497,7 +1506,7 @@ pub(super) fn quadrivariate_parameter_tuple_sign_by_refinement(
             policy,
         );
     }
-    let sources = selected_parameter_representations(parameters);
+    let sources = selected_parameter_representations(parameters)?;
     hypersolve::dense_polynomial_tuple_sign(polynomial, &sources, policy)
 }
 

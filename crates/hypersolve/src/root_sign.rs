@@ -1035,7 +1035,8 @@ mod tests {
                 let point = Real::from(scale) * Real::from(2).sqrt().unwrap();
                 assert!(point.exact_rational_ref().is_none());
                 let mut sources = vec![source.clone(); 2];
-                sources[known_axis] = AlgebraicRootRepresentation::from_exact_value(&point);
+                sources[known_axis] =
+                    AlgebraicRootRepresentation::from_exact_value(&point).unwrap();
                 // Q(k,x)=(k^2-2)x^2+kx-1, x=cbrt(1/2).
                 // x>3/4 and sqrt(2)>4/3 prove the positive case.
                 let mut coefficients = vec![Real::zero(); 9];
@@ -1050,7 +1051,8 @@ mod tests {
                 );
             }
         }
-        let known = AlgebraicRootRepresentation::from_exact_value(&Real::from(2).sqrt().unwrap());
+        let known =
+            AlgebraicRootRepresentation::from_exact_value(&Real::from(2).sqrt().unwrap()).unwrap();
         let difference = DenseTensorPolynomial::try_new(
             vec![2, 2],
             vec![Real::zero(), -Real::one(), Real::one(), Real::zero()],
@@ -1072,7 +1074,7 @@ mod tests {
             sign_at_selected_tuple(&polynomial, &[source.clone(), source.clone()]),
             None,
         );
-        let mut point = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let mut point = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
         point.interval.distinct_root_count = 2;
         assert_eq!(sign_at_selected_tuple(&polynomial, &[source, point]), None);
     }

@@ -19,7 +19,7 @@ fn exact_values_retain_small_polynomials_and_the_selected_quadratic_sheet() {
     let radical = ((&mixed * &mixed - Real::from(5)) / Real::from(2)).unwrap();
     for sign in [-1, 1] {
         let value = Real::from(7) + Real::from(sign) * &radical;
-        let root = AlgebraicRootRepresentation::from_exact_value(&value);
+        let root = AlgebraicRootRepresentation::from_exact_value(&value).unwrap();
         assert_eq!(
             root.polynomial_coefficients,
             vec![Real::from(43), Real::from(-14), Real::one()],
@@ -46,7 +46,7 @@ fn exact_values_retain_small_polynomials_and_the_selected_quadratic_sheet() {
 #[test]
 fn exact_value_roots_keep_the_general_coefficient_field() {
     for value in [Real::from(-3), Real::pi(), Real::e().sin()] {
-        let root = AlgebraicRootRepresentation::from_exact_value(&value);
+        let root = AlgebraicRootRepresentation::from_exact_value(&value).unwrap();
         assert_eq!(
             root.polynomial_coefficients,
             vec![-value.clone(), Real::one()]
@@ -63,7 +63,7 @@ fn exact_value_roots_keep_the_general_coefficient_field() {
 /// witness and writing the same new endpoint in two different forms.
 #[test]
 fn comparison_rejects_a_nonroot_at_equal_commuted_bounds() {
-    let mut root = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let mut root = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     root.interval.lower = Real::pi() + Real::e();
     root.interval.upper = Real::e() + Real::pi();
     root.interval.exact_root = None;
@@ -97,7 +97,7 @@ fn refinement_keeps_an_admitted_singleton_in_either_operand_position() {
             (4, 7),
         ),
     ] {
-        let mut point = AlgebraicRootRepresentation::from_exact_value(&lower);
+        let mut point = AlgebraicRootRepresentation::from_exact_value(&lower).unwrap();
         point.interval.upper = upper;
         point.interval.exact_root = None;
         let interval = AlgebraicRootRepresentation {
@@ -155,7 +155,8 @@ fn refinement_keeps_an_admitted_singleton_in_either_operand_position() {
 #[test]
 fn difference_comparison_replays_a_singleton_against_another_equation() {
     let mut point =
-        AlgebraicRootRepresentation::from_exact_value(&(Real::from(3) / Real::from(2)).unwrap());
+        AlgebraicRootRepresentation::from_exact_value(&(Real::from(3) / Real::from(2)).unwrap())
+            .unwrap();
     point.interval.exact_root = None;
     let interval = AlgebraicRootRepresentation {
         polynomial_coefficients: [-9, 0, 4].map(Real::from).to_vec(),
@@ -195,7 +196,7 @@ fn decreasing_maps_preserve_an_unwitnessed_point() {
         AlgebraicRootSquareRootStatus, square_root_algebraic_root_representation,
         transform_algebraic_root_affine, transform_algebraic_root_mobius,
     };
-    let mut source = AlgebraicRootRepresentation::from_exact_value(&Real::from(4));
+    let mut source = AlgebraicRootRepresentation::from_exact_value(&Real::from(4)).unwrap();
     source.interval.exact_root = None;
     source.polynomial_coefficients = [-16, 0, 1].map(Real::from).to_vec();
     source.constraint_index = 17;
@@ -237,7 +238,7 @@ fn decreasing_maps_preserve_an_unwitnessed_point() {
                 )
             );
             assert!(image.has_valid_local_evidence());
-            let point = AlgebraicRootRepresentation::from_exact_value(&expected);
+            let point = AlgebraicRootRepresentation::from_exact_value(&expected).unwrap();
             let comparison = compare_algebraic_root_representations_by_difference(
                 &image,
                 &point,
@@ -267,7 +268,7 @@ fn decreasing_maps_preserve_an_unwitnessed_point() {
 fn reflecting_commuted_endpoints_twice_preserves_the_point() {
     use hypersolve::{AlgebraicRootAffineTransformStatus, transform_algebraic_root_affine};
     let value = Real::pi() + Real::e();
-    let mut source = AlgebraicRootRepresentation::from_exact_value(&value);
+    let mut source = AlgebraicRootRepresentation::from_exact_value(&value).unwrap();
     source.interval.upper = Real::e() + Real::pi();
     source.interval.exact_root = None;
     assert_ne!(source.interval.lower, source.interval.upper);

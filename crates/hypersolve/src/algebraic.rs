@@ -381,7 +381,10 @@ impl AlgebraicRootValidationReport {
     }
 }
 
-/// Exact representation of one real algebraic root.
+/// One selected real root over the field of the stored coefficients.
+///
+/// For an exact point the coefficients may themselves be symbolic.
+/// Such a linear equation does not imply algebraicity over the rationals.
 ///
 /// The polynomial is stored in ascending power order. The isolating interval
 /// is trusted only after validation confirms the local shape of the evidence;
@@ -409,41 +412,54 @@ impl AlgebraicRootRepresentation {
     /// A proved rational or quadratic normal form supplies a rational
     /// polynomial and a compact exact witness. Other exact values retain the
     /// linear equation `x - value = 0` over their exact coefficient field.
-    /// Recognition is optional; it never restricts representability.
-    pub fn from_exact_value(value: &Real) -> Self {
-        let (polynomial_coefficients, value) = match value.exact_quadratic_normal_form() {
+    /// For `a + b√d` with nonzero b, the equation is `(x−a)²−b²d`.
+    /// The closed singleton selects the supplied conjugate. The source
+    /// constraint, symbol and ordinal start at zero.
+    ///
+    /// Reserve two or three coefficient slots before building the row.
+    /// A refused reservation leaves the input available for retry. The
+    /// scalar operations and normal form have separate storage costs.
+    pub fn from_exact_value(value: &Real) -> Result<Self, TryReserveError> {
+        let polynomial_coefficients;
+        let witness = match value.exact_quadratic_normal_form() {
             Some((constant, scale, _)) if scale == hyperreal::Rational::zero() => {
-                let value = Real::new(constant);
-                (vec![-value.clone(), Real::one()], value)
+                let rational = Real::new(constant);
+                polynomial_coefficients = linear_point_equation(&rational)?;
+                rational
             }
             Some((constant, scale, radicand)) => {
-                let coefficients = vec![
-                    Real::new(&constant * &constant - &scale * &scale * &radicand),
-                    Real::new(-(&constant + &constant)),
-                    Real::one(),
-                ];
-                let value = Real::new(constant)
+                let mut coefficients = reserved_row(3)?;
+                coefficients.push(Real::new(
+                    &constant * &constant - &scale * &scale * &radicand,
+                ));
+                coefficients.push(Real::new(-(&constant + &constant)));
+                coefficients.push(Real::one());
+                let selected = Real::new(constant)
                     + Real::new(scale)
                         * Real::new(radicand)
                             .sqrt()
                             .expect("a quadratic normal form has a nonnegative radicand");
-                (coefficients, value)
+                polynomial_coefficients = coefficients;
+                selected
             }
-            None => (vec![-value.clone(), Real::one()], value.clone()),
+            None => {
+                polynomial_coefficients = linear_point_equation(value)?;
+                value.clone()
+            }
         };
-        Self {
+        Ok(Self {
             constraint_index: 0,
             symbol: SymbolId(0),
             interval_index: 0,
             polynomial_coefficients,
             interval: IsolatedRootInterval {
-                lower: value.clone(),
-                upper: value.clone(),
-                exact_root: Some(value),
+                lower: witness.clone(),
+                upper: witness.clone(),
+                exact_root: Some(witness),
                 distinct_root_count: 1,
             },
             validation: AlgebraicRootValidationReport::valid(),
-        }
+        })
     }
 
     /// Returns the stored exact point witness, when present.
@@ -1848,10 +1864,11 @@ fn exact_point_arithmetic_report(
 
 /// Reserve both coefficients of y−v before negating the exact point.
 /// The selector retains its own bounds and provenance.
-#[inline]
+#[inline(always)]
 pub(crate) fn linear_point_equation(value: &Real) -> Result<Vec<Real>, TryReserveError> {
     let mut coefficients = reserved_row(2)?;
-    coefficients.extend([-value.clone(), Real::one()]);
+    coefficients.push(-value.clone());
+    coefficients.push(Real::one());
     Ok(coefficients)
 }
 

@@ -2849,7 +2849,7 @@ fn compare_ray_root_to_real(
     };
     match compare_contact_roots(
         root,
-        &AlgebraicRootRepresentation::from_exact_value(value),
+        &AlgebraicRootRepresentation::from_exact_value(value).map_err(|_| StorageUnavailable)?,
         policy,
     ) {
         Ok(order) => order.ok_or(UnsupportedCubicRay),

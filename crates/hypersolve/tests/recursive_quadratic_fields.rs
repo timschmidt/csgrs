@@ -40,7 +40,7 @@ fn base_rejects_speed_polynomials_whose_rank_differs_from_the_tuple() {
 /// Distinguish an explicit rational point, a compact quadratic witness and a cubic root retained only by its isolator.
 #[test]
 fn base_retains_exact_source_witnesses_only_where_they_are_proved() {
-    let point = hypersolve::AlgebraicRootRepresentation::from_exact_value(&fraction(1, 2));
+    let point = hypersolve::AlgebraicRootRepresentation::from_exact_value(&fraction(1, 2)).unwrap();
     let field = RecursiveQuadraticField::base(
         vec![point, sqrt_two_root(), cube_root_two()],
         constant_tensor(3, real(1)),

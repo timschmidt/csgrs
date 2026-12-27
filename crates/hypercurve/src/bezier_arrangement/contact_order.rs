@@ -105,8 +105,12 @@ fn product_sign(
         );
     }
     let (a, b) = (
-        retained_tangent_as_algebraic(a),
-        retained_tangent_as_algebraic(b),
+        decided!(crate::storage::coefficient_storage(
+            retained_tangent_as_algebraic(a)
+        )),
+        decided!(crate::storage::coefficient_storage(
+            retained_tangent_as_algebraic(b)
+        )),
     );
     crate::policy::classification_after_work(if dot {
         tangent_dot_sign(&a, &b, policy)

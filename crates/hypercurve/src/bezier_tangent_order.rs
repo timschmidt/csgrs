@@ -931,19 +931,19 @@ fn graph_third_derivative_witness(
         policy,
     );
     let correction = binary_from_roots(
-        computed_root(&along).as_ref(),
-        Some(&AlgebraicRootRepresentation::from_exact_value(&Real::from(
-            3,
+        decided!(crate::storage::coefficient_storage(computed_root(&along))).as_ref(),
+        Some(&decided!(crate::storage::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&Real::from(3,))
         ))),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
-    let difference = combine_products(
+    let difference = decided!(crate::storage::coefficient_storage(combine_products(
         &normal,
         &correction,
         AlgebraicRootArithmeticOp::Subtract,
         policy,
-    );
+    )));
     let mut arithmetic = jerk_cross.arithmetic;
     arithmetic.extend(acceleration_cross.arithmetic);
     arithmetic.extend(acceleration_dot.arithmetic);
@@ -984,8 +984,16 @@ fn normalized_graph_third_difference(
             policy,
         );
     };
-    let first_power = power_representation(first_speed, 3, policy);
-    let second_power = power_representation(second_speed, 3, policy);
+    let first_power = decided!(crate::storage::coefficient_storage(power_representation(
+        first_speed,
+        3,
+        policy
+    )));
+    let second_power = decided!(crate::storage::coefficient_storage(power_representation(
+        second_speed,
+        3,
+        policy
+    )));
     let first_scaled = binary_from_roots(
         Some(first),
         second_power.representation.as_ref(),
@@ -998,12 +1006,12 @@ fn normalized_graph_third_difference(
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
-    let difference = combine_products(
+    let difference = decided!(crate::storage::coefficient_storage(combine_products(
         &first_scaled,
         &second_scaled,
         AlgebraicRootArithmeticOp::Subtract,
         policy,
-    );
+    )));
     let mut arithmetic = first_power.arithmetic;
     arithmetic.extend(second_power.arithmetic);
     arithmetic.extend([first_scaled, second_scaled, difference]);
@@ -1157,12 +1165,12 @@ fn cross_sign(
     }
     let left_x_right_y = multiply(left_x, right_y, policy);
     let left_y_right_x = multiply(left_y, right_x, policy);
-    let scalar = combine_products(
+    let scalar = decided!(crate::storage::coefficient_storage(combine_products(
         &left_x_right_y,
         &left_y_right_x,
         AlgebraicRootArithmeticOp::Subtract,
         policy,
-    );
+    )));
     let mut evidence = decided!(scalar_sign_evidence(
         vec![left_x_right_y, left_y_right_x, scalar],
         policy
@@ -1202,12 +1210,12 @@ fn dot_sign(
     }
     let left_x_right_x = multiply(left_x, right_x, policy);
     let left_y_right_y = multiply(left_y, right_y, policy);
-    let scalar = combine_products(
+    let scalar = decided!(crate::storage::coefficient_storage(combine_products(
         &left_x_right_x,
         &left_y_right_y,
         AlgebraicRootArithmeticOp::Add,
         policy,
-    );
+    )));
     let mut evidence = decided!(scalar_sign_evidence(
         vec![left_x_right_x, left_y_right_y, scalar],
         policy
@@ -1233,12 +1241,12 @@ fn norm_squared_sign(
     };
     let dx_squared = multiply(x, x, policy);
     let dy_squared = multiply(y, y, policy);
-    let scalar = combine_products(
+    let scalar = decided!(crate::storage::coefficient_storage(combine_products(
         &dx_squared,
         &dy_squared,
         AlgebraicRootArithmeticOp::Add,
         policy,
-    );
+    )));
     let mut evidence = decided!(scalar_sign_evidence(
         vec![dx_squared, dy_squared, scalar],
         policy
@@ -1840,17 +1848,28 @@ fn same_side_magnitude_difference(
 
     let first_cross_squared = multiply(first_cross_scalar, first_cross_scalar, policy);
     let second_cross_squared = multiply(second_cross_scalar, second_cross_scalar, policy);
-    let first_speed_power = power_representation(first_speed_scalar, speed_power, policy);
-    let second_speed_power = power_representation(second_speed_scalar, speed_power, policy);
-    let first_scaled = multiply_evidence_results(&first_cross_squared, &second_speed_power, policy);
-    let second_scaled =
-        multiply_evidence_results(&second_cross_squared, &first_speed_power, policy);
-    let difference = combine_products(
+    let first_speed_power = decided!(crate::storage::coefficient_storage(power_representation(
+        first_speed_scalar,
+        speed_power,
+        policy
+    )));
+    let second_speed_power = decided!(crate::storage::coefficient_storage(power_representation(
+        second_speed_scalar,
+        speed_power,
+        policy
+    )));
+    let first_scaled = decided!(crate::storage::coefficient_storage(
+        multiply_evidence_results(&first_cross_squared, &second_speed_power, policy)
+    ));
+    let second_scaled = decided!(crate::storage::coefficient_storage(
+        multiply_evidence_results(&second_cross_squared, &first_speed_power, policy)
+    ));
+    let difference = decided!(crate::storage::coefficient_storage(combine_products(
         &first_scaled,
         &second_scaled,
         AlgebraicRootArithmeticOp::Subtract,
         policy,
-    );
+    )));
 
     let mut arithmetic = Vec::new();
     arithmetic.push(first_cross_squared);
@@ -1871,14 +1890,17 @@ struct AlgebraicPowerEvidence {
     representation: Option<AlgebraicRootRepresentation>,
 }
 
-/// Multiply successively by the original root and retain each report. Panics for exponent zero.
+/// Multiply successively by the original root and retain each report.
+/// Exponent zero panics. A refused report list or exact point equation
+/// stops construction before a partial power can reach the caller.
 fn power_representation(
     value: &AlgebraicRootRepresentation,
     power: usize,
     policy: &CurveContext,
-) -> AlgebraicPowerEvidence {
+) -> Result<AlgebraicPowerEvidence, std::collections::TryReserveError> {
     assert!(power >= 1, "algebraic power must be positive");
     let mut arithmetic = Vec::new();
+    arithmetic.try_reserve_exact(power - 1)?;
     let mut representation = Some(value.clone());
     for _ in 1..power {
         let product = binary_from_roots(
@@ -1887,27 +1909,28 @@ fn power_representation(
             AlgebraicRootArithmeticOp::Multiply,
             policy,
         );
-        representation = computed_root(&product);
+        representation = computed_root(&product)?;
         arithmetic.push(product);
     }
-    AlgebraicPowerEvidence {
+    Ok(AlgebraicPowerEvidence {
         arithmetic,
         representation,
-    }
+    })
 }
 
 /// Multiply a reported scalar by a speed power, retaining a diagnostic for an absent operand.
+/// Propagate failure to allocate the scalar’s point equation before multiplication.
 fn multiply_evidence_results(
     left: &AlgebraicRootArithmeticReport,
     right: &AlgebraicPowerEvidence,
     policy: &CurveContext,
-) -> AlgebraicRootArithmeticReport {
-    binary_from_roots(
-        computed_root(left).as_ref(),
+) -> Result<AlgebraicRootArithmeticReport, std::collections::TryReserveError> {
+    Ok(binary_from_roots(
+        computed_root(left)?.as_ref(),
         right.representation.as_ref(),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
-    )
+    ))
 }
 
 /// Return the selected negative root, wrapping an exact scalar as a point if needed.
@@ -1933,10 +1956,15 @@ pub(crate) fn negate_algebraic_root(
         }
         AlgebraicRootArithmeticStatus::ComputedRepresentation => evidence.result_representation,
         AlgebraicRootArithmeticStatus::ComputedExactRealWitness
-        | AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => evidence
-            .exact_result
-            .as_ref()
-            .map(AlgebraicRootRepresentation::from_exact_value),
+        | AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => {
+            decided!(crate::storage::coefficient_storage(
+                evidence
+                    .exact_result
+                    .as_ref()
+                    .map(AlgebraicRootRepresentation::from_exact_value)
+                    .transpose()
+            ))
+        }
         _ => None,
     })
 }
@@ -1956,19 +1984,21 @@ fn multiply(
 }
 
 /// Add or subtract two constructed products. Rejected payloads remain in the
-/// original reports retained with the tangent evidence.
+/// original reports retained with the tangent evidence. If an exact
+/// operand needs a point equation, propagate a refused allocation in
+/// operand order before requesting the final arithmetic report.
 fn combine_products(
     left: &AlgebraicRootArithmeticReport,
     right: &AlgebraicRootArithmeticReport,
     operation: AlgebraicRootArithmeticOp,
     policy: &CurveContext,
-) -> AlgebraicRootArithmeticReport {
-    binary_from_roots(
-        computed_root(left).as_ref(),
-        computed_root(right).as_ref(),
+) -> Result<AlgebraicRootArithmeticReport, std::collections::TryReserveError> {
+    Ok(binary_from_roots(
+        computed_root(left)?.as_ref(),
+        computed_root(right)?.as_ref(),
         operation,
         policy,
-    )
+    ))
 }
 
 /// Require both operands before asking Hypersolve to construct a binary image.
@@ -1994,8 +2024,11 @@ fn binary_from_roots(
 
 /// Read the payload authorized by the construction status. Wrap a successful
 /// scalar witness as a singleton so later operations can use the same root API.
-fn computed_root(report: &AlgebraicRootArithmeticReport) -> Option<AlgebraicRootRepresentation> {
-    match report.status {
+/// A refused row is distinct from a report with no usable operand.
+fn computed_root(
+    report: &AlgebraicRootArithmeticReport,
+) -> Result<Option<AlgebraicRootRepresentation>, std::collections::TryReserveError> {
+    Ok(match report.status {
         AlgebraicRootArithmeticStatus::ComputedRepresentation => {
             report.result_representation.clone()
         }
@@ -2003,9 +2036,10 @@ fn computed_root(report: &AlgebraicRootArithmeticReport) -> Option<AlgebraicRoot
         | AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => report
             .exact_result
             .as_ref()
-            .map(AlgebraicRootRepresentation::from_exact_value),
+            .map(AlgebraicRootRepresentation::from_exact_value)
+            .transpose()?,
         _ => None,
-    }
+    })
 }
 
 /// Record which arithmetic step lacked an operand, with neither result field populated.
@@ -2058,7 +2092,7 @@ fn scalar_sign_evidence(
             sign: None,
         });
     }
-    let scalar = match computed_root(last) {
+    let scalar = match decided!(crate::storage::coefficient_storage(computed_root(last))) {
         Some(scalar) => scalar,
         None => {
             return Classification::Decided(BezierAlgebraicScalarSignEvidence {
@@ -2069,7 +2103,7 @@ fn scalar_sign_evidence(
             });
         }
     };
-    let sign = represented_sign(&scalar, policy);
+    let sign = decided!(represented_sign(&scalar, policy));
     let message = sign.is_none().then(|| {
         "represented scalar isolating interval did not certify sign relative to zero".to_owned()
     });
@@ -2086,16 +2120,20 @@ fn scalar_sign_evidence(
 fn represented_sign(
     value: &AlgebraicRootRepresentation,
     policy: &CurveContext,
-) -> Option<Ordering> {
+) -> Classification<Option<Ordering>> {
     if let Some(witness) = value.exact_point_witness() {
-        return compare_reals(witness, &Real::zero(), policy);
+        return decided_after_work(compare_reals(witness, &Real::zero(), policy));
     }
-    let lower = compare_reals(&value.interval.lower, &Real::zero(), policy)?;
-    let upper = compare_reals(&value.interval.upper, &Real::zero(), policy)?;
+    let Some(lower) = compare_reals(&value.interval.lower, &Real::zero(), policy) else {
+        return decided_after_work(None);
+    };
+    let Some(upper) = compare_reals(&value.interval.upper, &Real::zero(), policy) else {
+        return decided_after_work(None);
+    };
     if matches!(lower, Ordering::Greater) {
-        Some(Ordering::Greater)
+        decided_after_work(Some(Ordering::Greater))
     } else if matches!(upper, Ordering::Less) {
-        Some(Ordering::Less)
+        decided_after_work(Some(Ordering::Less))
     } else {
         refined_represented_sign(value, policy)
     }
@@ -2105,10 +2143,14 @@ fn represented_sign(
 fn refined_represented_sign(
     value: &AlgebraicRootRepresentation,
     policy: &CurveContext,
-) -> Option<Ordering> {
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-    crate::bezier_algebraic_image::compare_algebraic_representations_with_policy(
-        value, &zero, policy,
+) -> Classification<Option<Ordering>> {
+    let zero = decided!(crate::storage::coefficient_storage(
+        AlgebraicRootRepresentation::from_exact_value(&Real::zero())
+    ));
+    decided_after_work(
+        crate::bezier_algebraic_image::compare_algebraic_representations_with_policy(
+            value, &zero, policy,
+        ),
     )
 }
 
@@ -2363,9 +2405,9 @@ mod exact_real_status_tests {
     /// positive selected result.
     fn selected_constant_scalars_do_not_impose_a_foreign_parameter() {
         let policy = CurveContext::STRICT;
-        let field = AlgebraicField::new(&AlgebraicRootRepresentation::from_exact_value(
-            &Real::from(2),
-        ))
+        let field = AlgebraicField::new(
+            &AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap(),
+        )
         .unwrap();
         let constant = field.constant(Real::pi());
         let constant = BezierAlgebraicScalarSignEvidence {
@@ -2411,11 +2453,11 @@ mod exact_real_status_tests {
                 .tangent_at_algebraic_parameter(&parameter, &policy)
                 .unwrap(),
         ));
-        let mut invalid = AlgebraicRootRepresentation::from_exact_value(&Real::pi());
+        let mut invalid = AlgebraicRootRepresentation::from_exact_value(&Real::pi()).unwrap();
         invalid.polynomial_coefficients[0] = -Real::pi() - Real::one();
         let vector = BezierAlgebraicTangentVector2::new(
             invalid,
-            AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
+            AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap(),
         );
         let cross = crate::test_support::decided(source_bilinear_evidence(
             &source, &vector, false, &policy,
@@ -2451,8 +2493,8 @@ mod exact_real_status_tests {
             }
             let exact = |x: Real, y: Real| {
                 BezierAlgebraicTangentVector2::new(
-                    AlgebraicRootRepresentation::from_exact_value(&x),
-                    AlgebraicRootRepresentation::from_exact_value(&y),
+                    AlgebraicRootRepresentation::from_exact_value(&x).unwrap(),
+                    AlgebraicRootRepresentation::from_exact_value(&y).unwrap(),
                 )
             };
             let axis = exact(Real::one(), Real::zero());
@@ -2736,7 +2778,7 @@ mod exact_real_status_tests {
     /// valid payload cannot supply the left operand of a subsequent product.
     #[test]
     fn rejected_intermediate_image_cannot_supply_a_tangent_product() {
-        let two = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+        let two = AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap();
         let rejected = AlgebraicRootArithmeticReport {
             operation: AlgebraicRootArithmeticOp::Multiply,
             status: AlgebraicRootArithmeticStatus::Undecided,
@@ -2745,8 +2787,8 @@ mod exact_real_status_tests {
             message: Some("image selection was unresolved".to_owned()),
         };
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let square = power_representation(&two, 2, &policy);
-            let product = multiply_evidence_results(&rejected, &square, &policy);
+            let square = power_representation(&two, 2, &policy).unwrap();
+            let product = multiply_evidence_results(&rejected, &square, &policy).unwrap();
             assert_eq!(
                 product.status,
                 AlgebraicRootArithmeticStatus::InvalidEvidence
@@ -2759,7 +2801,7 @@ mod exact_real_status_tests {
     /// interval fallback after a failed product can order the outgoing turns.
     #[test]
     fn retained_tangent_order_rejects_stale_coordinate_bounds() {
-        let root = |n| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+        let root = |n| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
         let base = BezierAlgebraicTangentVector2::new(root(1_i32), root(0));
         let first = BezierAlgebraicTangentVector2::new(root(1), root(1));
         let mut stale = root(2);

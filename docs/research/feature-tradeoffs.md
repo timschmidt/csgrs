@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Exact point equations and selected tuples (27 December 2026)
+
+**Keep for recoverable storage failures.** The
+[point equation review](rustdoc-audit.md#exact-point-equations-and-selected-tuples-27-december-2026)
+reproduced two process aborts. On optimized x86-64 Linux, 20 solver
+cases matched their results, dispatch traces, allocation counts and
+requested heap peaks. No measured stack peak grew. The development
+client gained 4,888 text bytes and 136 data bytes. Four curve face
+checks matched their signs and traces while saving two to five
+allocation requests each. Shipped sizes, curve stack peaks and elapsed
+time remain unmeasured. Recheck when isolated parameters and comparison
+fallbacks propagate their remaining storage failures.
+
 ### Bivariate specialization and separator proofs (27 December 2026)
 
 **Keep for recoverable storage failures.** The

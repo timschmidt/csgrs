@@ -71,7 +71,7 @@ impl AlgebraicFiberRootRefiner {
     ///     AlgebraicRootRepresentation, BivariatePolynomial, CurveResultantParameter,
     ///     IsolatedRootInterval, PredicatePolicy};
     ///
-    /// let base = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+    /// let base = AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap();
     /// let fiber = BivariatePolynomial::new(vec![
     ///     vec![Real::zero(), Real::zero(), Real::one()],
     ///     vec![-Real::one()],

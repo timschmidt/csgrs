@@ -297,7 +297,7 @@ mod tests {
         };
         assert_eq!(
             coordinates,
-            [3, 2].map(|n| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)))
+            [3, 2].map(|n| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap())
         );
         let projected =
             crate::provisional(|| recursive_projective_point_source(&point, &policy).unwrap());

@@ -18,7 +18,7 @@ include!("support/hidden_positive.rs");
 /// amount cannot preserve the refiner's exact-point encoding.
 #[test]
 fn approximate_equality_cannot_validate_a_malformed_fiber_point() {
-    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let axis = CurveResultantParameter::First;
     let equation = BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]);
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
@@ -51,7 +51,7 @@ fn approximate_equality_cannot_validate_a_malformed_fiber_point() {
 /// root. Consume a point produced by isolation on the same selected sheet.
 #[test]
 fn closed_fiber_count_consumes_an_isolated_point() {
-    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let axis = CurveResultantParameter::First;
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let equation =
@@ -97,7 +97,7 @@ fn closed_fiber_count_consumes_an_isolated_point() {
 /// order may block counting or isolation, but cannot prove malformed bounds.
 #[test]
 fn fiber_interval_order_requires_certified_comparisons() {
-    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let axis = CurveResultantParameter::First;
     let equation = BivariatePolynomial::new(vec![vec![Real::one()]]);
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
@@ -207,7 +207,7 @@ fn prior_exhaustion_survives_fiber_shortcuts() {
         subresultant_in_algebraic_fiber,
         work_budget::{WorkBudget, WorkKind, consume, with_budget},
     };
-    let base = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     let axis = CurveResultantParameter::First;
     let policy = PredicatePolicy::STRICT;
     let unit = BivariatePolynomial::new(vec![vec![Real::one()]]);
@@ -263,7 +263,7 @@ fn sine_addition_residual() -> Real {
 fn unresolved_point_replay_does_not_disprove_a_selected_field() {
     use hypersolve::{AlgebraicField, AlgebraicFieldError};
     let zero = sine_addition_residual();
-    let mut root = AlgebraicRootRepresentation::from_exact_value(&zero);
+    let mut root = AlgebraicRootRepresentation::from_exact_value(&zero).unwrap();
     root.polynomial_coefficients = vec![Real::zero(), Real::one()];
     let field = AlgebraicField::new(&root);
     assert!(
@@ -283,10 +283,10 @@ fn root_comparisons_distinguish_unresolved_and_refuted_point_evidence() {
         compare_algebraic_root_representations_by_difference as difference,
         compare_algebraic_root_representations_with_refinement as refine,
     };
-    let known = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let known = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     let zero = sine_addition_residual();
     for (point, valid) in [(zero, true), (Real::one(), false)] {
-        let mut selected = AlgebraicRootRepresentation::from_exact_value(&point);
+        let mut selected = AlgebraicRootRepresentation::from_exact_value(&point).unwrap();
         selected.polynomial_coefficients = known.polynomial_coefficients.clone();
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let config = AlgebraicRootRefinementComparisonConfig {
@@ -332,7 +332,7 @@ fn root_comparisons_distinguish_unresolved_and_refuted_point_evidence() {
 /// identity leaves its replay unresolved, while x=1 refutes it exactly.
 fn replay_operands() -> [(AlgebraicRootRepresentation, bool); 2] {
     [(sine_addition_residual(), false), (Real::one(), true)].map(|(point, refuted)| {
-        let mut root = AlgebraicRootRepresentation::from_exact_value(&point);
+        let mut root = AlgebraicRootRepresentation::from_exact_value(&point).unwrap();
         root.polynomial_coefficients = vec![Real::zero(), Real::one()];
         (root, refuted)
     })
@@ -346,7 +346,7 @@ fn arithmetic_preserves_strict_replay_status() {
         AlgebraicRootArithmeticOp as Op, AlgebraicRootArithmeticStatus as Status,
         arithmetic_algebraic_root_representations as arithmetic,
     };
-    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     for (root, refuted) in replay_operands() {
         let expected = if refuted {
             Status::InvalidEvidence
@@ -441,7 +441,7 @@ fn shared_denominator_images_preserve_strict_replay_status() {
                 }
             }
         }
-        let admitted = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+        let admitted = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
         let denominator = [sine_addition_residual()];
         let images =
             transform_algebraic_root_rational_images(&admitted, numerators, &denominator, policy);
@@ -493,7 +493,7 @@ fn constructed_images_preserve_strict_replay_status() {
         square_root_algebraic_root_representation, transform_algebraic_root_mobius,
         transform_algebraic_root_polynomial_image, transform_algebraic_roots_binary,
     };
-    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     for (root, refuted) in replay_operands() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let polynomial = transform_algebraic_root_polynomial_image(

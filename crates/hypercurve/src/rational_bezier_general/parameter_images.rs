@@ -219,7 +219,7 @@ pub(super) fn overlap_parameter_on_curve(
     if target_is_conic {
         match conic_parameter_map(target, source, policy)? {
             Classification::Decided(parameter_map) => {
-                let root = parameter_root_representation(source_parameter, policy);
+                let root = parameter_root_representation(source_parameter, policy)?;
                 match conic_parameter_candidate(
                     &root.polynomial_coefficients,
                     &parameter_map.primary,
@@ -270,7 +270,7 @@ pub(super) fn overlap_parameter_on_curve(
             &scale_power_polynomial(&basis.weight, &graph.origin),
         );
         let denominator = scale_power_polynomial(&basis.weight, &graph.scale);
-        let root = parameter_root_representation(source_parameter, policy);
+        let root = parameter_root_representation(source_parameter, policy)?;
         let candidate = match conic_parameter_candidate(
             &root.polynomial_coefficients,
             &(numerator, denominator),
@@ -339,7 +339,7 @@ pub(super) fn overlap_parameter_through_injective_axis(
         Axis2::X => &source_basis.x_numerator,
         Axis2::Y => &source_basis.y_numerator,
     };
-    let source_root = parameter_root_representation(source_parameter, policy);
+    let source_root = parameter_root_representation(source_parameter, policy)?;
     let coordinate_map = AlgebraicRootRationalMap::new(
         &source_root.polynomial_coefficients,
         source_coordinate,
@@ -659,7 +659,7 @@ pub(super) fn conic_parameter_from_candidates(
     let mut refinement = BezierParameterRefinement2::new(curve_parameter, &strict);
     for max_refinement_steps in refinement_steps {
         let refined_curve_parameter = refinement.refine_to(max_refinement_steps);
-        let root = parameter_root_representation(refined_curve_parameter, &strict);
+        let root = parameter_root_representation(refined_curve_parameter, &strict)?;
         for (candidate_index, candidate) in candidates.iter().enumerate() {
             if certified_absent[candidate_index] {
                 continue;
@@ -1325,7 +1325,7 @@ pub(crate) fn rational_parameter_image_matches(
                 };
                 Ok(algebraic_coordinates_equal(
                     image,
-                    &parameter_root_representation(target, policy),
+                    &parameter_root_representation(target, policy)?,
                     policy,
                 )
                 .map_or(

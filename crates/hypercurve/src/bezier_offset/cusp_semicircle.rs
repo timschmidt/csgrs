@@ -2290,7 +2290,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         // for an output. Treat it as one exact zero source so the tuple-sign
         // kernel can reduce every axis uniformly without reallocating the
         // coordinate tensors.
-        sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero()));
+        sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero())?);
         let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, &sources);
         let constant = |value: &Real| {
             DenseTensorPolynomial::from_axis_polynomial(
@@ -4039,14 +4039,14 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
             } => match parameter {
                 BezierAlgebraicCuspSemicircleMappedPointParameter2::Ordinary(parameter) => {
                     match parameter {
-                        BezierParameter2::Exact(parameter) => Ok(curve
-                            .point_at_affine_classified(parameter, policy)
-                            .map(|point| {
-                                [
-                                    AlgebraicRootRepresentation::from_exact_value(point.x()),
-                                    AlgebraicRootRepresentation::from_exact_value(point.y()),
-                                ]
-                            })),
+                        BezierParameter2::Exact(parameter) => {
+                            let point =
+                                decided!(curve.point_at_affine_classified(parameter, policy), Ok);
+                            Ok(Classification::Decided([
+                                AlgebraicRootRepresentation::from_exact_value(point.x())?,
+                                AlgebraicRootRepresentation::from_exact_value(point.y())?,
+                            ]))
+                        }
                         BezierParameter2::Algebraic(parameter) => {
                             RationalBezierAlgebraicPointImage2::from_parametric_source(
                                 curve.clone(),

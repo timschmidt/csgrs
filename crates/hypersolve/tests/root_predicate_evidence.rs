@@ -185,7 +185,7 @@ fn refinement_declines_the_rounded_root_of_a_linear_polynomial() {
 /// The represented point itself is exact even when its sign needs more precision.
 #[test]
 fn represented_point_sign_never_publishes_a_rounded_zero() {
-    let root = AlgebraicRootRepresentation::from_exact_value(&hidden_positive());
+    let root = AlgebraicRootRepresentation::from_exact_value(&hidden_positive()).unwrap();
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
         assert!(matches!(
             represented_root_sign(&root, policy),
@@ -199,7 +199,7 @@ fn represented_point_sign_never_publishes_a_rounded_zero() {
 fn tuple_substitution_replays_the_current_point() {
     let polynomial =
         DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::zero(), Real::one()]).unwrap();
-    let source = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let source = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let evaluate = |root: &AlgebraicRootRepresentation| {
         sign_at_selected_tuple(&polynomial, std::slice::from_ref(root))
     };

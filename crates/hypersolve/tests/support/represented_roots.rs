@@ -151,7 +151,7 @@ pub fn sqrt2_from_cubic() -> AlgebraicRootRepresentation {
 /// Retain a known scalar as a point witness, using a rational quadratic
 /// equation when its quadratic normal form has a nonzero radical term.
 pub fn exact(value: &Real) -> AlgebraicRootRepresentation {
-    AlgebraicRootRepresentation::from_exact_value(value)
+    AlgebraicRootRepresentation::from_exact_value(value).unwrap()
 }
 
 /// Extract an exact rational normal form, failing the test if unavailable.

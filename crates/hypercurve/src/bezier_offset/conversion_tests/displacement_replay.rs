@@ -110,11 +110,11 @@ fn displacement_representation_replays_policy() {
     let [x, y] = qualified_replay(|| start.represented_coordinates(&CurveContext::APPROXIMATE_512));
     assert_eq!(
         x,
-        AlgebraicRootRepresentation::from_exact_value(&Real::zero())
+        AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap()
     );
     assert_eq!(
         y,
-        AlgebraicRootRepresentation::from_exact_value(&Real::from(2))
+        AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap()
     );
 }
 

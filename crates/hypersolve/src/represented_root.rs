@@ -160,9 +160,9 @@ fn represented_tensor_coordinate(
             return Classification::Uncertain(UncertaintyReason::Predicate);
         };
         return match strict_real_sign(&Real::eval_poly(relation.coefficients(), root)) {
-            Some(RealSign::Zero) => {
-                Classification::Decided(AlgebraicRootRepresentation::from_exact_value(root))
-            }
+            Some(RealSign::Zero) => crate::classification::coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(root),
+            ),
             Some(RealSign::Negative | RealSign::Positive) => {
                 Classification::Uncertain(UncertaintyReason::Unsupported)
             }
@@ -362,13 +362,15 @@ pub fn represented_affine_coordinate(
         }
     }
     if active.is_empty() {
-        return Classification::Decided(AlgebraicRootRepresentation::from_exact_value(
-            &affine_offset,
-        ));
+        return crate::classification::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&affine_offset),
+        );
     }
     let affine_image = |source: &AlgebraicRootRepresentation, scale: &Real, offset: &Real| {
         if scale.zero_status() == ZeroKnowledge::Zero {
-            return Classification::Decided(AlgebraicRootRepresentation::from_exact_value(offset));
+            return crate::classification::coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(offset),
+            );
         }
         if scale == &Real::one() && offset.zero_status() == ZeroKnowledge::Zero {
             return Classification::Decided(source.clone());
@@ -868,9 +870,9 @@ pub fn represented_dense_value_refined(
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
     if sources.is_empty() {
-        return Classification::Decided(AlgebraicRootRepresentation::from_exact_value(
-            &polynomial.coefficients()[0],
-        ));
+        return crate::classification::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&polynomial.coefficients()[0]),
+        );
     }
     let output_axis = dimensions.len() - 1;
     let Some(output) = DenseTensorPolynomial::from_axis_polynomial(
@@ -1269,7 +1271,9 @@ fn strict_sign_for_proof(value: &AlgebraicRootRepresentation) -> Classification<
     } else {
         let order = match strict_order_for_proof(
             value,
-            &AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
+            &crate::decided!(crate::classification::coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(&Real::zero())
+            )),
         ) {
             Ok(Some(order)) => order,
             Err(reason) => return Classification::Uncertain(reason),
@@ -1373,27 +1377,23 @@ pub fn represented_vector_dot_cross(
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
     let combine = |dot: Classification<_>, cross| dot.zip(cross).map(|(d, c)| [d, c]);
-    let exact_products = |first: &[AlgebraicRootRepresentation; 2],
-                          second: &[AlgebraicRootRepresentation; 2]| {
-        let [Some(first_x), Some(first_y), Some(second_x), Some(second_y)] = [
-            first[0].exact_point_witness(),
-            first[1].exact_point_witness(),
-            second[0].exact_point_witness(),
-            second[1].exact_point_witness(),
-        ] else {
-            return None;
-        };
-        Some([
+    if let [Some(first_x), Some(first_y), Some(second_x), Some(second_y)] = [
+        first[0].exact_point_witness(),
+        first[1].exact_point_witness(),
+        second[0].exact_point_witness(),
+        second[1].exact_point_witness(),
+    ] {
+        let dot = crate::decided!(crate::classification::coefficient_storage(
             AlgebraicRootRepresentation::from_exact_value(
-                &(first_x * second_x + first_y * second_y),
+                &(first_x * second_x + first_y * second_y)
             ),
+        ));
+        let cross = crate::decided!(crate::classification::coefficient_storage(
             AlgebraicRootRepresentation::from_exact_value(
-                &(first_x * second_y - first_y * second_x),
+                &(first_x * second_y - first_y * second_x)
             ),
-        ])
-    };
-    if let Some(products) = exact_products(first, second) {
-        return Classification::Decided(products);
+        ));
+        return Classification::Decided([dot, cross]);
     }
     if let [Some(second_x), Some(second_y)] = [
         second[0].exact_point_witness(),
@@ -2510,7 +2510,9 @@ pub fn represented_tensor_ratio(
             && denominator.len() == 1
             && let Ok(value) = &numerator[0] / &denominator[0]
         {
-            return Classification::Decided(AlgebraicRootRepresentation::from_exact_value(&value));
+            return crate::classification::coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(&value),
+            );
         }
         if numerator.len() <= 2 && denominator.len() <= 2 {
             let report = transform_algebraic_root_mobius(
@@ -2614,7 +2616,9 @@ pub fn represented_order_to_real(
 ) -> Classification<Ordering> {
     match strict_order_for_proof(
         value,
-        &AlgebraicRootRepresentation::from_exact_value(target),
+        &crate::decided!(crate::classification::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(target)
+        )),
     ) {
         Ok(Some(order)) => return Classification::Decided(order),
         Err(reason) => return Classification::Uncertain(reason),
@@ -3437,7 +3441,7 @@ pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlge
 /// fourth root of two. The same selections must still certify the relation on retry.
 #[test]
 fn nested_radical_lift_failure_preserves_the_storage_reason_and_retries() {
-    let provenance = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let provenance = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     let positive_root = |coefficients: &[i64]| {
         let coefficients: Vec<_> = coefficients.iter().copied().map(Real::from).collect();
         let Classification::Decided(root) = represented_univariate_coordinate(

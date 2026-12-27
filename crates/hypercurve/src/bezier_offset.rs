@@ -2924,7 +2924,7 @@ impl BezierRepresentedCircleRationalComponentSystem2 {
         selected.extend(self.sources.iter().cloned());
         selected.push(match parameter {
             BezierParameter2::Exact(parameter) => {
-                AlgebraicRootRepresentation::from_exact_value(parameter)
+                AlgebraicRootRepresentation::from_exact_value(parameter)?
             }
             BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, policy),
         });
@@ -8418,16 +8418,18 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
 
 /// Supply an exact scalar or a strictly certified isolated root to predicates that must
 /// preserve the parameter selection.
+/// Refusing the point equation stops the current selection.
 fn bezier_parameter_root_representation(
     parameter: &BezierParameter2,
-) -> AlgebraicRootRepresentation {
+) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
     match parameter {
         BezierParameter2::Exact(parameter) => {
             AlgebraicRootRepresentation::from_exact_value(parameter)
         }
-        BezierParameter2::Algebraic(parameter) => {
-            certified_parameter_representation(parameter, &CurveContext::STRICT)
-        }
+        BezierParameter2::Algebraic(parameter) => Ok(certified_parameter_representation(
+            parameter,
+            &CurveContext::STRICT,
+        )),
     }
 }
 
@@ -8707,18 +8709,28 @@ impl BezierDirectPairRadialParallelFastPath2 {
     }
 }
 
-impl BezierRepresentedCircleParallelSystem2 {
-    /// Extend the selected center and radial roots with the target visit in the last
-    /// tensor slot.
-    fn sources_with_target(
-        &self,
-        target_parameter: &BezierParameter2,
-    ) -> Vec<AlgebraicRootRepresentation> {
-        let mut sources = self.sources.clone();
-        sources.push(bezier_parameter_root_representation(target_parameter));
-        sources
+/// Retain each selected source in order and append one target visit.
+/// Zero refinement steps copy the original selectors. If a source or
+/// target cannot be retained, discard the prefix before signing a tensor.
+/// Defer target refinement until every source has succeeded so a
+/// refused source cannot spend work on the target or prime its cache.
+fn sources_with_target<T: std::borrow::Borrow<BezierParameter2>>(
+    sources: &[AlgebraicRootRepresentation],
+    steps: usize,
+    target: impl FnOnce() -> T,
+) -> Classification<Vec<AlgebraicRootRepresentation>> {
+    let mut roots = decided!(crate::storage::workspace(sources.len().saturating_add(1)));
+    for source in sources {
+        roots.push(decided!(hypersolve::refine_source_bounds(source, steps)));
     }
+    let target = decided!(crate::policy::decided_after_work(target()));
+    roots.push(decided!(coefficient_storage(
+        bezier_parameter_root_representation(target.borrow())
+    )));
+    crate::policy::decided_after_work(roots)
+}
 
+impl BezierRepresentedCircleParallelSystem2 {
     /// Evaluate a polynomial independent of the speed radical at the complete
     /// selected tuple.
     fn polynomial_sign(
@@ -8729,7 +8741,10 @@ impl BezierRepresentedCircleParallelSystem2 {
     ) -> CurveResult<Classification<RealSign>> {
         dense_polynomial_tuple_sign(
             polynomial,
-            &self.sources_with_target(target_parameter),
+            &decided!(
+                sources_with_target(&self.sources, 0, || target_parameter),
+                Ok
+            ),
             policy,
         )
     }
@@ -8746,7 +8761,10 @@ impl BezierRepresentedCircleParallelSystem2 {
             &expression.rational,
             &expression.radical,
             &self.speed_squared,
-            &self.sources_with_target(target_parameter),
+            &decided!(
+                sources_with_target(&self.sources, 0, || target_parameter),
+                Ok
+            ),
             policy,
         )
     }
@@ -8915,7 +8933,11 @@ impl BezierChordNormalDenseChordParameterMapSystem2 {
             )
         })?;
         let Some(field) = RecursiveQuadraticField::base(
-            self.projective.sources_with_target(target),
+            crate::storage::require_slots(sources_with_target(
+                &self.projective.source_representations,
+                0,
+                || target,
+            ))?,
             self.projective.first_speed_squared.clone(),
             self.projective.second_speed_squared.clone(),
         ) else {
@@ -8927,16 +8949,6 @@ impl BezierChordNormalDenseChordParameterMapSystem2 {
 }
 
 impl BezierChordNormalDenseMapSystem2 {
-    /// Append the selected target as the final tensor axis after all source roots.
-    fn sources_with_target(
-        &self,
-        target_parameter: &BezierParameter2,
-    ) -> Vec<AlgebraicRootRepresentation> {
-        let mut sources = self.source_representations.clone();
-        sources.push(bezier_parameter_root_representation(target_parameter));
-        sources
-    }
-
     /// Try strict interval signs through 64 refinement steps. If the
     /// intervals still meet zero, use the two-radical sign engine under
     /// the caller's policy with the last refined sources.
@@ -8950,14 +8962,12 @@ impl BezierChordNormalDenseMapSystem2 {
         let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
         let mut refined_sources = None;
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64] {
-            let mut sources = self
-                .source_representations
-                .iter()
-                .map(|source| refined_represented_root(source, refinement_steps))
-                .collect::<Vec<_>>();
-            sources.push(bezier_parameter_root_representation(
-                target_refinement.refine_to(refinement_steps),
-            ));
+            let sources = decided!(
+                sources_with_target(&self.source_representations, refinement_steps, || {
+                    target_refinement.refine_to(refinement_steps)
+                }),
+                Ok
+            );
             if let Some(sign) = dense_two_positive_square_root_interval(
                 expression,
                 &self.first_speed_squared,
@@ -8975,7 +8985,7 @@ impl BezierChordNormalDenseMapSystem2 {
             expression,
             &self.first_speed_squared,
             &self.second_speed_squared,
-            &refined_sources.unwrap_or_else(|| self.sources_with_target(target_parameter)),
+            &refined_sources.expect("the schedule starts with zero refinement steps"),
             policy,
         )
     }
@@ -9123,24 +9133,23 @@ fn chord_normal_dense_expression_is_identically_zero(
 /// interval excludes the candidate. Opposite endpoint signs in its
 /// isolator certify a crossing. Otherwise leave the candidate open for
 /// a full sign decision, including possible tangencies.
+/// A refused selector row stops the test before the full sign fallback.
 fn dense_two_positive_square_root_transverse_root(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
     second_speed_squared: &DenseTensorPolynomial,
     source_representations: &[AlgebraicRootRepresentation],
     target_parameter: &BezierParameter2,
-) -> Option<bool> {
+) -> Classification<Option<bool>> {
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let source_steps = target_steps.saturating_add(64);
-        let mut sources = source_representations
-            .iter()
-            .map(|source| refined_represented_root(source, source_steps))
-            .collect::<Vec<_>>();
-        let target =
-            bezier_parameter_root_representation(target_refinement.refine_to(target_steps));
-        sources.push(target.clone());
+        let mut sources = decided!(sources_with_target(
+            source_representations,
+            source_steps,
+            || target_refinement.refine_to(target_steps)
+        ));
         let value = dense_two_positive_square_root_interval(
             expression,
             first_speed_squared,
@@ -9151,84 +9160,91 @@ fn dense_two_positive_square_root_transverse_root(
             value.as_ref().and_then(dense_strict_interval_sign),
             Some(RealSign::Negative | RealSign::Positive)
         ) {
-            return Some(false);
+            return Classification::Decided(Some(false));
         }
-        let mut lower_sources = sources.clone();
-        let mut upper_sources = sources;
-        *lower_sources.last_mut()? =
-            AlgebraicRootRepresentation::from_exact_value(&target.interval.lower);
-        *upper_sources.last_mut()? =
-            AlgebraicRootRepresentation::from_exact_value(&target.interval.upper);
+        let last = sources.last_mut().expect("target follows all sources");
+        let lower_root = decided!(coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&last.interval.lower)
+        ));
+        let upper_root = decided!(coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&last.interval.upper)
+        ));
+        *last = lower_root;
         let lower = dense_two_positive_square_root_interval(
             expression,
             first_speed_squared,
             second_speed_squared,
-            &lower_sources,
+            &sources,
         )
         .as_ref()
         .and_then(dense_strict_interval_sign);
+        *sources
+            .last_mut()
+            .expect("the lower face replaced the target") = upper_root;
         let upper = dense_two_positive_square_root_interval(
             expression,
             first_speed_squared,
             second_speed_squared,
-            &upper_sources,
+            &sources,
         )
         .as_ref()
         .and_then(dense_strict_interval_sign);
         if strict_signs_are_opposite(lower, upper) {
-            return Some(true);
+            return Classification::Decided(Some(true));
         }
     }
-    None
+    Classification::Decided(None)
 }
 
 /// Check a single positive radical on a projected isolator. Return false
 /// for strict separation, true for opposite endpoint signs and no decision
 /// when refinement cannot certify either case.
+/// A refused selector row stops the test before the full sign fallback.
 fn dense_positive_square_root_transverse_root(
     rational: &DenseTensorPolynomial,
     radical: &DenseTensorPolynomial,
     radicand: &DenseTensorPolynomial,
     source_representations: &[AlgebraicRootRepresentation],
     target_parameter: &BezierParameter2,
-) -> Option<bool> {
+) -> Classification<Option<bool>> {
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let source_steps = target_steps.saturating_add(64);
-        let mut sources = source_representations
-            .iter()
-            .map(|source| refined_represented_root(source, source_steps))
-            .collect::<Vec<_>>();
-        let target =
-            bezier_parameter_root_representation(target_refinement.refine_to(target_steps));
-        sources.push(target.clone());
+        let mut sources = decided!(sources_with_target(
+            source_representations,
+            source_steps,
+            || target_refinement.refine_to(target_steps)
+        ));
         let value = dense_positive_square_root_interval(rational, radical, radicand, &sources);
         if matches!(
             value.as_ref().and_then(dense_strict_interval_sign),
             Some(RealSign::Negative | RealSign::Positive)
         ) {
-            return Some(false);
+            return Classification::Decided(Some(false));
         }
-        let mut lower_sources = sources.clone();
-        let mut upper_sources = sources;
-        *lower_sources.last_mut()? =
-            AlgebraicRootRepresentation::from_exact_value(&target.interval.lower);
-        *upper_sources.last_mut()? =
-            AlgebraicRootRepresentation::from_exact_value(&target.interval.upper);
-        let lower =
-            dense_positive_square_root_interval(rational, radical, radicand, &lower_sources)
-                .as_ref()
-                .and_then(dense_strict_interval_sign);
-        let upper =
-            dense_positive_square_root_interval(rational, radical, radicand, &upper_sources)
-                .as_ref()
-                .and_then(dense_strict_interval_sign);
+        let last = sources.last_mut().expect("target follows all sources");
+        let lower_root = decided!(coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&last.interval.lower)
+        ));
+        let upper_root = decided!(coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&last.interval.upper)
+        ));
+        *last = lower_root;
+        let lower = dense_positive_square_root_interval(rational, radical, radicand, &sources)
+            .as_ref()
+            .and_then(dense_strict_interval_sign);
+        *sources
+            .last_mut()
+            .expect("the lower face replaced the target") = upper_root;
+        let upper = dense_positive_square_root_interval(rational, radical, radicand, &sources)
+            .as_ref()
+            .and_then(dense_strict_interval_sign);
         if strict_signs_are_opposite(lower, upper) {
-            return Some(true);
+            return Classification::Decided(Some(true));
         }
     }
-    None
+    Classification::Decided(None)
 }
 
 /// Project over both radical signs, then filter isolated candidates on
@@ -9280,12 +9296,15 @@ fn chord_normal_dense_expression_parameters(
     };
     let mut retained = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        let transverse = dense_two_positive_square_root_transverse_root(
-            expression,
-            &map.first_speed_squared,
-            &map.second_speed_squared,
-            &map.source_representations,
-            &candidate,
+        let transverse = decided!(
+            dense_two_positive_square_root_transverse_root(
+                expression,
+                &map.first_speed_squared,
+                &map.second_speed_squared,
+                &map.source_representations,
+                &candidate,
+            ),
+            Ok
         );
         match transverse {
             Some(true) => retained.push(candidate),
@@ -11663,7 +11682,7 @@ fn algebraic_chord_point_coordinate_representation(
                 AlgebraicRootRepresentation::from_exact_value(match axis {
                     Axis2::X => point.x(),
                     Axis2::Y => point.y(),
-                }),
+                })?,
             )));
         }
         CurvePoint2(CurvePointData2::Algebraic(point)) => {
@@ -11731,8 +11750,8 @@ fn represented_point_evidence_coordinates(
     }
     if let CurvePoint2(CurvePointData2::Exact(point)) = point {
         return Ok(Classification::Decided([
-            AlgebraicRootRepresentation::from_exact_value(point.x()),
-            AlgebraicRootRepresentation::from_exact_value(point.y()),
+            AlgebraicRootRepresentation::from_exact_value(point.x())?,
+            AlgebraicRootRepresentation::from_exact_value(point.y())?,
         ]));
     }
     Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
@@ -11769,7 +11788,7 @@ fn represented_chord_parameter_coordinates(
         represented_point_evidence_coordinates(chord.end(), policy)?,
         Ok
     );
-    let parameter = bezier_parameter_root_representation(parameter);
+    let parameter = bezier_parameter_root_representation(parameter)?;
     let represented = [
         start[0].clone(),
         start[1].clone(),
@@ -12204,9 +12223,10 @@ fn construct_chord_unit_direction(
             BezierAlgebraicChordUnitDisplacement2::Tangent => [x, y],
             BezierAlgebraicChordUnitDisplacement2::LeftNormal => [-y, x],
         };
-        return Ok(Classification::Decided(components.map(|value| {
-            AlgebraicRootRepresentation::from_exact_value(&value)
-        })));
+        return Ok(Classification::Decided([
+            AlgebraicRootRepresentation::from_exact_value(&components[0])?,
+            AlgebraicRootRepresentation::from_exact_value(&components[1])?,
+        ]));
     }
     let (support, reversed) = chord.smallest_incidence_support();
     let analytic_line = if let (
@@ -12814,7 +12834,9 @@ fn represented_parallel_chord_parameter_coordinates(
         translation_y,
         direction,
     } = parallel;
-    let parameter = bezier_parameter_root_representation(parameter);
+    let parameter = decided!(coefficient_storage(bezier_parameter_root_representation(
+        parameter
+    )));
     let represented = coordinates
         .into_iter()
         .chain(std::iter::once(parameter))
@@ -14975,9 +14997,17 @@ pub(crate) fn algebraic_chord_points_linear_order(
         (
             CurvePoint2(CurvePointData2::Algebraic(first)),
             CurvePoint2(CurvePointData2::Algebraic(second)),
-        ) => first
-            .strict_linear_projection_representation(coefficient_x, coefficient_y)
-            .zip(second.strict_linear_projection_representation(coefficient_x, coefficient_y)),
+        ) => {
+            let a = decided!(
+                first.strict_linear_projection_representation(coefficient_x, coefficient_y)?,
+                Ok
+            );
+            let b = decided!(
+                second.strict_linear_projection_representation(coefficient_x, coefficient_y)?,
+                Ok
+            );
+            a.zip(b)
+        }
         _ => None,
     };
     if let Some((first, second)) = retained_projections.as_ref()

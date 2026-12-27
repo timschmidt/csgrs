@@ -155,7 +155,7 @@ fn positive_quadratic_root(radicand: Real) -> AlgebraicRootRepresentation {
             exact_root: None,
             distinct_root_count: 1,
         },
-        ..AlgebraicRootRepresentation::from_exact_value(&Real::one())
+        ..AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap()
     }
 }
 

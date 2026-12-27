@@ -4149,7 +4149,7 @@ impl RationalBezier2 {
         let denominator = scale_power_polynomial(&basis.weight, &graph.scale);
         let mut contacts = decided!(crate::storage::workspace(first_parameters.len()), Ok);
         for first_parameter in first_parameters {
-            let root = parameter_root_representation(first_parameter, policy);
+            let root = parameter_root_representation(first_parameter, policy)?;
             let candidate = match conic_parameter_candidate(
                 &root.polynomial_coefficients,
                 &(numerator.clone(), denominator.clone()),
@@ -4215,8 +4215,8 @@ impl RationalBezier2 {
                     Classification::Uncertain(_) => return Ok(None),
                 };
                 Ok(Some(CandidatePointReplay {
-                    x: AlgebraicRootRepresentation::from_exact_value(point.x()),
-                    y: AlgebraicRootRepresentation::from_exact_value(point.y()),
+                    x: AlgebraicRootRepresentation::from_exact_value(point.x())?,
+                    y: AlgebraicRootRepresentation::from_exact_value(point.y())?,
                     evidence: CurvePoint2::from(point),
                 }))
             }
@@ -6247,15 +6247,16 @@ fn add_power_polynomials(left: &[Real], right: &[Real]) -> Vec<Real> {
 
 /// Use a direct scalar representation for a known value or retain the polynomial and
 /// isolating interval of a selected root.
+/// Refusing the point equation stops the current selection.
 fn parameter_root_representation(
     parameter: &BezierParameter2,
     policy: &CurveContext,
-) -> AlgebraicRootRepresentation {
+) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
     match parameter {
         BezierParameter2::Exact(parameter) => {
             AlgebraicRootRepresentation::from_exact_value(parameter)
         }
-        BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, policy),
+        BezierParameter2::Algebraic(parameter) => Ok(parameter_representation(parameter, policy)),
     }
 }
 
@@ -8332,7 +8333,7 @@ mod tests {
     /// neither identify it by witness nor discard the pair as separated.
     #[test]
     fn candidate_replay_rejects_stale_equality_and_separation() {
-        let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
         let origin = CandidatePointReplay {
             evidence: Point2::from_values(0, 0).into(),
             x: zero.clone(),
@@ -11201,7 +11202,7 @@ mod tests {
                 vec![r!(-3 / 2), r!(9 / 2), r!(11 / 2), r!(3 / 2)],
                 vec![r!(1), r!(3), r!(3), r!(1)],
             );
-            let root = parameter_root_representation(&source, &policy);
+            let root = parameter_root_representation(&source, &policy).unwrap();
             let candidate = decided(
                 conic_parameter_candidate(&root.polynomial_coefficients, &coefficients, &policy)
                     .unwrap(),
@@ -11257,7 +11258,7 @@ mod tests {
                 BezierAlgebraicParameter2::try_isolate_with_policy(polynomial, interval, &policy)
                     .unwrap(),
             ));
-            let root = parameter_root_representation(&source, &policy);
+            let root = parameter_root_representation(&source, &policy).unwrap();
             let coefficients = (
                 vec![Real::zero(), Real::zero(), Real::from(2).sqrt().unwrap()],
                 vec![Real::one()],

@@ -64,6 +64,18 @@ pub enum Classification<T> {
     ),
 }
 
+/// Preserve a refused solver table or coefficient row on the same
+/// uncertainty channel as a local workspace refusal. Only reservation
+/// errors enter here, so no geometric blocker is reclassified.
+pub fn coefficient_storage<T>(
+    result: Result<T, std::collections::TryReserveError>,
+) -> Classification<T> {
+    match result {
+        Ok(value) => Classification::Decided(value),
+        Err(_) => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
+}
+
 impl<T> Classification<T> {
     /// Returns true when this classification contains a decided value.
     pub const fn is_decided(&self) -> bool {

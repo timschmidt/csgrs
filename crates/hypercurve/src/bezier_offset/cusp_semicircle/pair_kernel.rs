@@ -1210,9 +1210,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
             };
             let tangent_cross =
-                AlgebraicRootRepresentation::from_exact_value(&(&turn_product * &signed_radical));
+                AlgebraicRootRepresentation::from_exact_value(&(&turn_product * &signed_radical))?;
             let tangent_dot =
-                AlgebraicRootRepresentation::from_exact_value(&(&turn_product * &radial_dot));
+                AlgebraicRootRepresentation::from_exact_value(&(&turn_product * &radial_dot))?;
             let tangent_cross_sign =
                 match represented_policy_sign(&tangent_cross, &CurveContext::STRICT) {
                     Classification::Decided(sign) => sign,
@@ -1659,12 +1659,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let (tangent_cross, tangent_dot) = if let Some(relation) = authored_relation {
                 (
-                    AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
+                    AlgebraicRootRepresentation::from_exact_value(&Real::zero())?,
                     AlgebraicRootRepresentation::from_exact_value(
                         &(&turn_product
                             * (&first_radius_squared + &second_radius_squared
                                 - &relation.distance_squared)),
-                    ),
+                    )?,
                 )
             } else {
                 let tangent_cross = decided!(
@@ -2814,17 +2814,21 @@ impl BezierAlgebraicCuspSemicircle2 {
                         UncertaintyReason::Predicate,
                     )));
                 };
-                let map = (cross_sign != RealSign::Zero).then(|| {
+                let map = (cross_sign != RealSign::Zero)
+                    .then(|| -> CurveResult<_> {
+                        Ok(
                     BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2::Represented {
                         first_semicircle: self.clone(),
                         second_semicircle: other.clone(),
-                        radial_dot: AlgebraicRootRepresentation::from_exact_value(&dot),
-                        radial_cross: AlgebraicRootRepresentation::from_exact_value(&cross),
+                        radial_dot: AlgebraicRootRepresentation::from_exact_value(&dot)?,
+                        radial_cross: AlgebraicRootRepresentation::from_exact_value(&cross)?,
                         first_radius_squared,
                         second_radius_squared,
                         first_clockwise: self.is_clockwise(),
                     }
-                });
+                )
+                    })
+                    .transpose()?;
                 return self
                     .coincident_pair_intersections_from_radial_signs(
                         other,
@@ -3143,7 +3147,7 @@ impl BezierAlgebraicCuspSemicircle2 {
 #[test]
 fn represented_frame_translation_stops() {
     use crate::bezier_offset::k06_selected_field_bench::refuse_comparison_row;
-    let exact = AlgebraicRootRepresentation::from_exact_value;
+    let exact = |value: &Real| AlgebraicRootRepresentation::from_exact_value(value).unwrap();
     let frame = |x| BezierRepresentedSelectedRadialCircleFrame2 {
         center: [x, exact(&Real::zero())],
         unit_radial: [exact(&Real::one()), exact(&Real::zero())],

@@ -338,7 +338,7 @@ fn qualified_endpoint() {
 /// homogeneous coordinates are (1−t²,2t,1+t²). Either end of the
 /// selected diameter can be the unique interior crossing.
 fn rotated_unit_frame(direction: i32) -> BezierRepresentedSelectedRadialCircleFrame2 {
-    let exact = AlgebraicRootRepresentation::from_exact_value;
+    let exact = |value| AlgebraicRootRepresentation::from_exact_value(value).unwrap();
     BezierRepresentedSelectedRadialCircleFrame2 {
         center: [exact(&Real::zero()), exact(&Real::zero())],
         unit_radial: [exact(&r!(3 / 5)), exact(&r!(4 / 5))],

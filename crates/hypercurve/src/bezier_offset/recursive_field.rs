@@ -169,7 +169,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
         target_parameter: &BezierParameter2,
-    ) -> Option<bool> {
+    ) -> CurveResult<Option<bool>> {
         recursive_quadratic_parallel_expression_root_by_interval(
             expression,
             self.unit_target_speed,
@@ -183,7 +183,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
         target_parameter: &BezierParameter2,
-    ) -> Option<RealSign> {
+    ) -> CurveResult<Option<RealSign>> {
         recursive_quadratic_parameter_interval_sign(
             target_parameter,
             |target, source_steps, coefficient_precision| {
@@ -204,7 +204,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         &self,
         polynomial: &[RecursiveQuadraticValue],
         target_parameter: &BezierParameter2,
-    ) -> Option<RealSign> {
+    ) -> CurveResult<Option<RealSign>> {
         recursive_quadratic_parameter_interval_sign(
             target_parameter,
             |target, source_steps, coefficient_precision| {
@@ -220,28 +220,27 @@ impl BezierRecursiveCircleTargetSystem2 {
 
     /// Returns `Some(None)` for a certified point on the excluded half,
     /// `Some(Some(location))` for a certified retained location, and `None`
-    /// when exact recursive-field replay remains necessary.
+    /// when exact recursive-field replay remains necessary. A failed
+    /// target reservation blocks both interval and field replay.
     pub(super) fn contact_location_by_interval(
         &self,
         target_parameter: &BezierParameter2,
-    ) -> Option<Option<BezierAlgebraicCuspSemicircleContactLocation2>> {
-        match self.expression_interval_sign(&self.selected_half_plane, target_parameter)? {
-            RealSign::Negative => Some(None),
-            RealSign::Positive => Some(Some(
-                BezierAlgebraicCuspSemicircleContactLocation2::Interior,
-            )),
-            RealSign::Zero => {
-                match self.expression_interval_sign(&self.diameter, target_parameter)? {
-                    RealSign::Positive => {
-                        Some(Some(BezierAlgebraicCuspSemicircleContactLocation2::Start))
+    ) -> CurveResult<Option<Option<BezierAlgebraicCuspSemicircleContactLocation2>>> {
+        use BezierAlgebraicCuspSemicircleContactLocation2 as Location;
+        Ok(
+            match self.expression_interval_sign(&self.selected_half_plane, target_parameter)? {
+                None => None,
+                Some(RealSign::Negative) => Some(None),
+                Some(RealSign::Positive) => Some(Some(Location::Interior)),
+                Some(RealSign::Zero) => {
+                    match self.expression_interval_sign(&self.diameter, target_parameter)? {
+                        Some(RealSign::Positive) => Some(Some(Location::Start)),
+                        Some(RealSign::Negative) => Some(Some(Location::End)),
+                        Some(RealSign::Zero) | None => None,
                     }
-                    RealSign::Negative => {
-                        Some(Some(BezierAlgebraicCuspSemicircleContactLocation2::End))
-                    }
-                    RealSign::Zero => None,
                 }
-            }
-        }
+            },
+        )
     }
 
     /// Embed this native candidate and prepare its guarded speed for repeated circle
@@ -630,7 +629,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         if let Some(parameter) = target_parameter.as_bezier_parameter()
             && let Some(sign) = decided!(
                 crate::policy::decided_after_work(
-                    self.expression_interval_sign(&expression, parameter)
+                    self.expression_interval_sign(&expression, parameter)?
                 ),
                 Ok
             )
@@ -691,7 +690,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         if let Some(parameter) = target_parameter.as_bezier_parameter()
             && let Some(sign) = decided!(
                 crate::policy::decided_after_work(
-                    self.expression_interval_sign(&expression, parameter)
+                    self.expression_interval_sign(&expression, parameter)?
                 ),
                 Ok
             )
@@ -779,7 +778,7 @@ impl BezierRecursiveFixedDistanceSystem2 {
     pub(super) fn expression_root_by_interval(
         &self,
         target_parameter: &BezierParameter2,
-    ) -> Option<bool> {
+    ) -> CurveResult<Option<bool>> {
         recursive_quadratic_parallel_expression_root_by_interval(
             &self.incidence,
             self.unit_target_speed,
@@ -1486,7 +1485,7 @@ impl BezierRecursiveMonotoneParameter2 {
                 BezierParameter2::Exact(self.map_value(&source)?),
             )),
             BezierParameter2::Algebraic(_) => policy.strict_predicate_pass(|| {
-                let representation = bezier_parameter_root_representation(&source);
+                let representation = bezier_parameter_root_representation(&source)?;
                 let report = transform_algebraic_root_mobius(
                     &representation,
                     self.map_numerator[1].clone(),
@@ -2004,7 +2003,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         recursive_quadratic_target_embedding(
             &self.field,
             &base,
-            &bezier_parameter_root_representation(&promoted),
+            &bezier_parameter_root_representation(&promoted)?,
         )
         .and_then(|embedding| embedding.polynomial_value(coefficients))
         .ok_or_else(|| {
@@ -2166,7 +2165,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
             let evaluation = recursive_quadratic_target_embedding(
                 &self.field,
                 &base,
-                &bezier_parameter_root_representation(&candidate),
+                &bezier_parameter_root_representation(&candidate)?,
             )
             .and_then(|embedding| embedding.polynomial_value(&self.coefficients));
             let Some(evaluation) = decided!(decided_after_work(evaluation), Ok) else {
@@ -5133,7 +5132,7 @@ impl BezierRecursiveProjectiveParameter2 {
             }
         }
         if let Some((_, order)) = decided!(
-            self.coefficient_root_order(&bezier_parameter_root_representation(other), policy)?,
+            self.coefficient_root_order(&bezier_parameter_root_representation(other)?, policy)?,
             Ok
         ) {
             return Ok(Classification::Decided(order));
@@ -6608,7 +6607,7 @@ pub(super) fn recursive_field_retained_parameter_value(
     if let Some(native) = parameter.as_bezier_parameter().or(retained.as_ref()) {
         if matches!(native, BezierParameter2::Algebraic(_)) {
             return imported(
-                field.retained_root_value(&bezier_parameter_root_representation(native)),
+                field.retained_root_value(&bezier_parameter_root_representation(native).unwrap()),
                 None,
             );
         }

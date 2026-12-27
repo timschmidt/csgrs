@@ -3038,9 +3038,10 @@ impl BezierParameter2 {
                 Ok(Classification::Uncertain(reason))
             }
             Classification::Uncertain(reason) => {
-                if let Some(ordering) =
-                    compare_parameters_by_exact_difference(self, other, None, None, policy)
-                {
+                if let Some(ordering) = decided!(
+                    compare_parameters_by_exact_difference(self, other, None, None, policy),
+                    Ok
+                ) {
                     Ok(Classification::Decided(ordering))
                 } else {
                     Ok(Classification::Uncertain(reason))
@@ -4335,12 +4336,15 @@ fn compare_distinct_parameters(
         }
 
         if refinement_count == EXACT_DIFFERENCE_REFINEMENTS {
-            let difference = compare_parameters_by_exact_difference(
-                first_parameter,
-                second_parameter,
-                Some(&first),
-                Some(&second),
-                policy,
+            let difference = decided!(
+                compare_parameters_by_exact_difference(
+                    first_parameter,
+                    second_parameter,
+                    Some(&first),
+                    Some(&second),
+                    policy,
+                ),
+                Ok
             );
             if work_budget::exhaustion().is_some() {
                 return Ok(Classification::Uncertain(
@@ -4414,13 +4418,13 @@ fn exact_difference_or_uncertain(
     policy: &CurveContext,
     reason: UncertaintyReason,
 ) -> Classification<Ordering> {
-    compare_parameters_by_exact_difference(
+    decided!(compare_parameters_by_exact_difference(
         first_parameter,
         second_parameter,
         first_refined,
         second_refined,
         policy,
-    )
+    ))
     .map(Classification::Decided)
     .unwrap_or(Classification::Uncertain(reason))
 }
@@ -4435,12 +4439,24 @@ fn compare_parameters_by_exact_difference(
     first_refined: Option<&RefinedParameter<'_>>,
     second_refined: Option<&RefinedParameter<'_>>,
     policy: &CurveContext,
-) -> Option<Ordering> {
+) -> Classification<Option<Ordering>> {
     if policy.permits_approximate_512() {
-        return None;
+        return Classification::Decided(None);
     }
-    let first = parameter_algebraic_representation(first_parameter, first_refined, policy)?;
-    let second = parameter_algebraic_representation(second_parameter, second_refined, policy)?;
+    let Some(first) = decided!(parameter_algebraic_representation(
+        first_parameter,
+        first_refined,
+        policy
+    )) else {
+        return Classification::Decided(None);
+    };
+    let Some(second) = decided!(parameter_algebraic_representation(
+        second_parameter,
+        second_refined,
+        policy
+    )) else {
+        return Classification::Decided(None);
+    };
     let comparison = compare_algebraic_root_representations_by_difference(
         &first,
         &second,
@@ -4451,29 +4467,38 @@ fn compare_parameters_by_exact_difference(
         },
     )
     .comparison;
-    matches!(
-        comparison.status,
-        AlgebraicRootComparisonStatus::Compared | AlgebraicRootComparisonStatus::SameRepresentation
-    )
-    .then_some(comparison.ordering)
-    .flatten()
+    match comparison.status {
+        AlgebraicRootComparisonStatus::Compared
+        | AlgebraicRootComparisonStatus::SameRepresentation => {
+            Classification::Decided(comparison.ordering)
+        }
+        AlgebraicRootComparisonStatus::StorageUnavailable => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
+        _ => Classification::Decided(None),
+    }
 }
 
 /// Describe the selected value for represented-root comparison. A refined
 /// scalar takes priority. A refined isolator replaces only the bounds and
-/// singleton metadata. Reject an invalid algebraic representation.
+/// singleton metadata. Invalid algebraic evidence declines the proof.
+/// A refused scalar equation stops comparison before any fallback.
 fn parameter_algebraic_representation(
     parameter: &BezierParameter2,
     refined: Option<&RefinedParameter<'_>>,
     policy: &CurveContext,
-) -> Option<AlgebraicRootRepresentation> {
+) -> Classification<Option<AlgebraicRootRepresentation>> {
     if let Some(RefinedParameter::Exact(value)) = refined {
-        return Some(AlgebraicRootRepresentation::from_exact_value(value));
+        return crate::storage::coefficient_storage(AlgebraicRootRepresentation::from_exact_value(
+            value,
+        ))
+        .map(Some);
     }
     match parameter {
-        BezierParameter2::Exact(value) => {
-            Some(AlgebraicRootRepresentation::from_exact_value(value))
-        }
+        BezierParameter2::Exact(value) => crate::storage::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(value),
+        )
+        .map(Some),
         BezierParameter2::Algebraic(parameter) => {
             let mut representation =
                 crate::bezier_algebraic_image::parameter_representation(parameter, policy);
@@ -4483,7 +4508,7 @@ fn parameter_algebraic_representation(
                 representation.interval.exact_root = None;
                 representation.interval.distinct_root_count = 1;
             }
-            representation.is_valid().then_some(representation)
+            Classification::Decided(representation.is_valid().then_some(representation))
         }
     }
 }
@@ -9181,10 +9206,10 @@ mod conversion_tests {
     fn imported_point_equations_must_hold_before_parameter_publication() {
         let half = (Real::one() / Real::from(2)).unwrap();
         let cube_root = half.clone().cbrt().unwrap();
-        let mut cubic = AlgebraicRootRepresentation::from_exact_value(&cube_root);
+        let mut cubic = AlgebraicRootRepresentation::from_exact_value(&cube_root).unwrap();
         cubic.polynomial_coefficients = [-1, 0, 0, 2].map(Real::from).to_vec();
         cubic.interval.exact_root = None;
-        let mut source = AlgebraicRootRepresentation::from_exact_value(&half);
+        let mut source = AlgebraicRootRepresentation::from_exact_value(&half).unwrap();
         source.polynomial_coefficients[0] = -Real::one();
         for witness in [Some(half), None] {
             source.interval.exact_root = witness;
@@ -10201,7 +10226,8 @@ mod finite_interval_import_regression {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (value, in_unit_domain) in &values {
                 for form in 0..3 {
-                    let mut representation = AlgebraicRootRepresentation::from_exact_value(value);
+                    let mut representation =
+                        AlgebraicRootRepresentation::from_exact_value(value).unwrap();
                     if form != 0 {
                         // The solver owns (lower, upper]. Its lower endpoint
                         // is a different root, which the importer must deflate.

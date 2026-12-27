@@ -180,9 +180,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             )
         })?;
         let sources = [
-            bezier_parameter_root_representation(&system.first_parameter),
-            bezier_parameter_root_representation(&system.second_parameter),
-            bezier_parameter_root_representation(&system.cusp_parameter),
+            bezier_parameter_root_representation(&system.first_parameter)?,
+            bezier_parameter_root_representation(&system.second_parameter)?,
+            bezier_parameter_root_representation(&system.cusp_parameter)?,
         ];
         let dense = |polynomial: &TrivariatePolynomial| {
             dense_reduce_selected_tuple_relations(polynomial.to_dense_polynomial()?, &sources)
@@ -383,8 +383,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             )
         })?;
         let sources = [
-            bezier_parameter_root_representation(&system.cusp_parameter),
-            bezier_parameter_root_representation(&system.support_parameter),
+            bezier_parameter_root_representation(&system.cusp_parameter)?,
+            bezier_parameter_root_representation(&system.support_parameter)?,
         ];
         let storage = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         let Some(discriminant) = bivariate_tensor_with_output_axis(&system.discriminant) else {
@@ -537,8 +537,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             ));
         }
         let sources = vec![
-            bezier_parameter_root_representation(&system.cusp_parameter),
-            bezier_parameter_root_representation(&system.support_parameter),
+            bezier_parameter_root_representation(&system.cusp_parameter)?,
+            bezier_parameter_root_representation(&system.support_parameter)?,
         ];
         let dense = |polynomial: &BivariatePolynomial| {
             let grid =
@@ -614,9 +614,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             ));
         }
         let sources = vec![
-            bezier_parameter_root_representation(&system.first_parameter),
-            bezier_parameter_root_representation(&system.second_parameter),
-            bezier_parameter_root_representation(&system.cusp_parameter),
+            bezier_parameter_root_representation(&system.first_parameter)?,
+            bezier_parameter_root_representation(&system.second_parameter)?,
+            bezier_parameter_root_representation(&system.cusp_parameter)?,
         ];
         let dense = |polynomial: &TrivariatePolynomial| {
             dense_reduce_selected_tuple_relations(polynomial.to_dense_polynomial()?, &sources)
@@ -684,9 +684,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             ));
         }
         let sources = vec![
-            bezier_parameter_root_representation(&system.first_parameter),
-            bezier_parameter_root_representation(&system.second_parameter),
-            bezier_parameter_root_representation(&system.cusp_parameter),
+            bezier_parameter_root_representation(&system.first_parameter)?,
+            bezier_parameter_root_representation(&system.second_parameter)?,
+            bezier_parameter_root_representation(&system.cusp_parameter)?,
         ];
         let dense = |polynomial: &TrivariatePolynomial| {
             dense_reduce_selected_tuple_relations(polynomial.to_dense_polynomial()?, &sources)
@@ -808,10 +808,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let Some(parameters) = selected_radial_chord_parameters(system) else {
             return Ok(Classification::Decided(None));
         };
-        let sources = parameters
-            .iter()
-            .map(bezier_parameter_root_representation)
-            .collect::<Vec<_>>();
+        let mut sources = decided!(crate::storage::workspace(parameters.len()), Ok);
+        for parameter in &parameters {
+            sources.push(bezier_parameter_root_representation(parameter)?);
+        }
         let dense = |polynomial: &DenseTensorPolynomial| {
             dense_reduce_selected_tuple_relations(polynomial.clone(), &sources)
         };
@@ -1208,7 +1208,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
         }
-        let sources = system.projective.sources_with_target(parameter);
+        let sources = decided!(
+            sources_with_target(&system.projective.source_representations, 0, || parameter),
+            Ok
+        );
         let Some(denominator) = dense_tensor_with_output_axis(&system.geometry.common_denominator)
         else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -2209,16 +2212,13 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let Ok(target) = self.chord_normal_projective_parameter(contact) else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
-        let mut sources = system
-            .projective
-            .source_representations
-            .iter()
-            .map(|source| refined_represented_root(source, refinement_steps))
-            .collect::<Vec<_>>();
-        let target = target
-            .clone()
-            .refined_isolating_interval(refinement_steps, &CurveContext::STRICT);
-        sources.push(bezier_parameter_root_representation(&target));
+        let sources = decided!(sources_with_target(
+            &system.projective.source_representations,
+            refinement_steps,
+            || target
+                .clone()
+                .refined_isolating_interval(refinement_steps, &CurveContext::STRICT)
+        ));
         let Some(common_denominator) =
             dense_polynomial_value_interval(&system.geometry.common_denominator, &sources)
         else {
@@ -7989,9 +7989,10 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 translation_y + perpendicular_scale * &radial[0] + radial_scale * &radial[1],
             ];
             if center_bias.zero_status() == ZeroKnowledge::Zero {
-                return Ok(Classification::Decided(delta.map(|value| {
-                    AlgebraicRootRepresentation::from_exact_value(&value)
-                })));
+                return Ok(Classification::Decided([
+                    AlgebraicRootRepresentation::from_exact_value(&delta[0])?,
+                    AlgebraicRootRepresentation::from_exact_value(&delta[1])?,
+                ]));
             }
             let circle = if first {
                 &self.data.first_semicircle

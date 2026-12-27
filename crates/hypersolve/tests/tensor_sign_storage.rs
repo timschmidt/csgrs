@@ -816,7 +816,7 @@ fn sturm_square_root_endpoint_and_witness_retry() {
         square_root_algebraic_root_representation as image,
     };
     let repeated = support::root(&[1, 0, 0, -2, 0, 0, 1], Real::from(-1), Real::one());
-    let exact = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+    let exact = AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap();
     for branch in [-1, 1] {
         let endpoint = || image(&repeated, branch);
         let witness = || image(&exact, branch);
@@ -3806,9 +3806,8 @@ fn axis_reduction_radical_residual() {
     let scalar = |n| DenseTensorPolynomial::try_new(vec![1, 1], ints(&[n])).unwrap();
     let (zero, one) = (scalar(0), scalar(1));
     let two = on_axis(2, 0, ints(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-    let sources = [hypersolve::AlgebraicRootRepresentation::from_exact_value(
-        &Real::one(),
-    )];
+    let sources =
+        [hypersolve::AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap()];
     let root = sqrt2();
     let query = || represented_tensor_nested_ratio(&zero, &one, &one, &zero, &two, &sources, &root);
     assert_eq!(
@@ -7109,7 +7108,7 @@ fn derivative_storage_coordinate() {
     use hypersolve::{AlgebraicRootRepresentation, represented_univariate_coordinate as select};
     let p = ints(&[0, -2, 0, 0, 0, 0, 1]);
     let [zero, one, two] = [Real::zero(), Real::one(), Real::from(2)];
-    let mut source = AlgebraicRootRepresentation::from_exact_value(&two);
+    let mut source = AlgebraicRootRepresentation::from_exact_value(&two).unwrap();
     source.constraint_index = 5;
     source.interval_index = 3;
     let monotone = || select(&p, &one, &two, &source);
@@ -7313,5 +7312,101 @@ fn specialization_storage_strips() {
         let strip = strip.as_ref().unwrap();
         assert_eq!(strip.root_counts(), [1, 1]);
         assert_eq!(strip.separators().len(), 3);
+    }
+}
+
+/// Refuse both monic equations and the general linear fallback. Retrying
+/// the same scalar must select the original singleton, including the
+/// negative conjugate of √2. No rational approximation is permitted.
+#[test]
+fn point_equation_storage() {
+    use hypersolve::{
+        AlgebraicRootRepresentation as Root, AlgebraicRootValidationStatus,
+        validate_algebraic_root_representation,
+    };
+    let root = Real::from(2).sqrt().unwrap();
+    let pi = Real::pi();
+    for (value, coefficients) in [
+        (Real::from(2), ints(&[-2, 1])),
+        (root.clone(), ints(&[-2, 0, 1])),
+        (-root, ints(&[-2, 0, 1])),
+        (pi.clone(), vec![-pi, Real::one()]),
+    ] {
+        let run = || Root::from_exact_value(&value);
+        assert!(refuse_row::<Real, _>(coefficients.len(), run).is_err());
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let trace = check_quotient_dispatch(run, 0, 0, 1);
+            let rationals = if coefficients.len() == 3 {
+                5
+            } else if value == Real::pi() {
+                0
+            } else {
+                1
+            };
+            assert_eq!(
+                trace.path_count("real", "constructor", "rational"),
+                rationals
+            );
+        }
+        let selected = run().unwrap();
+        assert_eq!(selected.polynomial_coefficients, coefficients);
+        assert_eq!(selected.interval.lower, value);
+        assert_eq!(selected.interval.upper, value);
+        assert_eq!(selected.interval.distinct_root_count, 1);
+        assert_eq!(selected.exact_point_witness(), Some(&value));
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            assert_eq!(
+                validate_algebraic_root_representation(&selected, policy).status,
+                AlgebraicRootValidationStatus::Valid
+            );
+        }
+    }
+}
+
+/// For u=(2,1) and v=(3,4), dot=10 and det=5. Refuse each output
+/// equation separately and then the target used to compare det with 6.
+/// Neither an incomplete pair nor a fallback comparison can escape.
+#[test]
+fn point_equation_products() {
+    use hypersolve::{
+        AlgebraicRootRepresentation as Root, represented_order_to_real,
+        represented_vector_dot_cross,
+    };
+    let point = |n: i32| Root::from_exact_value(&Real::from(n)).unwrap();
+    let u = [point(2), point(1)];
+    let v = [point(3), point(4)];
+    let run = || represented_vector_dot_cross(&u, &v);
+    for skip in 0..2 {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(2, skip, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        let trace = check_quotient_dispatch(run, 0, 0, 2);
+        assert_eq!(trace.path_count("real", "mul", "exact-rational"), 4);
+        assert_eq!(trace.path_count("real", "constructor", "rational"), 8);
+    }
+    let Classification::Decided([dot, cross]) = run() else {
+        panic!("exact product pair")
+    };
+    support::assert_selects(&dot, &Real::from(10));
+    support::assert_selects(&cross, &Real::from(5));
+    let target = Real::from(6);
+    for mode in [
+        support::Mode::Strict,
+        support::Mode::Approximate,
+        support::Mode::StrictPassOfApproximate,
+    ] {
+        let policy = support::Policy::new(mode);
+        let order = || represented_order_to_real(&cross, &target, &policy);
+        assert_eq!(
+            refuse_row::<Real, _>(2, order),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(order(), Classification::Decided(std::cmp::Ordering::Less));
+        assert_eq!(policy.observed.get(), 0);
     }
 }

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Exact point equations (2026-12-27)
+
+`hypersolve::AlgebraicRootRepresentation::from_exact_value(&value)`
+returns `Result<AlgebraicRootRepresentation, TryReserveError>`. Propagate
+the error with `?` when the caller accepts a reservation failure. In a
+predicate, use `hypersolve::classification::coefficient_storage` to
+preserve `UncertaintyReason::StorageUnavailable`. When mapping an
+optional witness, call `.transpose()?` before testing for absence.
+
+The ascending row has two slots for a rational or general exact
+coefficient and three for a nonconstant quadratic normal form. Keep
+the interval and witness with the row. The two conjugates can have
+the same equation. A refused row leaves the input available for retry.
+
 ## Bivariate specialization and finite fibers (2026-12-27)
 
 Handle the `Result<Vec<Real>, TryReserveError>` from three functions in

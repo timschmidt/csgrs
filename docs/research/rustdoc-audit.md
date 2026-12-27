@@ -62719,6 +62719,129 @@ Local evidence branch `rustdoc-specialization-20261227` at
 `docs/evidence/2026-12-27-specialization`
 (143 files, 1,088,851 bytes, digest `4eebd5003cbdd05ba85be46a470fcedad3d59c6d1ec14b330065264e427449f8`).
 
+## Exact point equations and selected tuples (27 December 2026)
+
+### Point selection and refusal
+
+Continued [the specialization review](#bivariate-specialization-and-separator-proofs-27-december-2026)
+on `1a6c721801633a97055e252c89cc6896606c0d12` under P1, P2, P4–P11,
+P14, P17–P20 and P35–P37. Checked the point constructor and its
+222 qualified references across 49 Rust files, including function
+values, test support and examples. The patch and call lists identify
+the reviewed paths. The review concerns those declarations, conversions
+and consumers within the files.
+
+In Hypersolve `algebraic.rs`, for an exact scalar v, the closed
+singleton selects v even when the equation also vanishes at its
+conjugate. For v = a+b√d with nonzero b the ascending row is
+[a²−b²d, −2a, 1]. For a rational point or an exact expression outside
+that normal form it is [−v, 1]. A symbolic coefficient does not
+imply algebraicity over the rationals. Fresh points start with zero
+identifiers. Replacing the witness of a retained source preserves the
+source identifiers where its proof depends on them.
+
+After successful controls for 2 and √2, refusing the 96-byte and
+144-byte rows aborted both parent processes. Each revised run returned
+`TryReserveError`. The constructor now reserves the full row first.
+See [the caller migration](../MIGRATIONS.md#exact-point-equations-2026-12-27).
+`classification::coefficient_storage` keeps this failure separate from
+an absent proof. Checked the affine, dot and determinant shortcuts,
+comparison targets, fiber and topology selections, the recursive
+projective quotient, compact and unresolved source axes and the
+independent zero axis. A refused determinant cannot publish a partial
+pair. Scalar arithmetic can still allocate independently.
+
+In Hypercurve, followed exact parameters through comparison, tangent
+evidence, strict projections, arrangement selection, recursive fields,
+parallel components, chord and cusp semicircle kernels. The tuple
+builder reserves once, refines sources in order and only then evaluates
+the target. Each positive radical face test builds both endpoint
+equations in order and replaces just the final axis between signs.
+An inconclusive face test can still request the complete sign proof.
+A refused equation stops it. Hyperpath preserves storage refusal at
+both parameter bounds and in the cubic ray comparison.
+
+### Point and face regressions
+
+`point_equation_storage` independently checks the rows and selectors
+for 2, ±√2 and π after refusal and validates them under both policies.
+`point_equation_products` checks (2,1) and (3,4) give dot 10 and
+determinant 5, refuses each output and the comparison target, then
+orders 5 below 6 without approximation. `point_equation_faces` checks
+the crossing at 1/√2 and exclusion at 1 for √2 t−1 and
+(√2+√8)t−3. It refuses the tuple, source and exact target separately
+and fails if a refused source still invokes target refinement.
+All three tests check dispatch counts with tracing enabled.
+
+The optimized all-feature x86-64 Linux solver client matched 20 debug
+renderings of exact results and dispatch snapshots. Inputs included
+sin(e), both conjugates, validation followed by the affine map 1−2x
+under STRICT and APPROXIMATE_512, three product pairs and two affine
+sums. Requested heap peaks, retained sizes and allocation counts
+matched. With alternating fills on an 8 MiB stack, touched bytes did
+not increase on the first or final two calls in ten. Warm product
+peaks fell by 448–464 bytes. Earlier row and witness layouts grew
+the stack and were discarded. The development client gained 4,888
+text bytes and 136 data bytes. No shipped size, runtime, allocator
+overhead or general memory bound follows from these probes.
+
+The four optimized Hypercurve outcomes and dispatch snapshots also
+matched. Warm crossing checks with one and two radicals used 284 and
+353 requests, down from 289 and 358. Each saved 1,544 cumulative
+requested bytes. Exclusions used 84 and 110, down from 86 and 112,
+saving 792 bytes each. These thread-local counts include full resize
+requests. They do not measure peak heap or stack.
+
+### Documentation checks and open consumers
+
+Checked the following locally under the owner's full-check waiver.
+
+- Stable all-feature Clippy with warnings denied for all targets in
+  Hypersolve, Hypercurve and Hyperpath, workspace formatting, 1,178
+  solver tests, 48 doctests, 554 selected optimized curve tests and
+  the 21 optimized path library tests. The csgrs curve-only check
+  passed with the same unused `doc-image-embed` and `hashbrown`
+  manifest warnings on both revisions. All 19 HyperBREP root candidate
+  tests passed.
+- Nightly all-feature public and private HTML, private JSON, links
+  and derived methods across those three libraries. Checked 23,439
+  declarations, 1,554 named re-exports and 409 authored trait
+  implementation members, including 6,970 fields in the inventories.
+  Reviewed glob exports from `represented_root`, `parallel_construction`
+  and `approximation`. Checked 18 private and three public contract
+  passages against the rendered pages. Also checked five test
+  configurations with private items, including the single declaration
+  without derived members in `exact_value_root`.
+- Matched 4,524 documented registrations in 14 native all-feature
+  expansions against libtest. Removing the three new comments from
+  scratch expansions exposed exactly those tests. Default Rust 1.95
+  and stable all-feature WASI matched 3,435 and 3,545 registrations
+  respectively across the storage test and the curve and path libraries.
+  Each profile passed 18 selected tests and private documentation links.
+- Checked 1,253 block-local declarations. Of 102,630 parsed declarations,
+  100,851 had literal documentation, 1,776 used inner module docs and
+  three used README includes. All 3,500 tracked Rust paths had ledger
+  references. Refreshed 497 lexical interval candidates in 37 owners,
+  preserving historical records. Repository size, interval inventory,
+  registration, field, scope, property and archive checks passed.
+  These counts establish inventory coverage only. Full semantic review
+  across the repository and configurations remains open.
+
+A separate scratch comparison selected the repeated root of
+(1−8x³)² on [−1,1] against zero. Refusing a seven-pointer row returned
+`StorageUnavailable` in the solver but `None` from Hypercurve's
+`compare_algebraic_representations_with_policy`. Retry returned
+`Some(Greater)`. The point equation change does not fix this gap.
+`certified_parameter_representation` also copies an isolated
+polynomial with `to_vec` and can drop a failed linear witness lookup.
+Existing represented evidence clones, refinement fallbacks and
+allocations within individual scalars need separate checks.
+
+Local evidence branch `rustdoc-point-root-20261227` at
+`914c9c5a380b6db996c736da8afe66cccaf106c8` retains
+`docs/evidence/2026-12-27-point-root`
+(168 files, 1,652,078 bytes, digest `5c3daf538b3e8bd973d6d13aa19ef2cd35c7434a52d91faa73aa0bcff5a855aa`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62733,11 +62856,12 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [specialization](#bivariate-specialization-and-separator-proofs-27-december-2026)
-through exact point construction in `AlgebraicRootRepresentation::from_exact_value`.
-Start with the two controlled aborts and check the 49 files naming
-that constructor directly, aliases and callers that replace its row.
-Preserve selected point identity, exact fallback and field dependencies.
+Follow [point selection](#exact-point-equations-and-selected-tuples-27-december-2026)
+through the reproduced storage refusal in selected root comparison.
+Check coordinate equality, linear projections, tangent order and
+arrangement consumers before any alternate proof. Exercise the
+isolated parameter row, exact linear witness lookup, represented
+evidence clones and remaining refinement fallbacks.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

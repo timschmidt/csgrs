@@ -1751,7 +1751,7 @@ impl BezierAnalyticParallelPoint2 {
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        let source_root = bezier_parameter_root_representation(&parameter);
+        let source_root = bezier_parameter_root_representation(&parameter)?;
         let tensor =
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
         let (Some(speed_squared), Some(one)) = (
@@ -2128,7 +2128,7 @@ impl BezierAnalyticParallelPoint2 {
             polynomial_add(source.x_numerator, &polynomial_scale(weight, translation_x));
         let translated_y =
             polynomial_add(source.y_numerator, &polynomial_scale(weight, translation_y));
-        let parameter_source = bezier_parameter_root_representation(&parameter);
+        let parameter_source = bezier_parameter_root_representation(&parameter)?;
         let tensor =
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
         let Some(one) = tensor(std::slice::from_ref(&Real::one())) else {
@@ -2691,7 +2691,7 @@ impl BezierAnalyticParallelPoint2 {
                 unreachable!("recursive analytic points retain their projective field")
             }
         };
-        let parameter = bezier_parameter_root_representation(&parameter);
+        let parameter = bezier_parameter_root_representation(&parameter)?;
         let tensor =
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(2, 0, coefficients);
         let (Some(x_numerator), Some(y_numerator), Some(weight_tensor)) = (

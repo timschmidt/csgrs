@@ -1469,7 +1469,7 @@ impl RationalBezier2 {
                 Classification::Uncertain(_) => source_parameter,
             };
             let Some(parameter_value) = parameter.scalar() else {
-                let root = parameter_root_representation(&parameter, policy);
+                let root = parameter_root_representation(&parameter, policy)?;
                 let candidate = match conic_parameter_candidate(
                     &root.polynomial_coefficients,
                     &(parameter_numerator.clone(), parameter_denominator.clone()),

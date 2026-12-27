@@ -57,7 +57,7 @@ pub enum AlgebraicFiberSubresultantError {
 /// let row = |coefficients: &[i32]| {
 ///     BivariatePolynomial::new(vec![coefficients.iter().copied().map(Real::from).collect()])
 /// };
-/// let base = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+/// let base = AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap();
 /// let fiber = BivariatePolynomial::new(vec![
 ///     vec![Real::zero(), Real::zero(), Real::one()],
 ///     vec![-Real::one()],

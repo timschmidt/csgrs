@@ -156,7 +156,7 @@ fn tuple_sign_shortcuts_preserve_prior_work_denial() {
     use hypersolve::SelectedAlgebraContext;
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
     let point = BezierParameter2::Exact(Real::one());
-    let root = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let root = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
     let two = BivariatePolynomial::new(vec![]);
     let three = TrivariatePolynomial::new(vec![]);
     let four = DenseTensorPolynomial::zero(vec![1; 4]).unwrap();

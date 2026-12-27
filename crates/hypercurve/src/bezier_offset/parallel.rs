@@ -3123,7 +3123,7 @@ impl BezierParallel2 {
                 }
             }
             if transverse_certificate_applies
-                && let Some(is_root) = system.expression_root_by_interval(&candidate)
+                && let Some(is_root) = system.expression_root_by_interval(&candidate)?
             {
                 if is_root {
                     retained.push(CurveParameter2::from(candidate));

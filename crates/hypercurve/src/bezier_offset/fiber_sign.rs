@@ -627,7 +627,7 @@ pub(super) fn selected_fiber_root_intervals_in_interval(
     let retained_root = match refined_retained {
         BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy),
         BezierParameter2::Exact(parameter) => {
-            AlgebraicRootRepresentation::from_exact_value(&parameter)
+            AlgebraicRootRepresentation::from_exact_value(&parameter)?
         }
     };
     let report = isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(
@@ -825,7 +825,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
     let retained_root = match refined_retained {
         BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy),
         BezierParameter2::Exact(parameter) => {
-            AlgebraicRootRepresentation::from_exact_value(&parameter)
+            AlgebraicRootRepresentation::from_exact_value(&parameter)?
         }
     };
     let report = isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(
@@ -2498,7 +2498,7 @@ pub(super) fn selected_fiber_rebind_incidence(
         let retained_root = match retained_refined {
             BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, strict),
             BezierParameter2::Exact(parameter) => {
-                AlgebraicRootRepresentation::from_exact_value(&parameter)
+                AlgebraicRootRepresentation::from_exact_value(&parameter)?
             }
         };
         let report = isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(

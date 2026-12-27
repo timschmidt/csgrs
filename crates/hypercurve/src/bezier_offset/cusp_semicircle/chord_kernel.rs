@@ -955,10 +955,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         let Some(parameters) = system.pair_map.compact_source_parameters() else {
             return Ok(Classification::Decided(None));
         };
-        let sources = parameters
-            .iter()
-            .map(bezier_parameter_root_representation)
-            .collect::<Vec<_>>();
+        let mut sources = decided!(crate::storage::workspace(parameters.len()), Ok);
+        for parameter in &parameters {
+            sources.push(bezier_parameter_root_representation(parameter)?);
+        }
         let dense = |polynomial: &TrivariatePolynomial| {
             let mut polynomial = polynomial
                 .to_dense_polynomial()
@@ -4023,7 +4023,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let mut direct_candidate = None;
         if clip_to_finite_chord {
             let expression_sign = |parameter: &Real| {
-                let exact_parameter = AlgebraicRootRepresentation::from_exact_value(parameter);
+                let exact_parameter = AlgebraicRootRepresentation::from_exact_value(parameter)?;
                 for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
                     let mut tuple = sources
                         .iter()
@@ -4317,7 +4317,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let mut authored_candidates = Vec::with_capacity(candidates.len());
         for candidate in candidates {
             let mut selected_tuple = sources.to_vec();
-            selected_tuple.push(bezier_parameter_root_representation(&candidate));
+            selected_tuple.push(bezier_parameter_root_representation(&candidate)?);
             match dense_positive_square_root_sum_sign(
                 incidence_rational,
                 incidence_radical,
@@ -4516,7 +4516,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let mut candidate_q_sources = incidence_sources.clone();
-        candidate_q_sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero()));
+        candidate_q_sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero())?);
         match dense_polynomial_tuple_sign(
             &candidate_q,
             &candidate_q_sources,
@@ -4602,18 +4602,21 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let mut authored_candidates = Vec::with_capacity(candidates.len());
             for candidate in candidates {
-                match dense_positive_square_root_transverse_root(
-                    &candidate_rational,
-                    &candidate_radical,
-                    &candidate_q,
-                    &incidence_sources,
-                    &candidate,
+                match decided!(
+                    dense_positive_square_root_transverse_root(
+                        &candidate_rational,
+                        &candidate_radical,
+                        &candidate_q,
+                        &incidence_sources,
+                        &candidate,
+                    ),
+                    Ok
                 ) {
                     Some(true) => authored_candidates.push(candidate),
                     Some(false) => {}
                     None => {
                         let mut selected_tuple = incidence_sources.clone();
-                        selected_tuple.push(bezier_parameter_root_representation(&candidate));
+                        selected_tuple.push(bezier_parameter_root_representation(&candidate)?);
                         match dense_positive_square_root_sum_sign(
                             &candidate_rational,
                             &candidate_radical,
@@ -5486,7 +5489,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             // cross(turn*J(R),D) = -turn*dot(R,D), and the selected line
             // root has dot(R,D) = branch*sqrt(discriminant).
             let tangent_cross = if branch == 0 {
-                AlgebraicRootRepresentation::from_exact_value(&Real::zero())
+                AlgebraicRootRepresentation::from_exact_value(&Real::zero())?
             } else {
                 decided!(
                     represented_affine_coordinate(
@@ -6099,7 +6102,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let differential = frame.center_support.differential()?;
         let sources = vec![bezier_parameter_root_representation(
             &BezierParameter2::Algebraic(center_parameter.clone()),
-        )];
+        )?];
         let dense = |polynomial: &BivariatePolynomial| {
             let grid =
                 bivariate_dense_tensor(polynomial).ok_or(UncertaintyReason::StorageUnavailable)?;
@@ -8675,7 +8678,7 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
 #[test]
 fn represented_chord_clip_preserves_refusal() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
-    let mut parameter = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let mut parameter = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
     parameter.polynomial_coefficients = [1, 0, 0, -16, 0, 0, 64].map(Real::from).to_vec();
     parameter.interval.lower = Real::from(-1);
     parameter.interval.upper = Real::one();

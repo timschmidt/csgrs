@@ -3409,7 +3409,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             let mut selected_tuple = system.sources.clone();
             selected_tuple.push(match &candidate {
                 BezierParameter2::Exact(parameter) => {
-                    AlgebraicRootRepresentation::from_exact_value(parameter)
+                    AlgebraicRootRepresentation::from_exact_value(parameter)?
                 }
                 BezierParameter2::Algebraic(parameter) => {
                     parameter_representation(parameter, policy)

@@ -333,7 +333,7 @@ fn secant(trim: bool, reverse: bool, finite: bool) {
                 assert!(
                     represented_roots_strictly_equal(
                         actual,
-                        &AlgebraicRootRepresentation::from_exact_value(&value)
+                        &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
                     ),
                     "expected {value:?}, got {actual:?}"
                 );
@@ -415,7 +415,7 @@ fn check_interpolation(chord: &BezierAlgebraicChord2) {
                 assert!(
                     represented_roots_strictly_equal(
                         actual,
-                        &AlgebraicRootRepresentation::from_exact_value(&value)
+                        &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
                     ),
                     "expected {value:?}, got {actual:?}"
                 );
@@ -438,7 +438,7 @@ fn qualified_interpolation() {
     for (coordinate, value) in coordinates.iter().zip([Real::zero(), Real::one()]) {
         assert!(represented_roots_strictly_equal(
             coordinate,
-            &AlgebraicRootRepresentation::from_exact_value(&value)
+            &AlgebraicRootRepresentation::from_exact_value(&value).unwrap()
         ));
     }
 }
@@ -525,7 +525,7 @@ fn finite_speed() {
     });
     assert!(represented_roots_strictly_equal(
         &speed,
-        &AlgebraicRootRepresentation::from_exact_value(&Real::from(6))
+        &AlgebraicRootRepresentation::from_exact_value(&Real::from(6)).unwrap()
     ));
 }
 
@@ -549,7 +549,7 @@ fn support_speed() {
     for (component, value) in [(dx, -6), (speed, 6)] {
         assert!(represented_roots_strictly_equal(
             &component,
-            &AlgebraicRootRepresentation::from_exact_value(&Real::from(value))
+            &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
         ));
     }
 }
@@ -558,7 +558,7 @@ fn support_speed() {
 #[test]
 fn known_speed() {
     let chord = qualified_horizontal();
-    let speed = AlgebraicRootRepresentation::from_exact_value(&Real::from(6));
+    let speed = AlgebraicRootRepresentation::from_exact_value(&Real::from(6)).unwrap();
     let tensor = qualified_replay(|| {
         represented_chord_direction_tensor(
             &chord,
@@ -584,7 +584,7 @@ fn unit_direction() {
     for (component, value) in [(x, 0), (y, 1)] {
         assert!(represented_roots_strictly_equal(
             &component,
-            &AlgebraicRootRepresentation::from_exact_value(&Real::from(value))
+            &AlgebraicRootRepresentation::from_exact_value(&Real::from(value)).unwrap()
         ));
     }
 }
@@ -726,8 +726,10 @@ fn trimmed_anchor() {
 #[test]
 fn angular_frame() {
     let anchor = qualified_horizontal();
-    let center = [0, 0].map(|x| AlgebraicRootRepresentation::from_exact_value(&Real::from(x)));
-    let start = [0, 1].map(|x| AlgebraicRootRepresentation::from_exact_value(&Real::from(x)));
+    let center =
+        [0, 0].map(|x| AlgebraicRootRepresentation::from_exact_value(&Real::from(x)).unwrap());
+    let start =
+        [0, 1].map(|x| AlgebraicRootRepresentation::from_exact_value(&Real::from(x)).unwrap());
     let system = qualified_replay(|| {
         represented_chord_normal_line_angular_system(
             &anchor,

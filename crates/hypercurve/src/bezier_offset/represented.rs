@@ -400,14 +400,20 @@ pub(super) fn represented_scaled_unit_radial_dot_cross(
     scale_product: &Real,
 ) -> Classification<[AlgebraicRootRepresentation; 2]> {
     if let Some(turn) = decided!(represented_quarter_turns(first, second)) {
-        let zero = || AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-        let scaled = AlgebraicRootRepresentation::from_exact_value;
-        return Classification::Decided(match turn {
-            QuarterTurns::Zero => [scaled(scale_product), zero()],
-            QuarterTurns::Two => [scaled(&(-scale_product)), zero()],
-            QuarterTurns::One => [zero(), scaled(scale_product)],
-            QuarterTurns::Three => [zero(), scaled(&(-scale_product))],
-        });
+        let components = match turn {
+            QuarterTurns::Zero => [scale_product.clone(), Real::zero()],
+            QuarterTurns::Two => [-scale_product, Real::zero()],
+            QuarterTurns::One => [Real::zero(), scale_product.clone()],
+            QuarterTurns::Three => [Real::zero(), -scale_product],
+        };
+        return Classification::Decided([
+            decided!(coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(&components[0])
+            )),
+            decided!(coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(&components[1])
+            )),
+        ]);
     }
     match represented_vector_dot_cross(first, second) {
         Classification::Decided([dot, cross]) => {

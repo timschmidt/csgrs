@@ -346,7 +346,7 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     let Some(embedding) = recursive_quadratic_target_embedding(
         field,
         base,
-        &bezier_parameter_root_representation(target_parameter),
+        &bezier_parameter_root_representation(target_parameter)?,
     ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
@@ -452,15 +452,16 @@ pub(super) fn recursive_quadratic_polynomial_interval(
 
 /// Try strict target refinements through 512 steps. At each level the callback receives 64
 /// additional source steps and a dyadic precision exponent. Return the first proved sign.
+/// Refused target storage stops the proof before any later refinement.
 pub(super) fn recursive_quadratic_parameter_interval_sign(
     target_parameter: &BezierParameter2,
     interval_value: impl Fn(&RealInterval, usize, i32) -> Option<RealInterval>,
-) -> Option<RealSign> {
+) -> CurveResult<Option<RealSign>> {
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let target =
-            bezier_parameter_root_representation(target_refinement.refine_to(target_steps));
+            bezier_parameter_root_representation(target_refinement.refine_to(target_steps))?;
         let source_steps = target_steps.saturating_add(64);
         let coefficient_bits = source_steps.max(64).min(i32::MAX as usize) as i32;
         let interval = RealInterval {
@@ -471,10 +472,10 @@ pub(super) fn recursive_quadratic_parameter_interval_sign(
             .as_ref()
             .and_then(dense_strict_interval_sign)
         {
-            return Some(sign);
+            return Ok(Some(sign));
         }
     }
-    None
+    Ok(None)
 }
 
 /// Enclose the rational term plus the radical coefficient times positive speed. Unit-speed
@@ -522,16 +523,17 @@ pub(super) fn recursive_quadratic_parallel_expression_interval(
 /// exactly one root of the complete norm projection, it must be the published
 /// parameter. A strictly nonzero enclosure rejects a conjugate candidate
 /// without constructing its field.
+/// Refused target storage stops the proof before any later refinement.
 pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
     expression: &BezierRecursiveQuadraticParallelExpression2,
     unit_target_speed: bool,
     target_parameter: &BezierParameter2,
-) -> Option<bool> {
+) -> CurveResult<Option<bool>> {
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let target =
-            bezier_parameter_root_representation(target_refinement.refine_to(target_steps));
+            bezier_parameter_root_representation(target_refinement.refine_to(target_steps))?;
         let source_steps = target_steps.saturating_add(64);
         let coefficient_bits = source_steps.max(64).min(i32::MAX as usize) as i32;
         let coefficient_precision = -coefficient_bits;
@@ -552,8 +554,8 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
             .as_ref()
             .and_then(dense_strict_interval_sign)
         {
-            Some(RealSign::Zero) => return Some(true),
-            Some(RealSign::Positive | RealSign::Negative) => return Some(false),
+            Some(RealSign::Zero) => return Ok(Some(true)),
+            Some(RealSign::Positive | RealSign::Negative) => return Ok(Some(false)),
             None => {}
         }
         let lower = RealInterval {
@@ -571,10 +573,10 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
             .as_ref()
             .and_then(dense_strict_interval_sign);
         if strict_signs_are_opposite(lower_sign, upper_sign) {
-            return Some(true);
+            return Ok(Some(true));
         }
     }
-    None
+    Ok(None)
 }
 
 /// Embed the retained rational image in a one-parameter base field.
@@ -1870,7 +1872,7 @@ pub(super) fn recursive_projective_polynomial_sign_at_parameter(
     recursive_quadratic_target_embedding(
         field,
         &base,
-        &bezier_parameter_root_representation(parameter),
+        &bezier_parameter_root_representation(parameter)?,
     )
     .and_then(|embedding| embedding.polynomial_value(coefficients))
     .ok_or_else(|| {
@@ -2739,7 +2741,7 @@ pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
     let Some(polynomial) = polynomial.to_dense_polynomial() else {
         return Ok(bounded);
     };
-    let sources = selected_parameter_representations([first_parameter, second_parameter]);
+    let sources = selected_parameter_representations([first_parameter, second_parameter])?;
     selected_dense_last_axis_parameters(&polynomial, &sources, domain, policy)
 }
 

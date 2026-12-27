@@ -164,8 +164,8 @@ fn reversed_derivatives() {
                 ))
             });
             let stored = decided(replay(Some(&derivative))).unwrap();
-            let actual = retained_tangent_as_algebraic(&stored);
-            let expected = retained_tangent_as_algebraic(&expected);
+            let actual = retained_tangent_as_algebraic(&stored).unwrap();
+            let expected = retained_tangent_as_algebraic(&expected).unwrap();
             assert_eq!(
                 decided(tangent_cross_sign(&actual, &expected, &policy)),
                 RealSign::Zero
@@ -181,7 +181,7 @@ fn reversed_derivatives() {
 /// A selected exact scalar remains a selected negative witness on retry.
 #[test]
 fn selected_negation() {
-    let root = AlgebraicRootRepresentation::from_exact_value(&Real::pi());
+    let root = AlgebraicRootRepresentation::from_exact_value(&Real::pi()).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let negate = || crate::bezier_tangent_order::negate_algebraic_root(&root, &policy);
         after_denial(|| {

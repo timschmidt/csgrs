@@ -290,12 +290,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                     return Ok(Classification::Decided(
                         BezierRepresentedSelectedRadialCircleFrame2 {
                             center: [
-                                AlgebraicRootRepresentation::from_exact_value(&center_x),
-                                AlgebraicRootRepresentation::from_exact_value(&center_y),
+                                AlgebraicRootRepresentation::from_exact_value(&center_x)?,
+                                AlgebraicRootRepresentation::from_exact_value(&center_y)?,
                             ],
                             unit_radial: [
-                                AlgebraicRootRepresentation::from_exact_value(&unit_x),
-                                AlgebraicRootRepresentation::from_exact_value(&unit_y),
+                                AlgebraicRootRepresentation::from_exact_value(&unit_x)?,
+                                AlgebraicRootRepresentation::from_exact_value(&unit_y)?,
                             ],
                             signed_radius: self.radial_distance().clone(),
                         },
@@ -349,12 +349,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                     return Ok(Classification::Decided(
                         BezierRepresentedSelectedRadialCircleFrame2 {
                             center: [
-                                AlgebraicRootRepresentation::from_exact_value(&center_x),
-                                AlgebraicRootRepresentation::from_exact_value(&center_y),
+                                AlgebraicRootRepresentation::from_exact_value(&center_x)?,
+                                AlgebraicRootRepresentation::from_exact_value(&center_y)?,
                             ],
                             unit_radial: [
-                                AlgebraicRootRepresentation::from_exact_value(&unit_x),
-                                AlgebraicRootRepresentation::from_exact_value(&unit_y),
+                                AlgebraicRootRepresentation::from_exact_value(&unit_x)?,
+                                AlgebraicRootRepresentation::from_exact_value(&unit_y)?,
                             ],
                             signed_radius: self.radial_distance().clone(),
                         },
@@ -464,12 +464,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             Ok(Classification::Decided(Some(
                 BezierRepresentedSelectedRadialCircleFrame2 {
                     center: [
-                        AlgebraicRootRepresentation::from_exact_value(center.x()),
-                        AlgebraicRootRepresentation::from_exact_value(center.y()),
+                        AlgebraicRootRepresentation::from_exact_value(center.x())?,
+                        AlgebraicRootRepresentation::from_exact_value(center.y())?,
                     ],
                     unit_radial: [
-                        AlgebraicRootRepresentation::from_exact_value(unit_x),
-                        AlgebraicRootRepresentation::from_exact_value(unit_y),
+                        AlgebraicRootRepresentation::from_exact_value(unit_x)?,
+                        AlgebraicRootRepresentation::from_exact_value(unit_y)?,
                     ],
                     signed_radius: frame.signed_radius,
                 },
@@ -563,9 +563,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         let differential = frame.center_support.differential()?;
         let dense =
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
+        let root = bezier_parameter_root_representation(&center_parameter)?;
+        let roots = decided!(crate::storage::singleton(root), Ok);
         let Some((field, center, support_center)) = (|| {
             let field = RecursiveQuadraticField::base(
-                vec![bezier_parameter_root_representation(&center_parameter)],
+                roots,
                 dense(&parallel_speed_squared_polynomial(differential))?,
                 dense(&[Real::one()])?,
             )?;
@@ -919,7 +921,7 @@ fn represented_radial_components_preserve_refusal() {
             );
         }
     }
-    let exact = AlgebraicRootRepresentation::from_exact_value;
+    let exact = |value| AlgebraicRootRepresentation::from_exact_value(value).unwrap();
     let radial = [exact(&Real::zero()), exact(&Real::one())];
     assert_eq!(
         represented_unit_radial([Decided(radial[0].clone()), Uncertain(StorageUnavailable)]),

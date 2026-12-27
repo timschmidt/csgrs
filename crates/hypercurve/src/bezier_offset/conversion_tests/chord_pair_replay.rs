@@ -131,7 +131,7 @@ fn pair_scalar_roots_replay_selection() {
     for (value, n) in values.into_iter().zip([0, 1]) {
         assert_eq!(
             value,
-            AlgebraicRootRepresentation::from_exact_value(&Real::from(n))
+            AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap()
         );
     }
 }

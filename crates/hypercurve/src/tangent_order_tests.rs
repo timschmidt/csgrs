@@ -478,8 +478,8 @@ fn algebraic_same_tangent_order_uses_third_derivative_after_zero_curvature() {
 fn algebraic_third_order_comparison_is_invariant_under_parameter_speed() {
     let vector = |x: i32, y: i32| {
         BezierAlgebraicTangentVector2::new(
-            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(x)),
-            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(y)),
+            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(x)).unwrap(),
+            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(y)).unwrap(),
         )
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -521,8 +521,8 @@ fn algebraic_third_order_comparison_is_invariant_under_parameter_speed() {
 fn algebraic_same_side_derivative_orders_reverse_under_reflection() {
     let vector = |x: i32, y: i32| {
         BezierAlgebraicTangentVector2::new(
-            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(x)),
-            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(y)),
+            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(x)).unwrap(),
+            hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(y)).unwrap(),
         )
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

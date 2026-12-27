@@ -167,7 +167,7 @@ fn parallel_scale() {
 #[test]
 fn represented_sign() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
-    let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+    let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
     let v = BezierAlgebraicTangentVector2::new(root(1), root(0));
     let n = BezierAlgebraicTangentVector2::new(root(0), root(1));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

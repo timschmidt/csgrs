@@ -457,7 +457,8 @@ fn bounded_rational_image_skips_disjoint_elimination() {
 #[test]
 fn bounded_rational_image_retains_boundary_touching_enclosures() {
     let expected =
-        AlgebraicRootRepresentation::from_exact_value(&(real(2).sqrt().unwrap() - real(1)));
+        AlgebraicRootRepresentation::from_exact_value(&(real(2).sqrt().unwrap() - real(1)))
+            .unwrap();
     for (lower, upper) in [(0, 1), (-1, 0), (1, 2)] {
         let report = transform_algebraic_root_rational_image_in_interval(
             &sqrt_two_positive(),
@@ -887,7 +888,7 @@ fn reduced_denominator_pole_cannot_select_another_source_roots_image() {
     };
     let numerator = [real(-2), real(-2), real(1)];
     let denominator = [real(0), real(0), real(0), real(1)];
-    let threshold = AlgebraicRootRepresentation::from_exact_value(&fraction(-1, 2));
+    let threshold = AlgebraicRootRepresentation::from_exact_value(&fraction(-1, 2)).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let map = AlgebraicRootRationalMap::new(
             &source.polynomial_coefficients,

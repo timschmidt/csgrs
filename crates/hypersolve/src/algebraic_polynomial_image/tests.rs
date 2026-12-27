@@ -142,7 +142,7 @@ fn padded_polynomial_images_preserve_selection_and_source() {
             assert_eq!(selected.constraint_index, source.constraint_index);
             assert_eq!(selected.symbol, source.symbol);
             assert_eq!(selected.interval_index, source.interval_index);
-            let expected = AlgebraicRootRepresentation::from_exact_value(&expected);
+            let expected = AlgebraicRootRepresentation::from_exact_value(&expected).unwrap();
             assert_eq!(
                 crate::compare_algebraic_root_representations(&selected, &expected, policy)
                     .ordering,
@@ -417,7 +417,8 @@ fn polynomial_image_refines_a_nonmonotone_source_interval() {
         );
         let expected = AlgebraicRootRepresentation::from_exact_value(
             &(real(2) - real(3) * real(2).sqrt().unwrap()),
-        );
+        )
+        .unwrap();
         assert_eq!(
             crate::compare_algebraic_root_representations(image, &expected, policy).ordering,
             Some(Ordering::Equal)
@@ -446,7 +447,8 @@ fn polynomial_image_represents_a_stationary_algebraic_map() {
         );
         assert!(image.is_valid());
         let expected =
-            AlgebraicRootRepresentation::from_exact_value(&(real(-4) * real(2).sqrt().unwrap()));
+            AlgebraicRootRepresentation::from_exact_value(&(real(-4) * real(2).sqrt().unwrap()))
+                .unwrap();
         assert_eq!(
             crate::compare_algebraic_root_representations(image, &expected, policy).ordering,
             Some(Ordering::Equal)

@@ -258,7 +258,8 @@ fn selected_in_bounds(
         Some(Ordering::Equal | Ordering::Greater) => Some(true),
         _ => compare_contact_roots(
             root,
-            &AlgebraicRootRepresentation::from_exact_value(min),
+            &AlgebraicRootRepresentation::from_exact_value(min)
+                .map_err(|_| BezierContactFailure::StorageUnavailable)?,
             policy,
         )?
         .map(|order| order != Ordering::Less),
@@ -270,7 +271,8 @@ fn selected_in_bounds(
         Some(Ordering::Equal | Ordering::Less) => Some(true),
         _ => compare_contact_roots(
             root,
-            &AlgebraicRootRepresentation::from_exact_value(max),
+            &AlgebraicRootRepresentation::from_exact_value(max)
+                .map_err(|_| BezierContactFailure::StorageUnavailable)?,
             policy,
         )?
         .map(|order| order != Ordering::Greater),

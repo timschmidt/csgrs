@@ -1627,7 +1627,8 @@ impl PolynomialCurveBranch2 {
         let equation =
             hypersolve::BivariatePolynomial::new(decided(storage::singleton(polynomial))?);
         let domain = &self.topology().domain().first;
-        let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let zero =
+            AlgebraicRootRepresentation::from_exact_value(&Real::zero()).map_err(row_failure)?;
         let report = isolate_bivariate_fiber_roots_at_algebraic_parameter(
             &equation,
             CurveResultantParameter::First,
@@ -2166,7 +2167,9 @@ impl PolynomialCurveBranch2 {
             (base, equation, Some(map))
         };
         let root = match &base {
-            BezierParameter2::Exact(value) => AlgebraicRootRepresentation::from_exact_value(value),
+            BezierParameter2::Exact(value) => {
+                AlgebraicRootRepresentation::from_exact_value(value).map_err(row_failure)?
+            }
             BezierParameter2::Algebraic(value) => parameter_representation(value, policy),
         };
         let domain = &self.topology().domain().second;

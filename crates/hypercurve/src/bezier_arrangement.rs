@@ -1334,8 +1334,8 @@ mod endpoint_adjacency_tests {
                     if algebraic {
                         RetainedTangentVector::Algebraic(Box::new(
                             BezierAlgebraicTangentVector2::new(
-                                AlgebraicRootRepresentation::from_exact_value(&dx),
-                                AlgebraicRootRepresentation::from_exact_value(&dy),
+                                AlgebraicRootRepresentation::from_exact_value(&dx).unwrap(),
+                                AlgebraicRootRepresentation::from_exact_value(&dy).unwrap(),
                             ),
                         ))
                     } else {
@@ -1481,8 +1481,10 @@ mod endpoint_adjacency_tests {
                     if algebraic {
                         RetainedTangentVector::Algebraic(Box::new(
                             BezierAlgebraicTangentVector2::new(
-                                AlgebraicRootRepresentation::from_exact_value(&Real::from(x)),
-                                AlgebraicRootRepresentation::from_exact_value(&Real::from(y)),
+                                AlgebraicRootRepresentation::from_exact_value(&Real::from(x))
+                                    .unwrap(),
+                                AlgebraicRootRepresentation::from_exact_value(&Real::from(y))
+                                    .unwrap(),
                             ),
                         ))
                     } else {
@@ -1522,7 +1524,7 @@ mod endpoint_adjacency_tests {
     #[test]
     /// Verify that negating a represented π yields a witnessed negative π.
     fn represented_tangent_negation_accepts_an_exact_real_result() {
-        let value = AlgebraicRootRepresentation::from_exact_value(&Real::pi());
+        let value = AlgebraicRootRepresentation::from_exact_value(&Real::pi()).unwrap();
         let negated = crate::test_support::decided(
             crate::bezier_tangent_order::negate_algebraic_root(&value, &CurveContext::STRICT),
         )
@@ -1709,8 +1711,12 @@ mod endpoint_adjacency_tests {
             };
             let expected = expected.map(retained_algebraic_tangent);
             assert_eq!(
-                Some(retained_tangent_as_algebraic(&actual)),
-                expected.as_ref().map(retained_tangent_as_algebraic)
+                Some(retained_tangent_as_algebraic(&actual).unwrap()),
+                expected
+                    .as_ref()
+                    .map(retained_tangent_as_algebraic)
+                    .transpose()
+                    .unwrap()
             );
         }
     }
@@ -1719,7 +1725,7 @@ mod endpoint_adjacency_tests {
     /// must both leave coordinate-based endpoint connectivity unresolved.
     #[test]
     fn endpoint_equality_replays_structural_and_witness_evidence() {
-        let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+        let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
         let mut stale = root(2);
         stale.interval.exact_root = Some(Real::zero());
         let key = RetainedEndpointKey::Algebraic {
@@ -1741,7 +1747,7 @@ mod endpoint_adjacency_tests {
     /// an algebraic endpoint with a topology ID to a matching unlabelled start.
     #[test]
     fn unkeyed_vertex_keeps_coordinate_only_successors_at_index_threshold() {
-        let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+        let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
         for count in [
             EXACT_ENDPOINT_BUCKET_MIN_COUNT - 1,
             EXACT_ENDPOINT_BUCKET_MIN_COUNT,
@@ -2284,9 +2290,15 @@ fn compare_retained_turn_from_base(
             }
         }
         _ => {
-            let base = retained_tangent_as_algebraic(base);
-            let first = retained_tangent_as_algebraic(first);
-            let second = retained_tangent_as_algebraic(second);
+            let base = decided!(crate::storage::coefficient_storage(
+                retained_tangent_as_algebraic(base)
+            ));
+            let first = decided!(crate::storage::coefficient_storage(
+                retained_tangent_as_algebraic(first)
+            ));
+            let second = decided!(crate::storage::coefficient_storage(
+                retained_tangent_as_algebraic(second)
+            ));
             let comparison = if filled_left_faces {
                 compare_algebraic_tangent_filled_left_face_sign_only(&base, &first, &second, policy)
             } else {
@@ -2321,17 +2333,17 @@ fn compare_retained_turn_from_base(
 }
 
 /// Borrow a retained algebraic derivative or wrap the two native scalar components as witnessed
-/// roots.
+/// roots. A refused component row aborts promotion before ordering.
 fn retained_tangent_as_algebraic(
     tangent: &RetainedTangentVector,
-) -> Cow<'_, BezierAlgebraicTangentVector2> {
-    match tangent {
+) -> Result<Cow<'_, BezierAlgebraicTangentVector2>, std::collections::TryReserveError> {
+    Ok(match tangent {
         RetainedTangentVector::Native(tangent) => Cow::Owned(BezierAlgebraicTangentVector2::new(
-            AlgebraicRootRepresentation::from_exact_value(&tangent.dx),
-            AlgebraicRootRepresentation::from_exact_value(&tangent.dy),
+            AlgebraicRootRepresentation::from_exact_value(&tangent.dx)?,
+            AlgebraicRootRepresentation::from_exact_value(&tangent.dy)?,
         )),
         RetainedTangentVector::Algebraic(tangent) => Cow::Borrowed(tangent.as_ref()),
-    }
+    })
 }
 
 /// Compare local curvature after a first-order tie. On the algebraic path, equal signed
@@ -2381,19 +2393,29 @@ fn compare_retained_same_tangent_second_order(
         _ => {
             // Both exact carriers use the same comparison authority. Borrow
             // represented roots and promote only native coordinate values.
-            let first_tangent = retained_tangent_as_algebraic(&first_tangent);
-            let second_tangent = retained_tangent_as_algebraic(&second_tangent);
+            let first_tangent = decided!(crate::storage::coefficient_storage(
+                retained_tangent_as_algebraic(&first_tangent)
+            ));
+            let second_tangent = decided!(crate::storage::coefficient_storage(
+                retained_tangent_as_algebraic(&second_tangent)
+            ));
             let first_second_derivative =
                 decided!(retained_algebraic_higher_derivative(first, 2, policy));
             let second_second_derivative =
                 decided!(retained_algebraic_higher_derivative(second, 2, policy));
             match (
-                first_second_derivative
-                    .as_ref()
-                    .map(retained_tangent_as_algebraic),
-                second_second_derivative
-                    .as_ref()
-                    .map(retained_tangent_as_algebraic),
+                decided!(crate::storage::coefficient_storage(
+                    first_second_derivative
+                        .as_ref()
+                        .map(retained_tangent_as_algebraic)
+                        .transpose()
+                )),
+                decided!(crate::storage::coefficient_storage(
+                    second_second_derivative
+                        .as_ref()
+                        .map(retained_tangent_as_algebraic)
+                        .transpose()
+                )),
             ) {
                 (Some(first_second_derivative), Some(second_second_derivative)) => {
                     match compare_algebraic_same_tangent_second_order(
@@ -2458,12 +2480,18 @@ fn compare_retained_algebraic_same_tangent_third_order(
     let first_third_derivative = decided!(retained_algebraic_higher_derivative(first, 3, policy));
     let second_third_derivative = decided!(retained_algebraic_higher_derivative(second, 3, policy));
     match (
-        first_third_derivative
-            .as_ref()
-            .map(retained_tangent_as_algebraic),
-        second_third_derivative
-            .as_ref()
-            .map(retained_tangent_as_algebraic),
+        decided!(crate::storage::coefficient_storage(
+            first_third_derivative
+                .as_ref()
+                .map(retained_tangent_as_algebraic)
+                .transpose()
+        )),
+        decided!(crate::storage::coefficient_storage(
+            second_third_derivative
+                .as_ref()
+                .map(retained_tangent_as_algebraic)
+                .transpose()
+        )),
     ) {
         (Some(first_third_derivative), Some(second_third_derivative)) => {
             let comparison = if zero_curvature {
@@ -2555,7 +2583,9 @@ fn retained_algebraic_derivative(
         // These polynomial derivatives are identically zero, including under
         // reversed traversal. Their evidence needs no coordinate projection
         // or selected-parameter arithmetic.
-        let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let zero = decided!(crate::storage::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(&Real::zero())
+        ));
         return Classification::Decided(Some(RetainedTangentVector::Algebraic(Box::new(
             BezierAlgebraicTangentVector2::new(zero.clone(), zero),
         ))));
@@ -2977,10 +3007,17 @@ fn retained_endpoints_equal(
             },
         ) => Ok(equal_root(left_x, right_x)? && equal_root(left_y, right_y)?),
         (EndpointPosition::Native(point), EndpointPosition::Represented { x, y })
-        | (EndpointPosition::Represented { x, y }, EndpointPosition::Native(point)) => Ok(
-            equal_root(x, &AlgebraicRootRepresentation::from_exact_value(point.x()))?
-                && equal_root(y, &AlgebraicRootRepresentation::from_exact_value(point.y()))?,
-        ),
+        | (EndpointPosition::Represented { x, y }, EndpointPosition::Native(point)) => {
+            Ok(equal_root(
+                x,
+                &AlgebraicRootRepresentation::from_exact_value(point.x())
+                    .map_err(|_| UncertaintyReason::StorageUnavailable)?,
+            )? && equal_root(
+                y,
+                &AlgebraicRootRepresentation::from_exact_value(point.y())
+                    .map_err(|_| UncertaintyReason::StorageUnavailable)?,
+            )?)
+        }
     }
 }
 

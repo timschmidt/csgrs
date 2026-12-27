@@ -192,7 +192,7 @@ mod policy_tests {
         use std::cmp::Ordering;
         let zero = Real::zero();
         let two = Real::from(2);
-        let mut root = AlgebraicRootRepresentation::from_exact_value(&zero);
+        let mut root = AlgebraicRootRepresentation::from_exact_value(&zero).unwrap();
         root.polynomial_coefficients = vec![zero.clone(), -&two, Real::one()];
         root.interval.exact_root = None;
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -235,7 +235,7 @@ mod policy_tests {
     #[test]
     fn successive_affine_images_preserve_the_source_projection_evidence() {
         let value = Real::from(2);
-        let root = AlgebraicRootRepresentation::from_exact_value(&value);
+        let root = AlgebraicRootRepresentation::from_exact_value(&value).unwrap();
         let numerator = [0, -1, 1].map(Real::from);
         let denominator = [-1, 1].map(Real::from);
         let evidence = hypersolve::transform_algebraic_root_rational_image(
@@ -277,7 +277,7 @@ mod policy_tests {
     #[test]
     fn coordinate_comparison_replays_the_selected_root() {
         let two = Real::from(2);
-        let root = AlgebraicRootRepresentation::from_exact_value(&two);
+        let root = AlgebraicRootRepresentation::from_exact_value(&two).unwrap();
         let numerator = vec![Real::zero(), Real::one()];
         let denominator = vec![Real::one()];
         let evidence = hypersolve::transform_algebraic_root_rational_image(
@@ -312,7 +312,7 @@ mod policy_tests {
     /// query equals zero through an unresolved trigonometric identity.
     #[test]
     fn witnessed_coordinate_comparison_records_a_consumed_terminal() {
-        let root = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let root = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
         let query = crate::test_support::terminally_unresolved_zero();
         for (policy, expected, certainty) in [
             (
@@ -338,10 +338,11 @@ mod policy_tests {
     /// though interval-only ordering uses certified Hypersolve predicates.
     #[test]
     fn coordinate_witness_equality_tracks_the_consumed_policy() {
-        let first = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let first = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
         let second = AlgebraicRootRepresentation::from_exact_value(
             &crate::test_support::terminally_unresolved_zero(),
-        );
+        )
+        .unwrap();
         for (policy, expected, certainty) in [
             (CurveContext::STRICT, None, CurveCertainty::Certified),
             (
@@ -464,7 +465,7 @@ mod policy_tests {
         ] {
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
                 let image = hypersolve::transform_algebraic_root_rational_image(
-                    &AlgebraicRootRepresentation::from_exact_value(&parameter),
+                    &AlgebraicRootRepresentation::from_exact_value(&parameter).unwrap(),
                     &coefficients,
                     &[Real::one()],
                     policy.predicate_policy(),
@@ -492,14 +493,14 @@ mod policy_tests {
     /// Check that the canonical point carrier preserves π as an expression and 3 as a rational.
     #[test]
     fn exact_real_representation_preserves_native_point_payloads() {
-        let irrational = AlgebraicRootRepresentation::from_exact_value(&Real::pi());
+        let irrational = AlgebraicRootRepresentation::from_exact_value(&Real::pi()).unwrap();
         let exact = irrational
             .exact_point_witness()
             .expect("an exact Real representation retains its point");
         assert_eq!(exact, &Real::pi());
         assert!(exact.exact_rational_ref().is_none());
 
-        let rational = AlgebraicRootRepresentation::from_exact_value(&Real::from(3_i8));
+        let rational = AlgebraicRootRepresentation::from_exact_value(&Real::from(3_i8)).unwrap();
         assert!(
             rational
                 .exact_point_witness()
@@ -776,7 +777,9 @@ fn compare_root_representation_to_real(
     {
         return crate::Classification::Decided(Ordering::Equal);
     }
-    let exact = AlgebraicRootRepresentation::from_exact_value(value);
+    let exact = decided!(crate::storage::coefficient_storage(
+        AlgebraicRootRepresentation::from_exact_value(value)
+    ));
     compare_algebraic_representations_with_policy(representation, &exact, policy)
         .map(crate::Classification::Decided)
         .unwrap_or(crate::Classification::Uncertain(
@@ -1306,22 +1309,24 @@ impl RationalBezierAlgebraicPointImage2 {
     /// interval boxes necessarily forget. Construction is always STRICT;
     /// callers remain responsible for applying any approximate equality
     /// terminal only while comparing the resulting exact representations.
+    /// A missing projection permits another proof. A refused row or denied work stops comparison.
     pub(crate) fn strict_linear_projection_representation(
         &self,
         coefficient_x: &Real,
         coefficient_y: &Real,
-    ) -> Option<AlgebraicRootRepresentation> {
-        let Classification::Decided(predicate) =
-            self.predicate_evaluator(&CurveContext::STRICT).ok()?
-        else {
-            return None;
+    ) -> CurveResult<Classification<Option<AlgebraicRootRepresentation>>> {
+        let Some(predicate) = decided!(
+            crate::policy::optional_predicate(self.predicate_evaluator(&CurveContext::STRICT)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
         let x_numerator = predicate.x_numerator;
         let y_numerator = predicate.y_numerator;
         let denominator = predicate.denominator;
         let coefficient_count = x_numerator.len().max(y_numerator.len());
         let zero = Real::zero();
-        let mut numerator = Vec::with_capacity(coefficient_count.max(1));
+        let mut numerator = decided!(crate::storage::workspace(coefficient_count.max(1)), Ok);
         for index in 0..coefficient_count {
             let x = x_numerator.get(index).unwrap_or(&zero);
             let y = y_numerator.get(index).unwrap_or(&zero);
@@ -1340,7 +1345,10 @@ impl RationalBezierAlgebraicPointImage2 {
         }
 
         if let Some(value) = strict_constant_rational_coordinate(&numerator, denominator) {
-            return Some(AlgebraicRootRepresentation::from_exact_value(&value));
+            return Ok(crate::storage::coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(&value),
+            )
+            .map(Some));
         }
         let evidence = transform_algebraic_root_rational_image(
             predicate.root,
@@ -1348,9 +1356,18 @@ impl RationalBezierAlgebraicPointImage2 {
             denominator,
             hypersolve::PredicatePolicy::STRICT,
         );
-        (evidence.status == AlgebraicRootRationalImageStatus::Transformed)
-            .then_some(evidence.representation)
-            .flatten()
+        Ok(match evidence.status {
+            AlgebraicRootRationalImageStatus::Transformed => {
+                Classification::Decided(evidence.representation)
+            }
+            AlgebraicRootRationalImageStatus::BudgetExhausted => {
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            }
+            AlgebraicRootRationalImageStatus::StorageUnavailable => {
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            }
+            _ => Classification::Decided(None),
+        })
     }
 
     /// Returns an exact affine-line equation retained by this rational point

@@ -564,7 +564,7 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
         dense(&[3, 1], &[(r(1), &[2, 0])]),
     ];
     let expression = dense_expression(parts.clone());
-    let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2));
+    let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2)).unwrap();
     let reduced = expression.reduced(std::slice::from_ref(&half)).unwrap();
     for (part, original) in [
         &reduced.rational,
@@ -585,7 +585,7 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
     }
     // Over x^2 - 2, values at both conjugates sqrt(2) and -sqrt(2) survive.
     let root_two = Real::from(2).sqrt().unwrap();
-    let quadratic = AlgebraicRootRepresentation::from_exact_value(&root_two);
+    let quadratic = AlgebraicRootRepresentation::from_exact_value(&root_two).unwrap();
     let reduced = expression
         .reduced(std::slice::from_ref(&quadratic))
         .unwrap();
@@ -618,7 +618,7 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
     );
 
     // With no output axis, both source axes reduce to their selected values.
-    let minus_three = AlgebraicRootRepresentation::from_exact_value(&r(-3));
+    let minus_three = AlgebraicRootRepresentation::from_exact_value(&r(-3)).unwrap();
     let sources = [half.clone(), minus_three];
     let tuple = expression.reduced_at_source_tuple(&sources).unwrap();
     for (part, original) in [&tuple.rational, &tuple.first, &tuple.second, &tuple.product]
@@ -636,7 +636,7 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
 /// Compare projections at x = 1/2 with products over the signs of the generators present in each expression.
 #[test]
 fn dense_projection_is_the_product_of_every_conjugate_sheet() {
-    let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2));
+    let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2)).unwrap();
     let sources = std::slice::from_ref(&half);
     // Over (x, t) with the source root x = 1/2: A = t + 1 + (2x - 1)t^2 and
     // B = t + 4 + 3(x - 1/2) reduce to t + 1 and t + 4.
@@ -913,8 +913,8 @@ fn selected_root_tensor_reductions_preserve_values_at_the_root() {
             (r(3), &[2, 2, 1]),
         ],
     );
-    let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2));
-    let minus_three = AlgebraicRootRepresentation::from_exact_value(&r(-3));
+    let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2)).unwrap();
+    let minus_three = AlgebraicRootRepresentation::from_exact_value(&r(-3)).unwrap();
     let reduced = dense_reduce_selected_root_relations(
         polynomial.clone(),
         &[half.clone(), minus_three.clone()],
@@ -933,7 +933,8 @@ fn selected_root_tensor_reductions_preserve_values_at_the_root() {
     );
 
     // A quadratic source leaves an axis of degree below two unchanged.
-    let root_two = AlgebraicRootRepresentation::from_exact_value(&Real::from(2).sqrt().unwrap());
+    let root_two =
+        AlgebraicRootRepresentation::from_exact_value(&Real::from(2).sqrt().unwrap()).unwrap();
     let small = dense(&[2, 2], &[(r(1), &[1, 0]), (r(4), &[0, 1])]);
     let unchanged =
         dense_reduce_selected_root_relations(small.clone(), std::slice::from_ref(&root_two))
