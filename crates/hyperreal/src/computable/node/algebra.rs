@@ -2090,11 +2090,14 @@ impl Computable {
         }
     }
 
-    /// Represent self*2^-n by negating n and delegating to shift_left.
-    /// Require n!=i32::MIN: the unary i32 negation is unchecked, panicking with overflow
-    /// checks or wrapping when disabled. This helper supplies no typed exponent error.
+    /// Scale by 2^-n without allocating the power. At i32::MIN the
+    /// opposite exponent needs two offsets. Keep the exact sum and
+    /// let shift_left combine it with existing scales where possible.
     fn shift_right(self, n: i32) -> Self {
-        self.shift_left(-n)
+        match n.checked_neg() {
+            Some(shift) => self.shift_left(shift),
+            None => self.shift_left(i32::MAX).shift_left(1),
+        }
     }
 
     /// Construct self² for a defined real, retaining useful exact structure.

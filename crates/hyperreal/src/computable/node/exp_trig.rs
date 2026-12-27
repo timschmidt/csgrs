@@ -36,8 +36,17 @@ impl Computable {
         // established selection there, so reduced representations and their
         // serialized forms are unchanged.
         let precision: Precision = -4;
+        if should_stop(signal) {
+            return BigInt::zero();
+        }
         let numerator = self.approx_signal(signal, precision);
+        if should_stop(signal) {
+            return BigInt::zero();
+        }
         let denominator = divisor.approx_signal(signal, precision);
+        if should_stop(signal) {
+            return BigInt::zero();
+        }
         let abs_numerator = numerator.magnitude();
         let abs_denominator = denominator.magnitude();
         if *abs_denominator > BigUint::one()
@@ -285,16 +294,17 @@ impl Computable {
     /// Start with a near-integer quotient by pi, approximate the residual at precision
     /// -1 and move one period when that integer reaches +6 or -6. This preserves
     /// the established reduction choice; it does not promise the uniquely nearest
-    /// multiple, and its nested approximations have no total-work limit.
+    /// multiple. These construction probes run without interruption and
+    /// have no total-work limit.
     fn pi_multiple(&self) -> BigInt {
         // Try a low-precision quotient before combined quotient refinement, then
         // apply a residual correction. Trig reduction calls this on hot paths; the
         // quotient/residual structure is the same problem addressed by
         // Payne-Hanek range reduction.
-        let mut multiple = self.near_integer_quotient(&Self::pi(), &self.signal);
+        let mut multiple = self.near_integer_quotient(&Self::pi(), &None);
         let adjustment =
             Self::pi().multiply(Self::rational(Rational::from_bigint(multiple.clone())).negate());
-        let rough_appr = self.clone().add(adjustment).approx(-1);
+        let rough_appr = self.clone().add(adjustment).approx_signal(&None, -1);
 
         if rough_appr >= *signed::SIX {
             multiple += 1;
@@ -310,20 +320,27 @@ impl Computable {
     /// near-integer quotient. At precision -1, residual integers at least 2 or at
     /// most -2 move the multiple by one. The result selects a small residual for
     /// the kernels, not a certified nearest-integer rounding of 2*self/pi.
-    /// The mathematical reduction assumes completed, uninterrupted approximations.
-    pub(super) fn half_pi_multiple(&self) -> BigInt {
+    /// Constructors request uninterrupted samples. Deferred evaluation passes
+    /// its own signal and must discard an interrupted quadrant.
+    pub(super) fn half_pi_multiple(&self, signal: &Option<Signal>) -> BigInt {
         // Same near-integer reduction as `pi_multiple`, specialized for the quadrant
         // reductions used by sin/cos. Exact-rational inputs first try an integer
         // quotient against cached pi so huge arguments avoid constructing
         // x*(pi/2)^-1, then the residual correction validates the quadrant.
+        if should_stop(signal) {
+            return BigInt::zero();
+        }
         let half_pi = Self::pi().shift_right(1);
         let mut multiple = self
             .exact_rational()
-            .and_then(|rational| Self::half_pi_multiple_exact_rational(&rational))
-            .unwrap_or_else(|| self.near_integer_quotient(&half_pi, &self.signal));
+            .and_then(|rational| Self::half_pi_multiple_exact_rational(&rational, 16, signal))
+            .unwrap_or_else(|| self.near_integer_quotient(&half_pi, signal));
+        if should_stop(signal) {
+            return BigInt::zero();
+        }
         let adjustment =
             half_pi.multiply(Self::rational(Rational::from_bigint(multiple.clone())).negate());
-        let rough_appr = self.clone().add(adjustment).approx(-1);
+        let rough_appr = self.clone().add(adjustment).approx_signal(signal, -1);
 
         if rough_appr >= *signed::TWO {
             multiple += 1;
@@ -334,14 +351,6 @@ impl Computable {
         multiple
     }
 
-    /// Estimate the half-pi quotient of an exact rational using sixteen guard bits.
-    /// Delegate to the guarded estimator; callers must still apply their residual
-    /// correction. None requests the generic path rather than asserting a small
-    /// value or a failed mathematical reduction.
-    pub(super) fn half_pi_multiple_exact_rational(rational: &Rational) -> Option<BigInt> {
-        Self::half_pi_multiple_exact_rational_with_guard(rational, 16)
-    }
-
     /// Estimate round(2*rational/pi) using cached pi and integer arithmetic.
     /// Require a nonzero rational with exact binade exponent at least 3. Approximate
     /// pi with max(16, quotient_guard_bits) extra bits beyond that exponent, round
@@ -350,12 +359,13 @@ impl Computable {
     /// callers correct the residual before selecting a kernel quadrant.
     ///
     /// Return None for an inapplicable magnitude, precision overflow/conversion
-    /// failure, nonpositive pi approximation or zero denominator. The guard argument
-    /// is a precision choice, not a total-work or memory budget. The helper has no
-    /// explicit signal polling and can request a large pi approximation/allocation.
-    pub(super) fn half_pi_multiple_exact_rational_with_guard(
+    /// failure, a stop, nonpositive pi approximation or zero denominator.
+    /// Check the signal around pi sampling. The guard counts precision bits
+    /// and sets no work or allocation bound on the integer quotient.
+    pub(super) fn half_pi_multiple_exact_rational(
         rational: &Rational,
         quotient_guard_bits: Precision,
+        signal: &Option<Signal>,
     ) -> Option<BigInt> {
         // Large exact rationals are the hot scalar sin/cos construction path.
         // Estimate round(2*x/pi) with one cached pi approximation and integer
@@ -363,13 +373,18 @@ impl Computable {
         // the result. This avoids building and approximating x * (pi/2)^-1.
         // It is a lightweight exact-rational variant of Payne-Hanek radian reduction.
         let msd = rational.msd_exact()?;
-        if msd < 3 {
+        if msd < 3 || should_stop(signal) {
             return None;
         }
 
         let precision_bits = msd.checked_add(quotient_guard_bits.max(16))?.max(16);
         let shift = usize::try_from(precision_bits).ok()?;
-        let pi_scaled = Self::pi().approx(-precision_bits).to_biguint()?;
+        let pi_scaled = Self::pi()
+            .approx_signal(signal, -precision_bits)
+            .to_biguint()?;
+        if should_stop(signal) {
+            return None;
+        }
         let numerator = rational.numerator() << (shift + 1);
         let denominator = rational.denominator() * &pi_scaled;
         if denominator.is_zero() {
@@ -762,7 +777,8 @@ impl Computable {
     /// Preserve the original argument in deferred kernels when a shortcut does not
     /// apply; numerical approximation remains a separate request.
     ///
-    /// Construction itself may approximate the argument to choose a quadrant.
+    /// Construction may need uninterrupted samples to certify the quadrant,
+    /// even when the input has a stop flag. Deferred evaluation can stop.
     /// Structural recognition is intentionally partial, and neither a small range
     /// proof nor a deferred node supplies a total-work or memory bound.
     pub fn cos(self) -> Computable {
@@ -837,7 +853,7 @@ impl Computable {
                 // Known |x| >= 8: skip the preliminary `approx(-1)` and go
                 // straight to half-pi reduction. This is the hot large-argument
                 // path for generic sin/cos benchmarks.
-                let multiplier = Self::half_pi_multiple(&self);
+                let multiplier = self.half_pi_multiple(&None);
                 crate::trace_dispatch!("computable", "cos", "structural-large-half-pi-reduction");
                 return self.cos_reduced_by_half_pi(multiplier);
             }
@@ -849,7 +865,7 @@ impl Computable {
             crate::trace_dispatch!("computable", "cos", "structural-pi-bounded-prescaled");
             return Self::prescaled_cos(self);
         }
-        let rough_appr = self.approx(-1);
+        let rough_appr = self.approx_signal(&None, -1);
         let abs_rough_appr = rough_appr.magnitude();
 
         if abs_rough_appr < unsigned::TWO.deref() {
@@ -864,7 +880,7 @@ impl Computable {
             Self::medium_half_pi_multiple(&rough_appr)
         } else {
             crate::trace_dispatch!("computable", "cos", "generic-half-pi-reduction");
-            Self::half_pi_multiple(&self)
+            self.half_pi_multiple(&None)
         };
         self.cos_reduced_by_half_pi(multiplier)
     }
@@ -875,8 +891,8 @@ impl Computable {
     /// symmetries select sine/cosine kernels while retaining source relations.
     /// Large rational arguments can defer reduction until evaluation.
     ///
-    /// Construction may approximate other arguments to choose a reduction. A
-    /// successful construction does not imply bounded evaluation work, and a
+    /// Construction may need uninterrupted samples to certify the quadrant,
+    /// even when the input has a stop flag. Evaluation work is unbounded and a
     /// failed structural match does not mean the corresponding identity is false.
     pub fn sin(self) -> Computable {
         if self.immediate_sign() == Some(RealSign::Zero) {
@@ -958,7 +974,7 @@ impl Computable {
             if msd >= 3 {
                 // Known large input: avoid the extra rough approximation and
                 // reduce by half-pi immediately.
-                let multiplier = Self::half_pi_multiple(&self);
+                let multiplier = self.half_pi_multiple(&None);
                 crate::trace_dispatch!("computable", "sin", "structural-large-half-pi-reduction");
                 return self.sin_reduced_by_half_pi(multiplier);
             }
@@ -970,7 +986,7 @@ impl Computable {
             crate::trace_dispatch!("computable", "sin", "structural-pi-bounded-prescaled");
             return Self::prescaled_sin(self);
         }
-        let rough_appr = self.approx(-1);
+        let rough_appr = self.approx_signal(&None, -1);
         let abs_rough_appr = rough_appr.magnitude();
 
         if abs_rough_appr < unsigned::TWO.deref() {
@@ -988,7 +1004,7 @@ impl Computable {
             return self.sin_reduced_by_half_pi(multiplier);
         }
 
-        let multiplier = Self::half_pi_multiple(&self);
+        let multiplier = self.half_pi_multiple(&None);
         crate::trace_dispatch!("computable", "sin", "generic-half-pi-reduction");
         self.sin_reduced_by_half_pi(multiplier)
     }
@@ -996,13 +1012,16 @@ impl Computable {
     /// Construct tangent of a real radian angle for which cosine is nonzero.
     /// Use rational residuals, exact integer-pi periodicity and odd symmetry before
     /// small tangent, near-half-pi cotangent, or general pi-reduction paths.
-    /// Construction can evaluate the argument and recursively retry a reduced form.
+    /// Construction uses uninterrupted samples for range decisions even with
+    /// a stop flag attached. It can recursively retry a reduced form.
     ///
     /// This low-level constructor returns no typed pole error and does not prove
     /// its non-pole precondition. Use [crate::Real::tan] for checked domain handling.
     /// A small angle alone does not exclude a half-pi pole. Even a coarse
-    /// output grid can require fine denominator samples. The native quotient
-    /// can panic on an unrepresentable grid or after 16,384 extra bits.
+    /// output grid can require fine denominator samples. Native adaptive
+    /// division can panic on an unrepresentable grid or when refinement
+    /// needs more than 16,384 bits beyond the finer of grid zero and the
+    /// requested grid.
     pub fn tan(self) -> Computable {
         if let Some(rational) = self.exact_rational() {
             if rational.sign() == Sign::NoSign {
@@ -1052,7 +1071,7 @@ impl Computable {
                 signal: None,
             };
         }
-        let rough_appr = self.approx(-1);
+        let rough_appr = self.approx_signal(&None, -1);
         if rough_appr.sign() == Sign::Minus {
             crate::trace_dispatch!("computable", "tan", "rough-negative-symmetry");
             return self.negate().tan().negate();

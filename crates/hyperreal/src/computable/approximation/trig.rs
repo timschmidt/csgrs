@@ -205,17 +205,19 @@ fn cos_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
 /// saturating `-p + 16`; the underlying estimator enforces at least sixteen
 /// extra bits. This anticipates the final residual's pi precision.
 ///
-/// The quotient estimator and generic fallback use their own signal attachments;
-/// only the explicit residual evaluation receives `signal`. This helper neither
-/// polls a stop itself nor reports a typed failure, and it imposes no total-work
-/// or allocation bound. Correct residuals, not unique nearest rounding, are the
-/// relevant requirement for its consumers.
-fn large_rational_half_pi_multiple(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
-    // Classify fixed sectors first, then use the constructor layer's rational
-    // half-pi quotient estimate and correct its residual from cached pi.
-    // A suitable small residual does not require a uniquely nearest multiple.
+/// Use the evaluator's signal for the quotient and correction. Decline
+/// on an observed stop before selecting a quadrant. Neither the guard
+/// nor the single correction bounds the cost of sampling pi.
+fn large_rational_half_pi_multiple(
+    signal: &Option<Signal>,
+    r: &Rational,
+    p: Precision,
+) -> Option<BigInt> {
+    if should_stop(signal) {
+        return None;
+    }
     if let Some(multiple) = fixed_small_large_rational_half_pi_multiple(r) {
-        return multiple;
+        return Some(multiple);
     }
 
     // The residual below will need pi at roughly `msd(r) - p` bits. Request
@@ -231,17 +233,22 @@ fn large_rational_half_pi_multiple(signal: &Option<Signal>, r: &Rational, p: Pre
         16
     };
     let mut multiple =
-        Computable::half_pi_multiple_exact_rational_with_guard(r, quotient_guard_bits)
-            .unwrap_or_else(|| Computable::rational(r.clone()).half_pi_multiple());
+        match Computable::half_pi_multiple_exact_rational(r, quotient_guard_bits, signal) {
+            Some(value) => value,
+            None if should_stop(signal) => return None,
+            None => Computable::rational(r.clone()).half_pi_multiple(signal),
+        };
     let rough_appr = large_rational_half_pi_residual(signal, r, &multiple, -1);
-
+    if should_stop(signal) {
+        return None;
+    }
     if rough_appr >= *crate::computable::signed::TWO {
         multiple += 1;
     } else if rough_appr <= -crate::computable::signed::TWO.deref().clone() {
         multiple -= 1;
     }
 
-    multiple
+    Some(multiple)
 }
 
 /// Recognize fixed signed half-pi multiples on selected exact rational sectors.
@@ -325,6 +332,59 @@ fn fixed_small_large_rational_half_pi_multiple(r: &Rational) -> Option<BigInt> {
     None
 }
 
+/// Check a subtraction grid before any large operand is sampled.
+/// The second guard includes the multiplier's binary exponent, so
+/// keep the subtraction wide through the final conversion.
+fn trig_residual_precision(p: Precision, guard: i128) -> Precision {
+    Precision::try_from(i128::from(p) - guard)
+        .expect("trigonometric residual precision outside i32")
+}
+
+/// Sample r and pi for r - k*pi/2^bits with bits equal to one or two.
+/// Keep three subtraction guards and compensate for the leading bit of
+/// k before sampling pi. The final scale corrects both the finer pi
+/// grid and the divisor. A zero multiplier uses the unit guard plan.
+/// Interrupted results are placeholders and must be discarded.
+fn rational_pi_residual(
+    signal: &Option<Signal>,
+    r: &Rational,
+    multiple: &BigInt,
+    bits: i32,
+    p: Precision,
+) -> BigInt {
+    if should_stop(signal) {
+        return Zero::zero();
+    }
+    let work = trig_residual_precision(p, 3);
+    let msd = i128::from(multiple.bits().saturating_sub(1));
+    let pi_grid = trig_residual_precision(work, msd + 3 + i128::from(bits));
+    let rational = ratio(r, work);
+    if should_stop(signal) {
+        return Zero::zero();
+    }
+    let two_pi =
+        bits == 1 && (multiple == signed::FOUR.deref() || multiple == NEG_FOUR_BIGINT.deref());
+    if two_pi {
+        crate::trace_dispatch!("computable_approx", "trig", "fixed-half-pi-residual-two-pi");
+    }
+    let pi = Computable::pi().approx_signal(signal, pi_grid);
+    if should_stop(signal) {
+        return Zero::zero();
+    }
+    let shift = i64::from(pi_grid) - i64::from(work);
+    let correction = if two_pi {
+        let magnitude = scale(pi, shift + 1);
+        if multiple.sign() == Sign::Minus {
+            -magnitude
+        } else {
+            magnitude
+        }
+    } else {
+        scale(pi * multiple, shift - i64::from(bits))
+    };
+    scale(rational - correction, -3)
+}
+
 /// Approximate the exact expression `r - multiple*pi/2` in `2^p` units without building its graph.
 ///
 /// Sample r with three extra bits and pi more finely according to the integer
@@ -333,39 +393,15 @@ fn fixed_small_large_rational_half_pi_multiple(r: &Rational) -> Option<BigInt> {
 /// irrational residual, not an exact rational residual or a certified small-range
 /// claim. Consumers must justify their selected multiple independently.
 ///
-/// Pi sampling receives `signal`; rational arithmetic and scale operations add
-/// no stop poll. Oversized multiplier bit lengths panic on conversion, and
-/// precision subtractions remain unchecked with no total allocation bound.
+/// Both sample grids must fit i32. An observed stop returns zero
+/// without a completion guarantee. Large products have no work cap.
 fn large_rational_half_pi_residual(
     signal: &Option<Signal>,
     r: &Rational,
     multiple: &BigInt,
     p: Precision,
 ) -> BigInt {
-    // Approximate r - multiple*pi/2 at precision p without allocating
-    // Add(Multiply(Pi, k), Ratio(r)); retain the same exact defining expression
-    // while performing its guarded integer subtraction directly.
-    let extra = 3;
-    let work_precision = p - extra;
-    let rational = ratio(r, work_precision);
-    if multiple == signed::FOUR.deref() || multiple == NEG_FOUR_BIGINT.deref() {
-        crate::trace_dispatch!("computable_approx", "trig", "fixed-half-pi-residual-two-pi");
-        let pi_precision = work_precision - 6;
-        let pi = Computable::pi().approx_signal(signal, pi_precision);
-        let two_pi = scale(pi, pi_precision - work_precision + 1);
-        let half_pi_multiple = if multiple.sign() == Sign::Minus {
-            -two_pi
-        } else {
-            two_pi
-        };
-        return scale(rational - half_pi_multiple, -extra);
-    }
-    let multiple_msd = i32::try_from(multiple.magnitude().bits().saturating_sub(1))
-        .expect("large trig quotient bits should fit in i32");
-    let pi_precision = work_precision - multiple_msd - 4;
-    let pi = Computable::pi().approx_signal(signal, pi_precision);
-    let half_pi_multiple = scale(pi * multiple, pi_precision - work_precision - 1);
-    scale(rational - half_pi_multiple, -extra)
+    rational_pi_residual(signal, r, multiple, 1, p)
 }
 
 /// Return the Euclidean residue of a signed half-pi multiple modulo four as a BigInt.
@@ -382,8 +418,8 @@ fn large_rational_quadrant(multiple: &BigInt) -> BigInt {
 /// anchor. Form that exact integer multiplier before selecting pi precision;
 /// three extra result bits protect the final subtraction. The routine does not
 /// validate the sign selector or prove the resulting argument small.
-/// Pi sampling carries `signal`; bit-length conversion may panic and precision
-/// arithmetic/integer allocation have no local resource bound.
+/// Both sample grids are checked before sampling. A stop can skip
+/// multiplier construction but cannot interrupt an integer operation.
 fn large_rational_quarter_pi_residual(
     signal: &Option<Signal>,
     r: &Rational,
@@ -391,16 +427,11 @@ fn large_rational_quarter_pi_residual(
     quarter_sign: i8,
     p: Precision,
 ) -> BigInt {
-    let extra = 3;
-    let work_precision = p - extra;
-    let rational = ratio(r, work_precision);
-    let quarter_multiple: BigInt = (multiple << 1) + BigInt::from(quarter_sign);
-    let multiple_msd = i32::try_from(quarter_multiple.magnitude().bits().saturating_sub(1))
-        .expect("large trig quotient bits should fit in i32");
-    let pi_precision = work_precision - multiple_msd - 5;
-    let pi = Computable::pi().approx_signal(signal, pi_precision);
-    let quarter_pi_multiple = scale(pi * quarter_multiple, pi_precision - work_precision - 2);
-    scale(rational - quarter_pi_multiple, -extra)
+    if should_stop(signal) {
+        return Zero::zero();
+    }
+    let quarter_multiple = (multiple << 1) + BigInt::from(quarter_sign);
+    rational_pi_residual(signal, r, &quarter_multiple, 2, p)
 }
 
 /// Compute sine then cosine from one integer sample of a caller-admitted reduced angle.
@@ -496,21 +527,19 @@ fn divide_scaled(numerator: BigInt, denominator: BigInt, p: Precision) -> BigInt
 
 /// Refine bounded trigonometric numerator/denominator samples before rounding their quotient.
 ///
-/// The callback supplies both components at a common requested precision, with
-/// one-unit errors and bounded numerator magnitude as in sine/cosine. A nonzero
-/// sampled denominator determines extra precision proportional to twice its
-/// negative leading-bit exponent; a zero sample requests eight more bits.
-/// This is not a general quotient-error rule for arbitrary unbounded callbacks.
-/// The caller must admit a nonpole.
+/// The callback samples two components of magnitude at most one on
+/// grid g with strict one-unit errors. For samples A and B, require
+/// |B| >= 2. The quotient error before rounding is strictly below
+/// (|A|+|B|)/(|B|*(|B|-1)). Since |A| and |B| are at most 2^-g,
+/// this is at most 4*2^(g-2m), where m is the leading exponent of
+/// |B|*2^g. Thus g <= p+2m-8 leaves less than 1/64 output unit
+/// before rounding. The caller must exclude poles.
 ///
-/// For p > 0, refine on grid zero and round the integer to the requested
-/// grid. Its error in output units is strictly below 2^-p before rounding,
-/// which adds at most half a unit. No global quotient bound is needed.
-///
-/// Poll before and after sampling. A stopped zero has no error guarantee.
-/// A grid below i32::MIN or a retry more than 16384 bits finer than the
-/// initial target panics. These limits neither establish a pole nor bound
-/// the total work of the callback.
+/// Start eight bits below min(p,0). Positive p relaxes the refinement
+/// target and scales the denominator for final rounding. Poll around
+/// sampling. A stopped zero has no error guarantee. A grid below
+/// i32::MIN or a retry more than 16384 bits finer than min(p,0)
+/// panics. These limits do not bound total work or prove a pole.
 fn divide_scaled_refining<F>(signal: &Option<Signal>, p: Precision, mut components: F) -> BigInt
 where
     F: FnMut(Precision) -> (BigInt, BigInt),
@@ -534,12 +563,20 @@ where
             // Quotient sensitivity is proportional to 1/d^2. Each bit that
             // |d| lies below one therefore costs two source bits.
             let denominator_msd = msd_from_appr(working_precision, &denominator);
-            let required = initial + 2 * denominator_msd.min(0);
-            if grid <= required {
-                let value = divide_scaled(numerator, denominator, target);
-                return if p > 0 { scale(value, -p) } else { value };
+            let required = i128::from(p) - 8 + 2 * denominator_msd.min(0);
+            if grid > required {
+                grid = required;
+            } else if denominator.bits() == 1 {
+                // A one-unit sample alone gives no lower magnitude bound.
+                grid -= 8;
+            } else if p <= 0 {
+                return divide_scaled(numerator, denominator, p);
+            } else if numerator.bits() <= p as u64 {
+                // |A| < 2^p and |B| >= 2. Avoid a potentially huge shift.
+                return Zero::zero();
+            } else {
+                return divide_scaled(numerator, denominator << p, 0);
             }
-            grid = required;
         }
         if i128::from(target) - grid > 16_384 {
             panic!("ArithmeticException");
@@ -580,8 +617,10 @@ fn tan_large_rational_quarter_pi(
     multiple: &BigInt,
     p: Precision,
 ) -> Option<BigInt> {
+    if should_stop(signal) {
+        return None;
+    }
     let quadrant = large_rational_quadrant(multiple).to_u8()?;
-
     let rough_residual = large_rational_half_pi_residual(signal, r, multiple, -8);
     let quarter_sign = if rough_residual >= *QUARTER_PI_TAN_RESIDUAL_THRESHOLD.deref() {
         1
@@ -592,10 +631,18 @@ fn tan_large_rational_quarter_pi(
     };
 
     crate::trace_dispatch!("computable_approx", "tan", "quarter-pi-large-rational");
-    let working_prec = p - 8;
-    let op_prec = working_prec - 2;
+    let working_prec = p
+        .checked_sub(8)
+        .expect("trigonometric quotient precision outside i32");
+    let op_prec = trig_residual_precision(working_prec, 2);
     let delta = large_rational_quarter_pi_residual(signal, r, multiple, quarter_sign, op_prec);
+    if should_stop(signal) {
+        return None;
+    }
     let tan_delta = tan_scaled_argument(signal, delta, op_prec, working_prec);
+    if should_stop(signal) {
+        return None;
+    }
     let one = signed::ONE.deref() << -working_prec;
     let direct_tangent_form = (quadrant % 2 == 0) == (quarter_sign > 0);
     let (numerator, denominator) = if direct_tangent_form {
@@ -759,11 +806,13 @@ fn sin_cos_large_rational_residual(
 /// Use cosine, negative sine, negative cosine or sine for quadrants zero through
 /// three. Defer reduction until digits are requested, preserving the rational
 /// source without constructing a generic reduced graph. Return `2^p` units;
-/// this wrapper inherits the reducer/kernel limits and has no separate stop poll.
+/// a stopped reduction skips quadrant selection and returns an incomplete zero.
 fn cos_large_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     // Defer half-pi reduction until evaluation and use the direct residual
     // kernels without recursing back through Computable::cos.
-    let multiple = large_rational_half_pi_multiple(signal, r, p);
+    let Some(multiple) = large_rational_half_pi_multiple(signal, r, p) else {
+        return Zero::zero();
+    };
     match large_rational_quadrant(&multiple).to_u8() {
         Some(0) => cos_large_rational_residual(signal, r, &multiple, p),
         Some(1) => -sin_large_rational_residual(signal, r, &multiple, p),
@@ -777,16 +826,22 @@ fn cos_large_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> Bi
 /// The input is rational; the residual generally is not. Sample half-pi and r
 /// at a common working scale without building a composite node, then return
 /// `2^p` units. This arithmetic helper does not certify a small residual. Pi
-/// sampling receives `signal`; precision and allocation limits remain unchecked.
+/// sampling receives `signal`. Check the guarded grid before sampling.
+/// Cancellation cannot interrupt an individual allocation or division.
 fn half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     // Specialized residual for exact medium trig inputs. It performs the same
     // guarded subtraction as the generic Add(Offset(pi), -r) path, but without
     // allocating or querying a composite expression on every cold approximation.
-    let extra = 2;
-    let work_precision = p - extra;
+    if should_stop(signal) {
+        return Zero::zero();
+    }
+    let work_precision = trig_residual_precision(p, 2);
     let half_pi = Computable::pi().approx_signal(signal, work_precision + 1);
+    if should_stop(signal) {
+        return Zero::zero();
+    }
     let rational = ratio(r, work_precision);
-    scale(half_pi - rational, -extra)
+    scale(half_pi - rational, -2)
 }
 
 /// Approximate `cos(pi/2 - r)` for caller-admitted exact `1 <= r < 3/2`.
@@ -934,12 +989,14 @@ fn sin_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
 /// Use sine, cosine, negative sine or negative cosine for quadrants zero through
 /// three. The selected residual need not come from a uniquely nearest multiple.
 /// Return `2^p` units and inherit the reducer/series preconditions, abort handling
-/// and precision/resource limits; this wrapper adds no stop poll.
+/// and precision limits. A stopped reduction skips quadrant selection.
 fn sin_large_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     // Same lazy public-construction policy as cosine. The direct residual
     // arithmetic avoids allocating the generic reduced expression tree while
     // preserving the standard quadrant identities.
-    let multiple = large_rational_half_pi_multiple(signal, r, p);
+    let Some(multiple) = large_rational_half_pi_multiple(signal, r, p) else {
+        return Zero::zero();
+    };
     match large_rational_quadrant(&multiple).to_u8() {
         Some(0) => sin_large_rational_residual(signal, r, &multiple, p),
         Some(1) => cos_large_rational_residual(signal, r, &multiple, p),
@@ -1108,14 +1165,16 @@ fn tan_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
 /// close to one and require extensive refinement.
 ///
 /// The quarter-pi shortcut requires a nonpositive grid. Coarser requests
-/// use the adaptive quotient on grid zero before rounding. Reduction and
+/// refine the quotient directly for the requested scale. Reduction and
 /// refinement retain their own precision limits and cancellation polls.
 fn tan_large_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     crate::trace_dispatch!("computable_approx", "tan", "large-rational-direct-quotient");
     if should_stop(signal) {
         return Zero::zero();
     }
-    let multiple = large_rational_half_pi_multiple(signal, r, p);
+    let Some(multiple) = large_rational_half_pi_multiple(signal, r, p) else {
+        return Zero::zero();
+    };
     if p <= 0
         && let Some(reduced) = tan_large_rational_quarter_pi(signal, r, &multiple, p)
     {

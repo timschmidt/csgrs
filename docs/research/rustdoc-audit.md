@@ -66135,6 +66135,97 @@ Local evidence branch `rustdoc-trig-grids-20261227` at
 `docs/evidence/2026-12-27-trig-grids`
 (168 files, 1,071,622 bytes, digest `2a23efbcea2b4c7148c2a5883de3efcd4f53f69933ea00130abd8f6ec5233637`).
 
+## Trigonometric residuals (27 December 2026)
+
+Reviewed the changed paths below against `2629a69af` for P1, P4–P6,
+P10 and P35–P37. The owning layer is Hyperreal's exact computable
+graph and integer approximation kernels. The review follows rational
+angle reduction into sine, cosine, tangent and cotangent, constructor
+probes, stop handling, replay and signed binary offsets.
+
+- `crates/hyperreal/src/computable/approximation/precision_tests.rs`
+- `crates/hyperreal/src/computable/approximation/trig.rs`
+- `crates/hyperreal/src/computable/node/algebra.rs`
+- `crates/hyperreal/src/computable/node/exp_trig.rs`
+- `crates/hyperreal/src/computable/node/range_reduction_tests.rs`
+
+**Parent witnesses.** Eight debug failures covered four overflowing
+guard subtractions, negation of the least signed shift, two stopped
+reduction paths and an exhausted coarse cotangent. A ninth reproduced
+a permanent wrong range decision. With a stop already asserted,
+`sin(expm1(2))` serialized a small-angle node retaining the unreduced
+operand because the constructor consumed an interrupted zero. Four
+cases also failed optimized under a 512 MiB address-space cap. The
+optimized replay excluded the wrapping precision requests.
+
+**Construction and evaluation.** Sine, cosine and tangent now make
+required construction decisions with uninterrupted probes. The input
+attachment survives. Construction can delay cancellation. Deferred
+evaluation passes the signal through pi estimation and correction,
+declines stopped reductions and still requires callers to discard
+interrupted integers. The rational estimator takes the signal and guard
+directly at each call site. A right shift by `i32::MIN` uses two exact
+offsets, verified by a coarse sample and inverse application.
+
+Half- and quarter-pi residuals check both operand grids before
+sampling. The two-pi specialization keeps its dispatch event.
+Complement and quarter-tangent guards also check the requested
+subtraction. Five tests pin the native failures, including a case
+where only the pi grid for an 81-bit multiplier is unrepresentable.
+These panics have no typed resource receipt.
+
+**Direct coarse division.** For components bounded by one with
+strict one-unit errors on grid g, a denominator sample of magnitude
+at least two separates it from zero. With m the sampled denominator's
+leading exponent in real units, the quotient error is below
+`4 * 2^(g-2m)`. Refining to `g <= p+2m-8` leaves less than 1/64
+of a requested unit before rounding. Scale the denominator only when
+needed. The existing 16,384-bit guard starts from the finer of grid
+zero and the requested grid. Both signs of `cot(2^-8200)` now finish
+at grid 8192. The positive result lies just below 256 in those units
+by `1/x-x < cot(x) < 1/x`. Exact poles remain excluded.
+
+**Independent checks.** All twelve regressions passed in debug and
+release. They include 1,344 cross-multiplied dyadic quotient checks
+with independent floor and ceiling choices and 210 directed MPFR
+residual comparisons at five precisions. Rational Taylor bounds
+checked 100 signed samples. Native and WASI clients agreed on all
+108 output lines. The [cost record](feature-tradeoffs.md#trigonometric-residuals-27-december-2026)
+reports two valid changed coarse integers, a retained-byte increase,
+40 matched fine-grid cases, and solver controls. Neither measured
+times nor these finite checks cover arbitrary reductions, in-flight
+stop latency, all poles or total memory.
+
+**Rustdoc.** All 32 explicit Hyperreal feature combinations passed
+nightly private and hidden JSON checks for authored declarations,
+fields and re-exports (2,885–3,191 declarations and 461–534 fields).
+Recorded derived omissions and absent source files separately. The
+all-feature Hyperreal and Hypersolve libraries covered 10,162
+declarations and 2,811 fields. Checked public and private HTML,
+exports, links, three test views and the separate Hyperreal binary
+despite Cargo's same-name output warning. Expanded tests matched
+2,205 native, 1,328 minimum-toolchain and 236 WASI names. Removing
+the twelve new comments in scratch exposed exactly twelve gaps.
+The 3,517-file source scan found 1,253 documented local items and
+101,245 literal comments among 103,036 declarations. The remainder
+used 1,788 inner comments and three README inclusions. These are
+inventories. Semantic review here covers the changed paths only.
+
+**Validation.** Passed 1,231 Hyperreal unit tests (four ignored),
+86 integrations, 357 solver tests including fresh-process chamfer
+replay, 237 Hypercurve cases, 29 lower-layer checks and 70 doctests.
+Additional overlapping runs passed 62 optimized, 90 minimum-toolchain
+and nine WASI tests. Focused formatting, all-target all-feature Clippy
+for both crates, interval inventory, 115 integration digests and
+repository checks passed. All-feature Hypercurve, Hyperpath, Hyperbrep
+and csgrs checked with the existing two unused manifest dependency
+warnings. Full CI was waived.
+
+Local evidence branch `rustdoc-trig-residuals-20261227` at
+`ddfe7236d44e5d19cdb55fbe0c0b0ed96a3645ab` retains
+`docs/evidence/2026-12-27-trig-residuals`
+(168 files, 1,346,927 bytes, digest `fc89154516a9d2d646f94af8164d8c4e39f6396090f50b1c73bc88e218fe8216`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -66160,11 +66251,10 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [trigonometric grids](#trigonometric-grids-27-december-2026)
-into quarter-pi and residual precision subtraction, coarse requests
-near the denominator guard, stopped reduction and the wider Taylor
-domain. Recheck large but representable coefficient shifts and
-shift_right at the signed endpoint. Audit growth before materialization.
+Follow [trigonometric residuals](#trigonometric-residuals-27-december-2026)
+into the wider Taylor domain, pole separation, pi kernel limits and
+stops during individual operations. Recheck growth on large but
+representable shifts and the measured cold costs.
 Follow [exponential cancellation](#exponential-cancellation-27-december-2026)
 into nested logarithm sampling, guard grid limits and signal transitions.
 Follow [extreme root precision](#extreme-root-precision-27-december-2026)

@@ -280,4 +280,35 @@ mod range_reduction_tests {
             0
         );
     }
+
+    /// A right shift by the minimum signed exponent means scaling
+    /// up by 2^(2^31). Its sample on the largest grid is exactly two.
+    /// Undoing the scale must recover the original unit.
+    #[test]
+    fn trig_residual_right_shift_endpoint() {
+        let value = Computable::one().shift_right(i32::MIN);
+        assert_eq!(value.approx(i32::MAX), 2.into());
+        assert_eq!(value.shift_left(i32::MIN).approx(-4), 16.into());
+    }
+
+    /// An aborted expm1 sample can look like zero. It cannot justify
+    /// retaining exp(2)-1 as a small angle. Construction must keep the
+    /// same exact reduction and the original attachment must survive.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn trig_residual_constructor_never_uses_an_interrupted_quadrant() {
+        for build in [Computable::sin, Computable::cos, Computable::tan] {
+            let make = || Computable::rational(Rational::new(2)).expm1();
+            let expected = build(make());
+            let mut angle = make();
+            angle.abort(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+            let actual = build(angle.clone());
+            assert!(should_stop(&angle.signal));
+            assert_eq!(
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(&expected).unwrap()
+            );
+            assert_eq!(actual.approx_signal(&None, -64), expected.approx(-64));
+        }
+    }
 }

@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Trigonometric residuals (27 December 2026)
+
+**Keep direct coarse rounding and uninterrupted construction probes.**
+The [residual audit](rustdoc-audit.md#trigonometric-residuals-27-december-2026)
+reproduced an interrupted range decision that survived serialization.
+A required constructor probe can now delay cancellation. At grid 8192
+both signs of `cot(2^-8200)` finish within the existing refinement
+guard. At grid one, `tan(39/5)` changed from 10 to 9 and `tan(7)`
+from 1 to 0. All four integers meet the strict error bound.
+
+Against `2629a69af`, all 20 grid-one cases kept their dispatch traces
+and peak live byte increases. Seven used fewer allocations and fewer
+cumulative bytes. For `cot(1/64)` the counts fell from 57 to 41 calls
+and 848 to 624 bytes. Retained bytes rose by eight for `tan(-7)` and
+fell by eight for `tan(7)`. Shared constants may warm between cases.
+
+All 40 fine-grid cases matched on samples, traces, calls, cumulative
+bytes, peak and retained increases. Median times by case changed by
+−0.84% to +1.20% across eight alternating pairs and −3.61% to +1.94%
+across eight shuffled layouts. The selected-root control preserved
+42 sign, usage and trace records and 28 allocation records. Its median
+changes ranged from −2.36% to −0.22% and −4.62% to +1.25% respectively.
+Concurrent builds limit the timing comparison. The development trig
+and solver executables grew by 2,720 and 2,240 bytes respectively.
+Shipped size and worst-case cancellation delay remain unmeasured.
+
 ### Trigonometric grids (27 December 2026)
 
 **Keep the corrected coarse results and wide grid decisions.**

@@ -4,6 +4,14 @@
 
 ### Certified enclosures
 
+- Keep interrupted samples out of permanent sine, cosine and tangent
+  range decisions. Construction may finish a required probe even
+  with a stop requested. Discard stopped evaluation samples as before.
+- Refine tangent and cotangent directly for coarse output grids. This
+  can change the returned integer within the one-unit error bound
+  and lets some near-pole requests finish within the refinement limit.
+  Check residual grids before sampling and preserve the exact opposite
+  exponent for a right shift by `i32::MIN`.
 - Correct coarse cosine, tangent and cotangent samples, including
   imported cotangents close to a pole. Coarse quotient requests can
   now require denominator refinement and reach the native precision

@@ -1022,3 +1022,182 @@ fn trig_grid_directed_quotient_bounds() {
         }
     }
 }
+
+/// For 0 < x = 2^-8200, 1/x-x < cot(x) < 1/x. On grid
+/// 8192 the quotient is just below 256. Computing an unscaled
+/// integer first would spend more than the 16384 extra bits allowed.
+#[test]
+fn trig_residual_coarse_cotangent_near_pole() {
+    for sign in [-1, 1] {
+        let angle = Computable::integer(sign.into()).shift_left(-8200);
+        let value = raw(Approximation::PrescaledCot(angle));
+        let a = value.approx(8192);
+        assert!(a == (sign * 255).into() || a == (sign * 256).into());
+        assert_eq!(value.approx(8192), a);
+        assert!(value.approx(i32::MAX).is_zero());
+    }
+}
+
+/// A half-pi residual cannot subtract three guard bits on the
+/// finest grid. Fail before either integer sample can be built.
+#[test]
+#[should_panic(expected = "trigonometric residual precision outside i32")]
+fn trig_residual_half_pi_guard() {
+    let _ = large_rational_half_pi_residual(&None, &Rational::new(7), &4.into(), i32::MIN);
+}
+
+/// The quarter-pi residual has the same final subtraction guard.
+#[test]
+#[should_panic(expected = "trigonometric residual precision outside i32")]
+fn trig_residual_quarter_pi_guard() {
+    let _ = large_rational_quarter_pi_residual(&None, &Rational::new(7), &4.into(), 1, i32::MIN);
+}
+
+/// The complementary angle needs two guard bits for subtraction.
+#[test]
+#[should_panic(expected = "trigonometric residual precision outside i32")]
+fn trig_residual_complement_guard() {
+    let _ = half_pi_minus_rational(&None, &Rational::one(), i32::MIN);
+}
+
+/// Seven radians selects four quarter turns and the positive
+/// quarter-pi identity. A running request cannot wrap p-8.
+#[test]
+#[should_panic(expected = "trigonometric quotient precision outside i32")]
+fn trig_residual_quarter_quotient_guard() {
+    let value = raw(Approximation::TanLargeRational(Rational::new(7)));
+    let _ = value.approx(i32::MIN);
+}
+
+/// An asserted stop must bypass the quarter-pi residual probe
+/// and decline the optional reduction even at ordinary precision.
+#[test]
+fn trig_residual_stopped_quarter_shortcut() {
+    let signal = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        true,
+    )));
+    assert!(tan_large_rational_quarter_pi(&signal, &Rational::new(7), &4.into(), -32).is_none());
+}
+
+/// Stopped large rational sine and cosine must skip even the fixed
+/// sector classifier and leave no result in the approximation cache.
+/// Clearing the flag permits the same graph to select one sector.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn trig_residual_stopped_quadrant_retry() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+    for recipe in [
+        Approximation::SinLargeRational(Rational::new(7)),
+        Approximation::CosLargeRational(Rational::new(7)),
+    ] {
+        let value = raw(recipe);
+        let flag = Arc::new(AtomicBool::new(true));
+        let signal = Some(flag.clone());
+        for stopped in [true, false] {
+            flag.store(stopped, Relaxed);
+            reset();
+            let _ = with_recording(|| value.approx_signal(&signal, -64));
+            let t = take_trace();
+            assert_eq!(
+                t.path_count("computable_approx", "trig", "fixed-half-pi-multiple-4"),
+                u64::from(!stopped)
+            );
+            assert_eq!(value.internal.cache_snapshot().is_none(), stopped);
+        }
+    }
+}
+
+/// Require representable pi precision before sampling the rational.
+/// Here grid p-3 fits but an 81-bit multiplier needs another 84 bits.
+#[test]
+#[should_panic(expected = "trigonometric residual precision outside i32")]
+fn trig_residual_multiplier_guard() {
+    let multiple = BigInt::one() << 80;
+    let _ = large_rational_half_pi_residual(&None, &Rational::zero(), &multiple, i32::MIN + 64);
+}
+
+/// Every callback returns an exact floor or ceiling of a bounded
+/// dyadic component on the requested grid. Check the quotient by
+/// exact cross multiplication, including the ambiguous one-unit
+/// denominator samples that require another probe even on coarse grids.
+#[test]
+fn trig_residual_quotient_rounding_choices() {
+    for n in [-65536_i64, -129, -1, 0, 1, 129, 65536] {
+        for d in [-65536_i64, -257, -1, 1, 257, 65536] {
+            for p in [1_i32, 4, 8, 15, 16, 17, 25, 55] {
+                for mask in 0..4 {
+                    let result = divide_scaled_refining(&None, p, |g| {
+                        let sample = |k: i64, bit: i32| {
+                            let scaled = BigInt::from(k) << -g;
+                            if mask & bit == 0 {
+                                scaled >> 16
+                            } else {
+                                -((-scaled) >> 16_usize)
+                            }
+                        };
+                        (sample(n, 1), sample(d, 2))
+                    });
+                    let divisor = BigInt::from(d) << p;
+                    assert!((result * &divisor - n).abs() < divisor.abs());
+                }
+            }
+        }
+    }
+}
+
+/// Check exact dyadic angles and both signs of the quarter anchor
+/// against directed MPFR multiples of pi. The raw residual may be
+/// large. Selection of a small residual is tested separately.
+#[test]
+fn trig_residual_directed_pi_products() {
+    use rug::{
+        Float,
+        float::{Constant, Round},
+    };
+    crate::mpfr_test::cleanup_on_thread_exit();
+    for n in [-7_i64, 7] {
+        for k in [-129_i64, -4, -1, 0, 1, 4, 129] {
+            for selector in [-1_i8, 0, 1] {
+                let factor = 2 * k + i64::from(selector);
+                let endpoint = |round| {
+                    let mut pi = Float::with_val_round(384, Constant::Pi, round).0;
+                    pi.mul_assign_round(factor.unsigned_abs(), round);
+                    pi >>= 2;
+                    if factor < 0 {
+                        pi = -pi;
+                    }
+                    pi
+                };
+                use rug::ops::{MulAssignRound, SubAssignRound};
+                let mut lo = Float::with_val(384, n);
+                let mut hi = lo.clone();
+                lo.sub_assign_round(
+                    endpoint(if factor < 0 { Round::Down } else { Round::Up }),
+                    Round::Down,
+                );
+                hi.sub_assign_round(
+                    endpoint(if factor < 0 { Round::Up } else { Round::Down }),
+                    Round::Up,
+                );
+                for p in [-192, -64, -1, 0, 4] {
+                    let r = Rational::new(n);
+                    let a = if selector == 0 {
+                        large_rational_half_pi_residual(&None, &r, &k.into(), p)
+                    } else {
+                        large_rational_quarter_pi_residual(&None, &r, &k.into(), selector, p)
+                    };
+                    crate::mpfr_enclosure::assert_enclosed(
+                        a,
+                        lo.clone() >> p,
+                        hi.clone() >> p,
+                        "pi residual",
+                    );
+                }
+            }
+        }
+    }
+}
