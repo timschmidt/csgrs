@@ -1,6 +1,7 @@
 //! Immediate exact Booleans over curved regions.
 
 use crate::CurvePointData2;
+use crate::bezier_arrangement::push_endpoint_index;
 use crate::curve_support::{CurveSupport2, retained_circular_support};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -832,6 +833,43 @@ struct RegularizedFragmentSelection {
     /// Indexed by flattened source edge. Each slot names a unique successor,
     /// or the missing or ambiguous sentinel if sector links cannot select one.
     successor_edge_ids: Vec<usize>,
+}
+
+impl RegularizedFragmentSelection {
+    /// Translate flattened source IDs to indices in the retained walk.
+    /// Each retained edge occurs once in output order. Missing, ambiguous
+    /// and discarded targets leave a slot open for other incidence proofs.
+    /// Both tables are local until every retained ID has been checked.
+    fn retained_successors(&self, retained: &[usize]) -> ExactCurveResult<Vec<Option<usize>>> {
+        let invalid = || {
+            ExactCurveError::invalid_unattributed(
+                CurveOperation2::Arrangement,
+                CurveError::Topology("invalid source edge in the retained successor map".into()),
+            )
+        };
+        let mut positions = filled(self.successor_edge_ids.len(), NO_REGULARIZED_EDGE)?;
+        for (index, &source) in retained.iter().enumerate() {
+            let slot = positions.get_mut(source).ok_or_else(invalid)?;
+            if *slot != NO_REGULARIZED_EDGE {
+                return Err(invalid());
+            }
+            *slot = index;
+        }
+        let mut links = boolean_workspace(retained.len())?;
+        for &source in retained {
+            links.push(match self.successor_edge_ids[source] {
+                NO_REGULARIZED_EDGE | AMBIGUOUS_REGULARIZED_EDGE => None,
+                target => {
+                    let &index = positions.get(target).ok_or_else(invalid)?;
+                    (index != NO_REGULARIZED_EDGE).then_some(index)
+                }
+            });
+        }
+        ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            crate::policy::decided_after_work(links),
+        )
+    }
 }
 
 impl RegularizedFragmentDecision {
@@ -3568,7 +3606,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Classify unary faces, orient the retained edges and follow filled-left
     /// successors. If requested, preserve an unsplit, forward quadratic with
     /// an exact line image over the whole carrier range. Reversal still follows
-    /// face selection. Publish only after traversal and role checks succeed.
+    /// face selection. Discarded edges retain their source slots while
+    /// successor links are translated into output indices. A refused edge
+    /// table or remapping blocks the entire walk before publication.
     fn build_regularized_region_preserving_native_lines(
         &self,
         preserve_native_lines: bool,
@@ -3666,25 +3706,29 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     }
                     RegionFragmentAction::Discard => unreachable!(),
                 };
-                arrangement_directions.push(BooleanArrangementFragmentDirection {
-                    carrier_index,
-                    follows_carrier: action == RegionFragmentAction::Keep,
-                    start_contact_branch: match action {
-                        RegionFragmentAction::Keep => source_start_branch,
-                        RegionFragmentAction::KeepReversed => source_end_branch,
-                        RegionFragmentAction::Discard => unreachable!(),
+                append(
+                    &mut arrangement_directions,
+                    BooleanArrangementFragmentDirection {
+                        carrier_index,
+                        follows_carrier: action == RegionFragmentAction::Keep,
+                        start_contact_branch: match action {
+                            RegionFragmentAction::Keep => source_start_branch,
+                            RegionFragmentAction::KeepReversed => source_end_branch,
+                            RegionFragmentAction::Discard => unreachable!(),
+                        },
+                        end_contact_branch: match action {
+                            RegionFragmentAction::Keep => source_end_branch,
+                            RegionFragmentAction::KeepReversed => source_start_branch,
+                            RegionFragmentAction::Discard => unreachable!(),
+                        },
                     },
-                    end_contact_branch: match action {
-                        RegionFragmentAction::Keep => source_end_branch,
-                        RegionFragmentAction::KeepReversed => source_start_branch,
-                        RegionFragmentAction::Discard => unreachable!(),
-                    },
-                });
-                arrangement_source_edge_ids.push(current_source_edge);
-                arrangement_fragments.push(
+                )?;
+                append(&mut arrangement_source_edge_ids, current_source_edge)?;
+                append(
+                    &mut arrangement_fragments,
                     BezierArrangementFragment2::new(carrier_index, split_fragment_index, fragment)
                         .with_topology_vertices(start_topology_vertex, end_topology_vertex),
-                );
+                )?;
             }
         }
         if arrangement_fragments.is_empty() {
@@ -3696,23 +3740,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
         let affine_line_output = arrangement_is_affine_line_output(&arrangement_fragments)?;
         let graph = BezierArrangementGraph2::from_certified_fragments(arrangement_fragments);
-        let mut arrangement_index_by_source_edge =
-            vec![NO_REGULARIZED_EDGE; fragment_selection.successor_edge_ids.len()];
-        for (arrangement_index, source_edge) in
-            arrangement_source_edge_ids.iter().copied().enumerate()
-        {
-            arrangement_index_by_source_edge[source_edge] = arrangement_index;
-        }
-        let face_sector_successors = arrangement_source_edge_ids
-            .iter()
-            .map(|source_edge| {
-                let successor = fragment_selection.successor_edge_ids[*source_edge];
-                arrangement_index_by_source_edge
-                    .get(successor)
-                    .copied()
-                    .filter(|successor| *successor != NO_REGULARIZED_EDGE)
-            })
-            .collect::<Vec<_>>();
+        let face_sector_successors =
+            fragment_selection.retained_successors(&arrangement_source_edge_ids)?;
         let certified_successors = ExactCurveError::decided(
             CurveOperation2::Arrangement,
             certified_regularization_successors(
@@ -3761,7 +3790,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 ));
             }
             region = region
-                .with_certified_loop_roles(vec![CurveRegionLoopRole::Material])
+                .with_certified_loop_roles(filled(1, CurveRegionLoopRole::Material)?)
                 .map_err(|cause| self.invalid(0, cause))?;
             // Unary preparation emits one carrier per source chart, then
             // drops symmetric retracings. Simplicity alone only covers the
@@ -3960,6 +3989,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// ambiguous walk can retry in filled-left order and then with fresh tangent
     /// ordering. A work or storage refusal terminates the selection. Recover
     /// material roles and compact certified lines after successful traversal.
+    /// Grow direction and fragment tables only for surviving edges. If either
+    /// allocation fails, drop both tables without attempting a different walk.
     fn build_boolean_region_from_topology(
         &self,
         operation: BooleanOp,
@@ -4001,16 +4032,20 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     }
                     RegionFragmentAction::Discard => unreachable!(),
                 };
-                arrangement_directions.push(BooleanArrangementFragmentDirection {
-                    carrier_index,
-                    follows_carrier: action == RegionFragmentAction::Keep,
-                    start_contact_branch: None,
-                    end_contact_branch: None,
-                });
-                arrangement_fragments.push(
+                append(
+                    &mut arrangement_directions,
+                    BooleanArrangementFragmentDirection {
+                        carrier_index,
+                        follows_carrier: action == RegionFragmentAction::Keep,
+                        start_contact_branch: None,
+                        end_contact_branch: None,
+                    },
+                )?;
+                append(
+                    &mut arrangement_fragments,
                     BezierArrangementFragment2::new(carrier_index, split_fragment_index, fragment)
                         .with_topology_vertices(start_topology_vertex, end_topology_vertex),
-                );
+                )?;
             }
         }
 
@@ -4524,6 +4559,20 @@ fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> bool {
 /// Boolean operation, so a refusal has no single source family.
 fn boolean_workspace<T>(count: usize) -> ExactCurveResult<Vec<T>> {
     ExactCurveError::decided(CurveOperation2::Boolean, crate::storage::workspace(count))
+}
+
+/// Reserve all slots before repeating a scalar, absent value or empty row.
+/// The initial value must clone without allocating.
+fn filled<T: Clone>(len: usize, value: T) -> ExactCurveResult<Vec<T>> {
+    let mut slots = boolean_workspace(len)?;
+    slots.resize(len, value);
+    Ok(slots)
+}
+
+/// Append an arrangement entry whose total count depends on local incidence.
+/// A refused growth discards the in-progress selection at the caller.
+fn append<T>(row: &mut Vec<T>, value: T) -> ExactCurveResult<()> {
+    ExactCurveError::decided(CurveOperation2::Boolean, crate::storage::push(row, value))
 }
 
 /// Count all loop fragments. Saturation preserves the diagnostic upper
@@ -6581,15 +6630,15 @@ fn certified_boolean_successors(
     policy: &CurveContext,
 ) -> Classification<Vec<Option<usize>>> {
     decided!(crate::policy::decided_after_work(()));
-    let starts_by_vertex = arrangement_starts_by_vertex(graph, None);
-    let mut successors = certified_transverse_successors(
+    let starts_by_vertex = decided!(arrangement_starts_by_vertex(graph));
+    let mut successors = decided!(certified_transverse_successors(
         graph,
         directions,
         &topology.transverse_contacts,
         &starts_by_vertex,
         false,
         |contact, vertex| transverse_carrier_cross_is_positive(topology, contact, vertex, carriers),
-    );
+    ));
     certify_nontransverse_authored_continuity(
         &mut successors,
         graph,
@@ -6609,7 +6658,7 @@ fn certified_boolean_successors(
                 .get(&vertex)
                 .is_some_and(|outgoing| outgoing.len() > 1)
         {
-            ends_by_vertex.entry(vertex).or_default().push(index);
+            decided!(push_endpoint_index(&mut ends_by_vertex, vertex, index));
         }
     }
     for (vertex, incoming) in ends_by_vertex {
@@ -6833,8 +6882,8 @@ fn certified_regularization_successors(
     policy: &CurveContext,
 ) -> Classification<Vec<Option<usize>>> {
     decided!(crate::policy::decided_after_work(()));
-    let starts_by_vertex = arrangement_starts_by_vertex(graph, None);
-    let transverse_successors = certified_transverse_successors(
+    let starts_by_vertex = decided!(arrangement_starts_by_vertex(graph));
+    let transverse_successors = decided!(certified_transverse_successors(
         graph,
         directions,
         &topology.transverse_contacts,
@@ -6847,8 +6896,9 @@ fn certified_regularization_successors(
                     ^ carriers.get(contact.second_carrier)?.reversed,
             )
         },
-    );
-    let mut authored_successors = vec![None; graph.len()];
+    ));
+    let mut authored_successors = decided!(crate::storage::workspace(graph.len()));
+    authored_successors.resize(graph.len(), None);
     certify_nontransverse_regularization_authored_continuity(
         &mut authored_successors,
         graph,
@@ -6860,22 +6910,23 @@ fn certified_regularization_successors(
     let mut ends_by_vertex = HashMap::<usize, Vec<usize>>::new();
     for (index, fragment) in graph.fragments().iter().enumerate() {
         if let Some(vertex) = fragment.end_topology_vertex() {
-            ends_by_vertex.entry(vertex).or_default().push(index);
+            decided!(push_endpoint_index(&mut ends_by_vertex, vertex, index));
         }
     }
-    let mut successors = vec![None; graph.len()];
+    let mut successors = decided!(crate::storage::workspace(graph.len()));
+    successors.resize(graph.len(), None);
     for (vertex, incoming) in ends_by_vertex {
         let Some(outgoing) = starts_by_vertex.get(&vertex) else {
             continue;
         };
-        certify_regularization_vertex_successors(
+        decided!(certify_regularization_vertex_successors(
             &mut successors,
             &incoming,
             outgoing,
             face_sector_successors,
             &transverse_successors,
             &authored_successors,
-        );
+        ));
         if incoming.iter().any(|&edge| successors[edge].is_none()) && outgoing.len() > 1 {
             decided!(policy.strict_predicate_pass(|| {
                 certify_curve_tangent_successors(
@@ -6917,14 +6968,14 @@ fn certify_curve_tangent_successors(
             policy,
         ))
     };
-    let mut outgoing_tangents = Vec::with_capacity(outgoing.len());
+    let mut outgoing_tangents = decided!(crate::storage::workspace(outgoing.len()));
     for &edge in outgoing {
         let Some(direction) = decided!(tangent(edge, true)) else {
             return Classification::Decided(());
         };
         outgoing_tangents.push(direction);
     }
-    let mut proposed = Vec::new();
+    let mut proposed = decided!(crate::storage::workspace(incoming.len()));
     'incoming: for &edge in incoming {
         if successors[edge].is_some() {
             continue;
@@ -6947,6 +6998,7 @@ fn certify_curve_tangent_successors(
         }
         proposed.push((edge, outgoing[best]));
     }
+    decided!(decided_after_work(()));
     for &(edge, target) in &proposed {
         if proposed
             .iter()
@@ -6969,13 +7021,14 @@ fn certify_curve_tangent_successors(
     Classification::Decided(())
 }
 
-/// Combines two exact but independently conservative successor sources.
+/// Merge three conservative successor tables at a balanced vertex.
+/// Reserve both scratch rows before changing any link. A refusal or
+/// cancellation during reservation leaves the caller’s table intact.
 ///
 /// Local face-sector links take precedence, followed by transverse-contact
-/// tangent order. Only unique target claims are published. If those exact
-/// claims leave one incoming and one outgoing edge at the same topology
-/// vertex, bijectivity of the oriented regularized boundary forces the final
-/// pair without requiring either retained tangent to be materialized.
+/// tangent order and then authored continuity. Only unique claims survive.
+/// If one incoming and one outgoing edge remain, bijectivity forces
+/// the final pair without materializing either retained tangent.
 fn certify_regularization_vertex_successors(
     successors: &mut [Option<usize>],
     incoming: &[usize],
@@ -6983,29 +7036,33 @@ fn certify_regularization_vertex_successors(
     face_sector_successors: &[Option<usize>],
     transverse_successors: &[Option<usize>],
     authored_successors: &[Option<usize>],
-) {
+) -> Classification<()> {
     if incoming.len() != outgoing.len() {
-        return;
+        return Classification::Decided(());
     }
-    let mut claimed = Vec::with_capacity(outgoing.len());
+    let mut claimed = decided!(crate::storage::workspace(outgoing.len()));
+    let mut candidates = decided!(crate::storage::workspace(incoming.len()));
+    decided!(crate::policy::decided_after_work(()));
     for source in [
         face_sector_successors,
         transverse_successors,
         authored_successors,
     ] {
-        let candidates = incoming
-            .iter()
-            .copied()
-            .filter(|&edge| successors.get(edge).is_some_and(Option::is_none))
-            .filter_map(|edge| {
-                source
-                    .get(edge)
-                    .copied()
-                    .flatten()
-                    .filter(|target| outgoing.contains(target) && !claimed.contains(target))
-                    .map(|target| (edge, target))
-            })
-            .collect::<Vec<_>>();
+        candidates.clear();
+        candidates.extend(
+            incoming
+                .iter()
+                .copied()
+                .filter(|&edge| successors.get(edge).is_some_and(Option::is_none))
+                .filter_map(|edge| {
+                    source
+                        .get(edge)
+                        .copied()
+                        .flatten()
+                        .filter(|target| outgoing.contains(target) && !claimed.contains(target))
+                        .map(|target| (edge, target))
+                }),
+        );
         for &(edge, target) in &candidates {
             if candidates
                 .iter()
@@ -7018,19 +7075,19 @@ fn certify_regularization_vertex_successors(
             }
         }
     }
-    let unmatched_incoming = incoming
+    let mut unmatched_incoming = incoming
         .iter()
         .copied()
-        .filter(|&edge| successors.get(edge).is_some_and(Option::is_none))
-        .collect::<Vec<_>>();
-    let unmatched_outgoing = outgoing
+        .filter(|&edge| successors.get(edge).is_some_and(Option::is_none));
+    let mut unmatched_outgoing = outgoing
         .iter()
         .copied()
-        .filter(|target| !claimed.contains(target))
-        .collect::<Vec<_>>();
-    if let ([incoming], [outgoing]) = (unmatched_incoming.as_slice(), unmatched_outgoing.as_slice())
+        .filter(|target| !claimed.contains(target));
+    if let (Some(edge), Some(target)) = (unmatched_incoming.next(), unmatched_outgoing.next())
+        && unmatched_incoming.next().is_none()
+        && unmatched_outgoing.next().is_none()
     {
-        successors[*incoming] = Some(*outgoing);
+        successors[edge] = Some(target);
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
@@ -7038,6 +7095,7 @@ fn certify_regularization_vertex_successors(
             "forced-bijection",
         );
     }
+    Classification::Decided(())
 }
 
 /// Verify uniqueness before completing any missing vertex links.
@@ -7050,13 +7108,16 @@ mod regularization_successor_tests {
     #[test]
     fn face_sector_claim_forces_the_unmaterialized_complement() {
         let mut successors = vec![None; 4];
-        certify_regularization_vertex_successors(
-            &mut successors,
-            &[0, 1],
-            &[2, 3],
-            &[Some(2), None, None, None],
-            &[Some(2), Some(2), None, None],
-            &[None; 4],
+        assert_eq!(
+            certify_regularization_vertex_successors(
+                &mut successors,
+                &[0, 1],
+                &[2, 3],
+                &[Some(2), None, None, None],
+                &[Some(2), Some(2), None, None],
+                &[None; 4],
+            ),
+            super::Classification::Decided(())
         );
         assert_eq!(successors, vec![Some(2), Some(3), None, None]);
     }
@@ -7065,13 +7126,16 @@ mod regularization_successor_tests {
     #[test]
     fn colliding_contact_claims_remain_unselected() {
         let mut successors = vec![None; 4];
-        certify_regularization_vertex_successors(
-            &mut successors,
-            &[0, 1],
-            &[2, 3],
-            &[None; 4],
-            &[Some(2), Some(2), None, None],
-            &[None; 4],
+        assert_eq!(
+            certify_regularization_vertex_successors(
+                &mut successors,
+                &[0, 1],
+                &[2, 3],
+                &[None; 4],
+                &[Some(2), Some(2), None, None],
+                &[None; 4],
+            ),
+            super::Classification::Decided(())
         );
         assert_eq!(successors, vec![None; 4]);
     }
@@ -7169,28 +7233,27 @@ fn certify_nontransverse_regularization_authored_continuity(
 }
 
 /// Index outgoing edge positions by known vertex, preserving graph order.
-/// When a contact map is supplied, index only its keys.
+/// A refused table or bucket invalidates the entire index.
 fn arrangement_starts_by_vertex(
     graph: &BezierArrangementGraph2,
-    selected_vertices: Option<&HashMap<usize, TransitionContactCandidate>>,
-) -> HashMap<usize, Vec<usize>> {
-    let mut starts_by_vertex = HashMap::<usize, Vec<usize>>::new();
+) -> Classification<HashMap<usize, Vec<usize>>> {
+    let mut starts_by_vertex = HashMap::new();
     for (fragment_index, fragment) in graph.fragments().iter().enumerate() {
-        if let Some(vertex) = fragment.start_topology_vertex()
-            && selected_vertices.is_none_or(|vertices| vertices.contains_key(&vertex))
-        {
-            starts_by_vertex
-                .entry(vertex)
-                .or_default()
-                .push(fragment_index);
+        if let Some(vertex) = fragment.start_topology_vertex() {
+            decided!(push_endpoint_index(
+                &mut starts_by_vertex,
+                vertex,
+                fragment_index
+            ));
         }
     }
-    starts_by_vertex
+    Classification::Decided(starts_by_vertex)
 }
 
 /// Choose between exactly two outgoing edges at a signed crossing. A self-crossing
 /// can return to the incoming piece through its other visit. Leave the entry
 /// empty when incidence, crossing orientation or turn preference is missing.
+/// Reserve one slot per fragment before asking for any crossing signs.
 fn certified_transverse_successors(
     graph: &BezierArrangementGraph2,
     directions: &[BooleanArrangementFragmentDirection],
@@ -7198,47 +7261,51 @@ fn certified_transverse_successors(
     starts_by_vertex: &HashMap<usize, Vec<usize>>,
     filled_left_faces: bool,
     mut crossing_is_positive: impl FnMut(&TransitionContactCandidate, usize) -> Option<bool>,
-) -> Vec<Option<usize>> {
-    graph
-        .fragments()
-        .iter()
-        .enumerate()
-        .map(|(current_index, current)| {
-            let vertex = current.end_topology_vertex()?;
-            let contact = contacts.get(&vertex)?;
-            let crossing_is_positive = crossing_is_positive(contact, vertex)?;
-            let retain_current = contact.first_carrier == contact.second_carrier;
-            let mut candidates = starts_by_vertex
-                .get(&vertex)?
-                .iter()
-                .copied()
-                .filter(|candidate_index| retain_current || *candidate_index != current_index);
-            let first_index = candidates.next()?;
-            let second_index = candidates.next()?;
-            if candidates.next().is_some() {
-                return None;
-            }
-            let current =
-                certified_contact_direction(*directions.get(current_index)?, false, contact)?;
-            let first = certified_contact_direction(*directions.get(first_index)?, true, contact)?;
-            let second =
-                certified_contact_direction(*directions.get(second_index)?, true, contact)?;
-            certified_turn_preference(
-                current,
-                first,
-                second,
-                crossing_is_positive,
-                filled_left_faces,
-            )
-            .map(|first_before_second| {
-                if first_before_second {
-                    first_index
-                } else {
-                    second_index
+) -> Classification<Vec<Option<usize>>> {
+    let mut successors = decided!(crate::storage::workspace(graph.len()));
+    successors.extend(
+        graph
+            .fragments()
+            .iter()
+            .enumerate()
+            .map(|(current_index, current)| {
+                let vertex = current.end_topology_vertex()?;
+                let contact = contacts.get(&vertex)?;
+                let crossing_is_positive = crossing_is_positive(contact, vertex)?;
+                let retain_current = contact.first_carrier == contact.second_carrier;
+                let mut candidates = starts_by_vertex
+                    .get(&vertex)?
+                    .iter()
+                    .copied()
+                    .filter(|candidate_index| retain_current || *candidate_index != current_index);
+                let first_index = candidates.next()?;
+                let second_index = candidates.next()?;
+                if candidates.next().is_some() {
+                    return None;
                 }
-            })
-        })
-        .collect()
+                let current =
+                    certified_contact_direction(*directions.get(current_index)?, false, contact)?;
+                let first =
+                    certified_contact_direction(*directions.get(first_index)?, true, contact)?;
+                let second =
+                    certified_contact_direction(*directions.get(second_index)?, true, contact)?;
+                certified_turn_preference(
+                    current,
+                    first,
+                    second,
+                    crossing_is_positive,
+                    filled_left_faces,
+                )
+                .map(|first_before_second| {
+                    if first_before_second {
+                        first_index
+                    } else {
+                        second_index
+                    }
+                })
+            }),
+    );
+    Classification::Decided(successors)
 }
 
 /// Identify the oriented visit on the requested edge end. A self-contact

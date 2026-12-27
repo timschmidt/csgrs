@@ -481,8 +481,8 @@ struct RetainedEndpointStartIndex {
 }
 
 /// Append in fragment order. Only a new key can require another table slot.
-/// A failed bucket allocation discards the still-private start index.
-fn push_start_index<K: Eq + std::hash::Hash>(
+/// Used for starts and ends. On refusal the caller must drop the partial index.
+pub(crate) fn push_endpoint_index<K: Eq + std::hash::Hash>(
     buckets: &mut HashMap<K, Vec<usize>>,
     key: K,
     fragment: usize,
@@ -500,7 +500,7 @@ impl RetainedEndpointStartIndex {
         let mut index = Self::default();
         for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
             let (exact, unkeyed) = if let Some(vertex) = endpoint.start_topology_vertex {
-                decided!(push_start_index(
+                decided!(push_endpoint_index(
                     &mut index.by_vertex,
                     vertex,
                     endpoint_index
@@ -517,7 +517,7 @@ impl RetainedEndpointStartIndex {
                 .as_ref()
                 .and_then(exact_retained_endpoint_key)
             {
-                Some(key) => decided!(push_start_index(exact, key, endpoint_index)),
+                Some(key) => decided!(push_endpoint_index(exact, key, endpoint_index)),
                 None => decided!(storage::push(unkeyed, endpoint_index)),
             }
         }

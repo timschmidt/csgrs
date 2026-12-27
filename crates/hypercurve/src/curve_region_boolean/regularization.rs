@@ -34,20 +34,6 @@ pub(super) fn regularization_counts(
     Ok((edges, edges.checked_mul(2).ok_or_else(index_overflow)?))
 }
 
-/// Reserve all slots before repeating a scalar, absent value or empty row.
-/// The initial value must clone without allocating.
-fn filled<T: Clone>(len: usize, value: T) -> ExactCurveResult<Vec<T>> {
-    let mut slots = boolean_workspace(len)?;
-    slots.resize(len, value);
-    Ok(slots)
-}
-
-/// Append an arrangement entry whose total count depends on local incidence.
-/// A refused growth discards the in-progress selection at the caller.
-fn append<T>(row: &mut Vec<T>, value: T) -> ExactCurveResult<()> {
-    ExactCurveError::decided(CurveOperation2::Boolean, crate::storage::push(row, value))
-}
-
 /// Reserve a complete run of equal-winding sector links before copying it.
 fn append_links(links: &mut Vec<(usize, usize)>, pairs: &[(usize, usize)]) -> ExactCurveResult<()> {
     ExactCurveError::decided(

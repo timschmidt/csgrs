@@ -8313,7 +8313,16 @@ fn nontransverse_point_touch_certifies_authored_loop_successors() {
             })
             .collect();
         let graph = BezierArrangementGraph2::from_certified_fragments(fragments);
-        let starts_by_vertex = arrangement_starts_by_vertex(&graph, None);
+        // Both the vertex table and its first bucket must be fallible.
+        for skip in 0..2 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, skip, || arrangement_starts_by_vertex(
+                    &graph
+                )),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+            );
+        }
+        let starts_by_vertex = decided(arrangement_starts_by_vertex(&graph));
         let mut successors = vec![None; graph.len()];
         certify_nontransverse_authored_continuity(
             &mut successors,
@@ -8861,7 +8870,14 @@ fn tangent_successors_require_live_work() {
             );
             assert_eq!(successors, [None; 4]);
         });
-        decided(check(&mut successors));
+        check_successor_retry(
+            &policy,
+            &mut successors,
+            2,
+            check,
+            "retained-curve-tangent",
+            2,
+        );
         assert_eq!(successors, [Some(2), Some(3), None, None]);
     }
 }
@@ -8899,6 +8915,14 @@ fn prepared_xor_preserves_work_refusal() {
                 if blocker.operation() == CurveOperation2::Boolean
                     && blocker.reason() == UncertaintyReason::BudgetExhausted));
         });
+        // Six splits per square survive in the symmetric difference.
+        assert_eq!(
+            crate::storage::with_refused_workspace(12, 0, query).unwrap_err(),
+            ExactCurveError::blocked_unattributed(
+                CurveOperation2::Boolean,
+                UncertaintyReason::StorageUnavailable,
+            )
+        );
         let region = query().unwrap();
         assert!(region.has_regularized_filled_left_topology(&policy));
         assert_eq!(region.len(), 2);
@@ -9369,10 +9393,11 @@ fn empty_result_construction_does_not_invent_a_line() {
 }
 
 thread_local! {
-    /// Supply one raw pair result before the region consumers interpret it.
+    /// Supply a contact-free pair result with the given blockers. An empty
+    /// vector models replay missing a constructed endpoint.
     /// The next discovery runs the normal kernels on the same context.
-    pub(super) static INJECTED_PAIR_BLOCKERS: std::cell::Cell<Vec<RegionPairBlocker>> =
-        const { std::cell::Cell::new(Vec::new()) };
+    pub(super) static INJECTED_PAIR_BLOCKERS: std::cell::Cell<Option<Vec<RegionPairBlocker>>> =
+        const { std::cell::Cell::new(None) };
 
     /// Refuse the next probe intersection only. A later direction can then
     /// decide, exposing any retry that silently discards the first refusal.
@@ -9396,8 +9421,10 @@ fn pair_resource_refusal_precedes_partial_region_evidence() {
         ] {
             let failed = context.blocked_pair(pair, reason);
             let inject = || {
-                INJECTED_PAIR_BLOCKERS
-                    .set(vec![order.clone(), RegionPairBlocker::Uncertain(reason)])
+                INJECTED_PAIR_BLOCKERS.set(Some(vec![
+                    order.clone(),
+                    RegionPairBlocker::Uncertain(reason),
+                ]))
             };
             inject();
             assert_eq!(context.build_intersection_evidence().unwrap_err(), failed);
@@ -9407,7 +9434,7 @@ fn pair_resource_refusal_precedes_partial_region_evidence() {
             assert!(retry.is_complete());
             assert_eq!(retry.overlaps().len(), 4);
         }
-        INJECTED_PAIR_BLOCKERS.set(vec![order]);
+        INJECTED_PAIR_BLOCKERS.set(Some(vec![order]));
         let incomplete = context.build_intersection_evidence().unwrap();
         assert!(!incomplete.is_complete());
         assert_eq!(
@@ -10757,9 +10784,9 @@ fn boundary_report_storage_retry() {
         let context = CurveRegionBooleanContext::try_new(&first, &second, &policy).unwrap();
         let report = || context.build_intersection_evidence();
         assert_eq!(with_refused_workspace(8, 0, report).unwrap_err(), refused);
-        INJECTED_PAIR_BLOCKERS.set(vec![RegionPairBlocker::Uncertain(
+        INJECTED_PAIR_BLOCKERS.set(Some(vec![RegionPairBlocker::Uncertain(
             UncertaintyReason::Ordering,
-        )]);
+        )]));
         assert_eq!(
             with_refused_workspace(1, 0, report).unwrap_err(),
             context.blocked_pair(&context.data.pairs[0], storage)
@@ -11419,4 +11446,180 @@ fn boundary_probe_missing_corner_loop() {
             ),
         );
     }
+}
+
+/// The vertical axis enters the selected-field rectangle at (0,0).
+/// Its retained intersection with the bottom support determines the jump
+/// even if the finite replay omits the constructed endpoint.
+#[test]
+fn boundary_probe_constructed_winding_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = probe_with_disjoint_loops(
+            &selected_field_algebraic_chord_rectangle(&policy),
+            [(20, 0), (24, 0), (28, 0), (32, 0), (36, 0), (40, 0)],
+        );
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let axis = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(0, -2).into(), pt!(0, 2).into(), &policy)
+                .unwrap(),
+        );
+        let report = context
+            .intersect_algebraic_probe_boundary(axis, None)
+            .unwrap();
+        assert!(report.is_complete());
+        assert_eq!(report.contacts().len(), 2);
+        let contact = report
+            .contacts()
+            .iter()
+            .find(|c| c.second().carrier_index() == 1)
+            .unwrap();
+        let point = contact.point().unwrap();
+        assert!(matches!(
+            point,
+            CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
+        ));
+        let query =
+            || context.regularized_fragment_decision_by_boundary_probe(0, point.clone(), None);
+        check_probe_winding_retry(
+            &policy,
+            2,
+            (
+                "curve-region-regularization-chord-side",
+                "retained-endpoint-winding-probe",
+            ),
+            query,
+        );
+        check_probe_winding_retry(
+            &policy,
+            2,
+            (
+                "curve-region-regularization-chord-side",
+                "retained-constructed-endpoint-winding-probe",
+            ),
+            || {
+                INJECTED_PAIR_BLOCKERS.set(Some(Vec::new()));
+                let decision = query();
+                assert!(INJECTED_PAIR_BLOCKERS.take().is_none());
+                decision
+            },
+        );
+    }
+}
+
+/// A vertex with three separate sources of evidence needs scratch space
+/// before even the first unambiguous link can be committed.
+#[test]
+fn regularization_vertex_stages_claims_before_publication() {
+    let resolve = |slots: &mut [Option<usize>]| {
+        certify_regularization_vertex_successors(
+            slots,
+            &[0, 1, 2],
+            &[3, 4, 5],
+            &[Some(3), None, None],
+            &[Some(4), Some(4), None],
+            &[None, None, Some(5)],
+        )
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut successors = [None; 6];
+        check_successor_retry(&policy, &mut successors, 3, resolve, "forced-bijection", 0);
+        assert_eq!(successors, [Some(3), Some(4), Some(5), None, None, None]);
+    }
+}
+
+/// Refuse either scratch row and cancel at the second reservation.
+/// Only the fresh retry may publish links or record a successful dispatch.
+fn check_successor_retry(
+    policy: &CurveContext,
+    successors: &mut [Option<usize>],
+    count: usize,
+    resolve: impl Fn(&mut [Option<usize>]) -> Classification<()>,
+    _path: &str,
+    _expected: u64,
+) {
+    for skip in 0..2 {
+        assert_eq!(
+            crate::storage::with_refused_workspace(count, skip, || resolve(successors)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert!(successors.iter().all(Option::is_none));
+    }
+    let token = crate::CancellationToken::new();
+    let attempt = crate::evaluate_with_cancellable_budget(
+        policy.predicate_policy(),
+        crate::WorkBudget::UNLIMITED,
+        &token,
+        || {
+            let result = crate::storage::interrupt_workspace(count, 1, Some(token.clone()), || {
+                resolve(successors)
+            });
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert!(successors.iter().all(Option::is_none));
+        },
+    );
+    assert_eq!(
+        attempt.result.unwrap_err().kind(),
+        crate::WorkKind::Cancellation
+    );
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace as trace;
+        trace::reset();
+        trace::with_recording(|| decided(resolve(successors)));
+        assert_eq!(
+            trace::take_trace().path_count("hypercurve", "regularization-successor", _path),
+            _expected
+        );
+    }
+    #[cfg(not(feature = "dispatch-trace"))]
+    decided(resolve(successors));
+}
+
+/// Discarding edge 1 shifts the output indices. Only the link to
+/// retained edge 4 survives. Check both reservations and malformed IDs.
+#[test]
+fn regularization_retained_successor_map_preserves_open_slots() {
+    use RegionFragmentAction::{Discard, Keep, KeepReversed};
+    let mut selection = RegularizedFragmentSelection {
+        actions: vec![vec![Keep, Discard, Keep, KeepReversed, Keep]],
+        successor_edge_ids: vec![4, 0, 1, NO_REGULARIZED_EDGE, AMBIGUOUS_REGULARIZED_EDGE],
+    };
+    let retained = [0, 2, 3, 4];
+    for len in [5, 4] {
+        assert_eq!(
+            crate::storage::with_refused_workspace(len, 0, || selection
+                .retained_successors(&retained))
+            .unwrap_err(),
+            ExactCurveError::blocked_unattributed(
+                CurveOperation2::Boolean,
+                UncertaintyReason::StorageUnavailable
+            )
+        );
+    }
+    assert_eq!(
+        selection.retained_successors(&retained).unwrap(),
+        [Some(3), None, None, None]
+    );
+    for invalid in [[0, 0], [0, 5]] {
+        assert!(matches!(
+            selection.retained_successors(&invalid),
+            Err(ExactCurveError::Invalid {
+                operation: CurveOperation2::Arrangement,
+                family: None,
+                cause: CurveError::Topology(_)
+            })
+        ));
+    }
+    selection.successor_edge_ids[0] = 5;
+    assert!(matches!(
+        selection.retained_successors(&retained),
+        Err(ExactCurveError::Invalid {
+            operation: CurveOperation2::Arrangement,
+            family: None,
+            cause: CurveError::Topology(_)
+        })
+    ));
 }

@@ -3443,14 +3443,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// can mean no additional cut is needed.
     fn discover_pair(&self, pair: &RegionCarrierPair) -> ExactCurveResult<RegionPairResult> {
         #[cfg(test)]
-        {
-            let blockers = certified_successor_tests::INJECTED_PAIR_BLOCKERS.take();
-            if !blockers.is_empty() {
-                return Ok(RegionPairResult {
-                    blockers,
-                    ..RegionPairResult::empty()
-                });
-            }
+        if let Some(blockers) = certified_successor_tests::INJECTED_PAIR_BLOCKERS.take() {
+            return Ok(RegionPairResult {
+                blockers,
+                ..RegionPairResult::empty()
+            });
         }
         let first = &self.data.carriers[pair.first_carrier_index];
         let second = &self.data.carriers[pair.second_carrier_index];
