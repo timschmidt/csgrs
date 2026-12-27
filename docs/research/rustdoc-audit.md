@@ -64351,6 +64351,83 @@ Local evidence branch `rustdoc-bernstein-work-20261227` at
 `docs/evidence/2026-12-27-bernstein-work`
 (76 files, 648,483 bytes, digest `1394dd1ad65b0038aba339ae4659ebde9826267da8373cfba647db147631f2a2`).
 
+## Bernstein subdivision storage (27 December 2026)
+
+**P6, P8, P10, P11, P14, P19, P35–P37.** On `afa8b5955`,
+isolated processes aborted on refusal of the real and integer
+child rows, the output vector and the rational interval filter's
+reference row. At depth 512 the repeated root of (3x−1)² on
+[0,1] overflowed a 256 KiB thread stack.
+
+Reviewed [row subdivision](../../crates/hypersolve/src/root_isolation.rs)
+from the batch through the control split, traversal, first-visit
+witness check and report. The active equality count fixes the
+outer reservation. A refused batch returns an error before the
+first proof. Inside a row, a refused control, pending node or
+output reservation discards the prefix. The right siblings form
+a heap stack with at most one deferred node per level. Depth and
+work accounting still apply to each split in left-first order.
+
+Reusing the real parent leaves the shared midpoint intact.
+Clearing a positive common scale preserves variations only if
+the row keeps its original degree and both endpoint slots.
+Checked the shared integer split from the
+[interval sign filter](../../crates/hypersolve/src/real_interval.rs)
+through [fiber exclusion](../../crates/hypercurve/src/bezier_offset/parallel_components.rs).
+Lower and upper controls can have independent positive scales
+because only signs enter the bound. A refusal cannot justify
+another refinement or a projection fallback.
+
+The double root never lands on a dyadic endpoint. Under both
+policies the narrow-stack retry used 512 refinements and retained
+512 empty open cells and one unresolved leaf straddling ⅓.
+[Allocator regressions](../../crates/hypersolve/tests/tensor_sign_storage.rs)
+cover both child rows, the pending stack, the outer table and
+loss of a later cell after point witnesses. A fresh cubic retry
+returns roots 2, 1 and 3 in discovery order. The
+[fiber test](../../crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs)
+refuses both the local bound table and the solver stack, then
+certifies 6(t−½)² + ½ on the closed unit interval.
+
+Checked the [benchmark](../../crates/hypersolve/benches/certification.rs)
+and both [enclosure](../../crates/hypersolve/tests/real_interval_enclosures.rs)
+and [migration](../../crates/hypersolve/tests/real_interval_migration_contract.rs)
+callers. Passed 729 Hypersolve unit tests, 252 integration tests,
+25 doctests, 55 selected Hypercurve tests, 78 selected release tests,
+82 Rust 1.95 and 77 WASI tests. Expanded registrations matched
+the native library tests and three changed integration targets,
+plus the solver and those three targets on Rust 1.95 and WASI.
+Each of four individual comment omissions exposed exactly its
+own regression.
+
+Public and private Rustdoc checks covered 6,968 Hypersolve and
+13,064 Hypercurve declarations, links, fields, derived methods
+and the new signatures. Test builds covered the library source
+paths omitted by ordinary builds. Direct nightly `cargo rustdoc
+--bench certification` omitted development dependencies. Running
+Rustdoc with the bench check's actual dependencies passed the
+item and field checks and all 129 page link checks. Formatting and all-target
+Clippy passed for both crates. Downstream checks through csgrs
+passed with existing unused dependency warnings for `csgrs-wasm-docs`
+and `doc-image-embed`. Refreshed 212 interval candidates. The
+source scan found 100,995 literal descriptions in 102,775
+declarations, 1,777 inner module descriptions, three README
+inclusions and all 1,253 local descriptions. The owner waived
+the full workflow matrix.
+
+The [cost record](feature-tradeoffs.md#bernstein-subdivision-storage-27-december-2026)
+separates completed and depth-limited controls. The interval filter
+retains its own depth and visit cutoffs. The root work counter
+does not bound that filter, integer growth or scalar allocations.
+The later exact fiber fallback still uses allocating polynomial
+sums and scales. These are partial source reviews. Whole-file
+and configuration coverage remain open.
+
+Local evidence branch `rustdoc-bernstein-storage-20261227` at
+`75235c714135ea30f30af9181b4c3758df79e26a` retains
+`docs/evidence/2026-12-27-bernstein-storage`
+(90 files, 853,450 bytes, digest `9af343b9bf44e8db08fc1b4266ea994b82c8b64bfc5ce0cb75b8fdc42af44117`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64376,10 +64453,10 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [Bernstein subdivision](#bernstein-subdivision-work-27-december-2026)
-into control and terminal buffer reservation, including shared
-integer splits and point deduplication. Review the recursive stack
-bounds separately. Check retained evidence clones, optional sign
+Follow [Bernstein subdivision storage](#bernstein-subdivision-storage-27-december-2026)
+into polynomial sums and scales in the exact fiber fallback,
+the sign filter's separate work limits and the cost of repeated
+endpoint searches. Check retained evidence clones, optional sign
 and basis queries, and the rational witness replacement copy for
 line contacts.
 Inspect polynomial sections for the remaining gradient, product and

@@ -1530,3 +1530,37 @@ fn axis_division_storage_repeated_factor_sign() {
         assert_eq!(specialize(), Classification::Decided(RealSign::Positive));
     }
 }
+
+/// The Bernstein controls [2, −1, 2] certify a positive fiber after
+/// one split. Neither local interval storage nor a refused solver
+/// stack permits the certificate to fall through to projection.
+#[test]
+fn fiber_exclusion_bernstein_storage_retry() {
+    let query = polynomial(&[&[2, -6, 6]]);
+    let root = BezierAlgebraicParameter2::try_isolate(
+        BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 2.into()])
+            .unwrap(),
+        BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+    )
+    .unwrap();
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let excludes =
+            || bivariate_fiber_has_strict_sign_certificate(&query, &root, &range, &policy).unwrap();
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<[HyperRational; 2], _>(3, excludes),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        // The final matching layout holds the solver's pending pairs of
+        // integer control rows and their subdivision depths.
+        let count = matching_rows::<([Vec<num::BigInt>; 2], u8)>(4, || {
+            assert_eq!(excludes(), Classification::Decided(true));
+        });
+        assert!(count > 0);
+        assert_eq!(
+            refuse_matching_row::<([Vec<num::BigInt>; 2], u8), _>(4, count - 1, excludes),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(excludes(), Classification::Decided(true));
+    }
+}

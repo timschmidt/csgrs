@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Bernstein storage failures (2026-12-27)
+
+`subdivide_bernstein_univariate_polynomial_interval_roots` returns
+`Result<Vec<BernsteinSubdivisionReport>, TryReserveError>`. Handle
+the batch reservation before reading any rows. Within a successful
+batch, check each report. `StorageUnavailable` discards the entire
+partition for that row, including any point witnesses. Other rows
+retain their own outcomes. The single-expression entry point still
+returns one report directly.
+
+`rational_interval_bernstein_strict_sign` returns
+`Result<Option<RealSign>, TryReserveError>`. Only `Ok(Some(sign))`
+certifies a strict sign. On `Ok(None)`, a caller may try a stronger
+proof. Propagate `Err` as a storage failure. Hypercurve does this
+before considering further selected-fiber refinement.
+
 ## Bernstein subdivision work (2026-12-27)
 
 Handle `BernsteinSubdivisionStatus::BudgetExhausted` on the

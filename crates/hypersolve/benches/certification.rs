@@ -7756,7 +7756,8 @@ fn certification(c: &mut Criterion) {
             policy: hyperlimit::PredicatePolicy::APPROXIMATE_512,
             max_depth: 8,
         },
-    );
+    )
+    .expect("subdivision report slots");
     assert_eq!(subdivision.len(), 16);
     assert!(subdivision.iter().all(|report| {
         report.status == hypersolve::BernsteinSubdivisionStatus::Completed
@@ -7779,6 +7780,7 @@ fn certification(c: &mut Criterion) {
                         max_depth: 8,
                     },
                 )
+                .expect("subdivision report slots")
             })
         },
     );

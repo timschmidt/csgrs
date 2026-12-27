@@ -2,6 +2,8 @@
 
 ## [0.4.0] - Unreleased
 
+- A Bézier fiber exclusion proof reports `StorageUnavailable` when
+  it cannot reserve the rational Bernstein controls or split buffers.
 - Bézier chord speeds, parallel points and semicircle contacts
   propagate a denied signed square-root proof as `BudgetExhausted`.
 - Bézier parameter ordering and arithmetic relation checks preserve

@@ -5,6 +5,7 @@
 //! the consuming predicate, never to interval arithmetic.
 
 use std::cmp::Ordering;
+use std::collections::TryReserveError;
 
 use hyperreal::{Rational as HyperRational, Real, RealSign, ZeroKnowledge};
 use num::bigint::Sign;
@@ -357,50 +358,58 @@ impl RealInterval {
 
 /// Certifies one strict sign of a polynomial whose Bernstein controls are
 /// rational intervals `[lower, upper]`, by bounded de Casteljau subdivision.
-/// Returns `None` for an empty control net, reversed bounds, or failure to
+/// Returns `Ok(None)` for an empty control net, reversed bounds, or failure to
 /// certify a single sign. Subdivision stops at an unresolved node at depth
 /// ten or after at least 256 visited nodes. These cutoffs apply to subdivision,
-/// with no bound here on integer coefficient size.
+/// independently of the root refinement counter. A failed row or stack
+/// reservation returns [`TryReserveError`]. The size and internal
+/// allocations of individual integers remain unbounded here.
 pub fn rational_interval_bernstein_strict_sign(
     controls: Vec<[HyperRational; 2]>,
-) -> Option<RealSign> {
+) -> Result<Option<RealSign>, TryReserveError> {
+    use crate::integer_interpolation::reserved_row;
     use crate::root_isolation::midpoint_subdivide_integer_bernstein;
 
     if controls.iter().any(|[lower, upper]| lower > upper) {
-        return None;
+        return Ok(None);
     }
     // Preserve the cheap convex-hull certificate before clearing denominators.
     if strict_bernstein_bound(controls.iter().map(|control| control[0].sign()), Sign::Plus) {
-        return Some(RealSign::Positive);
+        return Ok(Some(RealSign::Positive));
     }
     if strict_bernstein_bound(
         controls.iter().map(|control| control[1].sign()),
         Sign::Minus,
     ) {
-        return Some(RealSign::Negative);
+        return Ok(Some(RealSign::Negative));
     }
-    let first = controls.first()?;
-    let last = controls.last()?;
+    let (Some(first), Some(last)) = (controls.first(), controls.last()) else {
+        return Ok(None);
+    };
     let positive_endpoints = first[0].sign() == Sign::Plus && last[0].sign() == Sign::Plus;
     let negative_endpoints = first[1].sign() == Sign::Minus && last[1].sign() == Sign::Minus;
     // Subdivision preserves both outer endpoint intervals. A uniform strict
     // sign needs both of those intervals to certify it.
     if !positive_endpoints && !negative_endpoints {
-        return None;
+        return Ok(None);
     }
 
     // Midpoint subdivision is linear and the tests compare each bound with
     // zero. Clear each bound's denominators once. The integer midpoint helper
     // keeps every child vector under one positive scale, so lower and upper
     // signs are the same as in the rational interval tableau.
-    let integer_bounds = [0, 1].map(|bound| {
-        let values = controls
-            .iter()
-            .map(|control| &control[bound])
-            .collect::<Vec<_>>();
-        HyperRational::primitive_bigint_ratio(&values)
-    });
-    let mut pending = vec![(integer_bounds, 0_u8)];
+    let mut integer_bounds = [Vec::new(), Vec::new()];
+    let mut values = reserved_row(controls.len())?;
+    for (bound, integers) in integer_bounds.iter_mut().enumerate() {
+        values.clear();
+        values.extend(controls.iter().map(|control| &control[bound]));
+        HyperRational::write_primitive_bigint_ratio(&values, integers)?;
+    }
+    drop(values);
+    drop(controls);
+    let mut pending = Vec::new();
+    pending.try_reserve(1)?;
+    pending.push((integer_bounds, 0_u8));
     let mut certified_sign = None;
     let mut visited = 0_usize;
     while let Some(([lower, upper], depth)) = pending.pop() {
@@ -415,22 +424,27 @@ pub fn rational_interval_bernstein_strict_sign(
             };
         if let Some(segment_sign) = segment_sign {
             match certified_sign {
-                Some(previous) if previous != segment_sign => return None,
+                Some(previous) if previous != segment_sign => return Ok(None),
                 Some(_) => {}
                 None => certified_sign = Some(segment_sign),
             }
             continue;
         }
         if depth == 10 || visited >= 256 {
-            return None;
+            return Ok(None);
         }
 
-        let (lower_left, lower_right) = midpoint_subdivide_integer_bernstein(lower)?;
-        let (upper_left, upper_right) = midpoint_subdivide_integer_bernstein(upper)?;
+        pending.try_reserve(2)?;
+        let Some((lower_left, lower_right)) = midpoint_subdivide_integer_bernstein(lower)? else {
+            return Ok(None);
+        };
+        let Some((upper_left, upper_right)) = midpoint_subdivide_integer_bernstein(upper)? else {
+            return Ok(None);
+        };
         pending.push(([lower_right, upper_right], depth + 1));
         pending.push(([lower_left, upper_left], depth + 1));
     }
-    certified_sign
+    Ok(certified_sign)
 }
 
 /// Test for strict endpoint signs and compatible weak interior signs. Bernstein

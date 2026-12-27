@@ -482,7 +482,10 @@ fn reversed_bernstein_control_bounds_cannot_certify_a_sign() {
         vec![[h(1, 1), h(2, 1)], [h(3, 2), h(4, 3)], [h(2, 1), h(2, 1)]],
         vec![[h(-1, 1), h(-2, 1)], [h(-3, 1), h(-3, 1)]],
     ] {
-        assert_eq!(rational_interval_bernstein_strict_sign(bounds), None);
+        assert_eq!(
+            rational_interval_bernstein_strict_sign(bounds).expect("Bernstein sign storage"),
+            None
+        );
     }
 }
 
@@ -496,11 +499,13 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(1, 1)),
             point(h(2, 1)),
             point(h(1, 2))
-        ])),
+        ]))
+        .expect("Bernstein sign storage"),
         Some(RealSign::Positive)
     );
     assert_eq!(
-        rational_interval_bernstein_strict_sign(controls(&[(h(-2, 1), h(-1, 1)), point(h(-3, 1))])),
+        rational_interval_bernstein_strict_sign(controls(&[(h(-2, 1), h(-1, 1)), point(h(-3, 1))]))
+            .expect("Bernstein sign storage"),
         Some(RealSign::Negative)
     );
     // (t - 1/2)^2 + 1/16 has a negative middle control but is positive on
@@ -510,7 +515,8 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(5, 16)),
             point(h(-3, 16)),
             point(h(5, 16)),
-        ])),
+        ]))
+        .expect("Bernstein sign storage"),
         Some(RealSign::Positive)
     );
     // -(t - 1/2)^2 - 1/16 is negative throughout.
@@ -519,13 +525,15 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(-5, 16)),
             point(h(3, 16)),
             point(h(-5, 16)),
-        ])),
+        ]))
+        .expect("Bernstein sign storage"),
         Some(RealSign::Negative)
     );
     // t - 1/2 changes sign, (t - 1/2)^2 touches zero, and an interval of
     // controls containing (t - 1/2)^2 cannot be certified either.
     assert_eq!(
-        rational_interval_bernstein_strict_sign(controls(&[point(h(-1, 2)), point(h(1, 2))])),
+        rational_interval_bernstein_strict_sign(controls(&[point(h(-1, 2)), point(h(1, 2))]))
+            .expect("Bernstein sign storage"),
         None
     );
     assert_eq!(
@@ -533,7 +541,8 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             point(h(1, 4)),
             point(h(-1, 4)),
             point(h(1, 4)),
-        ])),
+        ]))
+        .expect("Bernstein sign storage"),
         None
     );
     assert_eq!(
@@ -541,10 +550,14 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
             (h(1, 4), h(1, 2)),
             (h(-1, 2), h(1, 1)),
             (h(1, 4), h(1, 2)),
-        ])),
+        ]))
+        .expect("Bernstein sign storage"),
         None
     );
-    assert_eq!(rational_interval_bernstein_strict_sign(Vec::new()), None);
+    assert_eq!(
+        rational_interval_bernstein_strict_sign(Vec::new()).expect("Bernstein sign storage"),
+        None
+    );
 }
 
 #[test]
@@ -564,7 +577,7 @@ fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
         [lower, upper]
     });
     assert_eq!(
-        rational_interval_bernstein_strict_sign(bounds.to_vec()),
+        rational_interval_bernstein_strict_sign(bounds.to_vec()).expect("Bernstein sign storage"),
         Some(RealSign::Positive)
     );
     assert_eq!(
@@ -573,7 +586,8 @@ fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
                 .into_iter()
                 .map(|[lower, upper]| [-upper, -lower])
                 .collect(),
-        ),
+        )
+        .expect("Bernstein sign storage"),
         Some(RealSign::Negative)
     );
 
@@ -584,13 +598,15 @@ fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
         [lower, upper]
     });
     assert_eq!(
-        rational_interval_bernstein_strict_sign(tangent_bounds.to_vec()),
+        rational_interval_bernstein_strict_sign(tangent_bounds.to_vec())
+            .expect("Bernstein sign storage"),
         None
     );
 
     let endpoint_bounds = [[-scale.clone(), scale], [h(1, 7), h(1, 5)]];
     assert_eq!(
-        rational_interval_bernstein_strict_sign(endpoint_bounds.to_vec()),
+        rational_interval_bernstein_strict_sign(endpoint_bounds.to_vec())
+            .expect("Bernstein sign storage"),
         None
     );
 }

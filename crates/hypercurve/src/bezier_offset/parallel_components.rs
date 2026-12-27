@@ -1353,6 +1353,7 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
     fiber_range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
+    use crate::storage::{collect_exact, copy, push, singleton, workspace};
     use Classification::{Decided, Uncertain};
     if hypersolve::work_budget::exhaustion().is_some() {
         return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
@@ -1379,7 +1380,7 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         }
         // Refine only scheduling bounds. The selected endpoint authorities remain
         // unchanged, and construction decisions retain the caller's policy.
-        let mut endpoints = Vec::with_capacity(2);
+        let mut endpoints = decided!(workspace(2), Ok);
         for endpoint in [fiber_range.start(), fiber_range.end()] {
             endpoints.push(decided!(
                 endpoint.refined_for_finite_envelope(16, policy)?,
@@ -1404,17 +1405,23 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
             .max()
             .unwrap_or_default()
             .saturating_sub(1);
-        let controls_by_retained_power = restricted
-            .coefficients
-            .iter()
-            .map(|row| power_to_bernstein_coefficients(row, fiber_degree))
-            .collect::<CurveResult<Vec<_>>>()?;
-        let mut controls = Vec::with_capacity(fiber_degree + 1);
+        let controls_by_retained_power = decided!(
+            collect_exact(
+                restricted
+                    .coefficients
+                    .iter()
+                    .map(|row| power_to_bernstein_coefficients(row, fiber_degree))
+            )?,
+            Ok
+        );
+        let mut controls = decided!(workspace(fiber_degree + 1), Ok);
         for fiber_index in 0..=fiber_degree {
-            let coefficient = controls_by_retained_power
-                .iter()
-                .map(|row| row[fiber_index].clone())
-                .collect::<Vec<_>>();
+            let mut coefficient = decided!(workspace(controls_by_retained_power.len()), Ok);
+            coefficient.extend(
+                controls_by_retained_power
+                    .iter()
+                    .map(|row| row[fiber_index].clone()),
+            );
             let coefficient = decided!(
                 retained
                     .polynomial()
@@ -1430,23 +1437,28 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         // avoiding one nested algebraic sign/GCD calculation per child control.
         let strict = policy.strict_counterpart();
         let mut interval_refinement = BezierParameterRefinement2::new(&retained_parameter, &strict);
-        for (target_steps, precision) in
+        'refine: for (target_steps, precision) in
             [(8, -64), (16, -128), (32, -256), (64, -512), (128, -1024)]
         {
             let parameter = decided!(interval_refinement.refine_to(target_steps)?, Ok);
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
             }
-            let intervals = controls
-                .iter()
-                .map(|control| {
-                    coefficients_value_interval_on_parameter_interval(control, parameter, precision)
-                })
-                .collect::<CurveResult<Option<Vec<_>>>>()?;
-            if intervals
-                .and_then(rational_interval_bernstein_strict_sign)
-                .is_some()
-            {
+            let mut intervals = decided!(workspace(controls.len()), Ok);
+            for control in &controls {
+                let Some(bounds) = coefficients_value_interval_on_parameter_interval(
+                    control, parameter, precision,
+                )?
+                else {
+                    continue 'refine;
+                };
+                intervals.push(bounds);
+            }
+            let sign = decided!(
+                coefficient_storage(rational_interval_bernstein_strict_sign(intervals)),
+                Ok
+            );
+            if sign.is_some() {
                 return Ok(Decided(true));
             }
         }
@@ -1496,12 +1508,12 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         // Bound the certificate work so genuinely intersecting fibers promptly
         // return to the authoritative projection path.
         let refined_retained_parameter = decided!(refinement.refine_to(64)?, Ok).clone();
-        let mut pending = vec![(controls, 0_u8)];
+        let mut pending = decided!(singleton((controls, 0_u8)), Ok);
         let mut certified_sign = None;
         let mut visited = 0_usize;
         while let Some((controls, depth)) = pending.pop() {
             visited += 1;
-            let mut signs = Vec::with_capacity(controls.len());
+            let mut signs = decided!(workspace(controls.len()), Ok);
             for control in &controls {
                 let sign = if let Some(sign) = strict_coefficients_sign_on_parameter_interval(
                     control,
@@ -1558,22 +1570,22 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
 
             let mut work = controls;
             let degree = work.len().saturating_sub(1);
-            let mut left = Vec::with_capacity(work.len());
-            let mut right = Vec::with_capacity(work.len());
-            left.push(work[0].clone());
-            right.push(work[degree].clone());
+            let mut left = decided!(workspace(work.len()), Ok);
+            let mut right = decided!(workspace(work.len()), Ok);
+            left.push(decided!(copy(&work[0]), Ok));
+            right.push(decided!(copy(&work[degree]), Ok));
             let half = (Real::one() / Real::from(2_i8))?;
             for level in 1..=degree {
                 for index in 0..=degree - level {
                     work[index] =
                         polynomial_scale(&polynomial_add(&work[index], &work[index + 1]), &half);
                 }
-                left.push(work[0].clone());
-                right.push(work[degree - level].clone());
+                left.push(decided!(copy(&work[0]), Ok));
+                right.push(decided!(copy(&work[degree - level]), Ok));
             }
             right.reverse();
-            pending.push((right, depth + 1));
-            pending.push((left, depth + 1));
+            decided!(push(&mut pending, (right, depth + 1)), Ok);
+            decided!(push(&mut pending, (left, depth + 1)), Ok);
         }
         Ok(Decided(certified_sign.is_some()))
     })?;

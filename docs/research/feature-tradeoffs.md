@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bernstein subdivision storage (27 December 2026)
+
+**Keep checked buffers and iterative traversal.** The
+[storage review](rustdoc-audit.md#bernstein-subdivision-storage-27-december-2026)
+reproduced four allocation aborts and a stack overflow on `afa8b5955`.
+A depth-512 double root now returns a depth stop on a 256 KiB
+thread stack. Deferred siblings need up to one heap entry per
+level. Reusing the real parent offset the new stack allocation
+on the quadratic fixture. In 18 paired runs across two policies
+the depth stop and quadratic used the same allocation counts,
+and the cubic needed one extra request. Reports and observed
+comparison and scaling counts matched.
+
+Two pinned pairs of 17 Criterion cases (20 samples each)
+included intentional depth stops and completed partitions.
+Changes in median time ranged from −3.9% to +10.2%. Repeating
+five cases in both orders with 50 samples put the degree-four
+cluster at +0.5% and +2.2% and the repeated-root depth stop at
++1.7% and +3.2%. The linear, spread quadratic and batch cases
+ranged from −2.7% to +1.1%. Revisit pending-node storage if
+deep clusters dominate a downstream workload.
+
+The optimized development benchmark grew from 17,113,096 to
+17,122,288 bytes. Shipped size and peak heap use remain unmeasured.
+
 ### Bernstein subdivision work (27 December 2026)
 
 **Retain the shared split charge.** The [subdivision audit](rustdoc-audit.md#bernstein-subdivision-work-27-december-2026)

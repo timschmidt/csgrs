@@ -1241,6 +1241,7 @@ fn refused_expression_coefficients() {
             Real::from(2),
             Default::default(),
         )
+        .expect("subdivision report slots")
     };
     for skip in 0..2 {
         let failure = refuse_matching_row::<Real, _>(9, skip, isolate);
@@ -8358,5 +8359,132 @@ fn root_isolation_discards_partial_row_only() {
         for (root, value) in retry[1].roots.iter().zip([-1, 1, 2]) {
             support::assert_selects(root, &Real::from(value));
         }
+    }
+}
+
+/// Refuse the active-row table, both real children, the integer tableau,
+/// and output growth after the cubic has already emitted point witnesses.
+/// Each retry must recover the same three roots in first-visit order.
+#[test]
+fn bernstein_storage_partition_retry() {
+    use hypersolve::{
+        BernsteinSubdivisionConfig as Config, BernsteinSubdivisionInterval as Interval,
+        BernsteinSubdivisionReport as Report, BernsteinSubdivisionStatus as Status, Constraint,
+        Expr, Problem, subdivide_bernstein_univariate_polynomial_interval_expr as split,
+        subdivide_bernstein_univariate_polynomial_interval_roots as batch,
+    };
+    let mut problem = Problem::default();
+    let x = Expr::anonymous_symbol(problem.add_variable("x", Real::zero()).into());
+    let quadratic = x.clone().powi(2) - Expr::int(2);
+    let sixth = x.clone().powi(6) - Expr::int(1);
+    let cubic = (x.clone() - Expr::int(1)) * (x.clone() - Expr::int(2)) * (x - Expr::int(3));
+    problem.add_constraint(Constraint::equality("two roots", quadratic.clone()));
+    problem.add_constraint(Constraint::equality("three roots", cubic.clone()));
+    let analysis = problem.analyze();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let config = Config {
+            policy,
+            max_depth: 2,
+        };
+        let rows = || batch(&analysis, Real::zero(), Real::from(4), config);
+        assert!(refuse_row::<Report, _>(2, rows).is_err());
+        let quad = || {
+            split(
+                0,
+                &quadratic,
+                &problem,
+                Real::from(-2),
+                Real::from(2),
+                config,
+            )
+        };
+        let three = || split(1, &cubic, &problem, Real::zero(), Real::from(4), config);
+        let refused = |row: Report, degree| {
+            assert_eq!(row.status, Status::StorageUnavailable);
+            assert_eq!(row.degree, Some(degree));
+            assert!(row.intervals.is_empty());
+        };
+        for later in 0..2 {
+            refused(refuse_row_from_end::<Real, _>(3, later, quad), 2);
+        }
+        refused(refuse_row::<Interval, _>(4, quad), 2);
+        refused(refuse_row::<Interval, _>(4, three), 3);
+        // The first deferred right sibling precedes both the tableau
+        // and the output. It needs more than three terminal slots.
+        let denied = hypersolve::work_budget::with_budget(
+            hypersolve::work_budget::WorkBudget::UNLIMITED,
+            || {
+                SIZE_LIMIT.set(Some(3 * size_of::<Interval>()));
+                let result = three();
+                SIZE_LIMIT.set(None);
+                result
+            },
+        );
+        assert_eq!(denied.usage.refinements, 1);
+        refused(denied.result.unwrap(), 3);
+        // The seven-reference layout for x⁶−1 distinguishes conversion
+        // from scratch allocations for individual small integers.
+        refused(
+            refuse_final_row::<&hyperreal::Rational, _>(7, || {
+                split(2, &sixth, &problem, Real::from(-2), Real::from(2), config)
+            }),
+            6,
+        );
+        // One denominator-cleared parent and two children for each of three splits.
+        for later in 0..7 {
+            refused(refuse_row_from_end::<num::BigInt, _>(4, later, three), 3);
+        }
+        let failed = refuse_row::<Interval, _>(8, rows).unwrap();
+        assert_eq!(failed[0].status, Status::Completed);
+        assert_eq!(failed[0].intervals.len(), 1);
+        refused(failed.into_iter().nth(1).unwrap(), 3);
+        let retry = rows().unwrap();
+        assert_eq!(retry.len(), 2);
+        assert_eq!(retry[1].status, Status::Completed);
+        assert_eq!(retry[1].intervals.len(), 7);
+        assert!(
+            retry[1]
+                .intervals
+                .iter()
+                .filter_map(|cell| cell.exact_root.as_ref())
+                .eq(ints(&[2, 1, 3]).iter())
+        );
+        let retry = quad();
+        assert_eq!(retry.status, Status::Completed);
+        assert_eq!(retry.intervals.len(), 2);
+    }
+}
+
+/// The controls [1, −1/2, 1] give 3(t−1/2)²+1/4. Both bound rows
+/// require one split. Losing either row cannot certify or decline the sign.
+#[test]
+fn bernstein_storage_interval_sign_retry() {
+    use hyperreal::Rational;
+    use hypersolve::real_interval::rational_interval_bernstein_strict_sign as sign;
+    let controls = || {
+        let a = Rational::one();
+        let b = Rational::fraction(-1, 2).unwrap();
+        vec![[a.clone(), a.clone()], [b.clone(), b], [a.clone(), a]]
+    };
+    let bounds = controls();
+    assert!(refuse_row::<&Rational, _>(3, || sign(bounds)).is_err());
+    for skip in 0..6 {
+        let bounds = controls();
+        assert!(refuse_matching_row::<num::BigInt, _>(3, skip, || sign(bounds)).is_err());
+    }
+    let bounds = controls();
+    assert!(refuse_row::<([Vec<num::BigInt>; 2], u8), _>(4, || sign(bounds)).is_err());
+    assert_eq!(sign(controls()).unwrap(), Some(RealSign::Positive));
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        let result = dispatch_trace::with_recording(|| sign(controls()));
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(result.unwrap(), Some(RealSign::Positive));
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            2
+        );
     }
 }

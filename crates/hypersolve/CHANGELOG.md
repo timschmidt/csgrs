@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle the outer reservation error on Bernstein subdivision batches
+  and rational interval sign queries. Subdivision keeps deferred
+  siblings on the heap. A failed row reservation clears its partition
+  and reports `StorageUnavailable`.
 - Bernstein subdivision charges one root-refinement unit per split.
   Handle `BernsteinSubdivisionStatus::BudgetExhausted` separately
   from `DepthLimit`. A work denial leaves no partial partition.
