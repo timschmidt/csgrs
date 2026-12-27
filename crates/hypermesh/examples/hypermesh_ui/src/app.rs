@@ -155,16 +155,16 @@ impl MainApp {
         }
     }
 
-    /// Aim at x = 1/2 with fixed pitch and zoom. Import the animated binary yaw for the display
-    /// projection.
-    fn camera(&self) -> ExactCamera {
-        ExactCamera {
-            yaw: Real::try_from(self.spin as f64).unwrap_or_else(|_| Real::zero()),
-            pitch: Real::try_from(-0.65_f64).expect("finite camera pitch"),
+    /// Aim at x = 1/2 with fixed pitch and zoom. Preserve the animated yaw's
+    /// binary value and propagate a nonfinite angle as an arithmetic error.
+    fn camera(&self) -> hypergraphics::Result<ExactCamera> {
+        Ok(ExactCamera {
+            yaw: Real::try_from(f64::from(self.spin))?,
+            pitch: Real::try_from(-0.65_f64)?,
             zoom: Real::from(6),
             target: point(real_ratio(1, 2), Real::zero(), Real::zero()),
             ..ExactCamera::default()
-        }
+        })
     }
 }
 
@@ -187,7 +187,8 @@ impl eframe::App for MainApp {
     }
 
     /// Advance the display orbit, apply controls and schedule the GL callback for a positive
-    /// viewport and exportable scene. Show solver errors beside the input counts.
+    /// viewport and exportable scene. A projection failure replaces the view
+    /// with a diagnostic and leaves solver statistics and certainty intact.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
@@ -271,13 +272,20 @@ impl eframe::App for MainApp {
             let projection =
                 Viewport::new(0.0, 0.0, f64::from(rect.width()), f64::from(rect.height()))
                     .and_then(|viewport| {
-                        self.camera()
+                        self.camera()?
                             .projection64(viewport, GEOMETRY_CONTEXT.predicate_policy())
                     });
             let projection = match projection {
                 Ok(projection) => projection,
                 Err(error) => {
                     log::warn!("hypergraphics projection failed: {error}");
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        format!("Projection failed — {error}"),
+                        FontId::proportional(18.0),
+                        Color32::from_rgb(255, 178, 178),
+                    );
                     return;
                 }
             };
@@ -1082,6 +1090,42 @@ mod tests {
             show_wireframe: true,
         };
         assert!(!hidden.has_translucent_faces());
+    }
+
+    /// A bad display angle must not draw a different view or invalidate the Boolean result.
+    /// Restoring a finite yaw should resume painting without another solve.
+    #[test]
+    fn invalid_yaw_skips_paint_and_preserves_the_solve() {
+        let ctx = egui::Context::default();
+        let mut app = MainApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let receipt = app.stats.certainty;
+        assert!(receipt.is_some());
+        for yaw in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5] {
+            app.spin = yaw;
+            if yaw.is_finite() {
+                assert_eq!(app.camera().unwrap().yaw, real_ratio(1, 2));
+            } else {
+                assert!(matches!(
+                    app.camera(),
+                    Err(hypergraphics::Error::Arithmetic(_))
+                ));
+            }
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                eframe::App::update(&mut app, ctx, &mut eframe::Frame::_new_kittest());
+            });
+            let paints = output
+                .shapes
+                .iter()
+                .any(|shape| matches!(shape.shape, egui::Shape::Callback(_)));
+            assert_eq!(paints, yaw.is_finite(), "yaw {yaw}");
+            let diagnostic = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.text().contains("Projection failed"))
+            });
+            assert_eq!(diagnostic, !yaw.is_finite());
+            assert!(app.result.is_some());
+            assert_eq!(app.stats.certainty, receipt);
+        }
     }
 
     /// A narrow panel can consume the whole screen before the central viewport is laid out.

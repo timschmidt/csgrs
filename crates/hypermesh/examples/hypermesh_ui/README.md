@@ -25,6 +25,8 @@ trunk serve examples/hypermesh_ui/index.html
 
 The UI and GPU boundaries use finite display coordinates. Hypermesh remains
 the authority for topology, predicates, and Boolean results.
+If the camera projection fails, the viewport shows a diagnostic. The solved
+mesh and its predicate certainty remain available for the next frame.
 
 ## Validation
 
@@ -41,10 +43,12 @@ driver-backed allocation, retry, shutdown and pixel regressions with
 cargo test --locked --manifest-path examples/hypermesh_ui/Cargo.toml -- --include-ignored
 ```
 
-To exercise the built WebGL scene and its startup error path, build with
+If WebGL loses its context, the demo stops drawing and asks you to reload.
+To exercise the built WebGL scene and its error paths, build with
 `trunk build --release --locked --public-url /` in this package, copy
 `../../../demo-support/browser.html` beside `dist/index.html`, and serve `dist` at the root of
-a local HTTP server. Open `/browser.html` in a WebGL-capable browser. It
-reports `PASS` after drawing triangles and observing a separate failed startup.
+a local HTTP server. Open `/browser.html` in a browser with the
+`WEBGL_lose_context` extension. It checks triangle drawing with depth
+storage, startup failures and shutdown after context loss.
 
 This package is `publish = false` and follows Hypermesh's Apache-2.0 license.

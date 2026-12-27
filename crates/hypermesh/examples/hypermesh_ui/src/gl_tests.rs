@@ -193,6 +193,7 @@ fn failed_upload_restores_draw_state_for_the_next_callback() {
         ));
         let projection = app
             .camera()
+            .expect("the initial orbit angle is finite")
             .projection64(
                 Viewport::new(0.0, 0.0, 10.0, 10.0).unwrap(),
                 GEOMETRY_CONTEXT.predicate_policy(),

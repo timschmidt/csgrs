@@ -49,10 +49,12 @@ cargo doc --locked --no-deps --document-private-items
 trunk build --locked --release
 ```
 
-To check startup in a browser, build with `trunk build --locked --release
+If WebGL loses its context, the demo stops drawing and asks you to reload.
+Reloading can discard unsaved edits. To check startup and shutdown in
+a browser, build with `trunk build --locked --release
 --public-url /`, copy `../../../demo-support/browser.html` beside
 `dist/index.html`, and serve `dist` at the root of a local HTTP server.
-Opening `/browser.html` checks a successful WebGL draw and a failed startup
-without a loading overlay.
+Open `/browser.html` in a browser with the `WEBGL_lose_context` extension.
+It checks drawing, startup failures and shutdown after context loss.
 
 This package follows Hypertri's Apache-2.0 license.

@@ -37,6 +37,14 @@ trunk serve index.html
 If Trunk 0.21 rejects `NO_COLOR=1` in the local environment, run the same
 command as `env -u NO_COLOR trunk serve index.html`.
 
+If WebGL loses its context, the demo stops drawing and asks you to reload.
+Reloading can discard unsaved edits. To check this behavior, build with
+`trunk build --locked --release --public-url /`, copy
+`../../../demo-support/browser.html` beside `dist/index.html` and serve
+`dist` at the root of a local HTTP server. Open `/browser.html` in a
+browser with the `WEBGL_lose_context` extension. It checks drawing,
+startup failures and shutdown after context loss.
+
 The repository’s Pages workflow builds the browser app on relevant pushes to
 `main` and publishes it under `/hypercurve/`. [Pages workflow](../../../../.github/workflows/pages.yml)
 

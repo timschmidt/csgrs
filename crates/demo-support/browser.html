@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Geometry demo browser startup checks</title>
+<title>Geometry demo startup and WebGL context loss checks</title>
 <pre id="result">Running</pre>
 <script type="module">
 // Serve this page beside a Trunk-built index.html. Each case starts the real
@@ -14,15 +14,25 @@ async function check(page, name, setup) {
     let finish;
     const observed = new Promise(resolve => { finish = resolve; });
     const receive = event => {
-        if (event.source === frame.contentWindow && event.data === name) finish(true);
+        if (event.source !== frame.contentWindow) return;
+        if (event.data === name) finish(true);
+        if (event.data?.name === name && event.data.error) finish(event.data.error);
     };
     window.addEventListener("message", receive);
     const timer = setTimeout(() => finish(false), 30000);
     try {
-        frame.srcdoc = page.replace("<head>", () =>
-            '<head><script>(' + setup.toString() + ')(' + JSON.stringify(name) + ')<\/script>');
+        frame.srcdoc = page.replace("<head>", () => `<head><script>
+            const testName = ${JSON.stringify(name)};
+            function fail(error) {
+                parent.postMessage({name: testName, error: String(error)}, window.origin);
+            }
+            window.addEventListener("error", event => fail(event.message));
+            window.addEventListener("unhandledrejection", event => fail(event.reason));
+            (${setup.toString()})(testName, fail);
+        <\/script>`);
         document.body.append(frame);
-        if (!(await observed)) throw new Error(name + " timed out");
+        const outcome = await observed;
+        if (outcome !== true) throw new Error(name + " — " + (outcome || "timed out"));
     } finally {
         clearTimeout(timer);
         window.removeEventListener("message", receive);
@@ -66,7 +76,7 @@ try {
         throw new Error("Unknown demo page: " + title);
     }
     const missingOverlay = source.replace('id="loading_text"', 'id="unused_overlay"');
-    await check(missingOverlay, "Missing WebGL reported without a loading overlay", name => {
+    await check(missingOverlay, "Missing WebGL reported without a loading overlay", (name, fail) => {
         const getContext = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function(kind, ...options) {
             return kind.includes("webgl") ? null : getContext.call(this, kind, ...options);
@@ -75,9 +85,63 @@ try {
         console.error = (...args) => {
             report.apply(console, args);
             if (!document.querySelector("#loading_text") && args.some(value => String(value).includes("failed to start eframe"))) {
-                parent.postMessage(name, window.origin);
+                requestAnimationFrame(() => {
+                    const alert = document.querySelector('[role="alert"]');
+                    if (alert?.textContent.includes("failed to start")) {
+                        parent.postMessage(name, window.origin);
+                    } else {
+                        fail("no visible startup error");
+                    }
+                });
             }
         };
+    });
+    await check(source, "Lost WebGL context stops the runner and requests a reload", (name, fail) => {
+        const frame = window.requestAnimationFrame.bind(window);
+        let pending = false;
+        // Observe new runner requests separately from this test's own callbacks.
+        window.requestAnimationFrame = callback => {
+            pending = true;
+            return frame(callback);
+        };
+        function loseAfterStartup() {
+            if (document.querySelector("#loading_text")) {
+                frame(loseAfterStartup);
+                return;
+            }
+            const canvas = document.querySelector("#the_canvas_id");
+            const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+            const loss = gl?.getExtension("WEBGL_lose_context");
+            if (!loss) {
+                fail("WEBGL_lose_context unavailable");
+                return;
+            }
+            canvas.addEventListener("webglcontextlost", () => {
+                frame(() => {
+                    pending = false;
+                    frame(() => frame(() => {
+                        const alert = document.querySelector('[role="alert"]');
+                        if (!pending && gl.isContextLost() && alert?.textContent.includes("Reload")) {
+                            parent.postMessage(name, window.origin);
+                        } else {
+                            fail("runner active or no reload message");
+                        }
+                    }));
+                });
+            }, {once: true});
+            loss.loseContext();
+        }
+        window.addEventListener("DOMContentLoaded", () => frame(loseAfterStartup));
+    });
+    const missingCanvas = source.replace('id="the_canvas_id"', 'id="unused_canvas"');
+    await check(missingCanvas, "Missing canvas replaces the loading message", name => {
+        new MutationObserver((_, observer) => {
+            const alert = document.querySelector('#loading_text[role="alert"]');
+            if (alert?.textContent.includes("failed to start")) {
+                observer.disconnect();
+                parent.postMessage(name, window.origin);
+            }
+        }).observe(document, {childList: true, subtree: true, attributes: true});
     });
     result.textContent = "PASS";
 } catch (error) {
