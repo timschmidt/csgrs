@@ -30,7 +30,7 @@ fn cube_field(first: &[Real], second: &[Real]) -> RecursiveQuadraticField {
 
 /// The selected axis value `c`.
 fn cube(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
-    field.retained_root_value(&cube_root_two()).expect("axis")
+    decided(field.retained_root_value(&cube_root_two())).expect("axis")
 }
 
 /// `2*sqrt2 - sqrt8` over the cube-root tuple: zero by construction, with
@@ -913,7 +913,7 @@ fn exact_value_sources_carry_their_witness() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let axis = field.retained_root_value(&point).unwrap();
+    let axis = decided(field.retained_root_value(&point)).unwrap();
     assert_value(&axis, &root_of(5));
     assert_sign(
         axis.subtract(&field.constant(fraction(9, 4)).unwrap())
@@ -1002,7 +1002,7 @@ fn sign_of_values_needing_deeper_refinement_over_two_axes() {
         constant_tensor(2, real(1)),
     )
     .unwrap();
-    let c = field.retained_root_value(&cube_root_two()).unwrap();
+    let c = decided(field.retained_root_value(&cube_root_two())).unwrap();
     // 2^(1/3) - 1.2599210 ~ 5e-8: separated only after deeper refinement.
     let offset = fraction(12_599_210, 10_000_000);
     let expected = strict_sign(&(cube_root_two_real() - &offset)).unwrap();

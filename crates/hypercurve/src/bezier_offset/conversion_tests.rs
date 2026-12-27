@@ -26554,8 +26554,7 @@ fn recursive_order_refusal_precedes_identity_and_field_merge() {
     let make = |radicand, scale| {
         let source = selected_square_root_source(radicand);
         let field = selected_source_field(vec![source.clone()]);
-        let numerator = field
-            .retained_root_value(&source)
+        let numerator = crate::test_support::decided(field.retained_root_value(&source))
             .unwrap()
             .scale(&scale)
             .unwrap();
@@ -26693,8 +26692,7 @@ fn doubled_source_value(
     field: &RecursiveQuadraticField,
     source: &AlgebraicRootRepresentation,
 ) -> RecursiveQuadraticValue {
-    field
-        .retained_root_value(source)
+    crate::test_support::decided(field.retained_root_value(source))
         .unwrap()
         .scale(&Real::from(2_i8))
         .unwrap()
@@ -61630,7 +61628,8 @@ fn recursive_formula_rebasing_keeps_foreign_sources_and_denominators_typed() {
         let Classification::Decided(formula) =
             BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
                 RecursiveQuadraticProjectiveScalar {
-                    numerator: field.retained_root_value(&source).unwrap(),
+                    numerator: crate::test_support::decided(field.retained_root_value(&source))
+                        .unwrap(),
                     denominator: field.constant(Real::one()).unwrap(),
                 },
                 Some((Real::zero(), Real::one())),
@@ -61642,7 +61641,7 @@ fn recursive_formula_rebasing_keeps_foreign_sources_and_denominators_typed() {
         };
         let foreign = selected_source_field(vec![foreign_source.clone()]);
         let query = vec![
-            foreign.retained_root_value(&foreign_source).unwrap(),
+            crate::test_support::decided(foreign.retained_root_value(&foreign_source)).unwrap(),
             foreign.constant(Real::one()).unwrap(),
         ];
         assert_eq!(
@@ -62193,10 +62192,9 @@ fn recursive_formula_source_order_preserves_value_and_typed_local_decline() {
                 vec![alpha.clone(), beta.clone()]
             };
             let base = selected_source_field(sources);
-            let numerator = base
-                .retained_root_value(&alpha)
+            let numerator = crate::test_support::decided(base.retained_root_value(&alpha))
                 .unwrap()
-                .add(&base.retained_root_value(&beta).unwrap())
+                .add(&crate::test_support::decided(base.retained_root_value(&beta)).unwrap())
                 .unwrap();
             let Classification::Decided(formula) =
                 BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
@@ -62212,10 +62210,9 @@ fn recursive_formula_source_order_preserves_value_and_typed_local_decline() {
                 panic!("finite sum of selected roots")
             };
             let rebuilt = selected_source_field(vec![alpha.clone(), beta.clone()]);
-            let value = rebuilt
-                .retained_root_value(&alpha)
+            let value = crate::test_support::decided(rebuilt.retained_root_value(&alpha))
                 .unwrap()
-                .add(&rebuilt.retained_root_value(&beta).unwrap())
+                .add(&crate::test_support::decided(rebuilt.retained_root_value(&beta)).unwrap())
                 .unwrap();
             let relation = vec![
                 value.scale(&-Real::one()).unwrap(),

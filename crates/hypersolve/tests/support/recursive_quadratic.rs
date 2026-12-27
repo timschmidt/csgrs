@@ -22,6 +22,14 @@ use hypersolve::{
     validate_algebraic_root_representation,
 };
 
+/// Require a completed classification before using a selected field or quotient.
+pub fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
+    match value {
+        Classification::Decided(value) => value,
+        other => panic!("expected exact completion, got {other:?}"),
+    }
+}
+
 /// Error type of the test evaluation context.
 #[derive(Debug)]
 pub enum TestError {

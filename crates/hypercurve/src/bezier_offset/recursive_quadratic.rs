@@ -68,7 +68,8 @@ pub(super) fn recursive_rebase_point_preserving_base(
 }
 
 /// Join the incoming point’s selected field with the field of the existing points. Return all
-/// points lifted into the joined tower or propagate the unresolved embedding.
+/// points lifted into the joined tower. An unavailable embedding gives
+/// decided absence. Refused source maps or point storage stop the merge.
 pub(super) fn recursive_merge_projective_point_fields(
     field: &RecursiveQuadraticField,
     represented: &[BezierRecursiveQuadraticProjectivePoint2],
@@ -85,8 +86,10 @@ pub(super) fn recursive_merge_projective_point_fields(
 > {
     let (first_base, _) = field.base_and_extension_path();
     let (second_base, _) = point.denominator.field().base_and_extension_path();
-    let (sources, first_axes, second_axes) =
-        recursive_quadratic_source_union(first_base.sources(), second_base.sources());
+    let (sources, first_axes, second_axes) = decided!(
+        recursive_quadratic_source_union(first_base.sources(), second_base.sources()),
+        Ok
+    );
     let embed_first = |polynomial: &DenseTensorPolynomial| {
         dense_tensor_embed_axes(polynomial, sources.len(), &first_axes)
             .and_then(|polynomial| dense_reduce_selected_tuple_relations(polynomial, &sources))
@@ -110,21 +113,19 @@ pub(super) fn recursive_merge_projective_point_fields(
     else {
         return Ok(Classification::Decided(None));
     };
-    let Some(mut rebased) = represented
-        .iter()
-        .map(|point| {
-            recursive_rebase_point_preserving_base(
-                point,
-                &source_base,
-                target_base,
-                &first_axes,
-                &embeddings,
-            )
-        })
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(Classification::Decided(None));
-    };
+    let mut rebased = decided!(crate::storage::workspace(represented.len()), Ok);
+    for point in represented {
+        let Some(image) = recursive_rebase_point_preserving_base(
+            point,
+            &source_base,
+            target_base,
+            &first_axes,
+            &embeddings,
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        rebased.push(image);
+    }
     let (joined, embedding) = match recursive_embed_foreign_field(
         &point.denominator.field(),
         target_base.clone(),
@@ -141,14 +142,15 @@ pub(super) fn recursive_merge_projective_point_fields(
     let Some(point) = foreign_embedding_projective_point(&embedding, point, &joined) else {
         return Ok(Classification::Decided(None));
     };
-    let Some(lifted) = rebased
-        .drain(..)
-        .map(|point| point.lifted_to(&joined))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(Classification::Decided(None));
-    };
-    Ok(Classification::Decided(Some((joined, lifted, point))))
+    for image in &mut rebased {
+        let Some(lifted) = image.lifted_to(&joined) else {
+            return Ok(Classification::Decided(None));
+        };
+        *image = lifted;
+    }
+    Ok(crate::policy::decided_after_work(Some((
+        joined, rebased, point,
+    ))))
 }
 
 /// Converts a coefficient-field power polynomial to Bernstein form on the
@@ -283,46 +285,52 @@ pub(super) fn recursive_quadratic_polynomial_scale_real(
 
 /// Join the selected target root with the existing base axes and rebase each positive
 /// generator. Keep the target value and the coefficient map for Horner replay.
+/// Return a refused union unchanged. A missing arithmetic image gives
+/// decided absence so the consumer can apply its own failure contract.
 pub(super) fn recursive_quadratic_target_embedding(
     field: &RecursiveQuadraticField,
     base: &Arc<RecursiveQuadraticBaseField>,
     target: &AlgebraicRootRepresentation,
-) -> Option<BezierRecursiveQuadraticTargetEmbedding2> {
-    let (sources, source_axes, target_axes) =
-        recursive_quadratic_source_union(base.sources(), std::slice::from_ref(target));
-    let embed_base = |polynomial: &DenseTensorPolynomial| {
-        let embedded = dense_tensor_embed_axes(polynomial, sources.len(), &source_axes)?;
-        Some(dense_reduce_selected_tuple_relations(embedded.clone(), &sources).unwrap_or(embedded))
-    };
-    let target_field = RecursiveQuadraticField::base(
-        sources.clone(),
-        embed_base(base.first_speed_squared())?,
-        embed_base(base.second_speed_squared())?,
-    )?;
-    let RecursiveQuadraticField::Base(target_base) = &target_field else {
-        unreachable!("a target-augmented recursive field begins at its dense base")
-    };
-    let target_base = target_base.clone();
-    let (field, source_base, extensions) =
-        recursive_rebase_field_preserving_base(field, target_base.clone(), &source_axes)?;
-    let target_axis = *target_axes
-        .first()
-        .expect("one target parameter retains one dense axis");
-    let target_polynomial = DenseTensorPolynomial::from_axis_polynomial(
-        sources.len(),
-        target_axis,
-        &[Real::zero(), Real::one()],
-    )?;
-    let target = recursive_quadratic_rational_value(&target_base, target_polynomial)?;
-    Some(BezierRecursiveQuadraticTargetEmbedding2 {
-        parameter: field.lift(&target)?,
-        field,
-        source_base,
-        target_base,
-        source_axes,
-        target_axis,
-        extensions,
-    })
+) -> Classification<Option<BezierRecursiveQuadraticTargetEmbedding2>> {
+    recursive_quadratic_source_union(base.sources(), std::slice::from_ref(target)).map(
+        |(sources, source_axes, target_axes)| {
+            let embed_base = |polynomial: &DenseTensorPolynomial| {
+                let embedded = dense_tensor_embed_axes(polynomial, sources.len(), &source_axes)?;
+                Some(
+                    dense_reduce_selected_tuple_relations(embedded.clone(), &sources)
+                        .unwrap_or(embedded),
+                )
+            };
+            let rank = sources.len();
+            let first = embed_base(base.first_speed_squared())?;
+            let second = embed_base(base.second_speed_squared())?;
+            let target_field = RecursiveQuadraticField::base(sources, first, second)?;
+            let RecursiveQuadraticField::Base(target_base) = &target_field else {
+                unreachable!("a target-augmented recursive field begins at its dense base")
+            };
+            let target_base = target_base.clone();
+            let (field, source_base, extensions) =
+                recursive_rebase_field_preserving_base(field, target_base.clone(), &source_axes)?;
+            let target_axis = *target_axes
+                .first()
+                .expect("one target parameter retains one dense axis");
+            let target_polynomial = DenseTensorPolynomial::from_axis_polynomial(
+                rank,
+                target_axis,
+                &[Real::zero(), Real::one()],
+            )?;
+            let target = recursive_quadratic_rational_value(&target_base, target_polynomial)?;
+            Some(BezierRecursiveQuadraticTargetEmbedding2 {
+                parameter: field.lift(&target)?,
+                field,
+                source_base,
+                target_base,
+                source_axes,
+                target_axis,
+                extensions,
+            })
+        },
+    )
 }
 
 /// Certifies identity on the authored coefficient sheet. A formal norm can
@@ -359,10 +367,13 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     target_parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticParallelEvaluation2>>> {
-    let Some(embedding) = recursive_quadratic_target_embedding(
-        field,
-        base,
-        &bezier_parameter_root_representation(target_parameter)?,
+    let Some(embedding) = decided!(
+        recursive_quadratic_target_embedding(
+            field,
+            base,
+            &bezier_parameter_root_representation(target_parameter)?,
+        ),
+        Ok
     ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
@@ -1905,10 +1916,13 @@ pub(super) fn recursive_projective_polynomial_sign_at_parameter(
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     let base = field.base_and_extension_path().0;
-    recursive_quadratic_target_embedding(
-        field,
-        &base,
-        &bezier_parameter_root_representation(parameter)?,
+    decided!(
+        recursive_quadratic_target_embedding(
+            field,
+            &base,
+            &bezier_parameter_root_representation(parameter)?,
+        ),
+        Ok
     )
     .and_then(|embedding| embedding.polynomial_value(coefficients))
     .ok_or_else(|| {

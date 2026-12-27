@@ -329,7 +329,7 @@ impl RecursiveQuadraticField {
 
     /// Borrow the dense tuple without allocating the path of positive
     /// generators. Source refinement and admission only need the base.
-    fn retained_base(&self) -> &RecursiveQuadraticBaseField {
+    pub(crate) fn retained_base(&self) -> &Arc<RecursiveQuadraticBaseField> {
         let mut current = self;
         loop {
             match current {
@@ -639,25 +639,30 @@ impl RecursiveQuadraticField {
         RecursiveQuadraticValue::from_extension(field.clone(), retained, radical)
     }
 
-    /// Imports only an existing selected axis, preserving this field's
-    /// original axes and radical tower, including duplicate source axes.
+    /// Import the first matching base axis, keeping all repeated axes
+    /// and positive radicals in their original order. The lookup compares
+    /// the same compact witnesses as [`recursive_quadratic_source_union`].
+    ///
+    /// A missing axis or unavailable native construction gives decided
+    /// absence. A refused source union stops the lookup with its reason.
     pub fn retained_root_value(
         &self,
         source: &AlgebraicRootRepresentation,
-    ) -> Option<RecursiveQuadraticValue> {
-        let base = self.base_and_extension_path().0;
-        let (_, source_axes, target_axes) =
-            recursive_quadratic_source_union(&base.sources, std::slice::from_ref(source));
-        let axis = source_axes
-            .iter()
-            .position(|axis| *axis == target_axes[0])?;
-        DenseTensorPolynomial::from_axis_polynomial(
-            base.sources.len(),
-            axis,
-            &[Real::zero(), Real::one()],
+    ) -> Classification<Option<RecursiveQuadraticValue>> {
+        let base = self.retained_base();
+        recursive_quadratic_source_union(&base.sources, std::slice::from_ref(source)).map(
+            |(_, source_axes, target_axes)| {
+                let axis = source_axes
+                    .iter()
+                    .position(|axis| *axis == target_axes[0])?;
+                let polynomial = DenseTensorPolynomial::from_axis_polynomial(
+                    base.sources.len(),
+                    axis,
+                    &[Real::zero(), Real::one()],
+                )?;
+                self.lift(&recursive_quadratic_rational_value(base, polynomial)?)
+            },
         )
-        .and_then(|polynomial| recursive_quadratic_rational_value(&base, polynomial))
-        .and_then(|value| self.lift(&value))
     }
 
     /// Forms a retained term plus a multiple of the extension generator. Both
@@ -3283,42 +3288,57 @@ pub fn recursive_rebase_field_preserving_base(
     Some((target, source_base, embeddings))
 }
 
-/// Compacts available low-degree root witnesses and assigns one axis per equal
-/// resulting representation, visiting the first tuple before the second. Both
-/// returned index vectors preserve the order and repetitions of their inputs.
+/// Assign one axis per equal root representation after optional low-degree
+/// compaction. Visit the first tuple before the second. The result contains
+/// the ordered sources and one index per input occurrence in each tuple.
+/// Equality here does not decide whether arbitrary algebraic numbers agree.
+///
+/// Reserve the tuple and both maps before inspecting roots. A length overflow,
+/// refused reservation or failed equation copy (including a compact witness) gives
+/// [`UncertaintyReason::StorageUnavailable`]. Poll for stopped work before
+/// construction, between roots and before publication. No partial map escapes.
+/// These reservations do not bound the scalar work of witness discovery.
 pub fn recursive_quadratic_source_union(
     first: &[AlgebraicRootRepresentation],
     second: &[AlgebraicRootRepresentation],
-) -> (Vec<AlgebraicRootRepresentation>, Vec<usize>, Vec<usize>) {
-    let canonical = |source: &AlgebraicRootRepresentation| {
-        crate::compact_algebraic_root_low_degree_witness(source).unwrap_or_else(|| source.clone())
+) -> Classification<(Vec<AlgebraicRootRepresentation>, Vec<usize>, Vec<usize>)> {
+    use crate::classification::coefficient_storage;
+    use crate::integer_interpolation::reserved_row;
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    let Some(count) = first.len().checked_add(second.len()) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
-    let mut sources = Vec::with_capacity(first.len().saturating_add(second.len()));
-    let mut first_axes = Vec::with_capacity(first.len());
-    let mut second_axes = Vec::with_capacity(second.len());
-    for source in first {
-        let source = canonical(source);
-        let axis = sources
-            .iter()
-            .position(|candidate| candidate == &source)
-            .unwrap_or_else(|| {
-                sources.push(source);
-                sources.len() - 1
-            });
-        first_axes.push(axis);
+    let mut sources = decided!(coefficient_storage(reserved_row(count)));
+    let mut first_axes = decided!(coefficient_storage(reserved_row(first.len())));
+    let mut second_axes = decided!(coefficient_storage(reserved_row(second.len())));
+    for (row, axes) in [(first, &mut first_axes), (second, &mut second_axes)] {
+        for source in row {
+            let compact = decided!(coefficient_storage(
+                crate::algebraic_tensor_image::selected_root_compaction(source).transpose()
+            ));
+            if crate::work_budget::exhaustion().is_some() {
+                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            }
+            let candidate = compact.as_ref().unwrap_or(source);
+            let axis = match sources.iter().position(|existing| existing == candidate) {
+                Some(axis) => axis,
+                None => {
+                    sources.push(match compact {
+                        Some(root) => root,
+                        None => decided!(coefficient_storage(copy_represented_root(source))),
+                    });
+                    sources.len() - 1
+                }
+            };
+            axes.push(axis);
+        }
     }
-    for source in second {
-        let source = canonical(source);
-        let axis = sources
-            .iter()
-            .position(|candidate| candidate == &source)
-            .unwrap_or_else(|| {
-                sources.push(source);
-                sources.len() - 1
-            });
-        second_axes.push(axis);
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
     }
-    (sources, first_axes, second_axes)
+    Classification::Decided((sources, first_axes, second_axes))
 }
 
 /// Eliminates every recursively retained positive quadratic generator from a

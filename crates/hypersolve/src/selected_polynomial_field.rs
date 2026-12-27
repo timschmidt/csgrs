@@ -69,7 +69,7 @@ pub enum SelectedPolynomialArithmeticError {
     ConstructionUnavailable,
     /// A native base has no adjoined polynomial generator.
     NoPolynomialGenerator,
-    /// A convolution length overflowed or a proof or coefficient row could not be reserved.
+    /// A checked length overflowed or a proof, join map or coefficient row could not be reserved.
     /// This is retryable and does not imply that a configured work limit was reached.
     StorageUnavailable,
 }
@@ -82,7 +82,7 @@ pub enum SelectedPolynomialError<E> {
         /// Original error from the supplied decision context.
         E,
     ),
-    /// A field construction could not be completed. Checked convolution
+    /// A field construction could not be completed. Checked
     /// storage failures enter the classification path through [`Self::Uncertain`].
     Arithmetic(
         /// Underlying field construction or arithmetic failure.
@@ -441,7 +441,8 @@ impl SelectedPolynomialField {
     /// A new extension charges one promotion before counting roots. If a
     /// represented linear or quadratic root replays in the parent field,
     /// arithmetic can use a linear relation. [`Self::defining_polynomial`]
-    /// still returns the original lifted coefficients.
+    /// still returns the original lifted coefficients. Refused storage
+    /// for the defining or monic row gives [`UncertaintyReason::StorageUnavailable`].
     pub fn select<C: SelectedAlgebraContext>(
         &self,
         coefficients: Vec<SelectedPolynomialValue>,
@@ -485,18 +486,19 @@ impl SelectedPolynomialField {
                 ));
             }
         }
-        let defining = coefficients
-            .iter()
-            .map(|value| self.lift(value))
-            .collect::<ArithmeticResult<Vec<_>>>()?;
+        let mut defining = crate::integer_interpolation::reserved_row(coefficients.len())
+            .map_err(|_| SelectedPolynomialArithmeticError::StorageUnavailable)?;
+        for value in &coefficients {
+            defining.push(self.lift(value)?);
+        }
         crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
             .map_err(|_| SelectedPolynomialError::Uncertain(UncertaintyReason::BudgetExhausted))?;
-        let mut reduced = defining.clone();
-        while let Some(value) = reduced.last() {
+        let mut reduced = defining.as_slice();
+        while let Some((value, rest)) = reduced.split_last() {
             if value.sign_strict(policy)? != RealSign::Zero {
                 break;
             }
-            reduced.pop();
+            reduced = rest;
         }
         if reduced.is_empty() {
             return Err(SelectedPolynomialError::ZeroPolynomial);
@@ -505,7 +507,7 @@ impl SelectedPolynomialField {
             return Err(SelectedPolynomialError::NoRoot);
         }
         for endpoint in [&lower, &upper] {
-            if evaluate(&reduced, endpoint, self)?.sign_strict(policy)? == RealSign::Zero {
+            if evaluate(reduced, endpoint, self)?.sign_strict(policy)? == RealSign::Zero {
                 return Err(SelectedPolynomialError::InvalidSelector);
             }
         }
@@ -513,7 +515,7 @@ impl SelectedPolynomialField {
             field: self.clone(),
             policy,
         };
-        match ordered_field_count_roots(&reduced, &lower, &upper, &mut context)? {
+        match ordered_field_count_roots(reduced, &lower, &upper, &mut context)? {
             Some(0) => return Err(SelectedPolynomialError::NoRoot),
             Some(1) => {}
             Some(count) => return Err(SelectedPolynomialError::MultipleRoots(count)),
@@ -527,13 +529,17 @@ impl SelectedPolynomialField {
             .last()
             .expect("a nonconstant relation has a leading term");
         let inverse = leading.reciprocal_strict(policy)?;
-        let mut monic = reduced
-            .iter()
-            .map(|value| value.multiply(&inverse))
-            .collect::<ArithmeticResult<Vec<_>>>()?;
+        let mut monic = crate::integer_interpolation::reserved_row(reduced.len())
+            .map_err(|_| SelectedPolynomialArithmeticError::StorageUnavailable)?;
+        for value in reduced {
+            monic.push(value.multiply(&inverse)?);
+        }
         if let Some(image) = witness::parent_image(self, &defining, &monic, &lower, &upper, policy)?
         {
-            monic = vec![image.scale(&Real::from(-1))?, self.constant(Real::one())?];
+            // The reduced relation has at least two terms.
+            monic.clear();
+            monic.push(image.scale(&Real::from(-1))?);
+            monic.push(self.constant(Real::one())?);
         }
         Ok(Self(Arc::new(FieldData::Extension {
             parent: self.clone(),

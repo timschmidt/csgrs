@@ -2018,10 +2018,13 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         // strengthening that identity, so retain its original selection domain.
         let promoted = decided!(self.promoted_parameter(parameter, policy)?, Ok);
         let base = self.field.base_and_extension_path().0;
-        recursive_quadratic_target_embedding(
-            &self.field,
-            &base,
-            &bezier_parameter_root_representation(&promoted)?,
+        decided!(
+            recursive_quadratic_target_embedding(
+                &self.field,
+                &base,
+                &bezier_parameter_root_representation(&promoted)?,
+            ),
+            Ok
         )
         .and_then(|embedding| embedding.polynomial_value(coefficients))
         .ok_or_else(|| {
@@ -2180,10 +2183,13 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         }
         let mut selected = None;
         for candidate in retained {
-            let evaluation = recursive_quadratic_target_embedding(
-                &self.field,
-                &base,
-                &bezier_parameter_root_representation(&candidate)?,
+            let evaluation = decided!(
+                recursive_quadratic_target_embedding(
+                    &self.field,
+                    &base,
+                    &bezier_parameter_root_representation(&candidate)?,
+                ),
+                Ok
             )
             .and_then(|embedding| embedding.polynomial_value(&self.coefficients));
             let Some(evaluation) = decided!(decided_after_work(evaluation), Ok) else {
@@ -5018,7 +5024,7 @@ impl BezierRecursiveProjectiveParameter2 {
         if !source.is_valid() {
             return Ok(decided_after_work(None));
         }
-        let Some(root) = authority.field.retained_root_value(source) else {
+        let Some(root) = decided!(authority.field.retained_root_value(source), Ok) else {
             return Ok(decided_after_work(None));
         };
         let strict = policy.strict_counterpart();
@@ -6691,7 +6697,10 @@ pub(super) fn recursive_field_retained_parameter_value(
     if let Some(native) = parameter.as_bezier_parameter().or(retained.as_ref()) {
         if matches!(native, BezierParameter2::Algebraic(_)) {
             return imported(
-                field.retained_root_value(&bezier_parameter_root_representation(native).unwrap()),
+                decided!(
+                    field.retained_root_value(&bezier_parameter_root_representation(native)?),
+                    Ok
+                ),
                 None,
             );
         }

@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected source unions (27 December 2026)
+
+**Keep checked source rows and reuse duplicate axes.** Refusal of one
+compact equation could split two occurrences of √2 across different
+axes. The [source union review](rustdoc-audit.md#selected-source-unions-27-december-2026)
+also reproduced an abort when the tuple itself could not be reserved.
+
+For two lists of 1, 8 and 32 copies each of ∛2, the completed union
+retained one axis and both index lists. Each of nine paired observations
+per size saved 1, 15 and 63 allocation requests respectively (192, 2,880
+and 12,096 requested bytes). Dispatch counts matched at each size.
+These debug probes count requests in the union on the test thread.
+They exclude input preparation and do not measure peak memory or
+throughput. Reusing a three-term row for a proved linear equation can
+retain one spare slot. Check larger distinct tuples, shared owners and
+the complete lifetime of nested selections in the next cost review.
+
 ### Independent coefficient fields (27 December 2026)
 
 **Keep the selected-field join for missing source axes.** The

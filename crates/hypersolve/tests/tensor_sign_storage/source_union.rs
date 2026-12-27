@@ -1,0 +1,222 @@
+//! Resource failures while joining selected axes and replaying their coefficients.
+
+use super::*;
+
+/// The union of two unrelated roots needs a two-entry tuple before any
+/// embedding. Refusing that allocation must leave the original fields usable.
+#[test]
+fn source_union_join_refusal() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, recursive_quadratic_field::RecursiveQuadraticField,
+        selected_polynomial_field::SelectedPolynomialField,
+    };
+    let native = |source| {
+        let unit = support::constant(1, Real::one());
+        let field = RecursiveQuadraticField::base(vec![source], unit.clone(), unit).unwrap();
+        let root = support::decided(
+            field.retained_root_value(&field.base_and_extension_path().0.sources()[0]),
+        )
+        .unwrap();
+        (SelectedPolynomialField::from_recursive(field), root)
+    };
+    let (first, cube) = native(support::cbrt2());
+    let (second, square) = native(sqrt2());
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let join = || first.joined_with(&second, &policy).unwrap();
+        assert_eq!(
+            support::uncertain(refuse_row::<AlgebraicRootRepresentation, _>(2, join)),
+            UncertaintyReason::StorageUnavailable
+        );
+        let joined = support::decided(join());
+        assert_eq!(policy.policy.observed.get(), 0);
+        assert!(joined.field().parent().is_none());
+        let a = joined.embed_recursive(&cube).unwrap();
+        let b = joined.embed_recursive(&square).unwrap();
+        assert!(a.field().same_field(&b.field()));
+        let square_value = b.square().unwrap();
+        let two = a.field().constant(2.into()).unwrap();
+        for power in [a.square().unwrap().multiply(&a).unwrap(), square_value] {
+            assert_eq!(
+                power.subtract(&two).unwrap().sign(&policy).unwrap(),
+                Classification::Decided(RealSign::Zero)
+            );
+        }
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
+}
+
+/// The two repeated axes stay distinct in the input, while the union
+/// indexes both through the first occurrence. Refuse every output row.
+#[test]
+fn source_union_maps_retry_and_preserve_repetitions() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use hypersolve::{
+        AlgebraicRootRepresentation, recursive_quadratic_field::recursive_quadratic_source_union,
+    };
+    let first = [support::cbrt2(), sqrt2(), support::cbrt2()];
+    let second = [support::negative_sqrt2(), sqrt2()];
+    let join = || recursive_quadratic_source_union(&first, &second);
+    for failure in [
+        refuse_row::<AlgebraicRootRepresentation, _>(5, join),
+        refuse_row::<usize, _>(3, join),
+        refuse_row::<usize, _>(2, join),
+    ] {
+        assert_eq!(
+            support::uncertain(failure),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    // ∛2 has no quadratic witness. The retained source must own all
+    // four coefficients, even when no second tuple is supplied.
+    let single = || recursive_quadratic_source_union(&first[..1], &[]);
+    assert_eq!(
+        support::uncertain(refuse_final_row::<Real, _>(4, single)),
+        UncertaintyReason::StorageUnavailable
+    );
+    let (retry, axes, empty) = support::decided(single());
+    assert_eq!(retry, first[..1]);
+    assert_eq!(axes, [0]);
+    assert!(empty.is_empty());
+    let token = CancellationToken::new();
+    token.cancel();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert_eq!(
+            support::uncertain(join()),
+            UncertaintyReason::BudgetExhausted
+        );
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let (sources, left, right) = support::decided(join());
+    assert_eq!(left, [0, 1, 0]);
+    assert_eq!(right, [2, 1]);
+    assert_eq!(sources.len(), 3);
+    assert_eq!(sources[0], first[0]);
+    support::assert_equal(sources[1].exact_point_witness().unwrap(), &support::sqrt(2));
+    support::assert_equal(
+        sources[2].exact_point_witness().unwrap(),
+        &-support::sqrt(2),
+    );
+    assert_eq!(
+        support::decided(recursive_quadratic_source_union(&[], &[])),
+        (vec![], vec![], vec![])
+    );
+}
+
+/// A retained lookup must distinguish an absent axis from a refused tuple
+/// or index map. Neither failure may consume or replace the tower.
+#[test]
+fn source_union_retained_lookup_refusal() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, recursive_quadratic_field::RecursiveQuadraticField,
+    };
+    let unit = support::constant(1, Real::one());
+    let field = RecursiveQuadraticField::base(vec![sqrt2()], unit.clone(), unit).unwrap();
+    let tower = field.extension(field.constant(3.into()).unwrap()).unwrap();
+    let source = sqrt2();
+    let run = || tower.retained_root_value(&source);
+    for failed in [
+        refuse_row::<AlgebraicRootRepresentation, _>(2, run),
+        refuse_matching_row::<usize, _>(1, 0, run),
+        refuse_matching_row::<usize, _>(1, 1, run),
+    ] {
+        assert_eq!(
+            support::uncertain(failed),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    assert!(support::decided(tower.retained_root_value(&support::negative_sqrt2())).is_none());
+    let root = support::decided(run()).unwrap();
+    assert!(root.field().same_field(&tower));
+    assert_eq!(
+        root.sign(&Context::strict()).unwrap(),
+        Classification::Decided(RealSign::Positive)
+    );
+    assert!(
+        root.square()
+            .unwrap()
+            .subtract(&tower.constant(2.into()).unwrap())
+            .unwrap()
+            .is_structurally_zero()
+    );
+}
+
+/// If one copy of √2 keeps the old bracket while the other acquires a
+/// point witness, structural equality would split one selected axis in two.
+#[test]
+fn source_union_compaction_refusal_cannot_split_equal_axes() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_source_union;
+    let row = [sqrt2()];
+    let run = || recursive_quadratic_source_union(&row, &row);
+    for skip in 0..2 {
+        assert_eq!(
+            support::uncertain(refuse_matching_row::<Real, _>(3, skip, run)),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    let (sources, first, second) = support::decided(run());
+    assert_eq!(sources.len(), 1);
+    assert_eq!(first, [0]);
+    assert_eq!(second, first);
+}
+
+/// Preserve the original equation, including its trailing zeros, when
+/// retrying both root selection and the subsequent transport of its row.
+#[test]
+fn source_union_replays_interrupted_selection_and_join() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPolynomialValue};
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    let unit = support::tensor(&[], vec![Real::one()]);
+    let base = SelectedPolynomialField::from_recursive(
+        RecursiveQuadraticField::base(Vec::new(), unit.clone(), unit).unwrap(),
+    );
+    let relation = |n: i32| {
+        let mut row = vec![base.constant(Real::zero()).unwrap(); 11];
+        row[0] = base.constant(Real::from(-n)).unwrap();
+        row[2] = base.constant(Real::one()).unwrap();
+        row
+    };
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let select = |row| base.select(row, 1.into(), 2.into(), &policy).unwrap();
+        let row = relation(3);
+        let failed = with_budget(WorkBudget::UNLIMITED, || {
+            refuse_row::<SelectedPolynomialValue, _>(11, || select(row))
+        });
+        assert_eq!(failed.usage.promotions, 0);
+        assert_eq!(
+            support::uncertain(failed.result.unwrap()),
+            UncertaintyReason::StorageUnavailable
+        );
+        let first = support::decided(select(relation(2)));
+        let second = support::decided(select(relation(3)));
+        let join = || first.joined_with(&second, &policy).unwrap();
+        for skip in 0..2 {
+            assert_eq!(
+                support::uncertain(refuse_matching_row::<SelectedPolynomialValue, _>(
+                    11, skip, join
+                )),
+                UncertaintyReason::StorageUnavailable
+            );
+        }
+        let joined = support::decided(join());
+        assert_eq!(joined.field().defining_polynomial().unwrap().len(), 11);
+        let image = joined.embed(&second.generator().unwrap()).unwrap();
+        let square = image.multiply(&image).unwrap();
+        let difference = square
+            .subtract(&joined.field().constant(3.into()).unwrap())
+            .unwrap();
+        assert_eq!(
+            image.sign(&policy).unwrap(),
+            Classification::Decided(RealSign::Positive)
+        );
+        assert_eq!(
+            difference.sign(&policy).unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
+}

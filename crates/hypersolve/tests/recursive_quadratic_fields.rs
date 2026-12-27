@@ -594,7 +594,7 @@ fn exact_witnesses_decline_for_negative_radicands_and_unwitnessed_axes() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let axis = cubic.retained_root_value(&cube_root_two()).unwrap();
+    let axis = decided(cubic.retained_root_value(&cube_root_two())).unwrap();
     assert!(axis.exact_real_value_with_retained_witnesses().is_none());
     // Constants need no source witness.
     assert_value(&cubic.constant(real(3)).unwrap(), &real(3));
@@ -620,7 +620,7 @@ fn retained_root_value_imports_only_existing_axes() {
     )
     .unwrap();
     let tower = field.extension(field.constant(real(3)).unwrap()).unwrap();
-    let sqrt_two = tower.retained_root_value(&sqrt_two_root()).unwrap();
+    let sqrt_two = decided(tower.retained_root_value(&sqrt_two_root())).unwrap();
     assert!(sqrt_two.field().same_field(&tower));
     assert_value(&sqrt_two, &root_of(2));
     // x^2 - 2 vanishes at the imported root.
@@ -630,7 +630,7 @@ fn retained_root_value_imports_only_existing_axes() {
         .subtract(&tower.constant(real(2)).unwrap())
         .unwrap();
     assert!(residual.is_structurally_zero());
-    let cube = field.retained_root_value(&cube_root_two()).unwrap();
+    let cube = decided(field.retained_root_value(&cube_root_two())).unwrap();
     let cubed = cube.square().unwrap().multiply(&cube).unwrap();
     assert!(
         cubed
@@ -639,7 +639,7 @@ fn retained_root_value_imports_only_existing_axes() {
             .is_structurally_zero()
     );
     // A source that is not an axis of the field is not imported.
-    assert!(tower.retained_root_value(&cube_root_three()).is_none());
+    assert!(decided(tower.retained_root_value(&cube_root_three())).is_none());
 }
 
 /// Recover previously adjoined positive generators through the tower and decline unmatched radicands.
@@ -1036,10 +1036,10 @@ fn base_generators_are_the_positive_speed_roots() {
 fn source_union_deduplicates_equal_sources_in_order() {
     let sqrt_two = sqrt_two_root();
     let cube = cube_root_two();
-    let (sources, first_axes, second_axes) = recursive_quadratic_source_union(
+    let (sources, first_axes, second_axes) = decided(recursive_quadratic_source_union(
         &[sqrt_two.clone(), cube.clone(), sqrt_two.clone()],
         &[cube_root_three(), cube.clone()],
-    );
+    ));
     assert_eq!(sources.len(), 3);
     assert_eq!(first_axes, vec![0, 1, 0]);
     assert_eq!(second_axes, vec![2, 1]);
@@ -1412,7 +1412,7 @@ fn projective_scalars_over_selected_axes_publish_through_projection() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let cube = field.retained_root_value(&cube_root_two()).unwrap();
+    let cube = decided(field.retained_root_value(&cube_root_two())).unwrap();
     let scalar = RecursiveQuadraticProjectiveScalar {
         numerator: cube.add(&field.constant(real(1)).unwrap()).unwrap(),
         denominator: field.constant(real(3)).unwrap(),
@@ -1632,7 +1632,7 @@ fn direct_embedding_preserves_the_selected_cubic_under_a_generator() {
         .unwrap()
     };
     let source_base = build(cube_root_two());
-    let c = source_base.retained_root_value(&cube_root_two()).unwrap();
+    let c = decided(source_base.retained_root_value(&cube_root_two())).unwrap();
     let source = source_base.extension(c.clone()).unwrap();
     let target_base = build(cube_root_two());
     let (target, map) = source
@@ -1640,7 +1640,7 @@ fn direct_embedding_preserves_the_selected_cubic_under_a_generator() {
         .unwrap();
     let foreign = build(cube_root_three());
     let other = foreign
-        .extension(foreign.retained_root_value(&cube_root_three()).unwrap())
+        .extension(decided(foreign.retained_root_value(&cube_root_three())).unwrap())
         .unwrap();
     let changed = [RecursiveQuadraticExtensionEmbedding {
         source: extension_arc(&source),

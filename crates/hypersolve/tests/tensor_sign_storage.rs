@@ -5502,7 +5502,7 @@ fn inverse_row_recursive() {
     let root = inverse_root();
     let unit = support::constant(1, Real::one());
     let native = RecursiveQuadraticField::base(vec![root.clone()], unit.clone(), unit).unwrap();
-    let x = native.retained_root_value(&root).unwrap();
+    let x = support::decided(native.retained_root_value(&root)).unwrap();
     let field = SelectedPolynomialField::from_recursive(native);
     let one = field.constant(Real::one()).unwrap();
     let divisor = field.import_recursive(&x).unwrap().subtract(&one).unwrap();
@@ -7700,3 +7700,7 @@ fn refinement_selected_refusal() {
         assert_eq!(policy.policy.observed.get(), 0);
     }
 }
+
+/// Reject tuple, index and coefficient buffers during source joins and verify exact retries.
+#[path = "tensor_sign_storage/source_union.rs"]
+mod source_union;

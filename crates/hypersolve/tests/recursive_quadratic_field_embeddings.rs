@@ -40,7 +40,7 @@ fn sqrt_two_base() -> RecursiveQuadraticField {
 /// `sqrt_two_base()(sqrt(1 + x))`.
 fn sqrt_two_tower() -> (RecursiveQuadraticField, RecursiveQuadraticField) {
     let base = sqrt_two_base();
-    let x = base.retained_root_value(&sqrt_two_root()).unwrap();
+    let x = decided(base.retained_root_value(&sqrt_two_root())).unwrap();
     let radicand = x.add(&base.constant(real(1)).unwrap()).unwrap();
     let extension = base.extension(radicand).unwrap();
     (base, extension)
@@ -142,7 +142,7 @@ fn foreign_embeddings_reuse_an_existing_equal_generator() {
     let policy = TestContext::strict();
     let (_, source) = sqrt_two_tower();
     let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
-    let y = target.retained_root_value(&sqrt_two_root()).unwrap();
+    let y = decided(target.retained_root_value(&sqrt_two_root())).unwrap();
     let existing = target
         .extension(y.add(&target.constant(real(1)).unwrap()).unwrap())
         .unwrap();
@@ -181,7 +181,7 @@ fn foreign_embeddings_prove_equal_generators_stored_differently() {
         constant_tensor(1, real(8)),
     )
     .unwrap();
-    let c = source_base.retained_root_value(&cube_root_two()).unwrap();
+    let c = decided(source_base.retained_root_value(&cube_root_two())).unwrap();
     let source = source_base
         .extension(c.add(&source_base.constant(real(1)).unwrap()).unwrap())
         .unwrap();
@@ -341,7 +341,7 @@ fn foreign_embeddings_adjoin_irrational_speed_roots_and_reuse_prior_ones() {
 
 /// Retrieve the selected real cube root of two from a fixture that retains that axis.
 fn cube(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
-    field.retained_root_value(&cube_root_two()).unwrap()
+    decided(field.retained_root_value(&cube_root_two())).unwrap()
 }
 
 /// Distinguish the invariant error for a negative radicand from absence for an invalid axis map.
@@ -925,8 +925,8 @@ fn projective_scalars_over_mixed_witness_tuples_publish_their_value() {
     )
     .unwrap();
     // (sqrt2 + c) / 2 with only the sqrt2 axis witnessed.
-    let x = field.retained_root_value(&sqrt_two_root()).unwrap();
-    let c = field.retained_root_value(&cube_root_two()).unwrap();
+    let x = decided(field.retained_root_value(&sqrt_two_root())).unwrap();
+    let c = decided(field.retained_root_value(&cube_root_two())).unwrap();
     let scalar = RecursiveQuadraticProjectiveScalar {
         numerator: x.add(&c).unwrap(),
         denominator: field.constant(real(2)).unwrap(),

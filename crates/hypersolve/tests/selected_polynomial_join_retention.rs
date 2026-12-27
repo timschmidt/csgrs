@@ -548,7 +548,7 @@ fn foreign_join_graph() -> SelectedPolynomialDefinition {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let a_native = first_native.retained_root_value(&cube_root_two()).unwrap();
+    let a_native = value(first_native.retained_root_value(&cube_root_two())).unwrap();
     let first = SelectedPolynomialField::from_recursive(first_native);
     let a = first.import_recursive(&a_native).unwrap();
     let root_over = |value: &SelectedPolynomialValue| {
@@ -571,7 +571,7 @@ fn foreign_join_graph() -> SelectedPolynomialDefinition {
         constant_tensor(1, real(3)),
     )
     .unwrap();
-    let s = second_base.retained_root_value(&sqrt_two_root()).unwrap();
+    let s = value(second_base.retained_root_value(&sqrt_two_root())).unwrap();
     let radicand = s.add(&second_base.constant(real(1)).unwrap()).unwrap();
     let second_native = second_base.extension(radicand.clone()).unwrap();
     let radical = second_native

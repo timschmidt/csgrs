@@ -11,13 +11,6 @@ use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPol
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
-/// Require a completed classification before using a selected field or quotient.
-fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
-    match value {
-        Classification::Decided(value) => value,
-        other => panic!("expected exact completion, got {other:?}"),
-    }
-}
 /// Create an independent native coefficient field with unit squared speeds and no selected axes.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
@@ -180,7 +173,7 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let a_native = first_native.retained_root_value(&cube_root_two()).unwrap();
+    let a_native = decided(first_native.retained_root_value(&cube_root_two())).unwrap();
     let first = SelectedPolynomialField::from_recursive(first_native);
     let retained = decided(first.joined_with(&first, &TestContext::strict()).unwrap());
     assert!(
@@ -198,7 +191,7 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
         constant_tensor(1, real(3)),
     )
     .unwrap();
-    let s_native = second_base.retained_root_value(&sqrt_two_root()).unwrap();
+    let s_native = decided(second_base.retained_root_value(&sqrt_two_root())).unwrap();
     let radicand = s_native
         .add(&second_base.constant(real(1)).unwrap())
         .unwrap();

@@ -31,8 +31,7 @@ fn independent_source_chord_replays_cubic_contact() {
             let source = bezier_parameter_root_representation(&alpha).unwrap();
             let field = selected_source_field(vec![source.clone()]);
             let coefficients = vec![
-                field
-                    .retained_root_value(&source)
+                crate::test_support::decided(field.retained_root_value(&source))
                     .unwrap()
                     .scale(&r!(-1))
                     .unwrap(),
@@ -244,5 +243,69 @@ fn independent_source_order_recovers_from_interrupted_join() {
                 .unwrap(),
             Classification::Decided(Some(Ordering::Equal))
         );
+    }
+}
+
+/// A refused point row must stop a two-field merge before it can expose
+/// the incoming point alone. The retry keeps the original order and roots.
+#[test]
+fn source_union_projective_points_retry_after_refusal() {
+    use crate::test_support::decided_ok;
+    let point = |radicand| {
+        let source = selected_square_root_source(radicand);
+        let field = selected_source_field(vec![source.clone()]);
+        BezierRecursiveQuadraticProjectivePoint2 {
+            x: doubled_source_value(&field, &source),
+            y: field.constant(r!(0)).unwrap(),
+            denominator: field.constant(r!(1)).unwrap(),
+        }
+    };
+    let first = point(r!(1 / 2));
+    let second = point(r!(3 / 4));
+    let input = [
+        first.clone(),
+        BezierRecursiveQuadraticProjectivePoint2 {
+            x: first.denominator.clone(),
+            ..first.clone()
+        },
+    ];
+    let field = first.denominator.field();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let merge = || recursive_merge_projective_point_fields(&field, &input, &second, &policy);
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<BezierRecursiveQuadraticProjectivePoint2, _>(
+                2, merge
+            ),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                merge(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ))
+        });
+        let (joined, prior, incoming) = decided_ok(merge()).unwrap();
+        assert_eq!(prior.len(), 2);
+        for (point, square) in [(&prior[0], 2), (&prior[1], 1), (&incoming, 3)] {
+            assert!(point.x.field().same_field(&joined));
+            assert!(point.y.is_structurally_zero());
+            assert_eq!(decided_ok(point.x.sign(&policy)), RealSign::Positive);
+            let difference = point
+                .x
+                .square()
+                .unwrap()
+                .subtract(&joined.constant(Real::from(square)).unwrap())
+                .unwrap();
+            assert_eq!(decided_ok(difference.sign(&policy)), RealSign::Zero);
+            let weight = point
+                .denominator
+                .subtract(&joined.constant(r!(1)).unwrap())
+                .unwrap();
+            assert_eq!(decided_ok(weight.sign(&policy)), RealSign::Zero);
+        }
     }
 }

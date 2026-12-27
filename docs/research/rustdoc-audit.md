@@ -63322,6 +63322,104 @@ Local evidence branch `rustdoc-independent-query-20261227` at
 `docs/evidence/2026-12-27-independent-query`
 (67 files, 501,850 bytes, digest `b0a6d2b4ce1feb8b9d9c7400bc666ada68eae857f4941f3fd896f914057b1257`).
 
+## Selected source unions (27 December 2026)
+
+On `d4fbb978e5c201da449dfa33492a94cf24fb6f35`, refusing the
+two-source tuple in a selected-field join of ∛2 and √2 aborted the
+test process (464 bytes on this host). A separate parent control refused
+one three-term equation while joining √2 with itself. The first root
+kept its isolating interval, the second acquired a point witness and
+the union returned two axes, with maps `[0]` and `[1]`. Both controls
+use the test allocator on valid inputs. Checking only the three output
+reservations still reproduced the second failure.
+
+**Manual review.** P4, P6, P10, P19 and P35–P37 apply to selected
+identity, proof order, resource failures and evidence. The
+[caller changes](../MIGRATIONS.md#selected-source-unions-2026-12-27)
+apply across the stack.
+
+- Reviewed the compaction search and candidate validation in
+  `crates/hypersolve/src/algebraic_tensor_image.rs`. A scalar shortcut
+  can use the original representation when a witness is unavailable.
+  The union needs a consistent comparison for both operands, so the
+  shared search now reports failed equation storage separately to that
+  caller. A proved rational point reuses the coefficient buffer.
+- Reviewed base borrowing, retained lookup and source union in
+  `crates/hypersolve/src/recursive_quadratic_field.rs`. Reserve the
+  ordered tuple and both maps before compaction. Preserve each occurrence
+  in the maps and copy an uncompacted source only on first insertion.
+  Poll work during assembly. Retained lookup uses the first matching
+  original axis and propagates refusal before lifting.
+- Read `crates/hypersolve/src/selected_polynomial_field.rs`,
+  `crates/hypersolve/src/selected_polynomial_field/join.rs` and
+  `crates/hypersolve/src/selected_polynomial_field/witness.rs` through
+  selection, transport, arithmetic and strict sign decisions. Join paths,
+  generator and native maps, origin sets, transport memos and coefficient
+  rows now use fallible reservations. Selection trims a borrowed slice
+  for counting while retaining the full lifted relation for replay. A
+  proved parent image can reuse the monic row. No change to the selector,
+  multiplicity or denominator proof is required.
+- Reviewed point merge, target embedding and its native sign and parallel
+  consumers in `crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`,
+  and promotion, coefficient order and retained import in
+  `crates/hypercurve/src/bezier_offset/recursive_field.rs`. The target
+  takes ownership of the joined sources. The point merge reserves a
+  separate result, lifts it in place and releases it on failure.
+- Reviewed all of `crates/hypersolve/tests/tensor_sign_storage/source_union.rs`
+  and the registration and import changes in
+  `crates/hypersolve/tests/tensor_sign_storage.rs`. Exercise tuple and
+  map refusals, cancellation, both compact equation refusals, the cubic
+  copy, retained lookup, joined powers, trailing zeros, promotion charges
+  and retry. Reviewed the caller changes in the recursive field and
+  selected polynomial suites and the moved assertion in
+  `crates/hypersolve/tests/support/recursive_quadratic.rs`.
+  Reviewed the affected fixtures in
+  `crates/hypercurve/src/bezier_offset/conversion_tests.rs` and all of
+  `crates/hypercurve/src/bezier_offset/conversion_tests/independent_sources.rs`.
+  Retry the refused point list and check x coordinates √2, 1 and √3
+  in order, zero y coordinates and unit weights under both policies.
+
+The [allocation control](feature-tradeoffs.md#selected-source-unions-27-december-2026)
+compares three sizes with equal dispatch snapshots. Concurrent builds
+make the timings unsuitable for speed comparisons. Optional witness
+buffers, extension coordinate vectors, addition, scaling, local
+reciprocals, normalization, validation, scalar work and shared owners
+still include unchecked allocations or incomplete failure reporting.
+These results do not establish a total resource bound.
+
+**Focused validation.** Passed 374 solver integration tests, 31 selected
+solver unit tests, 12 debug and 356 release curve tests, 21 release path
+tests and 52 doctests. The first doctest build lost dependency artifacts
+during concurrent Cargo work. The isolated rerun passed. A new test
+initially used a positive-rank helper for a scalar tensor. After using
+the empty dimension list, Rust 1.95 defaults and all-feature WASI each
+passed 77 selected tests. Rechecked the strengthened assertions in the
+196-test storage suite and the 14 selected cases on each platform.
+Formatting and all-feature all-target Clippy with warnings denied passed
+in the three affected crates. Hyperpath, Hyperbrep and csgrs checked
+with two root manifest warnings about unused `csgrs-wasm-docs` and
+`doc-image-embed`. Full CI was waived.
+
+**Automated inventory.** Public and private all-feature nightly Rustdoc,
+private JSON, field, rendered link, derived method and crate checks
+passed on Hypersolve, Hypercurve and Hyperpath with 6,955, 13,059 and
+3,437 documented declarations. Confirmed public classified returns and
+private compaction and base access. Stable expansion matched 4,472
+documented registrations across twelve harnesses. Each of six removed
+comments produced its own missing test. Rust 1.95 and WASI matched five
+harnesses each. The repository scan found 100,896 literal comments for
+102,676 declarations, with 1,777 inner module comments and three README
+inclusions accounting for the rest. All 1,253 block locals had literal
+documentation. Passed 11 registration, 13 interval and 99 repository
+checks. Updated lexical interval rows for six owners from 135 to 136.
+Neither the scan nor the expanded harness inventories establish a
+whole-repository semantic review.
+
+Local evidence branch `rustdoc-source-union-20261227` at
+`bd68d8843789b035a7331e87658e5f5564e3961e` retains
+`docs/evidence/2026-12-27-source-union`
+(92 files, 731,692 bytes, digest `f401c8e9964e4661ea70cbd7f158242fb4ead6169836fdb3ecc86a83bbeb8ac7`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63340,7 +63438,11 @@ Follow [native refinement](#native-bézier-refinement-27-december-2026)
 into fallible ownership of the certified interval, the retained Sturm chain
 and callers of the optional tangent and projection tests. Follow [scalar witnesses](#recursive-scalar-witnesses-27-december-2026)
 into extension radicands and embedding authority. Follow [independent coefficient fields](#independent-coefficient-fields-27-december-2026)
-into source tuple and map reservations, tower replay and formula roots. Exercise the isolated parameter row, exact linear
+into native tower replay and formula roots. Follow [selected source unions](#selected-source-unions-27-december-2026)
+into the optional scalar and parent witness buffers, extension coordinates,
+signed quotient rows and underlying radical maps. Check the allocation
+and refusal behavior of source validation and factor proposals.
+Exercise the isolated parameter row, exact linear
 witness lookup and retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.

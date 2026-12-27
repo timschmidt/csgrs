@@ -56,7 +56,7 @@ fn native_and_repeated_polynomial_relations_survive_replay() {
         },
     )
     .unwrap();
-    let a = native.retained_root_value(&source).unwrap();
+    let a = decided(native.retained_root_value(&source)).unwrap();
     let radicand = a.add(&native.constant(real(1)).unwrap()).unwrap();
     let native = native.extension(radicand).unwrap();
     let n = generator(&native);
@@ -302,7 +302,7 @@ fn native_replay_rechecks_root_ownership_and_radical_preconditions() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let a = native.retained_root_value(&source).unwrap();
+    let a = decided(native.retained_root_value(&source)).unwrap();
     let q = SelectedPolynomialField::from_recursive(native);
     let graph = definition(&[q.import_recursive(&a).unwrap()]);
     let mut owned = graph.clone();
@@ -648,7 +648,7 @@ fn elliptic_contact_graph_replays_original_curve_distance_and_side() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let a = native.retained_root_value(&root).unwrap();
+    let a = decided(native.retained_root_value(&root)).unwrap();
     let r = fraction(1, 64);
     let zero = native.constant(real(0)).unwrap();
     let one = native.constant(real(1)).unwrap();

@@ -373,7 +373,7 @@ fn elliptic_corner_contact_keeps_original_curve_distance_and_selected_side() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let a = native.retained_root_value(&root).unwrap();
+    let a = decided(native.retained_root_value(&root)).unwrap();
     let r = fraction(1, 64);
     let zero = native.constant(real(0)).unwrap();
     let one = native.constant(real(1)).unwrap();

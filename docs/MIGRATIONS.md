@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected source unions (2026-12-27)
+
+Match `Classification` before unpacking the result of
+`hypersolve::recursive_quadratic_field::recursive_quadratic_source_union`.
+On success the tuple still contains the ordered sources, the first
+operand’s axis map and the second operand’s axis map. Repeated entries in
+either operand can point to the same axis.
+
+`RecursiveQuadraticField::retained_root_value` now returns
+`Classification<Option<RecursiveQuadraticValue>>`. A decided `None`
+means this field did not supply an image. Only that outcome permits an
+alternative proof. Propagate `StorageUnavailable` and `BudgetExhausted`
+before trying another field. The original selections remain usable for
+retry in a fresh scope.
+
 ## Recursive scalar witnesses (2026-12-27)
 
 Use `RecursiveQuadraticValue::cached_real_witness()` to borrow an

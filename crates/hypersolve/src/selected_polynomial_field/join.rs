@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use crate::integer_interpolation::reserved_row;
 use crate::recursive_quadratic_field::{
     RecursiveQuadraticBaseField, RecursiveQuadraticExtensionEmbedding,
     RecursiveQuadraticForeignBaseEmbedding, recursive_embed_foreign_field,
@@ -10,6 +11,7 @@ use crate::recursive_quadratic_field::{
     recursive_rebase_value_preserving_base,
 };
 use crate::tensor_support::{dense_reduce_selected_tuple_relations, dense_tensor_embed_axes};
+use SelectedPolynomialArithmeticError::StorageUnavailable;
 
 /// A common selected field and validated embeddings of its operand fields.
 ///
@@ -118,6 +120,8 @@ impl SelectedPolynomialField {
     /// inclusion or a previously validated polynomial correspondence needs no
     /// new polynomial promotion. The counter bounds neither total work nor memory.
     /// Uncertain predicates and reached budgets propagate through the classification.
+    /// Refused source tuples, axis maps and checked join buffers give
+    /// [`UncertaintyReason::StorageUnavailable`] without publishing a partial join.
     /// Missing native constructions or incompatible arithmetic can return errors.
     pub fn joined_with<C: SelectedAlgebraContext>(
         &self,
@@ -131,8 +135,8 @@ impl SelectedPolynomialField {
             if other.contains_field(self) {
                 return Ok(SelectedPolynomialJoin::retained(other.clone()));
             }
-            let (first_native, first_path) = self.native_and_path();
-            let (second_native, second_path) = other.native_and_path();
+            let (first_native, first_path) = self.native_and_path()?;
+            let (second_native, second_path) = other.native_and_path()?;
             let (native, maps) = join_native(first_native, second_native, policy)?;
             let field = if native.same_field(first_native) {
                 self.clone()
@@ -254,6 +258,7 @@ impl SelectedPolynomialField {
         let mut sources = HashSet::new();
         let mut original = Some(source);
         while let Some(field) = original {
+            sources.try_reserve(1).map_err(|_| StorageUnavailable)?;
             sources.insert(Arc::as_ptr(&field.0) as usize);
             original = field.generator_origin();
         }
@@ -272,17 +277,18 @@ impl SelectedPolynomialField {
     }
 
     /// Return the native coefficient field and polynomial extensions in parent-first
-    /// construction order.
-    fn native_and_path(&self) -> (&RecursiveQuadraticField, Vec<Self>) {
+    /// construction order. A path reservation failure discards the partial path.
+    fn native_and_path(&self) -> ArithmeticResult<(&RecursiveQuadraticField, Vec<Self>)> {
         let mut current = self;
         let mut path = Vec::new();
         loop {
             match current.0.as_ref() {
                 FieldData::Recursive(native) => {
                     path.reverse();
-                    return (native, path);
+                    return Ok((native, path));
                 }
                 FieldData::Extension { parent, .. } => {
+                    path.try_reserve(1).map_err(|_| StorageUnavailable)?;
                     path.push(current.clone());
                     current = parent;
                 }
@@ -350,6 +356,8 @@ impl SelectedPolynomialJoin {
     /// from approximate coordinates or a new independent selection.
     ///
     /// A call-local memo reuses completed images of shared source nodes.
+    /// If the memo cannot grow, the operation returns
+    /// [`SelectedPolynomialArithmeticError::StorageUnavailable`].
     /// An unrelated value without a retained lift or map gives
     /// [`SelectedPolynomialArithmeticError::IncompatibleField`].
     pub fn embed(
@@ -403,6 +411,7 @@ impl SelectedPolynomialJoin {
                 numerator.multiply(&denominator.positive_reciprocal()?)?
             }
         };
+        memo.try_reserve(1).map_err(|_| StorageUnavailable)?;
         memo.insert(key, mapped.clone());
         Ok(mapped)
     }
@@ -439,6 +448,9 @@ impl SelectedPolynomialJoin {
         {
             return Ok(());
         }
+        self.generators
+            .try_reserve(1)
+            .map_err(|_| StorageUnavailable)?;
         if let Some(image) = self.field.corresponding_generator(&source)? {
             self.generators.push(GeneratorEmbedding { source, image });
             return Ok(());
@@ -450,10 +462,10 @@ impl SelectedPolynomialJoin {
             return Err(SelectedPolynomialArithmeticError::NoPolynomialGenerator.into());
         };
         let mut memo = HashMap::new();
-        let coefficients = defining
-            .iter()
-            .map(|coefficient| self.embed_inner(coefficient, &mut memo))
-            .collect::<ArithmeticResult<Vec<_>>>()?;
+        let mut coefficients = reserved_row(defining.len()).map_err(|_| StorageUnavailable)?;
+        for coefficient in defining {
+            coefficients.push(self.embed_inner(coefficient, &mut memo)?);
+        }
         let field = if let Some(image) =
             self.field
                 .existing_generator(&coefficients, interval, policy)?
@@ -462,17 +474,17 @@ impl SelectedPolynomialJoin {
             // open selector. Exact coefficient transport and the checked
             // image therefore prove correspondence without another variable.
             // Keep the original field node and origin for later joins/replay.
+            let mut monic = reserved_row(2).map_err(|_| StorageUnavailable)?;
             crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
                 .map_err(|_| {
                     SelectedPolynomialError::Uncertain(UncertaintyReason::BudgetExhausted)
                 })?;
+            monic.push(image.scale(&Real::from(-1))?);
+            monic.push(self.field.constant(Real::one())?);
             SelectedPolynomialField(Arc::new(FieldData::Extension {
                 parent: self.field.clone(),
                 defining: coefficients,
-                monic: vec![
-                    image.scale(&Real::from(-1))?,
-                    self.field.constant(Real::one())?,
-                ],
+                monic,
                 interval: interval.clone(),
                 origin: Some(GeneratorOrigin(source.clone())),
             }))
@@ -527,9 +539,9 @@ fn join_native<C: SelectedAlgebraContext>(
     second: &RecursiveQuadraticField,
     policy: &C,
 ) -> Result<(RecursiveQuadraticField, Vec<NativeEmbedding>), SelectedPolynomialError<C::Error>> {
-    let (first_base, _) = first.base_and_extension_path();
-    let (second_base, _) = second.base_and_extension_path();
-    if Arc::ptr_eq(&first_base, &second_base) {
+    let first_base = first.retained_base();
+    let second_base = second.retained_base();
+    if Arc::ptr_eq(first_base, second_base) {
         let (joined, extensions) = require_native(
             first
                 .joined_with(second, policy)
@@ -540,10 +552,17 @@ fn join_native<C: SelectedAlgebraContext>(
             target: joined.clone(),
             map: NativeMap::Extensions(extensions),
         };
-        return Ok((joined, vec![map]));
+        let mut maps = reserved_row(1).map_err(|_| StorageUnavailable)?;
+        maps.push(map);
+        return Ok((joined, maps));
     }
     let (sources, first_axes, second_axes) =
-        recursive_quadratic_source_union(first_base.sources(), second_base.sources());
+        match recursive_quadratic_source_union(first_base.sources(), second_base.sources()) {
+            Classification::Decided(union) => union,
+            Classification::Uncertain(reason) => {
+                return Err(SelectedPolynomialError::Uncertain(reason));
+            }
+        };
     // Reuse the admitted base when the union adds no source axis. Rebuilding
     // an identical base here would destroy the first polynomial tower's
     // ancestry, forcing later consumption of an original operand to append
@@ -565,7 +584,9 @@ fn join_native<C: SelectedAlgebraContext>(
             target: joined.clone(),
             map: NativeMap::Foreign(foreign),
         };
-        return Ok((joined, vec![map]));
+        let mut maps = reserved_row(1).map_err(|_| StorageUnavailable)?;
+        maps.push(map);
+        return Ok((joined, maps));
     }
     let embed_speed = |polynomial| {
         dense_tensor_embed_axes(polynomial, sources.len(), &first_axes)
@@ -590,22 +611,21 @@ fn join_native<C: SelectedAlgebraContext>(
         recursive_embed_foreign_field(second, target_base.clone(), second_axes, rebased, policy)
             .map_err(SelectedPolynomialError::Context)?,
     )?;
-    let maps = vec![
-        NativeEmbedding {
-            source: first.clone(),
-            target: joined.clone(),
-            map: NativeMap::Rebased {
-                source: source_base,
-                target: target_base.clone(),
-                axes: first_axes,
-                extensions,
-            },
+    let mut maps = reserved_row(2).map_err(|_| StorageUnavailable)?;
+    maps.push(NativeEmbedding {
+        source: first.clone(),
+        target: joined.clone(),
+        map: NativeMap::Rebased {
+            source: source_base,
+            target: target_base.clone(),
+            axes: first_axes,
+            extensions,
         },
-        NativeEmbedding {
-            source: second.clone(),
-            target: joined.clone(),
-            map: NativeMap::Foreign(foreign),
-        },
-    ];
+    });
+    maps.push(NativeEmbedding {
+        source: second.clone(),
+        target: joined.clone(),
+        map: NativeMap::Foreign(foreign),
+    });
     Ok((joined, maps))
 }

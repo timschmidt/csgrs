@@ -368,6 +368,16 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
 pub fn compact_algebraic_root_low_degree_witness(
     root: &AlgebraicRootRepresentation,
 ) -> Option<AlgebraicRootRepresentation> {
+    selected_root_compaction(root)?.ok()
+}
+
+/// Propose one validated compact description. Absence means no witness
+/// was selected. Once selected, failure to reserve its equation must stay
+/// observable to callers that compare compact representations for identity.
+/// Optional scalar shortcuts can continue using the original equation.
+pub(crate) fn selected_root_compaction(
+    root: &AlgebraicRootRepresentation,
+) -> Option<Result<AlgebraicRootRepresentation, std::collections::TryReserveError>> {
     if !root.is_valid() || root.polynomial_coefficients.len() < 2 {
         return None;
     }
@@ -511,7 +521,7 @@ fn compact_selected_root_from_candidates(
     source: &AlgebraicRootRepresentation,
     polynomial: &[Real],
     candidates: impl IntoIterator<Item = Real>,
-) -> Option<AlgebraicRootRepresentation> {
+) -> Option<Result<AlgebraicRootRepresentation, std::collections::TryReserveError>> {
     let lower = source
         .exact_point_witness()
         .unwrap_or(&source.interval.lower);
@@ -539,11 +549,15 @@ fn compact_selected_root_from_candidates(
         selected = Some(witness);
     }
     let witness = selected?;
+    let polynomial_coefficients = match copy_row(polynomial) {
+        Ok(row) => row,
+        Err(error) => return Some(Err(error)),
+    };
     let mut compact = AlgebraicRootRepresentation {
         constraint_index: source.constraint_index,
         symbol: source.symbol,
         interval_index: source.interval_index,
-        polynomial_coefficients: copy_row(polynomial).ok()?,
+        polynomial_coefficients,
         interval: IsolatedRootInterval {
             lower: witness.clone(),
             upper: witness.clone(),
@@ -567,9 +581,13 @@ fn compact_selected_root_from_candidates(
         // STRICT validation above proves the original equation at the
         // selected point. Its rational payload gives a smaller defining
         // equation without making future operations rediscover that root.
-        compact.polynomial_coefficients = copy_row(&[-witness, Real::one()]).ok()?;
+        // Every candidate equation already has at least two coefficients.
+        compact.polynomial_coefficients.clear();
+        compact
+            .polynomial_coefficients
+            .extend([-witness, Real::one()]);
     }
-    Some(compact)
+    Some(Ok(compact))
 }
 
 /// Proves that a monic `factor` does not divide `polynomial` over the
