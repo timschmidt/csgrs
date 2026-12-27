@@ -2821,7 +2821,8 @@ impl BezierParameter2 {
     }
 
     /// Bisect a native singleton, retaining its defining relation until a
-    /// midpoint proves the root exactly. A learned scalar does not replace
+    /// midpoint proves the root exactly. A rounded display zero cannot
+    /// select a midpoint or a child. A learned scalar does not replace
     /// the isolator. Zero steps and exact inputs need no subdivisions.
     ///
     /// Denied work or storage stops the attempt, including on a warm chain.
@@ -2832,7 +2833,7 @@ impl BezierParameter2 {
         max_refinement_steps: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        crate::policy::classify_result_with_work(|| {
+        evaluate_carrier_fact(policy, |policy| {
             if max_refinement_steps == 0 {
                 return Ok(Classification::Decided(self));
             }
@@ -4004,9 +4005,17 @@ impl<'a> RefinedParameter<'a> {
         }))
     }
 
-    /// Advances a certified owner in place. An unavailable proof leaves the
-    /// previous enclosure intact; exact owners have no further refinement.
+    /// Refine a certified owner without allowing display rounding in
+    /// either the midpoint test or a nested Sturm query. An unavailable
+    /// proof leaves the previous enclosure intact.
     fn refine_once(&mut self, policy: &CurveContext) -> CurveResult<Classification<bool>> {
+        evaluate_carrier_fact(policy, |policy| self.refine_step(policy))
+    }
+
+    /// Under the active proof policy, spend one refinement on an algebraic
+    /// owner. Return false for an exact scalar. A zero at the midpoint
+    /// selects it directly, otherwise retain the unique occupied child.
+    fn refine_step(&mut self, policy: &CurveContext) -> CurveResult<Classification<bool>> {
         let Self::Algebraic {
             parameter,
             interval,

@@ -383,3 +383,35 @@ fn solver_equation_copy_is_fallible() {
     assert_eq!(root.interval().start(), &source.interval.lower);
     assert_eq!(root.interval().end(), &source.interval.upper);
 }
+
+/// The first midpoint is below the displaced half. Its nonzero
+/// residual rounds to zero for both the line and its square. A sign
+/// bracket and a single Sturm step must each keep the upper child.
+#[test]
+fn midpoint_refinement_excludes_display_zero() {
+    in_previews(|tiny, policy| {
+        let shift = r!(1) + tiny;
+        for row in [
+            vec![-&shift, r!(2)],
+            vec![&shift * &shift, r!(-4) * &shift, r!(4)],
+        ] {
+            let polynomial = BezierParameterPolynomial::try_new_power_basis(row).unwrap();
+            let original = BezierParameter2::Algebraic(
+                BezierAlgebraicParameter2::from_certified_singleton(
+                    polynomial,
+                    BezierParameterInterval::try_new(r!(0), r!(1)).unwrap(),
+                )
+                .unwrap(),
+            );
+            let child = decided_ok(original.clone().refined_isolating_interval(1, policy));
+            let expected = (r!(1 / 2), r!(1));
+            assert_eq!(
+                RefinedParameter::from_parameter(&child).bounds(),
+                (&expected.0, &expected.1)
+            );
+            let mut local = RefinedParameter::from_parameter(&original);
+            assert!(decided_ok(local.refine_once(policy)));
+            assert_eq!(local.bounds(), (&expected.0, &expected.1));
+        }
+    });
+}

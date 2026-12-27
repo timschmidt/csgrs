@@ -65329,6 +65329,93 @@ Local evidence branch `rustdoc-unit-endpoints-20261227` at
 `docs/evidence/2026-12-27-unit-endpoints`
 (114 files, 789,393 bytes, digest `001c127c61ea1abeee7d1b462b3a6efddce3a878cfb2a5b38fea188acf5e41b9`).
 
+## Integer Sturm factors and midpoint refinement (27 December 2026)
+
+P1, P4, P6, P8–P11, P14, P18–P20 and P35–P37. On `6487bb9b5`,
+replayed the owner probe on (1−8t+8t²)/17 and (1−2t²)²/17.
+The first has two roots in (0, 1). The second has one distinct
+root there and the probe refines it three times. In each fresh
+release process, warm the arithmetic, refuse one matching allocation
+on the calling thread and retry any returned failure. On this
+64-bit host a four-limb digit request has the same layout as the
+retained Sturm owner. Stack traces distinguished the requests.
+
+- In `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`,
+  reviewed the public GCD, stored-denominator LCM and primitive ratio
+  paths. Zero and exact word divisibility can return an input by
+  reference. If one denominator divides the other, the larger
+  multiple is already the LCM. Other nonzero wide inputs still
+  follow the same Lehmer schedule. Updated the callers in
+  `crates/hyperreal/src/rational/arithmetic/ops.rs`,
+  `crates/hyperreal/benches/scalar_micro.rs` and
+  `crates/hyperreal/src/rational/arithmetic/tests.rs`. The dyadic
+  product moves its inputs after obtaining an independent divisor.
+  The benchmark consumes the returned magnitude directly. Checked
+  borrow provenance separately from value, zero identities, an
+  independent proper factor and seven recorded GCDs.
+- In `crates/hypersolve/src/integer_interpolation.rs`, followed
+  denominator clearing through the derivative, signed leading
+  scales, content and published sequence. A native exponent scales
+  the full signed coefficient without bounding the product by the
+  native width. Both remainder kernels divide signed leading terms
+  by the same positive GCD. Only the primitive remainder removes
+  arbitrary positive content. Checked all signed rows under both
+  initial signs, a zero term and a common factor wider than u128.
+  In `crates/hypersolve/tests/tensor_sign_storage.rs`, the warmed
+  sequence alone requested the colliding layout before repair.
+  Both policies now avoid it on the two rows and give the expected
+  terminal polynomials and distinct counts.
+- The parent had 31 aborts, ten at exponent conversion, 19 at
+  GCD materialization and two at rational word conversion. The
+  revised sweep has two, both in `from_reduced_word_parts` during
+  Horner addition on the repeated root. Both actual owner refusals
+  return `StorageUnavailable` and retry successfully. The reduction
+  in matching requests does not establish fallible integer storage.
+  Copies, carries, quotients, wide arithmetic and retained scalar
+  construction can allocate without returning a storage error.
+- In `crates/hypercurve/src/bezier_parameter.rs`, followed the
+  sign-change shortcut and local Sturm step. In a preview, the line
+  2t−1−δ with δ = 2⁻¹²⁰⁰ produced an exact half on the parent.
+  In `crates/hypercurve/src/bezier_parameter/conversion_tests/endpoints.rs`,
+  both that line and its square must keep [1/2, 1] after one step.
+  Both refinement entries now exclude display rounding in the
+  explicit and nested principal context. Checked both policies and
+  restoration of the outer preview.
+- Matched 252 ordinary root outcomes, selected evidence, work usage,
+  dispatch counts and rational statistics across 18 inputs, seven
+  refinement limits and both policies. The intentionally corrected
+  preview case is separate. The [tradeoff record](feature-tradeoffs.md#integer-sturm-factors-and-midpoint-refinement-27-december-2026)
+  includes the initial sequential benchmark shift, the reverse run
+  and paired release measurements. The backend and lockfile are unchanged.
+
+Passed 503 focused native tests, 88 doctests, 44 Rust 1.95 tests,
+42 WASI tests, formatting and all-target all-feature Clippy for the
+three crates, and downstream all-feature checks through csgrs.
+Hyperreal's standalone WASI tests remain blocked by the development
+GMP dependency rejecting cross compilation. Checked its WASI library
+and exercised it through Hypersolve and Hypercurve. Full CI was waived.
+
+Across the three libraries, checked public and private pages, 23,253
+declarations, 1,056 named re-exports, 593 trait implementation members,
+6,275 fields and the generated methods in each view. Test builds and
+the separate `crates/hyperreal/src/main.rs` binary accounted for the
+187 source files outside ordinary library output. Used Cargo's actual
+compiler arguments to document the scalar benchmark after direct
+Rustdoc lacked its dependencies. It has no derived members. Checked
+the integration test separately. Matched 5,592 native, 5,348 minimum
+compiler and 4,395 WASI test names to documented expansions. Removing
+the five new comments in temporary expansions exposed all five gaps.
+Checked 1,246 local declarations and accounted for the 1,791 indirect
+declarations via 1,788 inner module comments and three README inclusions.
+Refreshed three lexical blocks and checked the 115 integration digests.
+This review covers the changed paths and their consumers. The full
+semantic audit remains open.
+
+Local evidence branch `rustdoc-integer-digits-20261227` at
+`9929670692bd44c400d71fc348bee7339c546568` retains
+`docs/evidence/2026-12-27-integer-digits`
+(127 files, 1,117,057 bytes, digest `689bab438a178543f43adf1e7ca62f3c840af5ac68c5b6c4aad8a589f280314b`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65354,13 +65441,15 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
+Follow [integer Sturm factors and midpoint refinement](#integer-sturm-factors-and-midpoint-refinement-27-december-2026)
+into the two outstanding Horner word conversions on the repeated
+root. Check ownership of numerator and denominator digits, carry
+growth and fallible scalar materialization without changing wide
+division or retained proof order. Probe power-sum fallback separately.
 Follow [Bézier endpoint decisions](#bézier-endpoint-decisions-27-december-2026)
-into the remaining projected incidence and tangent tests, candidate
-lists and cold coordinate replay. Audit order and policy retention
-when more than one consumer reuses a shared solver selection. Check
-projective weight restriction and isolate power-sum fallback allocation
-independently of Horner. Trace fallible digit storage for the derivative,
-common scales and basis conversion without regressing wide division.
+into projected incidence and tangent tests, candidate lists, cold
+coordinate replay and projective weight restriction. Audit order
+and policy retention when consumers share a solver selection.
 Check Hypersolve’s ordered-field subdivision and fallback buffers.
 Revisit [source root multiplicity](#source-root-multiplicity-27-december-2026)
 for batches that retain only part of a deflated polynomial.

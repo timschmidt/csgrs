@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Integer GCD ownership (2026-12-27)
+
+`Rational::gcd_magnitudes` returns `Cow<'a, BigUint>` tied to both
+operands. Use `gcd.as_ref()` for division and `*gcd` for value
+comparisons. Use `gcd.into_owned()` before replacing an operand or
+keeping the result past its lifetime. A zero operand or a pair of
+nonzero u128 values where one divides the other permits borrowing.
+The nonnegative divisor and the convention gcd(0, 0) = 0 are unchanged.
+
 ## Homogeneous polynomial composition (2026-12-27)
 
 Handle the outer `Result` from Hypersolve’s

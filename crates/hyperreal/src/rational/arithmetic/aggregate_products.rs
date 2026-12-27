@@ -1817,20 +1817,34 @@ impl Rational {
     ///
     /// Dispatch tracing records the selected label and operand/result widths;
     /// the zero shortcut uses the binary-word label even for a wide other input.
-    /// Borrowing inputs avoids owning them, not allocation of the output and wide
-    /// temporaries. There is no total-work/memory budget or typed exhaustion.
-    pub fn gcd_magnitudes(left: &BigUint, right: &BigUint) -> BigUint {
+    /// The zero shortcuts borrow the other operand. For two nonzero words
+    /// fitting in u128, borrow an operand when it equals the divisor. This
+    /// lets callers cancel a factor without creating a temporary digit buffer.
+    /// Other results own their digits. Use `.into_owned()` to retain the GCD
+    /// independently of both inputs. Wide temporaries and owned results can
+    /// allocate without a work limit or typed exhaustion.
+    pub fn gcd_magnitudes<'a>(
+        left: &'a BigUint,
+        right: &'a BigUint,
+    ) -> std::borrow::Cow<'a, BigUint> {
+        use std::borrow::Cow;
         let (divisor, algorithm) = if left.is_zero() {
-            (right.clone(), "binary-word")
+            (Cow::Borrowed(right), "binary-word")
         } else if right.is_zero() {
-            (left.clone(), "binary-word")
-        } else if let (Some(left), Some(right)) = (left.to_u128(), right.to_u128()) {
-            (
-                BigUint::from(Self::gcd_word(left, right)),
-                "binary-word",
-            )
+            (Cow::Borrowed(left), "binary-word")
+        } else if let (Some(a), Some(b)) = (left.to_u128(), right.to_u128()) {
+            let gcd = Self::gcd_word(a, b);
+            let divisor = if gcd == a {
+                Cow::Borrowed(left)
+            } else if gcd == b {
+                Cow::Borrowed(right)
+            } else {
+                Cow::Owned(BigUint::from(gcd))
+            };
+            (divisor, "binary-word")
         } else {
-            Self::gcd_wide_magnitudes(left, right, false)
+            let (gcd, algorithm) = Self::gcd_wide_magnitudes(left, right, false);
+            (Cow::Owned(gcd), algorithm)
         };
 
         #[cfg(feature = "dispatch-trace")]
@@ -2365,7 +2379,14 @@ impl Rational {
                 .skip(1)
                 .fold(first.denominator.clone(), |common, value| {
                     let divisor = Self::gcd_magnitudes(&common, &value.denominator);
-                    (common / divisor) * &value.denominator
+                    if *divisor == value.denominator {
+                        common
+                    } else if *divisor == common {
+                        value.denominator.clone()
+                    } else {
+                        let divisor = divisor.into_owned();
+                        (common / divisor) * &value.denominator
+                    }
                 })
         }
     }

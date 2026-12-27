@@ -2038,7 +2038,11 @@ fn euclidean_magnitude_gcd(left: &BigUint, right: &BigUint) -> BigUint {
 ///
 /// GCD workloads use 128..4096-bit balanced values, constructed unbalanced dividends
 /// whose first remainder is smaller than the divisor, and 8192..1048576-bit
-/// half-GCD/Lehmer pairs. Barrett one-shot includes preparation; each batch call
+/// half-GCD/Lehmer pairs. Selected GCD timings consume the returned
+/// borrowed or owned magnitude directly. They exclude any extra copy
+/// a caller may need to retain a borrowed factor beyond its inputs.
+///
+/// Barrett one-shot includes preparation. Each batch call
 /// prepares once for sixteen dividends and returns the vector of quotient/remainder
 /// pairs, including preparation and materialization in timing.
 ///
@@ -2521,7 +2525,7 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
             (left, right)
         };
         assert_eq!(
-            Rational::gcd_magnitudes(&left, &right),
+            *Rational::gcd_magnitudes(&left, &right),
             euclidean_magnitude_gcd(&left, &right)
         );
         group.bench_function(selected_name, |b| {
@@ -2569,7 +2573,7 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         let dividend = &divisor * (BigUint::from(1_u8) << bits) + &remainder;
         assert!(remainder < divisor);
         assert_eq!(
-            Rational::gcd_magnitudes(&dividend, &divisor),
+            *Rational::gcd_magnitudes(&dividend, &divisor),
             euclidean_magnitude_gcd(&dividend, &divisor)
         );
         group.bench_function(selected_name, |b| {

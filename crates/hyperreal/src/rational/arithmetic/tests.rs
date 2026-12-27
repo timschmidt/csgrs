@@ -2729,6 +2729,43 @@ mod tests {
         );
     }
 
+    /// A word factor can alias either operand. A proper divisor needs
+    /// independent digits. Verify both outcomes and the zero shortcuts
+    /// without changing the measured GCD schedule.
+    #[test]
+    fn gcd_borrows_dividing_words_and_zero_identities() {
+        use std::borrow::Cow;
+        let factor = (BigUint::one() << 124_usize) + BigUint::one();
+        let multiple = &factor * 3_u8;
+        let wide = &factor << 80_usize;
+        let zero = BigUint::ZERO;
+        #[cfg(feature = "dispatch-trace")]
+        crate::dispatch_trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let scope = crate::dispatch_trace::recording_scope();
+        for (left, right, expected) in [
+            (&factor, &multiple, &factor),
+            (&multiple, &factor, &factor),
+            (&factor, &factor, &factor),
+            (&zero, &wide, &wide),
+            (&wide, &zero, &wide),
+            (&zero, &zero, &zero),
+        ] {
+            let gcd = Rational::gcd_magnitudes(left, right);
+            assert!(matches!(gcd, Cow::Borrowed(value) if std::ptr::eq(value, expected)));
+        }
+        let other = &factor * 5_u8;
+        assert!(matches!(Rational::gcd_magnitudes(&multiple, &other), Cow::Owned(value) if value == factor));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            drop(scope);
+            let trace = crate::dispatch_trace::take_trace();
+            assert_eq!(trace.path_count("rational_algorithm", "gcd", "binary-word"), 7);
+            assert_eq!(trace.rational.gcds, 7);
+            assert_eq!(trace.rational.peak_operand_bits, wide.bits());
+        }
+    }
+
     /// Check three exact wide-GCD identities using constructed common factors.
     ///
     /// A balanced pair has coprime multipliers 17 and 19, a wide/word pair contains
@@ -2739,15 +2776,15 @@ mod tests {
     fn wide_magnitude_gcd_handles_balanced_and_wide_word_operands() {
         let common = (BigUint::one() << 192_usize) + BigUint::one();
         assert_eq!(
-            Rational::gcd_magnitudes(&(&common * 17_u8), &(&common * 19_u8)),
+            *Rational::gcd_magnitudes(&(&common * 17_u8), &(&common * 19_u8)),
             common
         );
 
         let word = BigUint::from(15_u8);
         let wide = ((BigUint::one() << 260_usize) + BigUint::from(2_u8)) * &word;
-        assert_eq!(Rational::gcd_magnitudes(&wide, &word), word);
+        assert_eq!(*Rational::gcd_magnitudes(&wide, &word), word);
         assert_eq!(
-            Rational::gcd_magnitudes(&BigUint::ZERO, &wide),
+            *Rational::gcd_magnitudes(&BigUint::ZERO, &wide),
             wide
         );
     }
@@ -2976,7 +3013,7 @@ mod tests {
                 let left = generated_magnitude(bits, &mut state) * &common;
                 let right = generated_magnitude(bits - case % 2, &mut state) * &common;
                 assert_eq!(
-                    Rational::gcd_magnitudes(&left, &right),
+                    *Rational::gcd_magnitudes(&left, &right),
                     num::Integer::gcd(&left, &right),
                     "failed for {bits}-bit case {case}"
                 );
@@ -2996,7 +3033,7 @@ mod tests {
                     + &remainder;
             assert!(dividend.bits().abs_diff(divisor.bits()) > 1);
             assert_eq!(
-                Rational::gcd_magnitudes(&dividend, &divisor),
+                *Rational::gcd_magnitudes(&dividend, &divisor),
                 num::Integer::gcd(&dividend, &divisor),
                 "failed after an initially unbalanced {bits}-bit state"
             );
@@ -3346,7 +3383,7 @@ mod tests {
         crate::dispatch_trace::reset();
         crate::dispatch_trace::with_recording(|| {
             assert_eq!(
-                Rational::gcd_magnitudes(&below, &below_previous),
+                *Rational::gcd_magnitudes(&below, &below_previous),
                 BigUint::one()
             );
         });
@@ -3365,7 +3402,7 @@ mod tests {
         crate::dispatch_trace::reset();
         crate::dispatch_trace::with_recording(|| {
             assert_eq!(
-                Rational::gcd_magnitudes(&dividend, &below),
+                *Rational::gcd_magnitudes(&dividend, &below),
                 BigUint::one()
             );
         });
@@ -3384,7 +3421,7 @@ mod tests {
         crate::dispatch_trace::reset();
         crate::dispatch_trace::with_recording(|| {
             assert_eq!(
-                Rational::gcd_magnitudes(&current, &previous),
+                *Rational::gcd_magnitudes(&current, &previous),
                 BigUint::one()
             );
         });
@@ -3405,7 +3442,7 @@ mod tests {
         crate::dispatch_trace::reset();
         crate::dispatch_trace::with_recording(|| {
             assert_eq!(
-                Rational::gcd_magnitudes(&dividend, &current),
+                *Rational::gcd_magnitudes(&dividend, &current),
                 BigUint::one()
             );
         });

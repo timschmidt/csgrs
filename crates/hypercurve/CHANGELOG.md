@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Keep display rounding out of midpoint and child selection during
+  Bézier parameter refinement, including repeated roots. A nonzero
+  residual below binary64 range no longer selects a false exact root.
 - Suspend display rounding for Bézier polynomial degree, root
   isolation, factor removal, multiplicity and crossing tests. Keep
   the chosen predicate policy and its certainty receipt. Preserve

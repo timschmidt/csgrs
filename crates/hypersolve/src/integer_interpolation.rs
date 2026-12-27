@@ -244,12 +244,7 @@ fn integer_polynomial_remainder_modulo(
     while remainder.len() > degree && !is_zero_integer_polynomial(&remainder) {
         let shift = remainder.len() - modulus.len();
         let top = remainder.last()?;
-        let common = BigInt::from(Rational::gcd_magnitudes(
-            top.magnitude(),
-            leading.magnitude(),
-        ));
-        let remainder_scale = leading / &common;
-        let modulus_scale = top / common;
+        let (remainder_scale, modulus_scale) = coprime_leading_terms(leading, top);
         if !remainder_scale.is_one() {
             for coefficient in &mut remainder {
                 *coefficient *= &remainder_scale;
@@ -267,10 +262,10 @@ fn integer_polynomial_remainder_modulo(
         if !scale.is_one() {
             let mut common = scale.clone();
             for coefficient in &remainder {
-                common = BigInt::from(Rational::gcd_magnitudes(
-                    common.magnitude(),
-                    coefficient.magnitude(),
-                ));
+                common = BigInt::from(
+                    Rational::gcd_magnitudes(common.magnitude(), coefficient.magnitude())
+                        .into_owned(),
+                );
                 if common.is_one() {
                     break;
                 }
@@ -445,6 +440,9 @@ pub(crate) fn sturm_primitive_row(
 /// Build the sign-preserving integer Sturm chain for a nonempty row.
 /// Only a coefficient outside the stored rational representation returns
 /// `Ok(None)`. A constant has one row and needs no derivative.
+/// Multiply each signed coefficient directly by its native exponent.
+/// Row reservation is fallible, but coefficient products can still
+/// allocate digits internally, including when a carry grows the result.
 pub(crate) fn primitive_integer_sturm_sequence(
     coefficients: &[Real],
 ) -> Result<Option<Vec<Vec<Real>>>, TryReserveError> {
@@ -463,7 +461,7 @@ pub(crate) fn primitive_integer_sturm_sequence(
             .iter()
             .enumerate()
             .skip(1)
-            .map(|(degree, coefficient)| coefficient * BigInt::from(degree)),
+            .map(|(degree, coefficient)| coefficient * degree),
     );
     primitive_integer_signed_sequence(first, primitive_integer_content_part(derivative)).map(Some)
 }
@@ -796,10 +794,9 @@ fn reconstruct_rational_polynomial(
     let common_denominator = rationals
         .iter()
         .fold(BigInt::one(), |common, (_, denominator)| {
-            let gcd = BigInt::from(Rational::gcd_magnitudes(
-                common.magnitude(),
-                denominator.magnitude(),
-            ));
+            let gcd = BigInt::from(
+                Rational::gcd_magnitudes(common.magnitude(), denominator.magnitude()).into_owned(),
+            );
             common / gcd * denominator
         });
     let mut numerators = reserved_row(rationals.len())?;
@@ -1068,28 +1065,35 @@ fn primitive_integer_coefficients(polynomial: &[Real]) -> Option<Vec<BigInt>> {
     )))
 }
 
+/// Divide two signed leading coefficients by their positive common
+/// magnitude. At least one must be nonzero. Keeping both signs makes
+/// the leading terms cancel even when a scale is negative. A borrowed
+/// divisor needs no copy, but the two quotients can allocate.
+fn coprime_leading_terms(left: &BigInt, right: &BigInt) -> (BigInt, BigInt) {
+    let gcd = Rational::gcd_magnitudes(right.magnitude(), left.magnitude());
+    let divide =
+        |value: &BigInt| BigInt::from_biguint(value.sign(), value.magnitude() / gcd.as_ref());
+    (divide(left), divide(right))
+}
+
 /// Eliminate leading terms using their integer GCD, then undo the sign of all leading multipliers.
 /// The returned primitive row is a positive multiple of the rational remainder unless it is zero.
 /// Requires a trimmed nonzero divisor.
 fn primitive_pseudo_remainder(mut remainder: Vec<BigInt>, divisor: &[BigInt]) -> Vec<BigInt> {
     debug_assert!(!is_zero_integer_polynomial(divisor));
     let divisor_degree = divisor.len() - 1;
-    let divisor_leading = divisor[divisor_degree].clone();
+    let divisor_leading = &divisor[divisor_degree];
     let mut steps = 0_usize;
     while !is_zero_integer_polynomial(&remainder) && remainder.len() > divisor_degree {
         let remainder_degree = remainder.len() - 1;
         let shift = remainder_degree - divisor_degree;
-        let remainder_leading = remainder[remainder_degree].clone();
+        let remainder_leading = &remainder[remainder_degree];
         // CORE's fraction-free reduction cancels the leading-coefficient
         // gcd before scaling either polynomial.  The resulting combination
         // is still an exact pseudo-remainder up to a nonzero integer factor,
         // but avoids manufacturing that factor in every coefficient.
-        let leading_gcd = BigInt::from(Rational::gcd_magnitudes(
-            remainder_leading.magnitude(),
-            divisor_leading.magnitude(),
-        ));
-        let remainder_scale = &divisor_leading / &leading_gcd;
-        let divisor_scale = &remainder_leading / leading_gcd;
+        let (remainder_scale, divisor_scale) =
+            coprime_leading_terms(divisor_leading, remainder_leading);
         for coefficient in &mut remainder {
             *coefficient *= &remainder_scale;
         }
@@ -1101,7 +1105,7 @@ fn primitive_pseudo_remainder(mut remainder: Vec<BigInt>, divisor: &[BigInt]) ->
         }
         steps += 1;
     }
-    if divisor_leading < BigInt::zero() && !steps.is_multiple_of(2) {
+    if divisor_leading.is_negative() && !steps.is_multiple_of(2) {
         for coefficient in &mut remainder {
             *coefficient = -std::mem::take(coefficient);
         }
@@ -1162,10 +1166,10 @@ fn integer_polynomial_content(polynomial: &[BigInt]) -> BigInt {
         if index == smallest_index || coefficient.is_zero() {
             continue;
         }
-        content = BigInt::from(Rational::gcd_magnitudes(
-            content.magnitude(),
-            coefficient.magnitude(),
-        ));
+        let divisor = Rational::gcd_magnitudes(content.magnitude(), coefficient.magnitude());
+        if divisor.as_ref() != content.magnitude() {
+            content = BigInt::from(divisor.into_owned());
+        }
         // One is the terminal content. Continuing through large resultant
         // coefficients can otherwise spend most of a primitive PRS in GCDs
         // whose outcome is already known.
@@ -1260,6 +1264,41 @@ mod tests {
     /// Construct a fixture coefficient from its exact numerator and positive denominator.
     fn rational(numerator: i64, denominator: u64) -> Real {
         Real::from(Rational::fraction(numerator, denominator).unwrap())
+    }
+
+    /// Orientation matters even for repeated roots. Clearing seventeenths
+    /// gives primitive input rows. The two ordinary remainders are −1
+    /// and 1−2x², so a Sturm step must reverse their signs.
+    #[test]
+    fn signed_sturm_rows_preserve_orientation() {
+        for (input, derivative, last) in [
+            (&[1, -8, 8][..], &[-1, 2][..], &[1][..]),
+            (&[1, 0, -4, 0, 4][..], &[0, -1, 0, 2][..], &[-1, 0, 2][..]),
+        ] {
+            for sign in [-1, 1] {
+                let row: Vec<_> = input.iter().map(|x| rational(sign * x, 17)).collect();
+                let expected = [input, derivative, last]
+                    .map(|values| values.iter().map(|x| real(sign * x)).collect::<Vec<_>>());
+                assert_eq!(
+                    primitive_integer_sturm_sequence(&row).unwrap().unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+
+    /// Both orientations divide by the same positive content even
+    /// when its high bits lie outside the native GCD path.
+    #[test]
+    fn coprime_leading_terms_retain_both_signs() {
+        for scale in [BigInt::one(), (BigInt::one() << 193_usize) + 7] {
+            for (a, b) in [(-1, 3), (4, -1), (-5, -7), (0, -1)] {
+                assert_eq!(
+                    coprime_leading_terms(&(&scale * a), &(&scale * b)),
+                    (BigInt::from(a), BigInt::from(b))
+                );
+            }
+        }
     }
 
     /// Form a dense reference product and reduce by strict rational field division.

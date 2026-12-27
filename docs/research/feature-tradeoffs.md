@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Integer Sturm factors and midpoint refinement (27 December 2026)
+
+**Keep borrowing integer factors and excluding preview signs from
+refinement.** The [root regressions](rustdoc-audit.md#integer-sturm-factors-and-midpoint-refinement-27-december-2026)
+cover a false exact midpoint and digit allocations during construction
+of the signed remainder sequence. Retain the locked division backend.
+Callers that need to keep a GCD independently can still pay for a copy.
+
+Compared with `6487bb9b5`, all 24 warmed release cases returned the
+same roots, brackets and source data. Eight alternating process pairs
+on CPU 15 measured 101 samples per case per side, two calls per
+sample. The table gives the median change between paired batch medians
+and total allocation requests and requested bytes per call.
+
+| Case | Policy | Requests | Bytes | Time |
+| --- | --- | ---: | ---: | ---: |
+| Two simple roots | Strict | 110 → 102 | 6,500 → 6,316 | −3.81% |
+| Two simple roots | Approximate 512 | 105 → 97 | 5,620 → 5,436 | −4.63% |
+| Repeated root and three bisections | Strict | 197 → 165 | 9,608 → 8,776 | −6.05% |
+| Repeated root and three bisections | Approximate 512 | 183 → 151 | 8,584 → 7,752 | −6.19% |
+
+The other paired medians ranged from −5.31% to +0.84%. No case
+requested more bytes. The release development probe grew from
+5,201,520 to 5,205,704 bytes and the scalar benchmark from
+10,451,568 to 10,452,024 bytes. These samples measure neither
+peak storage nor the size of a shipped application.
+
+The first sequential Criterion runs showed a large timing shift
+even in the unchanged 262,144-bit Lehmer baseline (289 to 437 ms).
+The revised binary measured 289 ms when run first on CPU 15.
+Ten alternating process pairs on CPU 15 then used the same scalar
+fixtures, checking complete divisors. The median paired change was
+−0.09% for the selected 262,144-bit GCD and +0.04% for the unchanged
+baseline. Balanced 128, 192 and 4,096-bit cases and the unbalanced
+4,096-bit case ranged from −1.32% to −0.38%. Recheck wider workloads
+before changing backend or retention strategy. Two word allocations
+during rational Horner evaluation still abort on refusal.
+
 ### Bézier endpoint decisions (27 December 2026)
 
 **Keep the publication checks and quadratic storage reuse.** The

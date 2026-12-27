@@ -697,6 +697,38 @@ fn sturm_storage_retry() {
     );
 }
 
+/// The simple quadratic has two distinct interior roots. The square
+/// (1−2x²)² has just one there and retains 2x²−1 as its last signed row.
+/// On 64-bit num-bigint, a fresh native digit vector grows to four limbs,
+/// colliding with the selected Sturm owner's layout. Observe the warmed
+/// chain alone so a regression reports a test failure before a fatal OOM.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn sturm_word_temporaries() {
+    let layout = Layout::array::<u64>(4).unwrap();
+    for (coefficients, terminal, count) in [
+        (&[1, -8, 8][..], &[1][..], 2),
+        (&[1, 0, -4, 0, 4][..], &[-1, 0, 2][..], 1),
+    ] {
+        let scale = (Real::one() / Real::from(17)).unwrap();
+        let polynomial: Vec<_> = ints(coefficients).iter().map(|x| x * &scale).collect();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let build = || UnivariateSturmSequence::from_coefficients(&polynomial, policy).unwrap();
+            let expected = build();
+            WATCH.set(Some(layout));
+            let sequence = build();
+            let observed = WATCH.take();
+            assert_eq!(sequence, expected);
+            assert_eq!(sequence.terminal_polynomial(), ints(terminal));
+            assert_eq!(
+                sequence.root_count(&Real::zero(), &Real::one(), policy),
+                Ok(count)
+            );
+            assert_eq!(observed, Some(layout), "{coefficients:?}");
+        }
+    }
+}
+
 /// A refused reference, integer, derivative or published row for x⁶−1
 /// must stop integer construction. A field retry would incorrectly succeed.
 #[test]

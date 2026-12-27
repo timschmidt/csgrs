@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Multiply integer Sturm coefficients by native exponents and cancel
+  signed leading terms with a borrowed GCD when possible. Integer
+  products, quotients and carries can still allocate internally.
 - Handle the outer `PolynomialProofError` from
   `compose_univariate_polynomial_linear_fractional`. A denied work
   scope or unavailable coefficient row also blocks a Möbius root

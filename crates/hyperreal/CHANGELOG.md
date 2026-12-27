@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+### Borrowed integer factors
+
+- `Rational::gcd_magnitudes` can borrow the result from either input.
+  Use `.into_owned()` when the divisor must outlive its inputs.
+  Denominator clearing keeps the larger multiple directly when one
+  denominator divides the other.
+
 ### Denominator clearing
 
 - `Rational::clear_common_denominator_slice` returns an exact-size

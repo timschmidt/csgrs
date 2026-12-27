@@ -771,7 +771,7 @@ impl Rational {
         let power_cancel = usize::try_from(power_cancel).ok()?;
         let remaining_denominator_shift = usize::try_from(remaining_denominator_shift).ok()?;
 
-        let cross = Self::gcd_magnitudes(&dyadic_numerator, &general_denominator);
+        let cross = Self::gcd_magnitudes(&dyadic_numerator, &general_denominator).into_owned();
         let dyadic_numerator = dyadic_numerator / &cross;
         let general_denominator = general_denominator / &cross;
         let general_numerator = general_numerator >> power_cancel;
