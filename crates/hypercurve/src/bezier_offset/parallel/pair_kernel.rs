@@ -1221,7 +1221,7 @@ impl BezierParallel2 {
                     Classification::Decided(Some(intersections)) => {
                         return Ok(Classification::Decided(
                             BezierParallelPairDomainIntersectionSet2::enumerated(
-                                parallel_pair_set_from_parallel_rational(intersections, swapped),
+                                parallel_pair_set_from_parallel_rational(intersections, swapped)?,
                             ),
                         ));
                     }
@@ -1295,7 +1295,7 @@ impl BezierParallel2 {
             )?,
             Ok
         );
-        let intersections = parallel_pair_set_from_parallel_rational(intersections, swapped);
+        let intersections = parallel_pair_set_from_parallel_rational(intersections, swapped)?;
         if swapped {
             domain_components = domain_components
                 .into_iter()
@@ -1781,8 +1781,9 @@ impl BezierParallel2 {
                     }
                     None => self.intersections(&other, policy),
                 }?;
-                return Ok(intersections
-                    .map(|result| Some(parallel_pair_set_from_parallel_rational(result, false))));
+                let set =
+                    parallel_pair_set_from_parallel_rational(decided!(intersections, Ok), false)?;
+                return Ok(Classification::Decided(Some(set)));
             }
             Classification::Decided(None) => {}
             Classification::Uncertain(reason) => {
@@ -1797,8 +1798,9 @@ impl BezierParallel2 {
                     }
                     None => other.intersections(&first, policy),
                 }?;
-                return Ok(intersections
-                    .map(|result| Some(parallel_pair_set_from_parallel_rational(result, true))));
+                let set =
+                    parallel_pair_set_from_parallel_rational(decided!(intersections, Ok), true)?;
+                return Ok(Classification::Decided(Some(set)));
             }
             Classification::Decided(None) => {}
             Classification::Uncertain(reason) => {

@@ -434,7 +434,7 @@ pub fn original_brep_patch_pullback_and_chart_changes() {
         vec![vec![], vec![(0, 2)], vec![(2, 0)], vec![]]
     );
     for source in [
-        bivariate_swap_parameters(&source),
+        bivariate_swap_parameters(&source).unwrap(),
         source.substitute_affine(&(-1).into(), &1.into(), &1.into(), &0.into()),
     ] {
         assert_eq!(incidence(&build(&source, &unit)), incidence(&original));

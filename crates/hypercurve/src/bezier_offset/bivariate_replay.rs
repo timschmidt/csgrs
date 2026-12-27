@@ -1052,6 +1052,7 @@ pub(super) fn parameter_pair_matches_specialized_fiber(
 /// Substitute the admitted rational map for the lifted coordinate. Sign its cleared
 /// numerator at the retained parameter and restore the denominator sign for odd degree.
 /// The map must already have a nonzero denominator at that selection.
+/// A refused coefficient row blocks replay before either sign test.
 pub(super) fn signed_bivariate_on_parameter_lift(
     polynomial: &BivariatePolynomial,
     retained_parameter: &BezierParameter2,
@@ -1059,8 +1060,14 @@ pub(super) fn signed_bivariate_on_parameter_lift(
     map: &CurveIntersectionParameterLiftMap,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    let (cleared, lifted_degree) =
-        bivariate_on_parameter_lift_cleared(polynomial, retained_axis, map);
+    let (cleared, lifted_degree) = decided!(
+        coefficient_storage(bivariate_on_parameter_lift_cleared(
+            polynomial,
+            retained_axis,
+            map
+        )),
+        Ok
+    );
     let cleared_sign = decided!(
         signed_coefficients_at_parameter(&cleared, retained_parameter, policy)?,
         Ok
@@ -1286,7 +1293,12 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
             }
             if let Some((scale, offset)) = exact_parameter_affine_relation(first, second) {
                 return signed_coefficients_at_parameter(
-                    &bivariate_substitute_second_equal_affine_first(polynomial, &scale, &offset),
+                    &decided!(
+                        coefficient_storage(bivariate_substitute_second_equal_affine_first(
+                            polynomial, &scale, &offset
+                        )),
+                        Ok
+                    ),
                     first,
                     policy,
                 );

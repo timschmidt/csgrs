@@ -713,34 +713,32 @@ pub fn trivariate_substitute_product_axis(
 }
 
 /// Substitutes `substituted = scale * retained + offset`, returning a bivariate polynomial in the retained and remaining axes.
+/// Invalid or repeated axes and empty coefficient extents give `Ok(None)`.
+/// A refused power table or output grid returns an error before publication.
+/// The resulting rows include the full stored degree of the affine expansion.
 pub fn trivariate_substitute_affine_axis(
     polynomial: &TrivariatePolynomial,
     retained_axis: usize,
     substituted_axis: usize,
     scale: &Real,
     offset: &Real,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, std::collections::TryReserveError> {
     if retained_axis >= 3 || substituted_axis >= 3 || retained_axis == substituted_axis {
-        return None;
+        return Ok(None);
     }
-    let remaining_axis = 3_usize.checked_sub(retained_axis + substituted_axis)?;
-    if remaining_axis >= 3 || remaining_axis == retained_axis || remaining_axis == substituted_axis
-    {
-        return None;
-    }
+    let remaining_axis = 3 - retained_axis - substituted_axis;
     let dimensions = polynomial.dimensions();
     let counts = [dimensions.0, dimensions.1, dimensions.2];
     let retained_count = counts[retained_axis];
     let substituted_count = counts[substituted_axis];
     let remaining_count = counts[remaining_axis];
     if retained_count == 0 || substituted_count == 0 || remaining_count == 0 {
-        return None;
+        return Ok(None);
     }
-    let combined_count = retained_count
-        .checked_add(substituted_count)?
-        .checked_sub(1)?;
-    let affine_powers = polynomial_powers(&[offset.clone(), scale.clone()], substituted_count - 1);
-    let mut reduced = try_zero_bivariate_coefficients(combined_count, remaining_count)?;
+    // Both counts are positive lengths of live vectors of nonzero-sized elements.
+    let combined_count = retained_count + substituted_count - 1;
+    let affine_powers = polynomial_powers(&[offset.clone(), scale.clone()], substituted_count - 1)?;
+    let mut reduced = independent_zero_grid(combined_count, remaining_count)?;
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
@@ -755,7 +753,7 @@ pub fn trivariate_substitute_affine_axis(
             }
         }
     }
-    Some(BivariatePolynomial::new(reduced))
+    Ok(Some(BivariatePolynomial::new(reduced)))
 }
 
 /// Splits the polynomial into bivariate coefficients of ascending powers along `axis`, with the remaining axes in ascending order.

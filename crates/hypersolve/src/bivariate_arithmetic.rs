@@ -97,20 +97,23 @@ fn homogeneous_terms(
 /// degree does not insert extra denominator factors. This exact arithmetic
 /// neither cancels factors nor proves a nonzero denominator; callers must
 /// preserve the original guard, including at removable poles.
+/// Failure to reserve a power, product or sum drops the entire substitution.
+/// Scalar payloads may allocate separately.
 pub fn bivariate_substitute_first_rational(
     polynomial: &BivariatePolynomial,
     numerator: &[Real],
     denominator: &[Real],
-) -> BivariatePolynomial {
+) -> Result<BivariatePolynomial, TryReserveError> {
     let degree = bivariate_first_active_degree(polynomial);
-    let numerators = polynomial_powers(numerator, degree);
-    let denominators = polynomial_powers(denominator, degree);
+    let numerators = polynomial_powers(numerator, degree)?;
+    let denominators = polynomial_powers(denominator, degree)?;
     let mut result = BivariatePolynomial::new(Vec::new());
     for (power, row) in polynomial.coefficients.iter().take(degree + 1).enumerate() {
-        let factor = polynomial_multiply(&numerators[power], &denominators[degree - power]);
-        result = bivariate_add(&result, &bivariate_outer_product(&factor, row));
+        let factor = power_product(&numerators[power], &denominators[degree - power])?;
+        let grid = zero_grid(factor.len(), row.len())?;
+        result = result.sum(&outer_product_into(&factor, row, grid))?;
     }
-    result
+    Ok(result)
 }
 
 /// Highest total power `i + j` of a coefficient not known to be zero.
@@ -131,32 +134,69 @@ pub fn bivariate_active_total_degree(polynomial: &BivariatePolynomial) -> Option
     Some(degree)
 }
 
-/// Swaps the two parameters of a bivariate polynomial.
-pub fn bivariate_swap_parameters(polynomial: &BivariatePolynomial) -> BivariatePolynomial {
-    let first_count = polynomial
+/// Return `Q(s,t) = P(t,s)` in ascending powers. Each column becomes a
+/// full row, filling missing coefficients with exact zeros. Swapping twice
+/// therefore preserves values but can pad ragged rows. An input with no
+/// coefficient slots gives an empty grid.
+///
+/// A refused table or row discards the partial transpose. The coordinate
+/// domains, branch selectors and traversal remain the caller's responsibility.
+pub fn bivariate_swap_parameters(
+    polynomial: &BivariatePolynomial,
+) -> Result<BivariatePolynomial, TryReserveError> {
+    // Seed the whole rectangle with a single shared zero before copying
+    // stored entries. This preserves scalar construction order on ragged grids.
+    let rows = polynomial
         .coefficients
         .iter()
         .map(Vec::len)
         .max()
         .unwrap_or(0);
-    let second_count = polynomial.coefficients.len();
-    let mut coefficients = vec![vec![Real::zero(); second_count]; first_count];
-    for (first, row) in polynomial.coefficients.iter().enumerate() {
-        for (second, coefficient) in row.iter().enumerate() {
-            coefficients[second][first] = coefficient.clone();
+    let mut grid = zero_grid(rows, polynomial.coefficients.len())?;
+    for (i, row) in polynomial.coefficients.iter().enumerate() {
+        for (j, value) in row.iter().enumerate() {
+            grid[j][i] = value.clone();
         }
     }
-    BivariatePolynomial::new(coefficients)
+    Ok(BivariatePolynomial::new(grid))
 }
 
-/// Returns `polynomial^0, ..., polynomial^maximum` in ascending power coefficients.
-pub fn polynomial_powers(polynomial: &[Real], maximum: usize) -> Vec<Vec<Real>> {
-    let mut powers = Vec::with_capacity(maximum + 1);
-    powers.push(vec![Real::one()]);
-    for power in 1..=maximum {
-        powers.push(polynomial_multiply(&powers[power - 1], polynomial));
+/// Reserve a dense power-basis row, including any high zero padding.
+/// An unrepresentable length fails before any scalar is constructed.
+fn zero_power_row(length: usize) -> Result<Vec<Real>, TryReserveError> {
+    let mut row = reserved_row(length)?;
+    row.resize(length, Real::zero());
+    Ok(row)
+}
+
+/// Multiply two power rows without trimming. A missing factor gives an
+/// empty row. The two live slices each fit in isize::MAX bytes.
+fn power_product(first: &[Real], second: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+    if first.is_empty() || second.is_empty() {
+        return Ok(Vec::new());
     }
-    powers
+    let mut row = zero_power_row(first.len() + second.len() - 1)?;
+    accumulate_polynomial_product(&mut row, first, second);
+    Ok(row)
+}
+
+/// Return powers zero through `maximum` in ascending coefficient order.
+/// Power zero is one even for an empty input. Higher powers of an empty
+/// input have empty rows. Explicit high zeros retain their slots.
+/// An unrepresentable or refused table or coefficient row drops the
+/// prefix. Scalar arithmetic has separate allocation and work costs.
+pub fn polynomial_powers(
+    polynomial: &[Real],
+    maximum: usize,
+) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut powers = reserved_row(maximum.saturating_add(1))?;
+    let mut unit = reserved_row(1)?;
+    unit.push(Real::one());
+    powers.push(unit);
+    for power in 1..=maximum {
+        powers.push(power_product(&powers[power - 1], polynomial)?);
+    }
+    Ok(powers)
 }
 
 /// Substitutes an exact value for the first parameter, leaving a polynomial in the second.
@@ -256,20 +296,23 @@ pub fn bivariate_substitute_second_equal_one_minus_first(
 }
 
 /// Restricts a bivariate polynomial to `second = offset + scale * first`.
+/// Keep the full stored degree bound, including trailing zeros. The
+/// empty polynomial gives a single zero. Failure to reserve any power
+/// or the output row discards the substitution.
 pub fn bivariate_substitute_second_equal_affine_first(
     polynomial: &BivariatePolynomial,
     scale: &Real,
     offset: &Real,
-) -> Vec<Real> {
+) -> Result<Vec<Real>, TryReserveError> {
     let second_degree = polynomial
         .coefficients
         .iter()
         .map(|row| row.len().saturating_sub(1))
         .max()
         .unwrap_or(0);
-    let affine_powers = polynomial_powers(&[offset.clone(), scale.clone()], second_degree);
+    let affine_powers = polynomial_powers(&[offset.clone(), scale.clone()], second_degree)?;
     let degree = polynomial.coefficients.len().saturating_sub(1) + second_degree;
-    let mut coefficients = vec![Real::zero(); degree + 1];
+    let mut coefficients = zero_power_row(degree + 1)?;
     for (first, row) in polynomial.coefficients.iter().enumerate() {
         for (second, coefficient) in row.iter().enumerate() {
             for (power, factor) in affine_powers[second].iter().enumerate() {
@@ -277,7 +320,7 @@ pub fn bivariate_substitute_second_equal_affine_first(
             }
         }
     }
-    coefficients
+    Ok(coefficients)
 }
 
 /// Returns `first_left(s) * second_left(t) - first_right(s) * second_right(t)`.
@@ -295,7 +338,20 @@ pub fn bivariate_parameter_difference(
 
 /// Returns the separable product `first(s) * second(t)`.
 pub fn bivariate_outer_product(first: &[Real], second: &[Real]) -> BivariatePolynomial {
-    let mut coefficients = vec![vec![Real::zero(); second.len()]; first.len()];
+    outer_product_into(
+        first,
+        second,
+        vec![vec![Real::zero(); second.len()]; first.len()],
+    )
+}
+
+/// Fill the complete preallocated rectangle with coefficient products
+/// in first-axis order, including products with stored zeros.
+fn outer_product_into(
+    first: &[Real],
+    second: &[Real],
+    mut coefficients: Vec<Vec<Real>>,
+) -> BivariatePolynomial {
     for (first_power, first_coefficient) in first.iter().enumerate() {
         for (second_power, second_coefficient) in second.iter().enumerate() {
             coefficients[first_power][second_power] = first_coefficient * second_coefficient;
@@ -648,15 +704,23 @@ pub fn try_zero_bivariate_coefficients(
     second_count: usize,
 ) -> Option<Vec<Vec<Real>>> {
     first_count.checked_mul(second_count)?;
-    let mut coefficients = Vec::new();
-    coefficients.try_reserve_exact(first_count).ok()?;
-    for _ in 0..first_count {
-        let mut row = Vec::new();
-        row.try_reserve_exact(second_count).ok()?;
-        row.resize_with(second_count, Real::zero);
+    independent_zero_grid(first_count, second_count).ok()
+}
+
+/// Preserve per-cell zero construction for arithmetic that counts those
+/// scalar calls. Unlike the shared zero seed in `zero_grid`, initialize
+/// each slot separately after checking its row.
+pub(crate) fn independent_zero_grid(
+    rows: usize,
+    columns: usize,
+) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut coefficients = reserved_row(rows)?;
+    for _ in 0..rows {
+        let mut row = reserved_row(columns)?;
+        row.resize_with(columns, Real::zero);
         coefficients.push(row);
     }
-    Some(coefficients)
+    Ok(coefficients)
 }
 
 /// Exact univariate sum in ascending power coefficients.
@@ -710,53 +774,63 @@ pub fn bivariate_complement_second_parameter(
     )
 }
 
-/// Substitutes one linear-fractional second-parameter chart and clears its
-/// common denominator at the original second-axis degree.
-///
-/// `numerator / denominator` is the inverse chart: the returned polynomial
-/// vanishes at `v` exactly when the source polynomial vanishes at that finite
-/// inverse image.  A caller must separately prove that the denominator does
-/// not vanish on its retained isolating interval.
-pub fn bivariate_projective_second_parameter(
-    polynomial: &BivariatePolynomial,
-    numerator: &[Real; 2],
-    denominator: &[Real; 2],
-) -> BivariatePolynomial {
-    let degree = polynomial
-        .coefficients
-        .iter()
-        .map(|row| row.len().saturating_sub(1))
-        .max()
-        .unwrap_or(0);
-    let powers = |linear: &[Real; 2]| {
-        let mut powers = Vec::with_capacity(degree + 1);
-        powers.push(vec![Real::one()]);
-        for power in 1..=degree {
-            powers.push(polynomial_multiply(&powers[power - 1], linear));
+impl BivariatePolynomial {
+    /// Substitute `N(x)/D(x)` for the specified parameter, keeping the other
+    /// parameter and the original axis order. Each pair gives the constant
+    /// and linear coefficients. The result is multiplied by `D(x)^d`, where
+    /// `d` is the stored degree of the replaced axis, including padding.
+    ///
+    /// On a chart where `D` is nonzero the cleared polynomial has exactly
+    /// the pulled-back zero set. Its sign must account for the denominator
+    /// when `d` is odd. The caller proves the guard and any required
+    /// invertibility. This operation neither trims nor selects roots.
+    ///
+    /// Refusal of a power table, product or output grid drops the partial
+    /// substitution. Scalar arithmetic may allocate separately.
+    pub fn substitute_projective_axis(
+        &self,
+        axis: CurveResultantParameter,
+        numerator: &[Real; 2],
+        denominator: &[Real; 2],
+    ) -> Result<Self, TryReserveError> {
+        let width = self.coefficients.iter().map(Vec::len).max().unwrap_or(0);
+        let degree = match axis {
+            CurveResultantParameter::First => self.coefficients.len(),
+            CurveResultantParameter::Second => width,
         }
-        powers
-    };
-    let numerator_powers = powers(numerator);
-    let denominator_powers = powers(denominator);
-    BivariatePolynomial::new(
-        polynomial
-            .coefficients
-            .iter()
-            .map(|row| {
-                let mut transformed = vec![Real::zero(); degree + 1];
-                for (source_power, coefficient) in row.iter().enumerate() {
-                    let term = polynomial_multiply(
-                        &numerator_powers[source_power],
-                        &denominator_powers[degree - source_power],
-                    );
-                    for (target, factor) in transformed.iter_mut().zip(term) {
-                        *target += coefficient * factor;
+        .saturating_sub(1);
+        let numerators = polynomial_powers(numerator, degree)?;
+        let denominators = polynomial_powers(denominator, degree)?;
+        let factor =
+            |power: usize| power_product(&numerators[power], &denominators[degree - power]);
+        let coefficients = match axis {
+            CurveResultantParameter::First => {
+                let mut grid = zero_grid(degree + 1, width)?;
+                for (power, row) in self.coefficients.iter().enumerate() {
+                    for (target, scale) in grid.iter_mut().zip(factor(power)?) {
+                        for (cell, coefficient) in target.iter_mut().zip(row) {
+                            *cell += coefficient * &scale;
+                        }
                     }
                 }
-                transformed
-            })
-            .collect(),
-    )
+                grid
+            }
+            CurveResultantParameter::Second => {
+                let mut grid = reserved_row(self.coefficients.len())?;
+                for row in &self.coefficients {
+                    let mut transformed = zero_power_row(degree + 1)?;
+                    for (power, coefficient) in row.iter().enumerate() {
+                        for (cell, scale) in transformed.iter_mut().zip(factor(power)?) {
+                            *cell += coefficient * scale;
+                        }
+                    }
+                    grid.push(transformed);
+                }
+                grid
+            }
+        };
+        Ok(Self::new(coefficients))
+    }
 }
 
 /// Returns the univariate coefficient of one power of the second parameter.
@@ -977,16 +1051,25 @@ pub fn parameter_component_union_support(
 /// Substitutes the lifted parameter `numerator(t)/denominator(t)` into a
 /// bivariate polynomial on the retained axis `t` and clears denominators,
 /// returning the univariate result and the denominator power cleared.
+///
+/// For a lift `N/D`, the result is `D^d P(t,N/D)` on the first axis
+/// or `D^d P(N/D,t)` on the second. The exponent is the stored degree
+/// of the eliminated variable, including padding after chart exchange.
+/// A caller recovering signs must check the original denominator and
+/// account for its sign when `d` is odd. No pole is removed here.
+///
+/// An unrepresentable or refused transpose, power, product or output
+/// row fails the whole substitution. Scalar arithmetic can still allocate.
 pub fn bivariate_on_parameter_lift_cleared(
     polynomial: &BivariatePolynomial,
     retained_axis: CurveResultantParameter,
     map: &crate::curve_resultant::CurveIntersectionParameterLiftMap,
-) -> (Vec<Real>, usize) {
+) -> Result<(Vec<Real>, usize), TryReserveError> {
     let swapped;
     let polynomial = match retained_axis {
         CurveResultantParameter::First => polynomial,
         CurveResultantParameter::Second => {
-            swapped = bivariate_swap_parameters(polynomial);
+            swapped = bivariate_swap_parameters(polynomial)?;
             &swapped
         }
     };
@@ -996,28 +1079,30 @@ pub fn bivariate_on_parameter_lift_cleared(
         .map(|row| row.len().saturating_sub(1))
         .max()
         .unwrap_or(0);
-    let numerator_powers = polynomial_powers(&map.numerator_coefficients, lifted_degree);
-    let denominator_powers = polynomial_powers(&map.denominator_coefficients, lifted_degree);
+    let numerator_powers = polynomial_powers(&map.numerator_coefficients, lifted_degree)?;
+    let denominator_powers = polynomial_powers(&map.denominator_coefficients, lifted_degree)?;
     let retained_degree = polynomial.coefficients.len().saturating_sub(1);
     let map_degree = map
         .numerator_coefficients
         .len()
         .max(map.denominator_coefficients.len())
         .saturating_sub(1);
-    let mut cleared =
-        vec![Real::zero(); retained_degree + lifted_degree.saturating_mul(map_degree) + 1];
+    let width = lifted_degree
+        .saturating_mul(map_degree)
+        .saturating_add(retained_degree + 1);
+    let mut cleared = zero_power_row(width)?;
     for (retained_power, row) in polynomial.coefficients.iter().enumerate() {
         for (lifted_power, coefficient) in row.iter().enumerate() {
-            let factor = polynomial_multiply(
+            let factor = power_product(
                 &numerator_powers[lifted_power],
                 &denominator_powers[lifted_degree - lifted_power],
-            );
+            )?;
             for (power, factor) in factor.iter().enumerate() {
                 cleared[retained_power + power] += coefficient * factor;
             }
         }
     }
-    (cleared, lifted_degree)
+    Ok((cleared, lifted_degree))
 }
 
 #[cfg(test)]
@@ -1124,7 +1209,10 @@ mod tests {
                 evaluate(&bivariate_scaled_difference(&p, &r(2), &q, &r(3)), &s, &t),
                 &ps * r(2) - &qs * r(3)
             );
-            assert_eq!(evaluate(&bivariate_swap_parameters(&p), &t, &s), ps.clone());
+            assert_eq!(
+                evaluate(&bivariate_swap_parameters(&p).unwrap(), &t, &s),
+                ps.clone()
+            );
             assert_eq!(
                 Real::eval_poly(&bivariate_specialize_first(&p, &s), &t),
                 ps.clone()
@@ -1149,7 +1237,7 @@ mod tests {
             Real::eval_poly(&complement, &s),
             evaluate(&p, &s, &(Real::one() - &s))
         );
-        let affine = bivariate_substitute_second_equal_affine_first(&p, &r(2), &r(-1));
+        let affine = bivariate_substitute_second_equal_affine_first(&p, &r(2), &r(-1)).unwrap();
         assert_eq!(
             Real::eval_poly(&affine, &s),
             evaluate(&p, &s, &(r(2) * &s - r(1)))
@@ -1160,7 +1248,7 @@ mod tests {
             bivariate_parameter_difference(&[r(1), r(1)], &[r(2)], &[r(0), r(2)], &[r(1)]);
         assert_eq!(evaluate(&difference, &r(4), &r(9)), r(10) - r(8));
         assert_eq!(
-            polynomial_powers(&[r(1), r(1)], 2)[2],
+            polynomial_powers(&[r(1), r(1)], 2).unwrap()[2],
             vec![r(1), r(2), r(1)]
         );
         assert_eq!(
@@ -1254,7 +1342,8 @@ mod tests {
             vec![r(0); 8],
         ]);
         let image =
-            bivariate_substitute_first_rational(&source, &[r(1), r(0), r(1)], &[r(1), r(-1)]);
+            bivariate_substitute_first_rational(&source, &[r(1), r(0), r(1)], &[r(1), r(-1)])
+                .unwrap();
         // Exactly (1-s)(y^5+5y+5)-1-s^2, without an avoidable (1-s)^4.
         assert_eq!(image.coefficients.len(), 3);
         for (s, t) in [(-2, 3), (0, -1), (1, 5), (3, -2)] {
@@ -1266,7 +1355,8 @@ mod tests {
         // Cancelled coordinate formulas still retain their authored pole factor.
         let graph = BivariatePolynomial::new(vec![vec![r(0), r(1)], vec![r(-1)]]);
         let cancelled =
-            bivariate_substitute_first_rational(&graph, &[r(0), r(-1), r(1)], &[r(-1), r(1)]);
+            bivariate_substitute_first_rational(&graph, &[r(0), r(-1), r(1)], &[r(-1), r(1)])
+                .unwrap();
         assert_eq!(evaluate(&cancelled, &r(1), &r(7)), r(0));
         assert_eq!(evaluate(&cancelled, &r(2), &r(7)), r(5));
     }

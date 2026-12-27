@@ -61274,6 +61274,155 @@ Local evidence branch `rustdoc-owners-20261227` at
 `docs/evidence/2026-12-27-owners`
 (134 files, 561,246 bytes, digest `c6a20ec6714bca454a41980afab7562a217c6d57c5d1841edf762b351326da61`).
 
+## Polynomial chart storage and axis exchange (27 December 2026)
+
+**Failure and contract.** P6, P8–9, P14–15, P17–20 and P35–37.
+On `cbaa4ee49167e012d2c93e358c16c23e3d519e3c` a test allocator
+refused one request at a time for the ragged grid of
+`1 + 3t⁶ − s¹⁰`. All six processes aborted with exit 134.
+The refused allocations were the table, last transposed row,
+power list, cleared lift, affine output and rational power list.
+An unavailable grid cannot prove an empty locus, an identically
+zero restriction or a missing chart. Reject the operation before
+publishing partial coefficients or contact evidence.
+
+**Solver review.** Read `crates/hypersolve/src/bivariate_arithmetic.rs`
+and `crates/hypersolve/tests/retained_rational_images.rs`. Followed
+the reservation and zero initialization paths in
+`crates/hypersolve/src/integer_interpolation.rs`,
+`crates/hypersolve/src/curve_resultant.rs` and the affine reduction in
+`crates/hypersolve/src/trivariate_arithmetic.rs`. A transpose copies
+stored terms into a checked rectangle with one shared zero seed.
+Two exchanges can pad a ragged grid. The trivariate affine path
+preserves independent zero construction per cell. Invalid or repeated
+axes and empty extents decline the reduction. Reservation failure
+travels separately in the outer result.
+
+One projective substitution method accepts either axis. It clears
+the denominator to the stored degree on that axis, preserving
+padding, the order of coefficient products and the original axes.
+Rational substitution of the first parameter instead uses its
+active degree. Neither construction authorizes evaluating a pole.
+The retained-image tests check exact coefficients, repeated excluded
+factors in authored order, and the distinction between a nonzero
+constant image equation and an identically zero relation.
+
+Reviewed the relevant cases in `crates/hypersolve/tests/tensor_sign_storage.rs`,
+`crates/hypersolve/tests/trivariate_arithmetic.rs` and
+`crates/hypersolve/tests/support/bivariate_topology.rs`. The new tests
+reject each transposed row, late products, impossible power counts,
+and both affine and rational substitution refusals. Fresh retries
+check the coefficient values and the original pole. Updated the Horner
+fixture to require complete pairs, retaining all dispatch assertions.
+
+**Consumers.** Read `crates/hypercurve/src/polynomial_curve_abscissa.rs`.
+The selected fiber checks the original denominator before substitution.
+Reviewed graph import, affine restriction, and shared row handling in
+`crates/hypercurve/src/polynomial_curve.rs`,
+`crates/hypercurve/src/storage.rs`,
+`crates/hypercurve/src/polynomial_curve_tests.rs` and
+`crates/hypercurve/tests/polynomial_pair_charts.rs`.
+A failed vertical-component exchange is a construction blocker.
+The retry checks both diagonal pieces and all four vertical pieces.
+
+Traced the affected paths in `crates/hypercurve/src/bezier_offset.rs`,
+`crates/hypercurve/src/bezier_offset/bivariate_replay.rs`,
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`,
+`crates/hypercurve/src/bezier_offset/multivariate_sign.rs`,
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs`,
+`crates/hypercurve/src/bezier_offset/parallel_components.rs`,
+`crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs` and
+`crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`.
+A refused support transpose discards the ordered pair result.
+The incident ray uses the solver's projective method and retains
+a separate sign diagnostic for an inconclusive trim.
+Checked the matching tests in
+`crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs`,
+`crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` and
+`crates/hypercurve/src/bezier_offset/regression_tests.rs`. The negative
+denominator of an odd lift reverses the cleared sign. Mapping the
+diagonal onto an increasing ray changes the mixed coefficient
+according to which axis moves.
+
+Read `crates/hyperbrep/src/geometry/implicit_tensor.rs`. Exchanging
+an implicit UV equation can now report topology storage failure.
+Under both policies the exchanged graph `u = v²` and the isolated
+zero of `(4u−1)² + (2v−1)²` recover the same point. Restriction and
+reversal retain it as an endpoint. The permanent HyperBREP test
+exercises successful transport. In an isolated copy, the test
+allocator from
+`crates/hypermesh/src/test_allocation.rs` refused the table and
+each of three exchanged rows in turn. All four failures gave
+`PolynomialTopology(StorageUnavailable)`, recognized as a resource
+failure. Each retry recovered one arc and no isolated point.
+Reviewed the new caller instructions in `docs/MIGRATIONS.md`
+and recorded the verified delta in
+`docs/research/rustdoc-integration-status.json`. No compatibility
+entry point was added.
+
+**Cost and limits.** The warmed parent and changed builds returned
+identical coefficient dumps and full dispatch snapshots for the
+ragged grid through exchange, powers, both lift directions, affine
+and rational restrictions, second-axis projective substitution and
+trivariate reduction. Each used 1,795 allocation or resize requests
+and retained 103 blocks with 18,648 requested bytes. Dropping the
+tuple restored both live counts after eight warmups. One warmup
+had left a seven-block difference on the parent. The permanent
+arithmetic test pins 1,398 zero and 11 one constructions and checks
+for zero approximation events. These operations are independent
+of predicate policy. The sample does not measure throughput or total
+peak memory. Scalar payloads, other coefficient operations, copies
+of selected data, shared owners and full work limits remain separate.
+
+**Validation.** Passed 98 selected Hypersolve units and 226 integrations,
+103 Hypercurve and seven HyperBREP units in the combined build, 49
+doctests and the seven final implicit-tensor cases.
+The overlapping debug selection passed 125 projective and component
+cases in 985.49 seconds.
+The recursive selected-radial chamfer exercised both trim modes and
+a further chamfer and fillet under both policies. Its separate
+optimized run took 107.65 seconds on this host.
+Passed 275 optimized Hypercurve cases and 88 optimized HyperBREP
+cases. Rechecked all 149 tensor storage tests after the Horner edit.
+Rust 1.95 defaults passed six chart storage, 37 curve and seven
+tensor geometry cases. WASI all features passed the seven chart
+storage cases, the Horner dispatch regression, 38 curve and seven
+tensor geometry cases.
+Formatting and all-feature, all-target Clippy with warnings denied
+passed for all three crates. The owner waived full CI.
+
+Checked 6,933 Hypersolve, 13,056 Hypercurve and 5,089 HyperBREP
+library declarations, including 2,276, 3,450 and 1,655 fields.
+The corresponding test builds covered 7,110, 14,199 and 5,385
+declarations and 2,280, 3,472 and 1,657 fields. Five integration
+targets covered 232 declarations and 22 fields, counting
+shared helpers in each binary. Checked 23 targeted descriptions
+in JSON and private HTML and eight in public HTML.
+Verified 5,162 private and 2,414 public
+derived methods. Link checks passed on 8,230 private and 2,129
+public native all-feature pages, 7,856 default private pages on
+Rust 1.95 and 8,230 all-feature WASI private pages.
+Across the eight test helper views, verified links on 9,909 pages
+and 5,198 derived methods in five views. The first run stopped on
+the trivariate fixture because the method checker requires a nonempty
+inventory. The rerun verified the three empty inventories separately.
+Matched all 5,030 test registrations in eight native binaries with
+their expanded documentation. Removing the ten new test descriptions
+in memory exposed exactly ten gaps. Separate Hypercurve lists matched
+3,226 default and 3,317 WASI registrations.
+
+The source scan across 3,500 tracked Rust paths found direct literal
+documentation for 100,756 of 102,534 declarations and all 1,253
+block-local declarations. Resolved the remaining modules to 1,775
+inner comments and three README inclusions. This inventory cannot
+establish stack-wide semantic coverage.
+
+Local evidence branch `rustdoc-transpose-20261227` at
+`48286264a49c366f9a7c6fdacd60c8f778bb6182` retains
+`docs/evidence/2026-12-27-transpose`
+(91 files, 539,076 bytes, digest `ff4569d9e07d20459865488bbb1e77922fe20bbdec076808f4a8966e52ee72fa`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61286,14 +61435,17 @@ into tangent and dot-product proofs, component payloads and
 the selected-circle pair kernel. Check failures in nested
 native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
+Follow [chart storage](#polynomial-chart-storage-and-axis-exchange-27-december-2026)
+through diagonal and complementary restrictions, direct affine images,
+selected abscissa and map buffers, component supports and tensor pullback
+products. Preserve the distinction between exact division failure and
+a refused quotient in component deflation.
 Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)
 into infallible native and retained-fragment conversion, including
-shared restrictions. Trace exchanged equation storage from
-`crates/hypersolve/src/bivariate_arithmetic.rs` through chart consumers.
-Separate the cost of extending a guarded map list from image construction
-at depth seven. Check nested arithmetic, derivative construction, endpoint
-fallback and cancellation across multiple restrictions, including selected
-scalar and chord orders.
+shared restrictions. Separate the cost of extending a guarded map list
+from image construction at depth seven. Check nested arithmetic,
+derivative construction, endpoint fallback and cancellation across
+multiple restrictions, including selected scalar and chord orders.
 Follow [carrier bounds](#thread-and-unwind-bounds-on-retained-curves-26-december-2026)
 through additional consumers and the remaining WASI worker tests.
 

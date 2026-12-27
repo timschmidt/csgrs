@@ -151,6 +151,18 @@ fn allocate_slots<T, E>(
     }
 }
 
+/// Preserve a refused solver table or coefficient row on the same
+/// uncertainty channel as a local workspace refusal. Only reservation
+/// errors enter here, so no geometric blocker is reclassified.
+pub(crate) fn coefficient_storage<T>(
+    result: Result<T, std::collections::TryReserveError>,
+) -> Classification<T> {
+    match result {
+        Ok(value) => Classification::Decided(value),
+        Err(_) => Classification::Uncertain(StorageUnavailable),
+    }
+}
+
 /// Reserve the full slice before cloning the elements.
 pub(crate) fn copy<T: Clone>(values: &[T]) -> Classification<Vec<T>> {
     let mut result = decided!(workspace(values.len()));

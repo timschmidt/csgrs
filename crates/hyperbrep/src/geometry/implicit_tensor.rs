@@ -358,9 +358,16 @@ fn native_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZero
 
 /// Decompose with the second parameter first, then exchange both result
 /// coordinates through the exact linear map (v, u) ↦ (u, v).
+/// A refused transpose is a topology storage failure. It cannot
+/// authorize a different projection or an empty intersection.
 fn swapped_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZeros> {
     use hypersolve::bivariate_arithmetic::bivariate_swap_parameters;
-    let set = decompose_unit_square(&bivariate_swap_parameters(equation))?;
+    let exchanged = bivariate_swap_parameters(equation).map_err(|_| {
+        GeometryError::PolynomialTopology(
+            hypersolve::bivariate_topology::BivariateTopologyError::StorageUnavailable,
+        )
+    })?;
+    let set = decompose_unit_square(&exchanged)?;
     let swap = RationalMap2::new(
         [
             tensor::v_pullback()?,
@@ -585,6 +592,45 @@ mod axis_factor_tests {
     /// Construct a bivariate polynomial from ascending u rows of ascending v coefficients.
     fn poly(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
         BivariatePolynomial::new(rows)
+    }
+
+    /// Exchanging both axes must transport a selected graph and an
+    /// isolated zero back to the original UV frame. On u = v², v = 1/2
+    /// selects (1/4, 1/2), also the sole zero of (4u−1)² + (2v−1)².
+    #[test]
+    fn exchanged_tensor_graph_and_isolated_point() {
+        let graph = poly(vec![vec![0.into(), 0.into(), (-1).into()], vec![1.into()]]);
+        let isolated = poly(vec![
+            vec![2.into(), (-4).into(), 4.into()],
+            vec![(-8).into()],
+            vec![16.into()],
+        ]);
+        let expected = hypercurve::CurvePoint2::from(CurvePoint2::new(q(1, 4), q(1, 2)));
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let outcome = hypercurve::evaluate_under(policy, || {
+                let arcs = swapped_zeros(&graph).unwrap();
+                let points = swapped_zeros(&isolated).unwrap();
+                assert!(arcs.points.is_empty() && points.curves.is_empty());
+                let ([arc], [point]) = (arcs.curves.as_slice(), points.points.as_slice()) else {
+                    panic!("expected one graph and one isolated point")
+                };
+                assert!(point.coincides_with(&expected).unwrap());
+                let middle = arc.point_at(&q(1, 2).into()).unwrap();
+                assert!(middle.coincides_with(point).unwrap());
+                let tail = arc.subcurve(q(1, 2).into(), Real::one().into()).unwrap();
+                assert!(
+                    tail.reversed()
+                        .unwrap()
+                        .end()
+                        .coincides_with(point)
+                        .unwrap()
+                );
+            });
+            assert_eq!(outcome.certainty(), hypercurve::CurveCertainty::Certified);
+        }
     }
 
     /// Every projection shares one denominator. Trying another coordinate pair

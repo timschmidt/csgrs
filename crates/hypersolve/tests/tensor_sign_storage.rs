@@ -1393,7 +1393,9 @@ fn rational_horner_dispatch_counts() {
         let mut coefficients = vec![Real::zero(); 29];
         coefficients[0] = residual.clone();
         if scale != 0 {
-            for pair in coefficients[1..].chunks_exact_mut(2) {
+            let (pairs, tail) = coefficients[1..].as_chunks_mut::<2>();
+            assert!(tail.is_empty());
+            for pair in pairs {
                 pair[0] = support::q(2, scale);
                 pair[1] = support::q(3, scale);
             }
@@ -5713,4 +5715,221 @@ fn homogeneous_storage() {
         image(),
         Classification::Decided(BivariatePolynomial::new(expected))
     );
+}
+
+/// Refuse coefficient tables at the substitutions that exchange or eliminate an axis.
+mod chart_storage {
+    use super::*;
+    use hypersolve::bivariate_arithmetic::*;
+    use hypersolve::curve_resultant::CurveIntersectionParameterLiftMap;
+    use hypersolve::trivariate_arithmetic::trivariate_substitute_affine_axis;
+    use hypersolve::{
+        BivariatePolynomial,
+        CurveResultantParameter::{First, Second},
+        TrivariatePolynomial,
+    };
+
+    /// Ragged 1 + 3t⁶ − s¹⁰. The distinct axis lengths isolate grid and
+    /// power reservations from each other and from narrow scalar storage.
+    fn surface() -> BivariatePolynomial {
+        let mut rows = vec![vec![]; 11];
+        rows[0] = ints(&[1, 0, 0, 0, 0, 0, 3]);
+        rows[10] = ints(&[-1]);
+        BivariatePolynomial::new(rows)
+    }
+
+    /// Lose the table, then each column including the last. Missing slots
+    /// become zeros. A second exchange retains the full rectangular padding.
+    #[test]
+    fn exchange() {
+        let p = surface();
+        let exchange = || bivariate_swap_parameters(&p);
+        assert!(refuse_row::<Vec<Real>, _>(7, exchange).is_err());
+        for k in 0..7 {
+            assert!(refuse_matching_row::<Real, _>(11, k, exchange).is_err());
+        }
+        let transposed = exchange().unwrap();
+        let mut expected = vec![vec![Real::zero(); 11]; 7];
+        expected[0][0] = 1.into();
+        expected[0][10] = (-1).into();
+        expected[6][0] = 3.into();
+        assert_eq!(transposed.coefficients, expected);
+        let mut original = p.coefficients;
+        for row in &mut original {
+            row.resize(7, Real::zero());
+        }
+        assert_eq!(
+            bivariate_swap_parameters(&transposed).unwrap().coefficients,
+            original
+        );
+        for empty in [vec![], vec![vec![], vec![]]] {
+            assert!(
+                bivariate_swap_parameters(&BivariatePolynomial::new(empty))
+                    .unwrap()
+                    .coefficients
+                    .is_empty()
+            );
+        }
+    }
+
+    /// A missing final row or an impossible table width cannot return the prefix.
+    /// The retry retains the binomial coefficients of (1+x)⁶.
+    #[test]
+    fn powers() {
+        let linear = ints(&[1, 1]);
+        let powers = || polynomial_powers(&linear, 6);
+        assert!(refuse_row::<Vec<Real>, _>(7, powers).is_err());
+        assert!(refuse_row::<Real, _>(7, powers).is_err());
+        assert!(polynomial_powers(&linear, usize::MAX).is_err());
+        assert_eq!(powers().unwrap()[6], ints(&[1, 6, 15, 20, 15, 6, 1]));
+        assert_eq!(
+            polynomial_powers(&[], 2).unwrap(),
+            [ints(&[1]), vec![], vec![]]
+        );
+    }
+
+    /// A refused substitution cannot masquerade as an identically zero
+    /// restriction. Retain both the full power and the value of the cleared
+    /// polynomial at x=1, which is still excluded from the original lift.
+    #[test]
+    fn lift() {
+        let p = surface();
+        let map = CurveIntersectionParameterLiftMap {
+            cofactor_row: 0,
+            numerator_coefficients: ints(&[1, 1]),
+            denominator_coefficients: ints(&[1, -1]),
+        };
+        for (axis, degree) in [(First, 6), (Second, 10)] {
+            let lift = || bivariate_on_parameter_lift_cleared(&p, axis, &map);
+            assert!(refuse_row::<Real, _>(17, lift).is_err());
+            for k in 0..2 {
+                assert!(refuse_matching_row::<Vec<Real>, _>(degree + 1, k, lift).is_err());
+            }
+            let (coefficients, d) = lift().unwrap();
+            assert_eq!(d, degree);
+            assert_eq!(coefficients.len(), 17);
+            for x in [-2_i64, 0, 1, 2] {
+                let (n, w) = (1 + x, 1 - x);
+                let expected = match axis {
+                    First => (1 - x.pow(10)) * w.pow(6) + 3 * n.pow(6),
+                    Second => (1 + 3 * x.pow(6)) * w.pow(10) - n.pow(10),
+                };
+                assert_eq!(
+                    Real::eval_poly(&coefficients, &x.into()),
+                    Real::from(expected)
+                );
+            }
+        }
+    }
+
+    /// The rational substitution keeps the first-axis denominator exponent
+    /// ten. Its cleared values at (1,0) and (0,1) are −1024 and 3.
+    #[test]
+    fn rational_and_affine() {
+        let p = surface();
+        let n = ints(&[1, 1]);
+        let w = ints(&[1, -1]);
+        let pull = || bivariate_substitute_first_rational(&p, &n, &w);
+        assert!(refuse_row::<Vec<Real>, _>(11, pull).is_err());
+        assert!(refuse_final_row::<Real, _>(7, pull).is_err());
+        let result = pull().unwrap();
+        for (x, y, value) in [(1, 0, -1024), (0, 1, 3)] {
+            assert_eq!(
+                Real::eval_poly(
+                    &bivariate_specialize_first(&result, &Real::from(x)),
+                    &Real::from(y)
+                ),
+                Real::from(value)
+            );
+        }
+        let affine =
+            || bivariate_substitute_second_equal_affine_first(&p, &Real::one(), &Real::zero());
+        assert!(refuse_row::<Real, _>(17, affine).is_err());
+        let mut expected = vec![Real::zero(); 17];
+        expected[0] = 1.into();
+        expected[6] = 3.into();
+        expected[10] = (-1).into();
+        assert_eq!(affine().unwrap(), expected);
+    }
+
+    /// Apply (1+x)/(1−x) on either axis. A refused last factor blocks
+    /// publication. At x=2 the image is −3 and the even weight power is one.
+    #[test]
+    fn projective() {
+        let p = surface();
+        for (axis, width) in [(First, 11), (Second, 7)] {
+            let compose = || {
+                p.substitute_projective_axis(axis, &[1.into(), 1.into()], &[1.into(), (-1).into()])
+            };
+            assert!(refuse_row::<Vec<Real>, _>(width, compose).is_err());
+            assert!(refuse_final_row::<Real, _>(width, compose).is_err());
+            let q = compose().unwrap();
+            let (s, t, value) = match axis {
+                First => (2, 1, 4 - 3_i32.pow(10)),
+                Second => (1, 2, 3_i32.pow(7)),
+            };
+            assert_eq!(
+                Real::eval_poly(&bivariate_specialize_first(&q, &s.into()), &t.into()),
+                Real::from(value)
+            );
+        }
+    }
+
+    /// The affine reduction of 1 + 3t⁶ − s¹⁰ + z with t=s is
+    /// applicable even if its seventeen rows cannot be allocated.
+    #[test]
+    fn tensor_axis() {
+        let mut p = TrivariatePolynomial {
+            coefficients: surface()
+                .coefficients
+                .into_iter()
+                .map(|row| row.into_iter().map(|c| vec![c]).collect())
+                .collect(),
+        };
+        p.coefficients[0][0].push(1.into());
+        let substitute =
+            || trivariate_substitute_affine_axis(&p, 0, 1, &Real::one(), &Real::zero());
+        assert!(refuse_row::<Vec<Real>, _>(7, substitute).is_err());
+        assert!(refuse_row::<Vec<Real>, _>(17, substitute).is_err());
+        let q = substitute().unwrap().unwrap();
+        assert_eq!(bivariate_specialize_first(&q, &Real::one()), ints(&[3, 1]));
+    }
+
+    /// Pin scalar construction for a ragged exchange, powers, both lift
+    /// directions, affine and rational restrictions, a projective chart
+    /// and a tensor substitution. None consumes an approximate terminal.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn chart_dispatch() {
+        let p = surface();
+        let n = [Real::one(), Real::one()];
+        let w = [Real::one(), -Real::one()];
+        let map = CurveIntersectionParameterLiftMap {
+            cofactor_row: 0,
+            numerator_coefficients: n.to_vec(),
+            denominator_coefficients: w.to_vec(),
+        };
+        let tri = TrivariatePolynomial {
+            coefficients: p
+                .coefficients
+                .iter()
+                .map(|row| row.iter().map(|v| vec![v.clone()]).collect())
+                .collect(),
+        };
+        let run = || {
+            let q = bivariate_swap_parameters(&p).unwrap();
+            let powers = polynomial_powers(&n, 6).unwrap();
+            let lifted = [First, Second]
+                .map(|axis| bivariate_on_parameter_lift_cleared(&p, axis, &map).unwrap());
+            let affine = bivariate_substitute_second_equal_affine_first(&p, &n[0], &n[1]).unwrap();
+            let rational = bivariate_substitute_first_rational(&p, &n, &w).unwrap();
+            let projective = p.substitute_projective_axis(Second, &n, &w).unwrap();
+            let tensor = trivariate_substitute_affine_axis(&tri, 0, 1, &n[0], &n[1])
+                .unwrap()
+                .unwrap();
+            (q, powers, lifted, affine, rational, projective, tensor)
+        };
+        drop(run());
+        check_quotient_dispatch(run, 0, 1398, 11);
+    }
 }

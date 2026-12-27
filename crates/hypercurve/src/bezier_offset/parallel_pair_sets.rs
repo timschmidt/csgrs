@@ -1154,11 +1154,14 @@ pub(super) fn swapped_parallel_overlap(
 }
 
 /// Transposes a selected component together with its support variables, chart maps, witness
-/// coordinates and fiber-root ranks.
+/// coordinates and fiber-root ranks. A refused support table or row
+/// drops the partial proof before it can be attached to a new pair.
 pub(super) fn swapped_parameter_component_overlap(
     overlap: &BezierParameterComponentOverlap2,
-) -> BezierParameterComponentOverlap2 {
-    BezierParameterComponentOverlap2 {
+) -> CurveResult<BezierParameterComponentOverlap2> {
+    let support =
+        bivariate_swap_parameters(&overlap.support).map_err(|_| CurveError::StorageUnavailable)?;
+    Ok(BezierParameterComponentOverlap2 {
         overlap: swapped_parallel_overlap(&overlap.overlap),
         parameter_charts: overlap.parameter_charts.as_ref().map(|charts| {
             Arc::new(ParameterComponentAffineCharts2 {
@@ -1167,13 +1170,13 @@ pub(super) fn swapped_parameter_component_overlap(
                 overlap: swapped_parallel_overlap(&charts.overlap),
             })
         }),
-        support: Arc::new(bivariate_swap_parameters(&overlap.support)),
+        support: Arc::new(support),
         fiber_root_ranks: [overlap.fiber_root_ranks[1], overlap.fiber_root_ranks[0]],
         witness: BezierParallelIntersectionParameterPair2 {
             parallel_parameter: overlap.witness.other_parameter.clone(),
             other_parameter: overlap.witness.parallel_parameter.clone(),
         },
-    }
+    })
 }
 
 /// Recognizes full unit-domain overlap for structurally identical or reversed sources. Reversal
@@ -1321,11 +1324,13 @@ pub(super) fn certified_parallel_source_overlap(
 
 /// Lifts mixed replay to an ordered pair of parallels. Exchanging operands negates the tangent
 /// determinant and transposes component proofs and unresolved projections. Each isolated point
-/// remains constructible from its parameter pair.
+/// remains constructible from its parameter pair. A failed support
+/// exchange withholds the entire set, including any earlier contacts.
+/// Shared output owners still allocate separately.
 pub(super) fn parallel_pair_set_from_parallel_rational(
     result: BezierParallelIntersectionSet2,
     swapped: bool,
-) -> BezierParallelPairIntersectionSet2 {
+) -> CurveResult<BezierParallelPairIntersectionSet2> {
     let contacts = result
         .contacts
         .iter()
@@ -1369,7 +1374,7 @@ pub(super) fn parallel_pair_set_from_parallel_rational(
     } else {
         result.overlaps.clone()
     };
-    match result.supplement.as_deref() {
+    Ok(match result.supplement.as_deref() {
         None => BezierParallelPairIntersectionSet2::complete(contacts, overlaps),
         Some(BezierParallelIntersectionSupplement2::Incomplete(candidates)) => {
             BezierParallelPairIntersectionSet2::incomplete(
@@ -1411,7 +1416,7 @@ pub(super) fn parallel_pair_set_from_parallel_rational(
                 component_overlaps
                     .iter()
                     .map(swapped_parameter_component_overlap)
-                    .collect()
+                    .collect::<CurveResult<_>>()?
             } else {
                 component_overlaps.clone()
             };
@@ -1422,7 +1427,7 @@ pub(super) fn parallel_pair_set_from_parallel_rational(
                 component_overlaps,
             )
         }
-    }
+    })
 }
 
 /// Transports tangent signs from rational self-contact replay using both parallel derivative
@@ -1483,7 +1488,7 @@ pub(super) fn parallel_pair_set_from_rational_self_contacts(
         .cloned()
         .map(|contact| rational_self_contact_on_parallel(parallel, contact, policy))
         .collect::<CurveResult<Arc<[_]>>>()?;
-    Ok(parallel_pair_set_from_parallel_rational(result, false))
+    parallel_pair_set_from_parallel_rational(result, false)
 }
 
 /// Retains rational point, crossing and overlap evidence in parallel/rational operand order,

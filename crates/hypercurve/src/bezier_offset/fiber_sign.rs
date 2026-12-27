@@ -794,14 +794,15 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
     barrier: Option<&BezierParameter2>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierAlgebraicSelectedFiberParameter2>>>> {
-    let Some(compact_incidence) = bivariate_compose_incident_parameter(
-        incidence,
-        CurveResultantParameter::Second,
-        anchor,
-        direction,
-    ) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-    };
+    let compact_incidence = decided!(
+        bivariate_compose_incident_parameter(
+            incidence,
+            CurveResultantParameter::Second,
+            anchor,
+            direction,
+        ),
+        Ok
+    );
     let refined_retained = BezierParameter2::Algebraic(retained_parameter.clone())
         .refined_isolating_interval(64, &CurveContext::STRICT);
     let retained_root = match refined_retained {

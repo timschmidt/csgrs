@@ -81,6 +81,7 @@ use selected_dense::*;
 use crate::CurvePointData2;
 use crate::classify::product_sign;
 use crate::policy::optional_coordinate_proof;
+use crate::storage::coefficient_storage;
 use hypersolve::RealInterval;
 use hypersolve::algebraic_fiber::isolate_bivariate_fiber_roots_at_algebraic_parameter_complete;
 use hypersolve::bivariate_arithmetic::{
@@ -90,14 +91,13 @@ use hypersolve::bivariate_arithmetic::{
     bivariate_specialize_second, bivariate_substitute_second_equal_affine_first,
     bivariate_substitute_second_equal_first, bivariate_substitute_second_equal_one_minus_first,
     bivariate_subtract, bivariate_swap_parameters, polynomial_add, polynomial_multiply,
-    polynomial_power, polynomial_powers, polynomial_scale, polynomial_subtract,
-    try_bivariate_multiply,
+    polynomial_power, polynomial_scale, polynomial_subtract, try_bivariate_multiply,
 };
 use hypersolve::bivariate_arithmetic::{
     bivariate_complement_second_parameter, bivariate_first_active_degree,
-    bivariate_parameter_derivative, bivariate_projective_second_parameter,
-    bivariate_second_parameter_coefficient, bivariate_storage_bidegree_sum,
-    bivariate_tensor_product, deflate_bivariate_parameter_diagonal_exact, polynomial_derivative,
+    bivariate_parameter_derivative, bivariate_second_parameter_coefficient,
+    bivariate_storage_bidegree_sum, bivariate_tensor_product,
+    deflate_bivariate_parameter_diagonal_exact, polynomial_derivative,
     polynomial_trim_structural_zeros,
 };
 use hypersolve::bivariate_arithmetic::{

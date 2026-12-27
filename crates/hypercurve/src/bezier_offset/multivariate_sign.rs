@@ -364,6 +364,7 @@ pub(super) fn trivariate_binary_related_parameter_sign(
 /// Substitute a proved affine relation between a pair of axes and evaluate the
 /// remaining bivariate polynomial at its two selectors under the caller’s policy.
 /// Return no sign if every attempted relation or evaluation is inconclusive.
+/// A refused affine power or result grid stops before the next relation.
 pub(super) fn trivariate_affinely_related_parameter_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -386,7 +387,9 @@ pub(super) fn trivariate_affinely_related_parameter_sign(
             substituted_axis,
             &scale,
             &offset,
-        ) else {
+        )
+        .map_err(|_| CurveError::StorageUnavailable)?
+        else {
             continue;
         };
         if let Classification::Decided(sign) = signed_bivariate_at_parameter_pair(

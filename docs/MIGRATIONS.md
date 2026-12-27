@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve polynomial chart storage (2026-12-27)
+
+Replace `bivariate_projective_second_parameter(&p, &n, &d)` with
+`p.substitute_projective_axis(CurveResultantParameter::Second, &n, &d)?`.
+Use `First` for the first parameter. Both choices clear the denominator
+to the stored degree on that axis. Check the original denominator
+before using a root or recovering a sign.
+
+Handle `TryReserveError` from this method, `bivariate_swap_parameters`,
+`polynomial_powers`, `bivariate_substitute_first_rational`,
+`bivariate_substitute_second_equal_affine_first` and
+`bivariate_on_parameter_lift_cleared`. A failed reservation leaves
+the result unavailable. Propagate it before considering another chart.
+
+For `trivariate_substitute_affine_axis`, handle the outer `Result`
+before matching the `Option`. Only invalid or repeated axes and
+empty tensor extents give `Ok(None)`.
+
 ## Pre-release API changes across the stack (2026-12-26)
 
 Update callers directly. The former names in the entries below identify

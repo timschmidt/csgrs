@@ -1343,3 +1343,35 @@ fn parallel_contact_merge_keeps_comparison_exhaustion_and_retries() {
         }
     }
 }
+
+/// The increasing ray at zero maps x to x/(1−x). Pulling the
+/// diagonal v−u back on either side changes the mixed term's sign.
+/// Losing a power table must not become an inconclusive trim.
+#[test]
+fn incident_chart_storage() {
+    let diagonal = crate::test_support::bivariate(&[&[0, 1], &[-1]]);
+    let anchor = Real::zero();
+    for (axis, mixed) in [
+        (CurveResultantParameter::First, -1),
+        (CurveResultantParameter::Second, 1),
+    ] {
+        let compact = || {
+            bivariate_compose_incident_parameter(
+                &diagonal,
+                axis,
+                &anchor,
+                BezierParameterRayDirection2::Increasing,
+            )
+        };
+        for skip in 0..3 {
+            assert_eq!(
+                refuse_matching_row::<Vec<Real>, _>(2, skip, compact),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            compact(),
+            Classification::Decided(crate::test_support::bivariate(&[&[0, 1], &[-1, mixed]]))
+        );
+    }
+}

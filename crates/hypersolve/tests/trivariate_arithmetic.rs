@@ -741,8 +741,9 @@ fn sum_product_and_affine_substitutions_match_composition() {
             eval3(&polynomial, refs(&point))
         });
         let (scale, offset) = (q(-2, 3), r(5));
-        let affine =
-            trivariate_substitute_affine_axis(&polynomial, left, right, &scale, &offset).unwrap();
+        let affine = trivariate_substitute_affine_axis(&polynomial, left, right, &scale, &offset)
+            .unwrap()
+            .unwrap();
         assert_polynomial2(&affine, [4, 2], |u, w| {
             let substituted = &scale * u + &offset;
             let point = point_with([(left, u), (right, &substituted), (combined, w)]);
@@ -763,10 +764,15 @@ fn sum_product_and_affine_substitutions_match_composition() {
     for (retained, substituted) in [(0, 0), (3, 0), (0, 3), (2, 2)] {
         assert!(
             trivariate_substitute_affine_axis(&polynomial, retained, substituted, &scale, &offset)
+                .unwrap()
                 .is_none()
         );
     }
-    assert!(trivariate_substitute_affine_axis(&empty, 0, 1, &scale, &offset).is_none());
+    assert!(
+        trivariate_substitute_affine_axis(&empty, 0, 1, &scale, &offset)
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Reassemble all power slices, check retained axis order and evaluate specializations at four rational parameters.

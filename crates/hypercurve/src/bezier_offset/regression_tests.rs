@@ -2458,11 +2458,12 @@ mod incident_offset_cusp_side_regression {
                             };
                             let constraint =
                                 parallel.derivative_scale_constraint(axis, sign, Some(side));
-                            let transformed = constraint
-                                .polynomials()
-                                .unwrap()
-                                .in_charts(charts[0], charts[1])
-                                .unwrap();
+                            let transformed = crate::test_support::decided(
+                                constraint
+                                    .polynomials()
+                                    .unwrap()
+                                    .in_charts(charts[0], charts[1]),
+                            );
                             assert_eq!(
                                 transformed
                                     .selected_at(parameters[0], parameters[1], &policy)
@@ -2471,11 +2472,12 @@ mod incident_offset_cusp_side_regression {
                             );
                         }
                         let pointwise = parallel.derivative_scale_constraint(axis, expected, None);
-                        let transformed = pointwise
-                            .polynomials()
-                            .unwrap()
-                            .in_charts(charts[0], charts[1])
-                            .unwrap();
+                        let transformed = crate::test_support::decided(
+                            pointwise
+                                .polynomials()
+                                .unwrap()
+                                .in_charts(charts[0], charts[1]),
+                        );
                         assert_eq!(
                             transformed
                                 .selected_at(parameters[0], parameters[1], &policy)

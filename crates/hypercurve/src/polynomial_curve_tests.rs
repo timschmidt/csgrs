@@ -768,6 +768,15 @@ fn polynomial_chart_owners() {
         Default::default(),
     )
     .unwrap();
+    // Clone the input before arming the allocator. The two exchanged
+    // columns have three entries each, including the leading empty row.
+    for skip in 0..2 {
+        let input = topology.clone();
+        let attempt = crate::bezier_offset::refuse_matching_row::<Real, _>(3, skip, || {
+            PolynomialCurveSet2::from_topology(input, Default::default())
+        });
+        storage_failure(attempt, CurveOperation2::Construction);
+    }
     let import = || PolynomialCurveSet2::from_topology(topology.clone(), Default::default());
     for skip in 0..2 {
         let attempt = storage::interrupt_owner::<PolynomialCurveSource2, _>(skip, None, import);

@@ -99,7 +99,7 @@ fn mixed_images_keep_the_base_field_on_both_axes() {
             for swap in [false, true] {
                 let oriented = |value: &BivariatePolynomial| {
                     if swap {
-                        bivariate_swap_parameters(value)
+                        bivariate_swap_parameters(value).unwrap()
                     } else {
                         value.clone()
                     }
@@ -191,7 +191,7 @@ fn repeated_poles_preserve_source_axes_and_finite_image_semantics() {
     ] {
         let authored = |p: &BivariatePolynomial| {
             if swap {
-                bivariate_swap_parameters(p)
+                bivariate_swap_parameters(p).unwrap()
             } else {
                 p.clone()
             }

@@ -1231,7 +1231,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// under a strict predicate pass.  The local incidence is composed with
     /// the exact inverse chart and its denominator is cleared symbolically;
     /// refined isolating endpoints provide an outward interval only, never a
-    /// representative construction value.
+    /// representative construction value. Refused inverse chart rows
+    /// block the new parameter before its authority is published.
     pub(crate) fn projective_image_unbounded(
         &self,
         numerator: &[Real; 2],
@@ -1318,10 +1319,19 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             let inverse_numerator = [numerator[0].clone(), -denominator[0].clone()];
             let inverse_denominator = [-numerator[1].clone(), denominator[1].clone()];
             let authority = BezierAlgebraicSelectedFiberAuthority2::from_retained_policy(
-                bivariate_projective_second_parameter(
-                    &self.data.authority.data.incidence,
-                    &inverse_numerator,
-                    &inverse_denominator,
+                decided!(
+                    coefficient_storage(
+                        self.data
+                            .authority
+                            .data
+                            .incidence
+                            .substitute_projective_axis(
+                                CurveResultantParameter::Second,
+                                &inverse_numerator,
+                                &inverse_denominator,
+                            )
+                    ),
+                    Ok
                 ),
                 self.data.authority.data.retained_parameter.clone(),
                 self.data.authority.data.policy,

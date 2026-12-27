@@ -92,7 +92,8 @@ pub(super) fn pullback(
 }
 
 /// Check the original denominator at the selected base, then build the fiber equation and the map (N/D, y).
-/// A vanishing denominator is invalid. An unresolved sign blocks evaluation.
+/// A vanishing denominator is invalid. An unresolved sign or refused
+/// substitution row blocks evaluation before building the coordinate map.
 fn selected_fiber(
     equation: &BivariatePolynomial,
     base: BezierParameter2,
@@ -107,7 +108,8 @@ fn selected_fiber(
     if guard == RealSign::Zero {
         return Err(invalid(CurveError::ZeroRationalPointDenominator));
     }
-    let pulled = bivariate_substitute_first_rational(equation, &numerator, &denominator);
+    let pulled = bivariate_substitute_first_rational(equation, &numerator, &denominator)
+        .map_err(row_failure)?;
     let map = crate::RationalMap2::new(
         [
             bivariate_outer_product(&numerator, &[Real::one()]),

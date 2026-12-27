@@ -319,8 +319,8 @@ impl PolynomialCurveSet2 {
     /// or cancellation latency. Failure publishes no partial curve collection.
     /// Refusing an event, incidence, branch or isolated-point row, either
     /// chart owner, a branch box or a curve owner blocks construction with
-    /// [`UncertaintyReason::StorageUnavailable`]. Scalar payloads and the
-    /// exchanged equation can require separate allocations.
+    /// [`UncertaintyReason::StorageUnavailable`]. The exchanged equation also checks its
+    /// table and coefficient rows. Scalar payloads can allocate separately.
     pub fn from_topology(
         topology: BivariateCurveTopology,
         fiber_config: AlgebraicFiberRootIsolationConfig,
@@ -343,7 +343,8 @@ impl PolynomialCurveSet2 {
         // charts retain their full defining equation and checked multiplicity
         // evidence. The exact reflection transports points and traversal.
         let exchanged =
-            hypersolve::bivariate_arithmetic::bivariate_swap_parameters(topology.equation());
+            hypersolve::bivariate_arithmetic::bivariate_swap_parameters(topology.equation())
+                .map_err(row_failure)?;
         let domain = BivariateCurveDomain {
             first: topology.domain().second.clone(),
             second: topology.domain().first.clone(),
@@ -1384,7 +1385,8 @@ impl PolynomialCurveBranch2 {
                 self.topology().graph_equation(),
                 &slope,
                 &offset,
-            );
+            )
+            .map_err(row_failure)?;
             if polynomial_is_zero(&substituted, policy)? {
                 if self.selects_line_component(&slope, &offset, policy)? {
                     return Ok(PolynomialLineSections2::SharedLine([
@@ -1402,7 +1404,8 @@ impl PolynomialCurveBranch2 {
                 let residual =
                     decided(self.topology().graph_equation().exact_quotient(&component))?;
                 substituted =
-                    bivariate_substitute_second_equal_affine_first(&residual, &slope, &offset);
+                    bivariate_substitute_second_equal_affine_first(&residual, &slope, &offset)
+                        .map_err(row_failure)?;
                 residual_equation = Some(residual);
             }
             self.section_abscissas(substituted)?

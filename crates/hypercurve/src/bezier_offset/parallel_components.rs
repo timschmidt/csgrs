@@ -709,7 +709,10 @@ impl BezierParameterComponentOverlap2 {
         let support = match retained_parameter {
             CurveResultantParameter::First => self.support.as_ref(),
             CurveResultantParameter::Second => {
-                swapped_support = bivariate_swap_parameters(&self.support);
+                swapped_support = decided!(
+                    coefficient_storage(bivariate_swap_parameters(&self.support)),
+                    Ok
+                );
                 &swapped_support
             }
         };
@@ -836,7 +839,10 @@ impl BezierParameterComponentOverlap2 {
         let support = match retained_parameter {
             CurveResultantParameter::First => self.support.as_ref(),
             CurveResultantParameter::Second => {
-                swapped_support = bivariate_swap_parameters(&self.support);
+                swapped_support = decided!(
+                    coefficient_storage(bivariate_swap_parameters(&self.support)),
+                    Ok
+                );
                 &swapped_support
             }
         };
@@ -2401,14 +2407,17 @@ pub(super) fn certify_implicit_parameter_component_once_with_selector(
     let component = match retained_parameter {
         CurveResultantParameter::First => component,
         CurveResultantParameter::Second => {
-            swapped_component = bivariate_swap_parameters(component);
+            swapped_component = decided!(
+                coefficient_storage(bivariate_swap_parameters(component)),
+                Ok
+            );
             &swapped_component
         }
     };
     let mut selection_boundaries = selector.boundary_polynomials();
     if retained_parameter == CurveResultantParameter::Second {
         for boundary in &mut selection_boundaries {
-            *boundary = bivariate_swap_parameters(boundary);
+            *boundary = decided!(coefficient_storage(bivariate_swap_parameters(boundary)), Ok);
         }
     }
     selection_boundaries.retain(|boundary| {
@@ -2634,9 +2643,12 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
         }
     }
     let support = if retained_parameter == CurveResultantParameter::Second {
-        bivariate_swap_parameters(component)
+        decided!(
+            coefficient_storage(bivariate_swap_parameters(component)),
+            Ok
+        )
     } else {
-        component.clone()
+        decided!(crate::storage::copy_bivariate(component), Ok)
     };
     Ok(
         match parameter_component_evidence_from_drafts(
@@ -3003,9 +3015,12 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
         return Ok(Classification::Decided(None));
     }
     let support = if retained_parameter == CurveResultantParameter::Second {
-        bivariate_swap_parameters(component)
+        decided!(
+            coefficient_storage(bivariate_swap_parameters(component)),
+            Ok
+        )
     } else {
-        component.clone()
+        decided!(crate::storage::copy_bivariate(component), Ok)
     };
     Ok(
         match parameter_component_evidence_from_drafts(
@@ -4378,7 +4393,14 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
         return Ok(Classification::Decided(None));
     };
     for equation in equations {
-        let (cleared, _) = bivariate_on_parameter_lift_cleared(equation, retained_parameter, map);
+        let (cleared, _) = decided!(
+            coefficient_storage(bivariate_on_parameter_lift_cleared(
+                equation,
+                retained_parameter,
+                map
+            )),
+            Ok
+        );
         match polynomial_from_coefficients(cleared, policy)? {
             Classification::Decided(None) => {}
             Classification::Decided(Some(_)) => return Ok(Classification::Decided(None)),
@@ -4418,8 +4440,14 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
     }
     let mut selection_events = Vec::new();
     for boundary in selector.boundary_polynomials() {
-        let (coefficients, _) =
-            bivariate_on_parameter_lift_cleared(&boundary, retained_parameter, map);
+        let (coefficients, _) = decided!(
+            coefficient_storage(bivariate_on_parameter_lift_cleared(
+                &boundary,
+                retained_parameter,
+                map
+            )),
+            Ok
+        );
         let polynomial = match polynomial_from_coefficients(coefficients, policy)? {
             Classification::Decided(Some(polynomial)) => polynomial,
             // A predicate identically zero on this component is not an event:
@@ -4876,7 +4904,10 @@ pub(super) fn parameter_component_fiber_root_rank(
     let (component, witness) = match retained_parameter {
         CurveResultantParameter::First => (component, witness),
         CurveResultantParameter::Second => {
-            swapped_component = bivariate_swap_parameters(component);
+            swapped_component = decided!(
+                coefficient_storage(bivariate_swap_parameters(component)),
+                Ok
+            );
             swapped_witness = BezierParallelIntersectionParameterPair2 {
                 parallel_parameter: witness.other_parameter.clone(),
                 other_parameter: witness.parallel_parameter.clone(),
@@ -6397,84 +6428,41 @@ impl<'a> ParameterComponentChart2<'a> {
 }
 
 /// Substitute the incident ray on one axis and clear its denominator using the degree on
-/// that axis. The denominator is positive inside the open chart. Exact trimming can be undecided.
+/// that axis. The denominator is positive inside the open chart. A refused
+/// power table, product or output grid gives storage uncertainty.
+/// An inconclusive exact trim gives sign uncertainty.
 pub(super) fn bivariate_compose_incident_parameter(
     polynomial: &BivariatePolynomial,
     axis: CurveResultantParameter,
     anchor: &Real,
     direction: BezierParameterRayDirection2,
-) -> Option<BivariatePolynomial> {
+) -> Classification<BivariatePolynomial> {
     let direction_sign = match direction {
         BezierParameterRayDirection2::Decreasing => -Real::one(),
         BezierParameterRayDirection2::Increasing => Real::one(),
     };
     // t = anchor +/- x/(1-x)
-    let numerator = vec![anchor.clone(), &direction_sign - anchor];
-    let denominator = vec![Real::one(), -Real::one()];
-    let transformed = match axis {
-        CurveResultantParameter::First => {
-            let degree = polynomial.coefficients.len().saturating_sub(1);
-            let numerator_powers = polynomial_powers(&numerator, degree);
-            let denominator_powers = polynomial_powers(&denominator, degree);
-            let second_count = polynomial
-                .coefficients
-                .iter()
-                .map(Vec::len)
-                .max()
-                .unwrap_or(0);
-            let mut coefficients = vec![vec![Real::zero(); second_count]; degree + 1];
-            for (power, row) in polynomial.coefficients.iter().enumerate() {
-                let homogeneous = polynomial_multiply(
-                    &numerator_powers[power],
-                    &denominator_powers[degree - power],
-                );
-                for (compact_power, scale) in homogeneous.iter().enumerate() {
-                    for (second_power, coefficient) in row.iter().enumerate() {
-                        coefficients[compact_power][second_power] += coefficient * scale;
-                    }
-                }
-            }
-            BivariatePolynomial::new(coefficients)
-        }
-        CurveResultantParameter::Second => {
-            let degree = polynomial
-                .coefficients
-                .iter()
-                .map(|row| row.len().saturating_sub(1))
-                .max()
-                .unwrap_or(0);
-            let numerator_powers = polynomial_powers(&numerator, degree);
-            let denominator_powers = polynomial_powers(&denominator, degree);
-            let coefficients = polynomial
-                .coefficients
-                .iter()
-                .map(|row| {
-                    let mut transformed = vec![Real::zero(); degree + 1];
-                    for (power, coefficient) in row.iter().enumerate() {
-                        let homogeneous = polynomial_multiply(
-                            &numerator_powers[power],
-                            &denominator_powers[degree - power],
-                        );
-                        for (compact_power, scale) in homogeneous.iter().enumerate() {
-                            transformed[compact_power] += coefficient * scale;
-                        }
-                    }
-                    transformed
-                })
-                .collect();
-            BivariatePolynomial::new(coefficients)
-        }
-    };
-    bivariate_trim_exact(transformed)
+    let numerator = [anchor.clone(), &direction_sign - anchor];
+    let denominator = [Real::one(), -Real::one()];
+    let transformed = decided!(coefficient_storage(polynomial.substitute_projective_axis(
+        axis,
+        &numerator,
+        &denominator
+    )));
+    match bivariate_trim_exact(transformed) {
+        Some(value) => Classification::Decided(value),
+        None => Classification::Uncertain(UncertaintyReason::RealSign),
+    }
 }
 
 /// Pull an equation or sign selector back along both compact charts, first axis then second.
-/// Identity charts borrow the original. A substitution needing an undecided trim returns `None`.
+/// Identity charts borrow the original. Preserve sign uncertainty on a
+/// failed trim and storage uncertainty from either incident substitution.
 pub(super) fn transform_parameter_component_chart_polynomial<'a>(
     polynomial: &'a BivariatePolynomial,
     first_chart: ParameterComponentChart2<'_>,
     second_chart: ParameterComponentChart2<'_>,
-) -> Option<Cow<'a, BivariatePolynomial>> {
+) -> Classification<Cow<'a, BivariatePolynomial>> {
     let mut transformed = Cow::Borrowed(polynomial);
     for (axis, chart) in [
         (CurveResultantParameter::First, first_chart),
@@ -6497,19 +6485,22 @@ pub(super) fn transform_parameter_component_chart_polynomial<'a>(
                         &mapping.offset,
                     ),
                 };
-                transformed = Cow::Owned(bivariate_trim_exact(polynomial)?);
+                let Some(trimmed) = bivariate_trim_exact(polynomial) else {
+                    return Classification::Uncertain(UncertaintyReason::RealSign);
+                };
+                transformed = Cow::Owned(trimmed);
             }
             ParameterComponentMap2::Incident(extension) => {
-                transformed = Cow::Owned(bivariate_compose_incident_parameter(
+                transformed = Cow::Owned(decided!(bivariate_compose_incident_parameter(
                     &transformed,
                     axis,
                     extension.anchor,
                     extension.direction,
-                )?);
+                )));
             }
         }
     }
-    Some(transformed)
+    Classification::Decided(transformed)
 }
 
 /// Transform the incidence and branch-selection polynomials together, carrying both signed
@@ -6518,31 +6509,31 @@ pub(super) fn transform_parallel_pair_system_for_component_chart<'a>(
     system: &'a BezierParallelPairEquationSystem2,
     first_chart: ParameterComponentChart2<'_>,
     second_chart: ParameterComponentChart2<'_>,
-) -> Option<Cow<'a, BezierParallelPairEquationSystem2>> {
+) -> Classification<Cow<'a, BezierParallelPairEquationSystem2>> {
     if matches!(first_chart.mapping, ParameterComponentMap2::Identity)
         && matches!(second_chart.mapping, ParameterComponentMap2::Identity)
     {
-        return Some(Cow::Borrowed(system));
+        return Classification::Decided(Cow::Borrowed(system));
     }
     let transform = |polynomial: &BivariatePolynomial| {
         transform_parameter_component_chart_polynomial(polynomial, first_chart, second_chart)
             .map(Cow::into_owned)
     };
-    Some(Cow::Owned(BezierParallelPairEquationSystem2 {
-        first_equation: transform(&system.first_equation)?,
-        second_equation: transform(&system.second_equation)?,
-        norm_equation: transform(&system.norm_equation)?,
-        first_projection: transform(&system.first_projection)?,
-        second_projection: transform(&system.second_projection)?,
-        tangent_cross: transform(&system.tangent_cross)?,
-        tangent_dot: transform(&system.tangent_dot)?,
-        norm_residual: transform(&system.norm_residual)?,
-        first_normal_projection: transform(&system.first_normal_projection)?,
+    Classification::Decided(Cow::Owned(BezierParallelPairEquationSystem2 {
+        first_equation: decided!(transform(&system.first_equation)),
+        second_equation: decided!(transform(&system.second_equation)),
+        norm_equation: decided!(transform(&system.norm_equation)),
+        first_projection: decided!(transform(&system.first_projection)),
+        second_projection: decided!(transform(&system.second_projection)),
+        tangent_cross: decided!(transform(&system.tangent_cross)),
+        tangent_dot: decided!(transform(&system.tangent_dot)),
+        norm_residual: decided!(transform(&system.norm_residual)),
+        first_normal_projection: decided!(transform(&system.first_normal_projection)),
         first_distance: system.first_distance.clone(),
         second_distance: system.second_distance.clone(),
         first_distance_sign: system.first_distance_sign,
         second_distance_sign: system.second_distance_sign,
-        weight_product: transform(&system.weight_product)?,
+        weight_product: decided!(transform(&system.weight_product)),
     }))
 }
 
@@ -6761,12 +6752,13 @@ impl BezierParallelDerivativePolynomials2 {
     }
 
     /// Substitute the pair charts and transport an incident direction through the original
-    /// axis mapping. Return None if substitution fails or that direction cannot be transported.
+    /// axis mapping. Preserve a refused chart substitution separately
+    /// from an unresolved or zero scale that prevents direction transport.
     pub(super) fn in_charts(
         &self,
         first: ParameterComponentChart2<'_>,
         second: ParameterComponentChart2<'_>,
-    ) -> Option<Self> {
+    ) -> Classification<Self> {
         let transform = |polynomial| {
             transform_parameter_component_chart_polynomial(polynomial, first, second)
                 .map(Cow::into_owned)
@@ -6779,10 +6771,12 @@ impl BezierParallelDerivativePolynomials2 {
             let reversed = match chart.mapping {
                 ParameterComponentMap2::Identity => false,
                 ParameterComponentMap2::Affine(mapping) => {
-                    match real_sign(&mapping.scale, &CurveContext::STRICT)? {
-                        RealSign::Positive => false,
-                        RealSign::Negative => true,
-                        RealSign::Zero => return None,
+                    match real_sign(&mapping.scale, &CurveContext::STRICT) {
+                        Some(RealSign::Positive) => false,
+                        Some(RealSign::Negative) => true,
+                        Some(RealSign::Zero) | None => {
+                            return Classification::Uncertain(UncertaintyReason::RealSign);
+                        }
                     }
                 }
                 ParameterComponentMap2::Incident(ray) => {
@@ -6799,17 +6793,17 @@ impl BezierParallelDerivativePolynomials2 {
         } else {
             None
         };
-        Some(Self {
+        Classification::Decided(Self {
             axis: self.axis,
             side,
             offset_distance: self.offset_distance.clone(),
             source_weight: match &self.source_weight {
-                Some(weight) => Some(transform(weight)?),
+                Some(weight) => Some(decided!(transform(weight))),
                 None => None,
             },
-            speed_squared: transform(&self.speed_squared)?,
-            signed_curvature: transform(&self.signed_curvature)?,
-            cusp_norm: transform(&self.cusp_norm)?,
+            speed_squared: decided!(transform(&self.speed_squared)),
+            signed_curvature: decided!(transform(&self.signed_curvature)),
+            cusp_norm: decided!(transform(&self.cusp_norm)),
             expected: self.expected,
         })
     }
@@ -6921,7 +6915,10 @@ pub(super) fn select_axis_parameter_components_on_chart(
         for boundary in selector.boundary_polynomials() {
             let boundary = match fixed_axis {
                 CurveResultantParameter::First => boundary,
-                CurveResultantParameter::Second => bivariate_swap_parameters(&boundary),
+                CurveResultantParameter::Second => decided!(
+                    coefficient_storage(bivariate_swap_parameters(&boundary)),
+                    Ok
+                ),
             };
             let projection = decided!(
                 selected_parameter_fiber_parameters(
@@ -7183,11 +7180,10 @@ pub(super) fn select_parameter_component_in_domain(
                 Classification::Decided(None) => continue,
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             };
-            let Some(chart_support) =
-                transform_parameter_component_chart_polynomial(support, first_chart, second_chart)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-            };
+            let chart_support = decided!(
+                transform_parameter_component_chart_polynomial(support, first_chart, second_chart),
+                Ok
+            );
             let normal_constraints = match query.normal_constraints() {
                 Some(constraints) => {
                     Some([constraints[0].polynomials()?, constraints[1].polynomials()?])
@@ -7197,12 +7193,8 @@ pub(super) fn select_parameter_component_in_domain(
                     .map(|constraints| constraints.each_ref()),
             };
             let chart_constraints = if let Some(constraints) = normal_constraints {
-                let Some(first) = constraints[0].in_charts(first_chart, second_chart) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                };
-                let Some(second) = constraints[1].in_charts(first_chart, second_chart) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                };
+                let first = decided!(constraints[0].in_charts(first_chart, second_chart), Ok);
+                let second = decided!(constraints[1].in_charts(first_chart, second_chart), Ok);
                 Some([first, second])
             } else {
                 None
@@ -7212,14 +7204,14 @@ pub(super) fn select_parameter_component_in_domain(
             let chart_filter;
             let selector = match selector {
                 ParameterComponentSelector2::Positive(branch, _) => {
-                    chart_branch = match transform_parameter_component_chart_polynomial(
-                        branch,
-                        first_chart,
-                        second_chart,
-                    ) {
-                        Some(branch) => branch,
-                        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-                    };
+                    chart_branch = decided!(
+                        transform_parameter_component_chart_polynomial(
+                            branch,
+                            first_chart,
+                            second_chart,
+                        ),
+                        Ok
+                    );
                     ParameterComponentSelector2::Positive(&chart_branch, chart_constraints.as_ref())
                 }
                 ParameterComponentSelector2::ParallelPair {
@@ -7227,25 +7219,23 @@ pub(super) fn select_parameter_component_in_domain(
                     system,
                     parameter_filter,
                 } => {
-                    chart_system = match transform_parallel_pair_system_for_component_chart(
-                        system,
-                        first_chart,
-                        second_chart,
-                    ) {
-                        Some(system) => system,
-                        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-                    };
-                    chart_filter = match parameter_filter {
-                        Some(filter) => match transform_parameter_component_chart_polynomial(
-                            filter,
+                    chart_system = decided!(
+                        transform_parallel_pair_system_for_component_chart(
+                            system,
                             first_chart,
                             second_chart,
-                        ) {
-                            Some(filter) => Some(filter),
-                            None => {
-                                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                            }
-                        },
+                        ),
+                        Ok
+                    );
+                    chart_filter = match parameter_filter {
+                        Some(filter) => Some(decided!(
+                            transform_parameter_component_chart_polynomial(
+                                filter,
+                                first_chart,
+                                second_chart
+                            ),
+                            Ok
+                        )),
                         None => None,
                     };
                     ParameterComponentSelector2::ParallelPair {

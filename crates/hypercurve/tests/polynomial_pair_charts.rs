@@ -541,7 +541,7 @@ fn degree_seventeen_overlap_keeps_nonmaterialized_inverse_cuts() {
         Default::default(),
     )
     .unwrap();
-    let inverse = hypersolve::bivariate_arithmetic::bivariate_swap_parameters(&p);
+    let inverse = hypersolve::bivariate_arithmetic::bivariate_swap_parameters(&p).unwrap();
     let b = PolynomialCurveSet2::from_topology(
         decompose_bivariate_curve(&inverse, &domain, config).unwrap(),
         Default::default(),

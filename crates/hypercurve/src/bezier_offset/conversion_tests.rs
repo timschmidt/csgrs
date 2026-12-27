@@ -23746,7 +23746,8 @@ fn trivariate_affine_axis_substitution_preserves_all_axis_orders() {
             &scale,
             &offset,
         )
-        .expect("the bounded affine substitution must fit");
+        .expect("the bounded affine substitution must fit")
+        .expect("distinct nonempty axes");
         let mut values = std::array::from_fn(|_| Real::zero());
         values[retained_axis] = retained_value.clone();
         values[substituted_axis] = &scale * &retained_value + &offset;
@@ -57655,7 +57656,11 @@ fn finite_component_transport_composes_maps_without_rebasing_its_proof() {
         restored.same_value(&source.into(), &policy).unwrap(),
         Classification::Decided(true)
     );
-    let swapped = swapped_parameter_component_overlap(&transported);
+    let denied = refuse_matching_row::<Vec<Real>, _>(3, 0, || {
+        swapped_parameter_component_overlap(&transported)
+    });
+    assert!(matches!(denied, Err(CurveError::StorageUnavailable)));
+    let swapped = swapped_parameter_component_overlap(&transported).unwrap();
     assert_eq!(
         swapped
             .map_curve_parameter(CurveResultantParameter::First, &mapped, &policy)

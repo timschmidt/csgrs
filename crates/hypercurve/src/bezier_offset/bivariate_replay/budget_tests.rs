@@ -462,3 +462,37 @@ fn parallel_pair_bounds_require_both_hulls() {
         }
     }
 }
+
+/// The second parameter stays at zero and the lift is s=2/(-1).
+/// For s³+t the cleared value is positive but the recovered sign is
+/// negative. A failed exchange or power row cannot certify either sign.
+#[test]
+fn exchanged_lift_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    let equation = crate::test_support::bivariate(&[&[0, 1], &[], &[], &[1]]);
+    let map = CurveIntersectionParameterLiftMap {
+        cofactor_row: 0,
+        numerator_coefficients: vec![2.into()],
+        denominator_coefficients: vec![(-1).into()],
+    };
+    let retained = BezierParameter2::Exact(Real::zero());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let sign = || {
+            signed_bivariate_on_parameter_lift(
+                &equation,
+                &retained,
+                CurveResultantParameter::Second,
+                &map,
+                &policy,
+            )
+            .unwrap()
+        };
+        for length in [2, 4] {
+            assert_eq!(
+                refuse_matching_row::<Vec<Real>, _>(length, 0, sign),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(sign(), Classification::Decided(RealSign::Negative));
+    }
+}
