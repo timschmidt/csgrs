@@ -28,6 +28,10 @@ impl BezierParameterPolynomial {
     /// Selections can come from an earlier isolation of that factor.
     /// Its simple roots can have greater multiplicity in this equation.
     ///
+    /// Suppress preview signs through incidence, shared factor tests
+    /// and the derivative at each represented root. An approximate
+    /// terminal remains visible to the enclosing observation.
+    ///
     /// A local sign failure leaves that root uncertain. A failed
     /// common proof affects the roots needing it. Denied work blocks
     /// the batch even on cache hits. If the output cannot be reserved,
@@ -47,10 +51,9 @@ impl BezierParameterPolynomial {
             parameters.len(),
             Classification::Uncertain(UncertaintyReason::Predicate),
         );
-        let classify = || self.classify_multiplicities(parameters, policy, &mut results);
-        if let Classification::Uncertain(reason) =
-            crate::policy::classify_result_with_work(classify)?
-        {
+        if let Classification::Uncertain(reason) = evaluate_carrier_fact(policy, |policy| {
+            self.classify_multiplicities(parameters, policy, &mut results)
+        })? {
             results.fill(Classification::Uncertain(reason));
         }
         Ok(results)

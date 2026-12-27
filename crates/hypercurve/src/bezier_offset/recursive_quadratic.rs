@@ -3093,15 +3093,23 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
         .map(|isolated| isolated.map(BezierAlgebraicFiberProjection2::Parameters))
 }
 
-/// Gives an ordinary nonzero selected tuple a small exact-box opportunity to
-/// separate before correlation machinery is constructed.
+/// Try a strict sign on successively refined boxes of three selected
+/// parameters. Multi-affine terms use the corners. Higher powers use
+/// Bernstein controls after restriction to each box. The schedule
+/// stops at the last depth at most `maximum_steps`, capped at 512.
+///
+/// A decided `None` leaves the correlated sign proof available.
+/// Interrupted or undecided refinement propagates its classification
+/// before another axis or fallback can run. Restriction and control
+/// storage can also return a native error.
 pub(super) fn trivariate_parameter_triple_bounded_box_sign(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
     third_parameter: &BezierParameter2,
     maximum_steps: usize,
-) -> CurveResult<Option<RealSign>> {
+) -> CurveResult<Classification<Option<RealSign>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let strict = &CurveContext::STRICT;
     let mut first_refinement = BezierParameterRefinement2::new(first_parameter, strict);
     let mut second_refinement = BezierParameterRefinement2::new(second_parameter, strict);
@@ -3112,9 +3120,9 @@ pub(super) fn trivariate_parameter_triple_bounded_box_sign(
         if target_steps > maximum_steps {
             break;
         }
-        let first = crate::storage::require_slots(first_refinement.refine_to(target_steps)?)?;
-        let second = crate::storage::require_slots(second_refinement.refine_to(target_steps)?)?;
-        let third = crate::storage::require_slots(third_refinement.refine_to(target_steps)?)?;
+        let first = decided!(first_refinement.refine_to(target_steps)?, Ok);
+        let second = decided!(second_refinement.refine_to(target_steps)?, Ok);
+        let third = decided!(third_refinement.refine_to(target_steps)?, Ok);
         let sign = if is_multi_affine {
             trivariate_multi_affine_parameter_box_strict_sign(
                 polynomial, first, second, third, strict,
@@ -3126,10 +3134,10 @@ pub(super) fn trivariate_parameter_triple_bounded_box_sign(
             )?
         };
         if sign.is_some() {
-            return Ok(sign);
+            return Ok(crate::policy::decided_after_work(sign));
         }
     }
-    Ok(None)
+    Ok(crate::policy::decided_after_work(None))
 }
 
 /// Enumerates one exact third-axis norm projection and retains only roots
@@ -3178,13 +3186,16 @@ pub(super) fn selected_projected_trivariate_third_axis_parameters(
             8,
         )?;
         if !has_box_root
-            && trivariate_parameter_triple_bounded_box_sign(
-                projection,
-                first_parameter,
-                second_parameter,
-                &candidate,
-                64,
-            )?
+            && decided!(
+                trivariate_parameter_triple_bounded_box_sign(
+                    projection,
+                    first_parameter,
+                    second_parameter,
+                    &candidate,
+                    64,
+                )?,
+                Ok
+            )
             .is_some()
         {
             continue;

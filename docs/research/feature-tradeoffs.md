@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bézier endpoint decisions (27 December 2026)
+
+**Keep the publication checks and quadratic storage reuse.** The
+[endpoint regressions](rustdoc-audit.md#bézier-endpoint-decisions-27-december-2026)
+show why construction, isolation, crossing and solver import must
+exclude preview signs. A release allocator probe under both policies
+measured one fewer 144-byte row request when converting Bernstein
+controls (1,3,5) and (1,3,6). Refusing that layout aborted the parent
+process. The revision completed all four cases with zero work units.
+
+Against `ec66abddf`, eight alternating release pairs on CPU 15 each
+used 101 samples per polynomial and policy. A sample averaged three
+calls including coefficient copy, construction, traced unit isolation,
+crossing decisions for every root and destruction. Median paired
+elapsed time increased on these small exact inputs.
+
+| Polynomial | STRICT | APPROXIMATE_512 |
+| --- | ---: | ---: |
+| 3t − 1 | +3.75% | +3.90% |
+| t² − t | +10.77% | +10.67% |
+| (2t − 1)² | +5.31% | +5.59% |
+| 2t² − 1 | +4.38% | +4.42% |
+| t(1 − t)(1 − 2t) | +4.24% | +4.59% |
+
+All ten comparisons matched in outputs, trace counters, dispatch,
+certainty, charged work and allocation requests. The development
+probe grew from 5,348,952 to 5,355,856 bytes. Revisit repeated
+policy and work checks on short chains at phase close. Keep checks
+at independent entry points and before publication. This probe
+does not measure peak memory, shipped sizes or full contact workloads.
+
 ### Homogeneous composition and preview (27 December 2026)
 
 **Keep fallible substitution and preview isolation.** The

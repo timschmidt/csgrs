@@ -16564,25 +16564,31 @@ fn algebraic_cusp_trivariate_square_root_components_sign_internal(
     // the general three-field factor/sign engine; high-degree norm candidates
     // otherwise make even ordinary nonzero conjugate terms unnecessarily
     // expensive to classify.
-    let bounded_rational = trivariate_parameter_triple_bounded_box_sign(
-        rational_term,
-        first_parameter,
-        second_parameter,
-        third_parameter,
-        64,
-    )?;
+    let bounded_rational = decided!(
+        trivariate_parameter_triple_bounded_box_sign(
+            rational_term,
+            first_parameter,
+            second_parameter,
+            third_parameter,
+            64,
+        )?,
+        Ok
+    );
     if branch == 0 {
         if let Some(sign) = bounded_rational {
             return Ok(Classification::Decided(sign));
         }
     } else {
-        let bounded_radical = trivariate_parameter_triple_bounded_box_sign(
-            radical_term,
-            first_parameter,
-            second_parameter,
-            third_parameter,
-            64,
-        )?
+        let bounded_radical = decided!(
+            trivariate_parameter_triple_bounded_box_sign(
+                radical_term,
+                first_parameter,
+                second_parameter,
+                third_parameter,
+                64,
+            )?,
+            Ok
+        )
         .map(|sign| {
             if branch < 0 {
                 match sign {
@@ -16621,13 +16627,16 @@ fn algebraic_cusp_trivariate_square_root_components_sign_internal(
             ]) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
-            if let Some(sign) = trivariate_parameter_triple_bounded_box_sign(
-                &magnitude,
-                first_parameter,
-                second_parameter,
-                third_parameter,
-                64,
-            )? {
+            if let Some(sign) = decided!(
+                trivariate_parameter_triple_bounded_box_sign(
+                    &magnitude,
+                    first_parameter,
+                    second_parameter,
+                    third_parameter,
+                    64,
+                )?,
+                Ok
+            ) {
                 return Ok(Classification::Decided(match sign {
                     RealSign::Positive => rational,
                     RealSign::Negative => radical,
@@ -16642,20 +16651,26 @@ fn algebraic_cusp_trivariate_square_root_components_sign_internal(
     // the general three-field signer may construct a local algebraic field
     // merely to rediscover their correlation with the projected root.
     if projected_root_certified && branch != 0 {
-        let rational = trivariate_parameter_triple_bounded_box_sign(
-            rational_term,
-            first_parameter,
-            second_parameter,
-            third_parameter,
-            64,
-        )?;
-        let radical = trivariate_parameter_triple_bounded_box_sign(
-            radical_term,
-            first_parameter,
-            second_parameter,
-            third_parameter,
-            64,
-        )?
+        let rational = decided!(
+            trivariate_parameter_triple_bounded_box_sign(
+                rational_term,
+                first_parameter,
+                second_parameter,
+                third_parameter,
+                64,
+            )?,
+            Ok
+        );
+        let radical = decided!(
+            trivariate_parameter_triple_bounded_box_sign(
+                radical_term,
+                first_parameter,
+                second_parameter,
+                third_parameter,
+                64,
+            )?,
+            Ok
+        )
         .map(|sign| {
             if branch < 0 {
                 match sign {
@@ -16748,13 +16763,16 @@ fn algebraic_cusp_trivariate_square_root_components_sign_internal(
         return Ok(Classification::Decided(RealSign::Zero));
     }
     if let Some(projected_incidence) = projected_incidence
-        && let Some(sign) = trivariate_parameter_triple_bounded_box_sign(
-            projected_incidence,
-            first_parameter,
-            second_parameter,
-            third_parameter,
-            16,
-        )?
+        && let Some(sign) = decided!(
+            trivariate_parameter_triple_bounded_box_sign(
+                projected_incidence,
+                first_parameter,
+                second_parameter,
+                third_parameter,
+                16,
+            )?,
+            Ok
+        )
     {
         return Ok(Classification::Decided(match sign {
             RealSign::Positive => rational,

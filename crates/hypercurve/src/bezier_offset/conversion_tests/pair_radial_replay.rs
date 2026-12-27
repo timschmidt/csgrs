@@ -635,3 +635,17 @@ fn rational_component_refusal_and_retry() {
         }
     }
 }
+
+/// An inconclusive box may fall back to a correlated proof. Refusal is
+/// different, even for a constant sign or three already exact parameters.
+#[test]
+fn bounded_box_preserves_denial_and_decline() {
+    let point = BezierParameter2::Exact(Real::zero());
+    for (constant, expected) in [(1, Some(RealSign::Positive)), (0, None)] {
+        let polynomial = trivariate_multi_affine([constant, 0, 0, 0, 0, 0, 0, 0]);
+        retry(
+            || trivariate_parameter_triple_bounded_box_sign(&polynomial, &point, &point, &point, 0),
+            expected,
+        );
+    }
+}

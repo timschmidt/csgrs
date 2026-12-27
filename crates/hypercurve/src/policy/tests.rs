@@ -317,20 +317,38 @@ fn approximate_operation_runs_once_and_records_only_a_consumed_terminal() {
     assert_eq!(propagated.certainty, CurveCertainty::Approximate512Consumed);
 }
 
+/// Keep the strict blocker until independent certification. Both the
+/// initial fallback and its replay qualify their own operations without
+/// weakening an unrelated object created later on this thread.
 #[test]
-/// Retain the strict blocker alongside approximate evidence until an independent proof is explicitly published.
 fn approximate_cached_classification_never_answers_strict() {
     let cache = PolicyClassificationCache::new();
-    let approximate =
-        resolve_cached_classification(&cache, &CurveContext::APPROXIMATE_512, |policy| {
+    let context = CurveContext::APPROXIMATE_512;
+    let approximate = resolve_certified_operation(&context, |attempt| {
+        resolve_cached_classification(&cache, attempt, |policy| {
             Ok::<_, ()>(if policy == &CurveContext::STRICT {
                 Classification::Uncertain(UncertaintyReason::Predicate)
             } else {
                 Classification::Decided(7_u8)
             })
         })
-        .unwrap();
-    assert_eq!(approximate, Classification::Decided(&7));
+    })
+    .unwrap();
+    assert_eq!(approximate.value, Classification::Decided(&7));
+    assert_eq!(
+        approximate.certainty,
+        CurveCertainty::Approximate512Consumed
+    );
+    assert_eq!(context.retained_object_policy(), CurveContext::STRICT);
+
+    let replay = resolve_certified_operation(&context, |attempt| {
+        resolve_cached_classification(&cache, attempt, |_| -> Result<Classification<u8>, ()> {
+            panic!("a replay must use the retained approximate fact")
+        })
+    })
+    .unwrap();
+    assert_eq!(replay, approximate);
+    assert_eq!(context.retained_object_policy(), CurveContext::STRICT);
 
     let strict = resolve_cached_classification(
         &cache,

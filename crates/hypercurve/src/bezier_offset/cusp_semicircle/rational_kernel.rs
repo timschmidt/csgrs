@@ -4083,13 +4083,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                     8,
                 )?;
                 if !has_box_root {
-                    if trivariate_parameter_triple_bounded_box_sign(
-                        &system.incidence_projection,
-                        first_parameter,
-                        second_parameter,
-                        &candidate,
-                        64,
-                    )?
+                    if decided!(
+                        trivariate_parameter_triple_bounded_box_sign(
+                            &system.incidence_projection,
+                            first_parameter,
+                            second_parameter,
+                            &candidate,
+                            64,
+                        )?,
+                        Ok
+                    )
                     .is_some()
                     {
                         continue;

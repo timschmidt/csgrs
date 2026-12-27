@@ -2,6 +2,15 @@
 
 ## [0.4.0] - Unreleased
 
+- Suspend display rounding for Bézier polynomial degree, root
+  isolation, factor removal, multiplicity and crossing tests. Keep
+  the chosen predicate policy and its certainty receipt. Preserve
+  open gaps, endpoint ownership and source equations on solver import.
+- Reuse quadratic Bernstein control storage in power conversion.
+  Report a refused solver coefficient copy before importing the root.
+- Preserve refinement uncertainty in the bounded three-parameter
+  sign test used by semicircle contacts. A stopped proof cannot
+  fall through to a more expensive sign test.
 - Preserve chart orientation and open incident-ray membership when
   preview rounds a nonzero value to zero. Preview can read certified
   rational point and derivative images without populating their caches.

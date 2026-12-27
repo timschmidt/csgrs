@@ -1,26 +1,20 @@
-//! Exact carriers for Bezier split parameters.
+//! Exact carriers for Bézier split parameters.
 //!
-//! Bezier arrangements eventually need split points whose parameters are not
-//! represented by the scalar `Real` API yet. This module gives those parameters
-//! a first-class exact carrier instead of forcing an approximate collapse: an
-//! exact parameter is either a represented [`Real`] or an algebraic root
-//! described by a power-basis polynomial and an isolating interval. Public
-//! segment parameters remain in `[0, 1]`; retained corner-extension work may
-//! carry a finite root on either incident exterior ray without demoting it.
-//! That is the representation boundary the exactness model prescribes for exact geometric
-//! computation: construct exact objects first, then branch only through exact
-//! predicates or explicit uncertainty.
+//! A parameter can be a represented [`Real`] or a selected root of a
+//! polynomial. The latter retains its equation, isolating bounds and
+//! evidence across refinement. The curve consuming the parameter checks
+//! its domain. Incident rays can extend beyond the unit segment.
 //!
-//! The root-count validation below uses Sturm sequences. Hypercurve stores the
-//! validated interval with the
-//! parameter so later Bezier boolean and offset APIs can carry a certificate
-//! rather than re-solving the root from scratch.
-//! Linear defining polynomials are additionally recoverable as represented
-//! [`Real`] values when the exact quotient is certified to be the singleton
-//! root. That is the first narrow "true algebraic root materialization" bridge:
-//! it keeps the exactness model's construction/decision separation, but it avoids retaining an
-//! algebraic wrapper when the exact root already lives in the scalar tower.
+//! A public isolator uses a Sturm count to validate supplied bounds.
+//! Internal searches can also prove a singleton by Bernstein subdivision
+//! or transport one through a certified chart. Exact scalar witnesses
+//! can later simplify comparisons without replacing the source selection.
+//!
+//! Root isolation, deflation and multiplicity queries suspend display
+//! rounding. A terminal predicate under the provisional policy still
+//! qualifies the enclosing observation. Keep that receipt with the result.
 
+use crate::policy::evaluate_carrier_fact;
 use crate::storage::share;
 use std::cmp::Ordering;
 use std::ops::Neg;
@@ -116,17 +110,20 @@ fn deflate_repeated(
 /// the constant term. Public constructors remove trailing coefficients
 /// proved zero under the active policy. Empty input and an identically
 /// zero polynomial are invalid. An unresolved leading coefficient blocks
-/// construction because the degree would be ambiguous.
+/// construction because the degree would be ambiguous. Preview rounding
+/// cannot choose a degree. If the provisional policy uses a terminal zero,
+/// retain its receipt when reusing the normalized equation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParameterPolynomial {
     /// Normalized ascending powers ending with a nonzero coefficient.
     coefficients: Vec<Real>,
 }
 
-/// Operation counts for certified root isolation in the Bezier unit interval.
+/// Work recorded while isolating roots in the closed Bézier unit interval.
 ///
-/// These counters expose algorithmic work without introducing timing or a
-/// primitive-float observation boundary.
+/// These counts describe the search path. They exclude scalar arithmetic,
+/// storage and some attempted refinements. Use [`crate::evaluate_with_budget`]
+/// for charged work and predicate certainty.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BezierRootIsolationTrace2 {
     /// Sturm chains built for residual searches, including a new pass after deflation.
@@ -143,7 +140,9 @@ pub struct BezierRootIsolationTrace2 {
     maximum_depth: usize,
 }
 
-/// Certified unit-interval roots together with their isolation trace.
+/// Ordered unit-interval roots and the isolation work that produced them.
+/// The enclosing operation carries any qualification of the roots.
+/// The trace alone cannot certify a provisional decision.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierRootIsolationResult2 {
     /// Distinct roots in increasing order, including admitted endpoints.
@@ -154,11 +153,11 @@ pub struct BezierRootIsolationResult2 {
 
 /// Closed isolating interval for a Bezier parameter root.
 ///
-/// Construction certifies `start <= end` for arbitrary finite exact bounds.
-/// The owning curve operation separately validates its parameter domain.
-/// `BezierAlgebraicParameter2`
-/// additionally requires the defining polynomial to have no endpoint root and
-/// exactly one distinct root in this interval under Sturm validation.
+/// Construction checks `start <= end` under the requested predicate policy.
+/// Equal bounds can enclose a represented value. For a selected root,
+/// [`BezierAlgebraicParameter2::try_isolate`] additionally requires nonroot
+/// endpoints and exactly one distinct interior root. The owning curve
+/// operation separately validates its parameter domain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParameterInterval {
     /// Inclusive lower bound in the owning parameter chart.
@@ -378,23 +377,30 @@ pub(crate) struct BezierParameterRay2<'a> {
 impl BezierParameterRay2<'_> {
     /// The open extension is empty when its excluded barrier is at or behind
     /// the anchor. Compare exact values, retaining an algebraic barrier's
-    /// root authority rather than constructing a compact zero-length range.
+    /// root authority. Preview rounding cannot close a positive gap.
+    /// A denied work scope also blocks the unbounded case.
     pub(crate) fn is_empty(&self, policy: &CurveContext) -> CurveResult<Classification<bool>> {
-        let Some(barrier) = self.barrier else {
-            return Ok(Classification::Decided(false));
-        };
-        let strict = policy.strict_counterpart();
-        Ok(barrier
-            .cmp_by_refinement_with_policy(&BezierParameter2::Exact(self.anchor.clone()), &strict)?
-            .map(|order| match self.direction {
-                BezierParameterRayDirection2::Increasing => !order.is_gt(),
-                BezierParameterRayDirection2::Decreasing => !order.is_lt(),
-            }))
+        evaluate_carrier_fact(&policy.strict_counterpart(), |strict| {
+            let Some(barrier) = self.barrier else {
+                return Ok(Classification::Decided(false));
+            };
+            Ok(barrier
+                .cmp_by_refinement_with_policy(
+                    &BezierParameter2::Exact(self.anchor.clone()),
+                    strict,
+                )?
+                .map(|order| match self.direction {
+                    BezierParameterRayDirection2::Increasing => !order.is_gt(),
+                    BezierParameterRayDirection2::Decreasing => !order.is_lt(),
+                }))
+        })
     }
 }
 
 impl BezierParameterPolynomial {
-    /// Constructs a nonzero power-basis polynomial.
+    /// Construct a nonzero polynomial from ascending powers. Remove high
+    /// zeros without using preview signs. Empty or all-zero input is
+    /// invalid. An undecided degree or denied work blocks publication.
     pub fn try_new_power_basis(coefficients: Vec<Real>) -> crate::ExactCurveResult<Self> {
         Self::try_new_power_basis_with_policy(coefficients, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -423,6 +429,8 @@ impl BezierParameterPolynomial {
     /// Normalize a nonempty power sequence for incidence. A decided `None`
     /// means every coefficient vanishes under `policy`. Missing input remains
     /// invalid and an undecided leading coefficient keeps its blocker.
+    /// Use the same policy inside nested queries, suspending preview
+    /// before any coefficient can be discarded.
     pub(crate) fn power_basis_or_zero(
         coefficients: Vec<Real>,
         policy: &CurveContext,
@@ -430,11 +438,17 @@ impl BezierParameterPolynomial {
         if coefficients.is_empty() {
             return Err(CurveError::InvalidBezierPolynomial);
         }
-        Ok(normalize_coefficients(coefficients, policy)?
-            .map(|normalized| normalized.map(|coefficients| Self { coefficients })))
+        evaluate_carrier_fact(policy, |policy| {
+            Ok(normalize_coefficients(coefficients, policy)?
+                .map(|normalized| normalized.map(|coefficients| Self { coefficients })))
+        })
     }
 
-    /// Constructs a nonzero polynomial from Bernstein-basis coefficients.
+    /// Convert a nonempty Bernstein control row to ascending powers and
+    /// apply the same degree and work checks as [`Self::try_new_power_basis`].
+    /// The quadratic formula reuses the control row. General conversion
+    /// can fail to reserve its coefficient row. Integer and scalar storage
+    /// are separate from that reservation.
     pub fn try_new_bernstein_basis(coefficients: Vec<Real>) -> crate::ExactCurveResult<Self> {
         Self::try_new_bernstein_basis_with_policy(coefficients, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -491,12 +505,13 @@ impl BezierParameterPolynomial {
     /// root refinement, including a midpoint hit. A bracket already
     /// narrow enough needs none. A missing rational representation
     /// declines the shortcut. A refused row or split blocks projection.
+    /// Preview rounding cannot turn a bisection midpoint into a witness.
     pub(crate) fn square_free_rational_root_in_interval(
         &self,
         interval: &BezierParameterInterval,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
-        crate::policy::classify_result_with_work(|| {
+        evaluate_carrier_fact(policy, |policy| {
             let Some(denominator_bound) = decided!(rational_root_denominator_bound(self), Ok)
             else {
                 return Ok(Classification::Decided(None));
@@ -551,28 +566,33 @@ impl BezierParameterPolynomial {
 
     /// Removes every factor at the supplied exact values. Callers retaining a
     /// selected root must certify that these values are excluded from it.
-    /// Synthetic division preserves the certified nonzero leading coefficient.
+    /// Test each residual under strict predicates without preview signs.
+    /// Synthetic division preserves the nonzero leading coefficient.
+    /// Unresolved incidence, denied work or a refused quotient blocks
+    /// the complete operation, including publication after an empty list.
     pub(crate) fn without_roots_at(
         mut self,
         excluded: &[&Real],
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        let strict = policy.strict_counterpart();
-        for root in excluded {
-            loop {
-                match real_sign(&self.evaluate(root), &strict) {
-                    Some(RealSign::Zero) if self.degree() > 0 => {
-                        self.coefficients = decided!(deflate_at_root(&self.coefficients, root), Ok);
+        evaluate_carrier_fact(&policy.strict_counterpart(), |strict| {
+            for root in excluded {
+                loop {
+                    match real_sign(&self.evaluate(root), strict) {
+                        Some(RealSign::Zero) if self.degree() > 0 => {
+                            self.coefficients =
+                                decided!(deflate_at_root(&self.coefficients, root), Ok);
+                        }
+                        Some(RealSign::Positive | RealSign::Negative) => break,
+                        Some(RealSign::Zero) => {
+                            return Err(CurveError::InvalidBezierAlgebraicParameter);
+                        }
+                        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
                     }
-                    Some(RealSign::Positive | RealSign::Negative) => break,
-                    Some(RealSign::Zero) => {
-                        return Err(CurveError::InvalidBezierAlgebraicParameter);
-                    }
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
                 }
             }
-        }
-        Ok(Classification::Decided(self))
+            Ok(Classification::Decided(self))
+        })
     }
 
     /// Reduces a power-basis expression modulo this defining polynomial.
@@ -581,13 +601,14 @@ impl BezierParameterPolynomial {
     /// value as the input expression. Algebraic image construction uses this
     /// to avoid rebuilding values already implied by retained root evidence.
     /// A zero remainder needs one slot for its canonical zero coefficient.
+    /// Degree tests exclude preview rounding, including after subtraction.
     /// Denied work or storage blocks reduction before returning a polynomial.
     pub(crate) fn reduce_power_basis(
         &self,
         coefficients: Vec<Real>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<Real>>> {
-        crate::policy::classify_result_with_work(|| {
+        evaluate_carrier_fact(policy, |policy| {
             match polynomial_remainder(coefficients, &self.coefficients, policy)? {
                 Classification::Decided(Some(remainder)) => Ok(Classification::Decided(remainder)),
                 Classification::Decided(None) => Ok(crate::storage::singleton(Real::zero())),
@@ -712,6 +733,9 @@ impl BezierParameterPolynomial {
 
     /// Isolates every distinct root in `[0, 1]` as an exact parameter carrier.
     /// Repeated roots appear once. Both endpoints belong to the domain.
+    /// The search suspends display rounding through endpoint deflation,
+    /// subdivision and ordering. Any provisional predicate qualification
+    /// remains part of the enclosing observation.
     /// A blocked boundary comparison or a refused candidate or Sturm
     /// row stops the entire query. No prefix is returned. See
     /// [the traced variant](Self::isolate_unit_interval_roots_with_trace).
@@ -744,29 +768,32 @@ impl BezierParameterPolynomial {
     /// increasing. Remove represented roots before retaining brackets
     /// for the residual polynomial. Their boundaries exclude the
     /// removed roots. Nonrational coefficients can use the shared
-    /// division-free Bernstein proof before Sturm replay.
+    /// division-free Bernstein proof before Sturm replay. Bounds,
+    /// deflation and ordering use the requested policy without preview.
     pub(crate) fn isolate_interval_roots(
         &self,
         lower: &Real,
         upper: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
-        match compare_reals(lower, upper, policy) {
-            Some(Ordering::Less) => {}
-            Some(Ordering::Equal | Ordering::Greater) => {
-                return Err(CurveError::InvalidBezierRange);
+        evaluate_carrier_fact(policy, |policy| {
+            match compare_reals(lower, upper, policy) {
+                Some(Ordering::Less) => {}
+                Some(Ordering::Equal | Ordering::Greater) => {
+                    return Err(CurveError::InvalidBezierRange);
+                }
+                None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
             }
-            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-        }
-        Ok(isolate_roots_in_interval(
-            decided!(crate::storage::copy(&self.coefficients), Ok),
-            lower,
-            upper,
-            false,
-            BezierRootIsolationTrace2::default(),
-            policy,
-        )?
-        .map(BezierRootIsolationResult2::into_roots))
+            Ok(isolate_roots_in_interval(
+                decided!(crate::storage::copy(&self.coefficients), Ok),
+                lower,
+                upper,
+                false,
+                BezierRootIsolationTrace2::default(),
+                policy,
+            )?
+            .map(BezierRootIsolationResult2::into_roots))
+        })
     }
 
     /// Isolates an exactly square-free rational polynomial on `[0, 1]` with
@@ -776,12 +803,13 @@ impl BezierParameterPolynomial {
     /// then certifies one simple root, so recursive exact subdivision has no
     /// historical degree cap. A root on a dyadic split or an undecided sign
     /// uses general isolation instead. A refused split or reservation
-    /// blocks the whole list before fallback or publication.
+    /// blocks the whole list before fallback or publication. Both the
+    /// square-free pass and its fallback suspend display rounding.
     pub(crate) fn isolate_square_free_unit_interval_roots(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
-        crate::policy::classify_result_with_work(|| {
+        evaluate_carrier_fact(policy, |policy| {
             let mut trace = BezierRootIsolationTrace2::default();
             if let Some(roots) =
                 exact_rational_square_free_bernstein_unit_roots(self, policy, &mut trace)?
@@ -833,7 +861,7 @@ impl BezierParameterPolynomial {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRootIsolationResult2>> {
-        crate::policy::classify_result_with_work(|| {
+        evaluate_carrier_fact(policy, |policy| {
             isolate_unit_roots(
                 decided!(crate::storage::copy(&self.coefficients), Ok),
                 policy,
@@ -910,7 +938,7 @@ impl BezierParameterPolynomial {
         square_free: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
-        crate::policy::evaluate_carrier_fact(policy, |policy| {
+        evaluate_carrier_fact(policy, |policy| {
             let signed_unit = match direction {
                 BezierParameterRayDirection2::Decreasing => -Real::one(),
                 BezierParameterRayDirection2::Increasing => Real::one(),
@@ -965,7 +993,9 @@ impl BezierParameterPolynomial {
 
     /// Returns whether this polynomial changes sign at a certified root.
     ///
-    /// A sign change is equivalent to odd multiplicity. For a represented
+    /// A sign change is equivalent to odd multiplicity. A represented
+    /// nonroot is invalid even if its residual renders as zero. Incidence
+    /// and parity exclude preview signs. For a represented
     /// root, count its linear factors. For an algebraic selection, the
     /// bracket must isolate one root of this polynomial with nonzero
     /// endpoint values. If the defining polynomial differs, also verify
@@ -997,7 +1027,7 @@ impl BezierParameterPolynomial {
         parameter: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        crate::policy::classify_result_with_work(|| match parameter {
+        evaluate_carrier_fact(policy, |policy| match parameter {
             BezierParameter2::Exact(root) => {
                 let coefficients = decided!(crate::storage::copy(&self.coefficients), Ok);
                 let residual = decided!(deflate_repeated(coefficients, root, policy), Ok);
@@ -1019,12 +1049,13 @@ impl BezierParameterPolynomial {
     /// are divided out exactly. Algebraic roots require incidence with
     /// this polynomial as well as a valid singleton interval. For an
     /// odd root the sign at the right endpoint gives its direction.
+    /// Suspend preview for incidence, every deflation and the final sign.
     pub(crate) fn sign_after_crossing_root(
         &self,
         parameter: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RealSign>>> {
-        crate::policy::classify_result_with_work(|| match parameter {
+        evaluate_carrier_fact(policy, |policy| match parameter {
             BezierParameter2::Exact(root) => {
                 let mut coefficients = decided!(crate::storage::copy(&self.coefficients), Ok);
                 let mut multiplicity = 0_usize;
@@ -1271,6 +1302,9 @@ impl BezierParameterInterval {
     ///
     /// Curve operations enforce their own source domains; this interval can
     /// also retain roots on an exterior continuation of an authored segment.
+    /// Reversed bounds are invalid. An unresolved order or denied work
+    /// blocks construction. Preview cannot identify distinct endpoints.
+    /// A provisional comparison still carries its operation receipt.
     pub fn try_new(start: Real, end: Real) -> crate::ExactCurveResult<Self> {
         Self::try_new_with_policy(start, end, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1290,11 +1324,11 @@ impl BezierParameterInterval {
         end: Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        match compare_reals(&start, &end, policy) {
+        evaluate_carrier_fact(policy, |policy| match compare_reals(&start, &end, policy) {
             Some(Ordering::Greater) => Err(CurveError::InvalidBezierRange),
             Some(_) => Ok(Classification::Decided(Self { start, end })),
             None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-        }
+        })
     }
 
     /// Returns the interval start.
@@ -2181,7 +2215,7 @@ impl BezierParameter2 {
         // An affine chart is retained construction evidence. Even when the
         // caller permits terminal 512-bit equality, its orientation and
         // transformed polynomial must be selected under STRICT.
-        crate::policy::evaluate_carrier_fact(&policy.strict_counterpart(), |strict| {
+        evaluate_carrier_fact(&policy.strict_counterpart(), |strict| {
             let scale_sign = match real_sign(scale, strict) {
                 Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
                 Some(RealSign::Zero) => return Err(CurveError::InvalidBezierRange),
@@ -2275,7 +2309,7 @@ impl BezierParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         policy.strict_predicate_pass(|| {
-            crate::policy::evaluate_carrier_fact(policy, |policy| {
+            evaluate_carrier_fact(policy, |policy| {
                 match signed_coefficients_at_parameter(denominator, self, policy)? {
                     Classification::Decided(RealSign::Zero) => {
                         return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
@@ -2522,77 +2556,89 @@ impl BezierParameter2 {
     }
 
     /// Constructs an exact scalar strictly between these parameters.
-    /// The scalar need not have a rational payload.
+    /// The scalar need not have a rational payload. Compare without
+    /// preview signs so a rendered tie cannot collapse a real gap.
+    /// Equal or reversed inputs are invalid. Unresolved order or a
+    /// failed refinement blocks selection.
     pub(crate) fn strict_scalar_between(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Real>> {
-        let left = decided!(self.known_interval_with_policy(policy)?, Ok);
-        let right = decided!(other.known_interval_with_policy(policy)?, Ok);
-        if compare_reals(left.end(), right.start(), policy) == Some(Ordering::Less) {
-            return Ok(Classification::Decided(scalar_in_open_interval(
-                left.end(),
-                right.start(),
-            )));
-        }
-        match self.cmp_by_refinement_with_policy(other, policy)? {
-            Classification::Decided(Ordering::Less) => {}
-            Classification::Decided(Ordering::Equal | Ordering::Greater) => {
-                return Err(CurveError::InvalidBezierRange);
-            }
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-        strict_scalar_between_known_order(self, other, policy)
-    }
-
-    /// Constructs an exact scalar between parameters already known to be
-    /// strictly ordered, retaining their root owners during refinement.
-    pub(crate) fn strict_scalar_between_ordered(
-        &self,
-        other: &Self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Real>> {
-        let left = decided!(self.known_interval_with_policy(policy)?, Ok);
-        let right = decided!(other.known_interval_with_policy(policy)?, Ok);
-        if compare_reals(left.end(), right.start(), policy) == Some(Ordering::Less) {
-            return Ok(Classification::Decided(scalar_in_open_interval(
-                left.end(),
-                right.start(),
-            )));
-        }
-        let mut left_refinement = BezierParameterRefinement2::new(self, policy);
-        let mut right_refinement = BezierParameterRefinement2::new(other, policy);
-        for refinement_steps in [1, 2, 4, 8] {
-            let refined_left = decided!(left_refinement.refine_to(refinement_steps)?, Ok);
-            decided!(crate::policy::decided_after_work(()), Ok);
-            let refined_right = decided!(right_refinement.refine_to(refinement_steps)?, Ok);
-            let Some(left) = decided!(
-                crate::policy::optional_predicate(refined_left.known_interval_with_policy(policy)?),
-                Ok
-            ) else {
-                continue;
-            };
-            let Some(right) = decided!(
-                crate::policy::optional_predicate(
-                    refined_right.known_interval_with_policy(policy)?
-                ),
-                Ok
-            ) else {
-                continue;
-            };
+        evaluate_carrier_fact(policy, |policy| {
+            let left = decided!(self.known_interval_with_policy(policy)?, Ok);
+            let right = decided!(other.known_interval_with_policy(policy)?, Ok);
             if compare_reals(left.end(), right.start(), policy) == Some(Ordering::Less) {
                 return Ok(Classification::Decided(scalar_in_open_interval(
                     left.end(),
                     right.start(),
                 )));
             }
-        }
-        strict_scalar_between_known_order(
-            &left_refinement.parameter,
-            &right_refinement.parameter,
-            policy,
-        )
+            match self.cmp_by_refinement_with_policy(other, policy)? {
+                Classification::Decided(Ordering::Less) => {}
+                Classification::Decided(Ordering::Equal | Ordering::Greater) => {
+                    return Err(CurveError::InvalidBezierRange);
+                }
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+            }
+            strict_scalar_between_known_order(self, other, policy)
+        })
+    }
+
+    /// Constructs an exact scalar between parameters already known to be
+    /// strictly ordered, retaining their root owners during refinement.
+    /// Try increasing refinement depths before advancing both owners
+    /// until separation, refusal or lack of progress. The separator
+    /// requires ordered inner bounds even in a preview scope.
+    pub(crate) fn strict_scalar_between_ordered(
+        &self,
+        other: &Self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Real>> {
+        evaluate_carrier_fact(policy, |policy| {
+            let left = decided!(self.known_interval_with_policy(policy)?, Ok);
+            let right = decided!(other.known_interval_with_policy(policy)?, Ok);
+            if compare_reals(left.end(), right.start(), policy) == Some(Ordering::Less) {
+                return Ok(Classification::Decided(scalar_in_open_interval(
+                    left.end(),
+                    right.start(),
+                )));
+            }
+            let mut left_refinement = BezierParameterRefinement2::new(self, policy);
+            let mut right_refinement = BezierParameterRefinement2::new(other, policy);
+            for refinement_steps in [1, 2, 4, 8] {
+                let refined_left = decided!(left_refinement.refine_to(refinement_steps)?, Ok);
+                decided!(crate::policy::decided_after_work(()), Ok);
+                let refined_right = decided!(right_refinement.refine_to(refinement_steps)?, Ok);
+                let Some(left) = decided!(
+                    crate::policy::optional_predicate(
+                        refined_left.known_interval_with_policy(policy)?
+                    ),
+                    Ok
+                ) else {
+                    continue;
+                };
+                let Some(right) = decided!(
+                    crate::policy::optional_predicate(
+                        refined_right.known_interval_with_policy(policy)?
+                    ),
+                    Ok
+                ) else {
+                    continue;
+                };
+                if compare_reals(left.end(), right.start(), policy) == Some(Ordering::Less) {
+                    return Ok(Classification::Decided(scalar_in_open_interval(
+                        left.end(),
+                        right.start(),
+                    )));
+                }
+            }
+            strict_scalar_between_known_order(
+                &left_refinement.parameter,
+                &right_refinement.parameter,
+                policy,
+            )
+        })
     }
 }
 
@@ -2685,85 +2731,93 @@ impl BezierParameter2 {
     /// a singleton isolator. A collapsed, upstream-isolated interval selects
     /// its endpoint. Solver replay rejects a contradictory point equation.
     /// The bounded import also checks membership in the authored unit domain.
+    /// Suspend preview through domain and endpoint tests. A represented
+    /// point needs no coefficient copy. Otherwise retain a checked copy
+    /// before removing excluded lower factors. A refused row or stopped
+    /// work scope blocks the import. Failed local replay alone gives
+    /// predicate uncertainty without a more specific solver diagnosis.
     fn from_algebraic_root_representation_with_domain(
         representation: &AlgebraicRootRepresentation,
         unit_domain: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        let admit_exact = |value: Real, policy: &CurveContext| {
-            if unit_domain {
-                match in_closed_unit_interval(&value, policy) {
-                    Some(true) => {}
-                    Some(false) => return Err(CurveError::InvalidBezierParameter),
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+        evaluate_carrier_fact(policy, |policy| {
+            let admit_exact = |value: Real, policy: &CurveContext| {
+                if unit_domain {
+                    match in_closed_unit_interval(&value, policy) {
+                        Some(true) => {}
+                        Some(false) => return Err(CurveError::InvalidBezierParameter),
+                        None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+                    }
                 }
+                Ok(Classification::Decided(Self::Exact(value)))
+            };
+            if !representation.has_valid_local_evidence() {
+                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
             }
-            Ok(Classification::Decided(Self::Exact(value)))
-        };
-        if !representation.has_valid_local_evidence() {
-            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-        }
-        if let Some(exact) = representation.exact_point_witness() {
-            return admit_exact(exact.clone(), policy);
-        }
-        if representation.interval.lower == representation.interval.upper {
-            return admit_exact(representation.interval.lower.clone(), policy);
-        }
-        // Solver intervals own (lower, upper], while native isolators keep
-        // endpoint roots separate from their defining polynomial. Preserve an
-        // owned upper endpoint directly; remove only certified factors at the
-        // excluded lower endpoint. The selected root and its coefficient
-        // field are unchanged, and decreasing charts can then transport the
-        // endpoint-free isolator without reversing an ownership convention.
-        let strict = policy.strict_counterpart();
-        let coefficients = representation.polynomial_coefficients.clone();
-        match real_sign(
-            &Real::eval_poly(&coefficients, &representation.interval.upper),
-            &strict,
-        ) {
-            Some(RealSign::Zero) => {
-                let exact = representation.interval.upper.clone();
+            if let Some(exact) = representation.exact_point_witness() {
+                return admit_exact(exact.clone(), policy);
+            }
+            if representation.interval.lower == representation.interval.upper {
+                return admit_exact(representation.interval.lower.clone(), policy);
+            }
+            // Solver intervals own (lower, upper], while native isolators keep
+            // endpoint roots separate from their defining polynomial. Preserve an
+            // owned upper endpoint directly; remove only certified factors at the
+            // excluded lower endpoint. The selected root and its coefficient
+            // field are unchanged, and decreasing charts can then transport the
+            // endpoint-free isolator without reversing an ownership convention.
+            let strict = policy.strict_counterpart();
+            let coefficients = &representation.polynomial_coefficients;
+            match real_sign(
+                &Real::eval_poly(coefficients, &representation.interval.upper),
+                &strict,
+            ) {
+                Some(RealSign::Zero) => {
+                    let exact = representation.interval.upper.clone();
+                    return admit_exact(exact, &strict);
+                }
+                Some(RealSign::Positive | RealSign::Negative) => {}
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            }
+            let coefficients = decided!(crate::storage::copy(coefficients), Ok);
+            let polynomial = decided!(
+                BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, &strict,)?,
+                Ok
+            );
+            let polynomial = decided!(
+                polynomial.without_roots_at(&[&representation.interval.lower], &strict)?,
+                Ok
+            );
+            if let [constant, slope] = polynomial.coefficients() {
+                // The retained singleton and nonzero leading coefficient already
+                // identify this unique quotient, over any exact Real field.
+                let exact = (-constant / slope)?;
                 return admit_exact(exact, &strict);
             }
-            Some(RealSign::Positive | RealSign::Negative) => {}
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
-        let polynomial = decided!(
-            BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, &strict,)?,
-            Ok
-        );
-        let polynomial = decided!(
-            polynomial.without_roots_at(&[&representation.interval.lower], &strict)?,
-            Ok
-        );
-        if let [constant, slope] = polynomial.coefficients() {
-            // The retained singleton and nonzero leading coefficient already
-            // identify this unique quotient, over any exact Real field.
-            let exact = (-constant / slope)?;
-            return admit_exact(exact, &strict);
-        }
-        if unit_domain {
-            let in_start = in_closed_unit_interval(&representation.interval.lower, policy);
-            let in_end = in_closed_unit_interval(&representation.interval.upper, policy);
-            match (in_start, in_end) {
-                (Some(false), _) | (_, Some(false)) => {
-                    return Err(CurveError::InvalidBezierParameter);
+            if unit_domain {
+                let in_start = in_closed_unit_interval(&representation.interval.lower, policy);
+                let in_end = in_closed_unit_interval(&representation.interval.upper, policy);
+                match (in_start, in_end) {
+                    (Some(false), _) | (_, Some(false)) => {
+                        return Err(CurveError::InvalidBezierParameter);
+                    }
+                    (Some(true), Some(true)) => {}
+                    _ => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
                 }
-                (Some(true), Some(true)) => {}
-                _ => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
             }
-        }
-        let interval = decided!(
-            BezierParameterInterval::try_new_with_policy(
-                representation.interval.lower.clone(),
-                representation.interval.upper.clone(),
-                policy,
-            )?,
-            Ok
-        );
-        Ok(Classification::Decided(Self::Algebraic(
-            BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval)?,
-        )))
+            let interval = decided!(
+                BezierParameterInterval::try_new_with_policy(
+                    representation.interval.lower.clone(),
+                    representation.interval.upper.clone(),
+                    policy,
+                )?,
+                Ok
+            );
+            Ok(Classification::Decided(Self::Algebraic(
+                BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval)?,
+            )))
+        })
     }
 
     /// Bisect a native singleton, retaining its defining relation until a
@@ -4697,8 +4751,8 @@ fn polynomial_remainder(
     }
 }
 
-/// Discard certified high zeros. All zeros give `None`, while an unknown
-/// leading sign leaves the degree undecided.
+/// Remove high zeros decided under the supplied policy. All zeros give
+/// `None`. An unknown leading sign leaves the degree undecided.
 fn normalize_coefficients(
     mut coefficients: Vec<Real>,
     policy: &CurveContext,
@@ -5136,10 +5190,16 @@ fn insert_parameter_ordered(
 
 /// Convert a nonempty Bernstein net to ascending powers using scaled
 /// forward differences. Preserve trailing zeros and form large binomials
-/// as integers. A quadratic uses the direct three-term formula.
-pub(crate) fn bernstein_to_power_coefficients(values: Vec<Real>) -> CurveResult<Vec<Real>> {
+/// as integers. A quadratic writes the direct formula into its input row,
+/// preserving all three slots even if the result has lower degree. Other
+/// lengths require a separate checked output row. Scalar and integer
+/// arithmetic can still allocate internally.
+pub(crate) fn bernstein_to_power_coefficients(mut values: Vec<Real>) -> CurveResult<Vec<Real>> {
     if let [start, control, end] = values.as_slice() {
-        return Ok(quadratic_bernstein_to_power([start, control, end]).into());
+        let powers = quadratic_bernstein_to_power([start, control, end]);
+        values.clear();
+        values.extend(powers);
+        return Ok(values);
     }
     let degree = values
         .len()
@@ -5305,6 +5365,7 @@ pub(crate) fn exact_nonnegative_integer_real(value: &BigUint) -> CurveResult<Rea
 /// Exact parameter conversion, root selection, replay and work-budget witnesses.
 #[cfg(test)]
 mod conversion_tests {
+    mod endpoints;
     mod multiplicity;
     mod root_owners;
     use super::*;

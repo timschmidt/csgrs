@@ -65238,6 +65238,97 @@ Local evidence branch `rustdoc-root-images-20261227` at
 `docs/evidence/2026-12-27-root-images`
 (103 files, 947,794 bytes, digest `0cdeb755593f9ebb74c31bef2ca10e5f77357ad3ef90b5a9f32da3526ac4f703`).
 
+## Bézier endpoint decisions (27 December 2026)
+
+Reviewed Hypercurve's interval and polynomial decisions under P4,
+P6, P8–11, P14–15, P18–20 and P35–37 against `ec66abddf`. The
+domain includes closed unit and finite intervals, exact open-ray
+barriers, selected solver roots, represented and algebraic crossings
+and provisional predicates. Display rounding is appropriate for
+rendered choices. A residual used to discard a polynomial factor
+must follow the predicate policy of the geometric operation.
+
+- In `crates/hypercurve/src/bezier_parameter.rs`, followed degree
+  selection, repeated endpoint division, Bernstein and Sturm
+  dispatch, rational reconstruction, parity and the right-hand
+  sign. Used the existing carrier evaluation scope for explicit
+  policy and nested queries, including arbitrary finite intervals,
+  separators and ray barriers. Reviewed the derivative and common
+  factor routes of `crates/hypercurve/src/bezier_parameter/multiplicity.rs`.
+  Both per-root and batch results now exclude preview signs.
+  A provisional equality can still qualify the observation.
+- Reviewed every fixture in
+  `crates/hypercurve/src/bezier_parameter/conversion_tests/endpoints.rs`.
+  With δ = 2⁻¹²⁰⁰ the parent moved exterior roots onto closed bounds,
+  reported a crossing at a nonroot, treated both roots of t(t−δ) as
+  repeated and returned 1/2 for δ(3t−1). The tests check both signs,
+  the residual after exclusion of zero, the actual root 1/3 and
+  qualifying versus unresolved leading coefficients. Refusal also
+  applies to an empty exclusion list and equal bounds.
+- Followed exact solver points and interval ownership through both
+  bounded and unbounded imports. The positive scaling of (1−8t³)²
+  selected the solver's upper bound 1 in preview even though only
+  1/2 is a root. The importer now tests that bound before reserving
+  a copy. Refusing seven coefficient slots blocks import. Retry keeps
+  the source equation and isolator. Solver replay still supplies a
+  Boolean local validity check and assumes upstream isolation for
+  nonpoint inputs. This change supplies no new solver certificate.
+- The direct quadratic Bernstein formula now moves its three powers
+  into the supplied control row. Refusing an additional row aborted
+  the parent process. The revised release probe completed both the
+  degree drop and full quadratic under each policy. See the
+  [cost measurements](feature-tradeoffs.md#bézier-endpoint-decisions-27-december-2026)
+  for the small isolation workload and its measured slowdown.
+- Reproduced the existing semicircle half-selection failure in a
+  separate parent checkout. In
+  `crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`,
+  traced the three refinements, multi-affine and higher-power
+  enclosures and projection rejection. Preserve their classification
+  through the six radical sign calls in
+  `crates/hypercurve/src/bezier_offset.rs` and both projection
+  consumers, including
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`.
+  In `crates/hypercurve/src/bezier_offset/conversion_tests/pair_radial_replay.rs`
+  an inconclusive box permits further proof, while a denied refinement
+  ends classification. Verified retry on a positive constant and a
+  zero polynomial as well as the original diagonal visits.
+- In `crates/hypercurve/src/policy/tests.rs`, isolated a WASI failure
+  to two consecutive tests. A raw approximate classification retained
+  terminal consumption on the runner thread. A subsequent unrelated
+  degree-nine fiber could no longer be evaluated strictly. The cache
+  fixture now observes both initial lookup and replay and checks both
+  receipts and the restored policy. The fiber assertions and raw
+  kernel retention semantics remain unchanged.
+
+Passed Hypercurve formatting, all-feature all-target Clippy, 559
+native unit tests, 103 integration tests and 19 doctests. Passed
+13 Hyperbrep tests and three SVG replay tests. Downstream checking
+reached csgrs with existing manifest warnings for `csgrs-wasm-docs`
+and `doc-image-embed`. The standalone trace probes warn about a
+timing import used only in their release builds. The two broad
+pre-repair cross-configuration runs were stopped after the new
+repair superseded their binaries. Final targeted runs passed 172
+Rust 1.95 tests and 177 WASI tests, including the two-test WASI
+reproduction run separately again. Full CI was waived.
+
+The public, private and test documentation builds passed link,
+field and derived checks. The private inventory covered 13,113
+declarations, 314 named re-exports and 177 trait implementation
+members. The test build accounted for all 115 source files absent
+from ordinary library output. Matched 3,443 native, 3,343 minimum
+compiler and 3,438 WASI tests to documented expansions. Deleting
+the 19 new comments in a temporary native expansion exposed exactly
+those omissions. Verified 1,246 local declarations, 1,788 inner
+module comments, three README inclusions and 115 integration
+digests. Refreshed four lexical inventory blocks. This is a focused
+semantic review. The 31 previously recorded integer digit allocation
+failures remain open.
+
+Local evidence branch `rustdoc-unit-endpoints-20261227` at
+`d84c5c518f20c174fdbf23688cc2dbed8018dcc5` retains
+`docs/evidence/2026-12-27-unit-endpoints`
+(114 files, 789,393 bytes, digest `001c127c61ea1abeee7d1b462b3a6efddce3a878cfb2a5b38fea188acf5e41b9`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65263,13 +65354,14 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [homogeneous composition and preview](#homogeneous-composition-and-preview-27-december-2026)
-into projective weight restriction, cold point and jet reductions,
-retained coordinate replay, and preview comparisons at unit-interval
-endpoints. Probe power-sum fallback allocation independently of
-Horner. Trace fallible digit storage for the derivative, common scales
-and basis conversion without regressing wide division. Check
-Hypersolve’s ordered-field subdivision and fallback buffers.
+Follow [Bézier endpoint decisions](#bézier-endpoint-decisions-27-december-2026)
+into the remaining projected incidence and tangent tests, candidate
+lists and cold coordinate replay. Audit order and policy retention
+when more than one consumer reuses a shared solver selection. Check
+projective weight restriction and isolate power-sum fallback allocation
+independently of Horner. Trace fallible digit storage for the derivative,
+common scales and basis conversion without regressing wide division.
+Check Hypersolve’s ordered-field subdivision and fallback buffers.
 Revisit [source root multiplicity](#source-root-multiplicity-27-december-2026)
 for batches that retain only part of a deflated polynomial.
 Measure the generic GCD on restricted batches with symbolic
