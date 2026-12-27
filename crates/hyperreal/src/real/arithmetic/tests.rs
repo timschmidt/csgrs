@@ -2652,6 +2652,102 @@ mod tests {
         assert!(certified > 250, "filter certified only {certified} cases");
     }
 
+    /// The signed numerator of (1−2x²)²/17 at 3/4 is one. The
+    /// denominator is essential for full-value consumers. Negating the
+    /// row reverses its sign, and an exact root must give zero.
+    #[test]
+    fn polynomial_word_numerator_preserves_the_full_value_path() {
+        let x = Real::new(Rational::fraction(3, 4).unwrap());
+        for sign in [-1, 1] {
+            let row = [1, 0, -4, 0, 4].map(|n| Real::new(Rational::fraction(sign * n, 17).unwrap()));
+            assert_eq!(Real::eval_poly_up_to_positive_scale(&row, &x), Real::from(sign));
+            assert_eq!(Real::eval_poly(&row, &x), Real::new(Rational::fraction(sign, 1088).unwrap()));
+        }
+        let zero_at_x = [Real::from(-3), Real::from(4)];
+        assert_eq!(Real::eval_poly_up_to_positive_scale(&zero_at_x, &x), Real::zero());
+    }
+
+    /// Compare against a direct sum over GMP rationals. The small
+    /// fractions and up to four products fit the native word schedule,
+    /// so the expected result is the reduced signed numerator.
+    #[test]
+    fn polynomial_word_numerator_matches_independent_powers() {
+        for den in 2_i64..=9 {
+            for num in -9..=9 {
+                if num == 0 || num == den {
+                    continue;
+                }
+                let x = Real::new(Rational::fraction(num, den as u64).unwrap());
+                let mut power = rug::Rational::from(1);
+                let mut sum = rug::Rational::new();
+                let mut row = Vec::new();
+                for i in 0..5 {
+                    let n = (num * i + den).rem_euclid(13_i64) - 6;
+                    let d = den + i;
+                    row.push(Real::new(Rational::fraction(n, d as u64).unwrap()));
+                    let mut term = power.clone();
+                    term *= rug::Rational::from((n, d));
+                    sum += term;
+                    power *= rug::Rational::from((num, den));
+                    if i != 0 {
+                        assert_eq!(
+                            Real::eval_poly_up_to_positive_scale(&row, &x),
+                            Real::from(sum.numer().to_i64().unwrap())
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The first multiplication in the quadratic exceeds u128 even
+    /// though cancellation leaves a small final value. Refusing the
+    /// native calculation must restart from the original coefficients.
+    #[test]
+    fn polynomial_word_numerator_falls_back_on_carry_and_symbolic_data() {
+        let huge = Real::integer(BigInt::from(u128::MAX));
+        let two = Real::from(2);
+        let half = Real::new(Rational::fraction(1, 2).unwrap());
+        let row = [half.clone(), -&huge, huge];
+        let x = Real::one();
+        assert_eq!(Real::eval_poly_up_to_positive_scale(&row, &x), half);
+        let row = [half.clone(), -&row[2], half.clone() * &row[2]];
+        assert_eq!(Real::eval_poly_up_to_positive_scale(&row, &two), half);
+        let symbolic = [Real::pi(), Real::one()];
+        assert_eq!(Real::eval_poly_up_to_positive_scale(&symbolic, &two), Real::pi() + &two);
+        assert_eq!(Real::eval_poly_up_to_positive_scale(&[], &two), Real::zero());
+    }
+
+    /// Stored 6/8 is enough to evaluate 6/8 − 2/3 = 1/12. The
+    /// numerator probe should leave both reduction slots cold. Reading
+    /// the exact fractions afterward exercises the original owners.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn polynomial_word_numerator_preserves_lazy_inputs() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let x = Real::new(Rational::from_parts_raw_unreduced(
+            Sign::Plus, BigUint::from(6_u8), BigUint::from(8_u8),
+        ));
+        let row = [
+            Real::new(Rational::from_parts_raw_unreduced(
+                Sign::Minus, BigUint::from(4_u8), BigUint::from(6_u8),
+            )),
+            Real::one(),
+        ];
+        reset();
+        let result = with_recording(|| Real::eval_poly_up_to_positive_scale(&row, &x));
+        let trace = take_trace();
+        assert_eq!(result, Real::one());
+        assert_eq!(trace.path_count("real", "polynomial", "word-horner-numerator"), 1);
+        assert_eq!(trace.path_count("rational", "canonicalization", "lazy-internal-coordinate"), 0);
+        reset();
+        with_recording(|| {
+            assert_eq!(x.rational.denominator(), &BigUint::from(4_u8));
+            assert_eq!(row[0].rational.denominator(), &BigUint::from(3_u8));
+        });
+        assert_eq!(take_trace().path_count("rational", "canonicalization", "lazy-internal-coordinate"), 2);
+    }
+
     /// Check empty and ascending-order polynomial evaluation, a rational-function quotient
     /// and typed failure at a pole.
     #[test]

@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+### Polynomial signs
+
+- Use `Real::eval_poly_up_to_positive_scale` for a sign or zero test.
+  Short rational rows can return the reduced numerator when the
+  intermediate products and sums fit in native words. The scale may
+  vary with the argument. Use `Real::eval_poly` for the actual value.
+
 ### Borrowed integer factors
 
 - `Rational::gcd_magnitudes` can borrow the result from either input.

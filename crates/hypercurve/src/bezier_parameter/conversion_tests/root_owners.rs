@@ -241,6 +241,55 @@ fn chart_and_replay() {
     }
 }
 
+/// On a 64-bit target the Sturm owner shares its allocation layout
+/// with a fresh four-limb integer buffer. After warming the arithmetic,
+/// only the fallible owner should match. The final residual at 3/4 is
+/// 1/1088, whose denominator exceeds the general fraction pool limit.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn repeated_root_word_storage() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row};
+    /// One Triomphe strong count followed by the selected chain.
+    type Owner = (usize, UnivariateSturmSequence);
+    let polynomial = BezierParameterPolynomial::try_new_power_basis(
+        [1, 0, -4, 0, 4]
+            .map(|v| Real::from(v) * r!(1 / 17))
+            .to_vec(),
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let refine = || -> CurveResult<Classification<BezierParameter2>> {
+            let interval = BezierParameterInterval::try_new(r!(0), r!(1)).unwrap();
+            let selected = decided!(
+                BezierAlgebraicParameter2::try_isolate_with_policy(
+                    polynomial.clone(),
+                    interval,
+                    &policy,
+                )?,
+                Ok
+            );
+            let mut root = BezierParameter2::Algebraic(selected);
+            for _ in 0..3 {
+                root = decided!(root.refined_isolating_interval(1, &policy)?, Ok);
+            }
+            Ok(Classification::Decided(root))
+        };
+        let expected = decided_ok(refine());
+        let BezierParameter2::Algebraic(selected) = &expected else {
+            panic!("lost the repeated irrational root")
+        };
+        assert_eq!(selected.interval().start(), &r!(5 / 8));
+        assert_eq!(selected.interval().end(), &r!(3 / 4));
+        let requests = matching_rows::<Owner>(1, || drop(decided_ok(refine())));
+        assert_eq!(requests, 1);
+        assert_eq!(
+            refuse_matching_row::<Owner, _>(1, 0, refine),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(decided_ok(refine()), expected);
+    }
+}
+
 /// Pin the original comparison and sign schedule for three successive
 /// bisections, including chart changes and the even-root Sturm path.
 #[cfg(feature = "dispatch-trace")]
@@ -248,10 +297,10 @@ fn chart_and_replay() {
 fn owner_dispatch() {
     use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for (row, reverse, comparisons, signs) in [
-            (&[-1, 0, 2][..], false, 6, 9),
-            (&[-1, 0, 2][..], true, 6, 9),
-            (&[1, 0, -4, 0, 4][..], false, 24, 7),
+        for (row, reverse, comparisons, signs, numerators) in [
+            (&[-1, 0, 2][..], false, 6, 9, 6),
+            (&[-1, 0, 2][..], true, 6, 9, 6),
+            (&[1, 0, -4, 0, 4][..], false, 24, 7, 19),
         ] {
             let equation = BezierParameterPolynomial::try_new_power_basis(
                 row.iter().map(|n| Real::from(*n) * r!(1 / 17)).collect(),
@@ -284,6 +333,10 @@ fn owner_dispatch() {
                     "structural-real-facts"
                 ),
                 signs
+            );
+            assert_eq!(
+                trace.path_count("real", "polynomial", "word-horner-numerator"),
+                numerators
             );
             assert_eq!(
                 trace.path_count("rational", "average_pair", "word-sized"),

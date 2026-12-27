@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Avoid constructing full rational residuals for short Bézier
+  polynomials when bisection needs only a sign. This removes two
+  digit allocations in the repeated-root regression at 3/4.
 - Keep display rounding out of midpoint and child selection during
   Bézier parameter refinement, including repeated roots. A nonzero
   residual below binary64 range no longer selects a false exact root.

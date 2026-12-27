@@ -2685,9 +2685,12 @@ fn evaluate_sturm_at(
     })
 }
 
-/// Evaluate the ascending polynomial at one exact argument and request the sign of the result.
+/// Compare one residual with zero. Each row and point can discard its
+/// own positive denominator. The comparison policy, zero multiplicity
+/// checks and right-hand Taylor signs still apply to the original row.
+/// A missing decision remains unknown.
 fn sign_at(polynomial: &[Real], point: &Real, policy: PredicatePolicy) -> Option<Ordering> {
-    let value = Real::eval_poly(polynomial, point);
+    let value = Real::eval_poly_up_to_positive_scale(polynomial, point);
     compare_reals(&value, &Real::zero(), policy).value()
 }
 
@@ -4516,6 +4519,39 @@ mod tests {
                 polynomial_vanishes_at_owned_root(&defining, &zero, &point, policy),
                 Err(SturmError::Undecided)
             );
+        }
+    }
+
+    /// For (2t−1)², moving from 1/4 to 3/4 removes one variation.
+    /// At 1/2 the two original members vanish. Only their right-hand
+    /// Taylor signs determine endpoint ownership. Keep every comparison
+    /// while avoiding full rational values on the nonconstant rows.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn sturm_scaled_residuals_keep_the_right_hand_signs() {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        let row = [1, -4, 4].map(real);
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let chain = UnivariateSturmSequence::from_coefficients(&row, policy).unwrap();
+            for (n, expected, comparisons, scaled) in [
+                (1, UnivariateSturmPoint::NonRoot(1), 2, 2),
+                (2, UnivariateSturmPoint::Root, 5, 3),
+                (3, UnivariateSturmPoint::NonRoot(0), 2, 2),
+            ] {
+                let point = (real(n) / real(4)).unwrap();
+                reset();
+                let evidence = with_recording(|| chain.evaluate_at(&point, policy));
+                let trace = take_trace();
+                assert_eq!(evidence, Ok(expected));
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    comparisons
+                );
+                assert_eq!(
+                    trace.path_count("real", "polynomial", "word-horner-numerator"),
+                    scaled
+                );
+            }
         }
     }
 

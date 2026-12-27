@@ -14,6 +14,50 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Scaled polynomial residuals (27 December 2026)
+
+**Keep single-point evaluation up to positive scale in Hyperreal,
+Hypersolve and Hypercurve.** The [repeated-root regression](rustdoc-audit.md#scaled-polynomial-residuals-27-december-2026)
+no longer aborts on either of two digit requests that shared the Sturm
+owner layout. Keep full values where magnitudes or ratios matter.
+
+The first version reduced every coefficient step in Bézier bisection.
+Repeated-root time rose by 10–12% in the initial run and 12–15% on
+replay. Deferring reduction across zeros left a 5–7% increase.
+Reject both partial versions. The retained version also uses scaled
+residuals for the solver's sign queries. The two policies matched
+the parent `9b0228067` on all 24 warmed release results, including
+the defining rows, brackets and source charts. Arithmetic dispatch
+changed. The proof comparisons, signs and work charges matched.
+
+On CPU 15, eight process pairs alternated build order. Each warmed
+batch took 101 samples of two calls. Times below are median percentage
+changes between paired batch medians. Requests and requested bytes
+are per operation, including construction of the result. First-call
+times use 32 alternating pairs of fresh processes per case and policy,
+after preparing the input, with the second call checked separately.
+
+| Case | Policy | Warm requests | Warm bytes | Warm time | First time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Square-free fallback | Strict | 131 → 125 | 4,908 → 4,668 | −1.96% | +0.65% |
+| Square-free fallback | Approximate 512 | 131 → 125 | 4,908 → 4,668 | −1.57% | +3.38% |
+| Two simple roots | Strict | 102 → 76 | 6,316 → 4,188 | −19.05% | −9.53% |
+| Two simple roots | Approximate 512 | 97 → 75 | 5,436 → 4,012 | −19.64% | −12.16% |
+| Three bisections | Strict | 49 → 40 | 2,584 → 2,080 | −12.39% | −18.50% |
+| Three bisections | Approximate 512 | 49 → 40 | 2,584 → 2,080 | −12.04% | −19.06% |
+| Reversing chart at each step | Strict | 82 → 62 | 5,872 → 4,512 | −22.19% | −15.44% |
+| Reversing chart at each step | Approximate 512 | 82 → 61 | 5,872 → 4,336 | −21.08% | −16.86% |
+| Repeated root | Strict | 165 → 121 | 8,776 → 5,736 | −15.06% | −30.49% |
+| Repeated root | Approximate 512 | 151 → 121 | 7,752 → 5,736 | −15.18% | −28.48% |
+
+First-call requests for the repeated root fell from 267 to 150
+and bytes from 14,800 to 7,456 under both policies. The remaining
+14 warmed cases had unchanged allocation counts and bytes with
+timing shifts from −1.32% to +4.20%. The development executable
+grew from 5,205,704 to 5,209,368 bytes. These probes do not measure
+peak memory, instruction counts, shipped sizes or end-to-end models.
+Recheck the fallback and wider rational rows before broadening use.
+
 ### Integer Sturm factors and midpoint refinement (27 December 2026)
 
 **Keep borrowing integer factors and excluding preview signs from

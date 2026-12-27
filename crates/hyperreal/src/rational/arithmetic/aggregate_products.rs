@@ -2663,6 +2663,71 @@ impl Rational {
         Some((positive, negative, common_denominator))
     }
 
+    /// Read the stored sign, magnitude and positive denominator without
+    /// warming reduction caches. A wide part declines even if the reduced
+    /// fraction would fit. Stored inputs need not be coprime.
+    fn word_parts(&self) -> Option<(Sign, u128, u128)> {
+        Some((
+            self.sign,
+            self.numerator.to_u128()?,
+            self.denominator.to_u128()?,
+        ))
+    }
+
+    /// Add two signed fractions with positive denominators. Align by
+    /// the checked LCM and reduce the signed sum, returning (NoSign,0,1)
+    /// on cancellation. A product, LCM or sum outside u128 declines
+    /// even when the final reduced result would fit.
+    fn add_word_parts(
+        left: (Sign, u128, u128),
+        right: (Sign, u128, u128),
+    ) -> Option<(Sign, u128, u128)> {
+        let (left_scale, right_scale, denominator) = if left.2 == right.2 {
+            (1, 1, left.2)
+        } else {
+            let divisor = Rational::gcd_word(left.2, right.2);
+            let left_scale = right.2 / divisor;
+            (left_scale, left.2 / divisor, left.2.checked_mul(left_scale)?)
+        };
+        let left = (left.0, left.1.checked_mul(left_scale)?);
+        let right = (right.0, right.1.checked_mul(right_scale)?);
+        let (sign, magnitude) = Rational::signed_word_sum(left, right)?;
+        if sign == NoSign {
+            return Some((NoSign, 0, 1));
+        }
+        let (magnitude, denominator) = crate::verified::fraction::reduce(magnitude, denominator);
+        Some((sign, magnitude, denominator))
+    }
+
+    /// Return the reduced signed numerator of a nonempty ascending
+    /// polynomial at a rational argument. A missing rational or an
+    /// overflowing intermediate declines the entire native calculation.
+    /// Skipping a zero coefficient saves an addition and defers reduction
+    /// of the product until the next nonzero term or the end. Its positive
+    /// denominator still participates in subsequent Horner steps.
+    pub(crate) fn polynomial_word_numerator<'a>(
+        mut coefficients: impl DoubleEndedIterator<Item = Option<&'a Self>>,
+        argument: &Self,
+    ) -> Option<Self> {
+        let x = argument.word_parts()?;
+        let mut suffix = coefficients.next_back()??.word_parts()?;
+        let mut reduced = false;
+        for coefficient in coefficients.rev() {
+            let term = coefficient?.word_parts()?;
+            let product = Self::word_product(suffix, x, true)?;
+            reduced = term.0 != NoSign;
+            suffix = if reduced {
+                Self::add_word_parts(product, term)?
+            } else {
+                product
+            };
+        }
+        if !reduced && suffix.0 != NoSign {
+            (suffix.1, suffix.2) = crate::verified::fraction::reduce(suffix.1, suffix.2);
+        }
+        Some(Self::from_primitive_integer(suffix.0, suffix.1))
+    }
+
     /// Attempt the largest-magnitude axis and sign of (b-a) cross (c-a).
     ///
     /// Read stored rational parts into words, reduce coordinate differences, compute
@@ -2680,51 +2745,21 @@ impl Rational {
         b: [&Self; 3],
         c: [&Self; 3],
     ) -> Option<(usize, Sign)> {
-        /// Stored signed rational parts for the local checked determinant calculation.
-        ///
-        /// The tuple is (sign, unsigned magnitude, positive denominator). Raw input
-        /// pairs need not be coprime; difference/reduction helpers establish reduced
-        /// nonzero outputs, and canonical zero is (NoSign,0,1).
+        /// Signed coordinate magnitude and positive denominator in native words.
         type Word = (Sign, u128, u128);
 
-        /// Convert three stored coordinate pairs to native parts without canonicalization.
-        ///
-        /// Preserve signs and denominators verbatim; any magnitude/denominator wider
-        /// than u128 returns None. Rational invariants supply consistent signs and
-        /// positive denominators.
+        /// Read the stored coordinates without canonicalizing any of them.
         fn words(values: [&Rational; 3]) -> Option<[Word; 3]> {
-            let word = |value: &Rational| {
-                Some((
-                    value.sign,
-                    value.numerator.to_u128()?,
-                    value.denominator.to_u128()?,
-                ))
-            };
-            Some([word(values[0])?, word(values[1])?, word(values[2])?])
+            Some([
+                values[0].word_parts()?,
+                values[1].word_parts()?,
+                values[2].word_parts()?,
+            ])
         }
 
-        /// Compute a reduced signed difference of two native rational triples.
-        ///
-        /// Align by a checked denominator LCM, subtract through signed_word_sum and
-        /// reduce the nonzero result with the verified fraction kernel. Exact zero
-        /// uses (NoSign,0,1). Native alignment or signed-sum overflow returns None;
-        /// positive denominators and consistent input signs are assumed.
+        /// Subtract by reversing the sign of the second coordinate.
         fn difference(left: Word, right: Word) -> Option<Word> {
-            let (left_scale, right_scale, denominator) = if left.2 == right.2 {
-                (1, 1, left.2)
-            } else {
-                let divisor = Rational::gcd_word(left.2, right.2);
-                let left_scale = right.2 / divisor;
-                (left_scale, left.2 / divisor, left.2.checked_mul(left_scale)?)
-            };
-            let left = (left.0, left.1.checked_mul(left_scale)?);
-            let right = (-right.0, right.1.checked_mul(right_scale)?);
-            let (sign, magnitude) = Rational::signed_word_sum(left, right)?;
-            if sign == NoSign {
-                return Some((NoSign, 0, 1));
-            }
-            let (magnitude, denominator) = crate::verified::fraction::reduce(magnitude, denominator);
-            Some((sign, magnitude, denominator))
+            Rational::add_word_parts(left, (-right.0, right.1, right.2))
         }
 
         /// Form separate positive/negative totals for one cross-product component.

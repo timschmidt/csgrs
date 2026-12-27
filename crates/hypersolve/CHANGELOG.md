@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Root isolation can discard a positive denominator when testing
+  a residual against zero. Each Sturm member keeps its sign and
+  common zeros still use the right-hand Taylor signs.
 - Multiply integer Sturm coefficients by native exponents and cancel
   signed leading terms with a borrowed GCD when possible. Integer
   products, quotients and carries can still allocate internally.

@@ -65416,6 +65416,88 @@ Local evidence branch `rustdoc-integer-digits-20261227` at
 `docs/evidence/2026-12-27-integer-digits`
 (127 files, 1,117,057 bytes, digest `689bab438a178543f43adf1e7ca62f3c840af5ac68c5b6c4aad8a589f280314b`).
 
+## Scaled polynomial residuals (27 December 2026)
+
+P1, P4, P6, P8–P11, P14, P18–P20 and P35–P37. Replayed both
+remaining allocation failures from [integer Sturm factors and midpoint refinement](#integer-sturm-factors-and-midpoint-refinement-27-december-2026)
+on `9b0228067`. Three successive refinements of (1−2t²)²/17
+include a sign query at 3/4. The final Horner sum adds 1/17 to
+−63/1088. Both operands are shared. Materializing 1/1088 required
+two four-limb buffers. A refusal at either buffer aborted the process.
+
+- In `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`,
+  checked raw word extraction, sign agreement, checked products,
+  denominator alignment and signed addition. The cross-axis
+  difference uses the same addition with the second sign reversed.
+  The descending fold retains the positive denominator at every
+  multiplication. A zero coefficient defers reduction. Even a final
+  unreduced product must yield the reduced signed numerator. Wide
+  stored parts, missing rationals and overflowing steps decline.
+- In `crates/hyperreal/src/real/arithmetic/linear_algebra.rs`,
+  `Real::eval_poly_up_to_positive_scale` permits a different positive
+  factor at each point. On the checked path, multiplying by the
+  reduced denominator preserves sign and zero exactly. Other cases
+  use ordinary evaluation. Retained full-value callers still receive
+  the original residual. Checked `crates/hyperreal/src/real/arithmetic/tests.rs`
+  against independent GMP power sums, both signs, cancellation, a
+  product overflowing before cancellation, symbolic data and empty
+  input. The first unit guard warmed a lazy reduction slot. A
+  structural comparison now leaves both unreduced inputs cold.
+- In `crates/hypersolve/src/root_isolation.rs`, traced `sign_at`
+  through endpoint tests, inward signs, Taylor derivatives, root
+  certification and Sturm variations. The only comparison consumes
+  the value against zero. For (2t−1)² the variation falls from
+  one at 1/4 to zero at 3/4. Both chain members vanish at 1/2.
+  The right-hand test retains five comparisons, including three
+  nonconstant rows, under both policies.
+- In `crates/hypercurve/src/bezier_parameter.rs`, checked endpoints,
+  midpoint and recovery from an uncertain auxiliary row. Scaling
+  is confined to proof decisions with display rounding disabled.
+  `crates/hypercurve/src/bezier_parameter/conversion_tests/root_owners.rs`
+  pins the original signs and comparisons, plus six scaled evaluations
+  on each simple-root route and 19 for the repeated root. The
+  latter ends in [5/8, 3/4] under both policies. The warmed 64-bit
+  layout count fell from three requests to one. Refusing that owner
+  gives `StorageUnavailable` and a successful retry. The fresh-process
+  strict sweep found no further matches for either test polynomial.
+  This only covers that layout and those workloads. Integer construction,
+  wide arithmetic and fallback remain potential allocation failures.
+
+All 252 comparisons across 18 cases, seven work limits and both
+policies matched on decisions, selected evidence and work. The
+sign and comparison dispatch counts were identical. In 84 traces,
+scaled evaluations replaced the same number of full rational
+evaluations. Shared arithmetic reuse changed counters in 27 further
+traces. All 42 traces for those three cases matched in isolation.
+The [tradeoff record](feature-tradeoffs.md#scaled-polynomial-residuals-27-december-2026)
+includes two rejected partial approaches, warm and first-call
+measurements and the development executable size.
+
+Passed 529 focused native tests, 89 doctests, 75 Rust 1.95 tests,
+73 WASI tests, formatting and all-target all-feature Clippy for the
+three crates and downstream checks through csgrs. Checked the
+Hyperreal WASI library and exercised it through both consumers.
+Standalone WASI tests still depend on the development GMP build
+that rejects cross compilation. Full CI was waived.
+
+Checked public and private pages, 23,258 declarations, 1,056 named
+re-exports, 593 trait implementation members, 6,275 fields and
+generated methods across the three libraries. Test builds and the
+separate Hyperreal binary covered all 187 otherwise absent source
+files. Matched 5,367 native, 5,140 minimum compiler and 4,166 WASI
+library tests to documented expansions. Removing the six new test
+comments in temporary expansions exposed exactly six gaps. Checked
+1,247 block-local declarations, 1,788 modules with inner documentation
+and three README inclusions. Refreshed five lexical inventory blocks
+and verified 115 integration digests. All 3,517 tracked Rust files
+have ledger references. The remaining semantic and configuration
+reviews are still open.
+
+Local evidence branch `rustdoc-horner-signs-20261227` at
+`16659805f966cfb9888337255aa7157c0e91620a` retains
+`docs/evidence/2026-12-27-horner-signs`
+(215 files, 2,275,176 bytes, digest `17b1514d55b4e75ca7e8706bfafbef08174b3ed70bd2a80a1be35015d9d6ab3f`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65441,16 +65523,14 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [integer Sturm factors and midpoint refinement](#integer-sturm-factors-and-midpoint-refinement-27-december-2026)
-into the two outstanding Horner word conversions on the repeated
-root. Check ownership of numerator and denominator digits, carry
-growth and fallible scalar materialization without changing wide
-division or retained proof order. Probe power-sum fallback separately.
+Follow [scaled polynomial residuals](#scaled-polynomial-residuals-27-december-2026)
+into wide numerator storage and denominator growth in the fallback.
+Probe power-sum evaluation separately. Audit Hypersolve’s ordered-field
+subdivision and fallback buffers under refusal, cancellation and retry.
 Follow [Bézier endpoint decisions](#bézier-endpoint-decisions-27-december-2026)
 into projected incidence and tangent tests, candidate lists, cold
 coordinate replay and projective weight restriction. Audit order
 and policy retention when consumers share a solver selection.
-Check Hypersolve’s ordered-field subdivision and fallback buffers.
 Revisit [source root multiplicity](#source-root-multiplicity-27-december-2026)
 for batches that retain only part of a deflated polynomial.
 Measure the generic GCD on restricted batches with symbolic

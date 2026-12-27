@@ -2734,6 +2734,43 @@ impl Real {
         Self::signed_product_sum2([true, false], [[a, b], [c, d]])
     }
 
+    /// Evaluate an ascending polynomial up to a strictly positive scale.
+    ///
+    /// Use this for a sign or zero test at one point. The scale can vary
+    /// between evaluations, so use [`Self::eval_poly`] for magnitudes,
+    /// residuals, interpolation or comparing values at different points.
+    ///
+    /// For two to five stored rational coefficients and a rational
+    /// argument other than zero or one, checked native Horner arithmetic
+    /// can return just the reduced numerator. This avoids constructing
+    /// intermediate rational objects and the final fraction. The integer
+    /// itself may allocate. Symbolic inputs, wider operands and overflow
+    /// keep ordinary exact evaluation, including its cache and resource
+    /// limits. An empty row gives zero.
+    ///
+    /// ```
+    /// use hyperreal::{Rational, Real};
+    /// let half = Real::new(Rational::fraction(1, 2).unwrap());
+    /// let row = [Real::from(-1), Real::one()];
+    /// assert_eq!(Real::eval_poly_up_to_positive_scale(&row, &half), Real::from(-1));
+    /// assert_eq!(Real::eval_poly(&row, &half), -half);
+    /// ```
+    pub fn eval_poly_up_to_positive_scale(coeffs: &[Real], x: &Real) -> Real {
+        if (2..=5).contains(&coeffs.len())
+            && let Some(argument) = x.exact_rational_ref()
+            && !argument.is_zero()
+            && argument.cmp_one_structural() != Ordering::Equal
+            && let Some(numerator) = Rational::polynomial_word_numerator(
+                coeffs.iter().map(Real::exact_rational_ref),
+                argument,
+            )
+        {
+            crate::trace_dispatch!("real", "polynomial", "word-horner-numerator");
+            return Real::new(numerator);
+        }
+        Self::eval_poly(coeffs, x)
+    }
+
     /// Evaluate a finite coefficient slice in constant-first order.
     ///
     /// `[c0,c1,c2]` means `c0+c1*x+c2*x²`; empty input is zero. Rational zero/unit arguments

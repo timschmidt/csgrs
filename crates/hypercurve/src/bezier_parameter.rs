@@ -495,6 +495,17 @@ impl BezierParameterPolynomial {
         Real::eval_poly(&self.coefficients, parameter)
     }
 
+    /// Decide a residual sign during proof-only bisection. Each point
+    /// can discard its own positive denominator. Display rounding must
+    /// be disabled before scaling, since it depends on the magnitude.
+    fn refinement_sign(&self, point: &Real, policy: &CurveContext) -> Option<RealSign> {
+        debug_assert!(!policy.is_edge_preview());
+        real_sign(
+            &Real::eval_poly_up_to_positive_scale(self.coefficients(), point),
+            policy,
+        )
+    }
+
     /// Returns the rational root of this square-free rational polynomial in
     /// an isolating interval of one simple root, if that root is rational.
     ///
@@ -3877,10 +3888,10 @@ fn refine_algebraic_sign_change(
     let polynomial = algebraic.polynomial();
     let mut start = algebraic.interval().start().clone();
     let mut end = algebraic.interval().end().clone();
-    let Some(mut start_sign) = real_sign(&polynomial.evaluate(&start), policy) else {
+    let Some(mut start_sign) = polynomial.refinement_sign(&start, policy) else {
         return Ok(None);
     };
-    let Some(end_sign) = real_sign(&polynomial.evaluate(&end), policy) else {
+    let Some(end_sign) = polynomial.refinement_sign(&end, policy) else {
         return Ok(None);
     };
     if !matches!(start_sign, RealSign::Positive | RealSign::Negative)
@@ -3894,7 +3905,7 @@ fn refine_algebraic_sign_change(
             return Ok(None);
         }
         let midpoint = scalar_in_open_interval(&start, &end);
-        let Some(midpoint_sign) = real_sign(&polynomial.evaluate(&midpoint), policy) else {
+        let Some(midpoint_sign) = polynomial.refinement_sign(&midpoint, policy) else {
             return Ok(None);
         };
         if midpoint_sign == RealSign::Zero {
@@ -4041,9 +4052,7 @@ impl<'a> RefinedParameter<'a> {
             // A represented midpoint can be certified without constructing
             // a chain, including when non-rational coefficient division is
             // undecidable under the caller's policy.
-            if real_sign(&parameter.polynomial().evaluate(&midpoint), policy)
-                == Some(RealSign::Zero)
-            {
+            if parameter.polynomial().refinement_sign(&midpoint, policy) == Some(RealSign::Zero) {
                 *self = Self::Exact(midpoint);
                 return Ok(Classification::Decided(true));
             }
@@ -4067,8 +4076,7 @@ impl<'a> RefinedParameter<'a> {
             Classification::Uncertain(reason) => {
                 // The original row can still prove zero when an auxiliary
                 // Sturm row is undecidable. Do not discard that exact witness.
-                if real_sign(&parameter.polynomial().evaluate(&midpoint), policy)
-                    == Some(RealSign::Zero)
+                if parameter.polynomial().refinement_sign(&midpoint, policy) == Some(RealSign::Zero)
                 {
                     *self = Self::Exact(midpoint);
                     return Ok(Classification::Decided(true));
