@@ -1640,18 +1640,6 @@ pub fn subdivide(
     mesh.subdivide_triangles(levels)
 }
 
-/// Clones native geometry without rebuilding or changing its coordinates.
-///
-/// Hyperreal owns coordinate normalization; native meshes have no authored face
-/// normals or duplicated polygon planes to renormalize here. This compatibility
-/// operation performs no additional simplification or topology validation.
-pub fn renormalized(mesh: &TriangleMesh) -> TriangleMesh {
-    // Native geometry does not store authored face normals or duplicated
-    // polygon planes. Hyperreal coordinates normalize themselves, so there is
-    // no mesh-side state to rebuild.
-    mesh.clone()
-}
-
 /// Promotes the mesh's lossy finite binary64 projection back into exact scalars.
 ///
 /// The new exact coordinates denote the projected binary values, which can

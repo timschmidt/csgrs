@@ -11,6 +11,12 @@ Update callers directly. The former names in the entries below identify
 code to change. Remove superseded API names in the same change.
 Versioned data formats keep their own documented replay rules.
 
+Replace `solid::renormalized(&mesh)` with `mesh.clone()`. Native
+triangle meshes share positions, indices and construction evidence
+across clones. They store no face normals to rebuild. For a unit face
+normal, normalize the cross product of two edges in winding order and
+handle failure on a degenerate face.
+
 In Hypervoxel, enable `voxelis-adapter` in place of `legacy-voxelis`.
 Replace `materialize_legacy_voxelis_u8_chunk_paged_storage` with
 `ChunkPagedSparseGrid::from_voxelis_u8` using the same four arguments.

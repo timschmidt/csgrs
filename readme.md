@@ -529,7 +529,7 @@ The corresponding free functions and additional operations are:
   `rotate`, `scale`, `mirror`, `inverse`, `translation`, and `translation_to`;
 - positioning and repetition: `bounding_box`, `center`, `float`, `merge`,
   `distribute_linear`, `distribute_grid`, and `distribute_arc`;
-- topology/refinement: `subdivide`, `renormalized`, `materialize_finite`,
+- topology/refinement: `subdivide`, `materialize_finite`,
   `convex_hull`, and `minkowski_sum`;
 - geometric queries: `contains_point`, `ray_intersections`,
   `polyline_intersections`, and `dihedral_angle`;

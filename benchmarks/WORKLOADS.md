@@ -26,6 +26,7 @@ before treating a timing ratio as an implementation comparison.
 | `precision/boolean_sliver/overlap_1e-6` | side-2 cubes shifted by exact `1999999/1000000` in CSGRS/CGAL, rounded double in OCCT | CSGRS checks X thickness, CGAL exact volume, OCCT tolerance/volume range; output measured |
 | `extrude/circle_64` | radius-6 sampled 64-gon extruded 20 units; exact-expression versus double vertices | constructed prism plus output measurement |
 | `triangulate/sphere_medium` | per-engine medium sphere | CSGRS clone, CGAL copy/triangulate call, OCCT remesh |
+| `renormalize/sphere_medium` | per-engine medium sphere | CSGRS builds one exact unit normal per triangle and reports the count in both result fields. CGAL copies the mesh and normalizes projected cross products in double precision. OCCT copies and triangulates the shape before deriving normals. Older CSGRS rows timed a mesh clone and coordinate fingerprint and cannot be compared. |
 | `bounding_box/sphere_medium` | sampled or analytic sphere | bounds and selected projected checksum |
 | `mass_properties/sphere_medium` | sampled or analytic sphere, unit density | CSGRS mass report, CGAL volume alone, OCCT volume-properties call |
 | `stl_write/sphere_medium` | per-engine tessellated sphere | in-memory binary STL in CSGRS/CGAL; fixed temporary file in OCCT |

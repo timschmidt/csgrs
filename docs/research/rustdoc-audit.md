@@ -60265,13 +60265,106 @@ Local evidence branch `rustdoc-worker-20261226` at
 `docs/evidence/2026-12-26-worker`
 (68 files, 198,342 bytes, digest `ef8ce1dd4efef34b67575e5eec4b68981ee58500e33bea092db1f547dbdb3b4a`).
 
+## Retained winding, successor storage and native mesh normals (26 December 2026)
+
+**Scope.** Reviewed the changed paths from `86baa43b2` under P4, P6,
+P8–9, P14–15, P17–20, P30 and P35–37. This is a partial review of
+Hypercurve, the solid API and the comparison runner. Read all four
+root fuzz library files, including the test bodies. Compiler inventory
+of the other fuzz packages below gives no additional line-review credit.
+
+**Retained axis.** Closed the missing copy-refusal witness from
+[probe crossing storage](#probe-crossing-storage-and-loop-references-26-december-2026).
+The vertical through x = 0 crosses the rectangle with sides at
+±1/√2. Ordinary replay found the lower edge again. Extended the
+test-only pair hook in `curve_region_boolean/pair_kernels.rs` to admit
+a single empty report. This deliberately omits that crossing in the
+second trial. Both routes in `certified_successor_tests.rs` give left
+windings (1,0,0,0,0,0,0), zero right windings and forward traversal.
+Refused each row, cancelled at the last row and retried under both
+policies. Trace counts distinguish rediscovery from the jump supplied
+by the two defining supports. No natural omission is claimed.
+
+**Reconstruction.** On the parent, outgoing vertex buckets, tangent
+proposals and local successor claims bypassed fallible reservation.
+Three regression tests missed their injected refusals. In
+`crates/hypercurve/src/curve_region_boolean.rs`, unary and binary
+walks now grow the retained fragments and directions fallibly. Reuse
+the endpoint index insertion from `bezier_arrangement.rs` for arrivals
+and departures and the table helpers from `regularization.rs` for
+source IDs, output indices and loop roles. Discarded edges still occupy
+source slots. Absent, discarded and conflicting targets leave open
+links. Repeated retained IDs and unknown indices give topology errors.
+
+Stage the two scratch rows before assigning any vertex claim. Preserve
+face-sector, transverse and authored order. Check uniqueness of the
+remaining pair with iterators. The east and west tangent fixture still
+selects north and south, with two successful tangent dispatches.
+The three-source fixture selects all three links without a forced
+complement. Both stop on refusal or cancellation before assigning a
+link and succeed on retry. These tests cover table storage, excluding
+allocations inside cloned geometry. Split-event vectors, contact
+indices and the derived XOR loop merge need separate review.
+
+**Callers.** Removed `solid::renormalized` from `src/solid.rs`.
+It cloned a native mesh. Updated `readme.md` and `docs/MIGRATIONS.md`.
+In `fuzz/src/program.rs`, opcode 6 calls Clone and checks retained
+construction evidence. The regression uses projected integral vertices
+and checks both shared buffers. Also followed the assertion helpers in
+`fuzz/src/lib.rs`, record boundaries and cyclic scalar conversion in
+`fuzz/src/input.rs`, and the name, XML unit and output checks in
+`fuzz/src/export.rs`.
+
+The old sphere row in `benchmarks/rust/kernel_comparison.rs` returned
+a coordinate fingerprint of 7296309525326554648. The updated row
+materializes one native unit cross product per triangle. The two caps
+and fourteen bands give 960 normals. The new test in
+`scripts/test-benchmark-driver.py` failed on the parent and now passes.
+It checks the counters, without certifying each direction. Reviewed
+the two native rows and recorded the differences in
+`benchmarks/WORKLOADS.md`. No timing comparison across this change.
+
+**Harnesses.** All 20 fuzz manifests together select seven test
+executables. Matched every expanded registration to discovery and
+documentation, including seven in the root library, two in HyperBREP
+and 29 in Hypermesh. Passed 28 tests. Ten release-only cases stayed
+ignored. The Hypersolve decoder is included by its outer registry
+target. The seven test views and ordinary root library gave 219
+directly documented items and 16 fields in each private inventory.
+Checked nine generated members and the additional hidden
+`BoxCheckError::assert_fields_are_eq` with a verified annotated
+companion. The unannotated hidden page still lacks that generated prose.
+
+**Validation.** Passed 390 distinct all-feature Hypercurve units, 80
+default cases, 72 integrations, 13 doctests, 16 HyperBREP face charts,
+eight solid tests and three benchmark driver tests. Passed formatting,
+targeted stable Clippy, WASI test compilation and ten inventory tests.
+The default and all-feature Hypercurve inventories covered 12,400 and
+13,033 declarations, increasing to 13,451 and 14,146 with test helpers.
+Matched 3,161 and 3,263 documented test registrations. All 24 sources
+absent by default appeared with all features. Checked 2,320 private
+and 671 public derived methods and links on 6,887 Hypercurve and
+HyperBREP pages. Checked another 744 pages for csgrs, the comparison
+runner, the root fuzz library and the bytecode driver. Direct benchmark
+Rustdoc lacked csgrs, sha2 and tempfile. Replayed the actual check
+arguments with Rustdoc and verified 78 declarations, 11 fields, four
+derived methods and two named re-exports.
+
+Cargo reports unused curvo and i_overlay dependencies and warns about
+libfuzzer-sys in test builds. Three nightly Hypercurve test targets
+still warn on compiler trait depth. The owner waived full CI.
+
+Local evidence branch `rustdoc-axis-20261226` at
+`d8ee7ca9284995f232ca32b4942c9eb70b7f9a87` retains
+`docs/evidence/2026-12-26-axis`
+(89 files, 453,801 bytes, digest `5becc257dfa9db4e67e022a81c10630d763f776360715e452b15111f75371652`).
+
 ## Next work
 
-Follow [probe crossing storage](#probe-crossing-storage-and-loop-references-26-december-2026)
-into the retained axis probe with a constructed endpoint omitted by
-replay. Exercise refusal and retry during the final winding copy.
-Check separate comparison and blocker-ordering paths at an exterior
-seed. Follow split actions into reconstruction vectors. Exercise cold
+Follow [successor storage](#retained-winding-successor-storage-and-native-mesh-normals-26-december-2026)
+into split-event rows, contact indices, deep fragment clones and
+the derived XOR loop merge. Check separate comparison and
+blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
 through the remaining vectors for linear Bézier, rational and circle
@@ -60286,7 +60379,8 @@ Check private and generated bindings separately from the named item
 inventory. Extend the [workspace checks](#workspace-test-registrations-and-non-library-rustdoc-26-december-2026)
 beyond the [standalone tools](#standalone-tools-and-coverage-inputs-26-december-2026)
 and [nested workspaces](#nested-rustdoc-and-voxelis-import-26-december-2026)
-to remaining fuzz harnesses and other feature and cross-target configurations.
+and [fuzz test harnesses](#retained-winding-successor-storage-and-native-mesh-normals-26-december-2026)
+to other feature and cross-target configurations.
 See [demo and worker checks](#demo-startup-projection-and-worker-receipts-26-december-2026)
 for the missing SynapsCAD API needed to compile the OpenSCAD worker.
 Resolve the nightly dependency and trait diagnostics while preserving

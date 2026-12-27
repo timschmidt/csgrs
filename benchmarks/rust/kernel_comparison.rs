@@ -376,6 +376,8 @@ fn main() {
 }
 
 /// Runs fixed construction, Boolean, analysis, generated-corpus and optional control cases.
+/// The `renormalize` row constructs a native unit vector per face in winding
+/// order. Both output fields count normals. Neither forces a floating projection.
 /// Setup outside closures is unconditional except for the control opt-in. Generated
 /// OBJ files are acquired/generated even when corpus timings are filtered out. With
 /// `dispatch-trace`, extra difference/intersection/XOR calls precede their timing rows
@@ -742,8 +744,18 @@ fn run() {
         measurement(&mesh, facet_count(&analysis_source))
     });
     config.run("kernel", "renormalize", "sphere_medium", 4, || {
-        let mesh = solid::renormalized(black_box(&analysis_source));
-        geometry_measurement(&mesh, facet_count(&analysis_source))
+        let mesh = black_box(&analysis_source);
+        let normals: Vec<_> = mesh
+            .triangles
+            .iter()
+            .map(|&triangle| {
+                triangle_normal(mesh, triangle)
+                    .normalize()
+                    .expect("sphere faces have nonzero area")
+            })
+            .collect();
+        let count = black_box(&normals).len() as u64;
+        Measurement::new(facet_count(mesh) as u64, count, count)
     });
     config.run("kernel", "materialize_finite", "sphere_medium", 4, || {
         let mesh = solid::materialize_finite(black_box(&analysis_source))

@@ -18,7 +18,7 @@ pub fn run(bytes: &[u8]) {
 }
 
 /// Opcodes modulo 14 select cube, sphere, translation, rotation, scale,
-/// identity, compatibility clone, winding reversal, union, ordered difference,
+/// identity, mesh clone, winding reversal, union, ordered difference,
 /// intersection, XOR, Laplacian or Taubin smoothing. Dimensions have a
 /// positive floor, spheres use 3–18 segments and smoothing uses 0–2 rounds.
 /// Missing operands skip the instruction before decoding its arguments.
@@ -75,7 +75,9 @@ fn execute(bytes: &[u8], stack: &mut Vec<TriangleMesh>) {
             5 => continue,
             6 => {
                 let Some(mesh) = stack.pop() else { continue };
-                stack.push(solid::renormalized(&mesh));
+                let copy = mesh.clone();
+                assert_eq!(copy.construction_evidence(), mesh.construction_evidence());
+                stack.push(copy);
             },
             7 => {
                 let Some(mesh) = stack.pop() else { continue };
@@ -131,6 +133,25 @@ mod tests {
     use super::*;
     use hyperlattice::{Point3, Real};
     use hypermesh::Triangle;
+
+    /// Cloning keeps one operand and shares both native buffers. Coordinate
+    /// projection remains recorded even when all coordinates are integral.
+    #[test]
+    fn clone_keeps_buffers_and_projection_history() {
+        use std::sync::Arc;
+
+        let cube = solid::cube(Real::one()).unwrap();
+        let mesh = cube.materialize_finite().unwrap();
+        assert!(mesh.construction_evidence().coordinates_projected());
+        let mut stack = vec![mesh.clone()];
+        execute(&[6], &mut stack);
+        let [copy] = stack.as_slice() else {
+            panic!("clone must replace exactly one operand");
+        };
+        assert!(Arc::ptr_eq(&mesh.positions, &copy.positions));
+        assert!(Arc::ptr_eq(&mesh.triangles, &copy.triangles));
+        assert_eq!(copy.construction_evidence(), mesh.construction_evidence());
+    }
 
     /// Invalid right operands must never substitute the left mesh, even if it
     /// happens to be empty. Both popped operands are consumed on refusal.

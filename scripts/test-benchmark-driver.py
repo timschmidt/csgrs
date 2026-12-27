@@ -34,6 +34,28 @@ class KernelSelection(unittest.TestCase):
             "--no-default-features", "--features", ",".join(target["required-features"]),
         ], cwd=ROOT, check=True)
 
+    def test_sphere_normal_row_counts_completed_normals(self):
+        """The 32-by-16 sphere has 32 triangles per cap and 14 bands of 64.
+
+        Both result fields count completed normals. The former mesh clone
+        reported a fingerprint of projected positions in the checksum field.
+        """
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
+        target = next(row for row in manifest["bench"] if row["name"] == "kernel_comparison")
+        env = dict(os.environ, YEAHRIGHT_BENCH="", CSGRS_BENCH_TEMPERATURE="warm",
+                   CSGRS_BENCH_FILTER="kernel/renormalize/sphere_medium",
+                   CSGRS_BENCH_WARMUP="0", CSGRS_BENCH_SAMPLES="1",
+                   CSGRS_BENCH_ITERATIONS="1", CSGRS_BENCH_SCALE="1")
+        output = subprocess.check_output([
+            "cargo", "bench", "--locked", "--profile", "dev", "-p", "csgrs",
+            "--bench", target["name"], "--no-default-features",
+            "--features", ",".join(target["required-features"]),
+        ], cwd=ROOT, env=env, text=True)
+        [row] = csv.DictReader(output.splitlines())
+        self.assertEqual(row["benchmark"], "renormalize")
+        self.assertEqual((row["work_units"], row["output_size"], row["checksum"]),
+                         ("960", "960", "960"))
+
     def test_driver_selects_target_in_all_temperature_modes(self):
         """Run both shell branches and inspect Cargo argv without starting native workloads."""
         manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
