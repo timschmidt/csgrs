@@ -34,6 +34,10 @@ pub(crate) fn boxed<T>(value: T) -> Classification<Box<T>> {
     if layout.size() == 0 {
         return Classification::Decided(Box::new(value));
     }
+    #[cfg(test)]
+    if refuse(Allocation::Boxed(std::any::type_name::<T>())) {
+        return Classification::Uncertain(StorageUnavailable);
+    }
     allocate_slots(1, |_| {
         // SAFETY: the layout is nonzero and exactly matches a Box<T>.
         // A null allocation leaves value owned by this closure. Otherwise
@@ -89,14 +93,16 @@ pub(crate) fn reserve_for_append<T>(values: &mut Vec<T>, count: usize) -> Classi
     if count <= values.capacity() - values.len() {
         return Classification::Decided(());
     }
+    #[cfg(test)]
+    if refuse(Allocation::Growth(std::any::type_name::<T>())) {
+        return Classification::Uncertain(StorageUnavailable);
+    }
     reserve(count, |additional| values.try_reserve(additional))
 }
 
 /// Append a value, requesting amortized growth only when the vector is full.
 pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Classification<()> {
-    if values.len() == values.capacity() {
-        decided!(reserve(1, |count| values.try_reserve(count)));
-    }
+    decided!(reserve_for_append(values, 1));
     values.push(value);
     Classification::Decided(())
 }
@@ -214,6 +220,16 @@ enum Allocation {
         /// Number of slots requested before insertion.
         usize,
     ),
+    /// Grow an existing vector when spare capacity is insufficient.
+    Growth(
+        /// Element type name in the current test binary.
+        &'static str,
+    ),
+    /// Give a nonzero value its own heap allocation.
+    Boxed(
+        /// Pointee type name in this test binary.
+        &'static str,
+    ),
     /// Publish one immutable shared value.
     Owner(
         /// Diagnostic type name used only within this test binary.
@@ -265,6 +281,18 @@ pub(crate) fn with_refused_workspace<T>(len: usize, skip: usize, query: impl FnO
     interrupt_workspace(len, skip, None, query)
 }
 
+/// Reject the next nonzero box of this type without disturbing vector
+/// reservations or shared owners of the same type.
+#[cfg(test)]
+pub(crate) fn refuse_box_for<T, R>(query: impl FnOnce() -> R) -> R {
+    interrupt(
+        Allocation::Boxed(std::any::type_name::<T>()),
+        0,
+        None,
+        query,
+    )
+}
+
 /// Refuse the first workspace with this element type and slot count.
 /// A workspace of the same length for another element type cannot
 /// consume the fault. The selector does not distinguish callers that
@@ -289,6 +317,22 @@ pub(crate) fn interrupt_workspace<T>(
     query: impl FnOnce() -> T,
 ) -> T {
     interrupt(Allocation::Slots(len), skip, cancel, query)
+}
+
+/// Interrupt one amortized growth request for this element type.
+/// Insertion into spare capacity leaves the pending fault untouched.
+#[cfg(test)]
+pub(crate) fn interrupt_growth<T, R>(
+    skip: usize,
+    cancel: Option<crate::CancellationToken>,
+    query: impl FnOnce() -> R,
+) -> R {
+    interrupt(
+        Allocation::Growth(std::any::type_name::<T>()),
+        skip,
+        cancel,
+        query,
+    )
 }
 
 /// Deny or cancel one shared owner of the selected type. The type name

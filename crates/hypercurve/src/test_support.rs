@@ -294,3 +294,33 @@ pub(crate) fn shared_reads<T: Send>(count: usize, read: impl Fn(usize) -> T + Sy
             .collect()
     })
 }
+
+/// Select the single graph of an integer equation over x in [−1,1]
+/// and y in [−2,2]. The fixture must have exactly one branch there.
+pub(crate) fn polynomial_graph(rows: &[&[i32]]) -> crate::Curve2 {
+    use hypersolve::bivariate_topology::{
+        BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
+    };
+
+    let topology = decompose_bivariate_curve(
+        &bivariate(rows),
+        &BivariateCurveDomain {
+            first: [(-1).into(), 1.into()],
+            second: [(-2).into(), 2.into()],
+        },
+        BivariateTopologyConfig::default(),
+    )
+    .unwrap();
+    let set = crate::PolynomialCurveSet2::from_topology(
+        topology,
+        hypersolve::AlgebraicFiberRootIsolationConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(set.curves().len(), 1);
+    set.curves()[0].clone()
+}
+
+/// The selected graph y = x with source parameter x in [−1,1].
+pub(crate) fn polynomial_diagonal() -> crate::Curve2 {
+    polynomial_graph(&[&[0, 1], &[-1]])
+}

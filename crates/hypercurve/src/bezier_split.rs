@@ -1408,6 +1408,13 @@ impl BezierSplitMaterialization2 {
 }
 
 impl BezierSplitFragment2 {
+    /// Move a selected graph into its fragment without changing its chart
+    /// or endpoints. Withhold the fragment on box refusal or interrupted work.
+    pub(crate) fn polynomial(branch: crate::PolynomialCurveBranch2) -> Classification<Self> {
+        crate::policy::classification_after_work(crate::storage::boxed(branch))
+            .map(Self::Polynomial)
+    }
+
     /// Whether traversal opposes this retained support's parameter order.
     /// Materialized curves and chords embody reversal in their support itself.
     pub(crate) fn source_is_reversed(&self) -> bool {
@@ -2079,6 +2086,8 @@ impl BezierSplitFragment2 {
     /// carriers retain their source-oriented parameter range and exact images,
     /// while recording the opposite traversal direction. Consumers transform
     /// endpoint and derivative evidence when they traverse the carrier.
+    /// Reversing a selected polynomial branch requires a fresh box.
+    /// A refused allocation or interrupted work prevents publication.
     pub fn reversed(&self) -> CurveResult<Self> {
         match self {
             Self::Materialized { start, end, curve } => Ok(Self::Materialized {
@@ -2107,7 +2116,9 @@ impl BezierSplitFragment2 {
                 Ok(Self::AlgebraicCuspSemicircle(fragment.reversed()))
             }
             Self::SelectedFiber(fragment) => Ok(Self::SelectedFiber(fragment.reversed())),
-            Self::Polynomial(branch) => Ok(Self::Polynomial(Box::new(branch.reversed()))),
+            Self::Polynomial(branch) => {
+                crate::storage::require_slots(Self::polynomial(branch.reversed()))
+            }
         }
     }
 }
@@ -3347,3 +3358,7 @@ mod finite_conic_split_regression {
 
 #[cfg(test)]
 mod work_tests;
+
+#[cfg(test)]
+#[path = "polynomial_fragment_tests.rs"]
+mod polynomial_fragment_tests;

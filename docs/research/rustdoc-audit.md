@@ -61070,6 +61070,89 @@ Local evidence branch `rustdoc-maps-20261227` at
 `docs/evidence/2026-12-27-maps`
 (126 files, 407,720 bytes, digest `5d05221ac0ac74417305a25a10ad85cb51a855f5f357f79b22ae61ccb873d9e1`).
 
+## Polynomial cuts and retained fragments (27 December 2026)
+
+**Reproduction.** On `30dc70060668841f96f8be09dce837b172d7989f` all
+twelve added cases failed with just the final test fixtures and fault
+hooks applied. Ten missed the intended reservation. A refused equation
+table reached a later evaluation instead. The tangent test directly
+observed `Ok(None)` on a failed sign proof. The negative crossing of
+`y³ = x` with `2y³ = 1` at `x = 1/2` must remain distinguishable from
+a singular or undecided slope.
+
+**Scope and fixes.** P6, P8–9, P14–15, P17–20 and P35–37. Read
+`crates/hypercurve/src/polynomial_curve_pair.rs` and
+`crates/hypercurve/src/polynomial_curve_pair_charts.rs`. Checked
+the affected paths in `crates/hypercurve/src/curve_intersection.rs`,
+`crates/hypercurve/src/polynomial_curve_rational_overlap.rs`,
+`crates/hypercurve/src/polynomial_curve_section.rs`,
+`crates/hypercurve/src/storage.rs` and
+`crates/hypercurve/src/test_support.rs`. Both graph solvers now
+insert cuts in the same exact comparison order and reserve before
+shifting entries. Move selected factors where possible. Check the
+equation copies, affine candidate lists and rational derivative partition.
+The common chart has two native and at most two transported ends.
+Read overlap bounds in increasing source order even during reverse
+traversal. A resource refusal during a tangent sign proof blocks the
+intersection. Ordinary inconclusive signs remain optional.
+
+Reviewed all of `crates/hypercurve/src/polynomial_fragment_tests.rs`
+and the affected paths in `crates/hypercurve/src/bezier_split.rs`,
+`crates/hypercurve/src/curve_subdivision.rs`,
+`crates/hypercurve/src/curve_support.rs`,
+`crates/hypercurve/src/bezier_region.rs`,
+`crates/hypercurve/src/curve_corner_reconstruction.rs` and
+`crates/hypercurve/src/curve_region_boolean/fragment_location.rs`.
+Selected graph fragments now share a checked box constructor.
+A refused fragment, corner slot or path expansion withholds the result.
+Retries under both policies check crossings, shared intervals and
+their parameter maps, endpoints after restriction and translation,
+double reversal, a chamfer cut, empty-region location and both spans
+of a linear spline. The subdivision test also cancels publication.
+These checks cover individual allocations. Nested copies, top-level
+curve owners and polynomial arithmetic still have separate costs.
+
+**Checks.** The twelve new cases passed within 368 native units.
+Also passed 186 Hypercurve integrations including nine optimized
+chamfer cases, 19 doctests and 16 HyperBREP face cases. Rust 1.95
+defaults and all-feature WASI each passed 65 cases. The all-feature
+test binary grew from 118,662,272 to 118,842,112 bytes. This measures
+a development artifact. No speed, shipped size or total memory claim.
+
+Matched 3,311 native all-feature and 3,216 default registrations by
+name and location and 3,306 WASI registrations by name. Removing the
+twelve descriptions from a copy exposed exactly those gaps. Checked
+13,054 library and 14,197 test declarations, including 3,450 and 3,472
+fields. Verified 18 changed items in rendered pages and JSON plus
+four test helpers in JSON. Missing prose failed the negative controls.
+Checked 2,320 private and 671 public derived methods and links on
+6,892 native all-feature pages across both crates, 3,754 default and
+4,106 WASI Hypercurve pages. Workspace formatting and all-target,
+all-feature Clippy with warnings denied on both crates passed.
+The owner waived full CI.
+
+**Repository scope.** Frozen Cargo metadata without dependencies
+matched all 46 [library entries](#library-audit-scope) by name,
+manifest and source path, including the procedural macro. The 78
+manifests in 44 workspaces have 1,510 targets. Every target root
+is tracked. Used temporary sibling checkouts for missing path
+dependencies. This checks discovery only. The OpenSCAD worker
+build remains open. The WebAssembly documentation macro passed
+its three tests and private documentation checks.
+
+Across 3,500 tracked Rust paths, the scanner found literal prose
+for all 1,253 block-local declarations. Of 102,507 declarations
+in the wider scan, 100,729 carried literal prose at the declaration.
+Traced the remaining 1,775 external modules to inner comments and
+three doctest modules to README inclusions. This source check does
+not resolve every configuration or generated API. The stack-wide
+line-by-line review remains open.
+
+Local evidence branch `rustdoc-cuts-20261227` at
+`a45ee05c0ecfa3fb38cd614c7ad99bccefa7dc01` retains
+`docs/evidence/2026-12-27-cuts`
+(99 files, 398,315 bytes, digest `12cbdf65642ca4b4f083b790ef962fa5f7e4456e228118fdd31d239c7f66d71d`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61082,10 +61165,11 @@ into tangent and dot-product proofs, component payloads and
 the selected-circle pair kernel. Check failures in nested
 native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
-Follow [polynomial overlaps](#polynomial-overlap-storage-and-span-diagnostics-27-december-2026)
-into the chart cut, candidate and coverage vectors, rational derivative
-breaks and retained branch boxes. Check resource refusal during
-endpoint fallback, including selected scalar and chord orders.
+Follow [polynomial fragments](#polynomial-cuts-and-retained-fragments-27-december-2026)
+into top-level curve owners, nested clones, derivative construction
+and endpoint fallback, including selected scalar and chord orders.
+Check chart transport and cancellation inside longer paths with
+multiple restricted spans.
 Follow [carrier bounds](#thread-and-unwind-bounds-on-retained-curves-26-december-2026)
 through additional consumers and the remaining WASI worker tests.
 

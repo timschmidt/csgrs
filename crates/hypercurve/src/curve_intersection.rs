@@ -2921,6 +2921,9 @@ impl Curve2 {
     /// a nonparallel line crossing or a shared slice of rational contacts.
     /// A refused span table for a polynomial section identifies both
     /// operands. A failure projecting an individual curve names that curve.
+    /// Polynomial sections also reserve candidate and partition storage.
+    /// A storage refusal while deciding the polynomial tangent cross
+    /// sign blocks the query even when ambiguity could leave it unknown.
     /// Each shared polynomial overlap map retains its selected branch
     /// and the opposite chart. Failure to allocate even the last map of
     /// a retracing span withholds the entire report.

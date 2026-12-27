@@ -191,7 +191,8 @@ type Sections = (
 /// With a constant abscissa, require the entire rational image to be a
 /// point before pairing its span with the matching selected graph visit.
 /// A nonconstant vertical trace still declines this chart. Each accepted
-/// monotone visit needs its own inverse. If sharing one fails, drop all visits.
+/// monotone visit needs its own inverse. If the partition or any shared
+/// map cannot be allocated, drop all visits and identify the ordered pair.
 pub(super) fn intersect(
     families: [CurveFamily2; 2],
     branch: &Curve2,
@@ -261,7 +262,16 @@ pub(super) fn intersect(
         dx, policy,
     ))?;
     let roots = decided(derivative.isolate_interval_roots(lower, upper, policy))?;
-    let mut breaks = vec![input.range.start().clone()];
+    // Both endpoints survive even when no stationary root is interior.
+    let count = roots
+        .len()
+        .checked_add(2)
+        .ok_or_else(|| span_pair_storage_error(families))?;
+    let mut breaks = decided(Ok(crate::policy::classification_after_work(
+        crate::storage::workspace(count),
+    )))
+    .map_err(|error| attribute_pair_refusal(error, families))?;
+    breaks.push(input.range.start().clone());
     for root in roots {
         let root = CurveParameter2::from(root);
         if order(&root, input.range.start(), policy)? == Ordering::Greater

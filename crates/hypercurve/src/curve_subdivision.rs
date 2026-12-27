@@ -356,8 +356,8 @@ impl Curve2 {
     /// Prepares connected spans with their original public parameter charts.
     /// Native curves, selected restrictions and generated supports use the
     /// same shape. Cached authored restrictions remain borrowed. Reserve
-    /// owned span tables before filling them. Nested branch boxes and
-    /// copies of fragment data can allocate independently.
+    /// owned span tables before filling them. A refused polynomial branch
+    /// box also stops publication. Cloning nested data can allocate separately.
     pub(crate) fn source_spans(
         &self,
         policy: &CurveContext,
@@ -404,9 +404,8 @@ impl Curve2 {
         };
         if let Some(branch) = self.polynomial_branch() {
             let mut result = decided!(crate::storage::workspace(1), Ok);
-            result.push(single(BezierSplitFragment2::Polynomial(Box::new(
-                branch.clone(),
-            ))));
+            let fragment = decided!(BezierSplitFragment2::polynomial(branch.clone()), Ok);
+            result.push(single(fragment));
             return Ok(Classification::Decided(result));
         }
         if let Some(fragment) = self.retained_fragment() {

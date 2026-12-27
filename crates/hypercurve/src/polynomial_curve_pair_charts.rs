@@ -87,21 +87,6 @@ fn pullback(
     let weight = decided(crate::storage::first_variable(&[Real::one()]))?;
     decided(map.pullback(polynomial, &weight)).map(|(numerator, _)| numerator)
 }
-/// Insert a cut in exact parameter order, merging only proved equal values.
-fn insert(
-    values: &mut Vec<CurveParameter2>,
-    value: CurveParameter2,
-    policy: &CurveContext,
-) -> ExactCurveResult<()> {
-    let mut i = 0;
-    while i < values.len() && order(&values[i], &value, policy)?.is_lt() {
-        i += 1;
-    }
-    if i == values.len() || !order(&values[i], &value, policy)?.is_eq() {
-        values.insert(i, value);
-    }
-    Ok(())
-}
 /// Record a parameter in the single graph span with the identity local chart.
 fn location(parameter: CurveParameter2) -> CurveLocation2 {
     CurveLocation2 {
@@ -116,7 +101,8 @@ fn location(parameter: CurveParameter2) -> CurveLocation2 {
 /// A resultant supplies candidates. Common components additionally require transported endpoint cuts
 /// and branch selection on each intervening interval. Both retained curves determine contact parameters
 /// and traversal contributes to the reported tangent sign. Both charts remain
-/// available for inversion. A refused shared map stops the whole pair.
+/// available for inversion. A refused grid, cut list or shared map stops
+/// the whole pair. Coverage tests read the accepted overlap ranges directly.
 pub(super) fn intersect(
     first: &Curve2,
     second: &Curve2,
@@ -141,14 +127,16 @@ pub(super) fn intersect(
     let inverse_relative = relative.inverse().map_err(invalid)?;
     let inverse_world = a_image.inverse().map_err(invalid)?;
     let original = [
-        a.topology().graph_equation().clone(),
+        pair_storage(crate::storage::copy_bivariate(
+            a.topology().graph_equation(),
+        ))?,
         pullback(b.topology().graph_equation(), &relative)?,
     ];
-    let mut supports = original.clone();
+    let supports;
     let coefficients = resultant(&original)?;
     let shared = polynomial_is_zero(&coefficients, policy)?;
     let mut both_shared = false;
-    let mut candidates;
+    let candidates;
     if shared {
         let components = decided(
             hypersolve::bivariate_components::extract_bivariate_system_components(
@@ -162,24 +150,14 @@ pub(super) fn intersect(
         let a_shared = a.selects_component(&support, policy)?;
         let b_shared = b.selects_component(&pullback(&support, &inverse_relative)?, policy)?;
         both_shared = a_shared && b_shared;
-        supports = [
-            if a_shared {
-                support.clone()
-            } else {
-                components.residual_equations[0].clone()
-            },
-            if b_shared {
-                support
-            } else {
-                components.residual_equations[1].clone()
-            },
-        ];
         candidates = if both_shared {
             Vec::new()
         } else {
             a.section_abscissas(resultant(&components.residual_equations)?)?
         };
+        supports = selected_supports(support, components.residual_equations, a_shared, b_shared)?;
     } else {
+        supports = original;
         candidates = a.section_abscissas(coefficients)?;
     }
     let [low, high] = decided(
@@ -193,6 +171,8 @@ pub(super) fn intersect(
     // endpoints before testing the intervening connected intervals.
     let mut cuts = Vec::new();
     if shared {
+        // At most two native ends and two transported ends.
+        cuts = pair_storage(crate::storage::workspace(4))?;
         cuts.extend([low.clone(), high.clone()]);
         for parameter in [
             second.parameter_domain().start(),
@@ -205,7 +185,6 @@ pub(super) fn intersect(
         }
     }
     let mut overlaps = Vec::new();
-    let mut covered = Vec::new();
     if both_shared {
         for ends in cuts.windows(2) {
             let sample = CurveParameter2::from(decided(
@@ -217,15 +196,15 @@ pub(super) fn intersect(
             if b.point_parameter(&point, policy)?.is_none() {
                 continue;
             }
-            let mut second_ends = Vec::new();
-            for end in ends {
+            let transport = |end: &CurveParameter2| {
                 let point = first.point_at_with_policy(end, policy)?.into_value();
-                second_ends.push(b.point_parameter(&point, policy)?.ok_or_else(|| {
+                b.point_parameter(&point, policy)?.ok_or_else(|| {
                     invalid(CurveError::Topology(
                         "a closed common arc lost its endpoint".into(),
                     ))
-                })?);
-            }
+                })
+            };
+            let second_ends = [transport(&ends[0])?, transport(&ends[1])?];
             let increasing = order(&second_ends[0], &second_ends[1], policy)?;
             if increasing.is_eq() {
                 return Err(invalid(CurveError::Topology(
@@ -272,12 +251,10 @@ pub(super) fn intersect(
                     parameter_correspondence: CurveOverlapCorrespondence2::PolynomialPair(source),
                 }],
             )?;
-            covered.push([ends[0].clone(), ends[1].clone()]);
         }
     }
-    candidates.extend(cuts);
     let mut retained = Vec::new();
-    for value in candidates {
+    for value in candidates.into_iter().chain(cuts) {
         if order(&value, low, policy)?.is_lt() || order(&value, high, policy)?.is_gt() {
             continue;
         }
@@ -287,10 +264,14 @@ pub(super) fn intersect(
     let mut contacts = Vec::new();
     for value in retained {
         let mut on_overlap = false;
-        for ends in &covered {
-            if !order(&value, &ends[0], policy)?.is_lt()
-                && !order(&value, &ends[1], policy)?.is_gt()
-            {
+        for overlap in &overlaps {
+            let range = overlap.first_range();
+            let (low, high) = if first.source_traversal_is_reversed() {
+                (range.end(), range.start())
+            } else {
+                (range.start(), range.end())
+            };
+            if !order(&value, low, policy)?.is_lt() && !order(&value, high, policy)?.is_gt() {
                 on_overlap = true;
                 break;
             }
@@ -351,4 +332,27 @@ pub(super) fn intersect(
         contacts,
         overlaps,
     )?))
+}
+
+/// Retaining a new cut can need storage. Equal cuts require no growth,
+/// and a refused insertion must leave all earlier parameters intact.
+#[test]
+fn ordered_cut_growth_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut values = vec![CurveParameter2::from(Real::one())];
+        let denied = crate::storage::interrupt_growth::<CurveParameter2, _>(0, None, || {
+            insert(&mut values, Real::one().into(), &policy).unwrap();
+            insert(&mut values, Real::zero().into(), &policy)
+        });
+        assert_eq!(
+            denied.unwrap_err(),
+            span_pair_storage_error([CurveFamily2::ImplicitPolynomial; 2])
+        );
+        assert_eq!(values, [CurveParameter2::from(Real::one())]);
+        insert(&mut values, Real::zero().into(), &policy).unwrap();
+        assert_eq!(
+            values,
+            [CurveParameter2::from(Real::zero()), Real::one().into()]
+        );
+    }
 }

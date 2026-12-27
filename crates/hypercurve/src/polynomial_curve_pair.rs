@@ -59,6 +59,51 @@ fn order(
     decided(a.cmp_by_refinement(b, policy).map_err(invalid)?)
 }
 
+/// Attribute temporary grid and list failures to the two selected
+/// polynomial branches. Poll after allocation, including on a shortcut.
+fn pair_storage<T>(result: Classification<T>) -> ExactCurveResult<T> {
+    decided(crate::policy::classification_after_work(result))
+        .map_err(|error| attribute_pair_refusal(error, [CurveFamily2::ImplicitPolynomial; 2]))
+}
+
+/// Insert a source abscissa in exact order. Only a proved duplicate
+/// can skip insertion. Reserve before shifting any previously sorted cuts.
+fn insert(
+    values: &mut Vec<CurveParameter2>,
+    value: CurveParameter2,
+    policy: &CurveContext,
+) -> ExactCurveResult<()> {
+    let mut i = 0;
+    while i < values.len() && order(&values[i], &value, policy)?.is_lt() {
+        i += 1;
+    }
+    if i == values.len() || !order(&values[i], &value, policy)?.is_eq() {
+        pair_storage(crate::storage::reserve_for_append(values, 1))?;
+        values.insert(i, value);
+    }
+    Ok(())
+}
+
+/// Keep the factor carrying each selected branch for derivative queries.
+/// Move the residual equations or the common factor into place. Only two
+/// selections of the common factor require a second copy of its rows.
+fn selected_supports(
+    support: BivariatePolynomial,
+    [first, second]: [BivariatePolynomial; 2],
+    a_shared: bool,
+    b_shared: bool,
+) -> ExactCurveResult<[BivariatePolynomial; 2]> {
+    Ok(match (a_shared, b_shared) {
+        (true, true) => [
+            pair_storage(crate::storage::copy_bivariate(&support))?,
+            support,
+        ],
+        (true, false) => [support, second],
+        (false, true) => [first, support],
+        (false, false) => [first, second],
+    })
+}
+
 /// Eliminate the ordinate to obtain candidate source abscissas, preserving the solver's failure status.
 fn resultant(equations: &[BivariatePolynomial; 2]) -> ExactCurveResult<Vec<Real>> {
     let report = hypersolve::curve_resultant::resultant_bivariate_polynomial_system_complete(
@@ -133,23 +178,20 @@ impl TangentForms {
         }
     }
 
-    /// Classify a source-chart tangent sign at a common point. Singular or undecided slopes may leave it unknown. Counted exhaustion propagates.
+    /// Classify the source-chart crossing. A singular or undecided slope
+    /// can leave the sign unknown. Work or storage refusal in any sign
+    /// proof blocks the intersection, including on a common support.
     fn cross(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Option<RealSign>> {
-        let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-        let sign = |polynomial| match crate::bezier_offset::point_rational_form_sign(
-            point, polynomial, &one, policy,
-        )
-        .map_err(invalid)?
-        {
-            Classification::Decided(sign) => Ok(Some(sign)),
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                Err(blocked(UncertaintyReason::BudgetExhausted))
-            }
-            Classification::Uncertain(_) => Ok(None),
+        let one = decided(crate::storage::first_variable(&[Real::one()]))?;
+        let sign = |polynomial| {
+            let proof =
+                crate::bezier_offset::point_rational_form_sign(point, polynomial, &one, policy)
+                    .map_err(invalid)?;
+            decided(crate::policy::optional_predicate(proof))
         };
         let (Some(fy), Some(gy)) = (sign(&self.first_y)?, sign(&self.second_y)?) else {
             return Ok(None);
@@ -394,6 +436,7 @@ fn cross_chart_intersect(
 /// Candidate parameters and points of `curve` (carried by `own`) that can
 /// lie on `other`'s image: roots of the resultant of `own`'s equation and
 /// `other`'s equation composed into `own`'s source chart, on `curve`'s domain.
+/// Store only admitted roots. A refused entry discards the partial list.
 fn cross_chart_candidates(
     curve: &Curve2,
     own: &PolynomialCurveBranch2,
@@ -442,7 +485,7 @@ fn cross_chart_candidates(
         }
         let parameter = local_parameter(curve, &value, policy)?;
         let point = curve.point_at_with_policy(&parameter, policy)?.into_value();
-        points.push((parameter, point));
+        pair_storage(crate::storage::push(&mut points, (parameter, point)))?;
     }
     Ok(Some(points))
 }
@@ -517,9 +560,13 @@ pub(super) fn intersect(
         )?));
     }
 
-    let original = [
-        a.topology().graph_equation().clone(),
-        b.topology().graph_equation().clone(),
+    let mut tangent_supports = [
+        pair_storage(crate::storage::copy_bivariate(
+            a.topology().graph_equation(),
+        ))?,
+        pair_storage(crate::storage::copy_bivariate(
+            b.topology().graph_equation(),
+        ))?,
     ];
     // Distinct roots of one checked slab can meet only at its retained event
     // incidences. Do not rebuild the opposite branch at an algebraic trim that
@@ -528,9 +575,8 @@ pub(super) fn intersect(
     let mut candidates = if topology_boundaries.is_some() {
         None
     } else {
-        Some(resultant(&original)?)
+        Some(resultant(&tangent_supports)?)
     };
-    let mut tangent_supports = original.clone();
     let mut shared_selected_support = topology_boundaries.is_some();
     let mut endpoints = false;
     if let Some(coefficients) = &candidates
@@ -538,7 +584,7 @@ pub(super) fn intersect(
     {
         let components = decided(
             hypersolve::bivariate_components::extract_bivariate_system_components(
-                original,
+                tangent_supports,
                 CurveIntersectionResultantConfig::default(),
             ),
         )?;
@@ -596,46 +642,28 @@ pub(super) fn intersect(
                 )?));
             }
         }
-        tangent_supports = [
-            if a_shared {
-                support.clone()
-            } else {
-                components.residual_equations[0].clone()
-            },
-            if b_shared {
-                support
-            } else {
-                components.residual_equations[1].clone()
-            },
-        ];
         shared_selected_support = a_shared && b_shared;
         // A mixed contact with the common factor is a projection event of
         // the source containing both factors. Its selected slab ends there.
         // Keep those boundaries as well as isolated residual-system roots.
         endpoints = true;
         candidates = Some(resultant(&components.residual_equations)?);
+        tangent_supports =
+            selected_supports(support, components.residual_equations, a_shared, b_shared)?;
     }
-    let mut abscissas = match candidates {
+    let abscissas = match candidates {
         Some(coefficients) => a.section_abscissas(coefficients)?,
         None => topology_boundaries.expect("complete checked slab incidence"),
     };
-    if endpoints {
-        abscissas.extend([low.clone(), high.clone()]);
-    }
-    let mut retained: Vec<CurveParameter2> = Vec::new();
-    for value in abscissas {
+    let bounds = endpoints.then(|| [low.clone(), high.clone()]);
+    let mut retained = Vec::new();
+    for value in abscissas.into_iter().chain(bounds.into_iter().flatten()) {
         if order(&value, low, policy)? == Ordering::Less
             || order(&value, high, policy)? == Ordering::Greater
         {
             continue;
         }
-        let mut index = 0;
-        while index < retained.len() && order(&retained[index], &value, policy)? == Ordering::Less {
-            index += 1;
-        }
-        if index == retained.len() || order(&retained[index], &value, policy)? != Ordering::Equal {
-            retained.insert(index, value);
-        }
+        insert(&mut retained, value, policy)?;
     }
     let forms = std::cell::OnceCell::new();
     let mut contacts = Vec::new();
@@ -723,4 +751,32 @@ fn refused_bezout_table_blocks_projection() {
         Err(blocked(UncertaintyReason::StorageUnavailable))
     );
     assert_eq!(run().unwrap(), [Real::one(), Real::from(-2), Real::one()]);
+}
+
+/// At (1/2, ∛(1/2)), the increasing graph of y³ = x crosses the
+/// horizontal graph 2y³ = 1 with negative sign. A refused pullback
+/// must not turn the determinant into a missing optional sign.
+#[test]
+fn polynomial_tangent_storage_retry() {
+    use crate::test_support::{bivariate, cube_root_half_point};
+    let identity = crate::RationalMap2::new(
+        [bivariate(&[&[], &[1]]), bivariate(&[&[0, 1]])],
+        bivariate(&[&[1]]),
+    );
+    let point = cube_root_half_point().rational_image(&identity).unwrap();
+    let forms = TangentForms::new(
+        &bivariate(&[&[0, 0, 0, 1], &[-1]]),
+        &bivariate(&[&[-1, 0, 0, 2]]),
+        false,
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || forms.cross(&point, &policy);
+        for skip in 0..4 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, skip, query),
+                Err(blocked(UncertaintyReason::StorageUnavailable))
+            );
+        }
+        assert_eq!(query().unwrap(), Some(RealSign::Negative));
+    }
 }

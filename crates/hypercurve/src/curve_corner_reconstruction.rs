@@ -47,6 +47,8 @@ impl CornerSourceFragments2 {
     /// A deferred fillet contact leaves this work to the retained frame.
     /// Missing evidence blocks reconstruction. A parameter outside the
     /// required charts or a malformed source can invalidate the edit.
+    /// A selected graph needs a branch box and a single fragment slot.
+    /// Refusal of either blocks this edit before the cut is published.
     fn new(
         curve: &Curve2,
         cut: CornerCut2,
@@ -55,22 +57,22 @@ impl CornerSourceFragments2 {
         operation: CurveOperation2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        if let Some(branch) = curve.polynomial_branch() {
+        let retained = if let Some(branch) = curve.polynomial_branch() {
+            Some(ExactCurveError::decided_for(
+                operation,
+                curve.family(),
+                BezierSplitFragment2::polynomial(branch.clone()),
+            )?)
+        } else {
+            curve.retained_fragment().cloned()
+        };
+        if let Some(fragment) = retained {
             return Ok(Self {
-                fragments: vec![BezierSplitFragment2::Polynomial(Box::new(branch.clone()))],
-                cut_index: 0,
-                cut: cut.into_retained_evidence().ok_or_else(|| {
-                    ExactCurveError::blocked(
-                        operation,
-                        curve.family(),
-                        crate::UncertaintyReason::Unsupported,
-                    )
-                })?,
-            });
-        }
-        if let Some(fragment) = curve.retained_fragment() {
-            return Ok(Self {
-                fragments: vec![fragment.clone()],
+                fragments: ExactCurveError::decided_for(
+                    operation,
+                    curve.family(),
+                    crate::policy::classification_after_work(crate::storage::singleton(fragment)),
+                )?,
                 cut_index: 0,
                 cut: cut.into_retained_evidence().ok_or_else(|| {
                     ExactCurveError::blocked(
@@ -655,5 +657,48 @@ impl CurvePath2 {
             policy,
         )
         .map(Some)
+    }
+}
+
+/// A chamfer at the origin retains the complete source until trimming.
+/// Refusing either the branch box or its slot must leave the cut reusable.
+#[cfg(test)]
+#[test]
+fn polynomial_corner_fragment_retry() {
+    use crate::test_support::{assert_same_point, point, polynomial_diagonal};
+    let curve = polynomial_diagonal();
+    let parameter = Real::zero().into();
+    let cut = CornerCut2 {
+        point: curve.point_at(&parameter).unwrap(),
+        parameter: Some(parameter),
+        placement: CornerPlacement2::Trim,
+    };
+    let op = CurveOperation2::Chamfer;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || CornerSourceFragments2::new(&curve, cut.clone(), true, false, op, &policy);
+        let expected = ExactCurveError::blocked(
+            op,
+            curve.family(),
+            crate::UncertaintyReason::StorageUnavailable,
+        );
+        assert_eq!(
+            crate::storage::refuse_box_for::<crate::PolynomialCurveBranch2, _>(query)
+                .err()
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<BezierSplitFragment2, _>(1, query)
+                .err()
+                .unwrap(),
+            expected
+        );
+        let source = query().unwrap();
+        assert_eq!(source.cut_index, 0);
+        assert_same_point(&source.cut.point, &point(0, 0).into(), &policy);
+        assert_eq!(
+            source.fragments,
+            vec![curve.source_spans(&policy, op).unwrap()[0].fragment.clone()]
+        );
     }
 }

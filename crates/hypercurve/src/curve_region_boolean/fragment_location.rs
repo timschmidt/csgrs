@@ -13,6 +13,8 @@ thread_local! {
 impl<'a> CurveRegionBooleanContext<'a> {
     /// Classifies an already split open-curve piece against the other operand.
     /// The local range belongs to its original prepared source span.
+    /// A polynomial piece already carries its trim. Refusal of the temporary
+    /// fragment box blocks classification for this carrier.
     pub(crate) fn trim_piece_location(
         &self,
         carrier_index: usize,
@@ -20,10 +22,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
         range: &CurveParameterRange2,
     ) -> ExactCurveResult<RegionPointLocation> {
         if let Some(branch) = curve.polynomial_branch() {
-            return self.fragment_location(
-                carrier_index,
-                &BezierSplitFragment2::Polynomial(Box::new(branch.clone())),
-            );
+            let fragment = match BezierSplitFragment2::polynomial(branch.clone()) {
+                Classification::Decided(fragment) => fragment,
+                Classification::Uncertain(reason) => {
+                    return Err(self.blocked(carrier_index, reason));
+                }
+            };
+            return self.fragment_location(carrier_index, &fragment);
         }
         if let Some(fragment) = curve.retained_fragment() {
             return self.fragment_location(carrier_index, fragment);

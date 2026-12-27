@@ -193,6 +193,8 @@ impl CurveSupport2 {
     /// analytic, line and circle ranges retain lazy endpoint evaluators;
     /// selected-fiber ranges require their certified point images. Traversal
     /// is applied after restriction without changing the source chart.
+    /// A refused polynomial fragment box blocks subdivision even when
+    /// the endpoints have already been supplied.
     pub(crate) fn restrict_with_policy(
         &self,
         range: CurveParameterRange2,
@@ -208,7 +210,11 @@ impl CurveSupport2 {
             if restricted.is_reversed() != reversed {
                 restricted = restricted.reversed();
             }
-            return Ok(BezierSplitFragment2::Polynomial(Box::new(restricted)));
+            return crate::ExactCurveError::decided_for(
+                crate::CurveOperation2::Subdivision,
+                self.family(),
+                BezierSplitFragment2::polynomial(restricted),
+            );
         }
         self.restrict_certified(range, endpoint_images, reversed, policy)
             .map_err(|cause| {
@@ -225,7 +231,8 @@ impl CurveSupport2 {
     /// endpoint images; callers needing their evaluation use
     /// `restrict_with_policy` and preserve any resulting typed blocker.
     /// Even an unchanged chord or semicircle consumes its construction
-    /// evidence. Incompatible policies and work refusals stop publication.
+    /// evidence. Incompatible policies, work refusals and failure to
+    /// allocate a restricted branch stop publication.
     pub(crate) fn restrict_certified(
         &self,
         range: CurveParameterRange2,
@@ -243,7 +250,7 @@ impl CurveSupport2 {
             if restricted.is_reversed() != reversed {
                 restricted = restricted.reversed();
             }
-            return Ok(BezierSplitFragment2::Polynomial(Box::new(restricted)));
+            return crate::storage::require_slots(BezierSplitFragment2::polynomial(restricted));
         }
         let selected_source = match self {
             Self::Bezier(curve) if endpoint_images.is_some() => Some(

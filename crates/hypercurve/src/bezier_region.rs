@@ -1034,17 +1034,19 @@ fn canonicalize_exact_rational_subcurve(
 /// Retained exact fragments of every authored or generated path curve, in
 /// traversal order. Generated restricted curves keep their own fragments;
 /// authored curves contribute their native Bezier spans, whose interior
-/// spline joins are certified here.
+/// spline joins are certified here. Refusal of the path table, a selected
+/// branch box or extra span slots withholds the entire list.
 pub(crate) fn path_retained_fragments(
     path: &CurvePath2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<Vec<BezierSplitFragment2>>> {
-    let mut fragments = Vec::with_capacity(path.curves().len());
+    let mut fragments = decided!(crate::storage::workspace(path.curves().len()), Ok);
     for curve in path.curves() {
         if let Some(branch) = curve.polynomial_branch() {
-            fragments.push(BezierSplitFragment2::Polynomial(Box::new(branch.clone())));
+            let fragment = decided!(BezierSplitFragment2::polynomial(branch.clone()), Ok);
+            decided!(crate::storage::push(&mut fragments, fragment), Ok);
         } else if let Some(fragment) = curve.retained_fragment() {
-            fragments.push(fragment.clone());
+            decided!(crate::storage::push(&mut fragments, fragment.clone()), Ok);
         } else if let Some(spans) =
             curve.restricted_source_spans(policy, CurveOperation2::Arrangement)?
         {
@@ -1069,6 +1071,10 @@ pub(crate) fn path_retained_fragments(
                     }
                 }
             }
+            decided!(
+                crate::storage::reserve_for_append(&mut fragments, spans.len()),
+                Ok
+            );
             fragments.extend(spans.iter().map(|span| span.fragment.clone()));
         } else {
             let native = decided!(curve.native_bezier_fragments_raw(policy)?, Ok);
@@ -1094,6 +1100,10 @@ pub(crate) fn path_retained_fragments(
                     }
                 }
             }
+            decided!(
+                crate::storage::reserve_for_append(&mut fragments, native.len()),
+                Ok
+            );
             fragments.extend(
                 native
                     .iter()
@@ -6914,6 +6924,8 @@ pub(crate) fn transform_curve_fragment_similarity(
 /// similarity certificate and support images across cuts. Selected branches,
 /// parallels, selected circles and fibers require a similarity here. Chords
 /// also admit general affine transport when their endpoint families allow it.
+/// Failure to box a transformed graph blocks the transformation even if
+/// its new map and endpoints have already been computed.
 #[allow(clippy::too_many_arguments)]
 fn transform_retained_region_fragment<'a>(
     fragment: &BezierSplitFragment2,
@@ -6959,12 +6971,16 @@ fn transform_retained_region_fragment<'a>(
             let transformed = Curve2::from_polynomial_branch((**branch).clone())
                 .transform_similarity_with_policy(similarity, policy)?
                 .into_value();
-            Ok(BezierSplitFragment2::Polynomial(Box::new(
-                transformed
-                    .polynomial_branch()
-                    .expect("a similarity retains the selected branch")
-                    .clone(),
-            )))
+            ExactCurveError::decided_for(
+                CurveOperation2::Transformation,
+                CurveFamily2::ImplicitPolynomial,
+                BezierSplitFragment2::polynomial(
+                    transformed
+                        .polynomial_branch()
+                        .expect("a similarity retains the selected branch")
+                        .clone(),
+                ),
+            )
         }
 
         BezierSplitFragment2::Materialized { start, end, curve } => {
