@@ -135,9 +135,10 @@ if "fuzz" in args and "run" in args and os.getenv("FAIL_TARGET") in args:
                     self.assertNotRegex(guide, r"(?m)^cargo check .*--locked\b")
 
     def test_hypervoxel_targets(self):
-        """Check the three examples and the complete inventory of HyperVoxel binaries."""
+        """Require both adapter examples and the complete inventory of HyperVoxel binaries."""
         guide, targets, examples = self.check_guide_runs(Path("crates/hypervoxel/fuzz"))
-        self.assertTrue({"grid_address", "triangle_solid_voxelization", "hypermesh_adapter"} <= examples)
+        required = {"grid_address", "triangle_solid_voxelization", "hypermesh_adapter", "voxelis_adapter"}
+        self.assertTrue(required <= examples, required - examples)
         inventory = guide.split("## Targets\n", 1)[1].split("\n## ", 1)[0]
         self.assertCountEqual(re.findall(r"^- `(\w+)`", inventory, re.MULTILINE), targets)
 

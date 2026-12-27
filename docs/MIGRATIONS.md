@@ -11,6 +11,13 @@ Update callers directly. The former names in the entries below identify
 code to change. Remove superseded API names in the same change.
 Versioned data formats keep their own documented replay rules.
 
+In Hypervoxel, enable `voxelis-adapter` in place of `legacy-voxelis`.
+Replace `materialize_legacy_voxelis_u8_chunk_paged_storage` with
+`ChunkPagedSparseGrid::from_voxelis_u8` using the same four arguments.
+For callers of `materialize_legacy_voxelis_u8_exact_surface_triangle_mesh`,
+import the grid first and call `chunk_paged_exact_surface_triangle_mesh(&grid)`.
+This lets the caller retain the grid when the surface is empty or nonmanifold.
+
 Replace `CurveRegion2::intersect_region` with `intersect_boundaries`.
 The report and its contact, overlap and blocker types now use the
 `BoundaryIntersection` prefix in place of `CurveRegionIntersection`.

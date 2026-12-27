@@ -235,14 +235,14 @@ Valid incompatible shapes and absent envelopes retain explicit unknown results.
   classifications such as those produced by Hypersdf.
 - `ExactAffineTransform`, `AxisPermutationTransform`, and `SignedAxis` retain
   supported grid-space transforms.
-- With `legacy-voxelis`,
-  `materialize_legacy_voxelis_u8_chunk_paged_storage` and
-  `materialize_legacy_voxelis_u8_exact_surface_triangle_mesh` read the
-  finest level using the tree’s owning interner. Zero denotes empty space
-  and each nonzero byte becomes a material ID. The supplied frame assigns
-  physical coordinates to those cells. Exact surface checks apply to the
-  imported lattice. Keep the source and sampling history separately because
-  the returned grid and mesh carry no legacy adapter marker.
+- With `voxelis-adapter`, use
+  `ChunkPagedSparseGrid::from_voxelis_u8(&tree, &interner, frame, shape)?`.
+  The tree’s owning interner supplies the finest-level bytes. Zero denotes
+  empty space and each nonzero byte becomes a material ID. The supplied frame
+  assigns physical coordinates and must match the tree depth. To triangulate
+  the result, pass it to `chunk_paged_exact_surface_triangle_mesh`. An empty
+  tree imports successfully but has no surface. Exactness applies to the
+  imported lattice. Keep the source and sampling history separately.
 
 ## Guarantees and boundaries
 
@@ -270,7 +270,7 @@ geometry guarantees.
 | `dispatch-trace` | no | Forward Hyperreal exact-dispatch instrumentation |
 | `hypermesh-adapter` | no | Validate/import Hypermesh exact solids |
 | `interval-enclosure` | no | Enclose transformed cell bounds with a shared dyadic budget |
-| `legacy-voxelis` | no | Import Voxelis byte trees into chunk pages and lattice meshes |
+| `voxelis-adapter` | no | Import Voxelis byte trees into chunk pages and lattice meshes |
 
 ## Repository layout
 

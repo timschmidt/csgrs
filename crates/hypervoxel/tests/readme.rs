@@ -64,7 +64,7 @@ fn guide_lists_optional_features() {
         "dispatch-trace",
         "hypermesh-adapter",
         "interval-enclosure",
-        "legacy-voxelis",
+        "voxelis-adapter",
     ] {
         let prefix = format!("| `{feature}` | no |");
         let mut rows = section

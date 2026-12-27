@@ -1,7 +1,7 @@
 # HyperVoxel fuzz targets
 
-These six targets exercise grid addressing, exact field intake, voxelization
-and the Hypermesh adapter using the local workspace crates.
+These targets exercise grid addressing, exact field intake, voxelization
+and the Hypermesh and Voxelis adapters using the local workspace crates.
 
 ## Running a target
 
@@ -16,9 +16,10 @@ cargo +nightly fuzz list --fuzz-dir crates/hypervoxel/fuzz
 cargo +nightly fuzz run grid_address --fuzz-dir crates/hypervoxel/fuzz -- -max_total_time=30
 cargo +nightly fuzz run triangle_solid_voxelization --fuzz-dir crates/hypervoxel/fuzz -- -max_total_time=30
 cargo +nightly fuzz run hypermesh_adapter --fuzz-dir crates/hypervoxel/fuzz -- -max_total_time=30
+cargo +nightly fuzz run voxelis_adapter --fuzz-dir crates/hypervoxel/fuzz -- -max_total_time=30
 ```
 
-Check all six binaries or build their private documentation without
+Check all binaries or build their private documentation without
 starting a campaign. The manifest excludes the binaries from the default
 documentation selection, so specify `--bins`.
 
@@ -42,6 +43,9 @@ cargo doc --locked --manifest-path crates/hypervoxel/fuzz/Cargo.toml --bins --no
 - `hypermesh_adapter` checks a closed tetrahedron and rejection of a
   single face under the approximate policy. Both integer and binary64
   inputs represent the same small integer coordinates.
+- `voxelis_adapter` imports a uniform byte tree after up to 64 edits.
+  A dense 4×4×4 array checks each material and every oriented exterior
+  face across page boundaries. A zero byte clears the cell.
 - `hyperreal_representations` repeats the same 64 ordered pairs of
   translations for every input. It checks frame origins, address bounds,
   exact box voxelization and the signs of cell-center displacements.

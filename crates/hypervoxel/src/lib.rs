@@ -62,7 +62,7 @@ mod transform;
 mod triangle_mesh;
 mod triangle_row_cache;
 mod triangle_solid;
-#[cfg(feature = "legacy-voxelis")]
+#[cfg(feature = "voxelis-adapter")]
 mod voxelis_adapter;
 mod voxelize;
 
@@ -578,14 +578,6 @@ pub use triangle_solid::voxelize_exact_triangle_solid_by_consensus_axis_sweeps;
 /// Limits row voting to the rows used by each open component.
 ///
 pub use triangle_solid::voxelize_exact_triangle_solid_by_local_component_consensus;
-#[cfg(feature = "legacy-voxelis")]
-/// Expands a byte tree using its owning interner and maps nonzero bytes to material IDs.
-///
-pub use voxelis_adapter::materialize_legacy_voxelis_u8_chunk_paged_storage;
-#[cfg(feature = "legacy-voxelis")]
-/// Imports a legacy byte tree and validates its exposed lattice shell for triangulation.
-///
-pub use voxelis_adapter::materialize_legacy_voxelis_u8_exact_surface_triangle_mesh;
 /// Defines a source box in frame coordinates with strictly ordered extents required for filling.
 ///
 pub use voxelize::ExactBox;

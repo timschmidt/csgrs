@@ -56,7 +56,7 @@ default = []
 interval-enclosure = ["hyperlattice/interval-hyperreal"]
 dispatch-trace = ["hyperreal/dispatch-trace"]
 hypermesh-adapter = ["dep:hypermesh"]
-legacy-voxelis = ["dep:voxelis", "dep:glam"]
+voxelis-adapter = ["dep:voxelis", "dep:glam"]
 
 [[example]]
 name = "affine_enclosure"

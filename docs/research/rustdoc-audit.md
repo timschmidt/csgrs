@@ -60107,6 +60107,81 @@ Local evidence branch `rustdoc-crossings-20261226` at
 `docs/evidence/2026-12-26-crossings`
 (63 files, 202,473 bytes, digest `17493e92fb0f5cda231b56e1a0e2ff00241237dbcbd3c80804a838393e25a8ee`).
 
+## Nested Rustdoc and Voxelis import (26 December 2026)
+
+**Compiler inventory.** Matched Cargo metadata for both independent
+workspaces on the nightly Linux host with all features. Replayed
+library, binary, example, benchmark, build script and test compiler
+inputs as private Rustdoc libraries, separately including hidden items.
+Matched each expanded test registration and its documentation to
+the corresponding executable listing. Repeated targets and shared
+sources count per configuration. Discovery does not imply execution.
+
+| Workspace | Targets | Compiler views | Harnesses | Registrations | Direct item docs | Rendered derived methods including exports |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `crates/comparisons/Cargo.toml` | 17 | 19 | 12 | 164 | 1,180 | 92 |
+| `crates/hypervoxel/Cargo.toml` | 47 | 62 | 43 | 411 | 5,345 | 2,041 |
+
+The last two columns describe ordinary private builds. On public
+library pages 499 derived methods passed. Beyond derives, the 19
+generated members of Voxelis `Flags` still lack direct attachments,
+including the private tuple field. Verified all 19 explanations in
+the type reference for both library and test configurations. The
+hidden builds exposed 179 undocumented `Eq::assert_fields_are_eq`
+occurrences. Verified generated notes in separate rendered copies
+and their indexes. Neither check adds direct attachment credit.
+Public and private workspace docs and local link checks passed.
+These inventories confer no additional whole-file review credit.
+
+**Import review.** Read `crates/hypervoxel/src/voxelis_adapter.rs`,
+`crates/hypervoxel/tests/voxelis_adapter.rs` and
+`crates/hypervoxel/fuzz/fuzz_targets/voxelis_adapter.rs` throughout.
+Traced tree reads, uniform leaves, frame and page construction and
+exposed-face consumption. The old five tests on `4e8e18af9` passed
+but missed a compressed root spanning pages and did not pin the
+failure type for empty surfaces. Under P6, P15 and P17–P20,
+`ChunkPagedSparseGrid::from_voxelis_u8` requires the owning interner
+and matching depth. It scans all finest addresses, expanding nonzero
+bytes into material IDs. The caller chooses the frame. Exactness
+starts at the lattice and the grid carries no sampling history.
+Triangulation now uses the existing grid consumer. Empty storage
+survives its typed no-face error. The feature, call sites, guide and
+migration record changed together without a compatibility export.
+
+All six adapter tests passed natively and on WASI, including
+depths zero and two with an anisotropic frame. A separate Cargo
+consumer using both local path dependencies checked the eight-cell grid after clearing the tree, checked one material and counted
+48 triangles. The new fuzz target independently checks all 64 cells
+and oriented exposed faces after up to 64 writes, including clears.
+Passed 568 fixed inputs and a 4,096-execution libFuzzer run counting
+startup, with coverage instrumentation on the binary only and no
+sanitizer runtime. Checked all seven fuzz binaries, private JSON,
+HTML, links and driver sections. The new target passed Clippy.
+
+**Example dependencies.** The documentation-only library in
+`crates/hypervoxel/voxelis-bevy` had eight default direct dependencies.
+Moved those to example development dependencies. A Cargo tree
+regression in `crates/hypervoxel/tests/test_debugger.py` checks
+the default library now has none. Both headless examples passed
+with default and all features. Nightly Cargo still reports the
+optional `tracy-client` as unused when building the library for
+all-feature tests. The instrumented greedy example calls it directly.
+It remains optional to keep the default examples profiler-free.
+
+**Checks and limits.** Verified all 85 archived native oracle inputs.
+Comparisons passed 146 tests with 18 ignored. The Hypervoxel
+all-feature owner and workspace example commands passed 175 test
+executions, including repeated example coverage. Stable adapter,
+README and no-default runs passed 156, with another 19 on WASI.
+Formatting, stable owner Clippy, the driver guide tests and workspace
+debugger checks passed. No interactive rendering, complete CI,
+performance claim or repository-wide completion claim (P35–P37).
+
+Local evidence branch `rustdoc-nested-20261226` at
+`078505bab00f6fd32a078075b0b0406725cc718e` retains
+`docs/evidence/2026-12-26-nested`
+(56 files, 257,733 bytes, digest `2575df877406ef088adfcf8ba1a0a60298cd19959680b00791c97ba28e951fac`).
+
 ## Next work
 
 Follow [probe crossing storage](#probe-crossing-storage-and-loop-references-26-december-2026)
@@ -60126,9 +60201,9 @@ when investigating compiler trait depth.
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory. Extend the [workspace checks](#workspace-test-registrations-and-non-library-rustdoc-26-december-2026)
-to the remaining independent workspaces after the [standalone tools](#standalone-tools-and-coverage-inputs-26-december-2026),
-including Comparisons, Hypervoxel, the OpenSCAD worker,
-demos and fuzz harnesses. Check other feature sets and cross targets.
+beyond the [standalone tools](#standalone-tools-and-coverage-inputs-26-december-2026)
+and [nested workspaces](#nested-rustdoc-and-voxelis-import-26-december-2026)
+to the OpenSCAD worker, demos and remaining fuzz harnesses. Check other feature sets and cross targets.
 Resolve the nightly dependency and trait diagnostics while preserving
 the default recursion tests. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
 investigate how to verify build provenance when external types

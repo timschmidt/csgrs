@@ -41,7 +41,7 @@ crates.io requires every dependency, including optional ones, to be
 published. `hypersdf` has an optional `hypervoxel` dependency (its
 `hypervoxel-adapter` feature), so `hypersdf` 0.2.0 cannot be published until
 `hypervoxel` 0.3.0 is. In turn, `hypervoxel` has an optional dependency on its
-vendored `voxelis` 25.5.0 (`legacy-voxelis`), while crates.io has `voxelis`
+vendored `voxelis` 25.5.0 (`voxelis-adapter`), while crates.io has `voxelis`
 25.4.0 from its upstream authors. Through `csgrs`'s optional `hypersdf`
 dependency, the chain also holds back `csgrs`, `csgrs-ffi`, `hyperdrc` and
 `hypercircuit`.
