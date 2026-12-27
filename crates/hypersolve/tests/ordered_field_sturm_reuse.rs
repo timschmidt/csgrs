@@ -42,7 +42,9 @@ impl OrderedFieldPolynomialContext<Real> for Field {
         Ok(a * b)
     }
     /// Keeps the original coefficient scale throughout each test.
-    fn normalize_positive_scale(&mut self, _: &mut [Real]) {}
+    fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
+        Ok(())
+    }
     /// Signals any requested cancellation before comparing with zero.
     fn sign(&mut self, x: &Real) -> Result<Ordering, ()> {
         if let Some(token) = self.cancel_on_sign.take() {

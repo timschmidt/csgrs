@@ -158,7 +158,7 @@ pub fn ordered_field_sign_at_selected_root<C: Clone, F: OrderedFieldPolynomialCo
         return Ok(None);
     }
     let mut first = defining.to_vec();
-    field.normalize_positive_scale(&mut first);
+    field.normalize_positive_scale(&mut first)?;
     trim_polynomial(&mut first, field)?;
     if first.len() < 2 {
         return Ok(None);
@@ -169,7 +169,7 @@ pub fn ordered_field_sign_at_selected_root<C: Clone, F: OrderedFieldPolynomialCo
         return Ok(None);
     }
     let mut predicate = predicate.to_vec();
-    field.normalize_positive_scale(&mut predicate);
+    field.normalize_positive_scale(&mut predicate)?;
     trim_polynomial(&mut predicate, field)?;
     if predicate.is_empty() {
         return Ok(Some(Ordering::Equal));
@@ -240,7 +240,7 @@ fn count_roots_at_endpoints<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     field: &mut F,
 ) -> Result<Option<usize>, F::Error> {
     let mut first = defining.to_vec();
-    field.normalize_positive_scale(&mut first);
+    field.normalize_positive_scale(&mut first)?;
     trim_polynomial(&mut first, field)?;
     let Some(leading) = first.last() else {
         return Ok(None);
@@ -306,7 +306,7 @@ fn visit_signed_remainders<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     mut visit: impl FnMut(&[C], &mut F) -> Result<(), F::Error>,
 ) -> Result<Option<()>, F::Error> {
     loop {
-        field.normalize_positive_scale(&mut second);
+        field.normalize_positive_scale(&mut second)?;
         trim_polynomial(&mut second, field)?;
         if second.is_empty() {
             return Ok(Some(()));
@@ -355,13 +355,13 @@ pub fn ordered_field_vanishes_at_selected_root<C: Clone, F: OrderedFieldPolynomi
         return Ok(None);
     }
     let mut first = defining.to_vec();
-    field.normalize_positive_scale(&mut first);
+    field.normalize_positive_scale(&mut first)?;
     trim_polynomial(&mut first, field)?;
     if first.len() < 2 {
         return Ok(None);
     }
     let mut second = predicate.to_vec();
-    field.normalize_positive_scale(&mut second);
+    field.normalize_positive_scale(&mut second)?;
     trim_polynomial(&mut second, field)?;
     if second.len() == 1 && field.sign(&second[0])? == Ordering::Equal {
         second.clear();
@@ -382,7 +382,7 @@ pub fn ordered_field_vanishes_at_selected_root<C: Clone, F: OrderedFieldPolynomi
         else {
             return Ok(None);
         };
-        field.normalize_positive_scale(&mut remainder);
+        field.normalize_positive_scale(&mut remainder)?;
         trim_polynomial(&mut remainder, field)?;
         if remainder.is_empty()
             || (remainder.len() == 1 && field.sign(&remainder[0])? == Ordering::Equal)
@@ -1107,12 +1107,16 @@ mod tests {
         }
 
         /// Remove common positive rational content when the coefficients admit integer normalization.
-        fn normalize_positive_scale(&mut self, coefficients: &mut [Real]) {
+        fn normalize_positive_scale(
+            &mut self,
+            coefficients: &mut [Real],
+        ) -> Result<(), Self::Error> {
             if let Some(normalized) =
                 crate::integer_interpolation::primitive_integer_polynomial(coefficients)
             {
                 coefficients.clone_from_slice(&normalized);
             }
+            Ok(())
         }
 
         /// Require a decided sign for a mandatory field predicate.
@@ -1272,8 +1276,13 @@ mod tests {
                 self.retain(value * scale)
             }
             /// Remove common positive rational content when the coefficients admit integer normalization.
-            fn normalize_positive_scale(&mut self, coefficients: &mut [Real]) {
-                RealContext.normalize_positive_scale(coefficients);
+            fn normalize_positive_scale(
+                &mut self,
+                coefficients: &mut [Real],
+            ) -> Result<(), Self::Error> {
+                RealContext
+                    .normalize_positive_scale(coefficients)
+                    .map_err(|()| "rational normalization")
             }
             /// Require a decided sign for a mandatory field predicate.
             fn sign(&mut self, value: &Real) -> Result<Ordering, Self::Error> {

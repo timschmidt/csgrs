@@ -129,10 +129,12 @@ impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> fo
             .map_err(Error::Coefficient)
     }
     /// Forward projective normalization if requested. Resultant evaluation preserves the original scale and never invokes this hook.
-    fn normalize_positive_scale(&mut self, values: &mut [C]) {
+    fn normalize_positive_scale(&mut self, values: &mut [C]) -> Result<(), Self::Error> {
         // Resultants preserve actual values. The shared engine never calls
         // projective normalization; the retained context's contract is intact.
-        self.field.normalize_positive_scale(values);
+        self.field
+            .normalize_positive_scale(values)
+            .map_err(Error::Coefficient)
     }
     /// Expose the underlying replay limit without consuming a coefficient operation.
     fn remainder_elimination_budget(&self) -> Option<usize> {

@@ -320,7 +320,7 @@ impl OrderedFieldPolynomialContext<Real> for CancellingScalars {
         self.inner.sign_if_separated(a)
     }
     /// Fail the test if elimination attempts projective normalization.
-    fn normalize_positive_scale(&mut self, _: &mut [Real]) {
+    fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
         panic!("retain actual coefficients")
     }
 }
@@ -398,7 +398,7 @@ impl OrderedFieldPolynomialContext<Real> for Scalars {
         self.sign(value).map(Some)
     }
     /// Fail the test if a determinant calculation discards a common scale.
-    fn normalize_positive_scale(&mut self, _: &mut [Real]) {
+    fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
         panic!("a determinant must retain actual coefficient values")
     }
 }

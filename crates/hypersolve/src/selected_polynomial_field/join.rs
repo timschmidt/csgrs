@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
-use crate::integer_interpolation::reserved_row;
 use crate::recursive_quadratic_field::{
     RecursiveQuadraticBaseField, RecursiveQuadraticExtensionEmbedding,
     RecursiveQuadraticForeignBaseEmbedding, recursive_embed_foreign_field,
@@ -11,7 +10,6 @@ use crate::recursive_quadratic_field::{
     recursive_rebase_value_preserving_base,
 };
 use crate::tensor_support::{dense_reduce_selected_tuple_relations, dense_tensor_embed_axes};
-use SelectedPolynomialArithmeticError::StorageUnavailable;
 
 /// A common selected field and validated embeddings of its operand fields.
 ///
@@ -517,9 +515,10 @@ impl SelectedPolynomialValue {
             Coordinates::Extension {
                 numerator,
                 denominator,
-            } => self
-                .field()
-                .extension_value(denominator.clone(), numerator.clone()),
+            } => self.field().extension_value(
+                copy_row(denominator).map_err(|_| StorageUnavailable)?,
+                copy_row(numerator).map_err(|_| StorageUnavailable)?,
+            ),
         }
     }
 }

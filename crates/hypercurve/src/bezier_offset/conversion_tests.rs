@@ -3698,7 +3698,7 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
                 }
             }
             let original = normalized.clone();
-            RecursiveQuadraticValue::normalize_positive_scale(&mut normalized);
+            RecursiveQuadraticValue::normalize_positive_scale(&mut normalized).unwrap();
             let positive_scale = (&orientation / &scale).unwrap();
             for (source, normalized) in original.iter().zip(&normalized) {
                 assert_witnesses_scaled(source, normalized, &positive_scale);
@@ -3708,7 +3708,7 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
                 assert!(actual.is_stored_equivalent_to(&expected.scale(&orientation).unwrap()));
             }
             let mut repeated = normalized.clone();
-            RecursiveQuadraticValue::normalize_positive_scale(&mut repeated);
+            RecursiveQuadraticValue::normalize_positive_scale(&mut repeated).unwrap();
             for (first, second) in normalized.iter().zip(&repeated) {
                 assert!(first.shares_storage(second));
             }
@@ -3718,11 +3718,11 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
     let wide_x = x.scale(&large).unwrap();
     let wide_denominator = denominator.scale(&large).unwrap();
     let mut shared = [wide_x.clone(), wide_x.clone(), wide_denominator];
-    RecursiveQuadraticValue::normalize_positive_scale(&mut shared);
+    RecursiveQuadraticValue::normalize_positive_scale(&mut shared).unwrap();
     assert!(shared[0].shares_storage(&shared[1]));
     let opaque = extension.constant(Real::pi()).unwrap();
     let mut unnormalized = [wide_x.clone(), denominator.clone(), opaque.clone()];
-    RecursiveQuadraticValue::normalize_positive_scale(&mut unnormalized);
+    RecursiveQuadraticValue::normalize_positive_scale(&mut unnormalized).unwrap();
     for (actual, expected) in unnormalized.iter().zip([&wide_x, &denominator, &opaque]) {
         assert!(actual.shares_storage(expected));
     }
@@ -26711,9 +26711,8 @@ fn local_polynomial_root(
         data: Arc::new(BezierRecursiveProjectiveParameterData2 {
             projection: Arc::default(),
             authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
-                authority: Arc::new(BezierRecursivePolynomialParameterAuthority2::new(
-                    field.clone(),
-                    coefficients,
+                authority: Arc::new(crate::test_support::decided(
+                    BezierRecursivePolynomialParameterAuthority2::new(field.clone(), coefficients),
                 )),
                 endpoint_signs: signs.map(OnceLock::from),
             },

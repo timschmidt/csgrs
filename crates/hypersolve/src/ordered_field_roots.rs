@@ -46,8 +46,11 @@ pub trait OrderedFieldPolynomialContext<C> {
     /// length, signs, zero sets and coefficient-field identity are preserved.
     /// Actual polynomial values may change, so callers use this only for
     /// projective, root or sign semantics. If normalization is unavailable,
-    /// leave the entire tuple unchanged. No approximate decision is permitted.
-    fn normalize_positive_scale(&mut self, coefficients: &mut [C]);
+    /// leave the entire tuple unchanged and return `Ok(())`. A failed workspace
+    /// reservation must leave the tuple intact and return the field error.
+    /// Callers propagate that error without consuming an unnormalized result.
+    /// No approximate decision is permitted.
+    fn normalize_positive_scale(&mut self, coefficients: &mut [C]) -> Result<(), Self::Error>;
 
     /// Authoritative exact sign.
     fn sign(&mut self, value: &C) -> Result<Ordering, Self::Error>;
@@ -401,7 +404,7 @@ pub fn ordered_field_polynomial_gcd<C: Clone, F: OrderedFieldPolynomialContext<C
         if polynomial.len() == 1 && field.sign(&polynomial[0])? == Ordering::Equal {
             polynomial.clear();
         }
-        field.normalize_positive_scale(polynomial);
+        field.normalize_positive_scale(polynomial)?;
         Ok(())
     };
     let mut left = left.to_vec();
@@ -992,12 +995,16 @@ mod tests {
         }
 
         /// Uses primitive integer coefficients when the entire tuple admits this positive rescaling.
-        fn normalize_positive_scale(&mut self, coefficients: &mut [Real]) {
+        fn normalize_positive_scale(
+            &mut self,
+            coefficients: &mut [Real],
+        ) -> Result<(), Self::Error> {
             if let Some(normalized) =
                 crate::integer_interpolation::primitive_integer_polynomial(coefficients)
             {
                 coefficients.clone_from_slice(&normalized);
             }
+            Ok(())
         }
 
         /// Compares the exact field value with zero.
@@ -1075,7 +1082,9 @@ mod tests {
                 Ok(Quadratic([&value.0[0] * scale, &value.0[1] * scale]))
             }
             /// Keeps the authored coefficient scale.
-            fn normalize_positive_scale(&mut self, _: &mut [Quadratic]) {}
+            fn normalize_positive_scale(&mut self, _: &mut [Quadratic]) -> Result<(), Self::Error> {
+                Ok(())
+            }
             /// Uses coefficient signs and the quadratic norm when the two terms oppose.
             fn sign(&mut self, value: &Quadratic) -> Result<Ordering, ()> {
                 let a = value.0[0].partial_cmp(&Real::zero()).ok_or(())?;
@@ -1277,7 +1286,9 @@ mod tests {
                 Ok(value * scale)
             }
             /// Keeps the authored coefficient scale.
-            fn normalize_positive_scale(&mut self, _: &mut [Real]) {}
+            fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
+                Ok(())
+            }
             /// Compares the exact field value with zero.
             fn sign(&mut self, value: &Real) -> Result<Ordering, ()> {
                 value.partial_cmp(&Real::zero()).ok_or(())
@@ -1478,7 +1489,7 @@ mod tests {
                 panic!("the root is already represented in the coefficient field")
             }
             /// Panics if the quotient tries to discard coefficient magnitudes.
-            fn normalize_positive_scale(&mut self, _: &mut [Real]) {
+            fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
                 panic!("linear division must preserve actual coefficient values")
             }
             /// Panics on an attempt to re-prove root incidence.
@@ -1573,7 +1584,7 @@ mod tests {
                 panic!("no scalar representation of theta is available")
             }
             /// Panics if the quotient tries to discard coefficient magnitudes.
-            fn normalize_positive_scale(&mut self, _: &mut [Quadratic]) {
+            fn normalize_positive_scale(&mut self, _: &mut [Quadratic]) -> Result<(), Self::Error> {
                 panic!("division preserves coefficient values, not just their signs")
             }
             /// Panics on an attempt to re-prove root incidence.
@@ -1722,15 +1733,19 @@ mod tests {
         }
 
         /// Normalizes underlying values through the rational context while retaining their recorded depths.
-        fn normalize_positive_scale(&mut self, coefficients: &mut [DepthTracked]) {
+        fn normalize_positive_scale(
+            &mut self,
+            coefficients: &mut [DepthTracked],
+        ) -> Result<(), Self::Error> {
             let mut values: Vec<_> = coefficients
                 .iter()
                 .map(|value| value.value.clone())
                 .collect();
-            RealContext.normalize_positive_scale(&mut values);
+            RealContext.normalize_positive_scale(&mut values)?;
             for (coefficient, value) in coefficients.iter_mut().zip(values) {
                 coefficient.value = value;
             }
+            Ok(())
         }
 
         /// Delegates to the exact sign available for these fixtures.

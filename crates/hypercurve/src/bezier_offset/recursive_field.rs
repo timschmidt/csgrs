@@ -1542,19 +1542,22 @@ impl BezierRecursiveMonotoneParameter2 {
 impl BezierRecursivePolynomialParameterAuthority2 {
     /// Retain the coefficient field and the polynomial in ascending powers.
     /// Remove available positive rational content, preserving all signs and roots.
+    /// Report refused coefficient workspace before publishing the authority.
     pub(super) fn new(
         field: RecursiveQuadraticField,
         mut coefficients: Vec<RecursiveQuadraticValue>,
-    ) -> Self {
+    ) -> Classification<Self> {
         // Isolation and every later refinement retain the same primitive
         // rational gauge. The scale is positive, preserving endpoint signs
         // as well as roots; arbitrary exact coefficients remain unchanged
         // when rational-content normalization is unavailable.
-        RecursiveQuadraticValue::normalize_positive_scale(&mut coefficients);
-        Self {
+        decided!(hypersolve::classification::coefficient_storage(
+            RecursiveQuadraticValue::normalize_positive_scale(&mut coefficients)
+        ));
+        Classification::Decided(Self {
             field,
             coefficients,
-        }
+        })
     }
 
     /// Evaluate by Horner steps with a real scalar multiplier. Incompatible
@@ -1804,11 +1807,18 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         // identity or reducing it. Otherwise normalization of the authority
         // alone can hide a known zero behind redundant refinement. The
         // positive scale preserves every nonzero predicate sign as well.
-        let normalized = (coefficients.len() >= self.coefficients.len()).then(|| {
-            let mut normalized = coefficients.to_vec();
-            RecursiveQuadraticValue::normalize_positive_scale(&mut normalized);
-            normalized
-        });
+        let normalized = if coefficients.len() >= self.coefficients.len() {
+            let mut normalized = decided!(crate::storage::copy(coefficients), Ok);
+            decided!(
+                hypersolve::classification::coefficient_storage(
+                    RecursiveQuadraticValue::normalize_positive_scale(&mut normalized)
+                ),
+                Ok
+            );
+            Some(normalized)
+        } else {
+            None
+        };
         let coefficients = normalized.as_deref().unwrap_or(coefficients);
         // Construction already certifies this defining relation. Replaying
         // the same equation requires no leading-coefficient decision: its
@@ -4237,8 +4247,9 @@ impl BezierRecursiveProjectiveParameter2 {
                              defining: Vec<RecursiveQuadraticValue>,
                              query: Vec<RecursiveQuadraticValue>|
          -> CurveResult<Classification<RealSign>> {
-            let authority = Arc::new(BezierRecursivePolynomialParameterAuthority2::new(
-                field, defining,
+            let authority = Arc::new(decided!(
+                BezierRecursivePolynomialParameterAuthority2::new(field, defining,),
+                Ok
             ));
             let parameter = Self {
                 data: Arc::new(BezierRecursiveProjectiveParameterData2 {
@@ -5651,9 +5662,9 @@ impl BezierRecursiveProjectiveParameter2 {
                 data: Arc::new(BezierRecursiveProjectiveParameterData2 {
                     projection,
                     authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
-                        authority: Arc::new(BezierRecursivePolynomialParameterAuthority2::new(
-                            field,
-                            coefficients,
+                        authority: Arc::new(decided!(
+                            BezierRecursivePolynomialParameterAuthority2::new(field, coefficients,),
+                            Ok
                         )),
                         endpoint_signs,
                     },

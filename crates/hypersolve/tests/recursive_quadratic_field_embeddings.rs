@@ -614,7 +614,7 @@ fn ordered_field_context_arithmetic_is_exact_and_typed() {
         g.scale(&real(6)).unwrap(),
         context.constant(&real(4)).unwrap(),
     ];
-    context.normalize_positive_scale(&mut coefficients);
+    context.normalize_positive_scale(&mut coefficients).unwrap();
     assert_value(&coefficients[0], &(&g_closed * real(3)));
     assert_value(&coefficients[1], &real(2));
     // Only a bounded pass limits remainder eliminations.

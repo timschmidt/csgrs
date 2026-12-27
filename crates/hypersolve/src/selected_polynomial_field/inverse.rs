@@ -25,7 +25,8 @@ fn monic_div_rem(
 ) -> ArithmeticResult<(Vec<SelectedPolynomialValue>, Vec<SelectedPolynomialValue>)> {
     let degree = divisor.len() - 1;
     let count = polynomial.len().saturating_sub(degree).max(1);
-    let mut quotient = vec![parent.constant(Real::zero())?; count];
+    let mut quotient = reserved_row(count).map_err(|_| StorageUnavailable)?;
+    quotient.resize(count, parent.constant(Real::zero())?);
     while polynomial.len() > degree {
         let leading = polynomial
             .pop()
@@ -48,7 +49,8 @@ fn monic_div_rem(
 /// In that case the caller can retain the local quotient. The Euclidean rows
 /// carry their Bézout coefficients through each monic rescaling. A constant
 /// remainder yields an inverse of the numerator, which is multiplied by the
-/// original denominator. Arithmetic and strict sign failures propagate.
+/// original denominator. Reuse the product for negation. A refused
+/// scratch row stops division before any local quotient fallback.
 pub(super) fn reciprocal<C: SelectedAlgebraContext>(
     value: &SelectedPolynomialValue,
     policy: &C,
@@ -67,10 +69,11 @@ pub(super) fn reciprocal<C: SelectedAlgebraContext>(
     // a proved parent image can leave a selected field with a linear relation;
     // keeping projective denominators there would undo normalization below it.
     let one = parent.constant(Real::one())?;
-    let mut previous = monic.clone();
-    let mut current = numerator.clone();
-    let mut previous_coefficient = vec![parent.constant(Real::zero())?];
-    let mut current_coefficient = vec![one.clone()];
+    let mut previous = copy_row(monic).map_err(|_| StorageUnavailable)?;
+    let mut current = copy_row(numerator).map_err(|_| StorageUnavailable)?;
+    let mut previous_coefficient =
+        array_row([parent.constant(Real::zero())?]).map_err(|_| StorageUnavailable)?;
+    let mut current_coefficient = array_row([one.clone()]).map_err(|_| StorageUnavailable)?;
     loop {
         trim(&mut current, policy)?;
         let Some(leading) = current.last() else {
@@ -90,16 +93,15 @@ pub(super) fn reciprocal<C: SelectedAlgebraContext>(
             let product = multiply(denominator, &inverse, parent)?;
             return value
                 .field()
-                .extension_value(product, vec![one])
+                .extension_value(product, array_row([one]).map_err(|_| StorageUnavailable)?)
                 .map(Some)
                 .map_err(Into::into);
         }
         let (quotient, remainder) = monic_div_rem(previous, &current, parent)?;
-        let product = multiply(&quotient, &current_coefficient, parent)?;
-        let negative = product
-            .iter()
-            .map(|coefficient| coefficient.scale(&Real::from(-1)))
-            .collect::<ArithmeticResult<Vec<_>>>()?;
+        let mut negative = multiply(&quotient, &current_coefficient, parent)?;
+        for coefficient in &mut negative {
+            *coefficient = coefficient.scale(&Real::from(-1))?;
+        }
         let next = value
             .field()
             .reduce(add(&previous_coefficient, &negative, parent)?)?;

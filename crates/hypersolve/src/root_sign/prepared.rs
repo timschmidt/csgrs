@@ -15,7 +15,7 @@ impl<C: Clone> PreparedSturmChain<C> {
         field: &mut F,
     ) -> Result<Option<Self>, F::Error> {
         let mut first = defining.to_vec();
-        field.normalize_positive_scale(&mut first);
+        field.normalize_positive_scale(&mut first)?;
         trim_polynomial(&mut first, field)?;
         let Some(leading) = first.last() else {
             return Ok(None);

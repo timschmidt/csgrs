@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Positive coefficient scaling (2026-12-27)
+
+Implement `OrderedFieldPolynomialContext::normalize_positive_scale` with
+a return type of `Result<(), Self::Error>`. Apply one strictly positive
+factor to the entire polynomial or leave every coefficient unchanged
+when the simplification is unavailable. Both outcomes return `Ok(())`.
+If workspace reservation fails, keep the original tuple and propagate
+the error before counting roots, taking a remainder or signing a value.
+
+`RecursiveQuadraticValue::normalize_positive_scale` now returns
+`Result<(), std::collections::TryReserveError>`. At a classification
+boundary use `hypersolve::classification::coefficient_storage` to report
+`UncertaintyReason::StorageUnavailable`. The same input can be retried.
+Arithmetic on selected polynomial values reports refused coordinate
+rows through `SelectedPolynomialArithmeticError::StorageUnavailable`.
+
 ## Selected source unions (2026-12-27)
 
 Match `Classification` before unpacking the result of

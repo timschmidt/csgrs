@@ -76,7 +76,9 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContex
         Ok(Some(Ordering::Equal))
     }
     /// Retain the formal coefficients and their exact common scale.
-    fn normalize_positive_scale(&mut self, _: &mut [Vec<C>]) {}
+    fn normalize_positive_scale(&mut self, _: &mut [Vec<C>]) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 /// Unwrap a counted field error and preserve storage or work-scope failures from polynomial arithmetic.

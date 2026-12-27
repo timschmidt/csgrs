@@ -59,7 +59,7 @@ fn check(field: &SelectedPolynomialField, original: Vec<SelectedPolynomialValue>
     let definition = || SelectedPolynomialDefinition::from_values(&original, 10000).unwrap();
     let original_definition = codec::encode(&definition());
     let mut normalized = original.clone();
-    context.normalize_positive_scale(&mut normalized);
+    context.normalize_positive_scale(&mut normalized).unwrap();
     let anchor = original
         .iter()
         .position(|value| decided(value.sign(&policy).unwrap()) != RealSign::Zero)

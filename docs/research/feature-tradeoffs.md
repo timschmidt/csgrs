@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected polynomial rows (27 December 2026)
+
+**Keep checked rows and reuse numerator storage.** Refusing a small
+coordinate or normalization buffer could abort a selected calculation.
+The [review](rustdoc-audit.md#selected-polynomial-rows-27-december-2026)
+compares selection of the positive root of x³ = 2, forming (3x + 1)/x,
+encoding and replaying the pair, and checking both equations and sign.
+
+Each of nine paired debug runs under each policy needed five fewer
+allocation requests and 1,808 fewer requested bytes on the test thread.
+The encoded definitions and dispatch counts matched. These counts cover
+the combined calculation, including verification. They do not establish
+peak memory, throughput or cost for a deeper tower. Revisit retained
+row capacity and sharing table costs on wide and repeated extensions.
+
 ### Selected source unions (27 December 2026)
 
 **Keep checked source rows and reuse duplicate axes.** Refusal of one

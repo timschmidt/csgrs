@@ -1,6 +1,9 @@
 //! Check field and value definitions against previously admitted records before resolving outputs.
 
-use super::super::{FieldData, SelectedPolynomialField, unavailable};
+use super::super::{
+    FieldData, SelectedPolynomialField, StorageUnavailable, array_row, copy_row, reserved_row,
+    unavailable,
+};
 use super::*;
 use crate::classification::{Classification, UncertaintyReason};
 use crate::recursive_quadratic_field::{RecursiveQuadraticField, RecursiveQuadraticValue};
@@ -115,7 +118,11 @@ impl Reader<'_> {
 
     /// Resolve all selected values in reference order, preserving repeated indices.
     fn values<E>(&self, references: &[usize]) -> Result<Vec<SelectedPolynomialValue>, E> {
-        references.iter().map(|id| self.value(*id)).collect()
+        let mut values = reserved_row(references.len()).map_err(|_| StorageUnavailable)?;
+        for id in references {
+            values.push(self.value(*id)?);
+        }
+        Ok(values)
     }
 
     /// Attribute a failed coordinate compatibility check to the record under construction.
@@ -334,8 +341,10 @@ impl Reader<'_> {
                         .chain(&denominator)
                         .all(|v| parent.shares_authority(v.field())),
                 )?;
-                let guard = field
-                    .extension_value(denominator.clone(), vec![parent.constant(Real::one())?])?;
+                let guard = field.extension_value(
+                    copy_row(&denominator).map_err(|_| StorageUnavailable)?,
+                    array_row([parent.constant(Real::one())?]).map_err(|_| StorageUnavailable)?,
+                )?;
                 let (mut numerator, mut denominator) = (numerator, denominator);
                 match guard.sign_strict(policy)? {
                     RealSign::Zero => return Err(SelectedPolynomialError::ZeroDenominator.into()),
@@ -355,6 +364,8 @@ impl Reader<'_> {
 impl SelectedPolynomialDefinition {
     /// Re-establishes every selection and denominator, including unused records.
     /// No root is exposed until all records and root references pass.
+    /// A refused record table, selected coefficient row or output list
+    /// gives [`UncertaintyReason::StorageUnavailable`].
     ///
     /// The caller's record limit is separate from the shared promotion counter:
     /// each native base/extension admission uses one promotion, and polynomial
@@ -372,7 +383,7 @@ impl SelectedPolynomialDefinition {
             }));
         }
         let result = policy.strict_predicate_pass(|| {
-            let mut admitted = Vec::new();
+            let mut admitted = reserved_row(self.nodes.len()).map_err(|_| StorageUnavailable)?;
             for node in &self.nodes {
                 let value = Reader(&admitted).admit(node, policy)?;
                 admitted.push(value);

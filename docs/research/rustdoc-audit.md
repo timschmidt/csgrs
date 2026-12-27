@@ -63420,6 +63420,107 @@ Local evidence branch `rustdoc-source-union-20261227` at
 `docs/evidence/2026-12-27-source-union`
 (92 files, 731,692 bytes, digest `f401c8e9964e4661ea70cbd7f158242fb4ead6169836fdb3ecc86a83bbeb8ac7`).
 
+## Selected polynomial rows (27 December 2026)
+
+At `3ee81a0d9ca80cdc197763679c0f194035acfd2f` the positive root of x³ = 2
+in (1, 2) exposed three allocation aborts. Refusing the generator numerator
+(16 bytes here), the unit denominator copy during scaling (8) or the
+native coefficient references while dividing 1 by x (32) terminated the
+process. A backtrace placed the last refusal in construction of the parent
+unit. Repeating the division with x¹⁰ = 2 isolated a fourth abort at the
+copy of the eleven-term monic relation (88). Byte counts describe this
+host. The retained tests use typed layouts.
+
+**Manual review.** P4, P6, P10, P19 and P35–P37 govern exact arithmetic,
+proof order, retry, interfaces and the scope of the evidence. See the
+[normalization migration](../MIGRATIONS.md#positive-coefficient-scaling-2026-12-27).
+
+- Reviewed coordinate construction, lifting, reduction, addition, scaling,
+  convolution and division in `crates/hypersolve/src/selected_polynomial_field.rs`.
+  Checked the Euclidean rows in `crates/hypersolve/src/selected_polynomial_field/inverse.rs`,
+  the local positive reciprocal in `crates/hypersolve/src/selected_polynomial_field/join.rs`,
+  candidate compaction in `crates/hypersolve/src/selected_polynomial_field/witness.rs`
+  and the admission table, denominator guard and output references in
+  `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs`.
+  Storage refusal stops the proof even where a missing global inverse
+  would permit local division.
+- Traced prefix and suffix products through parent normalization in
+  `crates/hypersolve/src/selected_polynomial_field/normalize.rs`. Each
+  multiplier excludes the current positive denominator. One common
+  scale applies across the flattened numerators before publication.
+  In `crates/hypersolve/src/recursive_quadratic_field.rs`, checked
+  collection and reconstruction traverse shared nodes in the same order,
+  rescale existing scalar witnesses and preserve repeated references.
+  Checked primitive integer rows in `crates/hypersolve/src/algebraic_fiber.rs`
+  use shared storage routines from `crates/hypersolve/src/integer_interpolation.rs`
+  and `crates/hypersolve/src/root_isolation.rs`.
+- Reviewed the ordered field contract, gcd, root counting, sign and
+  prepared remainder callers in `crates/hypersolve/src/ordered_field_roots.rs`,
+  `crates/hypersolve/src/root_sign.rs` and
+  `crates/hypersolve/src/root_sign/prepared.rs`. Optional scaling can
+  leave the original tuple untouched. A reservation error now exits the
+  caller. Checked scale preservation in
+  `crates/hypersolve/src/ordered_field_resultant/bounded.rs`,
+  `crates/hypersolve/src/ordered_field_resultant/pencil.rs`,
+  `crates/hypercurve/src/bezier_parameter.rs` and
+  `crates/hypercurve/src/polynomial_curve_mapped_chord.rs`.
+- Traced refusal through parameter authority construction, equation
+  replay, crossing selection and center comparison in
+  `crates/hypercurve/src/bezier_offset/recursive_field.rs`,
+  `crates/hypercurve/src/bezier_offset/recursive_quadratic.rs` and
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`.
+  The strict crossing can transfer its owned row. An ordinary unavailable
+  simplification retains the exact equation.
+- Reviewed `crates/hypersolve/tests/tensor_sign_storage.rs` and
+  `crates/hypersolve/tests/tensor_sign_storage/selected_rows.rs` for
+  refusal isolation, exact retry and atomic publication. The quartic
+  (x² − 2)(x² − 5) selects √2 in (1, 2). Dividing by x² − 5 must yield
+  −1/3 on that sheet despite the other roots. Reviewed the affected
+  assertions and implementations in
+  `crates/hypersolve/tests/ordered_field_resultant.rs`,
+  `crates/hypersolve/tests/ordered_field_resultants.rs`,
+  `crates/hypersolve/tests/ordered_field_sturm_reuse.rs`,
+  `crates/hypersolve/tests/recursive_quadratic_field_embeddings.rs`,
+  `crates/hypersolve/tests/recursive_quadratic_fields.rs`,
+  `crates/hypersolve/tests/selected_polynomial_normalization.rs`,
+  `crates/hypersolve/tests/selected_polynomial_root_discovery.rs`
+  and `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+
+**Checks.** The [paired probe](feature-tradeoffs.md#selected-polynomial-rows-27-december-2026)
+checked the cubic, sign and x(y − 3) = 1 after replay. The serialized
+definitions and all 28 dispatch counts matched the parent under STRICT
+and APPROXIMATE_512 with no terminal observations. Allocation counts
+cover this completed example only. Generic root work vectors outside
+normalization, native replay copies, shared node allocation and scalar
+arithmetic still have infallible paths. This review covers the listed
+operations and changed callers.
+
+Passed 726 Hypersolve library tests and 449 integration tests including
+the fresh-process chamfer check, Hypercurve release selections of 357 and
+114 tests with possible overlap, 21 Hyperpath release tests and 52
+doctests. Ran all-feature downstream checks through Hyperbrep and csgrs,
+formatting and all-target all-feature Clippy with warnings denied on
+Hypersolve, Hypercurve and Hyperpath. Full CI was waived.
+
+**Automated coverage.** Public and private all-feature Rustdoc, private
+JSON, field, derived method, rendered link and crate checks passed for
+Hypersolve, Hypercurve and Hyperpath with 6,956, 13,059 and 3,437
+documented declarations. Confirmed both fallible signatures and private
+helper visibility. Stable expansion matched 4,516 documented registrations
+across 16 harnesses. Each removed comment produced exactly its own gap
+in the seven new tests. Rust 1.95 and WASI each matched five harnesses and
+passed 85 selected tests. The repository scan found literal comments on
+100,908 of 102,688 declarations. Inner module comments accounted for
+1,777 more and README inclusions for three. All 1,253 block locals had
+literal documentation. Passed 11 registration, 13 interval and 99
+repository checks. Updated the lexical inventory for ten owners from
+481 rows to 480. This inventory does not certify semantic completeness.
+
+Local evidence branch `rustdoc-selected-rows-20261227` at
+`07070d0fa3f1a60203d6a332cfb6cc5e6c761138` retains
+`docs/evidence/2026-12-27-selected-rows`
+(81 files, 857,322 bytes, digest `d87f62c27ac48d619595e0b4768d458e9fe6193fef595f94eb9094d7d97b80c8`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63439,9 +63540,10 @@ into fallible ownership of the certified interval, the retained Sturm chain
 and callers of the optional tangent and projection tests. Follow [scalar witnesses](#recursive-scalar-witnesses-27-december-2026)
 into extension radicands and embedding authority. Follow [independent coefficient fields](#independent-coefficient-fields-27-december-2026)
 into native tower replay and formula roots. Follow [selected source unions](#selected-source-unions-27-december-2026)
-into the optional scalar and parent witness buffers, extension coordinates,
-signed quotient rows and underlying radical maps. Check the allocation
-and refusal behavior of source validation and factor proposals.
+into source validation, factor proposals and underlying radical maps.
+Follow [selected polynomial rows](#selected-polynomial-rows-27-december-2026)
+into native replay and definition export, scalar witness buffers and the
+generic polynomial copies and derivative rows outside normalization.
 Exercise the isolated parameter row, exact linear
 witness lookup and retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and

@@ -389,6 +389,14 @@ pub(crate) fn reserved_row<T>(length: usize) -> Result<Vec<T>, TryReserveError> 
     Ok(row)
 }
 
+/// Reserve a short coefficient row before moving its entries. Even
+/// constant and linear polynomials need storage for exact field arithmetic.
+pub(crate) fn array_row<T, const N: usize>(entries: [T; N]) -> Result<Vec<T>, TryReserveError> {
+    let mut row = reserved_row(N)?;
+    row.extend(entries);
+    Ok(row)
+}
+
 /// Clear a rational row under one positive scale without trimming its degree.
 /// Only a nonrational representation permits a field fallback. Refusing the
 /// reference table or the integer output is a separate failure.

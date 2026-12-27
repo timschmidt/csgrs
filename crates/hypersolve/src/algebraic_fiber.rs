@@ -38,7 +38,7 @@ use crate::curve_resultant::{
     BivariatePolynomial, CurveResultantParameter, fiber_coefficient_polynomials,
 };
 use crate::integer_interpolation::{
-    rational_polynomial_inverse_modulo, rational_polynomial_product_modulo,
+    array_row, rational_polynomial_inverse_modulo, rational_polynomial_product_modulo,
     rational_polynomial_remainder_modulo, reserved_row,
 };
 use crate::ordered_field_roots::{
@@ -1548,59 +1548,56 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
     }
 
     /// Remove positive common rational content when the entire coefficient tuple admits it.
-    fn normalize_positive_scale(&mut self, coefficients: &mut [LocalFieldElement]) {
+    fn normalize_positive_scale(
+        &mut self,
+        coefficients: &mut [LocalFieldElement],
+    ) -> Result<(), Self::Error> {
         // Division-free remainders multiply every coefficient by a leading
         // coefficient at each elimination. Without removing that common
         // content the rational coefficients grow exponentially along the
         // sequence. Each fraction first takes primitive integer form, which
         // preserves its value; the numerators then share one positive
         // scale, which preserves every sign and root of the tuple.
-        let primitive = |values: &[Real]| -> Option<Vec<Real>> {
-            let rationals = values
-                .iter()
-                .map(Real::exact_rational_ref)
-                .collect::<Option<Vec<_>>>()?;
-            Some(
-                hyperreal::Rational::primitive_bigint_ratio(&rationals)
-                    .into_iter()
-                    .map(hyperreal::Rational::from_bigint)
-                    .map(Real::from)
-                    .collect(),
-            )
-        };
-        let mut normalized = Vec::with_capacity(coefficients.len());
+        use crate::integer_interpolation::sturm_primitive_row;
+        let mut normalized = reserved_row(coefficients.len())?;
         for element in coefficients.iter() {
             let Some(denominator) = &element.denominator else {
-                normalized.push(element.clone());
+                normalized.push(element.copy_coefficients()?);
                 continue;
             };
-            let joined = element
-                .numerator
-                .iter()
-                .chain(denominator)
-                .cloned()
-                .collect::<Vec<_>>();
-            let Some(mut joined) = primitive(&joined) else {
-                return;
+            let n = element.numerator.len();
+            let mut joined = reserved_row(
+                n.checked_add(denominator.len())
+                    .ok_or(LocalFieldError::StorageUnavailable)?,
+            )?;
+            joined.extend_from_slice(&element.numerator);
+            joined.extend_from_slice(denominator);
+            let Some(mut joined) = sturm_primitive_row(&joined)? else {
+                return Ok(());
             };
-            let denominator = joined.split_off(element.numerator.len());
+            let denominator = copy_row(&joined[n..])?;
+            joined.truncate(n);
             normalized.push(LocalFieldElement {
                 numerator: joined,
                 denominator: Some(denominator),
             });
         }
-        let numerators = normalized
+        let count = normalized
             .iter()
-            .flat_map(|element| element.numerator.iter().cloned())
-            .collect::<Vec<_>>();
+            .try_fold(0usize, |n, element| n.checked_add(element.numerator.len()))
+            .ok_or(LocalFieldError::StorageUnavailable)?;
+        let mut numerators = reserved_row(count)?;
+        for element in &normalized {
+            numerators.extend_from_slice(&element.numerator);
+        }
         if numerators
             .iter()
             .all(|value| value.zero_status() == ZeroKnowledge::Zero)
         {
-            return;
+            return Ok(());
         }
-        let Some(numerators) = primitive(&numerators) else {
-            return;
+        let Some(numerators) = sturm_primitive_row(&numerators)? else {
+            return Ok(());
         };
         let mut numerators = numerators.into_iter();
         for element in &mut normalized {
@@ -1610,7 +1607,10 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
                     .expect("one primitive coefficient per numerator coefficient");
             }
         }
-        coefficients.clone_from_slice(&normalized);
+        for (target, image) in coefficients.iter_mut().zip(normalized) {
+            *target = image;
+        }
+        Ok(())
     }
 
     /// Determine the sign at the selected root, refining its isolator as needed.
@@ -2066,7 +2066,7 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
         Err(error) => return diagonal_deflation_error_report(error, field.certainty),
     }
 
-    let diagonal_root = match fiber_row([Real::zero(), Real::one()])
+    let diagonal_root = match array_row([Real::zero(), Real::one()])
         .map_err(LocalFieldError::from)
         .and_then(|row| LocalFieldElement::from_polynomial(row, &field))
     {
@@ -2850,7 +2850,7 @@ fn local_image_coefficients(
             let mut coefficients = reserved_row(length)?;
             for (mut n, d) in numerator.into_iter().zip(denominator) {
                 n.negate();
-                let mut row = fiber_row([n, d])?;
+                let mut row = array_row([n, d])?;
                 trim_local_polynomial(&mut row, field)?;
                 coefficients.push(row);
             }
@@ -3027,14 +3027,6 @@ fn local_image_polynomial_is_structurally_zero(polynomial: &[LocalFieldElement])
         .all(local_field_element_is_structurally_zero)
 }
 
-/// Reserve a short coefficient row before moving its entries. Even
-/// constant and linear polynomials need storage in the local norm.
-fn fiber_row<T, const N: usize>(entries: [T; N]) -> Result<Vec<T>, TryReserveError> {
-    let mut row = reserved_row(N)?;
-    row.extend(entries);
-    Ok(row)
-}
-
 /// Copy a coefficient sequence without dropping explicit denominators.
 /// Reserve both the sequence and its nested polynomial rows fallibly.
 fn copy_local_polynomial(
@@ -3049,15 +3041,15 @@ fn copy_local_polynomial(
 
 /// Construct the one-coefficient zero in the image variable.
 fn local_image_polynomial_zero() -> Result<LocalImagePolynomial, TryReserveError> {
-    fiber_row([LocalFieldElement::constant(Real::zero())?])
+    array_row([LocalFieldElement::constant(Real::zero())?])
 }
 
 /// Construct the multiplicative identity as a constant of the current field.
 fn local_image_polynomial_one(
     field: &LocalAlgebraicField,
 ) -> Result<LocalImagePolynomial, LocalFieldError> {
-    Ok(fiber_row([LocalFieldElement::from_polynomial(
-        fiber_row([Real::one()])?,
+    Ok(array_row([LocalFieldElement::from_polynomial(
+        array_row([Real::one()])?,
         field,
     )?])?)
 }
@@ -3279,7 +3271,7 @@ fn local_polynomial_matrix_scalar_unit_elimination(
     let pivot_row = index / dimension;
     let pivot_column = index % dimension;
     let inverse = LocalFieldElement::from_polynomial(
-        fiber_row([(Real::one() / pivot).map_err(|_| LocalFieldError::Undecided)?])?,
+        array_row([(Real::one() / pivot).map_err(|_| LocalFieldError::Undecided)?])?,
         field,
     )?;
     // The caller already checked the enclosing square layout.
@@ -3319,7 +3311,7 @@ fn local_polynomial_matrix_scalar_unit_elimination(
     };
     Ok(Some(local_image_polynomial_scale(
         &determinant,
-        &LocalFieldElement::from_polynomial(fiber_row([scale])?, field)?,
+        &LocalFieldElement::from_polynomial(array_row([scale])?, field)?,
         field,
     )?))
 }
@@ -3401,10 +3393,10 @@ fn local_polynomial_matrix_characteristic(
         return Err(LocalFieldError::Undecided);
     }
     if dimension == 0 {
-        return Ok(fiber_row([local_image_polynomial_one(field)?])?);
+        return Ok(array_row([local_image_polynomial_one(field)?])?);
     }
     if dimension == 1 {
-        return Ok(fiber_row([
+        return Ok(array_row([
             local_image_polynomial_one(field)?,
             local_image_polynomial_negated(&entries[0])?,
         ])?);
@@ -3538,7 +3530,7 @@ fn primitive_local_image_coefficients(
     let mut rows = reserved_row(image.len())?;
     for coefficient in image {
         if coefficient.is_zero(field)? {
-            rows.push(fiber_row([Real::zero()])?);
+            rows.push(array_row([Real::zero()])?);
             continue;
         }
         if content.len() == 1 && content[0] == Real::one() {
@@ -4317,7 +4309,7 @@ fn local_sturm_sequence(
             return Ok(sequence);
         }
     }
-    let mut sequence = fiber_row([first, second])?;
+    let mut sequence = array_row([first, second])?;
     loop {
         let Some(last) = sequence.last() else {
             return Err(LocalFieldError::Undecided);
@@ -4593,7 +4585,7 @@ fn local_polynomial_clear_denominators(
         return Ok(polynomial);
     }
     let mut prefixes = reserved_row(polynomial.len() + 1)?;
-    prefixes.push(fiber_row([Real::one()])?);
+    prefixes.push(array_row([Real::one()])?);
     for coefficient in &polynomial {
         let previous = prefixes.last().ok_or(LocalFieldError::Undecided)?;
         let prefix = match &coefficient.denominator {
@@ -4602,7 +4594,7 @@ fn local_polynomial_clear_denominators(
         };
         prefixes.push(prefix);
     }
-    let mut suffix = fiber_row([Real::one()])?;
+    let mut suffix = array_row([Real::one()])?;
     for index in (0..polynomial.len()).rev() {
         let scale = field.multiply_polynomials(&prefixes[index], &suffix)?;
         let numerator = field.multiply_polynomials(&polynomial[index].numerator, &scale)?;
@@ -4717,7 +4709,7 @@ impl LocalFieldElement {
     /// Embed a scalar in the selected coefficient ring with unit denominator.
     fn constant(value: Real) -> Result<Self, TryReserveError> {
         Ok(Self {
-            numerator: fiber_row([value])?,
+            numerator: array_row([value])?,
             denominator: None,
         })
     }
@@ -5112,7 +5104,7 @@ impl LocalAlgebraicField {
     fn inverse_polynomial(&mut self, polynomial: &[Real]) -> Result<Vec<Real>, LocalFieldError> {
         if let [constant] = polynomial {
             let inverse = (Real::one() / constant).map_err(|_| LocalFieldError::Undecided)?;
-            return Ok(fiber_row([inverse])?);
+            return Ok(array_row([inverse])?);
         }
         if let Some((_, inverse)) = self
             .inverse_polynomials
@@ -5148,8 +5140,8 @@ impl LocalAlgebraicField {
             }
             let mut previous = copy_row(&modulus)?;
             let mut current = divide_for_proof(copy_row(polynomial)?, &modulus, strict)?.1;
-            let mut previous_coefficient = fiber_row([Real::zero()])?;
-            let mut current_coefficient = fiber_row([Real::one()])?;
+            let mut previous_coefficient = array_row([Real::zero()])?;
+            let mut current_coefficient = array_row([Real::one()])?;
             while !current.iter().all(strict_exact_zero_for_storage) {
                 // Scale the Euclidean row and its Bezout coefficient
                 // together. Retaining irrelevant rational contents here

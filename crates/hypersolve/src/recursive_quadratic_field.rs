@@ -685,16 +685,28 @@ impl RecursiveQuadraticValue {
     /// remain identical; existing scalar witnesses receive the same scale.
     /// If normalization is unavailable, every value stays unchanged,
     /// including its shared identity and cached scalar witness.
-    pub fn normalize_positive_scale(values: &mut [Self]) {
+    /// A refused reservation for coefficient rows, sharing tables or the
+    /// replacement tuple returns an error before any input is replaced.
+    /// Scalar arithmetic and shared node allocation remain infallible APIs.
+    pub fn normalize_positive_scale(
+        values: &mut [Self],
+    ) -> Result<(), std::collections::TryReserveError> {
+        use crate::integer_interpolation::reserved_row;
+        use crate::root_isolation::copy_row;
+        use std::collections::TryReserveError;
+
         /// Collect exact rational coefficients once per shared value node in traversal order.
         fn collect<'a>(
             value: &'a RecursiveQuadraticValue,
             coefficients: &mut Vec<&'a HyperRational>,
             visited: &mut std::collections::HashSet<usize>,
-        ) -> Option<()> {
-            if !visited.insert(Arc::as_ptr(&value.data) as usize) {
-                return Some(());
+        ) -> Result<bool, TryReserveError> {
+            let identity = Arc::as_ptr(&value.data) as usize;
+            if visited.contains(&identity) {
+                return Ok(true);
             }
+            visited.try_reserve(1)?;
+            visited.insert(identity);
             match value.data.as_ref() {
                 RecursiveQuadraticValueData::Base { expression, .. } => {
                     for polynomial in [
@@ -704,18 +716,24 @@ impl RecursiveQuadraticValue {
                         &expression.product,
                     ] {
                         for coefficient in polynomial.coefficients() {
-                            coefficients.push(coefficient.exact_rational_ref()?);
+                            let Some(rational) = coefficient.exact_rational_ref() else {
+                                return Ok(false);
+                            };
+                            coefficients.try_reserve(1)?;
+                            coefficients.push(rational);
                         }
                     }
                 }
                 RecursiveQuadraticValueData::Extension {
                     retained, radical, ..
                 } => {
-                    collect(retained, coefficients, visited)?;
-                    collect(radical, coefficients, visited)?;
+                    if collect(retained, coefficients, visited)? {
+                        return collect(radical, coefficients, visited);
+                    }
+                    return Ok(false);
                 }
             }
-            Some(())
+            Ok(true)
         }
 
         /// Rebuild each shared node once from normalized integer coefficients, rescaling any cached witness.
@@ -724,10 +742,10 @@ impl RecursiveQuadraticValue {
             coefficients: &mut impl Iterator<Item = num::BigInt>,
             scale: &Real,
             memo: &mut std::collections::HashMap<usize, RecursiveQuadraticValue>,
-        ) -> Option<RecursiveQuadraticValue> {
+        ) -> Result<RecursiveQuadraticValue, TryReserveError> {
             let identity = Arc::as_ptr(&value.data) as usize;
             if let Some(value) = memo.get(&identity) {
-                return Some(value.clone());
+                return Ok(value.clone());
             }
             // Reuse only an already known scalar projection. Its positive
             // rescaling preserves selected-root identity and refinements;
@@ -740,16 +758,20 @@ impl RecursiveQuadraticValue {
                 RecursiveQuadraticValueData::Base {
                     field, expression, ..
                 } => {
-                    let mut polynomial = |source: &DenseTensorPolynomial| {
-                        DenseTensorPolynomial::try_new(
-                            source.dimensions().to_vec(),
-                            coefficients
-                                .take(source.coefficients().len())
-                                .map(HyperRational::from_bigint)
-                                .map(Real::new)
-                                .collect(),
-                        )
-                    };
+                    let mut polynomial =
+                        |source: &DenseTensorPolynomial| -> Result<_, TryReserveError> {
+                            let dimensions = copy_row(source.dimensions())?;
+                            let count = source.coefficients().len();
+                            let mut row = reserved_row(count)?;
+                            row.extend(
+                                coefficients
+                                    .take(count)
+                                    .map(HyperRational::from_bigint)
+                                    .map(Real::new),
+                            );
+                            Ok(DenseTensorPolynomial::try_new(dimensions, row)
+                            .expect("one primitive integer per coefficient preserves the validated tensor shape"))
+                        };
                     // A scalar multiple preserves every existing source-
                     // quotient reduction; no new polynomial replay is needed.
                     RecursiveQuadraticValueData::Base {
@@ -778,42 +800,43 @@ impl RecursiveQuadraticValue {
             let result = RecursiveQuadraticValue {
                 data: Arc::new(data),
             };
+            memo.try_reserve(1)?;
             memo.insert(identity, result.clone());
-            Some(result)
+            Ok(result)
         }
 
-        let normalized = (|| {
-            let mut coefficients = Vec::new();
-            let mut visited = std::collections::HashSet::new();
-            for value in values.iter() {
-                collect(value, &mut coefficients, &mut visited)?;
+        let mut coefficients = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+        for value in values.iter() {
+            if !collect(value, &mut coefficients, &mut visited)? {
+                return Ok(());
             }
-            let normalized = HyperRational::primitive_bigint_ratio(&coefficients);
-            // A nonzero coefficient identifies the common scale. An unchanged
-            // tuple keeps every shared value and its retained scalar witness.
-            let (source, target) = coefficients
-                .iter()
-                .zip(&normalized)
-                .find(|(source, _)| !source.is_zero())?;
-            let target = HyperRational::from_bigint(target.clone());
-            if **source == target {
-                return None;
-            }
-            let scale = Real::new(target / *source);
-            let mut normalized = normalized.into_iter();
-            let mut memo = std::collections::HashMap::new();
-            let result = values
-                .iter()
-                .map(|value| rebuild(value, &mut normalized, &scale, &mut memo))
-                .collect::<Option<Vec<_>>>()?;
-            debug_assert!(normalized.next().is_none());
-            Some(result)
-        })();
-        // Optional normalization is atomic: unavailable coefficient payloads
-        // or a declined rebuild leave the original exact tuple untouched.
-        if let Some(normalized) = normalized {
-            values.clone_from_slice(&normalized);
         }
+        let mut normalized = Vec::new();
+        HyperRational::write_primitive_bigint_ratio(&coefficients, &mut normalized)?;
+        // A nonzero coefficient identifies the common scale. An unchanged
+        // tuple keeps every shared value and its retained scalar witness.
+        let Some((source, target)) = coefficients
+            .iter()
+            .zip(&normalized)
+            .find(|(source, _)| !source.is_zero())
+        else {
+            return Ok(());
+        };
+        let target = HyperRational::from_bigint(target.clone());
+        if **source == target {
+            return Ok(());
+        }
+        let scale = Real::new(target / *source);
+        let mut normalized = normalized.into_iter();
+        let mut memo = std::collections::HashMap::new();
+        let mut result = reserved_row(values.len())?;
+        for value in values.iter() {
+            result.push(rebuild(value, &mut normalized, &scale, &mut memo)?);
+        }
+        debug_assert!(normalized.next().is_none());
+        values.clone_from_slice(&result);
+        Ok(())
     }
 
     /// Embed four owned coefficient tensors in this selected base, reusing
@@ -2773,8 +2796,13 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
     }
 
     /// Remove common positive rational content from the coefficient vector when available.
-    fn normalize_positive_scale(&mut self, coefficients: &mut [RecursiveQuadraticValue]) {
-        RecursiveQuadraticValue::normalize_positive_scale(coefficients);
+    fn normalize_positive_scale(
+        &mut self,
+        coefficients: &mut [RecursiveQuadraticValue],
+    ) -> Result<(), Self::Error> {
+        RecursiveQuadraticValue::normalize_positive_scale(coefficients).map_err(|_| {
+            RecursiveQuadraticOrderedFieldError::Uncertain(UncertaintyReason::StorageUnavailable)
+        })
     }
 
     /// Translate a strict tower sign into an ordering, reporting uncertainty as an ordered-field error.

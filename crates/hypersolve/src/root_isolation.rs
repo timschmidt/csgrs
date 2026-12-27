@@ -2459,7 +2459,7 @@ fn should_refine_one_root_interval(
 }
 
 /// Copy an ascending row only after securing space for every coefficient.
-pub(crate) fn copy_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+pub(crate) fn copy_row<T: Clone>(polynomial: &[T]) -> Result<Vec<T>, TryReserveError> {
     let mut row = reserved_row(polynomial.len())?;
     row.extend_from_slice(polynomial);
     Ok(row)

@@ -1226,7 +1226,7 @@ fn normalize_positive_scale_removes_common_rational_content() {
         int_value(&field, [8, 0, 10, 0]),
     ];
     let original = values.clone();
-    RecursiveQuadraticValue::normalize_positive_scale(&mut values);
+    RecursiveQuadraticValue::normalize_positive_scale(&mut values).unwrap();
     assert_value(&values[0], &base_closed_form(2, 3, [2, 3, 0, -1]));
     assert_value(&values[1], &base_closed_form(2, 3, [4, 0, 5, 0]));
     // The common factor is positive: signs and ratios are preserved.
@@ -1250,17 +1250,17 @@ fn normalize_positive_scale_removes_common_rational_content() {
         int_value(&field, [3, 0, 0, 1]),
     ];
     let identities = primitive.clone();
-    RecursiveQuadraticValue::normalize_positive_scale(&mut primitive);
+    RecursiveQuadraticValue::normalize_positive_scale(&mut primitive).unwrap();
     for (value, identity) in primitive.iter().zip(identities) {
         assert!(value.shares_storage(&identity));
     }
     // An all-zero tuple and an irrational coefficient decline atomically.
     let mut zeros = vec![field.constant(Real::zero()).unwrap()];
-    RecursiveQuadraticValue::normalize_positive_scale(&mut zeros);
+    RecursiveQuadraticValue::normalize_positive_scale(&mut zeros).unwrap();
     assert!(zeros[0].is_coefficientwise_stored_zero());
     let irrational = base_value(&field, [root_of(5), real(2), real(0), real(0)]);
     let mut opaque = vec![irrational.clone(), int_value(&field, [2, 0, 0, 0])];
-    RecursiveQuadraticValue::normalize_positive_scale(&mut opaque);
+    RecursiveQuadraticValue::normalize_positive_scale(&mut opaque).unwrap();
     assert!(opaque[0].shares_storage(&irrational));
 }
 
@@ -1285,7 +1285,7 @@ fn normalize_positive_scale_rescales_towers_shared_values_and_witnesses() {
         shared.clone(),
         tower.first.constant(real(9)).unwrap(),
     ];
-    RecursiveQuadraticValue::normalize_positive_scale(&mut values);
+    RecursiveQuadraticValue::normalize_positive_scale(&mut values).unwrap();
     let expected = real(2) + root_of(2) * Tower::first_closed_form();
     assert!(values[0].cached_real_witness().is_some());
     assert_value(&values[0], &expected);

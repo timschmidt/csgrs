@@ -5257,7 +5257,9 @@ fn exact_nonrational_bernstein_interval_roots(
             Ok(value * scale)
         }
         /// Leave the coefficients unchanged. No common scale is extracted.
-        fn normalize_positive_scale(&mut self, _: &mut [Real]) {}
+        fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
+            Ok(())
+        }
         /// Require a strict sign for a decision that cannot be deferred.
         fn sign(&mut self, value: &Real) -> Result<Ordering, ()> {
             self.sign_if_separated(value)?.ok_or(())

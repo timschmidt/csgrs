@@ -383,8 +383,8 @@ impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
         self.inner.scale(a, b)
     }
     /// Delegate common positive scaling to the underlying context.
-    fn normalize_positive_scale(&mut self, v: &mut [Value]) {
-        self.inner.normalize_positive_scale(v);
+    fn normalize_positive_scale(&mut self, v: &mut [Value]) -> Result<(), Self::Error> {
+        self.inner.normalize_positive_scale(v)
     }
     /// Use the wrapped selected-field sign decision.
     fn sign(&mut self, v: &Value) -> Result<Ordering, Self::Error> {
@@ -839,7 +839,9 @@ impl OrderedFieldPolynomialContext<Real> for CountedRationalField {
         Ok(a * b)
     }
     /// Preserve the fixture’s original coefficient scale.
-    fn normalize_positive_scale(&mut self, _: &mut [Real]) {}
+    fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
+        Ok(())
+    }
     /// Charge one slot and compare the coefficient with zero.
     fn sign(&mut self, v: &Real) -> Result<Ordering, Self::Error> {
         self.tick()?;

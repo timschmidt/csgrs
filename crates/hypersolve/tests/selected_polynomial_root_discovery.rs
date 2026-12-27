@@ -783,8 +783,8 @@ impl<C, F: hypersolve::OrderedFieldPolynomialContext<C>>
         self.0.scale(value, scale)
     }
     /// Preserves the wrapped field’s positive normalization.
-    fn normalize_positive_scale(&mut self, values: &mut [C]) {
-        self.0.normalize_positive_scale(values);
+    fn normalize_positive_scale(&mut self, values: &mut [C]) -> Result<(), Self::Error> {
+        self.0.normalize_positive_scale(values)
     }
     /// Uses the wrapped authoritative sign decision.
     fn sign(&mut self, value: &C) -> Result<std::cmp::Ordering, Self::Error> {

@@ -7704,3 +7704,7 @@ fn refinement_selected_refusal() {
 /// Reject tuple, index and coefficient buffers during source joins and verify exact retries.
 #[path = "tensor_sign_storage/source_union.rs"]
 mod source_union;
+
+/// Exercise the checked rows of selected polynomial arithmetic and replay.
+#[path = "tensor_sign_storage/selected_rows.rs"]
+mod selected_rows;

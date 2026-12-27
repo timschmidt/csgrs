@@ -78,7 +78,9 @@ impl hypersolve::OrderedFieldPolynomialContext<Form> for Coefficients<'_> {
         self.sign(value).map(Some)
     }
     /// Preserve the coefficient values and their original scale.
-    fn normalize_positive_scale(&mut self, _: &mut [Form]) {}
+    fn normalize_positive_scale(&mut self, _: &mut [Form]) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 /// Linear combination of three retained real-coefficient source polynomials.

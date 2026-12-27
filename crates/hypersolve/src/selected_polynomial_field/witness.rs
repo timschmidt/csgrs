@@ -33,7 +33,7 @@ pub(super) fn represented(value: &SelectedPolynomialValue) -> Option<Real> {
 /// A candidate must satisfy the original lifted coefficients before it can
 /// replace the working monic relation. Missing witnesses or ordinary predicate
 /// uncertainty leave that relation intact. A work or storage refusal from
-/// equation replay propagates to the selector.
+/// candidate construction or equation replay propagates to the selector.
 pub(super) fn parent_image<C: SelectedAlgebraContext>(
     parent: &SelectedPolynomialField,
     defining: &[SelectedPolynomialValue],
@@ -45,9 +45,13 @@ pub(super) fn parent_image<C: SelectedAlgebraContext>(
     if !(2..=3).contains(&monic.len()) {
         return Ok(None);
     }
-    let Some(coefficients) = monic.iter().map(represented).collect::<Option<Vec<_>>>() else {
-        return Ok(None);
-    };
+    let mut coefficients = reserved_row(monic.len()).map_err(|_| StorageUnavailable)?;
+    for value in monic {
+        let Some(scalar) = represented(value) else {
+            return Ok(None);
+        };
+        coefficients.push(scalar);
+    }
     let mut source = AlgebraicRootRepresentation {
         constraint_index: 0,
         symbol: crate::SymbolId(0),
@@ -66,7 +70,10 @@ pub(super) fn parent_image<C: SelectedAlgebraContext>(
     };
     source.validation =
         crate::validate_algebraic_root_representation(&source, hyperlimit::PredicatePolicy::STRICT);
-    let Some(compact) = crate::compact_algebraic_root_low_degree_witness(&source) else {
+    let Some(compact) = crate::algebraic_tensor_image::selected_root_compaction(&source)
+        .transpose()
+        .map_err(|_| StorageUnavailable)?
+    else {
         return Ok(None);
     };
     let Some(value) = compact.exact_point_witness() else {

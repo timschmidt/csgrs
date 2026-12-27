@@ -2061,12 +2061,18 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
             let normalize = |point: &BezierRecursiveQuadraticProjectivePoint2| {
                 let mut coordinates = [point.x.clone(), point.y.clone(), point.denominator.clone()];
-                RecursiveQuadraticValue::normalize_positive_scale(&mut coordinates);
+                decided!(hypersolve::classification::coefficient_storage(
+                    RecursiveQuadraticValue::normalize_positive_scale(&mut coordinates)
+                ));
                 let [x, y, denominator] = coordinates;
-                BezierRecursiveQuadraticProjectivePoint2 { x, y, denominator }
+                Classification::Decided(BezierRecursiveQuadraticProjectivePoint2 {
+                    x,
+                    y,
+                    denominator,
+                })
             };
-            let first = normalize(first);
-            let second = normalize(second);
+            let first = decided!(normalize(first), Ok);
+            let second = decided!(normalize(second), Ok);
             let Some((common_denominator, q)) = (|| {
                 let common_denominator = first.denominator.multiply(&second.denominator)?;
                 let dx = second

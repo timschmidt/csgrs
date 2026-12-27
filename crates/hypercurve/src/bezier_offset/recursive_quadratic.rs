@@ -1950,12 +1950,15 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
         field: field.clone(),
         policy: *policy,
     };
-    let authority = Arc::new(BezierRecursivePolynomialParameterAuthority2::new(
-        field.clone(),
-        coefficients.to_vec(),
+    let authority = Arc::new(decided!(
+        BezierRecursivePolynomialParameterAuthority2::new(
+            field.clone(),
+            decided!(crate::storage::copy(coefficients), Ok),
+        ),
+        Ok
     ));
     let report = match isolate_ordered_field_polynomial_roots(
-        authority.coefficients.clone(),
+        decided!(crate::storage::copy(&authority.coefficients), Ok),
         bounds[0],
         bounds[1],
         OrderedFieldRootIsolationConfig {
@@ -2102,9 +2105,9 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
     if let Some(crossing) = strict_unit_crossing.as_ref()
         && crossing.leading_sign.is_none()
     {
-        let authority = Arc::new(BezierRecursivePolynomialParameterAuthority2::new(
-            field.clone(),
-            coefficients.clone(),
+        let authority = Arc::new(decided!(
+            BezierRecursivePolynomialParameterAuthority2::new(field.clone(), coefficients,),
+            Ok
         ));
         let parameter = BezierRecursiveProjectiveParameter2 {
             data: Arc::new(BezierRecursiveProjectiveParameterData2 {
