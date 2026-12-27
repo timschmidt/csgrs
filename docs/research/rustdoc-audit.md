@@ -64798,6 +64798,109 @@ Local evidence branch `rustdoc-sturm-boundaries-20261227` at
 `docs/evidence/2026-12-27-sturm-boundaries`
 (175 files, 1,285,054 bytes, digest `39dc61d58c46d3d4ffeb0c839fdf0428c0013da50cfff9b79174f30a9528e6f9`).
 
+## Source root multiplicity (27 December 2026)
+
+Hypercurve owns the connection between a selected parameter and
+the source equation. Reviewed P4, P6, P8–11, P14, P19–20 and
+P35–37 against `5a5604ecf` and the staged changes.
+
+- Read `crates/hypercurve/src/bezier_parameter/multiplicity.rs` and
+  `crates/hypercurve/src/bezier_parameter/conversion_tests/multiplicity.rs`
+  throughout. Reviewed the former batch classifier, coefficient
+  normalization, divisibility, strict GCD, retained Sturm sequence
+  and interval counts in `crates/hypercurve/src/bezier_parameter.rs`.
+  Updated all uses of the sequence count, including the sign filter
+  and the refusal test. The sequence supplies its own equation.
+- Traced the offset candidate batch through
+  `crates/hypercurve/src/bezier_offset/parallel.rs` and the filtering
+  of finite domains in `crates/hypercurve/src/bezier_split.rs`.
+  Checked conic substitution in
+  `crates/hypercurve/src/rational_bezier_general/intersections.rs`
+  and singleton evidence in
+  `crates/hypercurve/src/rational_bezier_general.rs`. Checked the
+  derivative, GCD and endpoint dependencies in
+  `crates/hypersolve/src/bivariate_arithmetic.rs`,
+  `crates/hypersolve/src/curve_resultant.rs` and
+  `crates/hypersolve/src/root_isolation.rs`. These caller and
+  dependency reads cover the relevant paths only.
+- On both policies the parent marked the positive root of 2t² − 1
+  simple in its square. Both positive roots of (2t² − 1)(8t² − 1)
+  also came back simple after multiplying by 2t² − 1. In the
+  second case only the smaller root remains simple. Both failures
+  now have regression tests, including reversals, cached reuse,
+  unrelated roots in the same bracket and a strict retry.
+- The archived generator assigned orders one through three to
+  each positive root of the four factors nt² − 1 for n in
+  {7, 5, 3, 2}. With and without t²(t − 1), the 81 assignments
+  under two policies gave 324 cases. Each checked a full batch,
+  three roots in a different order and the original selector.
+  Separately, the two positive roots of 6t⁴ − 5t² + 1 kept
+  their orders after reversal, a negative affine scale and a
+  fractional linear map. Both cold and certified simple selections
+  distinguished their mapped equation from its square through
+  strict, approximate and strict queries.
+- The selected carrier Q must be common to the algebraic batch
+  and divide the source P. Equal degree then gives proportionality.
+  When P = tᵏQ with Q(0) proved nonzero, a coefficient shift
+  suffices. A complete rational deflation ending at Q gives each
+  removed root's order by the degree drop. Duplicate or missing
+  scalars can defeat that proof. Discard the provisional results,
+  verify divisibility and use gcd(Q, P′) to locate exactly the
+  roots repeated in P. A different root of P′ in the same bracket
+  is irrelevant. Keep the carrier's simplicity cache unchanged.
+- The release probe aborted on four refusals at 96, 192, 144 and
+  336 bytes. A checked derivative, borrowed terminal GCD and
+  checked source scratch leave three matching requests across
+  the four layouts. Each refused call reported storage exhaustion
+  and succeeded on exact retry. The shifted cubic needs no copy.
+  One deliberate skip beyond each layout trips the unused-fault
+  assertion. Separate tests interrupt the classification vector
+  and all five replay rows. Scalar internals and shared owners
+  remain outside these row guarantees.
+- All 32 ordinary comparisons agreed on outcomes and tracked
+  refinement and promotion usage. Hyperlimit counts agreed on 28.
+  Five-root replay used three structural sign calls instead of
+  two. The full arithmetic traces agreed on four, with the other
+  paths changing derivative or division work. The [cost record](feature-tradeoffs.md#source-root-multiplicity-27-december-2026)
+  includes both earlier implementations and the matched batch runs.
+- Native all-feature validation passed 31 focused tests and a
+  broader 390-test selection, plus 169 tests in eight
+  integration binaries and 19 doctests. The intersection tests
+  included all 64 policy, traversal, chart and operand orders for
+  the retained fillet and finite parallel in
+  `crates/hypercurve/tests/hypercurve_curve_intersection.rs`.
+  The first doctest attempt
+  overlapped a rebuild and reported a missing library. Retrying
+  with the compiled artifact passed. Formatting, all-feature
+  all-target Hypercurve Clippy and checking through Hyperpath,
+  Hyperbrep and csgrs passed. The root manifest retained the
+  unused dependency warnings for `csgrs-wasm-docs` and
+  `doc-image-embed`. Rust 1.95 passed 29 selected tests and
+  WASI passed 31. Full CI remains waived.
+- Expanded tests matched documented names on native (3,400),
+  Rust 1.95 (3,302) and WASI (3,395). Removing each new test
+  comment separately exposed just that test. The field and source
+  inventories caught an undocumented tuple payload. Checked its
+  rendered explanation and repeated the omission in each inventory
+  after repair. All 3,461 ordinary and 3,483 test fields passed.
+  The ordinary inventory counted 13,101 documented declarations,
+  314 named exports and 177 implementation members. The test
+  build covered 112 files absent from ordinary output. Checked
+  derived methods and links on 604 public, 4,125 private and
+  5,179 test pages.
+- The repository scan counted 1,246 documented block locals.
+  Of 102,849 parsed declarations, 101,062 had literal comments,
+  1,784 used inner documentation and three included a README.
+  Refreshed 40 lexical interval candidates. The 115 integration
+  review hashes matched current files. The scope snapshot covers
+  5,237 indexed paths, 3,512 Rust files and 78 Cargo manifests.
+  These counts do not establish complete semantic review.
+
+Local evidence branch `rustdoc-root-multiplicity-20261227` at
+`702a74cc3885a0c7faeb3fd9085cb9d4c77f9e55` retains
+`docs/evidence/2026-12-27-root-multiplicity`
+(187 files, 2,344,072 bytes, digest `b0dcffcd5e8c5ef2930a0c2da08d548fe77fffa5e5dc3cf3b2c3b9b1cb57e33c`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64823,12 +64926,13 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [Sturm partitions and crossing incidence](#sturm-partitions-and-crossing-incidence-27-december-2026)
-into `simple_root_classifications`. Verify source correspondence
-and multiplicity across a whole batch before sharing divisibility
-evidence. Check allocation of shared root owners, denominator
-clearing and pending cells in nonrational and square-free
-Bernstein isolation.
+Follow [source root multiplicity](#source-root-multiplicity-27-december-2026)
+into allocation of shared root owners and the lifetime of the
+simplicity witness across chart changes and strict retries.
+Check denominator clearing, pending cells and the simple-root
+certificate in nonrational and square-free Bernstein isolation.
+Measure the generic GCD on restricted batches with symbolic
+coefficients and omitted represented roots.
 Measure the small-degree conversion path with checked
 storage and work polling intact. Check when an unchanged exact hull
 can safely avoid repeated subdivision without losing a work receipt.

@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Source root multiplicity (27 December 2026)
+
+**Keep the source check and reuse complete deflation.** On
+`5a5604ecf`, a simple root of Q was reported simple in Q².
+The [audit](rustdoc-audit.md#source-root-multiplicity-27-december-2026)
+also reproduced four allocation aborts. The revised classifier
+reuses a carrier proof only when multiplicities agree. When Q
+divides P but its orders may differ, count roots of gcd(Q, P′)
+in the retained brackets. The same computation serves the batch.
+
+The release probe classified already isolated parameters on CPU
+15. Each of eight pairs alternated execution order. The time
+column gives the median paired change in run medians, with 101
+samples of nine complete calls per run. The calling thread counts
+allocation requests and the full new size on resize. The mixed
+case uses (2t² − 1)²(8t² − 1). The five-root case uses
+t(t − 1)(2t − 1)²(8t² − 8t + 1).
+
+| Batch under STRICT | Requests before → after | Bytes before → after | Time |
+| --- | ---: | ---: | ---: |
+| No roots | 1 → 0 | 96 → 0 | −84.73% |
+| Positive root of 2t² − 1 | 2 → 1 | 98 → 2 | −50.60% |
+| Roots of t(2t² − 1) | 3 → 2 | 340 → 148 | −47.06% |
+| Endpoints of t(t − 1) | 2 → 2 | 100 → 100 | +1.36% |
+| Five roots | 38 → 17 | 2,186 → 1,466 | −7.24% |
+| Mixed | 43 → 41 | 2,148 → 1,716 | −13.65% |
+| Mixed with additional factor t | 44 → 42 | 2,582 → 2,054 | −17.88% |
+
+The first version used a GCD after every degree drop. It took
+about eleven times the parent time on t(2t² − 1). A coefficient
+shift plus proof that Q(0) is nonzero suffices there. Replaying
+rational factors but still evaluating P′ at each scalar cost
++64.23% on five roots. Using the degree drops directly removed
+that duplication. Under `APPROXIMATE_512`, five roots took 7.61%
+less time, with 16 requests for 1,290 bytes. Endpoints alone
+took 0.99% longer. Recheck partial batches with expensive symbolic
+coefficients at the next review. The development probe grew from
+4,970,792 to 4,971,952 bytes. The comparison excludes isolation,
+peak memory, shipped binaries and end-to-end contact timings.
+
 ### Sturm partitions and crossing incidence (27 December 2026)
 
 **Keep the checked partition and the proof of incidence.**

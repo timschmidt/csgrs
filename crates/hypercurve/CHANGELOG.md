@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Bézier contact classification checks multiplicity in the source
+  equation. A root that is simple in a retained factor can be
+  repeated in the source. Refusal of a derivative, divisibility
+  or repeated-root proof row now blocks the batch.
 - Bézier crossing tests reject a different root in the same bracket.
   Closed-interval isolation reports undecided boundary order and
   stops on refused Sturm partitions, root buffers or coefficient

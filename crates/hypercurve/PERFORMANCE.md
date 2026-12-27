@@ -5108,6 +5108,18 @@ AddressSanitizer region-Boolean replay completed all 2,509 executions at 5,894
 coverage points and 19,157 feature edges with no finding; LeakSanitizer alone
 remained disabled under ptrace.
 
+### Batch root multiplicity
+
+After isolation, the batch classifier can reuse a retained
+simplicity proof for the original equation. If the caller supplies
+a factor, the classifier first checks whether deflation preserved
+multiplicities. A complete rational replay also gives the orders
+of the removed roots. Otherwise a shared GCD with the source
+derivative separates repeated from simple selected roots.
+The [measurements](../../docs/research/feature-tradeoffs.md#source-root-multiplicity-27-december-2026)
+cover classification of already isolated parameters, with
+isolation and crossing tests timed separately below.
+
 ### Sturm partitions and crossing checks
 
 The isolator borrows sorted boundaries and stores both endpoint
