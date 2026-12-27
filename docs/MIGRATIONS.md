@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Bivariate specialization and finite fibers (2026-12-27)
+
+Handle the `Result<Vec<Real>, TryReserveError>` from three functions in
+`hypersolve::bivariate_arithmetic`. For a grid representing
+`P(x, y) = Σ a[i][j] xⁱ yʲ`, each result lists coefficients in ascending
+order, including stored high zeros.
+
+| Call | Polynomial returned | Number of coefficients |
+| --- | --- | --- |
+| `bivariate_specialize_first(&p, &x)` | `P(x, Y)` | Longest row length, or zero for an empty grid |
+| `bivariate_specialize_second(&p, &y)` | `P(X, y)` | Stored row count |
+| `bivariate_second_parameter_coefficient(&p, j)` | Coefficient of `Yʲ` in `P(X, Y)` | Stored row count |
+
+Missing entries contribute zero. Propagate a refused output allocation
+before using the row. The source remains available for retry.
+
+Remove match arms for `BivariateTopologyError::RepeatedComponent` and
+`BivariateTopologyError::BoundaryComponent`. Read the defining exponents
+from `repeated_factorization()` when reduction was required. Horizontal
+boundary branches appear in the closed fibers and slabs. A point query
+on a whole vertical interval still returns `VerticalComponent`. Use
+`vertical_components()` for those intervals.
+
 ## Polynomial derivatives and rational tangents (2026-12-27)
 
 Handle the `Result<Vec<Real>, TryReserveError>` returned by

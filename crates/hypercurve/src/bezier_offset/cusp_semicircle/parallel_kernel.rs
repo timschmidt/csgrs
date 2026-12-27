@@ -3405,33 +3405,27 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "shared-real-cusp-witness",
             );
         }
+        // A shared witness fixes the first parameter. Preserve the second
+        // axis in a single row, including for both parts of a radical.
         let reduce_bivariate = |polynomial: BivariatePolynomial| {
             if let Some(witness) = shared_cusp_witness.as_ref() {
-                Ok(Classification::Decided(BivariatePolynomial::new(vec![
-                    bivariate_specialize_first(&polynomial, witness),
-                ])))
+                let row = decided!(
+                    coefficient_storage(bivariate_specialize_first(&polynomial, witness)),
+                    Ok
+                );
+                Ok(crate::storage::singleton(row).map(BivariatePolynomial::new))
             } else {
                 reduce_algebraic_cusp_bivariate(polynomial, self.cusp_parameter(), policy)
             }
         };
-        let reduce_expression = |expression: BezierAlgebraicCuspTwoTermExpression2| {
-            if let Some(witness) = shared_cusp_witness.as_ref() {
+        let reduce_expression =
+            |expression: BezierAlgebraicCuspTwoTermExpression2| -> CurveResult<_> {
+                let rational = decided!(reduce_bivariate(expression.rational)?, Ok);
+                let radical = decided!(reduce_bivariate(expression.radical)?, Ok);
                 Ok(Classification::Decided(
-                    BezierAlgebraicCuspTwoTermExpression2 {
-                        rational: BivariatePolynomial::new(vec![bivariate_specialize_first(
-                            &expression.rational,
-                            witness,
-                        )]),
-                        radical: BivariatePolynomial::new(vec![bivariate_specialize_first(
-                            &expression.radical,
-                            witness,
-                        )]),
-                    },
+                    BezierAlgebraicCuspTwoTermExpression2 { rational, radical },
                 ))
-            } else {
-                reduce_algebraic_cusp_radical_expression(expression, self.cusp_parameter(), policy)
-            }
-        };
+            };
         let incidence = decided!(reduce_bivariate(system.incidence)?, Ok);
         let circle = decided!(reduce_expression(system.circle)?, Ok);
         let selected_half_plane = decided!(reduce_expression(system.selected_half_plane)?, Ok);

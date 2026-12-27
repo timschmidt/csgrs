@@ -432,8 +432,9 @@ fn lower_degree_remainder_retries_ragged_grid_storage() {
 }
 
 /// Unit offsets of translated parabolas have disjoint x ranges
-/// `[−1,3]` and `[9,13]`. Refusing the affine hull of either source must
-/// prevent both root projection and a successful empty result.
+/// `[−1,3]` and `[9,13]`. In either order, refuse the three-scalar
+/// differential workspace and then the three-point affine hull of
+/// the homogeneous source. Only a completed retry can prove separation.
 #[test]
 fn parallel_pair_bounds_require_both_hulls() {
     for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -451,15 +452,17 @@ fn parallel_pair_bounds_require_both_hulls() {
             };
             first.source_power_basis().unwrap();
             second.source_power_basis().unwrap();
-            let query = || {
-                parallel_pair_equation_system_with_tangent_fields(a, b, None, None, true, &ctx)
-                    .unwrap()
-            };
+            let query =
+                || parallel_pair_equation_system_with_tangent_fields(a, b, None, None, true, &ctx);
             assert!(matches!(
-                crate::storage::with_refused_workspace(3, 0, query),
+                crate::storage::refuse_workspace_for::<Real, _>(3, query),
+                Err(CurveError::StorageUnavailable)
+            ));
+            assert!(matches!(
+                crate::storage::refuse_workspace_for::<crate::Point2, _>(3, query).unwrap(),
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
             ));
-            assert!(matches!(query(), Classification::Decided(None)));
+            assert!(matches!(query().unwrap(), Classification::Decided(None)));
         }
     }
 }

@@ -100,7 +100,7 @@ pub fn check(data: &[u8]) {
                 field.sign(&value).unwrap() == Ordering::Equal
             })
             .unwrap();
-        let p = bivariate_specialize_first(&residual, root);
+        let p = bivariate_specialize_first(&residual, root).unwrap();
         let sturm =
             UnivariateSturmSequence::from_coefficients(&p, PredicatePolicy::STRICT).unwrap();
         let lower_root = Real::eval_poly(&p, &domain.second[0]).definitely_zero();

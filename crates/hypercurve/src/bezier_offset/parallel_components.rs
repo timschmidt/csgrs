@@ -153,13 +153,19 @@ pub(super) fn project_parallel_intersection_system(
 /// Decide whether the three sample fibers justify trying component extraction early.
 /// A shared factor can specialize to a unit, so a negative answer cannot exclude
 /// an overlap. An inconclusive GCD or a pair of zero fibers keeps the search open.
-/// A refused modular proof row stops before exact fallback or the next sample.
+/// A refused specialization or modular proof stops before exact fallback or the next sample.
 pub(super) fn sampled_fibers_suggest_component(
     [first_equation, second_equation]: [&BivariatePolynomial; 2],
 ) -> Classification<bool> {
     for retained_value in [Real::from(2_i8), Real::from(3_i8), Real::from(5_i8)] {
-        let first = bivariate_specialize_first(first_equation, &retained_value);
-        let second = bivariate_specialize_first(second_equation, &retained_value);
+        let first = decided!(coefficient_storage(bivariate_specialize_first(
+            first_equation,
+            &retained_value
+        )));
+        let second = decided!(coefficient_storage(bivariate_specialize_first(
+            second_equation,
+            &retained_value
+        )));
         // A modular gcd certifies coprimality cheaply. When it instead finds
         // a likely common factor, this conservative filter may answer "may
         // have a component" without the exact chain, whose rational
@@ -970,10 +976,16 @@ impl BezierParameterComponentOverlap2 {
         if let BezierParameter2::Exact(parameter) = parameter {
             let coefficients = match retained_parameter {
                 CurveResultantParameter::First => {
-                    bivariate_specialize_first(&self.support, parameter)
+                    decided!(
+                        coefficient_storage(bivariate_specialize_first(&self.support, parameter)),
+                        Ok
+                    )
                 }
                 CurveResultantParameter::Second => {
-                    bivariate_specialize_second(&self.support, parameter)
+                    decided!(
+                        coefficient_storage(bivariate_specialize_second(&self.support, parameter)),
+                        Ok
+                    )
                 }
             };
             let roots = match polynomial_unit_interval_roots(&coefficients, policy)? {
@@ -1608,7 +1620,8 @@ pub(super) fn bivariate_parameter_box_strict_sign(
 /// two vertical faces and the second has opposite signs on the horizontal
 /// faces. Swapping the equations is equivalent. This is only an existence
 /// certificate; its caller is responsible for associating the zero with an
-/// isolated pair of resultant roots.
+/// isolated pair of resultant roots. A refused face row returns a
+/// storage error before trying the other orientation.
 pub(super) fn bivariate_unit_square_has_poincare_miranda_root(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -1618,22 +1631,22 @@ pub(super) fn bivariate_unit_square_has_poincare_miranda_root(
     let one = Real::one();
     for (vertical, horizontal) in [(first, second), (second, first)] {
         let left = univariate_unit_interval_strict_bernstein_sign(
-            &bivariate_specialize_first(vertical, &zero),
+            &bivariate_specialize_first(vertical, &zero)?,
             policy,
         )?;
         let right = univariate_unit_interval_strict_bernstein_sign(
-            &bivariate_specialize_first(vertical, &one),
+            &bivariate_specialize_first(vertical, &one)?,
             policy,
         )?;
         if !strict_signs_are_opposite(left, right) {
             continue;
         }
         let bottom = univariate_unit_interval_strict_bernstein_sign(
-            &bivariate_specialize_second(horizontal, &zero),
+            &bivariate_specialize_second(horizontal, &zero)?,
             policy,
         )?;
         let top = univariate_unit_interval_strict_bernstein_sign(
-            &bivariate_specialize_second(horizontal, &one),
+            &bivariate_specialize_second(horizontal, &one)?,
             policy,
         )?;
         if strict_signs_are_opposite(bottom, top) {
@@ -1648,6 +1661,7 @@ pub(super) fn bivariate_unit_square_has_poincare_miranda_root(
 /// transformed midpoint Jacobian a scalar multiple of the identity. A nonzero
 /// determinant preserves the common-zero set. Success still requires opposing
 /// strict face signs. Finite refinement need not produce such a box.
+/// A refused derivative grid or midpoint row aborts the certificate.
 pub(super) fn bivariate_unit_square_has_preconditioned_poincare_miranda_root(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -1657,25 +1671,17 @@ pub(super) fn bivariate_unit_square_has_preconditioned_poincare_miranda_root(
         return Ok(true);
     }
     let half = (Real::one() / Real::from(2_i8))?;
-    let evaluate_midpoint = |polynomial: &BivariatePolynomial| {
-        Real::eval_poly(&bivariate_specialize_first(polynomial, &half), &half)
+    let evaluate_midpoint = |polynomial: &BivariatePolynomial, axis| -> CurveResult<Real> {
+        let derivative = polynomial.partial_derivative(axis)?;
+        Ok(Real::eval_poly(
+            &bivariate_specialize_first(&derivative, &half)?,
+            &half,
+        ))
     };
-    let first_first = evaluate_midpoint(&bivariate_parameter_derivative(
-        first,
-        CurveResultantParameter::First,
-    ));
-    let first_second = evaluate_midpoint(&bivariate_parameter_derivative(
-        first,
-        CurveResultantParameter::Second,
-    ));
-    let second_first = evaluate_midpoint(&bivariate_parameter_derivative(
-        second,
-        CurveResultantParameter::First,
-    ));
-    let second_second = evaluate_midpoint(&bivariate_parameter_derivative(
-        second,
-        CurveResultantParameter::Second,
-    ));
+    let first_first = evaluate_midpoint(first, CurveResultantParameter::First)?;
+    let first_second = evaluate_midpoint(first, CurveResultantParameter::Second)?;
+    let second_first = evaluate_midpoint(second, CurveResultantParameter::First)?;
+    let second_second = evaluate_midpoint(second, CurveResultantParameter::Second)?;
     let determinant = &first_first * &second_second - &first_second * &second_first;
     if !matches!(
         real_sign(&determinant, policy),
@@ -2494,7 +2500,10 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<Option<ParameterComponentEvidence2>>> {
     let start_roots = match polynomial_unit_interval_roots(
-        &bivariate_specialize_first(component, &Real::zero()),
+        &decided!(
+            coefficient_storage(bivariate_specialize_first(component, &Real::zero())),
+            Ok
+        ),
         policy,
     )? {
         Classification::Decided(Some(roots)) if !roots.is_empty() => roots,
@@ -2503,7 +2512,10 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
     };
     let branch_count = start_roots.len();
     let end_roots = match polynomial_unit_interval_roots(
-        &bivariate_specialize_first(component, &Real::one()),
+        &decided!(
+            coefficient_storage(bivariate_specialize_first(component, &Real::one())),
+            Ok
+        ),
         policy,
     )? {
         Classification::Decided(Some(roots)) if roots.len() == branch_count => roots,
@@ -2535,7 +2547,10 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
 
     for boundary_value in [Real::zero(), Real::one()] {
         let roots = match polynomial_unit_interval_roots(
-            &bivariate_specialize_second(component, &boundary_value),
+            &decided!(
+                coefficient_storage(bivariate_specialize_second(component, &boundary_value)),
+                Ok
+            ),
             policy,
         )? {
             Classification::Decided(Some(roots)) => roots,
@@ -2630,7 +2645,10 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
                 Ok
             );
             let sample_roots = match polynomial_unit_interval_roots(
-                &bivariate_specialize_first(component, &retained_sample),
+                &decided!(
+                    coefficient_storage(bivariate_specialize_first(component, &retained_sample)),
+                    Ok
+                ),
                 policy,
             )? {
                 Classification::Decided(Some(roots)) if roots.len() == branch_count => roots,
@@ -2710,8 +2728,14 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
 ) -> CurveResult<Classification<Option<ParameterComponentEvidence2>>> {
     for boundary in [Real::zero(), Real::one()] {
         for specialized in [
-            bivariate_specialize_first(component, &boundary),
-            bivariate_specialize_second(component, &boundary),
+            decided!(
+                coefficient_storage(bivariate_specialize_first(component, &boundary)),
+                Ok
+            ),
+            decided!(
+                coefficient_storage(bivariate_specialize_second(component, &boundary)),
+                Ok
+            ),
         ] {
             match polynomial_coefficients_are_identically_zero(&specialized, policy) {
                 Classification::Decided(true) => return Ok(Classification::Decided(None)),
@@ -2837,7 +2861,10 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
     }
     for retained_boundary in [Real::zero(), Real::one()] {
         let roots = match polynomial_unit_interval_roots(
-            &bivariate_specialize_first(component, &retained_boundary),
+            &decided!(
+                coefficient_storage(bivariate_specialize_first(component, &retained_boundary)),
+                Ok
+            ),
             policy,
         )? {
             Classification::Decided(Some(roots)) => roots,
@@ -2866,7 +2893,10 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
     }
     for lifted_boundary in [Real::zero(), Real::one()] {
         let roots = match polynomial_unit_interval_roots(
-            &bivariate_specialize_second(component, &lifted_boundary),
+            &decided!(
+                coefficient_storage(bivariate_specialize_second(component, &lifted_boundary)),
+                Ok
+            ),
             policy,
         )? {
             Classification::Decided(Some(roots)) => roots,
@@ -3352,7 +3382,10 @@ pub(super) fn implicit_parameter_fiber_root_count(
 ) -> CurveResult<Classification<Option<usize>>> {
     if let BezierParameter2::Exact(retained_parameter) = retained_parameter {
         let roots = match polynomial_unit_interval_roots(
-            &bivariate_specialize_first(component, retained_parameter),
+            &decided!(
+                coefficient_storage(bivariate_specialize_first(component, retained_parameter)),
+                Ok
+            ),
             policy,
         )? {
             Classification::Decided(Some(roots)) => roots,
@@ -3582,7 +3615,10 @@ pub(super) fn implicit_parameter_fiber_side(
     for neighborhood in neighborhoods {
         for lifted_boundary in [&neighborhood.lower, &neighborhood.upper] {
             match polynomial_is_rootless_on_open_parameter_range(
-                &bivariate_specialize_second(component, lifted_boundary),
+                &decided!(
+                    coefficient_storage(bivariate_specialize_second(component, lifted_boundary)),
+                    Ok
+                ),
                 range_start,
                 range_end,
                 policy,
@@ -3606,7 +3642,10 @@ pub(super) fn implicit_parameter_fiber_side(
     }
 
     let roots = match polynomial_unit_interval_roots(
-        &bivariate_specialize_first(component, sample),
+        &decided!(
+            coefficient_storage(bivariate_specialize_first(component, sample)),
+            Ok
+        ),
         policy,
     )? {
         Classification::Decided(Some(roots)) => roots,
@@ -3864,7 +3903,10 @@ pub(super) fn parameter_component_point_root_rank(
     }
     if let BezierParameter2::Exact(retained_parameter) = &point.parallel_parameter {
         let roots = match polynomial_unit_interval_roots(
-            &bivariate_specialize_first(component, retained_parameter),
+            &decided!(
+                coefficient_storage(bivariate_specialize_first(component, retained_parameter)),
+                Ok
+            ),
             policy,
         )? {
             Classification::Decided(Some(roots)) if roots.len() == branch_count => roots,

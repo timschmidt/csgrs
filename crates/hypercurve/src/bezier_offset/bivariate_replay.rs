@@ -1186,7 +1186,13 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
     match (first_parameter, second_parameter) {
         (BezierParameter2::Exact(first), BezierParameter2::Exact(second)) => {
             match real_sign(
-                &Real::eval_poly(&bivariate_specialize_first(polynomial, first), second),
+                &Real::eval_poly(
+                    &decided!(
+                        coefficient_storage(bivariate_specialize_first(polynomial, first)),
+                        Ok
+                    ),
+                    second,
+                ),
                 policy,
             ) {
                 Some(sign) => Ok(Classification::Decided(sign)),
@@ -1194,12 +1200,18 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
             }
         }
         (BezierParameter2::Exact(first), second) => signed_coefficients_at_parameter(
-            &bivariate_specialize_first(polynomial, first),
+            &decided!(
+                coefficient_storage(bivariate_specialize_first(polynomial, first)),
+                Ok
+            ),
             second,
             policy,
         ),
         (first, BezierParameter2::Exact(second)) => signed_coefficients_at_parameter(
-            &bivariate_specialize_second(polynomial, second),
+            &decided!(
+                coefficient_storage(bivariate_specialize_second(polynomial, second)),
+                Ok
+            ),
             first,
             policy,
         ),

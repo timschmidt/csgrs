@@ -32,6 +32,7 @@ use crate::algebraic::{
     evaluate_polynomial_at_algebraic_root, strict_root_payload_validity,
     validate_algebraic_root_representation,
 };
+use crate::bivariate_arithmetic::trim_structural_leading_zeros;
 use crate::classification::UncertaintyReason;
 use crate::curve_resultant::{
     BivariatePolynomial, CurveResultantParameter, fiber_coefficient_polynomials,
@@ -5006,19 +5007,6 @@ fn replay_local_algebraic_field_selection(
         Some(false) => Err(LocalFieldError::InvalidEvidence),
         None => Err(LocalFieldError::Undecided),
     }
-}
-
-/// Drops structurally zero leading coefficients, keeping the constant term.
-/// They carry no value, and the local field's reduced-form invariant and
-/// sign cache keys require a canonical degree.
-fn trim_structural_leading_zeros(polynomial: &[Real]) -> &[Real] {
-    let zeros = polynomial
-        .iter()
-        .skip(1)
-        .rev()
-        .take_while(|coefficient| coefficient.zero_status() == ZeroKnowledge::Zero)
-        .count();
-    &polynomial[..polynomial.len() - zeros]
 }
 
 impl LocalAlgebraicField {

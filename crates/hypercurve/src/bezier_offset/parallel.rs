@@ -2011,7 +2011,12 @@ impl BezierParallel2 {
                     match candidate {
                         BezierParameter2::Exact(candidate) => {
                             match signed_coefficients_at_parameter(
-                                &bivariate_specialize_second(incidence, &candidate),
+                                &decided!(
+                                    coefficient_storage(bivariate_specialize_second(
+                                        incidence, &candidate
+                                    )),
+                                    Ok
+                                ),
                                 &retained_parameter,
                                 policy,
                             )? {
@@ -2243,10 +2248,20 @@ impl BezierParallel2 {
         direction: Option<BezierParameterRayDirection2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierSelectedParallelNormalPositiveProjection2>> {
-        let center_speed_squared =
-            bivariate_specialize_second(&system.center_speed_squared, &Real::zero());
-        let candidate_speed_squared =
-            bivariate_specialize_first(&system.candidate_speed_squared, &Real::zero());
+        let center_speed_squared = decided!(
+            coefficient_storage(bivariate_specialize_second(
+                &system.center_speed_squared,
+                &Real::zero()
+            )),
+            Ok
+        );
+        let candidate_speed_squared = decided!(
+            coefficient_storage(bivariate_specialize_first(
+                &system.candidate_speed_squared,
+                &Real::zero()
+            )),
+            Ok
+        );
         if system.center_speed_squared
             == bivariate_outer_product(&center_speed_squared, &[Real::one()])?
             && system.candidate_speed_squared
@@ -3736,12 +3751,24 @@ impl BezierParallel2 {
                 Classification::Decided(Some(candidate_speed)),
             ) = (
                 positive_polynomial_speed_at(
-                    &bivariate_specialize_second(&center_speed_squared, &Real::zero()),
+                    &decided!(
+                        coefficient_storage(bivariate_specialize_second(
+                            &center_speed_squared,
+                            &Real::zero()
+                        )),
+                        Ok
+                    ),
                     &center_scalar,
                     policy,
                 )?,
                 positive_polynomial_speed_at(
-                    &bivariate_specialize_first(&candidate_speed_squared, &Real::zero()),
+                    &decided!(
+                        coefficient_storage(bivariate_specialize_first(
+                            &candidate_speed_squared,
+                            &Real::zero()
+                        )),
+                        Ok
+                    ),
                     isolation_range.start(),
                     policy,
                 )?,

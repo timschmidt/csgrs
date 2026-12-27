@@ -2396,7 +2396,7 @@ fn fiber_specialization_retains_native_quadratic_root_certificates() {
         let dense =
             DenseTensorPolynomial::try_new(vec![3, 3], rows.into_iter().flatten().collect())
                 .unwrap();
-        let second_fiber = bivariate_specialize_second(&bivariate, &parameter);
+        let second_fiber = bivariate_specialize_second(&bivariate, &parameter).unwrap();
         let last_axis = dense_specialize_last_axis(&dense, &parameter).unwrap();
         assert_eq!(last_axis.dimensions(), &[3, 1]);
         for (lane, values) in [
@@ -2433,7 +2433,7 @@ fn fiber_specialization_preserves_axis_order_and_ragged_zero_rows() {
     for (numerator, denominator) in [(-3, 2), (0, 1), (1, 1), (7, 3)] {
         let parameter = (Real::from(numerator) / Real::from(denominator)).unwrap();
         assert_eq!(
-            bivariate_specialize_second(&bivariate, &parameter),
+            bivariate_specialize_second(&bivariate, &parameter).unwrap(),
             vec![
                 Real::zero(),
                 Real::from(3_i8),
@@ -23766,7 +23766,7 @@ fn trivariate_affine_axis_substitution_preserves_all_axis_orders() {
         values[substituted_axis] = &scale * &retained_value + &offset;
         values[remaining_axis] = remaining_value.clone();
         let reduced_value = Real::eval_poly(
-            &bivariate_specialize_second(&reduced, &remaining_value),
+            &bivariate_specialize_second(&reduced, &remaining_value).unwrap(),
             &retained_value,
         );
         assert_eq!(reduced_value, evaluate_trivariate(&values));
@@ -23824,7 +23824,7 @@ fn trivariate_binary_axis_substitutions_preserve_all_axis_orders() {
         values[right_axis] = right_value.clone();
         values[result_axis] = &left_value * &right_value;
         let reduced_value = Real::eval_poly(
-            &bivariate_specialize_second(&reduced, &right_value),
+            &bivariate_specialize_second(&reduced, &right_value).unwrap(),
             &left_value,
         );
         assert_eq!(reduced_value, evaluate_trivariate(&values));
@@ -23834,7 +23834,7 @@ fn trivariate_binary_axis_substitutions_preserve_all_axis_orders() {
                 .expect("the bounded sum substitution must fit");
         values[result_axis] = &left_value + &right_value;
         let reduced_value = Real::eval_poly(
-            &bivariate_specialize_second(&reduced, &right_value),
+            &bivariate_specialize_second(&reduced, &right_value).unwrap(),
             &left_value,
         );
         assert_eq!(reduced_value, evaluate_trivariate(&values));
@@ -55385,8 +55385,12 @@ fn rational_component_common_denominator_root_keeps_the_exceptional_fiber() {
                 .unwrap()
                 .unwrap();
                 let fiber = match axis {
-                    CurveResultantParameter::First => bivariate_specialize_first(&support, &hole),
-                    CurveResultantParameter::Second => bivariate_specialize_second(&support, &hole),
+                    CurveResultantParameter::First => {
+                        bivariate_specialize_first(&support, &hole).unwrap()
+                    }
+                    CurveResultantParameter::Second => {
+                        bivariate_specialize_second(&support, &hole).unwrap()
+                    }
                 };
                 assert!(
                     fiber
@@ -55424,8 +55428,12 @@ fn rational_component_common_denominator_root_keeps_the_exceptional_fiber() {
                     panic!("expected one extracted axis support");
                 };
                 let restrict = |t: &Real| match axis {
-                    CurveResultantParameter::First => bivariate_specialize_first(axis_support, t),
-                    CurveResultantParameter::Second => bivariate_specialize_second(axis_support, t),
+                    CurveResultantParameter::First => {
+                        bivariate_specialize_first(axis_support, t).unwrap()
+                    }
+                    CurveResultantParameter::Second => {
+                        bivariate_specialize_second(axis_support, t).unwrap()
+                    }
                 };
                 assert!(
                     restrict(&hole)
@@ -59367,7 +59375,8 @@ fn regular_implicit_parameter_cells_partition_a_nonrational_coefficient_oval() {
             let specialized = bivariate_specialize_first(
                 &component,
                 event_root.scalar().expect("event root is represented"),
-            );
+            )
+            .unwrap();
             assert_eq!(
                 real_sign(&(&specialized[0] - r!(1 / 4)), &policy,),
                 Some(RealSign::Zero),
@@ -60694,8 +60703,27 @@ fn poincare_miranda_preconditions_rotated_transverse_system_exactly() {
     }
 }
 
-/// Every sample gives coprime u¹⁰ − 1 and u − 2. Refusal in
-/// the modular filter must stop before the exact fallback.
+/// The lines 2t−1 and 2u−1 meet at the center of the square.
+/// Refuse the bottom face after the vertical faces succeed. Padding
+/// to 13 rows distinguishes that specialization from the sign tests.
+#[test]
+fn specialization_storage_horizontal_face() {
+    let first = BivariatePolynomial::new(vec![vec![(-1).into()], vec![2.into()]]);
+    let mut rows = vec![vec![(-1).into(), 2.into()]];
+    rows.resize(13, vec![]);
+    let second = BivariatePolynomial::new(rows);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || bivariate_unit_square_has_poincare_miranda_root(&first, &second, &policy);
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(13, 0, run),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert!(run().unwrap());
+    }
+}
+
+/// Every sample gives coprime u¹⁰ − 1 and u − 2. Refusal during
+/// specialization or modular filtering must stop before exact fallback.
 #[test]
 fn modular_storage_sampled_component() {
     let first = BivariatePolynomial::new(vec![vec![
@@ -60713,6 +60741,10 @@ fn modular_storage_sampled_component() {
     ]]);
     let second = BivariatePolynomial::new(vec![vec![(-2).into(), 1.into()]]);
     let run = || sampled_fibers_suggest_component([&first, &second]);
+    assert_eq!(
+        refuse_matching_row::<Real, _>(11, 0, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
     assert_eq!(
         refuse_matching_row::<&hyperreal::Rational, _>(11, 0, run),
         Classification::Uncertain(UncertaintyReason::StorageUnavailable)

@@ -44,7 +44,7 @@ fn closed_count(row: &[Real], lower: &Real, upper: &Real) -> usize {
 fn audit(topology: &BivariateCurveTopology) {
     let domain = topology.domain();
     for slab in topology.slabs() {
-        let row = bivariate_specialize_first(topology.equation(), slab.sample());
+        let row = bivariate_specialize_first(topology.equation(), slab.sample()).unwrap();
         assert_eq!(
             closed_count(&row, &domain.second[0], &domain.second[1]),
             slab.arcs().len()
@@ -52,7 +52,7 @@ fn audit(topology: &BivariateCurveTopology) {
         assert_eq!(slab.roots().len(), slab.arcs().len());
         for proof in slab.connections().iter().flatten() {
             for y in proof.separators() {
-                let row = bivariate_specialize_second(topology.equation(), y);
+                let row = bivariate_specialize_second(topology.equation(), y).unwrap();
                 assert!(
                     RealInterval::evaluate_power_basis(&row, proof.first_interval())
                         .unwrap()
@@ -60,7 +60,7 @@ fn audit(topology: &BivariateCurveTopology) {
                         .is_some()
                 );
             }
-            let row = bivariate_specialize_first(topology.equation(), proof.sample());
+            let row = bivariate_specialize_first(topology.equation(), proof.sample()).unwrap();
             for (band, &count) in proof.separators().windows(2).zip(proof.root_counts()) {
                 let lower = if band[0].exact_rational_normal_form().unwrap()
                     < domain.second[0].exact_rational_normal_form().unwrap()
@@ -83,7 +83,7 @@ fn audit(topology: &BivariateCurveTopology) {
     }
     for event in topology.events() {
         if let Some(x) = event.parameter().exact_point_witness() {
-            let row = bivariate_specialize_first(topology.equation(), x);
+            let row = bivariate_specialize_first(topology.equation(), x).unwrap();
             assert_eq!(
                 closed_count(&row, &domain.second[0], &domain.second[1]),
                 event.roots().len()

@@ -172,12 +172,16 @@ fn grid(flat: [i64; 4]) -> BivariatePolynomial {
     )
 }
 
-/// Substitute u = 7, then t = 3 in u−t.
+/// Substitute u = 7, then t = 3 in u−t. The benchmark requires a
+/// completed specialization and asserts the exact value on every call.
 pub fn bivariate_value() -> impl Fn() -> Real {
     let p = grid(DIFFERENCE);
     let (t, u) = (Real::from(3), Real::from(7));
     move || {
-        let value = Real::eval_poly(&bivariate_specialize_second(&p, &u), &t);
+        let value = Real::eval_poly(
+            &bivariate_specialize_second(&p, &u).expect("reserve the specialized coefficient row"),
+            &t,
+        );
         assert_eq!(value, Real::from(4));
         value
     }

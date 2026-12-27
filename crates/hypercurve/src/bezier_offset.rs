@@ -5654,9 +5654,13 @@ fn one_field_common_zero_parameter_candidates(
             // the normal branch cannot vanish anywhere in this interval.
             // Its sign at one interior point therefore owns the whole fiber.
             let sample = decided!(range.strict_interior_scalar(policy)?, Ok);
-            match parameter
-                .polynomial_sign(&bivariate_specialize_second(branch, &sample), policy)?
-            {
+            match parameter.polynomial_sign(
+                &decided!(
+                    coefficient_storage(bivariate_specialize_second(branch, &sample)),
+                    Ok
+                ),
+                policy,
+            )? {
                 Classification::Decided(RealSign::Positive) => {}
                 Classification::Decided(RealSign::Negative) => {
                     return Ok(Classification::Decided(Some(Vec::new())));
@@ -7893,7 +7897,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
             };
             return Ok(matches!(
                 signed_coefficients_at_parameter(
-                    &bivariate_specialize_first(&incidence, second),
+                    &bivariate_specialize_first(&incidence, second)?,
                     third,
                     strict,
                 )?,
@@ -7908,7 +7912,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
             };
             return Ok(matches!(
                 signed_coefficients_at_parameter(
-                    &bivariate_specialize_second(&incidence, third),
+                    &bivariate_specialize_second(&incidence, third)?,
                     first,
                     strict,
                 )?,
@@ -7923,7 +7927,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
             };
             return Ok(matches!(
                 signed_coefficients_at_parameter(
-                    &bivariate_specialize_second(&incidence, third),
+                    &bivariate_specialize_second(&incidence, third)?,
                     second,
                     strict,
                 )?,
@@ -14090,7 +14094,10 @@ impl BezierParallelPointQuery2<'_> {
     ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
         policy.strict_predicate_pass(|| match point.retained_parameter() {
             BezierParameter2::Exact(parameter) => {
-                let coefficients = bivariate_specialize_first(&system.incidence, parameter);
+                let coefficients = decided!(
+                    coefficient_storage(bivariate_specialize_first(&system.incidence, parameter)),
+                    Ok
+                );
                 let polynomial = match polynomial_from_coefficients(coefficients, policy)? {
                     Classification::Decided(Some(polynomial)) => polynomial,
                     Classification::Decided(None) => {
@@ -16143,7 +16150,10 @@ fn algebraic_selected_square_root_polynomial_is_identically_zero(
     retained: &BezierAlgebraicParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let speed = bivariate_specialize_second(radicand, &Real::zero());
+    let speed = decided!(
+        coefficient_storage(bivariate_specialize_second(radicand, &Real::zero())),
+        Ok
+    );
     if *radicand != bivariate_outer_product(&speed, &[Real::one()])? {
         return Err(CurveError::Topology(
             "a selected-center speed unexpectedly depended on the target parameter".into(),
@@ -16172,8 +16182,14 @@ fn algebraic_selected_square_root_polynomial_is_identically_zero(
         .max()
         .unwrap_or(0);
     for power in 0..coefficient_count {
-        let rational = bivariate_second_parameter_coefficient(rational, power);
-        let radical = bivariate_second_parameter_coefficient(radical, power);
+        let rational = decided!(
+            coefficient_storage(bivariate_second_parameter_coefficient(rational, power)),
+            Ok
+        );
+        let radical = decided!(
+            coefficient_storage(bivariate_second_parameter_coefficient(radical, power)),
+            Ok
+        );
         let rational_sign = decided!(
             signed_coefficients_at_parameter(&rational, &retained, policy)?,
             Ok

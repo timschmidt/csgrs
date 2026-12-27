@@ -667,9 +667,7 @@ impl ValidationError {
                     ValidationErrorKind::InvalidInput
                 },
                 hypercurve::BivariateTopologyError::UnsupportedCoefficient
-                | hypercurve::BivariateTopologyError::VerticalComponent
-                | hypercurve::BivariateTopologyError::RepeatedComponent
-                | hypercurve::BivariateTopologyError::BoundaryComponent => {
+                | hypercurve::BivariateTopologyError::VerticalComponent => {
                     ValidationErrorKind::Unsupported
                 },
                 hypercurve::BivariateTopologyError::DegreeLimit

@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bivariate specialization and separator proofs (27 December 2026)
+
+**Keep for recoverable storage failures.** The
+[specialization review](rustdoc-audit.md#bivariate-specialization-and-separator-proofs-27-december-2026)
+reproduced two process aborts. The optimized x86-64 Linux development
+client matched 17 results and dispatch traces. For the five graphs
+followed by a fiber query, warm allocations fell by 10 to 21 requests
+and peak requested heap fell by 280 to 848 bytes. No measured stack
+peak grew. Client text shrank by 5,692 bytes and data grew by 608 bytes.
+Shipped sizes and elapsed-time effects remain unmeasured. Review again
+when the remaining selector and factor storage becomes fallible.
+
 ### Checked derivatives and tangent numerators (27 December 2026)
 
 **Keep for recoverable storage failures.** The

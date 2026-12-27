@@ -198,7 +198,7 @@ pub(super) fn bivariate_sign_at_cusp_and_region_parameter(
 /// permit this projection. Specialize the diameter at that value, clear
 /// any speed radical and check the resulting roots against the original
 /// map. Cache a completed answer, including absence, under its policy.
-/// Failure to reserve a separable product leaves the scalar cache unchanged.
+/// A refused specialization or product leaves the scalar cache unchanged.
 pub(super) fn rational_mapped_cusp_scalar_value(
     map: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
     contact: &BezierAlgebraicCuspSemicircleRationalMapContact2,
@@ -250,13 +250,24 @@ pub(super) fn rational_mapped_cusp_scalar_value(
             return Ok(Classification::Uncertain(reason));
         }
     };
-    let radius_squared_denominator =
-        bivariate_specialize_second(radius_squared_denominator, &represented_other_parameter);
+    let radius_squared_denominator = decided!(
+        coefficient_storage(bivariate_specialize_second(
+            radius_squared_denominator,
+            &represented_other_parameter
+        )),
+        Ok
+    );
     let denominator = [Real::one(), Real::from(-2_i8), Real::from(2_i8)];
     let radial = [Real::one(), Real::from(-2_i8)];
     let incidence = match diameter {
         BezierAlgebraicCuspSemicircleRationalDiameter2::Rational(diameter) => {
-            let diameter = bivariate_specialize_second(diameter, &represented_other_parameter);
+            let diameter = decided!(
+                coefficient_storage(bivariate_specialize_second(
+                    diameter,
+                    &represented_other_parameter
+                )),
+                Ok
+            );
             bivariate_subtract(
                 &bivariate_tensor_product(&diameter, &denominator)?,
                 &bivariate_tensor_product(&radius_squared_denominator, &radial)?,
@@ -266,12 +277,27 @@ pub(super) fn rational_mapped_cusp_scalar_value(
             coordinate,
             speed_squared,
         } => {
-            let diameter_rational =
-                bivariate_specialize_second(&coordinate.rational, &represented_other_parameter);
-            let diameter_radical =
-                bivariate_specialize_second(&coordinate.radical, &represented_other_parameter);
-            let speed_squared =
-                bivariate_specialize_second(speed_squared, &represented_other_parameter);
+            let diameter_rational = decided!(
+                coefficient_storage(bivariate_specialize_second(
+                    &coordinate.rational,
+                    &represented_other_parameter
+                )),
+                Ok
+            );
+            let diameter_radical = decided!(
+                coefficient_storage(bivariate_specialize_second(
+                    &coordinate.radical,
+                    &represented_other_parameter
+                )),
+                Ok
+            );
+            let speed_squared = decided!(
+                coefficient_storage(bivariate_specialize_second(
+                    speed_squared,
+                    &represented_other_parameter
+                )),
+                Ok
+            );
             let rational = bivariate_subtract(
                 &bivariate_tensor_product(&diameter_rational, &denominator)?,
                 &bivariate_tensor_product(&radius_squared_denominator, &radial)?,
@@ -304,7 +330,7 @@ pub(super) fn rational_mapped_cusp_scalar_value(
 /// checking projected candidates against the unsquared order predicate.
 /// Other frame systems keep their mapped cuts. A cached terminal result
 /// still requires permission in the current operation.
-/// A refused incidence product cannot be cached as an absent parameter.
+/// A refused specialization or incidence product leaves the parameter uncached.
 pub(super) fn parallel_mapped_cusp_scalar_value(
     map: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
     contact: &BezierAlgebraicCuspSemicircleParallelContact2,
@@ -339,11 +365,31 @@ pub(super) fn parallel_mapped_cusp_scalar_value(
             return Ok(Classification::Uncertain(reason));
         }
     };
-    let diameter_rational = bivariate_specialize_second(&diameter.rational, &other_parameter);
-    let diameter_radical = bivariate_specialize_second(&diameter.radical, &other_parameter);
-    let radius_squared_denominator =
-        bivariate_specialize_second(radius_squared_denominator, &other_parameter);
-    let speed_squared = bivariate_specialize_second(speed_squared, &other_parameter);
+    let diameter_rational = decided!(
+        coefficient_storage(bivariate_specialize_second(
+            &diameter.rational,
+            &other_parameter
+        )),
+        Ok
+    );
+    let diameter_radical = decided!(
+        coefficient_storage(bivariate_specialize_second(
+            &diameter.radical,
+            &other_parameter
+        )),
+        Ok
+    );
+    let radius_squared_denominator = decided!(
+        coefficient_storage(bivariate_specialize_second(
+            radius_squared_denominator,
+            &other_parameter
+        )),
+        Ok
+    );
+    let speed_squared = decided!(
+        coefficient_storage(bivariate_specialize_second(speed_squared, &other_parameter)),
+        Ok
+    );
     let denominator = [Real::one(), Real::from(-2_i8), Real::from(2_i8)];
     let rational = bivariate_subtract(
         &bivariate_tensor_product(&diameter_rational, &denominator)?,

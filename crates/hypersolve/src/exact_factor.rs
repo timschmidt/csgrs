@@ -640,9 +640,7 @@ pub fn bivariate_bilinear_factorizations_bounded(
     ];
     let mut fibers: [RationalRootSearch; 4] = Default::default();
     for (fiber, sample) in fibers.iter_mut().zip(&samples) {
-        let terms = second_specialization_terms(polynomial, sample);
-        let mut row = reserved_row(terms.len())?;
-        row.extend(terms);
+        let row = bivariate_specialize_second(polynomial, sample)?;
         *fiber = exact_rational_univariate_roots(row)?.unwrap_or_default();
         check_work()?;
     }

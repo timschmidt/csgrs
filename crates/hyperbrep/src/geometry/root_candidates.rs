@@ -14,6 +14,8 @@ use crate::reservation::{append_geometry, geometry_vec, push_geometry};
 /// equation. Compare boundary and polynomial candidates against the other
 /// coordinate of the same selection. Missing proofs return `None`.
 /// Invalid input and interrupted elimination or comparison propagate.
+/// Refused specialization storage stops both coordinate searches with
+/// numeric exhaustion before a partial candidate can be accepted.
 pub(crate) fn certified_scalar_point(
     selected: &hypercurve::CurvePoint2,
     defining: &hypersolve::BivariatePolynomial,
@@ -59,9 +61,9 @@ pub(crate) fn certified_scalar_point(
             }
         };
         let polynomial = if known == 0 {
-            bivariate_specialize_first(defining, &value)
+            bivariate_specialize_first(defining, &value)?
         } else {
-            bivariate_specialize_second(defining, &value)
+            bivariate_specialize_second(defining, &value)?
         };
         let candidates = exact_root_candidates(&polynomial)?;
         if let Some(other) = certify(&coordinate(1 - known), candidates)? {

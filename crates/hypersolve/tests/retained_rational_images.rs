@@ -218,7 +218,7 @@ fn repeated_poles_preserve_source_axes_and_finite_image_semantics() {
                 assert_eq!((report.fiber_degree, report.image_degree_bound), (3, 3));
                 assert!(report.coefficients.is_empty());
                 let removed = authored(report.identically_zero_fiber_factor.as_ref().unwrap());
-                let removed = bivariate_specialize_first(&removed, &alpha);
+                let removed = bivariate_specialize_first(&removed, &alpha).unwrap();
                 // Any nonzero scale in Q(√2) defines the same primary factor.
                 let [constant, linear, scale] = removed.as_slice() else {
                     panic!("expected a quadratic pole factor: {removed:?}");
@@ -230,7 +230,8 @@ fn repeated_poles_preserve_source_axes_and_finite_image_semantics() {
                 represented_roots::assert_equal(constant, &(scale * Real::from(2)));
                 represented_roots::assert_equal(linear, &(scale * &alpha * Real::from(-2)));
                 let relation =
-                    bivariate_specialize_first(report.retained_relation.as_ref().unwrap(), &alpha);
+                    bivariate_specialize_first(report.retained_relation.as_ref().unwrap(), &alpha)
+                        .unwrap();
                 if finite {
                     let [_, linear] = relation.as_slice() else {
                         panic!("expected a linear image: {relation:?}")

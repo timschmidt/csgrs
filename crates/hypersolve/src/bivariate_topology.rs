@@ -31,7 +31,8 @@ use crate::algebraic_fiber::{
     isolate_bivariate_fiber_roots_at_algebraic_parameter,
 };
 use crate::bivariate_arithmetic::{
-    bivariate_specialize_second, polynomial_multiply, polynomial_trim_structural_zeros,
+    bivariate_second_parameter_coefficient, bivariate_specialize_second, power_product,
+    trim_structural_leading_zeros,
 };
 use crate::curve_resultant::{
     BivariatePolynomial, CurveIntersectionResultantConfig, CurveIntersectionResultantStatus,
@@ -133,12 +134,6 @@ pub enum BivariateTopologyError {
     /// A finite point-fiber query meets a whole vertical interval. Consult the
     /// topology's vertical components instead of treating this as no roots.
     VerticalComponent,
-    /// Legacy blocker for a repeated generic fiber. The checked decomposition
-    /// now reduces repeated factors and retains their exact defining exponents.
-    RepeatedComponent,
-    /// Legacy blocker for an entire horizontal boundary belonging to the curve.
-    /// The checked decomposition now retains these finite-fiber components.
-    BoundaryComponent,
     /// Source or projection dimensions exceed the declared limit.
     DegreeLimit,
     /// Isolation, separation, or connection reached its refinement limit.
@@ -147,6 +142,14 @@ pub enum BivariateTopologyError {
     BudgetExhausted,
     /// Exact arithmetic or required evidence could not be established.
     Undecided,
+}
+
+impl From<std::collections::TryReserveError> for BivariateTopologyError {
+    /// A refused coefficient or incidence row cannot establish that
+    /// a fiber is empty or that an event is absent.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 /// Nonvertical point fiber, with its exact selected first parameter.
@@ -462,8 +465,11 @@ impl BivariateCurveTopology {
 /// defining multiplicities. Event coordinates and fiber roots may be irrational.
 ///
 /// All predicates and fiber computations are strict. Failure publishes no
-/// partial graph. In particular, a zero resultant is not interpreted as an
-/// empty intersection and a depth limit is not a mathematical capability fact.
+/// partial graph. A zero resultant triggers a repeated-factor proof.
+/// Projection rows preserve both horizontal boundaries, including when
+/// a whole boundary is part of the zero set. A refused specialization,
+/// separator or incidence table returns [`BivariateTopologyError::StorageUnavailable`].
+/// A depth limit leaves the corresponding root proof incomplete.
 pub fn decompose_bivariate_curve(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
@@ -564,6 +570,7 @@ fn require_projection(
 }
 
 /// Project the residual equation, isolate closed fibers and join their ordered branches.
+/// Reserve the event, slab and arc tables from completed counts.
 /// Extra first-coordinate roots split the slabs at vertical attachments. A zero
 /// resultant with the ordinate derivative triggers checked multiplicity reduction before lifting.
 fn decompose_finite(
@@ -595,7 +602,7 @@ fn decompose_finite(
     let degree = equation
         .coefficients
         .iter()
-        .map(|row| polynomial_trim_structural_zeros(row.clone()).len())
+        .map(|row| trim_structural_leading_zeros(row).len())
         .max()
         .unwrap_or(0);
     if degree == 0 || equation.coefficients.iter().all(|row| is_zero(row)) {
@@ -604,10 +611,10 @@ fn decompose_finite(
     if config.max_projection_degree < 2 {
         return Err(BivariateTopologyError::DegreeLimit);
     }
-    let mut projection = polynomial_multiply(
+    let mut projection = power_product(
         &[-domain.first[0].clone(), Real::one()],
         &[-domain.first[1].clone(), Real::one()],
-    );
+    )?;
     if let Some(factor) = extra_projection {
         add_projection(&mut projection, factor, config)?;
     }
@@ -640,15 +647,11 @@ fn decompose_finite(
             return Ok(topology);
         }
         add_projection(&mut projection, &resultant.resultant_coefficients, config)?;
-        let leading: Vec<_> = equation
-            .coefficients
-            .iter()
-            .map(|row| row.get(degree - 1).cloned().unwrap_or_else(Real::zero))
-            .collect();
+        let leading = bivariate_second_parameter_coefficient(&equation, degree - 1)?;
         add_projection(&mut projection, &leading, config)?;
     }
     for boundary in &domain.second {
-        let polynomial = bivariate_specialize_second(&equation, boundary);
+        let polynomial = bivariate_specialize_second(&equation, boundary)?;
         if is_zero(&polynomial) {
             // A horizontal component persists in every closed fiber. It has
             // no discrete boundary-entry events; contacts with other branches
@@ -658,25 +661,32 @@ fn decompose_finite(
         }
         add_projection(&mut projection, &polynomial, config)?;
     }
-    let projection_equation = BivariatePolynomial::new(vec![projection.clone()]);
+    // Isolate in the second variable of a one-row grid. Recover the
+    // original projection buffer before copying it into each selector.
+    let mut rows = topology_row(1)?;
+    rows.push(projection);
+    let mut projection_equation = BivariatePolynomial::new(rows);
     let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
     let intervals = isolate(&projection_equation, &zero, &domain.first, config.fiber)?;
-    let mut parameters = intervals
-        .into_iter()
-        .enumerate()
-        .map(|(index, interval)| {
-            let mut root = zero.clone();
-            root.polynomial_coefficients = projection.clone();
-            root.interval = interval;
-            root.interval_index = index;
-            root.validation = validate_algebraic_root_representation(&root, STRICT);
-            if root.is_valid() {
-                Ok(root)
-            } else {
-                Err(BivariateTopologyError::Undecided)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let projection = projection_equation
+        .coefficients
+        .pop()
+        .expect("one projection row");
+    let mut parameters = topology_row(intervals.len())?;
+    for (index, interval) in intervals.into_iter().enumerate() {
+        let mut root = AlgebraicRootRepresentation {
+            interval_index: index,
+            polynomial_coefficients: crate::root_isolation::copy_row(&projection)?,
+            interval,
+            validation: crate::algebraic::AlgebraicRootValidationReport::valid(),
+            ..zero
+        };
+        root.validation = validate_algebraic_root_representation(&root, STRICT);
+        if !root.is_valid() {
+            return Err(BivariateTopologyError::Undecided);
+        }
+        parameters.push(root);
+    }
     for i in 1..parameters.len() {
         for round in 0..=config.max_refinement_rounds {
             if order(
@@ -693,17 +703,15 @@ fn decompose_finite(
             refine_parameter(&mut parameters[i])?;
         }
     }
-    let mut events = parameters
-        .into_iter()
-        .map(|parameter| {
-            Ok(BivariateCurveFiber {
-                roots: isolate(&equation, &parameter, &domain.second, config.fiber)?,
-                parameter,
-                factor_indices: None,
-            })
-        })
-        .collect::<Result<Vec<_>, BivariateTopologyError>>()?;
-    let mut slabs = Vec::with_capacity(events.len().saturating_sub(1));
+    let mut events = topology_row(parameters.len())?;
+    for parameter in parameters {
+        events.push(BivariateCurveFiber {
+            roots: isolate(&equation, &parameter, &domain.second, config.fiber)?,
+            parameter,
+            factor_indices: None,
+        });
+    }
+    let mut slabs = topology_row(events.len().saturating_sub(1))?;
     for index in 0..events.len().saturating_sub(1) {
         let sample = midpoint(
             &events[index].parameter.interval.upper,
@@ -731,20 +739,22 @@ fn decompose_finite(
             roots.len(),
             config,
         )?;
-        let arcs = left
-            .iter()
-            .flat_map(BivariateConnectionStrip::root_indices)
-            .zip(
-                right
-                    .iter()
-                    .flat_map(BivariateConnectionStrip::root_indices),
-            )
-            .map(|(left_root, right_root)| BivariateCurveArc {
-                left_root,
-                right_root,
-                factor_index: None,
-            })
-            .collect();
+        // Both connections certify exactly the slab root count.
+        let mut arcs = topology_row(roots.len())?;
+        arcs.extend(
+            left.iter()
+                .flat_map(BivariateConnectionStrip::root_indices)
+                .zip(
+                    right
+                        .iter()
+                        .flat_map(BivariateConnectionStrip::root_indices),
+                )
+                .map(|(left_root, right_root)| BivariateCurveArc {
+                    left_root,
+                    right_root,
+                    factor_index: None,
+                }),
+        );
         slabs.push(BivariateCurveSlab {
             sample,
             roots,
@@ -785,7 +795,7 @@ fn add_projection(
     factor: &[Real],
     config: BivariateTopologyConfig,
 ) -> Result<(), BivariateTopologyError> {
-    let factor = polynomial_trim_structural_zeros(factor.to_vec());
+    let factor = trim_structural_leading_zeros(factor);
     if factor.len() <= 1 {
         return Ok(());
     }
@@ -799,8 +809,24 @@ fn add_projection(
     {
         return Err(BivariateTopologyError::DegreeLimit);
     }
-    *projection = square_free_events(polynomial_multiply(projection, &factor))?;
+    *projection = square_free_events(power_product(projection, factor)?)?;
     Ok(())
+}
+
+/// Preserve retryable failures before inspecting a fiber's certainty
+/// or interval payload. A depth limit is local to the isolator.
+/// Other statuses establish no incidence when a refinement failed.
+fn fiber_failure(status: AlgebraicFiberRootIsolationStatus) -> BivariateTopologyError {
+    match status {
+        AlgebraicFiberRootIsolationStatus::DepthLimit => BivariateTopologyError::RefinementLimit,
+        AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+            BivariateTopologyError::StorageUnavailable
+        }
+        AlgebraicFiberRootIsolationStatus::BudgetExhausted => {
+            BivariateTopologyError::BudgetExhausted
+        }
+        _ => BivariateTopologyError::Undecided,
+    }
 }
 
 /// Isolate the distinct ordinate roots on a closed fiber and translate isolation status to topology errors.
@@ -819,25 +845,19 @@ fn isolate(
         config,
         STRICT,
     );
-    if report.certainty != Certainty::Exact {
-        return Err(BivariateTopologyError::Undecided);
-    }
     match report.status {
         AlgebraicFiberRootIsolationStatus::Isolated
-        | AlgebraicFiberRootIsolationStatus::NoRoots => Ok(report.intervals),
-        AlgebraicFiberRootIsolationStatus::IdenticallyZeroFiber => {
+        | AlgebraicFiberRootIsolationStatus::NoRoots
+            if report.certainty == Certainty::Exact =>
+        {
+            Ok(report.intervals)
+        }
+        AlgebraicFiberRootIsolationStatus::IdenticallyZeroFiber
+            if report.certainty == Certainty::Exact =>
+        {
             Err(BivariateTopologyError::VerticalComponent)
         }
-        AlgebraicFiberRootIsolationStatus::DepthLimit => {
-            Err(BivariateTopologyError::RefinementLimit)
-        }
-        AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
-            Err(BivariateTopologyError::StorageUnavailable)
-        }
-        AlgebraicFiberRootIsolationStatus::BudgetExhausted => {
-            Err(BivariateTopologyError::BudgetExhausted)
-        }
-        _ => Err(BivariateTopologyError::Undecided),
+        status => Err(fiber_failure(status)),
     }
 }
 
@@ -889,9 +909,7 @@ fn fiber_sign(
         | AlgebraicFieldError::Undecided => BivariateTopologyError::Undecided,
     };
     let mut field = AlgebraicField::new(parameter).map_err(failure)?;
-    let terms = crate::bivariate_arithmetic::second_specialization_terms(equation, value);
-    let mut numerator = topology_row(terms.len())?;
-    numerator.extend(terms);
+    let numerator = bivariate_specialize_second(equation, value)?;
     let mut denominator = topology_row(1)?;
     denominator.push(Real::one());
     let value = field
@@ -964,21 +982,24 @@ fn outer_separator(
 
 /// Bracket every event root by horizontal levels on which the event equation is nonzero.
 /// Refine adjacent isolators when their middle level cannot yet separate them.
+/// Reserve the two outer levels and one level per adjacent pair before
+/// testing the first boundary. Preserve refiner storage and work failures.
 fn separators(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
     event: &mut BivariateCurveFiber,
     config: BivariateTopologyConfig,
 ) -> Result<Vec<Real>, BivariateTopologyError> {
-    let mut values = vec![outer_separator(
+    let mut values = topology_row(event.roots.len().saturating_add(1))?;
+    values.push(outer_separator(
         equation,
         &event.parameter,
         &domain.second[0],
         true,
         config,
-    )?];
+    )?);
     let mut refiner = AlgebraicFiberRootRefiner::try_new(equation, FIRST, &event.parameter, STRICT)
-        .map_err(|_| BivariateTopologyError::Undecided)?;
+        .map_err(|report| fiber_failure(report.status))?;
     for index in 1..event.roots.len() {
         for round in 0..=config.max_refinement_rounds {
             let first = &event.roots[index - 1].upper;
@@ -998,7 +1019,7 @@ fn separators(
                 if report.status != AlgebraicFiberRootIsolationStatus::Isolated
                     || report.certainty != Certainty::Exact
                 {
-                    return Err(BivariateTopologyError::Undecided);
+                    return Err(fiber_failure(report.status));
                 }
                 *root = report
                     .intervals
@@ -1019,6 +1040,7 @@ fn separators(
 
 /// Narrow a strip toward the event until all separators exclude zero throughout it.
 /// Count each clipped band on the rational side and require the total slab root count.
+/// A refused separator specialization drops the strip before counting any band.
 fn connect(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
@@ -1035,10 +1057,10 @@ fn connect(
         return Err(BivariateTopologyError::Undecided);
     }
     let separators = separators(equation, domain, event, config)?;
-    let polynomials: Vec<_> = separators
-        .iter()
-        .map(|y| bivariate_specialize_second(equation, y))
-        .collect();
+    let mut polynomials = topology_row(separators.len())?;
+    for y in &separators {
+        polynomials.push(bivariate_specialize_second(equation, y)?);
+    }
     let from_right = order(sample, &event.parameter.interval.upper)? == Ordering::Greater;
     let mut candidate = sample.clone();
     for round in 0..=config.max_refinement_rounds {
@@ -1152,4 +1174,20 @@ fn fiber_count_requires_exact_completion() {
     report.distinct_root_count = None;
     assert_eq!(require_fiber_count(&report), Err(Error::Undecided));
     assert_eq!(require_fiber_count(&count()), Ok(2));
+}
+
+/// Initial isolation and separator refinement use the same three retry
+/// outcomes. An unproved fiber remains undecided even with no intervals.
+#[test]
+fn specialization_refiner_failures() {
+    use AlgebraicFiberRootIsolationStatus as Status;
+    use BivariateTopologyError as Error;
+    for (status, expected) in [
+        (Status::DepthLimit, Error::RefinementLimit),
+        (Status::StorageUnavailable, Error::StorageUnavailable),
+        (Status::BudgetExhausted, Error::BudgetExhausted),
+        (Status::Undecided, Error::Undecided),
+    ] {
+        assert_eq!(fiber_failure(status), expected);
+    }
 }

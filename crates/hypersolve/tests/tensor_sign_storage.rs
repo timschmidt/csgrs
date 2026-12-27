@@ -6046,7 +6046,7 @@ mod chart_storage {
         for (x, y, value) in [(1, 0, -1024), (0, 1, 3)] {
             assert_eq!(
                 Real::eval_poly(
-                    &bivariate_specialize_first(&result, &Real::from(x)),
+                    &bivariate_specialize_first(&result, &Real::from(x)).unwrap(),
                     &Real::from(y)
                 ),
                 Real::from(value)
@@ -6079,7 +6079,10 @@ mod chart_storage {
                 Second => (1, 2, 3_i32.pow(7)),
             };
             assert_eq!(
-                Real::eval_poly(&bivariate_specialize_first(&q, &s.into()), &t.into()),
+                Real::eval_poly(
+                    &bivariate_specialize_first(&q, &s.into()).unwrap(),
+                    &t.into()
+                ),
                 Real::from(value)
             );
         }
@@ -6102,7 +6105,10 @@ mod chart_storage {
         assert!(refuse_row::<Vec<Real>, _>(7, substitute).is_err());
         assert!(refuse_row::<Vec<Real>, _>(17, substitute).is_err());
         let q = substitute().unwrap().unwrap();
-        assert_eq!(bivariate_specialize_first(&q, &Real::one()), ints(&[3, 1]));
+        assert_eq!(
+            bivariate_specialize_first(&q, &Real::one()).unwrap(),
+            ints(&[3, 1])
+        );
     }
 
     /// The degree-ten diagonal of 1 + 3t⁶ − s¹⁰ is shorter than its
@@ -6156,7 +6162,7 @@ mod chart_storage {
         assert!(refuse_final_row::<Real, _>(11, image).is_err());
         let result = image().unwrap();
         for x in -5_i64..=5 {
-            let row = bivariate_specialize_first(&result, &x.into());
+            let row = bivariate_specialize_first(&result, &x.into()).unwrap();
             for y in -3_i64..=3 {
                 let expected = 1 + 3 * (1 - y).pow(6) - (2 * x + 1).pow(10);
                 assert_eq!(Real::eval_poly(&row, &y.into()), Real::from(expected));
@@ -7185,4 +7191,127 @@ fn derivative_dispatch_counts() {
     );
     assert_eq!(trace.path_count("real", "constructor", "rational"), 11);
     assert_eq!(trace.path_count("real", "mul", "exact-rational"), 6);
+}
+
+/// Specialize 3+2y+y⁵+x²(4−y) with two empty rows and explicit
+/// trailing zero powers. A refused row on either axis or a column
+/// extraction must leave the original grid available for reuse.
+#[test]
+fn specialization_storage_axes() {
+    use hypersolve::{
+        BivariatePolynomial,
+        bivariate_arithmetic::{
+            bivariate_second_parameter_coefficient as column, bivariate_specialize_first as first,
+            bivariate_specialize_second as second,
+        },
+    };
+    let p = BivariatePolynomial::new(vec![
+        ints(&[3, 2, 0, 0, 0, 1]),
+        vec![],
+        ints(&[4, -1]),
+        ints(&[0]),
+        ints(&[0]),
+        vec![],
+        ints(&[0]),
+    ]);
+    let two = Real::from(2);
+    assert!(refuse_row::<Real, _>(6, || first(&p, &two)).is_err());
+    assert!(refuse_row::<Real, _>(7, || second(&p, &two)).is_err());
+    assert!(refuse_row::<Real, _>(7, || column(&p, 1)).is_err());
+    let y = first(&p, &two).unwrap();
+    let x = second(&p, &two).unwrap();
+    assert_eq!(y, ints(&[19, -2, 0, 0, 0, 1]));
+    assert_eq!(x, ints(&[39, 0, 2, 0, 0, 0, 0]));
+    assert_eq!(column(&p, 1).unwrap(), ints(&[2, 0, -1, 0, 0, 0, 0]));
+    assert_eq!(column(&p, usize::MAX).unwrap(), ints(&[0; 7]));
+    assert_eq!(Real::eval_poly(&x, &two), Real::from(47));
+    assert_eq!(Real::eval_poly(&y, &two), Real::from(47));
+    for n in 0..=4 {
+        let empty = BivariatePolynomial::new(vec![vec![]; n]);
+        assert!(first(&empty, &two).unwrap().is_empty());
+        assert_eq!(second(&empty, &two).unwrap(), vec![Real::zero(); n]);
+        assert_eq!(column(&empty, 0).unwrap(), vec![Real::zero(); n]);
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        let a = check_quotient_dispatch(|| first(&p, &two).unwrap(), 0, 72, 0);
+        assert_eq!(a.path_count("real", "add", "same-symbolic-basis"), 42);
+        let b = check_quotient_dispatch(|| second(&p, &two).unwrap(), 0, 2, 0);
+        assert_eq!(b.path_count("real", "polynomial", "eval-poly-empty"), 2);
+    }
+}
+
+/// The columns 1+√2 x+x² and x−√2 vanish or simplify at √2.
+/// Exercise the three-row scalar evaluator and a ragged last row.
+#[test]
+fn specialization_radical_columns() {
+    use hypersolve::{
+        BivariatePolynomial,
+        bivariate_arithmetic::{
+            bivariate_specialize_first as first, bivariate_specialize_second as second,
+        },
+    };
+    let root = Real::from(2).sqrt().unwrap();
+    let p = BivariatePolynomial::new(vec![
+        vec![Real::one(), -root.clone()],
+        vec![root.clone(), Real::one()],
+        ints(&[1]),
+    ]);
+    let row = first(&p, &root).unwrap();
+    assert_eq!(row, ints(&[5, 0]));
+    let row = second(&p, &root).unwrap();
+    assert_eq!(row, vec![Real::from(-1), &root + &root, Real::one()]);
+    assert_eq!(Real::eval_poly(&row, &root), Real::from(5));
+}
+
+/// For y²−1, refuse the last separator specialization and each
+/// retained topology table independently. Retry must place the two
+/// horizontal arcs in order, with one root in each separator band.
+#[test]
+fn specialization_storage_strips() {
+    use hypersolve::{
+        BivariatePolynomial,
+        bivariate_topology::{
+            BivariateCurveArc, BivariateCurveDomain, BivariateCurveFiber, BivariateCurveSlab,
+            BivariateTopologyError, decompose_bivariate_curve,
+        },
+    };
+    let mut rows = vec![ints(&[-1, 0, 1])];
+    rows.resize(7, ints(&[0]));
+    let p = BivariatePolynomial::new(rows);
+    let domain = BivariateCurveDomain {
+        first: [(-2).into(), 2.into()],
+        second: [(-2).into(), 2.into()],
+    };
+    let run = || decompose_bivariate_curve(&p, &domain, Default::default());
+    for refusal in [
+        refuse_final_row::<Real, _>(7, run),
+        refuse_final_row::<BivariateCurveFiber, _>(2, run),
+        refuse_final_row::<BivariateCurveSlab, _>(1, run),
+        refuse_final_row::<BivariateCurveArc, _>(2, run),
+    ] {
+        assert!(
+            matches!(refusal, Err(BivariateTopologyError::StorageUnavailable)),
+            "{refusal:?}"
+        );
+    }
+    let graph = run().unwrap();
+    assert_eq!(graph.equation(), &p);
+    assert_eq!(graph.events().len(), 2);
+    for (event, bound) in graph.events().iter().zip(&domain.first) {
+        support::assert_selects(event.parameter(), bound);
+        assert_eq!(event.roots().len(), 2);
+    }
+    let [slab] = graph.slabs() else {
+        panic!("one slab")
+    };
+    assert_eq!(slab.arcs().len(), 2);
+    for (i, arc) in slab.arcs().iter().enumerate() {
+        assert_eq!((arc.left_root(), arc.right_root()), (i, i));
+    }
+    for strip in slab.connections() {
+        let strip = strip.as_ref().unwrap();
+        assert_eq!(strip.root_counts(), [1, 1]);
+        assert_eq!(strip.separators().len(), 3);
+    }
 }

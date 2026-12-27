@@ -184,56 +184,71 @@ pub(crate) fn power_table_with_unit(maximum: usize) -> Result<Vec<Vec<Real>>, Tr
     Ok(powers)
 }
 
-/// Substitutes an exact value for the first parameter, leaving a polynomial in the second.
-pub fn bivariate_specialize_first(polynomial: &BivariatePolynomial, value: &Real) -> Vec<Real> {
+/// Set the first parameter to `value` and return ascending powers of the second.
+///
+/// The widest input row sets the length, even when high coefficients
+/// vanish. Missing entries contribute exact zeros. An empty grid or a
+/// grid of empty rows yields an empty row. Evaluate columns by Horner's
+/// rule, using the scalar polynomial evaluator for a three-row grid when
+/// both the argument and some coefficient lack direct rational representations.
+/// Reserve the whole result before evaluation. A refusal leaves the source
+/// intact. Scalar expressions can allocate separately.
+pub fn bivariate_specialize_first(
+    polynomial: &BivariatePolynomial,
+    value: &Real,
+) -> Result<Vec<Real>, TryReserveError> {
     let second_count = polynomial
         .coefficients
         .iter()
         .map(Vec::len)
         .max()
         .unwrap_or(0);
-    (0..second_count)
-        .map(|second_power| {
-            if polynomial.coefficients.len() == 3 && value.exact_rational_ref().is_none() {
-                let coefficients: [Real; 3] = std::array::from_fn(|first_power| {
-                    polynomial.coefficients[first_power]
-                        .get(second_power)
-                        .cloned()
-                        .unwrap_or_else(Real::zero)
-                });
-                if coefficients
-                    .iter()
-                    .any(|coefficient| coefficient.exact_rational_ref().is_none())
-                {
-                    return Real::eval_poly(&coefficients, value);
-                }
-            }
-            polynomial
-                .coefficients
+    let mut result = reserved_row(second_count)?;
+    result.extend((0..second_count).map(|second_power| {
+        if polynomial.coefficients.len() == 3 && value.exact_rational_ref().is_none() {
+            let coefficients: [Real; 3] = std::array::from_fn(|first_power| {
+                polynomial.coefficients[first_power]
+                    .get(second_power)
+                    .cloned()
+                    .unwrap_or_else(Real::zero)
+            });
+            if coefficients
                 .iter()
-                .rev()
-                .fold(Real::zero(), |accumulator, row| {
-                    accumulator * value + row.get(second_power).cloned().unwrap_or_else(Real::zero)
-                })
-        })
-        .collect()
+                .any(|coefficient| coefficient.exact_rational_ref().is_none())
+            {
+                return Real::eval_poly(&coefficients, value);
+            }
+        }
+        polynomial
+            .coefficients
+            .iter()
+            .rev()
+            .fold(Real::zero(), |accumulator, row| {
+                accumulator * value + row.get(second_power).cloned().unwrap_or_else(Real::zero)
+            })
+    }));
+    Ok(result)
 }
 
-/// Substitutes an exact value for the second parameter, leaving a polynomial in the first.
-pub fn bivariate_specialize_second(polynomial: &BivariatePolynomial, value: &Real) -> Vec<Real> {
-    second_specialization_terms(polynomial, value).collect()
-}
-
-/// Evaluate one row per ascending first power. A consumer that needs
-/// checked storage can reserve the exact output length before evaluation.
-pub(crate) fn second_specialization_terms<'a>(
-    polynomial: &'a BivariatePolynomial,
-    value: &'a Real,
-) -> impl ExactSizeIterator<Item = Real> + 'a {
-    polynomial
-        .coefficients
-        .iter()
-        .map(|row| Real::eval_poly(row, value))
+/// Set the second parameter to `value` and return ascending powers of the first.
+///
+/// Evaluate each stored row once, in order, including an exact zero for
+/// each empty row. Preserve trailing zeros. Only a grid with no rows
+/// gives an empty result. Reserve every output slot before evaluation.
+/// On refusal the source remains reusable. Scalar expressions have
+/// separate storage costs.
+pub fn bivariate_specialize_second(
+    polynomial: &BivariatePolynomial,
+    value: &Real,
+) -> Result<Vec<Real>, TryReserveError> {
+    let mut result = reserved_row(polynomial.coefficients.len())?;
+    result.extend(
+        polynomial
+            .coefficients
+            .iter()
+            .map(|row| Real::eval_poly(row, value)),
+    );
+    Ok(result)
 }
 
 /// Return the ascending coefficients of `P(x,x)`. Sum entries with
@@ -898,16 +913,22 @@ impl BivariatePolynomial {
     }
 }
 
-/// Returns the univariate coefficient of one power of the second parameter.
+/// Extract the coefficient of the requested second-parameter power
+/// as an ascending polynomial in the first. Missing powers give zero
+/// for each stored row, even for an out-of-range power. Reserve the
+/// full column before cloning any scalar or return the allocation error.
 pub fn bivariate_second_parameter_coefficient(
     polynomial: &BivariatePolynomial,
     power: usize,
-) -> Vec<Real> {
-    polynomial
-        .coefficients
-        .iter()
-        .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero))
-        .collect()
+) -> Result<Vec<Real>, TryReserveError> {
+    let mut column = reserved_row(polynomial.coefficients.len())?;
+    column.extend(
+        polynomial
+            .coefficients
+            .iter()
+            .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero)),
+    );
+    Ok(column)
 }
 
 /// Construct A(s)B(t) directly in row order for scalar projection.
@@ -1078,15 +1099,22 @@ pub fn polynomial_quotient_derivative_numerator(
     Ok(subtract_products(left, right))
 }
 
+/// Drops structurally zero leading coefficients, keeping the constant term.
+/// They carry no value, and the local field's reduced-form invariant and
+/// sign cache keys require a canonical degree.
+pub(crate) fn trim_structural_leading_zeros(polynomial: &[Real]) -> &[Real] {
+    let zeros = polynomial
+        .iter()
+        .skip(1)
+        .rev()
+        .take_while(|coefficient| coefficient.zero_status() == ZeroKnowledge::Zero)
+        .count();
+    &polynomial[..polynomial.len() - zeros]
+}
+
 /// Drop structurally zero leading coefficients, keeping the constant term of nonempty input.
 pub fn polynomial_trim_structural_zeros(mut coefficients: Vec<Real>) -> Vec<Real> {
-    while coefficients.len() > 1
-        && coefficients
-            .last()
-            .is_some_and(|coefficient| coefficient.zero_status() == ZeroKnowledge::Zero)
-    {
-        coefficients.pop();
-    }
+    coefficients.truncate(trim_structural_leading_zeros(&coefficients).len());
     coefficients
 }
 
@@ -1250,7 +1278,7 @@ mod tests {
 
     /// Evaluate the two ascending power axes at the supplied exact scalars.
     fn evaluate(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
-        Real::eval_poly(&bivariate_specialize_second(polynomial, t), s)
+        Real::eval_poly(&bivariate_specialize_second(polynomial, t).unwrap(), s)
     }
 
     /// Preserve the sign of either longer product, even when an empty
@@ -1347,7 +1375,7 @@ mod tests {
                 ps.clone()
             );
             assert_eq!(
-                Real::eval_poly(&bivariate_specialize_first(&p, &s), &t),
+                Real::eval_poly(&bivariate_specialize_first(&p, &s).unwrap(), &t),
                 ps.clone()
             );
             let factor = [r(1), r(-2)];

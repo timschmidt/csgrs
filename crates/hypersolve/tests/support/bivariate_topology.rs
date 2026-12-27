@@ -104,7 +104,7 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
                 continue;
             };
             for y in proof.separators() {
-                let row = bivariate_specialize_second(topology.equation(), y);
+                let row = bivariate_specialize_second(topology.equation(), y).unwrap();
                 assert!(
                     RealInterval::evaluate_power_basis(&row, proof.first_interval())
                         .unwrap()
@@ -112,7 +112,7 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
                         .is_some()
                 );
             }
-            let row = bivariate_specialize_first(topology.equation(), proof.sample());
+            let row = bivariate_specialize_first(topology.equation(), proof.sample()).unwrap();
             let sequence = UnivariateSturmSequence::from_coefficients(&row, STRICT).unwrap();
             let cmp = |a: &Real, b: &Real| {
                 a.exact_rational_normal_form()

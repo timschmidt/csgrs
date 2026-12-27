@@ -15,7 +15,10 @@ pub(super) fn selected_fiber_square_root_polynomial_is_identically_zero(
     center: &BezierAlgebraicSelectedFiberParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let speed = bivariate_specialize_second(radicand, &Real::zero());
+    let speed = decided!(
+        coefficient_storage(bivariate_specialize_second(radicand, &Real::zero())),
+        Ok
+    );
     if *radicand != bivariate_outer_product(&speed, &[Real::one()])? {
         return Err(CurveError::Topology(
             "a selected-fiber center speed unexpectedly depended on the target parameter".into(),
@@ -48,11 +51,23 @@ pub(super) fn selected_fiber_square_root_polynomial_is_identically_zero(
         let coefficient = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_outer_product(
                 &[Real::one()],
-                &bivariate_second_parameter_coefficient(&expression.rational, power),
+                &decided!(
+                    coefficient_storage(bivariate_second_parameter_coefficient(
+                        &expression.rational,
+                        power
+                    )),
+                    Ok
+                ),
             )?,
             radical: bivariate_outer_product(
                 &[Real::one()],
-                &bivariate_second_parameter_coefficient(&expression.radical, power),
+                &decided!(
+                    coefficient_storage(bivariate_second_parameter_coefficient(
+                        &expression.radical,
+                        power
+                    )),
+                    Ok
+                ),
             )?,
         };
         match center.square_root_sum_sign(&coefficient, &speed, policy)? {
@@ -205,7 +220,13 @@ pub(super) fn parallel_normal_positive_dimensional_projection(
             ))
         };
 
-    let candidate_speed = bivariate_specialize_first(candidate_speed_squared, &Real::zero());
+    let candidate_speed = decided!(
+        coefficient_storage(bivariate_specialize_first(
+            candidate_speed_squared,
+            &Real::zero()
+        )),
+        Ok
+    );
     if *candidate_speed_squared != bivariate_outer_product(&[Real::one()], &candidate_speed)? {
         return Err(CurveError::Topology(
             "a target speed unexpectedly depended on the selected center parameter".into(),
@@ -333,7 +354,10 @@ pub(super) fn selected_parameter_fiber_parameters(
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
     match parameter {
         BezierParameter2::Exact(parameter) => {
-            let coefficients = bivariate_specialize_first(incidence, parameter);
+            let coefficients = decided!(
+                coefficient_storage(bivariate_specialize_first(incidence, parameter)),
+                Ok
+            );
             let polynomial = match polynomial_from_coefficients(coefficients, policy)? {
                 Classification::Decided(Some(polynomial)) => polynomial,
                 Classification::Decided(None) => {
@@ -1791,7 +1815,10 @@ pub(super) fn selected_fiber_parameter_at_exact_retained(
         )));
     }
     let polynomial = match polynomial_from_coefficients(
-        bivariate_specialize_first(incidence, retained),
+        decided!(
+            coefficient_storage(bivariate_specialize_first(incidence, retained)),
+            Ok
+        ),
         &CurveContext::STRICT,
     )? {
         Classification::Decided(Some(polynomial)) => polynomial,
@@ -2045,7 +2072,10 @@ pub(super) fn sign_at_admitted_fiber_root(
             Ok
         );
         signed_coefficients_at_parameter(
-            &bivariate_specialize_first(predicate, retained_value),
+            &decided!(
+                coefficient_storage(bivariate_specialize_first(predicate, retained_value)),
+                Ok
+            ),
             &parameter,
             policy,
         )
@@ -2055,7 +2085,10 @@ pub(super) fn sign_at_admitted_fiber_root(
     }
     if let Some(exact_root) = &root.exact_root {
         let sign = signed_coefficients_at_parameter(
-            &bivariate_specialize_second(predicate, exact_root),
+            &decided!(
+                coefficient_storage(bivariate_specialize_second(predicate, exact_root)),
+                Ok
+            ),
             &retained_parameter,
             &CurveContext::STRICT,
         )?;
@@ -2134,7 +2167,10 @@ pub(super) fn sign_at_admitted_fiber_root(
         }
         if let Some(exact_root) = &latest.exact_root {
             return signed_coefficients_at_parameter(
-                &bivariate_specialize_second(predicate, exact_root),
+                &decided!(
+                    coefficient_storage(bivariate_specialize_second(predicate, exact_root)),
+                    Ok
+                ),
                 &retained_parameter,
                 policy,
             );
@@ -2333,7 +2369,10 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
             return second.predicate_sign(
                 &bivariate_outer_product(
                     &[Real::one()],
-                    &bivariate_specialize_first(predicate, first),
+                    &decided!(
+                        coefficient_storage(bivariate_specialize_first(predicate, first)),
+                        Ok
+                    ),
                 )?,
                 policy,
             );
@@ -2342,7 +2381,10 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
             return first.predicate_sign(
                 &bivariate_outer_product(
                     &[Real::one()],
-                    &bivariate_specialize_second(predicate, second),
+                    &decided!(
+                        coefficient_storage(bivariate_specialize_second(predicate, second)),
+                        Ok
+                    ),
                 )?,
                 policy,
             );
@@ -2674,11 +2716,23 @@ pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
             Ok
         );
         let source_lower = univariate_unit_interval_strict_bernstein_sign(
-            &bivariate_specialize_second(&restricted_source, &Real::zero()),
+            &decided!(
+                coefficient_storage(bivariate_specialize_second(
+                    &restricted_source,
+                    &Real::zero()
+                )),
+                Ok
+            ),
             &strict,
         )?;
         let source_upper = univariate_unit_interval_strict_bernstein_sign(
-            &bivariate_specialize_second(&restricted_source, &Real::one()),
+            &decided!(
+                coefficient_storage(bivariate_specialize_second(
+                    &restricted_source,
+                    &Real::one()
+                )),
+                Ok
+            ),
             &strict,
         )?;
         if !strict_signs_are_opposite(source_lower, source_upper) {
@@ -3088,11 +3142,23 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
                 Ok
             );
             let source_lower = univariate_unit_interval_strict_bernstein_sign(
-                &bivariate_specialize_second(&source_incidence, &Real::zero()),
+                &decided!(
+                    coefficient_storage(bivariate_specialize_second(
+                        &source_incidence,
+                        &Real::zero()
+                    )),
+                    Ok
+                ),
                 strict,
             )?;
             let source_upper = univariate_unit_interval_strict_bernstein_sign(
-                &bivariate_specialize_second(&source_incidence, &Real::one()),
+                &decided!(
+                    coefficient_storage(bivariate_specialize_second(
+                        &source_incidence,
+                        &Real::one()
+                    )),
+                    Ok
+                ),
                 strict,
             )?;
             if !strict_signs_are_opposite(source_lower, source_upper) {
@@ -3100,11 +3166,23 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
             }
 
             let image_lower = univariate_unit_interval_strict_bernstein_sign(
-                &bivariate_specialize_second(&restricted_incidence, &Real::zero()),
+                &decided!(
+                    coefficient_storage(bivariate_specialize_second(
+                        &restricted_incidence,
+                        &Real::zero()
+                    )),
+                    Ok
+                ),
                 strict,
             )?;
             let image_upper = univariate_unit_interval_strict_bernstein_sign(
-                &bivariate_specialize_second(&restricted_incidence, &Real::one()),
+                &decided!(
+                    coefficient_storage(bivariate_specialize_second(
+                        &restricted_incidence,
+                        &Real::one()
+                    )),
+                    Ok
+                ),
                 strict,
             )?;
             if strict_signs_are_opposite(image_lower, image_upper) {
@@ -3228,8 +3306,20 @@ pub(super) fn algebraic_selected_fiber_pair_two_normal_sum_sign(
     projected_root_certified: bool,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    let source_speed = bivariate_specialize_second(source_speed_squared, &Real::zero());
-    let image_speed = bivariate_specialize_first(image_speed_squared, &Real::zero());
+    let source_speed = decided!(
+        coefficient_storage(bivariate_specialize_second(
+            source_speed_squared,
+            &Real::zero()
+        )),
+        Ok
+    );
+    let image_speed = decided!(
+        coefficient_storage(bivariate_specialize_first(
+            image_speed_squared,
+            &Real::zero()
+        )),
+        Ok
+    );
     if *source_speed_squared == bivariate_outer_product(&source_speed, &[Real::one()])?
         && *image_speed_squared == bivariate_outer_product(&[Real::one()], &image_speed)?
         && let (

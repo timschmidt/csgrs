@@ -359,9 +359,7 @@ impl PolynomialCurveSet2 {
                     | BivariateTopologyError::RefinementLimit
                     | BivariateTopologyError::BudgetExhausted => UncertaintyReason::BudgetExhausted,
                     BivariateTopologyError::UnsupportedCoefficient
-                    | BivariateTopologyError::VerticalComponent
-                    | BivariateTopologyError::RepeatedComponent
-                    | BivariateTopologyError::BoundaryComponent => UncertaintyReason::Unsupported,
+                    | BivariateTopologyError::VerticalComponent => UncertaintyReason::Unsupported,
                     _ => UncertaintyReason::Predicate,
                 })
             })?;

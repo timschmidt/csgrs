@@ -62569,6 +62569,156 @@ Local evidence branch `rustdoc-derivative-20261227` at
 `docs/evidence/2026-12-27-derivative`
 (220 files, 1,732,103 bytes, digest `ebe78783780e048730e3fadc38b65472f9d53631c70214b705243aa10c0a43e8`).
 
+## Bivariate specialization and separator proofs (27 December 2026)
+
+### Reviewed paths and failure contract
+
+Continued [the derivative review](#polynomial-derivatives-and-tangent-numerators-27-december-2026)
+from `34b650ee7364cfe82a657111dca02ae60afde64c` for P5, P6, P8–P11,
+P14, P17–P20 and P35–P37. The archived patch identifies the changed
+declarations and call sites. This review covers those paths and their
+immediate consumers. File inventories below measure separate properties.
+
+For a ragged ascending grid, the widest row determines the number of
+powers left after substituting x. Substituting y or extracting one
+y-power gives one coefficient per stored row, including zeros for
+absent terms. On `3+2y+y⁵+x²(4−y)` padded to seven rows, refusing
+the six or seven output slots after an exact control aborted the
+parent processes at 288 and 336 bytes. Both revised processes return
+`TryReserveError`. In `crates/hypersolve/src/bivariate_arithmetic.rs`
+the three operations reserve before evaluation or cloning. The
+three-row path still checks each column for nonrational coefficients
+when the argument lacks a direct rational representation. Scalar
+expressions can allocate independently.
+
+In `algebraic_fiber.rs` and `bivariate_topology.rs`, field reduction
+and projection now share a borrowed structural trim. It skips the
+constant and visits the highest powers first. In `exact_factor.rs`,
+`fiber_sign` in topology, boundary projection and separator strips,
+one checked operation specializes y. A zero boundary polynomial
+represents a whole horizontal component. It contributes no discrete
+entry events. A zero derivative resultant still requires multiplicity
+reduction. Removed the unused `RepeatedComponent` and
+`BoundaryComponent` variants and their matches in Hypercurve and
+`src/errors.rs`. The finite query on a vertical interval still reports
+`VerticalComponent`. See [the migration](../MIGRATIONS.md#bivariate-specialization-and-finite-fibers-2026-12-27).
+
+Checked the product and leading column through projection, the
+one-row lift and independent selector copies, and the ordered event,
+slab, separator, count and incidence tables. The interval isolator
+and separator refiner now preserve storage, work and depth failures
+before publishing any graph. Exact success still requires the
+corresponding exact status. Both strip counts must equal the slab
+root count before the ordered endpoint pairs can be joined.
+
+Traced the two axes through Hypercurve's Bézier offset replay,
+cusp overlap, cusp semicircle, parallel, component and fiber-sign
+paths. Checked the shared witness on rational and radical parts in
+order, the Jacobian and opposing face tests, and storage propagation
+before another sample, chart or orientation. In HyperBREP
+`geometry/root_candidates.rs`, a failed row stops the coordinate
+search with numeric exhaustion. Reviewed the comparison benchmark,
+vertical-component fuzz driver, test support and direct callers.
+The public API has one implementation for each substitution.
+
+### Regressions and measurements
+
+`tensor_sign_storage` verifies both ascending rows, missing powers,
+empty grids, the value 47 in both orders and the two specializations
+at √2. Refusing the final ordinate row and the event, slab and arc
+tables separately blocks the graph. A fresh decomposition of y²−1
+has the original equation, endpoints at ±2, ordered arcs (0,0) and
+(1,1), and one root in each band on each side. The topology unit
+test distinguishes three retry outcomes from undecided incidence.
+The sampled component and Poincaré–Miranda tests refuse an initial
+sample or a horizontal face before retrying.
+
+The release selection also reproduced an earlier test failure in
+`bezier_offset/bivariate_replay/budget_tests.rs`. An untyped
+three-slot refusal intended for a projected control hull reached
+the newly checked differential first. With both operand orders and
+policies the test now refuses three scalars, then three points.
+It requires a storage error for the differential, an uncertain
+storage classification for the hull and a proved empty pair only
+on a completed retry. The earlier failed run and isolated reproduction
+remain in the archive.
+
+On x86-64 Linux the all-feature optimized solver clients agreed
+byte for byte on debug outputs and dispatch snapshots for 12 row
+and column cases and five decompositions with a subsequent x=0
+fiber query. These include the repeated boundary (y−2)² and the
+vertical component x⁶. Topology uses strict predicates. These
+comparisons check the measured paths and exclude serialization.
+The single-thread counter tracks requested bytes through output
+drop. Alternating fills on a separate 8 MiB stack measure touched
+bytes. The 32×8 case used 128 extra warmups for scalar caches.
+All final warm drops returned to their starting live counts.
+For the padded horizontal graph, warm peak requested heap fell
+from 11,656 to 10,936 bytes, retained bytes from 8,840 to 8,120
+and stack from 11,984 to 11,216. See [the tradeoff entry](feature-tradeoffs.md#bivariate-specialization-and-separator-proofs-27-december-2026)
+for development sizes. This is a storage failure repair. Shipped
+sizes, timing, universal closure and total memory bounds remain open.
+
+### Verification and limits
+
+Workspace, comparison and fuzz formatting passed. All-feature
+all-target Clippy passed for Hypersolve, Hypercurve, HyperBREP and
+the standalone comparisons, plus the curve-only csgrs library and
+solver fuzz binaries. Nightly checked the fuzz binaries and replayed
+162 fixed vertical-component inputs. The solver ran 1,121 unit and
+integration tests. The three libraries ran 49 doctests. The csgrs
+adapter ran six tests and SVG replay ran three after enabling
+`svg-io`. Comparisons passed 49 with four existing reference-convention
+cases ignored. The neighboring storage and bounds selection passed
+170 tests. The Hypercurve release selection passed 142 tests with
+two existing benchmark drivers ignored. Eight integration targets
+passed 145 tests. A separate overlapping selection of 42 replay,
+component and face tests passed. HyperBREP passed 29 release unit
+tests and 12 tests across three integration targets.
+
+Public and private all-feature Rustdoc passed for Hypersolve,
+Hypercurve and HyperBREP.
+Nightly JSON covered 6,944, 13,059 and 5,089 local declarations,
+respectively. The field checks covered 2,276, 3,450 and 1,655 fields.
+Reviewed 12 private-view contracts and four public renderings against
+the JSON. Link and derived-method checks passed, including private
+test builds of the solver, curve and tensor storage targets. Private
+links also passed for comparisons, csgrs and both alternate platforms.
+The csgrs curve and SVG build passed the public export, field, link
+and derived-method checks. HyperBREP passed its HTML and JSON export
+check.
+
+The native test expansions matched 15 registration lists after
+refreshing Hypercurve. Removing six test comments in scratch exposed
+exactly those six gaps. Initial Rust 1.95 and WASI builds overlapped
+the addition of one test. Both differences contained exactly that
+test. Rebuilt lists matched 165 and 184 tensor registrations and
+3,246 and 3,337 curve registrations. The selected three tensor and
+ten curve tests passed on each platform.
+
+The source scan found literal docs on 100,849 of 102,628 declarations
+and all 1,253 block-local declarations. Resolved the other sites to
+1,776 module files with inner docs and three included READMEs.
+All 3,500 tracked Rust paths had ledger references. These are coverage
+checks, separate from a semantic review of every body and expansion.
+The 11 registration, 13 interval and 99 repository checks passed.
+Updated lexical entries for 12 files while preserving historical
+reviews. Full CI was waived for this session.
+
+One remaining allocation failure is independently reproduced.
+On the revised solver, refusing two or three coefficients in
+`AlgebraicRootRepresentation::from_exact_value` after controls for
+2 and √2 aborted separate processes at 96 and 144 bytes. A spelling
+search found 222 direct references across 49 Rust files, including
+140 in Hypercurve, 79 in Hypersolve and three in Hyperpath. The
+specialization repair leaves this constructor, surrounding scalar
+storage and some multiplicity owners open.
+
+Local evidence branch `rustdoc-specialization-20261227` at
+`f849056acfd55615e844492c5a63179f26ec1b9a` retains
+`docs/evidence/2026-12-27-specialization`
+(143 files, 1,088,851 bytes, digest `4eebd5003cbdd05ba85be46a470fcedad3d59c6d1ec14b330065264e427449f8`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62583,19 +62733,20 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [derivative selection](#polynomial-derivatives-and-tangent-numerators-27-december-2026)
-into the unchecked specialization of the second variable at boundary
-and separator ordinates. Compare checked field signs against the
-projection and strip callers. Inspect polynomial sections for the
-remaining gradient, product and sum buffers, and check algebraic
-transport diagnostics after a work denial.
+Follow [specialization](#bivariate-specialization-and-separator-proofs-27-december-2026)
+through exact point construction in `AlgebraicRootRepresentation::from_exact_value`.
+Start with the two controlled aborts and check the 49 files naming
+that constructor directly, aliases and callers that replace its row.
+Preserve selected point identity, exact fallback and field dependencies.
+Inspect polynomial sections for the remaining gradient, product and
+sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition
 and weight deflation buffers. Check the sum and product substitutions, embedding
 of bivariate axes, rectangularization, defining-polynomial reduction,
 dense conversion, box restriction and arithmetic that still use
 optional or infallible storage paths.
-Trace remaining projection rows, vertical supports, separator and
-slab tables, local field failures and shared multiplicity owners.
+Trace vertical supports, selector validation after projection,
+local field failures and shared multiplicity owners.
 Check the original pair copy before source projection, then unchecked
 sums, univariate squares and tangent products in replay and cusp systems.
 Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)

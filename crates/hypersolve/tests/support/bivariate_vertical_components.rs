@@ -50,7 +50,7 @@ fn build(p: &BivariatePolynomial, domain: &BivariateCurveDomain) -> BivariateCur
     let mut count = sturm
         .root_count(&domain.first[0], &domain.first[1], PredicatePolicy::STRICT)
         .unwrap();
-    let lower = bivariate_specialize_first(&axis(v.factor()), &domain.first[0]);
+    let lower = bivariate_specialize_first(&axis(v.factor()), &domain.first[0]).unwrap();
     if lower.iter().all(|x| {
         x.exact_rational_normal_form().unwrap()
             == Real::zero().exact_rational_normal_form().unwrap()
@@ -123,7 +123,8 @@ fn fiber_root_is(topology: &BivariateCurveTopology, event: usize, ordinal: usize
     let coefficients = hypersolve::bivariate_arithmetic::bivariate_specialize_second(
         topology.graph_equation(),
         value,
-    );
+    )
+    .unwrap();
     let image = field
         .rational_function(fiber.parameter(), coefficients, vec![Real::one()])
         .unwrap();

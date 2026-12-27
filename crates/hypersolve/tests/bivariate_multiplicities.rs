@@ -68,7 +68,7 @@ fn verify_fibers(topology: &BivariateCurveTopology, support: &BivariatePolynomia
     // each reported selector and the complete closed fiber. Original repeated
     // coefficients and the graph incidence are checked separately.
     for x in [-2, -1, 0, 1, 2].map(Real::from) {
-        let row = bivariate_specialize_first(support, &x);
+        let row = bivariate_specialize_first(support, &x).unwrap();
         let sequence =
             UnivariateSturmSequence::from_coefficients(&row, PredicatePolicy::STRICT).unwrap();
         let fiber = topology.rational_fiber(&x, config().fiber).unwrap();
@@ -139,7 +139,7 @@ fn verify_factors(topology: &BivariateCurveTopology, expected: &[(&BivariatePoly
         for (arc, root) in slab.arcs().iter().zip(slab.roots()) {
             let selected = arc.repeated_factor_index().unwrap();
             for (index, &(known, _)) in expected.iter().enumerate() {
-                let row = bivariate_specialize_first(known, slab.sample());
+                let row = bivariate_specialize_first(known, slab.sample()).unwrap();
                 let belongs = if let Some(exact) = &root.exact_root {
                     Real::eval_poly(&row, exact).definitely_zero()
                 } else {
