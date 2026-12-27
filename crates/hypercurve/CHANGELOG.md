@@ -2,6 +2,8 @@
 
 ## [0.4.0] - Unreleased
 
+- Bézier chord speeds, parallel points and semicircle contacts
+  propagate a denied signed square-root proof as `BudgetExhausted`.
 - Bézier parameter ordering and arithmetic relation checks preserve
   work denial during comparison. Retry the same selectors after
   leaving the exhausted scope.

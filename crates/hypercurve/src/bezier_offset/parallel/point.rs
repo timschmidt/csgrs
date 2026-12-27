@@ -2700,6 +2700,11 @@ impl BezierAnalyticParallelPoint2 {
             AlgebraicRootSquareRootStatus::Transformed => speed
                 .representation
                 .expect("a represented analytic-parallel speed retains its positive root"),
+            AlgebraicRootSquareRootStatus::BudgetExhausted => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             AlgebraicRootSquareRootStatus::StorageUnavailable => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::StorageUnavailable,

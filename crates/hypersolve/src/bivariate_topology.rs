@@ -872,6 +872,9 @@ fn refine_parameter(root: &mut AlgebraicRootRepresentation) -> Result<(), Bivari
             max_refinement_steps: 1,
         },
     );
+    if report.status == IsolatedRootRefinementStatus::BudgetExhausted {
+        return Err(BivariateTopologyError::BudgetExhausted);
+    }
     if report.status == IsolatedRootRefinementStatus::StorageUnavailable {
         return Err(BivariateTopologyError::StorageUnavailable);
     }

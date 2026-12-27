@@ -49,6 +49,9 @@ pub(super) fn contact_roots<T>(
     );
     let mut visits = Vec::new();
     for report in reports {
+        if report.status == AlgebraicRootRepresentationStatus::BudgetExhausted {
+            return Err(BezierContactFailure::WorkDenied);
+        }
         if report.status == AlgebraicRootRepresentationStatus::StorageUnavailable {
             return Err(BezierContactFailure::StorageUnavailable);
         }
@@ -94,8 +97,8 @@ fn with_rational_witness(
 /// parameter domain and never accept the excluded lower endpoint.
 /// The caller still verifies the equation. The cap of 256 additional
 /// bisections bounds refinement, leaving coefficient size and total work
-/// dependent on the input. Only a refused refinement row gives an
-/// explicit error here. The caller checks the enclosing work scope.
+/// dependent on the input. Propagate both storage refusal and work
+/// denial before interpreting the absence of a candidate.
 fn rational_parameter(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -143,6 +146,9 @@ fn rational_parameter(
                 max_refinement_steps: 256,
             },
         );
+        if report.status == IsolatedRootRefinementStatus::BudgetExhausted {
+            return Some(Err(BezierContactFailure::WorkDenied));
+        }
         if report.status == IsolatedRootRefinementStatus::StorageUnavailable {
             return Some(Err(BezierContactFailure::StorageUnavailable));
         }
@@ -373,5 +379,49 @@ fn root_comparison_contact_order_and_retry() {
         .result
         .unwrap();
         assert_eq!(overlapping(), Ok(Some(Ordering::Less)));
+    }
+}
+
+/// The unit interval selects 1/3 from (3t−1)(t+1). Two halvings
+/// suffice to isolate the candidate on the denominator-three grid.
+/// A denied second split must interrupt the visit before replay.
+#[test]
+fn root_isolation_rational_contact_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let third = (Real::one() / Real::from(3)).unwrap();
+    let mut root = AlgebraicRootRepresentation::from_exact_value(&third).unwrap();
+    root.polynomial_coefficients = vec![Real::from(-1), Real::from(2), Real::from(3)];
+    root.interval.lower = Real::zero();
+    root.interval.upper = Real::one();
+    root.interval.exact_root = None;
+    root.validation = validate_algebraic_root_representation(&root, PredicatePolicy::STRICT);
+    assert!(root.is_valid());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || rational_parameter(&root, policy);
+        let short = with_budget(
+            WorkBudget {
+                refinements: 1,
+                promotions: 0,
+            },
+            || {
+                assert_eq!(run(), Some(Err(BezierContactFailure::WorkDenied)));
+            },
+        );
+        assert_eq!(short.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(short.usage.refinements, 1);
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 2,
+                promotions: 0,
+            },
+            || with_rational_witness(root.clone(), policy),
+        );
+        assert_eq!(retry.usage.refinements, 2);
+        let selected = retry.result.unwrap().unwrap();
+        assert_eq!(selected.exact_point_witness(), Some(&third));
+        assert_eq!(
+            selected.polynomial_coefficients,
+            root.polynomial_coefficients
+        );
     }
 }

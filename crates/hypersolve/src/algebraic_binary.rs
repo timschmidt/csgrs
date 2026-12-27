@@ -331,6 +331,9 @@ pub fn transform_algebraic_roots_binary(
         return binary_report(
             operation,
             match refinement.status {
+                IsolatedRootRefinementStatus::BudgetExhausted => {
+                    AlgebraicRootBinaryTransformStatus::BudgetExhausted
+                }
                 IsolatedRootRefinementStatus::StorageUnavailable => {
                     AlgebraicRootBinaryTransformStatus::StorageUnavailable
                 }

@@ -2241,6 +2241,10 @@ fn root_comparison_stops_at_the_first_denied_step() {
                         assert_eq!(history.left_refinements[0].refinement_steps, 1);
                         &history.right_refinements[0]
                     };
+                    assert_eq!(
+                        last.status,
+                        hypersolve::IsolatedRootRefinementStatus::BudgetExhausted
+                    );
                     assert_eq!(last.refinement_steps, 0);
                     assert!(last.refined_interval.is_none());
                 },
@@ -4983,6 +4987,17 @@ fn map_storage_dispatch() {
         );
         check(18, 14);
     }
+    // The negative sheet must clear the excluded root at zero before
+    // reversing the interval. Measure the successful split and image.
+    let boundary = support::root(&[0, -2, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    dispatch_trace::reset();
+    let signed =
+        dispatch_trace::with_recording(|| square_root_algebraic_root_representation(&boundary, -1));
+    assert_eq!(
+        signed.status,
+        hypersolve::AlgebraicRootSquareRootStatus::Transformed
+    );
+    check(30, 1);
 }
 
 /// Refuse the analysis tables in construction order. The two columns
@@ -8085,3 +8100,263 @@ mod definitions;
 /// Exercise native witness admission through construction, joins and replay.
 #[path = "tensor_sign_storage/native_base.rs"]
 mod native_base;
+
+/// Zero optional steps validate √2 in (1,2] for free. After a denial
+/// even this replay must stop. With one of two bisections available
+/// retain the count, never the provisional bracket. A fresh retry
+/// selects (5/4,3/2] by the signs of x² − 2 at both midpoints.
+#[test]
+fn root_isolation_refinement_receipts_and_retry() {
+    use hypersolve::{
+        IsolatedRootRefinementStatus as Status, RootIsolationConfig,
+        refine_isolated_univariate_polynomial_interval,
+        work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_budget, with_cancellable_budget,
+        },
+    };
+    let src = sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let refine = |steps| {
+            refine_isolated_univariate_polynomial_interval(
+                &src.polynomial_coefficients,
+                &src.interval,
+                RootIsolationConfig {
+                    policy,
+                    max_interval_width: None,
+                    max_refinement_steps: steps,
+                },
+            )
+        };
+        let denied = |steps, accepted| {
+            let r = refine(steps);
+            assert_eq!(r.status, Status::BudgetExhausted);
+            assert_eq!(r.original_interval, src.interval);
+            assert_eq!(r.refinement_steps, accepted);
+            assert!(r.refined_interval.is_none());
+            assert!(r.message.is_some());
+        };
+        for refinements in 0..2 {
+            let short = with_budget(
+                WorkBudget {
+                    refinements,
+                    promotions: 0,
+                },
+                || {
+                    let valid = refine(0);
+                    assert_eq!(valid.status, Status::Refined);
+                    assert_eq!(valid.refined_interval.as_ref(), Some(&src.interval));
+                    denied(2, refinements);
+                    denied(0, 0);
+                },
+            );
+            assert_eq!(short.usage.refinements, refinements);
+            assert_eq!(short.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        }
+        let token = CancellationToken::new();
+        let stop = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            denied(0, 0);
+        });
+        assert_eq!(stop.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 2,
+                promotions: 0,
+            },
+            || refine(2),
+        );
+        assert_eq!(retry.usage.refinements, 2);
+        let r = retry.result.unwrap();
+        assert_eq!(r.status, Status::Refined);
+        assert_eq!(r.refinement_steps, 2);
+        let bounds = r.refined_interval.unwrap();
+        assert_eq!(bounds.lower, support::q(5, 4));
+        assert_eq!(bounds.upper, support::q(3, 2));
+    }
+}
+
+/// Separating ±√2 needs one split. A later linear equation would
+/// otherwise publish a root without charging work. Check both batch
+/// stages and keep the denial when replaying saved rows outside the scope.
+#[test]
+fn root_isolation_stops_rows_and_retained_census() {
+    use hypersolve::{
+        AlgebraicRootRepresentationStatus as Image, Constraint, Expr, Problem, RootIsolationConfig,
+        RootIsolationStatus as Status, isolate_univariate_polynomial_roots,
+        represent_univariate_algebraic_roots, represent_univariate_algebraic_roots_from_reports,
+        work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_budget, with_cancellable_budget,
+        },
+    };
+    let mut problem = Problem::default();
+    let x = Expr::anonymous_symbol(problem.add_variable("x", Real::zero()).into());
+    problem.add_constraint(Constraint::equality(
+        "two roots",
+        x.clone().powi(2) - Expr::int(2),
+    ));
+    problem.add_constraint(Constraint::equality("one root", x - Expr::int(1)));
+    let analysis = problem.analyze();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let isolate = || isolate_univariate_polynomial_roots(&analysis, policy);
+        let replay =
+            |rows: &[_]| represent_univariate_algebraic_roots_from_reports(&analysis, rows, policy);
+        let baseline = isolate();
+        assert_eq!(baseline.len(), 2);
+        let mut saved = None;
+        let short = with_budget(WorkBudget::ZERO, || {
+            let rows = isolate();
+            assert_eq!(rows.len(), 2);
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(row.constraint_index, i);
+                assert_eq!(row.status, Status::BudgetExhausted);
+                assert!(row.intervals.is_empty());
+            }
+            assert_eq!(rows[0].degree, Some(2));
+            assert_eq!(rows[1].degree, None);
+            saved = Some(rows);
+            for row in replay(&baseline) {
+                assert_eq!(row.status, Image::BudgetExhausted);
+                assert!(row.roots.is_empty());
+            }
+        });
+        assert_eq!(short.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let saved = saved.unwrap();
+        let retained = replay(&saved);
+        assert_eq!(retained.len(), 2);
+        for (i, r) in retained.iter().enumerate() {
+            assert_eq!(r.status, Image::BudgetExhausted);
+            assert_eq!(r.message, saved[i].message);
+            assert!(r.roots.is_empty());
+        }
+        let token = CancellationToken::new();
+        let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            let rows = represent_univariate_algebraic_roots(
+                &analysis,
+                RootIsolationConfig {
+                    policy,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(rows.len(), 2);
+            assert!(
+                rows.iter()
+                    .all(|r| r.status == Image::BudgetExhausted && r.roots.is_empty())
+            );
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 1,
+                promotions: 0,
+            },
+            isolate,
+        );
+        assert_eq!(retry.usage.refinements, 1);
+        assert_eq!(retry.result.unwrap(), baseline);
+        let represented = replay(&baseline);
+        assert_eq!(represented.len(), 2);
+        assert!(represented.iter().all(|r| r.status == Image::Represented));
+        let roots = &represented[0].roots;
+        assert_eq!(roots.len(), 2);
+        let sqrt = Real::from(2).sqrt().unwrap();
+        support::assert_selects_root_of(&roots[0], &-sqrt.clone(), &[-2, 0, 1]);
+        support::assert_selects_root_of(&roots[1], &sqrt, &[-2, 0, 1]);
+        assert_eq!(represented[1].roots.len(), 1);
+        support::assert_selects_root_of(&represented[1].roots[0], &Real::one(), &[-1, 1]);
+    }
+}
+
+/// The negative sheet over x⁶ − 2x on (0,2] must first exclude the
+/// foreign root zero. Once that split fails, neither the positive
+/// sheet nor a point image may escape. Both signed tenth roots retry.
+#[test]
+fn root_isolation_stops_signed_images() {
+    use hypersolve::{
+        AlgebraicRootSquareRootStatus as Status,
+        square_root_algebraic_root_representation as radical,
+        work_budget::{WorkBudget, WorkKind, with_budget},
+    };
+    let source = support::root(&[0, -2, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    let point = support::exact(&Real::zero());
+    let short = with_budget(WorkBudget::ZERO, || {
+        for r in [
+            radical(&source, -1),
+            radical(&source, 1),
+            radical(&point, 0),
+        ] {
+            assert_eq!(r.status, Status::BudgetExhausted);
+            assert!(r.representation.is_none());
+        }
+    });
+    assert_eq!(short.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    for branch in [-1, 1] {
+        let r = radical(&source, branch);
+        assert_eq!(r.status, Status::Transformed);
+        let value = Real::from(i32::from(branch)) * Real::from(2).root_n(10).unwrap();
+        support::assert_selects_root_of(
+            &r.representation.unwrap(),
+            &value,
+            &[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        );
+    }
+    let retry = with_budget(WorkBudget::ZERO, || radical(&point, 0));
+    assert_eq!(
+        retry
+            .result
+            .unwrap()
+            .representation
+            .unwrap()
+            .exact_point_witness(),
+        Some(&Real::zero())
+    );
+}
+
+/// The first split isolates −1 on the left. The right child still
+/// owns 1 and 2. Do not publish that partial census or discard the
+/// earlier linear equation when the next split is refused.
+#[test]
+fn root_isolation_discards_partial_row_only() {
+    use hypersolve::{
+        Constraint, Expr, Problem, RootIsolationStatus as Status,
+        isolate_univariate_polynomial_roots, represent_univariate_algebraic_roots_from_reports,
+        work_budget::{WorkBudget, WorkKind, with_budget},
+    };
+    let mut problem = Problem::default();
+    let x = Expr::anonymous_symbol(problem.add_variable("x", Real::zero()).into());
+    problem.add_constraint(Constraint::equality("linear", x.clone()));
+    problem.add_constraint(Constraint::equality(
+        "three roots",
+        (x.clone().powi(2) - Expr::int(1)) * (x - Expr::int(2)),
+    ));
+    let analysis = problem.analyze();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let isolate = || isolate_univariate_polynomial_roots(&analysis, policy);
+        let stop = with_budget(
+            WorkBudget {
+                refinements: 1,
+                promotions: 0,
+            },
+            || {
+                let rows = isolate();
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0].status, Status::Isolated);
+                assert_eq!(rows[0].intervals.len(), 1);
+                assert_eq!(rows[1].status, Status::BudgetExhausted);
+                assert_eq!(rows[1].degree, Some(3));
+                assert!(rows[1].intervals.is_empty());
+            },
+        );
+        assert_eq!(stop.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(stop.usage.refinements, 1);
+        let retry =
+            represent_univariate_algebraic_roots_from_reports(&analysis, &isolate(), policy);
+        assert_eq!(retry.len(), 2);
+        assert_eq!(retry[0].roots.len(), 1);
+        support::assert_selects(&retry[0].roots[0], &Real::zero());
+        assert_eq!(retry[1].roots.len(), 3);
+        for (root, value) in retry[1].roots.iter().zip([-1, 1, 2]) {
+            support::assert_selects(root, &Real::from(value));
+        }
+    }
+}

@@ -1511,6 +1511,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                 AlgebraicRootSquareRootStatus::Transformed => radical
                     .representation
                     .expect("a transformed square root retains its representation"),
+                AlgebraicRootSquareRootStatus::BudgetExhausted => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
+                }
                 AlgebraicRootSquareRootStatus::StorageUnavailable => {
                     return Ok(Classification::Uncertain(
                         UncertaintyReason::StorageUnavailable,

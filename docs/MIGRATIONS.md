@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Root isolation and signed square roots (2026-12-27)
+
+Handle `BudgetExhausted` in `RootIsolationStatus`,
+`IsolatedRootRefinementStatus`, `AlgebraicRootRepresentationStatus`
+and `AlgebraicRootSquareRootStatus`. A work denial or cancellation
+interrupts even a point replay. Inspect the work receipt for the
+cause and retry in a fresh scope.
+
+- Repeat interrupted Sturm isolation from the source equation.
+  Its empty interval vector establishes no root count. Replaying
+  that report preserves the failure. Earlier completed rows remain
+  available in the isolation batch.
+- Conversion runs after isolation. When isolation exhausts the
+  shared scope, conversion cannot publish any pending represented
+  roots. Retry with a complete census.
+- An interrupted refinement keeps the original interval and
+  accepted step count. It supplies no replacement. Reaching
+  `max_refinement_steps` can still yield a valid bracket wider
+  than the requested width.
+- Retry a signed square root with the original selection and
+  branch. A decreasing map may need work to exclude an unowned
+  root before reversing the bounds.
+
 ## Comparing selected roots under a work budget (2026-12-27)
 
 Handle `AlgebraicRootComparisonStatus::BudgetExhausted` in direct,

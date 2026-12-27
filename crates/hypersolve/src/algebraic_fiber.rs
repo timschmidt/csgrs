@@ -5618,6 +5618,9 @@ impl LocalAlgebraicField {
             );
             let Some(refined_interval) = refinement.refined_interval else {
                 return Err(match refinement.status {
+                    IsolatedRootRefinementStatus::BudgetExhausted => {
+                        LocalFieldError::BudgetExhausted
+                    }
                     IsolatedRootRefinementStatus::StorageUnavailable => {
                         LocalFieldError::StorageUnavailable
                     }

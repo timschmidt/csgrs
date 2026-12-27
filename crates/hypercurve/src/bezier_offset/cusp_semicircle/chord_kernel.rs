@@ -5403,6 +5403,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                 AlgebraicRootSquareRootStatus::Transformed => radical
                     .representation
                     .expect("a represented chord contact retains its selected radical"),
+                AlgebraicRootSquareRootStatus::BudgetExhausted => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
+                }
                 AlgebraicRootSquareRootStatus::StorageUnavailable => {
                     return Ok(Classification::Uncertain(
                         UncertaintyReason::StorageUnavailable,

@@ -1080,6 +1080,9 @@ pub(crate) fn select_tensor_image(
                 AlgebraicTensorImageStatus::BudgetExhausted
             } else {
                 match refinement.status {
+                    IsolatedRootRefinementStatus::BudgetExhausted => {
+                        AlgebraicTensorImageStatus::BudgetExhausted
+                    }
                     IsolatedRootRefinementStatus::StorageUnavailable => {
                         AlgebraicTensorImageStatus::StorageUnavailable
                     }

@@ -11979,6 +11979,9 @@ fn represented_single_field_chord_direction_speed(
         AlgebraicRootSquareRootStatus::Transformed => {
             Some(Classification::Decided(([dx, dy], speed.representation?)))
         }
+        AlgebraicRootSquareRootStatus::BudgetExhausted => Some(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        )),
         AlgebraicRootSquareRootStatus::StorageUnavailable => Some(Classification::Uncertain(
             UncertaintyReason::StorageUnavailable,
         )),
@@ -12103,6 +12106,11 @@ fn represented_chord_direction_speed(
         AlgebraicRootSquareRootStatus::Transformed => speed
             .representation
             .expect("a transformed chord speed retains its representation"),
+        AlgebraicRootSquareRootStatus::BudgetExhausted => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         AlgebraicRootSquareRootStatus::StorageUnavailable => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::StorageUnavailable,

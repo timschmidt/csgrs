@@ -215,7 +215,9 @@ fn native_root_refinements_share_the_outer_operation_budget() {
                 },
                 || {
                     let report = refine();
-                    assert_eq!(report.status, IsolatedRootRefinementStatus::Undecided);
+                    assert_eq!(report.status, IsolatedRootRefinementStatus::BudgetExhausted);
+                    assert!(report.refined_interval.is_none());
+                    assert_eq!(report.original_interval, interval);
                     assert_eq!(report.refinement_steps, 1);
                     report
                 },

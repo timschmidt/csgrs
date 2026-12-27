@@ -61,6 +61,8 @@ pub enum RootIsolationStatus {
     UnsupportedCoefficient,
     /// A required GCD, Sturm or output row could not be reserved. No intervals are published.
     StorageUnavailable,
+    /// A work denial or cancellation stopped this row. No intervals are available.
+    BudgetExhausted,
     /// Exact comparisons or polynomial division did not decide.
     Undecided,
 }
@@ -491,8 +493,10 @@ pub enum IsolatedRootRefinementStatus {
     /// A Sturm chain, one-sided endpoint calculation or square-free quotient
     /// could not reserve its row. No bisections or partial bracket are published.
     StorageUnavailable,
-    /// Required arithmetic or a predicate did not decide, or an active work
-    /// budget declined further refinement. The diagnostic identifies the failure site.
+    /// Work was denied or cancellation observed. The original interval and
+    /// accepted step count remain available, without a replacement interval.
+    BudgetExhausted,
+    /// Required arithmetic or a predicate did not decide.
     Undecided,
 }
 
@@ -758,6 +762,9 @@ pub struct BernsteinSubdivisionReport {
 /// [`RootIsolationStatus::StorageUnavailable`] without partial intervals for
 /// that equality. Constant evaluation, scalar arithmetic and the outer
 /// report list can still allocate outside these checks.
+/// A denied split or observed cancellation leaves earlier completed rows
+/// intact. The interrupted and subsequent rows report
+/// [`RootIsolationStatus::BudgetExhausted`] without intervals.
 pub fn isolate_univariate_polynomial_roots(
     analysis: &ProblemAnalysis<'_>,
     policy: PredicatePolicy,
@@ -796,6 +803,8 @@ pub fn isolate_univariate_polynomial_roots_with_config(
 }
 
 /// Isolate distinct real roots for one univariate polynomial expression.
+/// Uses [the configured isolator](isolate_univariate_polynomial_expr_with_config)
+/// without optional bisections. Separating multiple roots can still cost work.
 ///
 /// This lower-level entry point is useful for tests and domain builders that
 /// want the exact algebraic package without constructing a full solver pass.
@@ -817,6 +826,11 @@ pub fn isolate_univariate_polynomial_expr(
 }
 
 /// Isolate distinct real roots for one expression with refinement controls.
+///
+/// Each split consumes one root-refinement unit, including mandatory
+/// separation and clearing a root on an open boundary. A zero allowance
+/// permits a split-free result. A recorded refusal or cancellation instead
+/// stops even a constant row. Retry the original expression in a fresh scope.
 pub fn isolate_univariate_polynomial_expr_with_config(
     constraint_index: usize,
     expression: &Expr,
@@ -825,6 +839,17 @@ pub fn isolate_univariate_polynomial_expr_with_config(
 ) -> UnivariateRootIsolationReport {
     config.policy = config.policy.certified_only();
     let policy = config.policy;
+    if crate::work_budget::check_work().is_err() {
+        return root_isolation_report(
+            constraint_index,
+            None,
+            None,
+            RootIsolationStatus::BudgetExhausted,
+            None,
+            Vec::new(),
+            None,
+        );
+    }
     let extracted = match collect_univariate_polynomial(expression) {
         Ok(extracted) => extracted,
         Err(error) => {
@@ -906,20 +931,16 @@ pub fn isolate_univariate_polynomial_expr_with_config(
         );
     }
 
-    let failed = |error, multiplicity, message: &str| {
-        let storage = error == SturmError::StorageUnavailable;
+    let failed = |status, multiplicity, message: &str| {
+        let diagnostic = (status == RootIsolationStatus::Undecided).then(|| message.to_owned());
         root_isolation_report(
             constraint_index,
             symbol,
             Some(degree),
-            if storage {
-                RootIsolationStatus::StorageUnavailable
-            } else {
-                RootIsolationStatus::Undecided
-            },
+            status,
             multiplicity,
             Vec::new(),
-            (!storage).then(|| message.to_owned()),
+            diagnostic,
         )
     };
     let gcd = match derivative_row(&poly)
@@ -927,7 +948,13 @@ pub fn isolate_univariate_polynomial_expr_with_config(
         .and_then(|derivative| gcd_for_proof(copy_row(&poly)?, derivative, policy))
     {
         Ok(gcd) => gcd,
-        Err(error) => return failed(error, None, "polynomial gcd was undecided"),
+        Err(error) => {
+            return failed(
+                isolation_failure(error),
+                None,
+                "polynomial gcd was undecided",
+            );
+        }
     };
     let gcd_degree = gcd.len().saturating_sub(1);
     let multiplicity = if gcd_degree > 0 {
@@ -940,7 +967,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
             Ok(square_free) => square_free,
             Err(error) => {
                 return failed(
-                    error,
+                    isolation_failure(error),
                     Some(multiplicity),
                     "square-free quotient was undecided",
                 );
@@ -952,11 +979,15 @@ pub fn isolate_univariate_polynomial_expr_with_config(
             match collect_univariate_polynomial(expression) {
                 Ok(extracted) => extracted.coefficients,
                 Err(ExtractionError::StorageUnavailable) => {
-                    return failed(SturmError::StorageUnavailable, Some(multiplicity), "");
+                    return failed(
+                        RootIsolationStatus::StorageUnavailable,
+                        Some(multiplicity),
+                        "",
+                    );
                 }
                 Err(ExtractionError::Unsupported) => {
                     return failed(
-                        SturmError::Undecided,
+                        RootIsolationStatus::Undecided,
                         Some(multiplicity),
                         "could not extract the polynomial again",
                     );
@@ -1009,7 +1040,10 @@ pub fn isolate_univariate_polynomial_expr_with_config(
 /// before relying on a point value or a particular width.
 ///
 /// [`IsolatedRootRefinementStatus::StorageUnavailable`] identifies a refused
-/// proof row before bisection. The original interval is retained for retry.
+/// proof row before bisection. A work denial or cancellation gives
+/// [`IsolatedRootRefinementStatus::BudgetExhausted`] even for a zero-step
+/// replay. Keep the original interval for retry in a fresh scope. Reaching
+/// the configured step cap alone still permits a validated bracket.
 /// Scalar arithmetic and diagnostic strings can still allocate independently.
 pub fn refine_isolated_univariate_polynomial_interval(
     polynomial: &[Real],
@@ -1038,6 +1072,15 @@ pub(crate) fn refine_interval_with_ownership(
     ownership: IntervalOwnership,
 ) -> IsolatedRootRefinementReport {
     config.policy = config.policy.certified_only();
+    if crate::work_budget::check_work().is_err() {
+        return root_refinement_report(
+            IsolatedRootRefinementStatus::BudgetExhausted,
+            interval.clone(),
+            None,
+            0,
+            None,
+        );
+    }
     let policy = config.policy;
     if interval.distinct_root_count != 1 {
         return root_refinement_report(
@@ -1363,6 +1406,15 @@ pub(crate) fn refine_owned_isolated_univariate_polynomial_interval(
     mut config: RootIsolationConfig,
 ) -> IsolatedRootRefinementReport {
     config.policy = config.policy.certified_only();
+    if crate::work_budget::check_work().is_err() {
+        return root_refinement_report(
+            IsolatedRootRefinementStatus::BudgetExhausted,
+            interval.clone(),
+            None,
+            0,
+            None,
+        );
+    }
     if interval.distinct_root_count == 1
         && interval.exact_root.is_none()
         && let Some(trimmed) = trim_polynomial_slice(polynomial, config.policy)
@@ -1407,15 +1459,13 @@ fn refine_owned_one_root_interval(
                 }
             }
         }
-        if let Err(error) =
-            crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
-        {
+        if crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).is_err() {
             return root_refinement_report(
-                IsolatedRootRefinementStatus::Undecided,
+                IsolatedRootRefinementStatus::BudgetExhausted,
                 interval.clone(),
                 None,
                 steps,
-                Some(error.to_string()),
+                None,
             );
         }
         let midpoint = Real::average_pair(&lower, &upper);
@@ -2285,28 +2335,44 @@ fn constant_value(expression: &Expr) -> Option<Real> {
     expression.eval_real(&HashMap::new()).ok()
 }
 
+/// A failed Sturm proof cannot certify the root census. Keep a refused
+/// row distinct from failure to establish a sign or a division.
+fn isolation_failure(error: SturmError) -> RootIsolationStatus {
+    match error {
+        SturmError::StorageUnavailable => RootIsolationStatus::StorageUnavailable,
+        SturmError::Undecided
+        | SturmError::EmptyPolynomial
+        | SturmError::ZeroPolynomial
+        | SturmError::ReversedInterval => RootIsolationStatus::Undecided,
+    }
+}
+
 /// Build a Sturm chain, count the roots within the rational outer bound and subdivide to isolate them.
 fn isolate_square_free_roots(
     polynomial: &[Real],
     config: &RootIsolationConfig,
-) -> Result<Vec<IsolatedRootInterval>, SturmError> {
+) -> Result<Vec<IsolatedRootInterval>, RootIsolationStatus> {
     let policy = config.policy;
-    let sturm = UnivariateSturmSequence::from_coefficients(polynomial, policy)?;
-    let bound = power_of_two_fujiwara_bound(polynomial).ok_or(SturmError::Undecided)?;
+    let sturm = UnivariateSturmSequence::from_coefficients(polynomial, policy)
+        .map_err(isolation_failure)?;
+    let bound = power_of_two_fujiwara_bound(polynomial).ok_or(RootIsolationStatus::Undecided)?;
     let lower = -bound.clone();
     let upper = bound;
-    if sign_at(&sturm.polynomials[0], &lower, policy).ok_or(SturmError::Undecided)?
+    if sign_at(&sturm.polynomials[0], &lower, policy).ok_or(RootIsolationStatus::Undecided)?
         == Ordering::Equal
-        || sign_at(&sturm.polynomials[0], &upper, policy).ok_or(SturmError::Undecided)?
+        || sign_at(&sturm.polynomials[0], &upper, policy).ok_or(RootIsolationStatus::Undecided)?
             == Ordering::Equal
     {
         // Fujiwara's inequality is strict at these endpoints.  Refuse to use
         // a broken bound rather than silently changing the open-interval
         // counting invariant below.
-        return Err(SturmError::Undecided);
+        return Err(RootIsolationStatus::Undecided);
     }
-    let root_count = sturm.root_count(&lower, &upper, policy)?;
-    let mut intervals = reserved_row(root_count)?;
+    let root_count = sturm
+        .root_count(&lower, &upper, policy)
+        .map_err(isolation_failure)?;
+    let mut intervals =
+        reserved_row(root_count).map_err(|_| RootIsolationStatus::StorageUnavailable)?;
     isolate_interval(
         &sturm,
         SturmIsolationNode {
@@ -2346,7 +2412,7 @@ fn isolate_interval(
     node: SturmIsolationNode,
     config: &RootIsolationConfig,
     intervals: &mut Vec<IsolatedRootInterval>,
-) -> Result<(), SturmError> {
+) -> Result<(), RootIsolationStatus> {
     let SturmIsolationNode {
         lower,
         upper,
@@ -2361,7 +2427,7 @@ fn isolate_interval(
     }
     if root_count == 1 {
         let refine = should_refine_one_root_interval(&lower, &upper, config, refinement_step)
-            .ok_or(SturmError::Undecided)?;
+            .ok_or(RootIsolationStatus::Undecided)?;
         if !lower_is_root && !upper_is_root && !refine {
             intervals.push(IsolatedRootInterval {
                 lower,
@@ -2374,12 +2440,12 @@ fn isolate_interval(
     }
 
     crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
-        .map_err(|_| SturmError::Undecided)?;
-    let midpoint =
-        ((lower.clone() + upper.clone()) / Real::from(2)).map_err(|_| SturmError::Undecided)?;
+        .map_err(|_| RootIsolationStatus::BudgetExhausted)?;
+    let midpoint = ((lower.clone() + upper.clone()) / Real::from(2))
+        .map_err(|_| RootIsolationStatus::Undecided)?;
     let first = &sturm.polynomials[0];
     let midpoint_is_root =
-        sign_at(first, &midpoint, policy).ok_or(SturmError::Undecided)? == Ordering::Equal;
+        sign_at(first, &midpoint, policy).ok_or(RootIsolationStatus::Undecided)? == Ordering::Equal;
     // For a square-free Sturm chain, V(a)-V(b) counts roots in (a,b].  Remove
     // a midpoint root from the raw left count; the parent's open-interval
     // count then determines the disjoint right count without a second walk of
@@ -2387,18 +2453,19 @@ fn isolate_interval(
     // already excluded from that invariant.
     let midpoint_count = usize::from(midpoint_is_root);
     let left_count = sturm
-        .root_count(&lower, &midpoint, policy)?
+        .root_count(&lower, &midpoint, policy)
+        .map_err(isolation_failure)?
         .checked_sub(midpoint_count)
-        .ok_or(SturmError::Undecided)?;
+        .ok_or(RootIsolationStatus::Undecided)?;
     let right_count = root_count
         .checked_sub(midpoint_count)
-        .ok_or(SturmError::Undecided)?
+        .ok_or(RootIsolationStatus::Undecided)?
         .checked_sub(left_count)
-        .ok_or(SturmError::Undecided)?;
+        .ok_or(RootIsolationStatus::Undecided)?;
     let child_refinement_step = if root_count == 1 {
         refinement_step
             .checked_add(1)
-            .ok_or(SturmError::Undecided)?
+            .ok_or(RootIsolationStatus::Undecided)?
     } else {
         0
     };
@@ -3772,6 +3839,15 @@ fn root_refinement_report(
     refinement_steps: usize,
     message: Option<String>,
 ) -> IsolatedRootRefinementReport {
+    if let Some(error) = crate::work_budget::exhaustion() {
+        return IsolatedRootRefinementReport {
+            status: IsolatedRootRefinementStatus::BudgetExhausted,
+            original_interval,
+            refined_interval: None,
+            refinement_steps,
+            message: Some(error.to_string()),
+        };
+    }
     IsolatedRootRefinementReport {
         status,
         original_interval,
@@ -4231,6 +4307,17 @@ fn root_isolation_report(
     intervals: Vec<IsolatedRootInterval>,
     message: Option<String>,
 ) -> UnivariateRootIsolationReport {
+    if let Some(error) = crate::work_budget::exhaustion() {
+        return UnivariateRootIsolationReport {
+            constraint_index,
+            symbol,
+            degree,
+            status: RootIsolationStatus::BudgetExhausted,
+            multiplicity,
+            intervals: Vec::new(),
+            message: Some(error.to_string()),
+        };
+    }
     UnivariateRootIsolationReport {
         constraint_index,
         symbol,

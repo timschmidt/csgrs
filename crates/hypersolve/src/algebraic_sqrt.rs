@@ -43,6 +43,9 @@ pub enum AlgebraicRootSquareRootStatus {
     /// A sign split, source copy, endpoint proof or image equation
     /// could not be sized or reserved. No image is published.
     StorageUnavailable,
+    /// Work was denied or cancelled before the signed image could be
+    /// published. Retry with the same source in a fresh work scope.
+    BudgetExhausted,
     /// The constructed representation failed exact validation.
     InvalidTransformedEvidence,
     /// Strict replay could not establish the live source payload before branch selection.
@@ -79,7 +82,31 @@ pub struct AlgebraicRootSquareRootReport {
 /// [`AlgebraicRootSquareRootStatus::StorageUnavailable`] and leaves the source
 /// available for retry. This covers explicit reservations, with separate
 /// storage costs for scalar arithmetic and caches.
+/// A denied ownership split or observed cancellation returns
+/// [`AlgebraicRootSquareRootStatus::BudgetExhausted`] without an image.
+/// The same check protects exact point and zero branches.
 pub fn square_root_algebraic_root_representation(
+    root: &AlgebraicRootRepresentation,
+    branch: i8,
+) -> AlgebraicRootSquareRootReport {
+    if crate::work_budget::check_work().is_ok() {
+        let image = construct_signed_square_root(root, branch);
+        if image.status == AlgebraicRootSquareRootStatus::BudgetExhausted
+            || crate::work_budget::check_work().is_ok()
+        {
+            return image;
+        }
+    }
+    report(
+        branch,
+        AlgebraicRootSquareRootStatus::BudgetExhausted,
+        "work denied during signed square-root construction",
+    )
+}
+
+/// Select the sheet under strict policy, clearing an excluded lower root
+/// before reversing the interval on the negative sheet.
+fn construct_signed_square_root(
     root: &AlgebraicRootRepresentation,
     branch: i8,
 ) -> AlgebraicRootSquareRootReport {
@@ -156,6 +183,13 @@ pub fn square_root_algebraic_root_representation(
                 match refine_reversed_algebraic_root_ownership(root, PredicatePolicy::STRICT) {
                     Ok(refined) => {
                         return square_root_algebraic_root_representation(&refined[0], branch);
+                    }
+                    Err(crate::IsolatedRootRefinementStatus::BudgetExhausted) => {
+                        return report(
+                            branch,
+                            AlgebraicRootSquareRootStatus::BudgetExhausted,
+                            "work denied while clearing the source boundary",
+                        );
                     }
                     Err(crate::IsolatedRootRefinementStatus::StorageUnavailable) => {
                         return report(
@@ -878,7 +912,8 @@ mod tests {
             }
         }
 
-        /// Generated positive ratios preserve the source identifiers and an independently checkable signed image.
+        /// Generated positive ratios preserve the source identifiers. Certify
+        /// both endpoint orders and replay the selected image as a unit isolator.
         #[test]
         fn exact_rational_source_shortcut_retains_an_independent_unit_isolator(
             numerator in 1_i64..64,
@@ -926,15 +961,22 @@ mod tests {
                     compare_reals(&value, &Real::zero(), PredicatePolicy::STRICT).value(),
                     Some(Ordering::Equal),
                 );
-                prop_assert_ne!(
+                // An exact point meets both bounds. The padded enclosure
+                // must strictly contain the selected value on either sheet.
+                let (lower, upper) = if image.interval.exact_root.is_some() {
+                    (Ordering::Equal, Ordering::Equal)
+                } else {
+                    (Ordering::Less, Ordering::Greater)
+                };
+                prop_assert_eq!(
                     compare_reals(&image.interval.lower, &expected, PredicatePolicy::STRICT)
                         .value(),
-                    Some(Ordering::Greater),
+                    Some(lower),
                 );
-                prop_assert_ne!(
+                prop_assert_eq!(
                     compare_reals(&image.interval.upper, &expected, PredicatePolicy::STRICT)
                         .value(),
-                    Some(Ordering::Less),
+                    Some(upper),
                 );
                 prop_assert_eq!(
                     validate_algebraic_root_representation(&image, PredicatePolicy::STRICT).status,

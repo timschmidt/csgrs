@@ -2781,6 +2781,9 @@ fn isolate_cubic_ray_roots(
             Ok(report.roots)
         }
         AlgebraicRootRepresentationStatus::NoRealRoots => Ok(Vec::new()),
+        AlgebraicRootRepresentationStatus::BudgetExhausted => {
+            Err(CurveArrangementLoopRoleBlocker::BudgetExhausted)
+        }
         AlgebraicRootRepresentationStatus::StorageUnavailable => Err(StorageUnavailable),
         AlgebraicRootRepresentationStatus::Represented
         | AlgebraicRootRepresentationStatus::IdenticallyZero

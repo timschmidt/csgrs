@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Root isolation and signed square roots (27 December 2026)
+
+**Retain the work checks at entry and publication.** The
+[isolation review](rustdoc-audit.md#root-isolation-and-signed-square-roots-27-december-2026)
+compared Sturm isolation, census replay, two bisections of √2
+and the negative square root of the positive fifth root of two.
+Across three processes per build, the 72 paired observations
+matched in completed reports, allocation requests, exact rational
+comparisons and primitive scalings. The first three workloads
+ran under both policies. The radical uses strict decisions in
+both passes.
+
+The debug storage executable with the cost probe and regressions
+grew by 130,680 bytes before the final dispatch assertion. The
+optimized certification executable grew from 17,104,072 to
+17,110,288 bytes. Two pairs of pinned Criterion runs (17 cases,
+20 samples each, revised build first and last) showed changes
+between −9.5% and +10.5%. Linear witness refinement rose by
+3.4% and 3.2%. Repeated unwitnessed point images rose by 3.3%
+and 3.7%. Whole-line isolation varied by +10.5% and −0.8%.
+A release build overlapped the first pass. Retain the checks
+for the observed denial cases and remeasure the short paths
+when changing them. No shipped artifact or peak memory
+measurement was made.
+
 ### Comparing selected roots under a work budget (27 December 2026)
 
 **Keep the explicit exhaustion status and stop at the first denied

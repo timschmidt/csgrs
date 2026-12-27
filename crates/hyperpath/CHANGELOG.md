@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Line contacts and cubic ray tests retain a denied root isolation.
+A refused split while recovering a rational parameter stops the
+visit before the candidate can be used.
+
 Ordering Bézier contacts now reports `WorkDenied` on a stopped
 scope even when point witnesses or disjoint bounds would suffice.
 Retry the same selections in a fresh scope.

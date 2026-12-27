@@ -64183,6 +64183,113 @@ Local evidence branch `rustdoc-root-comparison-20261227` at
 `docs/evidence/2026-12-27-root-comparison`
 (145 files, 1,188,867 bytes, digest `54033c24b1b53a163a538f92fe2bc91800d31d49be7ac0282b3d16be15872425`).
 
+## Root isolation and signed square roots (27 December 2026)
+
+**P6, P8, P10, P11, P14, P19, P35–P37.** Reproduced the
+[standalone issue](#comparing-selected-roots-under-a-work-budget-27-december-2026)
+on `6e79549bd` under both policies. After denial, validating √2
+in (1,2] still supplied a replacement and a linear equation still
+published a root. A denied split left subtraction history and
+standalone reports indistinguishable from undecided arithmetic.
+Retained rows became unsupported on conversion. Replaying a
+successful census during the same denial still published roots.
+
+### Root ownership and retry
+
+Reviewed [Sturm isolation and refinement](../../crates/hypersolve/src/root_isolation.rs)
+from expression extraction through square-free reduction, cell
+splitting, interval ownership and report construction. A refused
+split now returns `BudgetExhausted` through the tree. No partial
+census escapes. Earlier completed isolation rows survive. A
+subsequent equality keeps its index and skips extraction.
+[Representation](../../crates/hypersolve/src/algebraic.rs) runs
+after isolation, so a denial before conversion blocks every pending
+row. A retained failure remains visible in a fresh scope. Rerun
+isolation to get a complete census.
+
+Zero optional steps can validate a bracket in a live scope.
+An interrupted refinement retains the original and accepted step
+count. [Nested work](../../crates/hypersolve/src/work_budget/tests.rs)
+and comparison histories check the inner status. Followed
+refinement into [binary images](../../crates/hypersolve/src/algebraic_binary.rs),
+[tensor images](../../crates/hypersolve/src/algebraic_tensor_image.rs),
+[local fields](../../crates/hypersolve/src/algebraic_fiber.rs) and
+[projection roots](../../crates/hypersolve/src/bivariate_topology.rs).
+
+Reviewed [signed square roots](../../crates/hypersolve/src/algebraic_sqrt.rs)
+including the branch selection, witness shortcuts, zero split,
+dyadic padding, reversal, image validation and generated tests.
+For x⁶ − 2x on (0,2], denial during reversal formerly gave
+`UndecidedSign`, then allowed a positive image. Both branches
+now preserve the refusal. Fresh retries select opposite roots of
+y¹⁰ − 2. The strict reversal uses 30 exact rational comparisons
+and one primitive scaling. Checked the four changed public status
+enums and six entry points in rendered public and private docs.
+
+Traced radical use through [chord speeds](../../crates/hypercurve/src/bezier_offset.rs),
+[parallel points](../../crates/hypercurve/src/bezier_offset/parallel/point.rs),
+semicircle [parameters](../../crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs),
+[chords](../../crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs)
+and [pairs](../../crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs).
+Checked [cubic ray roots](../../crates/hyperpath/src/curve_cell.rs) and
+[line contact visits](../../crates/hyperpath/src/bezier_arrangement/roots.rs).
+A refused second split when selecting 1/3 from (3t−1)(t+1)
+interrupts the rational search. Two units suffice on retry.
+
+### Verification
+
+Four [solver regressions](../../crates/hypersolve/tests/tensor_sign_storage.rs)
+and the path regression cover prior refusal, cancellation, partial
+steps, retained rows, direct images and retry. In particular, the
+cubic (x+1)(x−1)(x−2) loses its provisional negative cell when
+separating 1 and 2 is refused. The earlier linear row remains valid.
+
+Checked both signs of all 1,953 numerator and denominator pairs
+from the generated positive ratio ranges on both revisions.
+Replaced two assertions that accepted unresolved comparisons.
+All 198 point images met both bounds and 3,708 padded images
+were strictly interior on each build.
+
+Passed 726 solver unit tests, 243 other solver integration tests
+plus the final 222 storage tests, 495 path tests and 52 doctests.
+Release runs passed seven solver, 839 curve and 23 path tests,
+including a separate run of the ignored analytic Boolean fixture.
+Rust 1.95 and WASI passed the revised storage and solver selections
+(20 and 27, then 23 and 27), 22 curve tests and all 23 path
+tests on each. Runs overlap. Formatting, affected Clippy checks
+and downstream checks through Hyperbrep and csgrs passed. Cargo
+reported unused csgrs dependencies `csgrs-wasm-docs` and
+`doc-image-embed`. The full workflow matrix was waived.
+
+Checked 6,966 solver, 13,064 curve and 3,437 path declarations,
+including private docs, fields, derived members, generated test
+registrations and links. Test builds reached 22, 109 and one
+additional source files respectively. Expanded native registrations
+matched 726, 3,367 and 23 unit tests and 222 storage tests.
+Removing each new regression comment separately exposed just its
+test. Across 3,505 Rust files the parser found 100,987 literal
+descriptions in 102,767 declarations. Resolved the remaining
+1,777 module docs and three README inclusions. All 1,253 local
+declarations had literal docs. Updated 677 interval candidates
+in 13 changed owners. Counts and focused consumer reviews leave
+the full line-by-line audit open.
+
+The [retention record](feature-tradeoffs.md#root-isolation-and-signed-square-roots-27-december-2026)
+covers 72 paired reports and allocation and dispatch counts,
+17 timing cases and development executable sizes.
+
+**Separate Bernstein finding.** Both revisions returned
+`Completed` for x² − 2 on [−2,2] at depth one with no charged
+split, even after prior denial or cancellation. Depth zero
+reported `DepthLimit`. Both policies reproduced this in
+`bernbase.log` and `bernnew.log`. The work receipt preserved
+the prior failure independently.
+
+Local evidence branch `rustdoc-root-isolation-20261227` at
+`2f3b14196585d24bb490bf1b985df249aaec544f` retains
+`docs/evidence/2026-12-27-root-isolation`
+(126 files, 1,202,508 bytes, digest `7c2d97fdaa17ac1fab2fac8a0ad05c7fc6117509f53a940468158bf26509c2e5`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64208,11 +64315,11 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [root comparisons](#comparing-selected-roots-under-a-work-budget-27-december-2026)
-into standalone root isolation, interval refinement and consumers
-of their reports, including retained subdivision attempts.
-Check retained evidence clones, optional sign and basis queries,
-and rational witness replacement for line contacts.
+Follow [Sturm isolation](#root-isolation-and-signed-square-roots-27-december-2026)
+into recursive Bernstein subdivision, including endpoint ownership,
+partial rows, depth limits, cancellation and retry. Check retained
+evidence clones, optional sign and basis queries, and the rational
+witness replacement copy for line contacts.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

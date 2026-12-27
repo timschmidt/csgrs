@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `BudgetExhausted` in Sturm isolation, interval refinement,
+  represented-root conversion and signed square-root reports.
+  Interrupted refinements keep the original interval and accepted
+  step count. Repeat interrupted isolation from the source equation.
 - Handle `AlgebraicRootComparisonStatus::BudgetExhausted` in
   exhaustive matches. A work denial or cancellation stops comparison
   before another proof and suppresses the order. Earlier refinement

@@ -525,6 +525,9 @@ pub enum AlgebraicRootRepresentationStatus {
     /// A required isolation, census or representation row could not be reserved.
     /// No partial representation is returned. A later attempt can retry.
     StorageUnavailable,
+    /// Isolation or replay stopped on denied work or cancellation. Retry
+    /// from the equation if isolation itself was interrupted.
+    BudgetExhausted,
     /// The upstream isolation row was unsupported or undecided.
     UnsupportedIsolationStatus,
     /// A finite root report omitted its symbol, or a retained symbol is absent from the problem.
@@ -560,6 +563,9 @@ pub struct AlgebraicRootRepresentationReport {
 /// numbers. A refused isolation, census or retained coefficient row gives
 /// [`AlgebraicRootRepresentationStatus::StorageUnavailable`] with no roots
 /// for the affected equality. Other equalities retain their own reports.
+/// Isolation precedes conversion of the batch. If the scope is exhausted
+/// before conversion starts, every pending row reports
+/// [`AlgebraicRootRepresentationStatus::BudgetExhausted`] without roots.
 pub fn represent_univariate_algebraic_roots(
     analysis: &ProblemAnalysis<'_>,
     config: RootIsolationConfig,
@@ -585,6 +591,8 @@ pub fn represent_univariate_algebraic_roots(
 /// census against that polynomial. A Sturm chain replays the bounds without
 /// rerunning subdivision. An unavailable sign leaves the census undecided.
 /// A refused proof or output row reports [`AlgebraicRootRepresentationStatus::StorageUnavailable`].
+/// An exhausted isolation report retains its failure on replay, including
+/// in a fresh scope. Repeat isolation to obtain a complete census.
 /// The outer report list, constant evaluation and scalar arithmetic can still
 /// allocate without a recoverable failure path.
 pub fn represent_univariate_algebraic_roots_from_reports(
@@ -2844,6 +2852,7 @@ pub(crate) fn refine_reversed_algebraic_root_ownership(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Result<Box<[AlgebraicRootRepresentation; 1]>, IsolatedRootRefinementStatus> {
+    crate::work_budget::check_work().map_err(|_| IsolatedRootRefinementStatus::BudgetExhausted)?;
     let mut owner = copy_reversal_selector(root)
         .map_err(|_| IsolatedRootRefinementStatus::StorageUnavailable)?;
     let refined_root = &mut owner[0];
@@ -3471,6 +3480,9 @@ fn negate_algebraic_root_representation(
         refined =
             refine_reversed_algebraic_root_ownership(root, policy).map_err(
                 |status| match status {
+                    IsolatedRootRefinementStatus::BudgetExhausted => {
+                        AlgebraicRootArithmeticStatus::BudgetExhausted
+                    }
                     IsolatedRootRefinementStatus::StorageUnavailable => {
                         AlgebraicRootArithmeticStatus::StorageUnavailable
                     }
@@ -3553,6 +3565,14 @@ fn represent_one_report(
             message,
         )
     };
+    if report.status == RootIsolationStatus::BudgetExhausted
+        || crate::work_budget::check_work().is_err()
+    {
+        return row(
+            AlgebraicRootRepresentationStatus::BudgetExhausted,
+            report.message.clone(),
+        );
+    }
     if report.status == RootIsolationStatus::StorageUnavailable {
         return row(AlgebraicRootRepresentationStatus::StorageUnavailable, None);
     }
@@ -4285,6 +4305,9 @@ fn apply_refined_interval(
     refinement: &IsolatedRootRefinementReport,
     policy: PredicatePolicy,
 ) -> Result<bool, AlgebraicRootComparisonStatus> {
+    if refinement.status == IsolatedRootRefinementStatus::BudgetExhausted {
+        return Err(AlgebraicRootComparisonStatus::BudgetExhausted);
+    }
     if refinement.status == IsolatedRootRefinementStatus::StorageUnavailable {
         return Err(AlgebraicRootComparisonStatus::StorageUnavailable);
     }
@@ -4530,6 +4553,15 @@ fn representation_report(
     roots: Vec<AlgebraicRootRepresentation>,
     message: Option<String>,
 ) -> AlgebraicRootRepresentationReport {
+    if let Some(error) = crate::work_budget::exhaustion() {
+        return AlgebraicRootRepresentationReport {
+            constraint_index,
+            symbol,
+            status: AlgebraicRootRepresentationStatus::BudgetExhausted,
+            roots: Vec::new(),
+            message: Some(error.to_string()),
+        };
+    }
     AlgebraicRootRepresentationReport {
         constraint_index,
         symbol,
