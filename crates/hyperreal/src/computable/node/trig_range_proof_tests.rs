@@ -164,4 +164,14 @@ mod trig_range_proof_tests {
             }
         }
     }
+
+    /// For x=1/64, (1-x^2/2)/x < cot(x) < 1/x implies
+    /// 63 < cot(x) < 64 even on a cold imported graph.
+    #[test]
+    fn trig_grid_imported_cotangent() {
+        let angle = Computable::rational(Rational::fraction(1, 64).unwrap());
+        let value = raw_trig("PrescaledCot", json!(angle));
+        let a = value.approx(1);
+        assert!(a == 31.into() || a == 32.into(), "{a}");
+    }
 }

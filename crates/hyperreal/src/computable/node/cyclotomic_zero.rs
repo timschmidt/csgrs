@@ -319,7 +319,7 @@ impl Computable {
                     if shift.unsigned_abs() >= 1 << 16 {
                         return None;
                     }
-                    CyclotomicTerm::Scale(child(operand)?, Self::power_of_two_rational(*shift))
+                    CyclotomicTerm::Scale(child(operand)?, Self::power_of_two_rational(*shift)?)
                 }
                 Approximation::Inverse(operand) => CyclotomicTerm::Inverse(child(operand)?),
                 Approximation::LinearCombination3(combination) => {

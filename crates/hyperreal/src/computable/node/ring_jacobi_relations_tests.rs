@@ -207,7 +207,7 @@ mod ring_jacobi_relations_tests {
             let product = add(mul(add(a.clone(), q(1)), b.clone()), neg(b));
             assert_eq!(
                 product.bounded_native_relation_rational(),
-                Some(Computable::power_of_two_rational(shift))
+                Some(Computable::power_of_two_rational(shift).unwrap())
             );
             let wrong = raw(Approximation::PrescaledExp(neg(mul(q(2), angle.clone()))));
             let product = add(mul(add(a, q(1)), wrong.clone()), neg(wrong));

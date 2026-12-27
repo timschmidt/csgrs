@@ -72,7 +72,7 @@ impl Computable {
                         return None;
                     }
                     let lower = Rational::from_bigint(approximation - 1)
-                        * Self::power_of_two_rational(precision);
+                        * Self::power_of_two_rational(precision)?;
                     (lower > Rational::from(-1)).then_some(argument)
                 }
             }

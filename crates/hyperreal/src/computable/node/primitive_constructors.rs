@@ -724,8 +724,8 @@ impl Computable {
 
     /// Retain `cot(pi/2-r) = tan(r)` for a caller-admitted rational `1 <= r < 3/2`.
     /// Store r directly with positive sign, unknown magnitude and no signal.
-    /// No range check occurs here. This exact definition does not repair the
-    /// cotangent evaluator's documented coarse-zero accuracy gap.
+    /// The caller establishes the range. Evaluation refines the sine of
+    /// the complement even for coarse output near a pole.
     fn prescaled_cot_half_pi_minus_rational(rational: Rational) -> Computable {
         // tan(x) near pi/2 is cot(pi/2 - x). Keeping the residual exact avoids
         // the generic complement tree and lets the approximation layer evaluate
@@ -768,8 +768,8 @@ impl Computable {
     /// Retain tangent of an exact rational for deferred sine/cosine reduction.
     /// Finite rational angles are not odd half-pi poles, but this supplies no
     /// uniform evaluation-cost bound. Store unknown facts and no outer signal.
-    /// The evaluator's documented coarse-zero gap remains independent of this
-    /// exact payload; construction performs no approximation or size check.
+    /// Construction performs no approximation or size check. Even coarse
+    /// requests can require a precise residual and denominator.
     pub(crate) fn tan_large_rational_deferred(rational: Rational) -> Computable {
         // Tangent used to run through generic pi reduction even for exact large
         // rationals. Deferring it into a dedicated approximation node lets the
@@ -788,8 +788,8 @@ impl Computable {
     /// Retain reduced tangent under the caller's nominal `abs(value) < 1` contract.
     /// Copy a recognized reduced-pi sign; otherwise leave facts unknown. This
     /// constructor neither proves the range nor separates poles and attaches no
-    /// outer signal. Wider native schedules and coarse-zero limitations are
-    /// documented at the tangent evaluator, not certified by this tag.
+    /// outer signal. The evaluator also receives wider arguments from
+    /// native scheduling and refines the denominator on coarse grids.
     pub(crate) fn prescaled_tan(value: Computable) -> Computable {
         // Same reduced-argument contract as prescaled_sin; tangent additionally
         // relies on the public constructor to handle near-pole complements.

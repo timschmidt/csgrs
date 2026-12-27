@@ -218,7 +218,7 @@ impl<'a> ExpRelationForm<'a> {
             }
             Approximation::Negate(x) => self.linear(x, -coefficient),
             Approximation::Offset(x, shift) if shift.unsigned_abs() <= 1023 => {
-                self.linear(x, coefficient * Computable::power_of_two_rational(*shift))
+                self.linear(x, coefficient * Computable::power_of_two_rational(*shift)?)
             }
             Approximation::Multiply(a, b) => {
                 if let Some(q) = Self::leaf(a) {

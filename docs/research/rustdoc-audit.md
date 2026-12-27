@@ -66034,6 +66034,107 @@ Local evidence branch `rustdoc-exp-reduction-20261227` at
 `docs/evidence/2026-12-27-exp-reduction`
 (157 files, 1,029,086 bytes, digest `3b40c0494138be6aa7c731ec5288353f00f1056ae1e9a1d4e5767da84ddc14a3`).
 
+## Trigonometric grids (27 December 2026)
+
+Reviewed the changes to the trigonometric constructors, kernels,
+retained recipes, range evidence and regression fixtures against
+`752c004ed`. Followed every caller of the optional power-of-two
+coefficient through algebraic, logarithmic and ring recognition.
+These are targeted reads. P1, P4–P6, P10 and P35–P37 apply.
+
+- `crates/hyperreal/src/computable/approximation/precision_tests.rs`
+- `crates/hyperreal/src/computable/approximation/representation.rs`
+- `crates/hyperreal/src/computable/approximation/trig.rs`
+- `crates/hyperreal/src/computable/node/algebra.rs`
+- `crates/hyperreal/src/computable/node/cyclotomic_zero.rs`
+- `crates/hyperreal/src/computable/node/exp_relation.rs`
+- `crates/hyperreal/src/computable/node/exp_trig.rs`
+- `crates/hyperreal/src/computable/node/inverse_legendre.rs`
+- `crates/hyperreal/src/computable/node/log_argument.rs`
+- `crates/hyperreal/src/computable/node/primitive_constructors.rs`
+- `crates/hyperreal/src/computable/node/range_reduction_tests.rs`
+- `crates/hyperreal/src/computable/node/ring_jacobi_relations_tests.rs`
+- `crates/hyperreal/src/computable/node/ring_native_relations.rs`
+- `crates/hyperreal/src/computable/node/ring_polynomial.rs`
+- `crates/hyperreal/src/computable/node/ring_product_sum.rs`
+- `crates/hyperreal/src/computable/node/ring_quotient.rs`
+- `crates/hyperreal/src/computable/node/structural_analysis.rs`
+- `crates/hyperreal/src/computable/node/tests.rs`
+- `crates/hyperreal/src/computable/node/trig_range_proof_tests.rs`
+
+**Reproduction.** Shifted binades one above and one below the native
+precision range overflowed. The optimized parent wrapped the upper
+case to −2^31 and the lower case to 2^31−1, reversing their range
+decisions. The lower fixture also exposed a second
+overflow while looking for a signed inverse-cosine identity. At grid
+one, cosine of 7/4 returned one even though its value is negative.
+Replayed the original cold zeros for tangent of 7/5, 3/2 and 39/5
+and imported cotangent of 1/64. The mathematical values in units
+of two lie strictly between 2 and 3, 7 and 8, 9 and 10, and 31 and
+32 respectively. Three further fixtures exposed unchecked quotient
+grid subtraction before cancellation and overflow in refinement.
+
+**Correction.** Keep the trigonometric leading exponent wide using
+the existing sample and rational helpers. Combine zero and missing
+evidence into one declined shortcut. Both already went to the same
+caller. Decline optional coefficient materialization when the shift
+magnitude cannot fit a signed precision. The exact offset remains
+available. No quadrant index was constructed for the upper extreme.
+
+For generic cosine the global bound gives a valid zero on any grid
+with p ≥ 1. Unbounded quotient paths now sample at target min(p,0).
+For positive p the grid-zero sample has error below 2^−p output
+units. Rounding adds at most half a unit, giving strict error below
+one. A directly stored rational tangent with magnitude of the angle
+below one keeps its proved coarse shortcut. The quarter-pi shortcut
+remains on nonpositive grids. Adaptive division checks the signal
+before and after sampling and keeps the next grid wide through the
+16,384-bit refinement guard.
+
+The native guard still panics on excess refinement, as can a
+component request below the finest grid. Interrupted samples carry
+no completion status. This change does not establish all local
+Taylor bounds for every scheduled angle. Large representable shifts
+may allocate large coefficients. Residual and quarter-pi precision
+arithmetic need further review. No total-work bound follows.
+
+**Evidence.** Twelve tests retain the failures, two cache orders,
+cold replay, signal retry and dispatch counts. Checked 540 directed
+MPFR comparisons with both signs, including adjacent dyadics
+straddling pi/2. Independently bracketed 60 signed samples with
+exact alternating Taylor sums and separated quotient intervals.
+The external client matched on native and WASI for those 60 cases
+and three extreme shifts. The [cost review](feature-tradeoffs.md#trigonometric-grids-27-december-2026)
+separates corrected coarse work from matched fine results.
+
+Passed 1,219 Hyperreal unit tests with four existing cases ignored,
+86 scalar integrations, 357 Hypersolve tests including fresh-process
+chamfer replay, 237 Hypercurve tests, 29 limit, lattice and interval
+tests and 70 doctests. Passed 50 optimized tests, 80 focused Rust
+1.95 tests, nine WASI consumer tests and a WASI Hyperreal library
+check. Formatting and all-target all-feature Clippy with warnings
+denied passed for Hyperreal and Hypersolve. All-feature checks
+reached Hypercurve, Hyperpath, Hyperbrep and csgrs with two existing
+unused doc dependency warnings.
+
+Checked 10,161 declarations and 2,811 fields in both libraries,
+re-exports, derived methods, links, three private test views and
+separate binary docs despite Cargo's output name warning. Verified
+the rendered contracts and detected all twelve deleted test comments
+in scratch expansions. Matched 2,193 native, 1,318 MSRV and 236
+WASI documented test registrations. Across 3,517 Rust files the scan
+recorded 1,253 documented locals, 101,232/103,023 literal declarations,
+1,788 inner docs and three README inclusions. Refreshed 4,881 local
+interval candidates and preserved 3,526 other rows. Verified 115
+integration digests, 14 inventory tests, scope, fields, properties,
+archive and budget. Full workflow checks were waived. Repository-wide
+semantic and configuration coverage remains open.
+
+Local evidence branch `rustdoc-trig-grids-20261227` at
+`50c7222f7d8124fcde6f926d460080f4cac249aa` retains
+`docs/evidence/2026-12-27-trig-grids`
+(168 files, 1,071,622 bytes, digest `2a23efbcea2b4c7148c2a5883de3efcd4f53f69933ea00130abd8f6ec5233637`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -66059,9 +66160,13 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
+Follow [trigonometric grids](#trigonometric-grids-27-december-2026)
+into quarter-pi and residual precision subtraction, coarse requests
+near the denominator guard, stopped reduction and the wider Taylor
+domain. Recheck large but representable coefficient shifts and
+shift_right at the signed endpoint. Audit growth before materialization.
 Follow [exponential cancellation](#exponential-cancellation-27-december-2026)
-into the unchecked trig magnitude cast and shifted-exponent sum,
-nested logarithm sampling, guard grid limits and signal transitions.
+into nested logarithm sampling, guard grid limits and signal transitions.
 Follow [extreme root precision](#extreme-root-precision-27-december-2026)
 into the residual logarithmic reduction, cancellation during integer
 division and small-grid latency.

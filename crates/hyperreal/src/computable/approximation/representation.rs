@@ -322,17 +322,17 @@ pub(super) enum Approximation {
         /// Exact r whose subtraction from pi/2 is sampled only during evaluation.
         Rational,
     ),
-    /// cot(pi/2-r)=tan(r) for 1<=r<3/2; the current coarse-zero evaluator has a documented accuracy gap.
+    /// cot(pi/2-r)=tan(r) for 1<=r<3/2, with shared complement refinement.
     PrescaledCotHalfPiMinusRational(
         /// Exact rational r; the payload is not a rational cotangent argument.
         Rational,
     ),
     /// Tangent of a retained rational using shared sine/cosine reduction; nonpoles and valid precision plans remain required.
     TanLargeRational(
-        /// Exact angle; the current p>=1 zero path is not justified for every admitted angle.
+        /// Exact angle retained through quadrant selection and denominator refinement.
         Rational,
     ),
-    /// Reduced tangent, nominally abs(c)<1; wider native scheduling and its coarse-result gap are documented by the kernel.
+    /// Reduced tangent of a nonpole angle. Native scheduling can supply abs(c)<2.
     PrescaledTan(
         /// Exact nonpole angle; neither this tag nor a finite sample proves separation from a pole.
         Computable,

@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Trigonometric grids (27 December 2026)
+
+**Keep the corrected coarse results and wide grid decisions.**
+The [trig audit](rustdoc-audit.md#trigonometric-grids-27-december-2026)
+found two exponent overflows and a second failure while materializing
+an optional coefficient. Five cold samples also violated their error
+contract. Four now need division or refinement. At grid one the twelve
+signed cases used 1–196 allocations, 72–5,432 requested bytes and
+72–1,864 additional peak live bytes. These measurements include shared
+constants that may warm. The broken shortcuts supply no time baseline.
+
+Against `752c004ed`, all 24 completed fine-grid cases matched on
+samples, dispatch, allocation calls, cumulative bytes, peak and
+retained byte increases. The eight alternating pairs at 64 and 256
+fractional bits gave case median changes from −0.78% to +0.59%.
+Eight shuffled text layouts gave −0.48% to +2.16% with a median
+across cases of +1.15%. Recheck this cost on isolated hardware.
+
+The selected-root control preserved 42 sign, usage and trace records
+and 28 first and warm allocation records. Median changes ranged
+from −0.74% to +3.06% and from −2.11% to +1.76% with shuffled
+layouts. Other builds ran during measurement. The development
+executables grew by 1,704 bytes for trig and 1,656 for the solver.
+Shipped size and total memory remain unmeasured. Revisit coarse
+quotient work and precision limits when reviewing near-pole inputs.
+
 ### Exponential cancellation (27 December 2026)
 
 **Keep the signal checks and the shared exponential planner.**

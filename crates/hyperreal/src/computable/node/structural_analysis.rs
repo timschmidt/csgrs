@@ -454,16 +454,17 @@ impl Computable {
         }
     }
 
-    /// Materialize the exact rational 2^shift using an allocated integer numerator or denominator.
-    /// This helper has no allocation/work cap or cancellation check. Its negative
-    /// branch negates shift in i32, so i32::MIN is not supported (debug overflow);
-    /// callers must constrain shifts and ensure the resulting allocation is affordable.
-    fn power_of_two_rational(shift: Precision) -> Rational {
+    /// Materialize a power of two for optional coefficient recognition.
+    /// Require the magnitude of the shift to fit a signed precision. At
+    /// i32::MIN decline before allocating a denominator and retain the
+    /// original offset graph. Other large shifts can still allocate large
+    /// integers. Callers with tighter limits must check them first.
+    fn power_of_two_rational(shift: Precision) -> Option<Rational> {
         if shift >= 0 {
-            Rational::from_bigint(BigInt::one() << shift as usize)
+            Some(Rational::from_bigint(BigInt::one() << shift as usize))
         } else {
-            Rational::from_bigint_fraction(BigInt::one(), BigUint::one() << (-shift) as usize)
-                .unwrap()
+            let bits = shift.checked_neg()? as usize;
+            Rational::from_bigint_fraction(BigInt::one(), BigUint::one() << bits).ok()
         }
     }
 
@@ -610,7 +611,7 @@ impl Computable {
             }
             Approximation::Offset(child, shift) => {
                 let (constant, scale) = child.shared_constant_term()?;
-                Some((constant, scale * Self::power_of_two_rational(*shift)))
+                Some((constant, scale * Self::power_of_two_rational(*shift)?))
             }
             Approximation::Multiply(left, right) => {
                 if let Some(scale) = left.exact_rational() {

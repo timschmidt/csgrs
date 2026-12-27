@@ -1,5 +1,5 @@
 #[cfg(test)]
-/// Large-quotient and unrepresentable-scale regressions for optional range reduction.
+/// Exponential and trigonometric reduction, cancellation and precision boundary regressions.
 mod range_reduction_tests {
     use super::*;
 
@@ -174,5 +174,110 @@ mod range_reduction_tests {
         ));
         assert!(input.cached().is_none());
         assert!(value.cached().is_none());
+    }
+
+    /// The exact leading bit of twice the largest binary scale is
+    /// above i32::MAX. Inspect the range decision without materializing
+    /// the enormous quadrant index or evaluating a transcendental.
+    #[test]
+    fn trig_grid_above_the_precision_range() {
+        let x = Computable::integer(2.into()).shift_left(i32::MAX);
+        assert_eq!(x.trig_reduction_msd(), Some(1_i128 << 31));
+        assert!(x.cached().is_none());
+    }
+
+    /// Half the smallest binary scale must still reach the small
+    /// kernels. At grid -64 its sine and tangent lie in (0,1) grid
+    /// units and its cosine lies strictly between 2^64-1 and 2^64.
+    #[test]
+    fn trig_grid_below_the_precision_range() {
+        assert!(Computable::power_of_two_rational(i32::MIN).is_none());
+        let x = Computable::half().shift_left(i32::MIN);
+        assert_eq!(x.trig_reduction_msd(), Some(i128::from(i32::MIN) - 1));
+        let sin = x.clone().sin();
+        let cos = x.clone().cos();
+        let tan = x.clone().tan();
+        assert!(x.cached().is_none());
+        for value in [sin, tan] {
+            let a = value.approx(-64);
+            assert!(a.is_zero() || a.is_one());
+        }
+        let a = cos.approx(-64);
+        let unit = BigInt::one() << 64;
+        assert!(a == unit || a == unit - 1);
+    }
+
+    /// Since pi/2 < 7/4 < pi, cos(7/4) is strictly negative.
+    /// In units of two only -1 and 0 can be within one unit.
+    #[test]
+    fn trig_grid_negative_cosine() {
+        let x = Computable::rational(Rational::fraction(7, 4).unwrap()).cos();
+        for p in [1, 2, i32::MAX] {
+            let a = x.approx(p);
+            assert!(a.is_zero() || a == (-1).into(), "{a}");
+        }
+    }
+
+    /// The complement is between 0.17 and 0.171 radians.
+    /// Bounding its sine and cosine by alternating Taylor terms
+    /// gives 5 < tan(7/5) < 6.
+    #[test]
+    fn trig_grid_rational_complement() {
+        let x = Computable::rational(Rational::fraction(7, 5).unwrap()).tan();
+        let a = x.approx(1);
+        assert!(a == 2.into() || a == 3.into(), "{a}");
+    }
+
+    /// The alternating sine/cosine bounds at pi/2-3/2 in
+    /// (0.0707,0.0708) imply 14 < tan(3/2) < 15.
+    #[test]
+    fn trig_grid_structural_tangent() {
+        let x = Computable::rational(Rational::fraction(3, 2).unwrap()).tan();
+        let a = x.approx(1);
+        assert!(a == 7.into() || a == 8.into(), "{a}");
+    }
+
+    /// The complement 5*pi/2-39/5 lies in (0.0539,0.054).
+    /// Alternating sine/cosine bounds give 18 < tan(39/5) < 19.
+    #[test]
+    fn trig_grid_large_rational_tangent() {
+        let x = Computable::rational(Rational::fraction(39, 5).unwrap()).tan();
+        let a = x.approx(1);
+        assert!(a == 9.into() || a == 10.into(), "{a}");
+    }
+
+    /// Require the small-angle dispatch on the tiny shifted source.
+    /// The large rational must use one direct quotient for its coarse
+    /// request, skip the fine-grid shortcut and reuse the cached sample.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn trig_grid_dispatch_and_reuse() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let tiny = Computable::half().shift_left(i32::MIN);
+        let large = Computable::rational(Rational::fraction(39, 5).unwrap());
+        reset();
+        with_recording(|| {
+            let _ = tiny.clone().sin();
+            let _ = tiny.clone().cos();
+            let _ = tiny.tan();
+            let tangent = large.tan();
+            let sample = tangent.approx(1);
+            assert_eq!(tangent.approx(1), sample);
+        });
+        let trace = take_trace();
+        for operation in ["sin", "cos", "tan"] {
+            assert_eq!(
+                trace.path_count("computable", operation, "structural-small-prescaled"),
+                1
+            );
+        }
+        assert_eq!(
+            trace.path_count("computable_approx", "tan", "large-rational-direct-quotient"),
+            1
+        );
+        assert_eq!(
+            trace.path_count("computable_approx", "tan", "quarter-pi-large-rational"),
+            0
+        );
     }
 }

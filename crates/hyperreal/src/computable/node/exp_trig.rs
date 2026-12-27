@@ -399,42 +399,32 @@ impl Computable {
         if positive { multiple } else { -multiple }
     }
 
-    /// Read an exact binade for trig dispatch without numerically approximating self.
-    /// Return Some(Some(e)) for a known nonzero magnitude, Some(None) for exact zero,
-    /// and None when this path lacks an exact magnitude. Inspect native integers,
-    /// rationals and constants directly; use cheap child bounds for negation/shift
-    /// and cheap bounds for other nodes. A shift translates the exponent.
-    /// The integer bit-count cast and shifted-exponent addition are unchecked;
-    /// this helper does not establish safety for every extreme representation.
-    fn known_msd_for_trig_reduction(&self) -> Option<Option<Precision>> {
-        // Trig construction used to call `approx(-1)` before deciding whether
-        // an argument was already small or definitely huge. Exact rationals and
-        // shared constants already carry enough structural MSD information, so
-        // using it here avoids an extra approximation pass for generic scalar
-        // sin/cos rows such as 1e6 and 1e30.
+    /// Return the exact leading exponent of a nonzero angle when available.
+    /// Read leaves directly and reuse only certified child binades. Keep
+    /// bit counts and the final offset sum wide so a large angle cannot
+    /// wrap into the small series range or a tiny one into quadrant reduction.
+    /// Zero and missing evidence both decline this scheduling shortcut.
+    /// No numerical sample or quadrant index is computed here.
+    fn trig_reduction_msd(&self) -> Option<i128> {
         match &self.internal.approximation {
-            Approximation::One => Some(Some(0)),
-            Approximation::Int(n) => Some(if n.sign() == Sign::NoSign {
-                None
-            } else {
-                Some(n.magnitude().bits() as Precision - 1)
-            }),
-            Approximation::Ratio(r) => Some(r.msd_exact()),
-            Approximation::Constant(constant) => constant.bound_info().known_msd(),
-            Approximation::Negate(child) => child.cheap_bound().known_msd(),
+            Approximation::One => Some(0),
+            Approximation::Int(n) => {
+                (!n.is_zero()).then(|| super::approximation::msd_from_appr(0, n))
+            }
+            Approximation::Ratio(r) => r.wide_msd_exact_with_offset(0).map(|(msd, _)| msd),
+            Approximation::Constant(constant) => {
+                constant.bound_info().known_msd().flatten().map(i128::from)
+            }
+            Approximation::Negate(child) => {
+                child.cheap_bound().known_msd().flatten().map(i128::from)
+            }
             Approximation::Offset(child, n) => child
                 .cheap_bound()
                 .known_msd()
-                .map(|msd| msd.map(|value| value + *n)),
-            _ => self.cheap_bound().known_msd(),
+                .flatten()
+                .map(|value| i128::from(value) + i128::from(*n)),
+            _ => self.cheap_bound().known_msd().flatten().map(i128::from),
         }
-    }
-
-    /// Extract a known nonzero binade for the small/large trig dispatch tests.
-    /// Flatten both an unknown magnitude and exact zero to None; zero handling
-    /// belongs to the constructors' earlier identity branches.
-    fn trig_reduction_msd(&self) -> Option<Precision> {
-        self.known_msd_for_trig_reduction().flatten()
     }
 
     /// Return the exact nonnegative magnitude of an owned rational, negating only negative values.
@@ -495,7 +485,7 @@ impl Computable {
                     return None;
                 }
                 let bound = child.trig_pi_magnitude_upper_bound(next_budget)?;
-                Some(bound * Self::power_of_two_rational(*shift))
+                Some(bound * Self::power_of_two_rational(*shift)?)
             }
             Approximation::Add(left, right) => {
                 let left = left.trig_pi_magnitude_upper_bound(next_budget)?;
@@ -1010,8 +1000,9 @@ impl Computable {
     ///
     /// This low-level constructor returns no typed pole error and does not prove
     /// its non-pole precondition. Use [crate::Real::tan] for checked domain handling.
-    /// In particular, a small magnitude alone does not exclude a half-pi pole,
-    /// and lazy construction is not a promise of completed evaluation.
+    /// A small angle alone does not exclude a half-pi pole. Even a coarse
+    /// output grid can require fine denominator samples. The native quotient
+    /// can panic on an unrepresentable grid or after 16,384 extra bits.
     pub fn tan(self) -> Computable {
         if let Some(rational) = self.exact_rational() {
             if rational.sign() == Sign::NoSign {

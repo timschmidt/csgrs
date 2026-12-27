@@ -7,21 +7,17 @@ fn trig_series_divisor(n: i32) -> i64 {
 
 /// Evaluate reduced-argument cosine by an even Taylor series, returning `2^p` units.
 ///
-/// The nominal local range is `abs(c) < 1`; this routine does not verify it.
-/// Internal tangent scheduling can also pass children with magnitude below two,
-/// so that scheduling is not itself a certificate of the nominal series range.
-/// Sample at `p - 2`, accumulate guarded terms, then round with `scale`.
-/// For `p >= 1` return one: this coarse choice relies on positive cosine in the
-/// local range, not merely the global bound `abs(cos(c)) <= 1`.
+/// Native scheduling can supply magnitudes below two, including negative
+/// cosine values. On grids with p >= 1, zero is within one unit for either
+/// sign since the global cosine magnitude is at most one. For finer grids,
+/// sample at p - 2 and round the guarded series. No local reduction occurs.
 ///
-/// A stop returns one before the loop or a partial sum within it; the caller
-/// must reject interrupted publication. The term divisor is exact for every
-/// representable index. Iteration and allocation have no total-work bound.
+/// A stop can return one before the loop or a partial sum within it. The
+/// caller must reject interrupted publication. The term divisor is exact
+/// for every representable index. Work and allocation have no total bound.
 fn cos(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
-    // Nominal local range: |c| < 1. This series performs no range reduction;
-    // tangent scheduling may also supply |c| < 2, as documented above.
     if p >= 1 {
-        return signed::ONE.deref().clone();
+        return Zero::zero();
     }
 
     if should_stop(signal) {
@@ -505,39 +501,47 @@ fn divide_scaled(numerator: BigInt, denominator: BigInt, p: Precision) -> BigInt
 /// sampled denominator determines extra precision proportional to twice its
 /// negative leading-bit exponent; a zero sample requests eight more bits.
 /// This is not a general quotient-error rule for arbitrary unbounded callbacks.
-/// The caller must admit a nonpole and a nonpositive output precision.
+/// The caller must admit a nonpole.
 ///
-/// A reschedule polls the stop flag, then panics if extra precision exceeds
-/// 16384 bits. That guard is not total-work accounting or proof of a pole;
-/// a ready quotient returns before those checks. Callback work, the leading-bit
-/// cast and signed precision arithmetic are unchecked. Abort output is zero
-/// without typed status.
+/// For p > 0, refine on grid zero and round the integer to the requested
+/// grid. Its error in output units is strictly below 2^-p before rounding,
+/// which adds at most half a unit. No global quotient bound is needed.
+///
+/// Poll before and after sampling. A stopped zero has no error guarantee.
+/// A grid below i32::MIN or a retry more than 16384 bits finer than the
+/// initial target panics. These limits neither establish a pole nor bound
+/// the total work of the callback.
 fn divide_scaled_refining<F>(signal: &Option<Signal>, p: Precision, mut components: F) -> BigInt
 where
     F: FnMut(Precision) -> (BigInt, BigInt),
 {
-    let mut working_precision = p - 8;
-
+    let target = p.min(0);
+    let initial = i128::from(target) - 8;
+    let mut grid = initial;
     loop {
-        let (numerator, denominator) = components(working_precision);
-        if !denominator.is_zero() {
-            let denominator_msd =
-                working_precision + denominator.magnitude().bits() as Precision - 1;
-            // Quotient sensitivity is proportional to 1/d^2. Each bit that
-            // |d| lies below one therefore costs two source bits.
-            let required_precision = p + 2 * denominator_msd.min(0) - 8;
-            if working_precision <= required_precision {
-                return divide_scaled(numerator, denominator, p);
-            }
-            working_precision = required_precision;
-        } else {
-            working_precision -= 8;
-        }
-
         if should_stop(signal) {
             return Zero::zero();
         }
-        if p - working_precision > 16_384 {
+        let working_precision =
+            Precision::try_from(grid).expect("trigonometric quotient precision outside i32");
+        let (numerator, denominator) = components(working_precision);
+        if should_stop(signal) {
+            return Zero::zero();
+        }
+        if denominator.is_zero() {
+            grid -= 8;
+        } else {
+            // Quotient sensitivity is proportional to 1/d^2. Each bit that
+            // |d| lies below one therefore costs two source bits.
+            let denominator_msd = msd_from_appr(working_precision, &denominator);
+            let required = initial + 2 * denominator_msd.min(0);
+            if grid <= required {
+                let value = divide_scaled(numerator, denominator, target);
+                return if p > 0 { scale(value, -p) } else { value };
+            }
+            grid = required;
+        }
+        if i128::from(target) - grid > 16_384 {
             panic!("ArithmeticException");
         }
     }
@@ -1052,47 +1056,21 @@ fn sin_cos_half_pi_minus_rational(
 
 /// Approximate `cot(pi/2 - r) = tan(r)` from shared complement samples for `1 <= r < 3/2`.
 ///
-/// At nonpositive precision, refine cosine/sine components before dividing,
-/// avoiding a generic inverse expression. Domain admission and abort handling
-/// remain with the caller. For `p >= 1` this currently returns zero without a
-/// magnitude proof; that is not valid throughout the stated interval. For example,
-/// a cold tan(7/5) request at p=1 returns zero and later refinement changes it.
-/// This is an existing coarse-precision error, not a certified zero result.
+/// Refine both components from one complement sample at each scale.
+/// Even a coarse request can need a nonzero result. Domain admission
+/// and handling interrupted output remain with the caller.
 fn cot_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
-    // tan(r) near pi/2 is cot(pi/2-r). Reusing the same pi/rational
-    // residual sample for both numerator and denominator avoids the generic
-    // PrescaledCot(Offset(pi/2, -r)) expression graph.
-    if p >= 1 {
-        return Zero::zero();
-    }
-
     divide_scaled_refining(signal, p, |working_precision| {
         let (sin_appr, cos_appr) = sin_cos_half_pi_minus_rational(signal, r, working_precision);
         (cos_appr, sin_appr)
     })
 }
 
-// Compute tangent of |c| < 1.
-// This uses the direct quotient tan(x) = sin(x) / cos(x),
-// but computes both approximations locally to avoid building
-// separate Computable trees for sin, cos, inverse, and multiply.
-/// Approximate tangent through locally evaluated sine/cosine components and adaptive division.
-///
-/// The intended reduced range is `abs(c) < 1`, but native structural scheduling
-/// can pass `abs(c) < 2`, including values near a pole. Neither this routine nor
-/// its component kernels validates the full domain; a nonpole is required.
-/// For nonpositive p, denominator refinement supplies extra component precision.
-/// The coarse `p >= 1` zero shortcut is not valid for every scheduled argument:
-/// a cold tan(3/2) request at p=1 demonstrates the existing error.
-/// The caller handles interrupted publication and the cost of refinement.
+/// Evaluate tangent through local sine and cosine samples on a common grid.
+/// Structural scheduling admits magnitudes below two. The caller must
+/// exclude poles and handle interrupted output. Even coarse requests
+/// refine the denominator because the angle can be close to a pole.
 fn tan(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
-    // The nominal reduced range is |c| < 1, but structural scheduling also
-    // admits |c| < 2. The coarse-zero branch is not justified over that wider
-    // range; nonpositive requests refine the denominator below.
-    if p >= 1 {
-        return Zero::zero();
-    }
-
     divide_scaled_refining(signal, p, |working_precision| {
         (
             sin(signal, c, working_precision),
@@ -1129,21 +1107,18 @@ fn tan_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
 /// A rational angle cannot equal an irrational half-pi pole, but it can lie very
 /// close to one and require extensive refinement.
 ///
-/// The current `p >= 1` shortcut returns zero before reduction without a tangent
-/// magnitude bound; tan(39/5) gives an incorrect cold result at p=1. It must not
-/// be interpreted as a valid global coarse approximation. Finer evaluation still
-/// inherits the reducer, arithmetic, cancellation and resource limitations.
+/// The quarter-pi shortcut requires a nonpositive grid. Coarser requests
+/// use the adaptive quotient on grid zero before rounding. Reduction and
+/// refinement retain their own precision limits and cancellation polls.
 fn tan_large_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
-    // Large tangent is evaluated as a local sin/cos quotient after the same
-    // direct half-pi reduction used by sin/cos. This keeps exact large rationals
-    // off the generic pi-reduction path and avoids constructing inverse nodes.
     crate::trace_dispatch!("computable_approx", "tan", "large-rational-direct-quotient");
-    if p >= 1 {
+    if should_stop(signal) {
         return Zero::zero();
     }
-
     let multiple = large_rational_half_pi_multiple(signal, r, p);
-    if let Some(reduced) = tan_large_rational_quarter_pi(signal, r, &multiple, p) {
+    if p <= 0
+        && let Some(reduced) = tan_large_rational_quarter_pi(signal, r, &multiple, p)
+    {
         return reduced;
     }
     divide_scaled_refining(signal, p, |working_precision| {
@@ -1159,25 +1134,11 @@ fn tan_large_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> Bi
     })
 }
 
-// Compute cotangent of |c| < 1.
-// This mirrors tan(x) = sin(x) / cos(x), but flips the quotient so
-// tan(pi/2 - x) can avoid building an extra inverse Computable node.
-/// Approximate cotangent of a nonzero reduced argument by refining cosine/sine components.
-///
-/// The intended magnitude is below one; zero is a pole. A small nonzero sine can
-/// require substantial refinement, so it is not assumed safely separated merely
-/// because a complement node exists. The caller must admit the domain and handle
-/// aborted output. The current p>=1 zero shortcut is invalid for sufficiently
-/// small arguments: imported cot(1/64) reproduces that coarse-precision error.
-/// The refining quotient's precision guard is not a typed total resource budget.
+/// Approximate cotangent of a nonzero reduced argument using cosine over sine.
+/// Even a coarse request can require substantial refinement near zero.
+/// The caller must exclude poles and discard interrupted samples. The
+/// extra precision guard does not bound total work.
 fn cot(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
-    // Tangent complement reduction can leave sin(c) arbitrarily close to zero.
-    // Nonpositive requests refine that denominator; the coarse-zero shortcut
-    // has no valid global cotangent bound.
-    if p >= 1 {
-        return Zero::zero();
-    }
-
     divide_scaled_refining(signal, p, |working_precision| {
         (
             cos(signal, c, working_precision),

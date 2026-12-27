@@ -903,7 +903,7 @@ impl Computable {
                 Approximation::Offset(child, shift) => Some(
                     child
                         .pi_laurent_polynomial_with_memo(budget - 1, remaining_work, memo)?
-                        .scaled(Self::power_of_two_rational(*shift)),
+                        .scaled(Self::power_of_two_rational(*shift)?),
                 ),
                 Approximation::Inverse(child) => child
                     .pi_laurent_polynomial_with_memo(budget - 1, remaining_work, memo)?
@@ -1164,7 +1164,7 @@ impl Computable {
             Approximation::Offset(child, shift) => Some(
                 child
                     .pi_atan_linear_form(budget - 1)?
-                    .scaled(Self::power_of_two_rational(*shift)),
+                    .scaled(Self::power_of_two_rational(*shift)?),
             ),
             Approximation::Multiply(left, right) => {
                 if let Some(scale) = left.exact_rational() {
@@ -1432,7 +1432,7 @@ impl Computable {
             Approximation::Offset(child, shift) => Some(
                 child
                     .pi_acos_linear_form(budget - 1)?
-                    .scaled(Self::power_of_two_rational(*shift)),
+                    .scaled(Self::power_of_two_rational(*shift)?),
             ),
             Approximation::Multiply(left, right) => {
                 if let Some(scale) = left.exact_rational() {
@@ -1529,7 +1529,7 @@ impl Computable {
             Approximation::Offset(child, shift) => Some(
                 child
                     .pi_atan_terms_form(budget - 1)?
-                    .scaled(Self::power_of_two_rational(*shift)),
+                    .scaled(Self::power_of_two_rational(*shift)?),
             ),
             Approximation::Multiply(left, right) => {
                 if let Some(scale) = left.exact_rational() {
@@ -1796,7 +1796,7 @@ impl Computable {
             Approximation::Negate(child) => Some(-child.retained_pi_rational_multiple(budget - 1)?),
             Approximation::Offset(child, shift) => Some(
                 child.retained_pi_rational_multiple(budget - 1)?
-                    * Self::power_of_two_rational(*shift),
+                    * Self::power_of_two_rational(*shift)?,
             ),
             Approximation::Add(left, right) => Some(
                 left.retained_pi_rational_multiple(budget - 1)?
@@ -1827,7 +1827,7 @@ impl Computable {
             }
             Approximation::Offset(child, shift) => {
                 let (argument, scale) = child.canonical_sin_pi_term()?;
-                Some((argument, scale * Self::power_of_two_rational(*shift)))
+                Some((argument, scale * Self::power_of_two_rational(*shift)?))
             }
             Approximation::Multiply(left, right) => {
                 if let Some(scale) = left.exact_rational() {
@@ -2471,7 +2471,7 @@ impl Computable {
             }
             Approximation::Negate(child) => (child, Rational::new(-1)),
             Approximation::Offset(child, shift) if shift.unsigned_abs() <= 4096 => {
-                (child, Self::power_of_two_rational(*shift))
+                (child, Self::power_of_two_rational(*shift)?)
             }
             Approximation::Multiply(left, right) => {
                 if let Some(scale) = left.exact_rational() {

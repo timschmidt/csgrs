@@ -3768,7 +3768,7 @@ mod tests {
                 &base,
             ));
             let affine = base.clone().add(Computable::one()).shift_left(outer);
-            let offset = Computable::power_of_two_rational(outer).add_one();
+            let offset = Computable::power_of_two_rational(outer).unwrap().add_one();
             let recovered = affine
                 .add(Computable::one())
                 .add(Computable::rational(-offset))

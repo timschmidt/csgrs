@@ -918,3 +918,107 @@ fn deep_zero_reciprocal_has_no_magnitude_or_sign() {
     }
     assert!(reciprocal.internal.cache_snapshot().is_none());
 }
+
+/// A stopped quotient must not try to form an unrepresentable working
+/// grid or invoke either component. Retry on an ordinary grid gives
+/// exactly 1/2 in units of 2^-6.
+#[test]
+fn trig_grid_stopped_quotient_skips_components() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+    let flag = Arc::new(AtomicBool::new(true));
+    let signal = Some(flag.clone());
+    let _ = divide_scaled_refining(&signal, i32::MIN, |_| panic!("unexpected component"));
+    flag.store(false, Relaxed);
+    let value = divide_scaled_refining(&signal, -6, |p| {
+        (BigInt::one() << (-p - 1), BigInt::one() << (-p))
+    });
+    assert_eq!(value, 32.into());
+}
+
+/// On a running request the first component grid must be representable
+/// before sampling. In particular it cannot wrap to a positive grid.
+#[test]
+#[should_panic(expected = "trigonometric quotient precision outside i32")]
+fn trig_grid_unrepresentable_quotient() {
+    let _ = divide_scaled_refining(&None, i32::MIN, |_| panic!("unexpected component"));
+}
+
+/// A one-bit denominator on this grid needs more than 16384 guard
+/// bits. Apply the existing guard before narrowing the next demand.
+#[test]
+#[should_panic(expected = "ArithmeticException")]
+fn trig_grid_wide_quotient_refinement() {
+    let _ = divide_scaled_refining(&None, -1_200_000_000, |p| {
+        assert_eq!(p, -1_200_000_008);
+        (BigInt::one(), BigInt::one())
+    });
+}
+
+/// Compare both signs of dyadic inputs against directed MPFR endpoints.
+/// Cover both sides of pi/2, direct and complementary graphs, several
+/// quadrants and a tiny sine denominator. Rebuild the result for every
+/// cold grid and repeat both cache orders for each expression.
+#[test]
+fn trig_grid_directed_quotient_bounds() {
+    use rug::{Float, float::Round};
+    crate::mpfr_test::cleanup_on_thread_exit();
+    for (n, bits, cotangent) in [
+        (1_i64, 6_u32, true),
+        (1, 62, true),
+        (3, 2, false),
+        (11, 3, false),
+        (3, 1, false),
+        (7_074_237_752_028_440, 52, false),
+        (7_074_237_752_028_441, 52, false),
+        (7, 2, false),
+        (31, 2, false),
+        (755, 4, false),
+    ] {
+        for sign in [-1, 1] {
+            let angle = Rational::fraction(sign * n, 1_u64 << bits).unwrap();
+            let make = || {
+                let x = Computable::rational(angle.clone());
+                if cotangent {
+                    raw(Approximation::PrescaledCot(x))
+                } else {
+                    x.tan()
+                }
+            };
+            let bound = |direction| {
+                let mut x = Float::with_val(384, sign * n) >> bits;
+                if cotangent {
+                    x.cot_round(direction);
+                } else {
+                    x.tan_round(direction);
+                }
+                x
+            };
+            let lower = bound(Round::Down);
+            let upper = bound(Round::Up);
+            let check = |x: &Computable, p: i32| {
+                let a = x.approx(p);
+                crate::mpfr_enclosure::assert_enclosed(
+                    a.clone(),
+                    lower.clone() >> p,
+                    upper.clone() >> p,
+                    &format!("angle {angle}, cot={cotangent}, p={p}"),
+                );
+                assert_eq!(x.approx(p), a);
+            };
+            let grids = [80, 17, 3, 2, 1, 0, -1, -32, -192];
+            let descending = make();
+            let ascending = make();
+            for p in grids {
+                check(&make(), p);
+                check(&descending, p);
+            }
+            for p in grids.into_iter().rev() {
+                check(&ascending, p);
+            }
+            assert!(make().approx(i32::MAX).is_zero());
+        }
+    }
+}

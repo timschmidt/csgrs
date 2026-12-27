@@ -101,7 +101,7 @@ impl<'a> RingRecognition<'a> {
                     if u64::from(shift.unsigned_abs()) >= Self::MAX_COEFFICIENT_BITS {
                         return None;
                     }
-                    self.scale_product(product, &Computable::power_of_two_rational(*shift))?;
+                    self.scale_product(product, &Computable::power_of_two_rational(*shift)?)?;
                     self.collect_product_factors::<EXTENDED_RECOVERY>(child, depth - 1, product)
                 }
                 _ => unreachable!("only product wrappers are peeled"),
@@ -237,7 +237,7 @@ impl<'a> RingRecognition<'a> {
                     if u64::from(shift.unsigned_abs()) >= Self::MAX_COEFFICIENT_BITS {
                         return None;
                     }
-                    self.scale_product(&mut product, &Computable::power_of_two_rational(*shift))?;
+                    self.scale_product(&mut product, &Computable::power_of_two_rational(*shift)?)?;
                     return self.collect_sum_products::<EXTENDED_RECOVERY>(
                         child,
                         depth - 1,

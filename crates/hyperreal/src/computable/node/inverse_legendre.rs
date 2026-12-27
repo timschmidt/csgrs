@@ -41,7 +41,7 @@ impl Computable {
         ///
         /// The caller starts with 32 visits for each chain. That count bounds traversal
         /// depth only: rational recognition, multiplication and power-of-two allocation
-        /// have their own costs. The shift helper does not support negating i32::MIN.
+        /// have their own costs. An i32::MIN offset declines before materialization.
         /// There is no cancellation poll or typed resource outcome; None declines the
         /// shortcut and leaves the inverse construction available.
         fn scaled(value: &Computable, budget: u8) -> Option<(Rational, &Computable)> {
@@ -55,7 +55,7 @@ impl Computable {
                 }
                 Approximation::Offset(child, shift) => {
                     let (scale, base) = scaled(child, budget - 1)?;
-                    Some((scale * Computable::power_of_two_rational(*shift), base))
+                    Some((scale * Computable::power_of_two_rational(*shift)?, base))
                 }
                 Approximation::Multiply(left, right) => {
                     let (factor, child) = if let Some(factor) = left.exact_rational() {

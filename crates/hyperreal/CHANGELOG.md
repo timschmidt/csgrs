@@ -4,6 +4,12 @@
 
 ### Certified enclosures
 
+- Correct coarse cosine, tangent and cotangent samples, including
+  imported cotangents close to a pole. Coarse quotient requests can
+  now require denominator refinement and reach the native precision
+  guard. Keep the leading exponent wide for trigonometric dispatch
+  and skip optional rational coefficient construction when the
+  shift magnitude cannot fit a signed precision.
 - Respect the evaluator's stop signal when planning nested
   exponentials. A stopped `expm1` skips operand sampling and series
   planning. A stopped `exp` constructor can retain the exact

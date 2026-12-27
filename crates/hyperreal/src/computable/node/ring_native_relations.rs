@@ -252,7 +252,7 @@ impl<'a> RingRecognition<'a> {
                     else {
                         continue;
                     };
-                    Computable::power_of_two_rational(shift as i32)
+                    Computable::power_of_two_rational(shift as i32)?
                 }
                 _ => continue,
             };
@@ -431,7 +431,7 @@ impl<'a> RingRecognition<'a> {
                     return None;
                 }
                 let child = self.expand_relation_value(child, depth - 1)?;
-                self.quotient_scale(child, Computable::power_of_two_rational(*shift))?
+                self.quotient_scale(child, Computable::power_of_two_rational(*shift)?)?
             }
             Approximation::LinearCombination3(combination) => {
                 let mut sum = RingQuotient::polynomial(RingPolynomial::default());
