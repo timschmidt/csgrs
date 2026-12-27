@@ -1650,3 +1650,22 @@ fn fiber_exclusion_bernstein_work_retry() {
         }
     }
 }
+
+/// A strict sign for 1 + x + y² needs every row and the column that
+/// carries the first powers. A refusal must survive the optional filter.
+#[test]
+fn square_bernstein_storage_and_retry() {
+    let query = polynomial(&[&[1, 0, 1], &[1]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || bivariate_unit_square_strict_bernstein_sign(&query, &policy);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, run),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(2, run),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(run(), Ok(Some(RealSign::Positive)));
+    }
+}

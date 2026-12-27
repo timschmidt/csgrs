@@ -857,26 +857,40 @@ pub fn bivariate_quadratic_constraint_resultant(
 /// The supplied order determines traversal. Equal endpoints yield a
 /// padded constant. The output preserves the input length, including
 /// empty input, and uses quadratic scalar work without a range check.
+///
+/// Reserve one output row before substitution. A refused row returns
+/// an error. Allocations within individual scalars are separate.
 pub fn polynomial_restrict_to_interval(
     coefficients: &[Real],
     start: &Real,
     end: &Real,
-) -> Vec<Real> {
-    let Some((leading, remaining)) = coefficients.split_last() else {
-        return Vec::new();
-    };
-    let extent = end - start;
-    let mut restricted = vec![leading.clone()];
-    for coefficient in remaining.iter().rev() {
-        let mut next = vec![Real::zero(); restricted.len() + 1];
-        for (degree, value) in restricted.iter().enumerate() {
-            next[degree] = &next[degree] + value * start;
-            next[degree + 1] = &next[degree + 1] + value * &extent;
-        }
-        next[0] = &next[0] + coefficient;
-        restricted = next;
+) -> Result<Vec<Real>, TryReserveError> {
+    let mut restricted = crate::root_isolation::copy_row(coefficients)?;
+    restrict_power_row(&mut restricted, start, end);
+    Ok(restricted)
+}
+
+/// Compose an ascending power row with the oriented affine map in place.
+/// Each Horner step extends the transformed suffix one slot to its left.
+/// Carry the higher power's contribution until its old slot has been read.
+/// Empty rows require no scalar work. No leading zeros are removed.
+pub(crate) fn restrict_power_row(row: &mut [Real], start: &Real, end: &Real) {
+    if row.is_empty() {
+        return;
     }
-    restricted
+    let extent = end - start;
+    for first in (0..row.len() - 1).rev() {
+        let zero = Real::zero();
+        let coefficient = std::mem::replace(&mut row[first], zero.clone());
+        let mut carry = zero.clone();
+        for index in first + 1..row.len() {
+            let next = &carry + &row[index] * start;
+            carry = &zero + &row[index] * &extent;
+            row[index - 1] = next;
+        }
+        row[row.len() - 1] = carry;
+        row[first] = &row[first] + coefficient;
+    }
 }
 
 /// Divide a polynomial by `x - root` and write the quotient in ascending

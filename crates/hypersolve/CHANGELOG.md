@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `TryReserveError` from `polynomial_restrict_to_interval`
+  and `trivariate_restrict_to_box_bounds`. Both use in-place
+  affine Horner steps and retain zero high powers.
 - Rational Bernstein sign queries return `PolynomialProofError`
   on cancellation, work denial or unavailable storage. Each split
   of the two bounds consumes one shared refinement unit.

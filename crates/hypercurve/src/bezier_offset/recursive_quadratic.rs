@@ -3121,7 +3121,7 @@ pub(super) fn trivariate_parameter_triple_bounded_box_sign(
             )
         } else {
             trivariate_unit_cube_strict_bernstein_sign(
-                trivariate_restrict_to_parameter_box(polynomial, first, second, third),
+                trivariate_restrict_to_parameter_box(polynomial, first, second, third)?,
                 strict,
             )?
         };

@@ -8038,7 +8038,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
             continue;
         }
 
-        let restricted = trivariate_restrict_to_parameter_box(incidence, &first, &second, &third);
+        let restricted = trivariate_restrict_to_parameter_box(incidence, &first, &second, &third)?;
         let Some((third_coefficients, remaining)) =
             trivariate_axis_bivariate_coefficients(&restricted, 2)?
         else {

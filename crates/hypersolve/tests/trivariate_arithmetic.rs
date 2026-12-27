@@ -1049,7 +1049,8 @@ fn box_restriction_reparameterizes_every_axis() {
             (&bounds[1].0, &bounds[1].1),
             (&bounds[2].0, &bounds[2].1),
         ],
-    );
+    )
+    .unwrap();
     assert_polynomial3(&restricted, [2, 2, 1], |point| {
         let mapped: [Real; 3] = std::array::from_fn(|axis| {
             &bounds[axis].0 + (&bounds[axis].1 - &bounds[axis].0) * point[axis]
@@ -1089,7 +1090,8 @@ fn box_restriction_reparameterizes_ragged_tensors() {
                 (&bounds[1].0, &bounds[1].1),
                 (&bounds[2].0, &bounds[2].1),
             ],
-        );
+        )
+        .unwrap();
         assert_polynomial3(&restricted, degrees, |point| {
             let mapped: [Real; 3] = std::array::from_fn(|axis| {
                 &bounds[axis].0 + (&bounds[axis].1 - &bounds[axis].0) * point[axis]

@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- A refused affine restriction, Bernstein control row or sign-test
+  column stops the enclosure query with a storage failure. The
+  square and cube tests reuse their coefficient columns.
 - Budget for each Bernstein sign split in a Bézier fiber proof,
   including unsuccessful interval passes and exact subdivision.
   Denied splits stop the proof before projection.

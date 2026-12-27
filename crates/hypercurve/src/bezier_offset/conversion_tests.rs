@@ -24207,7 +24207,8 @@ fn multi_affine_box_sign_matches_generic_bernstein_conversion() {
                         &refined[0],
                         &refined[1],
                         &refined[2],
-                    ),
+                    )
+                    .unwrap(),
                     &policy,
                 )
                 .unwrap();

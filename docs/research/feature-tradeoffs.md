@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine restriction and Bernstein enclosures (27 December 2026)
+
+**Retain the checked rows and reusable columns.** The
+[enclosure audit](rustdoc-audit.md#affine-restriction-and-bernstein-enclosures-27-december-2026)
+compared affine and box pullbacks, two basis changes, a strict
+cube sign and five closed-fiber queries with `210b6219e` under
+both policies. The direct conversions are policy independent.
+All 20 complete outputs and dispatch records matched. The fiber
+queries also kept their refinement counts and one-unit outcomes.
+
+The ragged box needed 8 allocation requests instead of 48
+(624 versus 3,912 requested bytes). The cube sign dropped from
+32 to 23. Degree-eight conversion saved 33 requests and 4,880
+bytes, and affine restriction saved eight requests and 1,728
+bytes. Each fiber query saved one request and 120 bytes.
+Quadratic conversion retained four requests.
+
+Two initial pairs used 51 samples. In four longer pairs of
+151 samples each, the median of paired median time changes
+for affine restriction was −7.8% and −8.1% in the two passes.
+The box changed by −20.8% and −20.2% and the degree-eight
+conversion by −19.6% and −19.4%. Quadratic conversion cost
+14.0% and 14.3% more. The cube sign cost 7.8% and 6.8% more.
+Fiber changes ranged from −0.2% to +7.0% across both policies.
+
+Each pinned sample timed 50 warmed calls in an instrumented
+release test executable. Its size grew from 63,289,432 to
+63,300,280 bytes. Storage hooks are active in this configuration.
+Recheck small-degree costs without test instrumentation before
+drawing conclusions about shipped throughput. Peak live memory
+and shipped size remain unmeasured. Keep the typed failure
+contract when optimizing the small-degree path.
+
 ### Bernstein fiber sign work (27 December 2026)
 
 **Retain the split charges and checked midpoint arithmetic.** The

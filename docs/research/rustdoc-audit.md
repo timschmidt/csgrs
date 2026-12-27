@@ -64501,6 +64501,82 @@ Local evidence branch `rustdoc-fiber-subdivision-20261227` at
 `docs/evidence/2026-12-27-fiber-subdivision`
 (71 files, 831,943 bytes, digest `b2149c334ae71e10f773b46443a3e85adfdc1f95518b4916e58d9b770916ea7b`).
 
+## Affine restriction and Bernstein enclosures (27 December 2026)
+
+**P6, P8, P10, P11, P14, P19, P35–P37.** On `210b6219e`
+two isolated Hypersolve processes aborted when refused the
+seven-coefficient result row (336 bytes) or the three-plane
+table (72 bytes). The [interval](../../crates/hypersolve/src/exact_factor.rs)
+and [box](../../crates/hypersolve/src/trivariate_arithmetic.rs)
+pullbacks now return `TryReserveError` on row or table failure.
+All callers consume the result directly.
+
+Reviewed the oriented affine substitution on ascending power rows.
+After each Horner step the suffix represents the transformed high
+powers. Each entry is read before its predecessor is overwritten.
+Only the next higher coefficient contribution needs to be carried.
+The box path pads missing coefficients before transforming the
+third, second and first axes in order. One column suffices for
+both transverse passes. The [storage test](../../crates/hypersolve/tests/tensor_sign_storage.rs)
+denies both original allocations, each padded row, a plane and the
+column. Retry verifies all 42 coefficients of
+`1 + (2 − 3u)²(1 + 2w)⁶`, with reversal and a collapsed middle axis.
+[Univariate](../../crates/hypersolve/tests/exact_factoring.rs)
+and [ragged box](../../crates/hypersolve/tests/trivariate_arithmetic.rs)
+evaluation checks cover substitution on the original examples.
+
+Reviewed [parameter enclosures](../../crates/hypercurve/src/bezier_parameter.rs),
+the [turn certificate](../../crates/hypercurve/src/bezier_offset/parallel.rs),
+[square sign](../../crates/hypercurve/src/bezier_offset/parallel_components.rs)
+and [cube sign](../../crates/hypercurve/src/bezier_offset/multivariate_sign.rs).
+The general rational basis change reuses the weighted terms and
+finishes each group of four before adding the partial sums.
+The tests deny conversion storage through degree eight and
+check a reversed hull. The [cube](../../crates/hypercurve/src/bezier_offset/multivariate_sign/tests.rs)
+and [square](../../crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs)
+tests distinguish failed storage from a declined certificate.
+Traced the failure through [selected fibers](../../crates/hypercurve/src/bezier_offset/fiber_sign.rs),
+[projected candidates](../../crates/hypercurve/src/bezier_offset.rs)
+and [bounded refinement](../../crates/hypercurve/src/bezier_offset/recursive_quadratic.rs).
+The [multi-affine comparison](../../crates/hypercurve/src/bezier_offset/conversion_tests.rs)
+still checks the corner shortcut against the generic basis conversion.
+
+The tangent at ½ defeats five enclosure passes even when the
+selected center has become scalar. A tighter precision cannot
+change an already exact point interval. Keep the recorded eight
+refinements for this case. Other controls can still have unresolved
+scalar enclosures at an exact center. The [cost comparison](feature-tradeoffs.md#affine-restriction-and-bernstein-enclosures-27-december-2026)
+covers both contexts. This change checks collection slots only.
+Integer limbs, scalar owners and the separate integer bracket
+shortcut remain outside that guarantee.
+
+Passed 729 solver unit tests, 267 integration tests, 25 doctests,
+74 Hypercurve unit tests and 12 work-budget tests. Five focused
+curve tests also passed with the default features.
+The focused release, Rust 1.95 and WASI solver selections passed
+5, 4 and 5 tests respectively. Matched expanded registrations to
+test descriptions for both native libraries and all three solver
+integration targets, including the latter on Rust 1.95 and WASI.
+Five isolated comment removals each exposed the intended missing
+test description.
+
+Checked 6,971 solver and 13,064 curve declarations, rendered signatures,
+private and public links, fields, derived members and test builds.
+The source inventory counted 101,008 literal descriptions in 102,788
+declarations, 1,777 inner module descriptions, three README inclusions
+and all 1,253 local descriptions. Refreshed 157 lexical interval
+candidates across ten files. Formatting, all-feature all-target
+Clippy for the two crates and downstream checks through csgrs passed.
+The existing unused dependencies `csgrs-wasm-docs` and `doc-image-embed`
+still produced manifest warnings. The owner waived the full workflow
+matrix. This entry extends semantic review only for the sections
+examined. The repository-wide file and configuration audit stays open.
+
+Local evidence branch `rustdoc-fiber-enclosures-20261227` at
+`73ff636999b7e0bfd1c30046961a9f3e9b8ed652` retains
+`docs/evidence/2026-12-27-fiber-enclosures`
+(84 files, 752,132 bytes, digest `44f95d885920d4c9ae6fe73fff89745b4d7f363791cb59b04eba4c712afc319e`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64526,19 +64602,20 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [Bernstein fiber sign work](#bernstein-fiber-sign-work-27-december-2026)
-into retained center enclosure copies and repeated passes over
-unchanged exact bounds. Check sum and scale buffers for the two
-parallel line equations and the cost of repeated subdivision
-endpoint searches. Check retained evidence clones, optional sign
-and basis queries, and the rational witness replacement copy for
-line contacts.
+Follow [affine enclosures](#affine-restriction-and-bernstein-enclosures-27-december-2026)
+into the separate integer bracket filter, its common denominators,
+power table and interval Horner rows. Check when an unchanged exact
+hull can safely avoid repeated subdivision without losing a work
+receipt. Check sum and scale buffers for the two parallel line
+equations and the cost of repeated subdivision endpoint searches.
+Check retained evidence clones, optional sign and basis queries,
+and the rational witness replacement copy for line contacts.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition
 and weight deflation buffers. Check the sum and product substitutions, embedding
 of bivariate axes, rectangularization, defining-polynomial reduction,
-dense conversion, box restriction and arithmetic that still use
+dense conversion and arithmetic that still use
 optional or infallible storage paths.
 Trace vertical supports, selector validation after projection,
 local field failures and shared multiplicity owners.

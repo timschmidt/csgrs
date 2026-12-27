@@ -5941,7 +5941,7 @@ impl BezierParallel2 {
             let curvature = if native {
                 curvature
             } else {
-                polynomial_restrict_to_interval(&curvature, lower, upper)
+                polynomial_restrict_to_interval(&curvature, lower, upper)?
             };
             let positive_turn = if reversed {
                 RealSign::Negative
@@ -5958,8 +5958,9 @@ impl BezierParallel2 {
                 }
             }
             for component in [&differential.tangent_x, &differential.tangent_y] {
-                let restricted =
-                    (!native).then(|| polynomial_restrict_to_interval(component, lower, upper));
+                let restricted = (!native)
+                    .then(|| polynomial_restrict_to_interval(component, lower, upper))
+                    .transpose()?;
                 if univariate_unit_interval_strict_bernstein_sign(
                     restricted.as_deref().unwrap_or(component),
                     policy,
@@ -5973,7 +5974,7 @@ impl BezierParallel2 {
             let speed_squared = if native {
                 speed_squared
             } else {
-                polynomial_restrict_to_interval(&speed_squared, lower, upper)
+                polynomial_restrict_to_interval(&speed_squared, lower, upper)?
             };
             Ok(
                 univariate_unit_interval_strict_bernstein_sign(&speed_squared, policy)?

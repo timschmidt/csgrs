@@ -3711,13 +3711,16 @@ pub(crate) fn deep_exact_coefficients_sign_at_parameter(
         }
         let restricted = match parameter {
             BezierParameter2::Exact(parameter) => {
-                vec![Real::eval_poly(coefficients, parameter)]
+                decided!(
+                    crate::storage::singleton(Real::eval_poly(coefficients, parameter)),
+                    Ok
+                )
             }
             BezierParameter2::Algebraic(parameter) => polynomial_restrict_to_interval(
                 coefficients,
                 parameter.interval().start(),
                 parameter.interval().end(),
-            ),
+            )?,
         };
         let controls =
             power_to_bernstein_coefficients(&restricted, restricted.len().saturating_sub(1))?;
@@ -3792,7 +3795,7 @@ fn interval_strict_bernstein_sign(
         return Ok(decision);
     }
     univariate_unit_interval_strict_bernstein_sign(
-        &polynomial_restrict_to_interval(coefficients, lower, upper),
+        &polynomial_restrict_to_interval(coefficients, lower, upper)?,
         policy,
     )
 }
@@ -3969,6 +3972,9 @@ fn rational_horner_interval_strict_sign(
 /// Bernstein convex-hull bounds make this useful for batching many predicates
 /// over the same selected root: callers may refine the root and scalar
 /// precision together without invoking an algebraic GCD for every value.
+/// A scalar parameter needs only evaluation. An isolating bracket needs
+/// affine restriction first. Missing scalar enclosures return `None`,
+/// while refused coefficient storage propagates as an error.
 pub(crate) fn coefficients_value_interval_on_parameter_interval(
     coefficients: &[Real],
     parameter: &BezierParameter2,
@@ -3984,7 +3990,7 @@ pub(crate) fn coefficients_value_interval_on_parameter_interval(
         coefficients,
         parameter.interval().start(),
         parameter.interval().end(),
-    );
+    )?;
     coefficients_dyadic_convex_hull(&restricted, precision)
 }
 
@@ -4000,7 +4006,7 @@ pub(crate) fn coefficients_value_interval_on_real_interval(
     end: &Real,
     precision: i32,
 ) -> CurveResult<Option<[HyperRational; 2]>> {
-    let restricted = polynomial_restrict_to_interval(coefficients, start, end);
+    let restricted = polynomial_restrict_to_interval(coefficients, start, end)?;
     coefficients_dyadic_convex_hull(&restricted, precision)
 }
 
@@ -6099,7 +6105,11 @@ pub(crate) fn bernstein_to_power_coefficients(values: Vec<Real>) -> CurveResult<
 
 /// Represent ascending powers on the unit interval at the requested degree.
 /// Pad absent high powers with zeros. A degree below the supplied coefficient
-/// count minus one is invalid. Unaddressable storage blocks conversion.
+/// count minus one is invalid. Refused output or scratch rows block the
+/// projection. Scalar and arbitrary-precision integer storage is separate.
+/// Above degree two, build Pascal rows incrementally and fuse rational
+/// products in groups of four. Other coefficients keep their exact Real
+/// expressions. Both paths need linear row space and quadratic scalar work.
 pub(crate) fn power_to_bernstein_coefficients(
     coefficients: &[Real],
     degree: usize,
@@ -6108,18 +6118,22 @@ pub(crate) fn power_to_bernstein_coefficients(
     if coefficients.len() > count {
         return Err(CurveError::InvalidDegreeElevation);
     }
+    use crate::{policy::require_projection, storage::workspace};
+    let mut bernstein = require_projection(workspace(count))?;
     // Selected-root predicates overwhelmingly transform affine and quadratic
     // axes.  Keep those conversions out of the arbitrary-degree BigUint
     // machinery: the closed forms are the same exact basis change and retain
     // the general path for every larger (including beyond-u64) binomial.
     let coefficient = |power| coefficients.get(power).cloned().unwrap_or_else(Real::zero);
     if degree == 0 {
-        return Ok(vec![coefficient(0)]);
+        bernstein.push(coefficient(0));
+        return Ok(bernstein);
     }
     if degree == 1 {
         let constant = coefficient(0);
         let linear = coefficient(1);
-        return Ok(vec![constant.clone(), &constant + linear]);
+        bernstein.extend([constant.clone(), &constant + linear]);
+        return Ok(bernstein);
     }
     if degree == 2 {
         let constant = coefficient(0);
@@ -6127,9 +6141,10 @@ pub(crate) fn power_to_bernstein_coefficients(
         let quadratic = coefficient(2);
         let middle = &constant + (linear.clone() / Real::from(2_i8))?;
         let end = &constant + &linear + quadratic;
-        return Ok(vec![constant, middle, end]);
+        bernstein.extend([constant, middle, end]);
+        return Ok(bernstein);
     }
-    let mut degree_binomials = crate::policy::require_projection(crate::storage::workspace(count))?;
+    let mut degree_binomials = require_projection(workspace(count))?;
     let mut binomial = BigUint::one();
     for index in 0..=degree {
         degree_binomials.push(exact_nonnegative_integer_real(&binomial)?);
@@ -6139,12 +6154,18 @@ pub(crate) fn power_to_bernstein_coefficients(
         }
     }
 
-    let exact_coefficients = coefficients
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>();
-    let mut bernstein = crate::policy::require_projection(crate::storage::workspace(count))?;
-    let mut row = crate::policy::require_projection(crate::storage::workspace(count))?;
+    let mut exact = require_projection(workspace(coefficients.len()))?;
+    for coefficient in coefficients {
+        let Some(value) = coefficient.exact_rational_ref() else {
+            break;
+        };
+        exact.push(value);
+    }
+    let rational = exact.len() == coefficients.len();
+    let width = if rational { exact.len() } else { 0 };
+    let mut terms = require_projection(workspace(width))?;
+    let mut chunks = require_projection(workspace(width.div_ceil(4)))?;
+    let mut row = require_projection(workspace(count))?;
     row.push(BigUint::one());
     for index in 0..=degree {
         if index != 0 {
@@ -6153,34 +6174,17 @@ pub(crate) fn power_to_bernstein_coefficients(
                 row[power] = &row[power - 1] + &row[power];
             }
         }
-        let value = if let Some(exact_coefficients) = &exact_coefficients {
-            // Dense exact-rational basis changes belong in Hyperreal's fused
-            // product-sum kernel. Reducing four terms at a time avoids the
-            // quadratic growth caused by normalizing every partial fraction;
-            // the few chunk results retain the same exact rational value.
-            let weights = (0..coefficients.len())
-                .take(index + 1)
-                .map(|power| -> CurveResult<Real> {
-                    let numerator = exact_nonnegative_integer_real(&row[power])?;
-                    (numerator / &degree_binomials[power]).map_err(Into::into)
-                })
-                .collect::<CurveResult<Vec<_>>>()?;
-            let terms = exact_coefficients
-                .iter()
-                .copied()
-                .zip(weights.iter().map(|weight| {
-                    weight
-                        .exact_rational_ref()
-                        .expect("a binomial ratio is an exact rational")
-                }))
-                .collect::<Vec<_>>();
-            let chunks = terms
-                .chunks(4)
-                .map(exact_rational_product_sum_chunk)
-                .collect::<Vec<_>>();
+        let value = if rational {
+            terms.clear();
+            for (power, &value) in exact.iter().take(index + 1).enumerate() {
+                let numerator = exact_nonnegative_integer_real(&row[power])?;
+                terms.push((value, (numerator / &degree_binomials[power])?));
+            }
+            // Finish all fused products before combining their rational sums.
+            chunks.extend(terms.chunks(4).map(exact_rational_product_sum_chunk));
             Real::new(
                 chunks
-                    .into_iter()
+                    .drain(..)
                     .reduce(|left, right| left + right)
                     .unwrap_or_else(HyperRational::zero),
             )
@@ -6199,27 +6203,25 @@ pub(crate) fn power_to_bernstein_coefficients(
 
 /// Sum at most four rational products with positive multipliers. Operand
 /// signs remain part of each product. An empty chunk contributes zero.
-fn exact_rational_product_sum_chunk(terms: &[(&HyperRational, &HyperRational)]) -> HyperRational {
-    match terms {
-        [] => HyperRational::zero(),
-        [first] => first.0 * first.1,
-        [first, second] => HyperRational::signed_product_sum2(
-            [true; 2],
-            [[first.0, first.1], [second.0, second.1]],
-        ),
-        [first, second, third] => HyperRational::signed_product_sum(
-            [true; 3],
-            [[first.0, first.1], [second.0, second.1], [third.0, third.1]],
-        ),
-        [first, second, third, fourth] => HyperRational::signed_product_sum(
-            [true; 4],
-            [
-                [first.0, first.1],
-                [second.0, second.1],
-                [third.0, third.1],
-                [fourth.0, fourth.1],
-            ],
-        ),
+fn exact_rational_product_sum_chunk(terms: &[(&HyperRational, Real)]) -> HyperRational {
+    let pair = |index: usize| {
+        let (value, weight) = &terms[index];
+        [
+            *value,
+            weight
+                .exact_rational_ref()
+                .expect("a binomial ratio is an exact rational"),
+        ]
+    };
+    match terms.len() {
+        0 => HyperRational::zero(),
+        1 => {
+            let [value, weight] = pair(0);
+            value * weight
+        }
+        2 => HyperRational::signed_product_sum2([true; 2], [pair(0), pair(1)]),
+        3 => HyperRational::signed_product_sum([true; 3], [pair(0), pair(1), pair(2)]),
+        4 => HyperRational::signed_product_sum([true; 4], [pair(0), pair(1), pair(2), pair(3)]),
         _ => unreachable!("exact product sums are reduced in four-term chunks"),
     }
 }
@@ -10520,7 +10522,7 @@ mod rational_bernstein_sign_regression {
     /// The Bernstein decision through the exact rational basis change.
     fn reference(coefficients: &[Real], lower: &Real, upper: &Real) -> Option<RealSign> {
         univariate_unit_interval_strict_bernstein_sign(
-            &polynomial_restrict_to_interval(coefficients, lower, upper),
+            &polynomial_restrict_to_interval(coefficients, lower, upper).unwrap(),
             &CurveContext::STRICT,
         )
         .unwrap()
@@ -10704,6 +10706,74 @@ mod storage_tests {
             ),
             "{result:?}"
         );
+    }
+
+    /// A refused affine row blocks the entire enclosure. For 1 + 2t + 3t²
+    /// on [1, 0], the reversed Bernstein controls are 6, 2 and 1.
+    #[test]
+    fn bernstein_enclosure_storage_and_retry() {
+        let source = [r!(1), r!(2), r!(3)];
+        let bounds = || coefficients_value_interval_on_real_interval(&source, &r!(1), &r!(0), -64);
+        assert_eq!(
+            crate::bezier_offset::refuse_matching_row::<Real, _>(3, 0, bounds),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(bounds().unwrap().unwrap().map(Real::new), [r!(1), r!(6)]);
+        let point = BezierParameter2::Exact(r!(1));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || deep_exact_coefficients_sign_at_parameter(&source, &point, &policy);
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<Real, _>(1, run),
+                Ok(Classification::Uncertain(StorageUnavailable))
+            );
+            assert_eq!(run(), Ok(Classification::Decided(Some(RealSign::Positive))));
+        }
+    }
+
+    /// Exercise all three closed forms, then refuse the output, denominator,
+    /// reference, weighted term, Pascal and partial-sum rows for degree eight.
+    /// The reference controls use bᵢ = Σ (k + 1) C(i,k) / C(8,k).
+    #[test]
+    fn bernstein_basis_storage_and_retry() {
+        use crate::storage::{refuse_workspace_for, with_refused_workspace};
+        let source: Vec<_> = (1..=9).map(Real::from).collect();
+        let refused = Err(CurveError::UncertainFiniteCurveProjection {
+            reason: StorageUnavailable,
+        });
+        for (degree, expected) in [vec![r!(1)], vec![r!(1), r!(3)], vec![r!(1), r!(2), r!(6)]]
+            .into_iter()
+            .enumerate()
+        {
+            let run = || power_to_bernstein_coefficients(&source[..=degree], degree);
+            assert_eq!(refuse_workspace_for::<Real, _>(degree + 1, run), refused);
+            assert_eq!(run().unwrap(), expected);
+        }
+        let run = || power_to_bernstein_coefficients(&source, 8);
+        for skip in 0..5 {
+            assert_eq!(with_refused_workspace(9, skip, run), refused);
+        }
+        assert_eq!(refuse_workspace_for::<HyperRational, _>(3, run), refused);
+        let expected = vec![
+            r!(1),
+            r!(5 / 4),
+            r!(45 / 28),
+            r!(15 / 7),
+            r!(3),
+            r!(9 / 2),
+            r!(15 / 2),
+            r!(15),
+            r!(45),
+        ];
+        assert_eq!(run().unwrap(), expected);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let controls = dispatch_trace::with_recording(run).unwrap();
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(controls, expected);
+            assert_eq!(trace.path_count("real", "div", "same-class"), 45);
+        }
     }
 
     /// The requested control count may exceed usize before the first row exists.

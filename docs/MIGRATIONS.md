@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Affine restriction and Bernstein enclosures (2026-12-27)
+
+Handle the reservation error on both Hypersolve pullbacks.
+
+- `polynomial_restrict_to_interval` returns
+  `Result<Vec<Real>, TryReserveError>`.
+- `trivariate_restrict_to_box_bounds` returns
+  `Result<TrivariatePolynomial, TryReserveError>`.
+
+Propagate the error before consuming the polynomial. A zero-width
+interval still produces a constant with its original padding.
+Descending bounds preserve traversal. Hypercurve callers preserve
+`StorageUnavailable` when a restriction, control row or column fails.
+Only a completed inconclusive sign test permits a stronger proof.
+
 ## Bernstein sign work and storage (2026-12-27)
 
 `rational_interval_bernstein_strict_sign` now returns

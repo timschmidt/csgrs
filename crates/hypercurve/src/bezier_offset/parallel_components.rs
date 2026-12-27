@@ -1272,6 +1272,7 @@ pub(super) fn parallel_candidate_system_from_parameter_components(
 /// this acceleration and leaves the complete resultant path authoritative.
 /// Inspect only already-retained scalar facts here: walking or refining a large
 /// lazy expression graph would make this optional shortcut unbounded.
+/// A refused control table or column stops the query before fallback.
 pub(super) fn bivariate_unit_square_strict_bernstein_sign(
     polynomial: &BivariatePolynomial,
     _policy: &CurveContext,
@@ -1288,17 +1289,18 @@ pub(super) fn bivariate_unit_square_strict_bernstein_sign(
         return Ok(None);
     }
 
-    let second_controls = polynomial
-        .coefficients
-        .iter()
-        .map(|row| power_to_bernstein_coefficients(row, second_degree))
-        .collect::<CurveResult<Vec<_>>>()?;
+    use crate::storage::{collect_exact, require_slots, workspace};
+    let second_controls = require_slots(collect_exact(
+        polynomial
+            .coefficients
+            .iter()
+            .map(|row| power_to_bernstein_coefficients(row, second_degree)),
+    )?)?;
+    let mut first_power = require_slots(workspace(second_controls.len()))?;
     let mut strict_sign = None;
     for second_index in 0..=second_degree {
-        let first_power = second_controls
-            .iter()
-            .map(|row| row[second_index].clone())
-            .collect::<Vec<_>>();
+        first_power.clear();
+        first_power.extend(second_controls.iter().map(|row| row[second_index].clone()));
         for control in power_to_bernstein_coefficients(&first_power, first_degree)? {
             let Some(sign @ (RealSign::Positive | RealSign::Negative)) = control.immediate_sign()
             else {

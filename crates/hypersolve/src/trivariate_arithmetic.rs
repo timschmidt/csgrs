@@ -1007,79 +1007,59 @@ pub fn trivariate_divide_linear_axis_factor(
 /// Substitute `lower + (upper - lower) * t` independently on each axis. Zero
 /// padding supplies missing ragged coefficients. Equal endpoints specialize
 /// that coordinate, and descending endpoints reverse its traversal.
+///
+/// Preserve the maximum extents, even for a collapsed axis. Check the
+/// rectangular size, each table and row, and one reusable column before
+/// publishing a result. Scalar allocations are outside this guarantee.
 pub fn trivariate_restrict_to_box_bounds(
     polynomial: &TrivariatePolynomial,
     bounds: [(&Real, &Real); 3],
-) -> TrivariatePolynomial {
-    // Ragged rows and planes denote omitted zero coefficients. Square the
-    // tensor first so the second- and third-axis passes reparameterize every
-    // coefficient column, not only those present in the first row or plane.
-    let rows_per_plane = polynomial
-        .coefficients
-        .iter()
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0);
-    let row_length = polynomial
-        .coefficients
-        .iter()
-        .flatten()
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0);
-    let mut restricted = polynomial
-        .coefficients
-        .iter()
-        .map(|rows| {
-            let mut rows = rows
-                .iter()
-                .map(|row| {
-                    let mut row = row.clone();
-                    row.resize(row_length, Real::zero());
-                    row
-                })
-                .collect::<Vec<_>>();
-            rows.resize(rows_per_plane, vec![Real::zero(); row_length]);
-            rows
-        })
-        .collect::<Vec<_>>();
-    for rows in &mut restricted {
-        for row in rows {
-            *row = polynomial_restrict_to_interval(row, bounds[2].0, bounds[2].1);
+) -> Result<TrivariatePolynomial, TryReserveError> {
+    let (planes, rows, columns) = polynomial.dimensions();
+    let mut restricted = reserved_table(planes, &[rows, columns])?;
+    for source in &polynomial.coefficients {
+        let mut plane = reserved_row(rows)?;
+        for coefficients in source {
+            let mut row = reserved_row(columns)?;
+            row.extend_from_slice(coefficients);
+            row.resize(columns, Real::zero());
+            plane.push(row);
         }
+        let zero = Real::zero();
+        for _ in source.len()..rows {
+            let mut row = reserved_row(columns)?;
+            row.resize(columns, zero.clone());
+            plane.push(row);
+        }
+        restricted.push(plane);
     }
-    for rows in &mut restricted {
-        let first_row = rows.first().cloned().unwrap_or_default();
-        for (c, _) in first_row.iter().enumerate() {
-            let coefficients = rows.iter().map(|row| row[c].clone()).collect::<Vec<_>>();
-            for (row, coefficient) in rows.iter_mut().zip(polynomial_restrict_to_interval(
-                &coefficients,
-                bounds[1].0,
-                bounds[1].1,
-            )) {
-                row[c] = coefficient;
+    if columns != 0 {
+        let mut column = reserved_row(rows.max(planes))?;
+        for row in restricted.iter_mut().flatten() {
+            restrict_power_row(row, bounds[2].0, bounds[2].1);
+        }
+        for plane in &mut restricted {
+            for c in 0..columns {
+                column.extend(plane.iter().map(|row| row[c].clone()));
+                restrict_power_row(&mut column, bounds[1].0, bounds[1].1);
+                for (row, coefficient) in plane.iter_mut().zip(column.drain(..)) {
+                    row[c] = coefficient;
+                }
+            }
+        }
+        for b in 0..rows {
+            for c in 0..columns {
+                column.extend(restricted.iter().map(|plane| plane[b][c].clone()));
+                restrict_power_row(&mut column, bounds[0].0, bounds[0].1);
+                for (plane, coefficient) in restricted.iter_mut().zip(column.drain(..)) {
+                    plane[b][c] = coefficient;
+                }
             }
         }
     }
-    let first_plane = restricted.first().cloned().unwrap_or_default();
-    for (b, row) in first_plane.iter().enumerate() {
-        for (c, _) in row.iter().enumerate() {
-            let coefficients = restricted
-                .iter()
-                .map(|rows| rows[b][c].clone())
-                .collect::<Vec<_>>();
-            for (rows, coefficient) in restricted.iter_mut().zip(polynomial_restrict_to_interval(
-                &coefficients,
-                bounds[0].0,
-                bounds[0].1,
-            )) {
-                rows[b][c] = coefficient;
-            }
-        }
-    }
-    TrivariatePolynomial {
+    Ok(TrivariatePolynomial {
         coefficients: restricted,
-    }
+    })
 }
 
 /// Reduce shared axis factors, then accept common-component quotients while their total storage bidegree decreases.

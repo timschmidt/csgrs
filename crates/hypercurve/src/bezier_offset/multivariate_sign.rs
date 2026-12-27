@@ -714,12 +714,13 @@ pub(super) fn trivariate_linear_axis_resultant_sign(
 
 /// Pull the three parameter enclosures back to a unit cube by affine substitution.
 /// A represented parameter specializes that axis to a single value.
+/// A refused tensor or column prevents the sign test.
 pub(super) fn trivariate_restrict_to_parameter_box(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
     second: &BezierParameter2,
     third: &BezierParameter2,
-) -> TrivariatePolynomial {
+) -> CurveResult<TrivariatePolynomial> {
     let (first_start, first_end) = parameter_bounds(first);
     let (second_start, second_end) = parameter_bounds(second);
     let (third_start, third_end) = parameter_bounds(third);
@@ -732,16 +733,19 @@ pub(super) fn trivariate_restrict_to_parameter_box(
             (third_start, third_end),
         ],
     )
+    .map_err(Into::into)
 }
 
 /// Convert all three power-basis axes to Bernstein form on the closed unit cube.
 /// Missing powers in ragged planes and rows contribute zero. A common nonzero
 /// sign of every control bounds the polynomial throughout the cube, with the
 /// certainty of the sign policy. Empty or mixed controls supply no strict sign.
+/// Reuse the owned planes. A refused row or column blocks the query.
 pub(super) fn trivariate_unit_cube_strict_bernstein_sign(
     polynomial: TrivariatePolynomial,
     policy: &CurveContext,
 ) -> CurveResult<Option<RealSign>> {
+    use crate::storage::{require_slots, reserve_for_append, workspace};
     let (a_count, b_count, c_count) = polynomial.dimensions();
     if a_count == 0 || b_count == 0 || c_count == 0 {
         return Ok(None);
@@ -751,14 +755,19 @@ pub(super) fn trivariate_unit_cube_strict_bernstein_sign(
         for row in rows.iter_mut() {
             *row = power_to_bernstein_coefficients(row, c_count - 1)?;
         }
-        // An omitted power of the second variable contributes an all-zero
-        // row before the second-axis conversion mixes it with lower powers.
-        rows.resize_with(b_count, || vec![Real::zero(); c_count]);
+        let missing = b_count - rows.len();
+        require_slots(reserve_for_append(rows, missing))?;
+        for _ in 0..missing {
+            let mut row = require_slots(workspace(c_count))?;
+            row.resize(c_count, Real::zero());
+            rows.push(row);
+        }
     }
+    let mut coefficients = require_slots(workspace(a_count.max(b_count)))?;
     for rows in &mut controls {
-        let first_row = rows.first().cloned().unwrap_or_default();
-        for (c, _) in first_row.iter().enumerate() {
-            let coefficients = rows.iter().map(|row| row[c].clone()).collect::<Vec<_>>();
+        for c in 0..c_count {
+            coefficients.clear();
+            coefficients.extend(rows.iter().map(|row| row[c].clone()));
             for (row, coefficient) in rows
                 .iter_mut()
                 .zip(power_to_bernstein_coefficients(&coefficients, b_count - 1)?)
@@ -768,11 +777,10 @@ pub(super) fn trivariate_unit_cube_strict_bernstein_sign(
         }
     }
     let mut strict_sign = None;
-    for (b, row) in controls[0].iter().enumerate() {
-        for (c, _) in row.iter().enumerate() {
-            let coefficients = (0..a_count)
-                .map(|a| controls[a][b][c].clone())
-                .collect::<Vec<_>>();
+    for b in 0..b_count {
+        for c in 0..c_count {
+            coefficients.clear();
+            coefficients.extend(controls.iter().map(|plane| plane[b][c].clone()));
             for control in power_to_bernstein_coefficients(&coefficients, a_count - 1)? {
                 let Some(sign @ (RealSign::Negative | RealSign::Positive)) =
                     real_sign(&control, policy)
@@ -880,12 +888,16 @@ pub(super) fn trivariate_existing_symbolic_sign(
     second: &BezierParameter2,
     third: &BezierParameter2,
 ) -> CurveResult<Option<RealSign>> {
+    use hypersolve::radical_expression::ExactPolynomialRing;
     if trivariate_coefficients_are_zero(polynomial, &CurveContext::STRICT) {
         return Ok(Some(RealSign::Zero));
     }
-    if let Some(sign) =
-        trivariate_unit_cube_strict_bernstein_sign(polynomial.clone(), &CurveContext::STRICT)?
-    {
+    if let Some(sign) = trivariate_unit_cube_strict_bernstein_sign(
+        polynomial
+            .checked_copy()
+            .ok_or(CurveError::StorageUnavailable)?,
+        &CurveContext::STRICT,
+    )? {
         let inside_unit_cube = [first, second, third].into_iter().all(|parameter| {
             let (lower, upper) = parameter_bounds(parameter);
             crate::classify::in_closed_unit_interval(lower, &CurveContext::STRICT) == Some(true)
@@ -895,7 +907,7 @@ pub(super) fn trivariate_existing_symbolic_sign(
         if inside_unit_cube {
             return Ok(Some(sign));
         }
-        let restricted = trivariate_restrict_to_parameter_box(polynomial, first, second, third);
+        let restricted = trivariate_restrict_to_parameter_box(polynomial, first, second, third)?;
         if let Some(sign) =
             trivariate_unit_cube_strict_bernstein_sign(restricted, &CurveContext::STRICT)?
         {
@@ -1236,7 +1248,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
                     first_refined,
                     second_refined,
                     third_refined,
-                ),
+                )?,
                 policy,
             )?
         };
@@ -1299,7 +1311,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
                     decided!(first_refinement.refine_to(target_steps)?, Ok),
                     decided!(second_refinement.refine_to(target_steps)?, Ok),
                     decided!(third_refinement.refine_to(target_steps)?, Ok),
-                );
+                )?;
                 if let Some(sign) =
                     trivariate_unit_cube_strict_bernstein_sign(restricted, &CurveContext::STRICT)?
                 {
@@ -1338,7 +1350,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
                     decided!(first_refinement.refine_to(target_steps)?, Ok),
                     decided!(second_refinement.refine_to(target_steps)?, Ok),
                     decided!(third_refinement.refine_to(target_steps)?, Ok),
-                );
+                )?;
                 let primitive_sign = if let Some(sign) =
                     trivariate_unit_cube_strict_bernstein_sign(restricted, &CurveContext::STRICT)?
                 {

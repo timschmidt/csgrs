@@ -8520,3 +8520,38 @@ fn bernstein_scaled_sum_storage() {
     }
     assert!(scale_polynomial_sum(&[], &[], &half).unwrap().is_empty());
 }
+
+/// Check the seven-coefficient row and three-plane table under
+/// refusal. Also deny a padded row, its plane and the shared column.
+/// The collapsed y axis leaves 1 + (2 − 3u)²(1 + 2w)⁶.
+#[test]
+fn affine_restriction_storage_and_retry() {
+    use hypersolve::{
+        TrivariatePolynomial, exact_factor::polynomial_restrict_to_interval,
+        trivariate_arithmetic::trivariate_restrict_to_box_bounds,
+    };
+    let p = ints(&[0, 0, 0, 0, 0, 0, 1]);
+    let [a, b, c] = [Real::one(), Real::from(3), Real::from(2)];
+    let run = || polynomial_restrict_to_interval(&p, &a, &b);
+    assert!(refuse_row::<Real, _>(7, run).is_err());
+    let powers = ints(&[1, 12, 60, 160, 240, 192, 64]);
+    assert_eq!(run().unwrap(), powers);
+    let tensor = TrivariatePolynomial::new(vec![vec![ints(&[1])], vec![], vec![vec![], p]]);
+    let end = -&a;
+    let pull = || trivariate_restrict_to_box_bounds(&tensor, [(&c, &end), (&a, &a), (&a, &b)]);
+    assert!(refuse_row::<Vec<Vec<Real>>, _>(3, pull).is_err());
+    assert!(refuse_row::<Vec<Real>, _>(2, pull).is_err());
+    for skip in 0..6 {
+        assert!(refuse_matching_row::<Real, _>(7, skip, pull).is_err());
+    }
+    assert!(refuse_row::<Real, _>(3, pull).is_err());
+    let result = pull().unwrap();
+    assert_eq!(result.dimensions(), (3, 2, 7));
+    for (index, multiplier) in [4, -12, 9].into_iter().enumerate() {
+        let mut expected: Vec<_> = powers.iter().map(|v| v * Real::from(multiplier)).collect();
+        if index == 0 {
+            expected[0] = &expected[0] + Real::one();
+        }
+        assert_eq!(result.coefficients[index], [expected, ints(&[0; 7])]);
+    }
+}

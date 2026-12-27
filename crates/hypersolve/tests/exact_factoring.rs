@@ -705,11 +705,15 @@ fn quadratic_constraint_resultant_matches_the_root_product() {
 fn univariate_reparameterization_division_and_bernstein_conversion() {
     let polynomial = [r(2), r(-1), r(0), r(3)];
     let (start, end) = (q(-1, 2), r(3));
-    let restricted = polynomial_restrict_to_interval(&polynomial, &start, &end);
+    let restricted = polynomial_restrict_to_interval(&polynomial, &start, &end).unwrap();
     assert_polynomial1(&restricted, 3, |u| {
         eval1(&polynomial, &(&start + (&end - &start) * u))
     });
-    assert!(polynomial_restrict_to_interval(&[], &start, &end).is_empty());
+    assert!(
+        polynomial_restrict_to_interval(&[], &start, &end)
+            .unwrap()
+            .is_empty()
+    );
 
     let cofactor = [r(1), r(-2), r(5)];
     let root = q(3, 2);

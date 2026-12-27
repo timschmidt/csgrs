@@ -2761,15 +2761,24 @@ pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
             continue;
         }
 
-        let restricted = trivariate_restrict_to_box_bounds(
-            incidence,
-            [
-                (alpha.interval().start(), alpha.interval().end()),
-                (&source.root().lower, &source.root().upper),
-                (&image.root().lower, &image.root().upper),
-            ],
+        let restricted = decided!(
+            coefficient_storage(trivariate_restrict_to_box_bounds(
+                incidence,
+                [
+                    (alpha.interval().start(), alpha.interval().end()),
+                    (&source.root().lower, &source.root().upper),
+                    (&image.root().lower, &image.root().upper),
+                ],
+            )),
+            Ok
         );
-        if trivariate_unit_cube_strict_bernstein_sign(restricted.clone(), &strict)?.is_some() {
+        use hypersolve::radical_expression::ExactPolynomialRing;
+        let Some(controls) = restricted.checked_copy() else {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        };
+        if trivariate_unit_cube_strict_bernstein_sign(controls, &strict)?.is_some() {
             return Ok(Classification::Decided(false));
         }
         let Some((coefficients, [0, 1])) = decided!(

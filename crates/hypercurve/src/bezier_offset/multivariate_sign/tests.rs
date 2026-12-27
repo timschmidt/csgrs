@@ -201,3 +201,77 @@ fn tuple_sign_shortcuts_preserve_prior_work_denial() {
         assert_eq!(signs(), [Classification::Decided(RealSign::Zero); 4]);
     }
 }
+
+/// For 1 + y + xz, dropping the last plane or losing a column must
+/// stop both the cube and selected-box tests before they can publish
+/// a sign. The complete cube has eight strictly positive controls.
+#[test]
+fn trivariate_bernstein_storage_and_retry() {
+    use crate::storage::with_refused_workspace;
+    let polynomial = TrivariatePolynomial::new(vec![
+        vec![vec![Real::one()], vec![Real::one()]],
+        vec![vec![Real::zero(), Real::one()]],
+    ]);
+    let a = Real::from(2);
+    let b = Real::from(-1);
+    let box_query =
+        || trivariate_restrict_to_box_bounds(&polynomial, [(&a, &b), (&b, &b), (&b, &a)]);
+    let point = BezierParameter2::Exact(Real::one());
+    let selected = || trivariate_restrict_to_parameter_box(&polynomial, &point, &point, &point);
+    let symbol = || trivariate_existing_symbolic_sign(&polynomial, &point, &point, &point);
+    assert!(matches!(
+        refuse_matching_row::<Vec<Vec<Real>>, _>(2, 0, selected),
+        Err(CurveError::StorageUnavailable)
+    ));
+    assert!(matches!(
+        refuse_matching_row::<Vec<Vec<Real>>, _>(2, 0, symbol),
+        Err(CurveError::StorageUnavailable)
+    ));
+    assert_eq!(selected().unwrap().coefficients[0][0][0], Real::from(3));
+    assert_eq!(symbol().unwrap(), Some(RealSign::Positive));
+    // 1 − 1 + (2 − 3u)(−1 + 3w) has no v terms.
+    let expected = vec![
+        vec![vec![Real::from(-2), Real::from(6)], vec![Real::zero(); 2]],
+        vec![vec![Real::from(3), Real::from(-9)], vec![Real::zero(); 2]],
+    ];
+    assert_eq!(box_query().unwrap().coefficients, expected);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || trivariate_unit_cube_strict_bernstein_sign(polynomial.clone(), &policy);
+        assert_eq!(
+            crate::storage::interrupt_growth::<Vec<Real>, _>(0, None, run),
+            Err(CurveError::StorageUnavailable)
+        );
+        // Three rows are converted before the zero padding and shared column.
+        for skip in [3, 4] {
+            assert_eq!(
+                with_refused_workspace(2, skip, run),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        assert_eq!(run().unwrap(), Some(RealSign::Positive));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let restricted = dispatch_trace::with_recording(box_query).unwrap();
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(restricted.coefficients, expected);
+            assert_eq!(trace.path_count("real", "add", "same-symbolic-basis"), 36);
+            assert_eq!(trace.path_count("real", "mul", "exact-rational"), 24);
+            assert_eq!(trace.path_count("real", "sub", "same-symbolic-basis"), 12);
+            dispatch_trace::reset();
+            let sign = dispatch_trace::with_recording(run).unwrap();
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(sign, Some(RealSign::Positive));
+            assert_eq!(trace.path_count("real", "add", "same-symbolic-basis"), 11);
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                8
+            );
+        }
+    }
+}
