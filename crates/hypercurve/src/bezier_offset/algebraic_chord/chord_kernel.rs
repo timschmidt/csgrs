@@ -1221,7 +1221,7 @@ impl BezierAlgebraicChord2 {
         ];
         if certified_monotone.is_none() {
             let source_power = source.homogeneous_power_basis()?;
-            let [derivative_x, derivative_y] = rational_parametric_tangent_numerator(source_power);
+            let [derivative_x, derivative_y] = rational_parametric_tangent_numerator(source_power)?;
             let derivative = match self.data.parameter_axis.axis {
                 Axis2::X => derivative_x,
                 Axis2::Y => derivative_y,

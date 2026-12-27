@@ -2628,20 +2628,15 @@ fn power_of_two_fujiwara_bound(polynomial: &[Real]) -> Option<Real> {
     )))
 }
 
-/// Differentiate ascending powers using the positive exponent of each term.
-fn derivative_terms(polynomial: &[Real]) -> impl Iterator<Item = Real> + '_ {
-    polynomial
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(degree, coefficient)| coefficient.clone() * Real::from(degree as i64))
-        .chain((polynomial.len() <= 1).then(Real::zero))
-}
-
-/// Reserve the exact Taylor or field-chain derivative length before arithmetic.
+/// Taylor signs and field remainders require a constant slot even
+/// for the zero derivative. Reserve that slot on empty or constant input.
+/// Higher degrees use the same untrimmed derivative as geometric callers.
 pub(crate) fn derivative_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
-    let mut row = reserved_row(polynomial.len().saturating_sub(1).max(1))?;
-    row.extend(derivative_terms(polynomial));
+    if polynomial.len() > 1 {
+        return crate::bivariate_arithmetic::polynomial_derivative(polynomial);
+    }
+    let mut row = reserved_row(1)?;
+    row.push(Real::zero());
     Ok(row)
 }
 
@@ -4429,6 +4424,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Isolation retains an explicit zero for a constant derivative and
+    /// all dense slots when the original row has positive stored degree.
+    #[test]
+    fn derivative_row_preserves_isolation_zero() {
+        for p in [vec![], vec![real(7)]] {
+            assert_eq!(super::derivative_row(&p).unwrap(), vec![real(0)]);
+        }
+        assert_eq!(
+            super::derivative_row(&[real(2), real(0), real(0)]).unwrap(),
+            vec![real(0), real(0)]
+        );
     }
 
     /// A certified nonzero constant has one chain member, zero variations and zero roots.

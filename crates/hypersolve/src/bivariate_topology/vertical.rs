@@ -1,6 +1,6 @@
 //! Complete axis components, separated from the residual finite-fiber graph.
 use super::*;
-use crate::bivariate_arithmetic::{bivariate_multiply, polynomial_derivative};
+use crate::bivariate_arithmetic::polynomial_derivative;
 use crate::curve_resultant::{
     BivariatePolynomialAxisFactorStatus, extract_bivariate_polynomial_system_axis_factors,
 };
@@ -69,12 +69,21 @@ impl BivariateVerticalContent {
 }
 
 /// Lift an ascending univariate coefficient row into a bivariate polynomial independent of the ordinate.
-fn axis_polynomial(coefficients: &[Real]) -> BivariatePolynomial {
-    BivariatePolynomial::new(coefficients.iter().map(|c| vec![c.clone()]).collect())
+/// Reserve the grid and each constant row before passing them to a fiber proof.
+fn axis_polynomial(coefficients: &[Real]) -> Result<BivariatePolynomial, BivariateTopologyError> {
+    let mut rows = topology_row(coefficients.len())?;
+    for coefficient in coefficients {
+        let mut row = topology_row(1)?;
+        row.push(coefficient.clone());
+        rows.push(row);
+    }
+    Ok(BivariatePolynomial::new(rows))
 }
 
 /// Extract first-coordinate content by exact division and insert its distinct roots
-/// into the residual projection. Successive derivatives certify the defining power at each live event.
+/// into the residual projection. Successive derivatives certify the defining
+/// power at each live event. Borrow the original factor for order zero.
+/// A refused derivative or event row stops before publishing any components.
 pub(super) fn decompose(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
@@ -96,7 +105,7 @@ pub(super) fn decompose(
     if factor.len() <= 1 {
         return Err(BivariateTopologyError::Undecided);
     }
-    let residual = checked_quotient(&equation, &axis_polynomial(&factor))?
+    let residual = checked_quotient(&equation, &axis_polynomial(&factor)?)?
         .ok_or(BivariateTopologyError::Undecided)?;
     // The exact division authority checks the full reconstruction, including
     // original content powers. Its second-axis extraction is not used here.
@@ -109,10 +118,10 @@ pub(super) fn decompose(
     let mut topology = decompose_finite(&residual, domain, config, Some(&support))?;
     let mut components = Vec::new();
     for (event_index, event) in topology.events.iter().enumerate() {
-        let mut derivative = factor.clone();
+        let mut derivative = std::borrow::Cow::Borrowed(factor.as_slice());
         let mut exponent = 0;
         while fiber_sign(
-            &axis_polynomial(&derivative),
+            &axis_polynomial(&derivative)?,
             &event.parameter,
             &Real::zero(),
         )? == Ordering::Equal
@@ -120,10 +129,16 @@ pub(super) fn decompose(
             if derivative.len() <= 1 {
                 return Err(BivariateTopologyError::Undecided);
             }
-            derivative = polynomial_derivative(&derivative);
+            derivative = std::borrow::Cow::Owned(
+                polynomial_derivative(&derivative)
+                    .map_err(|_| BivariateTopologyError::StorageUnavailable)?,
+            );
             exponent += 1;
         }
         if exponent > 0 {
+            components
+                .try_reserve(1)
+                .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
             components.push(BivariateVerticalComponent {
                 event_index,
                 exponent,
@@ -133,13 +148,22 @@ pub(super) fn decompose(
     if components.is_empty() {
         return Err(BivariateTopologyError::Undecided);
     }
-    let geometric = bivariate_multiply(&axis_polynomial(&support), topology.graph_equation());
+    let geometric = axis_polynomial(&support)?
+        .product(topology.graph_equation())
+        .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
+    let mut owner = topology_row(1)?;
     topology.equation = equation;
-    topology.vertical = Some(Box::new(BivariateVerticalContent {
+    owner.push(BivariateVerticalContent {
         factor,
         residual,
         geometric,
         components,
-    }));
+    });
+    topology.vertical = Some(
+        owner
+            .into_boxed_slice()
+            .try_into()
+            .expect("one vertical content record"),
+    );
     Ok(topology)
 }

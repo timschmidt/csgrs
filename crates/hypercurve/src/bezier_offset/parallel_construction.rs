@@ -1158,7 +1158,10 @@ pub(super) fn parameter_polynomial_side_sign(
             }
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
-        derivative = Cow::Owned(polynomial_derivative(&derivative));
+        derivative = Cow::Owned(decided!(
+            coefficient_storage(polynomial_derivative(&derivative)),
+            Ok
+        ));
         reverse ^= side == BezierParameterRayDirection2::Decreasing;
     }
     Ok(Classification::Decided(RealSign::Zero))
@@ -1229,22 +1232,23 @@ pub(super) fn parallel_signed_curvature_polynomial(
     polynomial_scale(&curvature_cross, distance)
 }
 
-/// Differentiate (X/W,Y/W) and return the two numerators over W². A zero of W still requires
-/// separate domain admission.
+/// Differentiate (X/W,Y/W) in that order, sharing W′. Return the
+/// two numerators over W². A zero of W still needs separate domain
+/// admission. Refused derivative or product storage drops both rows.
 pub(super) fn rational_parametric_tangent_numerator(
     curve: &RationalParametricCurve2,
-) -> [Vec<Real>; 2] {
-    let weight_derivative = polynomial_derivative(&curve.weight);
-    [
-        polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&curve.x_numerator), &curve.weight),
-            &polynomial_multiply(&curve.x_numerator, &weight_derivative),
-        ),
-        polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&curve.y_numerator), &curve.weight),
-            &polynomial_multiply(&curve.y_numerator, &weight_derivative),
-        ),
-    ]
+) -> CurveResult<[Vec<Real>; 2]> {
+    let weight_derivative = polynomial_derivative(&curve.weight)?;
+    let tangent = |numerator: &[Real]| {
+        hypersolve::bivariate_arithmetic::polynomial_product_difference(
+            &polynomial_derivative(numerator)?,
+            &curve.weight,
+            numerator,
+            &weight_derivative,
+        )
+        .ok_or(CurveError::StorageUnavailable)
+    };
+    Ok([tangent(&curve.x_numerator)?, tangent(&curve.y_numerator)?])
 }
 
 /// Remove a nonconstant exact polynomial GCD only when division succeeds in both coordinates.

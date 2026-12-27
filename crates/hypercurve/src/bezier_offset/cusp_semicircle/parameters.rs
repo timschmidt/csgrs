@@ -4498,7 +4498,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
     ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
         let target_tangent = match target {
             BezierAlgebraicCuspSemicircleMappedOverlapMap2::Rational(target) => {
-                rational_parametric_tangent_numerator(target.data.curve.homogeneous_power_basis()?)
+                rational_parametric_tangent_numerator(target.data.curve.homogeneous_power_basis()?)?
             }
             BezierAlgebraicCuspSemicircleMappedOverlapMap2::Parallel(target) => {
                 let differential = target.data.parallel.differential()?;

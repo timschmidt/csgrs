@@ -1142,15 +1142,10 @@ impl BezierParallel2 {
         } else {
             None
         };
-        let regularized_differential =
-            tangent_field
-                .as_ref()
-                .map(|field| BezierParallelDifferential2 {
-                    tangent_derivative_x: polynomial_derivative(&field.x),
-                    tangent_derivative_y: polynomial_derivative(&field.y),
-                    tangent_x: field.x.clone(),
-                    tangent_y: field.y.clone(),
-                });
+        let regularized_differential = tangent_field
+            .as_deref()
+            .map(BezierParallelDifferential2::from_field)
+            .transpose()?;
         let (mut equations, mut branch) = if distance_sign == RealSign::Zero {
             // Coordinate equality retains stationary contacts without a
             // zero-speed component or an unused differential construction.

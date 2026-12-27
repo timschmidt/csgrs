@@ -17,6 +17,17 @@ mod pythagorean_hodograph;
 mod rational_kernel;
 
 impl BezierParallelDifferential2 {
+    /// Differentiate an oriented regularized tangent field before copying
+    /// its two coordinates. Any refused row discards the partial differential.
+    fn from_field(field: &BezierAnalyticParallelTangentField2) -> CurveResult<Self> {
+        Ok(Self {
+            tangent_derivative_x: polynomial_derivative(&field.x)?,
+            tangent_derivative_y: polynomial_derivative(&field.y)?,
+            tangent_x: crate::storage::require_slots(crate::storage::copy(&field.x))?,
+            tangent_y: crate::storage::require_slots(crate::storage::copy(&field.y))?,
+        })
+    }
+
     /// Form H × H′ in source order. For W ≠ 0 this has the sign of the
     /// source velocity crossed with its derivative. A refused product row
     /// supplies no evidence of a straight or nonnegative turn.
@@ -3332,12 +3343,9 @@ impl BezierParallel2 {
     ) -> CurveResult<Classification<Vec<(BezierParameter2, Option<RealSign>)>>> {
         decided!(decided_after_work(()), Ok);
         let source = self.source_power_basis()?;
-        let regularized_differential = tangent_field.map(|field| BezierParallelDifferential2 {
-            tangent_derivative_x: polynomial_derivative(&field.x),
-            tangent_derivative_y: polynomial_derivative(&field.y),
-            tangent_x: field.x.clone(),
-            tangent_y: field.y.clone(),
-        });
+        let regularized_differential = tangent_field
+            .map(BezierParallelDifferential2::from_field)
+            .transpose()?;
         let differential = match regularized_differential.as_ref() {
             Some(differential) => differential,
             None => self.differential()?,
@@ -3387,7 +3395,9 @@ impl BezierParallel2 {
         // already owns every circle contact and its oriented derivative;
         // squaring would double roots and discard transverse sign evidence.
         let zero_distance = self.distance().zero_status() == ZeroKnowledge::Zero;
-        let radial_derivative = zero_distance.then(|| polynomial_derivative(&radial));
+        let radial_derivative = zero_distance
+            .then(|| polynomial_derivative(&radial))
+            .transpose()?;
         let mut eliminant = if zero_distance {
             radial.clone()
         } else {
@@ -3453,7 +3463,7 @@ impl BezierParallel2 {
                 }
                 Err(error) => return Err(error),
             };
-        let candidate_derivative = polynomial_derivative(candidate_polynomial.coefficients());
+        let candidate_derivative = polynomial_derivative(candidate_polynomial.coefficients())?;
         let mut retained = decided!(
             crate::storage::workspace(candidates.len().saturating_add(certified_parameters.len())),
             Ok
@@ -4738,12 +4748,9 @@ impl BezierParallel2 {
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
-        let regularized_differential = tangent_field.map(|field| BezierParallelDifferential2 {
-            tangent_derivative_x: polynomial_derivative(&field.x),
-            tangent_derivative_y: polynomial_derivative(&field.y),
-            tangent_x: field.x.clone(),
-            tangent_y: field.y.clone(),
-        });
+        let regularized_differential = tangent_field
+            .map(BezierParallelDifferential2::from_field)
+            .transpose()?;
         let differential = match regularized_differential.as_ref() {
             Some(differential) => differential,
             None => self.differential()?,
@@ -6696,8 +6703,8 @@ impl BezierParallel2 {
 
     /// Cache the source tangent polynomials and their derivatives for reuse at every
     /// distance. For a rational coordinate `X/W` store `X′W − XW′`, leaving division by
-    /// `W²` and pole checks to consumers. A refused numerator product
-    /// returns a storage error before the differential enters the cache.
+    /// `W²` and pole checks to consumers. A refused coefficient copy, derivative or
+    /// numerator product stops before the differential enters the cache.
     pub(super) fn differential(&self) -> CurveResult<&BezierParallelDifferential2> {
         if let Some(differential) = self.data.source.differential.get() {
             return Ok(differential);
@@ -6706,18 +6713,24 @@ impl BezierParallel2 {
             BezierParallelSource2::Quadratic(_) | BezierParallelSource2::Cubic(_) => {
                 let (source_x, source_y) = self.polynomial_power_basis()?;
                 (
-                    polynomial_derivative(source_x),
-                    polynomial_derivative(source_y),
+                    polynomial_derivative(source_x)?,
+                    polynomial_derivative(source_y)?,
                 )
             }
             BezierParallelSource2::Rational(source) => {
                 let source = source.homogeneous_power_basis()?;
-                let x_numerator = polynomial_trim_structural_zeros(source.x_numerator.clone());
-                let y_numerator = polynomial_trim_structural_zeros(source.y_numerator.clone());
-                let weight = polynomial_trim_structural_zeros(source.weight.clone());
-                let x_derivative = polynomial_derivative(&x_numerator);
-                let y_derivative = polynomial_derivative(&y_numerator);
-                let weight_derivative = polynomial_derivative(&weight);
+                let x_numerator = polynomial_trim_structural_zeros(crate::storage::require_slots(
+                    crate::storage::copy(&source.x_numerator),
+                )?);
+                let y_numerator = polynomial_trim_structural_zeros(crate::storage::require_slots(
+                    crate::storage::copy(&source.y_numerator),
+                )?);
+                let weight = polynomial_trim_structural_zeros(crate::storage::require_slots(
+                    crate::storage::copy(&source.weight),
+                )?);
+                let x_derivative = polynomial_derivative(&x_numerator)?;
+                let y_derivative = polynomial_derivative(&y_numerator)?;
+                let weight_derivative = polynomial_derivative(&weight)?;
                 let tangent = |derivative: &[Real], numerator: &[Real]| {
                     polynomial_product_difference(
                         derivative,
@@ -6734,8 +6747,8 @@ impl BezierParallel2 {
             }
         };
         let differential = BezierParallelDifferential2 {
-            tangent_derivative_x: polynomial_derivative(&tangent_x),
-            tangent_derivative_y: polynomial_derivative(&tangent_y),
+            tangent_derivative_x: polynomial_derivative(&tangent_x)?,
+            tangent_derivative_y: polynomial_derivative(&tangent_y)?,
             tangent_x,
             tangent_y,
         };

@@ -62435,6 +62435,140 @@ Local evidence branch `rustdoc-sturm-20261227` at
 `docs/evidence/2026-12-27-sturm`
 (155 files, 1,076,433 bytes, digest `ba981fef29fdb3b602da95631c2dbaa9f7aaa664c36065807e9cdb24804eefd5`).
 
+## Polynomial derivatives and tangent numerators (27 December 2026)
+
+### Row conventions and caller review
+
+Continued [the Sturm review](#sturm-queries-and-signed-square-roots-27-december-2026)
+at `52b7296174f1fb89aff860fa1c9055d5a867c182` for P5, P6, P8–P11,
+P14, P17–P20 and P35–P37. Reviewed the changed paths and immediate
+callers. The archived patch and before/after searches give the file
+list, including all 18 files with direct derivative references at entry.
+
+In `crates/hypersolve/src/bivariate_arithmetic.rs`, ascending dense
+coefficients retain their indices through differentiation. The output
+has one fewer slot, saturating at zero. A stored high zero contributes
+a zero even when every coefficient cancels. In
+`crates/hypersolve/src/root_isolation.rs`, Taylor and remainder
+callers still require an explicit constant zero when there are no
+positive powers. Their positive-degree rows use the shared operation.
+`TryReserveError` now reaches callers directly. The cubic count and
+second derivative comparison fixtures explicitly require storage.
+
+For one rational coordinate the new numerator operation finishes N′W
+before forming NW′. It consumes the right product in ascending order
+and reuses the left buffer, extending it for a longer right product.
+The derivative has denominator W² wherever W is nonzero. A common
+factor leaves the original exclusions intact. For a pair with a
+shared W′ the curve kernels retain that evaluation order and use the
+checked product difference. In the rational section the two partials
+still share one homogenizing degree. Overlap storage failures retain
+the input pair families.
+
+In `crates/hypercurve/src/bezier_offset.rs`, a simple-root test needs
+the derivative at the same selection. The anchor sign may require
+successive derivatives. The cusp and chord kernels retain the original
+equation until a selected parameter needs its own copy. Regularized
+fields use their oriented coordinates directly. A rational parallel
+copies and trims the homogeneous rows before differentiation and
+caches only the completed differential. A refused coordinate or
+derivative cannot certify a zero tangent, a simple root or an empty
+contact set. The algebraic image and parallel construction callers
+propagate the error before projecting either component.
+
+### Failure witnesses and composition
+
+On the parent the derivative of x⁶−2x gave 6x⁵−2, then a refused
+288-byte row aborted the process. Three more processes aborted on
+the monotonicity row, a retained 336-byte equation or the 96-byte
+linear point equation. The revised selector reports unavailable
+storage for all three. Retry selects the positive fifth root of two
+on [1,2] and zero on [0,0], preserving all three identifiers.
+The supplied bounds survive even for a singleton. A transported
+root gets a single outward dyadic enclosure attempt after undecided
+validation. Affine and Möbius reports now preserve refusal of that
+selection. Both policies stop on denied refinement of a valid
+zero witness with a subterminal upper bound and validate on retry.
+
+The sixfold column x⁶ = 0 exposed a further abort during ordinate
+specialization in `crates/hypersolve/src/bivariate_topology.rs`.
+Checked the numerator and unit denominator and preserved field
+work and storage failures. The vertical kernel borrows the original
+content, differentiates until the first nonzero value, checks each
+lifted grid and reconstructs geometric support with the checked
+product. Refused the derivative, its specialization and the final
+single-slot owner separately. Retry retains the original equation
+and one component of exponent six.
+
+The permanent tests compare 56 numerator/weight length combinations
+with the coefficient rule (i−j) nᵢ wⱼ at power i+j−1 for i ≠ j.
+They exercise each derivative and product reservation, extension,
+an excluded common zero and identical inputs. In the unit circle
+chart, refusing X, Y or W leaves the differential cache empty. A
+retry yields H = (−4t, 2−2t²) and H × H′ = 8+8t². Both regularized
+field copies have independent refusal witnesses.
+
+### Measurements and scope
+
+The x86-64 Linux optimized client compared the parent and revised
+solver with incremental compilation disabled. All 18 exact result
+and dispatch records matched, including both policies for affine
+and Möbius transport. A separate seven-record comparison covers
+coordinate selections, empty and constant derivatives, padding
+and a radical coefficient. In the optimized client the two warm
+observations returned to the starting live allocation count and
+bytes after each drop. Retained sizes matched. In the 129-slot
+numerator case with W = 1+t², warm peak requested heap fell from
+56,584 to 34,696 bytes, with 640 and 639 requests respectively.
+The sixfold vertical case used 8,000 and 7,736 bytes. No measured
+stack high-water mark increased across the first and warm calls
+on the separate 8 MiB context. The development client text grew
+from 3,587,645 to 3,605,353 bytes. These are finite observations.
+They exclude allocator overhead, other platforms, general scalar
+allocation failure and arbitrary composition depth.
+
+Passed 725 solver unit tests, 378 integration cases and 40 doctests.
+Passed 139 selected optimized curve tests and 55 integration cases
+covering native images, polynomial composition, fresh-process replay,
+offset identities and disappearing features. In 20 cold and reused
+queries across both policies the generated parallels of a parabola,
+a Pythagorean-hodograph cubic and a circular chart gave the expected
+positions and velocities, including a stationary endpoint and a
+reversed tangent. Exact outputs, receipts and traces matched the
+parent. Eleven parameter benchmark checksums matched. Four paired runs on one CPU gave slower median times
+for the two selected quadratic image cases, by 4.33% and 3.84%.
+The [tradeoff record](feature-tradeoffs.md#checked-derivatives-and-tangent-numerators-27-december-2026)
+gives the observations and follow-up.
+Passed 28 comparison unit tests and 21 polynomial comparisons with
+85 verified exactCore inputs. Four existing resultant and discriminant
+comparisons remain ignored.
+Checked the solver fuzz binaries on nightly and ran 162 fixed
+vertical-component inputs. Stable Clippy passed for those binaries.
+Formatting, all-target all-feature Clippy for the two libraries and
+standalone comparison, 11 registration tests, 99 repository tests
+and 13 interval inventory tests passed. Full CI was waived.
+
+The all-feature private inventories covered 6,946 and 13,059
+declarations and 2,276 and 3,450 fields. Checked three glob sources,
+15 private descriptions, three public descriptions and the derived
+pages. Checked links on 6,490 private, 1,702 public and 7,789
+test-mode pages. All 263 private comparison pages passed link checks.
+Compared the native expansions of both unit suites and eleven solver
+integration targets with the registered tests. Removing four test
+comments in scratch copies exposed exactly those gaps. Default
+Rust 1.95 and all-feature WASI matched their separate expansion
+lists and passed 40 and 42 focused cases respectively. The tracked
+scan found 100,845 literal declarations, 1,776 inner module docs,
+three README inclusions and all 1,253 local declarations. Refreshed
+595 lexical entries for 20 affected files while retaining 669
+historical reviews and the other owners. Automated coverage leaves
+repository-wide semantic review open.
+
+Local evidence branch `rustdoc-derivative-20261227` at
+`0974119378493a57333b2c338b392fb18d136d19` retains
+`docs/evidence/2026-12-27-derivative`
+(220 files, 1,732,103 bytes, digest `ebe78783780e048730e3fadc38b65472f9d53631c70214b705243aa10c0a43e8`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62449,15 +62583,12 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [Sturm queries](#sturm-queries-and-signed-square-roots-27-december-2026)
-into the derivative fallback on selected constraints. Refusing
-six coefficients in `bivariate_arithmetic::polynomial_derivative`
-for `x⁶−2x` aborted a separate process after a successful control
-on the revised source. Check the 18 source files with direct uses.
-Preserve the empty derivative of a constant where required and the
-explicit zero row expected by Taylor and field-chain arithmetic.
-Check ordinary, repeated and singular offset consumers, vertical
-components and comparisons. Distinguish work denial from storage.
+Follow [derivative selection](#polynomial-derivatives-and-tangent-numerators-27-december-2026)
+into the unchecked specialization of the second variable at boundary
+and separator ordinates. Compare checked field signs against the
+projection and strip callers. Inspect polynomial sections for the
+remaining gradient, product and sum buffers, and check algebraic
+transport diagnostics after a work denial.
 Check linear and quadratic constraint resultants, interval composition
 and weight deflation buffers. Check the sum and product substitutions, embedding
 of bivariate axes, rectangularization, defining-polynomial reduction,

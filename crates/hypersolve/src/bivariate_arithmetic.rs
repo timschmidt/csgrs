@@ -147,6 +147,7 @@ fn zero_power_row(length: usize) -> Result<Vec<Real>, TryReserveError> {
 
 /// Multiply two power rows without trimming. A missing factor gives an
 /// empty row. The two live slices each fit in isize::MAX bytes.
+#[inline]
 pub(crate) fn power_product(first: &[Real], second: &[Real]) -> Result<Vec<Real>, TryReserveError> {
     if first.is_empty() || second.is_empty() {
         return Ok(Vec::new());
@@ -695,15 +696,21 @@ pub fn polynomial_product_difference(
         right.resize(right_len, Real::zero());
         accumulate_polynomial_product(&mut right, c, d);
     }
-    for (index, coefficient) in result.iter_mut().enumerate() {
-        // Ordinary subtraction preserves the scalar dispatch of polynomial_subtract.
-        *coefficient = &*coefficient - right.get(index).cloned().unwrap_or_else(Real::zero);
+    Some(subtract_products(result, right))
+}
+
+/// Subtract equally indexed powers, supplying exact zeros on either side.
+/// The left buffer must already have room for the longer product.
+fn subtract_products(mut result: Vec<Real>, right: Vec<Real>) -> Vec<Real> {
+    debug_assert!(result.capacity() >= right.len());
+    let mut terms = right.into_iter();
+    for coefficient in &mut result {
+        *coefficient = &*coefficient - terms.next().unwrap_or_else(Real::zero);
     }
-    // Match the missing left coefficients of polynomial_subtract one at a time.
-    for coefficient in right.into_iter().skip(left_len) {
+    for coefficient in terms {
         result.push(Real::zero() - coefficient);
     }
-    Some(result)
+    result
 }
 
 /// Add each coefficient product in left-major order. The caller supplies
@@ -1029,14 +1036,46 @@ pub fn deflate_bivariate_parameter_diagonal_exact(
     Classification::Decided(reduced)
 }
 
-/// Exact univariate derivative in ascending power coefficients.
-pub fn polynomial_derivative(coefficients: &[Real]) -> Vec<Real> {
-    coefficients
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(degree, coefficient)| coefficient * Real::from(degree as u64))
-        .collect()
+/// Differentiate a row in ascending powers, preserving explicit high zeros.
+///
+/// Slot `i - 1` receives `i * coefficients[i]` for every positive power.
+/// Empty and constant inputs return an empty row, so repeated differentiation
+/// stops when no powers remain. No sign decision or trimming is required.
+/// Reserve the complete output before arithmetic. A refusal returns the
+/// allocation error and leaves the input available for retry. Individual
+/// scalars may allocate separately.
+pub fn polynomial_derivative(coefficients: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+    if coefficients.len() <= 1 {
+        return Ok(Vec::new());
+    }
+    let mut row = reserved_row(coefficients.len() - 1)?;
+    for (degree, coefficient) in coefficients.iter().enumerate().skip(1) {
+        row.push(coefficient * Real::from(degree as u64));
+    }
+    Ok(row)
+}
+
+/// Form `N′W − NW′` for one coordinate `N/W` in ascending powers.
+/// Division by `W²` recovers the derivative only where the original
+/// denominator is nonzero. No pole test, cancellation or trimming occurs.
+/// The sign gives the direction on each admitted chart, including when
+/// `W` is negative. An empty factor gives an empty product and the result
+/// retains the longer product's length, even when all terms cancel.
+///
+/// Finish `N′W` before differentiating `W`. A refused derivative, product
+/// or extension of the left row discards the partial result. Scalar
+/// expressions retain their own storage requirements.
+#[inline]
+pub fn polynomial_quotient_derivative_numerator(
+    numerator: &[Real],
+    weight: &[Real],
+) -> Result<Vec<Real>, TryReserveError> {
+    let mut left = power_product(&polynomial_derivative(numerator)?, weight)?;
+    let right = power_product(numerator, &polynomial_derivative(weight)?)?;
+    if right.len() > left.len() {
+        left.try_reserve_exact(right.len() - left.len())?;
+    }
+    Ok(subtract_products(left, right))
 }
 
 /// Drop structurally zero leading coefficients, keeping the constant term of nonempty input.
@@ -1377,7 +1416,10 @@ mod tests {
             evaluate(&complement, &s, &t),
             evaluate(&p, &s, &(Real::one() - &t))
         );
-        assert_eq!(polynomial_derivative(&[r(1), r(2), r(3)]), vec![r(2), r(6)]);
+        assert_eq!(
+            polynomial_derivative(&[r(1), r(2), r(3)]).unwrap(),
+            vec![r(2), r(6)]
+        );
     }
     /// Homogenize the circle to degree two and retain the exact polynomial identity at the pole.
     #[test]

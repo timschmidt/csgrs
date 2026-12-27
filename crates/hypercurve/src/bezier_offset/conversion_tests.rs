@@ -11204,7 +11204,7 @@ fn rational_incidence_derivative_is_the_exact_tangent_cross_sign_authority() {
     let twice_weight_derivative = polynomial_scale(
         &polynomial_multiply(
             &target_power.weight,
-            &polynomial_derivative(&target_power.weight),
+            &polynomial_derivative(&target_power.weight).unwrap(),
         ),
         &Real::from(2_i8),
     );
@@ -55111,12 +55111,12 @@ fn rational_component_domain_clips_increasing_and_decreasing_maps_exactly() {
         );
         let derivative = polynomial_subtract(
             &polynomial_multiply(
-                &polynomial_derivative(&increasing.numerator_coefficients),
+                &polynomial_derivative(&increasing.numerator_coefficients).unwrap(),
                 &increasing.denominator_coefficients,
             ),
             &polynomial_multiply(
                 &increasing.numerator_coefficients,
-                &polynomial_derivative(&increasing.denominator_coefficients),
+                &polynomial_derivative(&increasing.denominator_coefficients).unwrap(),
             ),
         );
         let Classification::Decided(Some(increasing)) =
@@ -55139,12 +55139,12 @@ fn rational_component_domain_clips_increasing_and_decreasing_maps_exactly() {
         );
         let derivative = polynomial_subtract(
             &polynomial_multiply(
-                &polynomial_derivative(&decreasing.numerator_coefficients),
+                &polynomial_derivative(&decreasing.numerator_coefficients).unwrap(),
                 &decreasing.denominator_coefficients,
             ),
             &polynomial_multiply(
                 &decreasing.numerator_coefficients,
-                &polynomial_derivative(&decreasing.denominator_coefficients),
+                &polynomial_derivative(&decreasing.denominator_coefficients).unwrap(),
             ),
         );
         let Classification::Decided(Some(decreasing)) =
@@ -55180,12 +55180,12 @@ fn rational_component_monotonicity_allows_stationary_points_without_sign_reversa
         );
         let derivative_numerator = polynomial_subtract(
             &polynomial_multiply(
-                &polynomial_derivative(&map.numerator_coefficients),
+                &polynomial_derivative(&map.numerator_coefficients).unwrap(),
                 &map.denominator_coefficients,
             ),
             &polynomial_multiply(
                 &map.numerator_coefficients,
-                &polynomial_derivative(&map.denominator_coefficients),
+                &polynomial_derivative(&map.denominator_coefficients).unwrap(),
             ),
         );
         let Classification::Decided(Some(domains)) =
@@ -55212,12 +55212,12 @@ fn rational_component_domains_split_noninjective_and_pole_separated_maps() {
         );
         let derivative = polynomial_subtract(
             &polynomial_multiply(
-                &polynomial_derivative(&noninjective.numerator_coefficients),
+                &polynomial_derivative(&noninjective.numerator_coefficients).unwrap(),
                 &noninjective.denominator_coefficients,
             ),
             &polynomial_multiply(
                 &noninjective.numerator_coefficients,
-                &polynomial_derivative(&noninjective.denominator_coefficients),
+                &polynomial_derivative(&noninjective.denominator_coefficients).unwrap(),
             ),
         );
         let Classification::Decided(Some(domains)) =
@@ -55249,12 +55249,12 @@ fn rational_component_domains_split_noninjective_and_pole_separated_maps() {
         );
         let derivative = polynomial_subtract(
             &polynomial_multiply(
-                &polynomial_derivative(&pole_split.numerator_coefficients),
+                &polynomial_derivative(&pole_split.numerator_coefficients).unwrap(),
                 &pole_split.denominator_coefficients,
             ),
             &polynomial_multiply(
                 &pole_split.numerator_coefficients,
-                &polynomial_derivative(&pole_split.denominator_coefficients),
+                &polynomial_derivative(&pole_split.denominator_coefficients).unwrap(),
             ),
         );
         let Classification::Decided(Some(domains)) =
@@ -55291,12 +55291,12 @@ fn rational_component_domains_retain_isolated_closed_square_touches() {
         );
         let derivative = polynomial_subtract(
             &polynomial_multiply(
-                &polynomial_derivative(&tangent_touch.numerator_coefficients),
+                &polynomial_derivative(&tangent_touch.numerator_coefficients).unwrap(),
                 &tangent_touch.denominator_coefficients,
             ),
             &polynomial_multiply(
                 &tangent_touch.numerator_coefficients,
-                &polynomial_derivative(&tangent_touch.denominator_coefficients),
+                &polynomial_derivative(&tangent_touch.denominator_coefficients).unwrap(),
             ),
         );
         let Classification::Decided(Some(partition)) =

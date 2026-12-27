@@ -4955,14 +4955,20 @@ fn check_quotient_dispatch<T>(
 /// Count successful requests of this layout so earlier coefficient
 /// scratch cannot intercept a refusal meant for the final export.
 fn refuse_final_row<T, R>(length: usize, run: impl Fn() -> R) -> R {
+    refuse_row_from_end::<T, _>(length, 0, run)
+}
+
+/// Count matching requests on a successful run, then refuse a row with
+/// exactly `later` further requests of this layout in that baseline.
+fn refuse_row_from_end<T, R>(length: usize, later: usize, run: impl Fn() -> R) -> R {
     let layout = Layout::array::<T>(length).unwrap();
     ROW.set(Some((layout, usize::MAX)));
     let baseline = run();
     let (_, remaining) = ROW.take().unwrap();
     drop(baseline);
     let count = usize::MAX - remaining;
-    assert!(count > 0);
-    refuse_matching_row::<T, _>(length, count - 1, run)
+    assert!(count > later);
+    refuse_matching_row::<T, _>(length, count - 1 - later, run)
 }
 
 /// Reject the retained fiber grid for u⁵=x at x³=2. Neither the
@@ -7024,4 +7030,159 @@ fn reduction_storage_binary_sources() {
             }
         }
     }
+}
+
+/// Keep the dense row length even when leading powers vanish. A failed
+/// derivative must leave the input reusable for repeated differentiation.
+#[test]
+fn derivative_storage_dense_rows() {
+    use hypersolve::bivariate_arithmetic::polynomial_derivative as derivative;
+    let p = ints(&[0, -2, 0, 0, 0, 0, 1]);
+    assert!(refuse_row::<Real, _>(6, || derivative(&p)).is_err());
+    let first = derivative(&p).unwrap();
+    assert_eq!(first, ints(&[-2, 0, 0, 0, 0, 6]));
+    assert_eq!(derivative(&first).unwrap(), ints(&[0, 0, 0, 0, 30]));
+    for row in [ints(&[]), ints(&[9])] {
+        assert!(derivative(&row).unwrap().is_empty());
+    }
+    assert_eq!(derivative(&ints(&[9, 1, 0, 0])).unwrap(), ints(&[1, 0, 0]));
+}
+
+/// Reject each derivative and convolution, then the extension for a
+/// constant numerator. A cancelled pole still appears in the unsimplified row.
+#[test]
+fn derivative_storage_quotient() {
+    use hypersolve::bivariate_arithmetic::polynomial_quotient_derivative_numerator as tangent;
+    let n = ints(&[1, 0, 1]);
+    let w = ints(&[1, 1]);
+    let run = || tangent(&n, &w);
+    for (len, skip) in [(2, 0), (1, 0), (3, 0), (3, 1)] {
+        assert!(refuse_matching_row::<Real, _>(len, skip, run).is_err());
+        assert_eq!(run().unwrap(), ints(&[-1, 2, 1]));
+    }
+    let constant = ints(&[2]);
+    let reverse = || tangent(&constant, &n);
+    assert!(refuse_final_row::<Real, _>(2, reverse).is_err());
+    assert_eq!(reverse().unwrap(), ints(&[0, -4]));
+    // (t²−1)/(t+1) has derivative numerator (t+1)² before cancellation.
+    assert_eq!(tangent(&ints(&[-1, 0, 1]), &w).unwrap(), ints(&[1, 2, 1]));
+    assert_eq!(tangent(&n, &n).unwrap(), ints(&[0, 0, 0, 0]));
+}
+
+/// Independently accumulate (i−j) nᵢ wⱼ at power i+j−1, including
+/// empty and zero rows for which the formal numerator defines no quotient.
+#[test]
+fn derivative_quotient_coefficients() {
+    use hypersolve::bivariate_arithmetic::polynomial_quotient_derivative_numerator as tangent;
+    let n = [2, -3, 0, 7, 0, -5];
+    let w = [0, 1, 2, -4, 0, 1, 0];
+    for a in 0..=n.len() {
+        for b in 0..=w.len() {
+            let len = if a == 0 || b == 0 { 0 } else { a + b - 2 };
+            let mut expected = vec![0; len];
+            for (i, x) in n[..a].iter().enumerate() {
+                for (j, y) in w[..b].iter().enumerate() {
+                    if i != j {
+                        expected[i + j - 1] += (i as i64 - j as i64) * x * y;
+                    }
+                }
+            }
+            assert_eq!(
+                tangent(&ints(&n[..a]), &ints(&w[..b])).unwrap(),
+                ints(&expected)
+            );
+        }
+    }
+}
+
+/// The same equation selects zero at a point and the positive fifth root
+/// of two on a monotone interval. Refuse the monotonicity proof or either
+/// retained equation and verify the original selections on retry.
+#[test]
+fn derivative_storage_coordinate() {
+    use hypersolve::{AlgebraicRootRepresentation, represented_univariate_coordinate as select};
+    let p = ints(&[0, -2, 0, 0, 0, 0, 1]);
+    let [zero, one, two] = [Real::zero(), Real::one(), Real::from(2)];
+    let mut source = AlgebraicRootRepresentation::from_exact_value(&two);
+    source.constraint_index = 5;
+    source.interval_index = 3;
+    let monotone = || select(&p, &one, &two, &source);
+    let point = || select(&p, &zero, &zero, &source);
+    for refusal in [
+        refuse_row::<Real, _>(6, monotone),
+        refuse_final_row::<Real, _>(7, monotone),
+        refuse_row::<Real, _>(2, point),
+    ] {
+        assert!(matches!(
+            refusal,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    let Classification::Decided(wide) = monotone() else {
+        panic!("missing monotone root")
+    };
+    let Classification::Decided(single) = point() else {
+        panic!("missing point root")
+    };
+    for root in [&wide, &single] {
+        assert_eq!(root.constraint_index, source.constraint_index);
+        assert_eq!(root.symbol, source.symbol);
+        assert_eq!(root.interval_index, source.interval_index);
+    }
+    assert_eq!(wide.polynomial_coefficients, p);
+    support::assert_selects_root_of(&wide, &two.root_n(5).unwrap(), &[-2, 0, 0, 0, 0, 1]);
+    support::assert_selects(&single, &zero);
+}
+
+/// Refuse the derivative of x⁶, its specialization and the final owner.
+/// No failed stage may turn a sixfold column into a simple one.
+#[test]
+fn derivative_storage_vertical_multiplicity() {
+    use hypersolve::{
+        BivariatePolynomial,
+        bivariate_topology::{
+            BivariateCurveDomain, BivariateTopologyError, decompose_bivariate_curve,
+        },
+    };
+    let p = BivariatePolynomial::new(
+        ints(&[0, 0, 0, 0, 0, 0, 1])
+            .into_iter()
+            .map(|x| vec![x])
+            .collect(),
+    );
+    let domain = BivariateCurveDomain {
+        first: [(-2).into(), 2.into()],
+        second: [(-2).into(), 2.into()],
+    };
+    let run = || decompose_bivariate_curve(&p, &domain, Default::default());
+    use hypersolve::bivariate_topology::BivariateVerticalContent;
+    for refused in [
+        refuse_row_from_end::<Real, _>(6, 1, run),
+        refuse_final_row::<Real, _>(6, run),
+        refuse_final_row::<BivariateVerticalContent, _>(1, run),
+    ] {
+        assert!(matches!(
+            refused,
+            Err(BivariateTopologyError::StorageUnavailable)
+        ));
+    }
+    let topology = run().unwrap();
+    assert_eq!(topology.equation(), &p);
+    assert_eq!(topology.vertical_components().len(), 1);
+    assert_eq!(topology.vertical_components()[0].defining_exponent(), 6);
+}
+
+/// Keep the scalar multiplier and constructor paths for a sparse sextic.
+#[test]
+#[cfg(feature = "dispatch-trace")]
+fn derivative_dispatch_counts() {
+    let p = ints(&[0, -2, 0, 0, 0, 0, 1]);
+    let trace = check_quotient_dispatch(
+        || hypersolve::bivariate_arithmetic::polynomial_derivative(&p).unwrap(),
+        0,
+        0,
+        1,
+    );
+    assert_eq!(trace.path_count("real", "constructor", "rational"), 11);
+    assert_eq!(trace.path_count("real", "mul", "exact-rational"), 6);
 }

@@ -5040,7 +5040,7 @@ impl BezierAlgebraicChord2 {
         // contact needs orientation replay.
         let source_power = source.homogeneous_power_basis()?;
         let [source_tangent_x, source_tangent_y] =
-            rational_parametric_tangent_numerator(source_power);
+            rational_parametric_tangent_numerator(source_power)?;
         let tangent_cross = bivariate_subtract(
             &bivariate_outer_product(&system.line_x, &source_tangent_y)?,
             &bivariate_outer_product(&system.line_y, &source_tangent_x)?,

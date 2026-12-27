@@ -17,7 +17,7 @@ pub const COEFFICIENTS: [i64; 4] = [-6, 11, -6, 1];
 /// For a genuine cubic p the discriminant is −Res(p,p′) divided by its
 /// leading coefficient. The caller supplies a nonzero cubic term.
 fn cubic_discriminant(p: &[Real; 4]) -> Real {
-    let derivative = polynomial_derivative(p);
+    let derivative = polynomial_derivative(p).expect("reserve the cubic derivative");
     let report = resultant_univariate_polynomials(p, &derivative, -128).unwrap();
     (-report.resultant / &p[3]).unwrap()
 }

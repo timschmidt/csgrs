@@ -743,3 +743,53 @@ fn circle_deflation_storage_refusal_preserves_tangent_order() {
         );
     }
 }
+
+/// A failed copy of X, Y or W must leave the shared differential empty.
+/// On retry the unit chart has H = (−4t, 2−2t²) and H × H′ = 8+8t².
+#[test]
+fn derivative_storage_circle_chart() {
+    use crate::storage::with_refused_workspace;
+    let source = circular_source(&pt!(0, 0), 1);
+    source.homogeneous_power_basis().unwrap();
+    let parallel = BezierParallel2::from_source(BezierParallelSource2::Rational(source), q(1, 4));
+    for skip in 0..3 {
+        assert!(matches!(
+            with_refused_workspace(3, skip, || parallel.differential()),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert!(parallel.data.source.differential.get().is_none());
+    }
+    let diff = parallel.differential().unwrap();
+    assert_eq!(diff.tangent_x, [0, -4, 0, 0].map(Real::from));
+    assert_eq!(diff.tangent_y, [2, 0, -2].map(Real::from));
+    assert_eq!(diff.tangent_derivative_x, [-4, 0, 0].map(Real::from));
+    assert_eq!(diff.tangent_derivative_y, [0, -4].map(Real::from));
+    assert_eq!(
+        diff.turn_numerator().unwrap(),
+        [8, 0, 8, 0, 0].map(Real::from)
+    );
+    assert!(std::ptr::eq(diff, parallel.differential().unwrap()));
+}
+
+/// Preserve both oriented tangent rows, including the explicit high zero,
+/// across either refused copy of a regularized circle field.
+#[test]
+fn derivative_storage_regularized_field() {
+    let field = BezierAnalyticParallelTangentField2 {
+        x: [0, -4, 0].map(Real::from).to_vec(),
+        y: [2, 0, -2].map(Real::from).to_vec(),
+    };
+    let run = || BezierParallelDifferential2::from_field(&field);
+    for skip in 0..2 {
+        assert!(matches!(
+            crate::storage::with_refused_workspace(3, skip, run),
+            Err(CurveError::StorageUnavailable)
+        ));
+    }
+    let diff = run().unwrap();
+    assert_eq!(diff.tangent_x, field.x);
+    assert_eq!(diff.tangent_y, field.y);
+    assert_eq!(diff.tangent_derivative_x, [-4, 0].map(Real::from));
+    assert_eq!(diff.tangent_derivative_y, [0, -4].map(Real::from));
+    assert_eq!(diff.turn_numerator().unwrap(), [8, 0, 8, 0].map(Real::from));
+}

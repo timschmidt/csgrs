@@ -4442,15 +4442,12 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
         }
     }
 
-    let derivative_numerator = polynomial_subtract(
-        &polynomial_multiply(
-            &polynomial_derivative(&map.numerator_coefficients),
-            &map.denominator_coefficients,
-        ),
-        &polynomial_multiply(
+    let derivative_numerator = decided!(
+        coefficient_storage(polynomial_quotient_derivative_numerator(
             &map.numerator_coefficients,
-            &polynomial_derivative(&map.denominator_coefficients),
-        ),
+            &map.denominator_coefficients
+        )),
+        Ok
     );
     let mut parameter_image_map = RationalParameterImageMap2::new(
         map.numerator_coefficients.clone(),

@@ -215,7 +215,7 @@ pub enum AlgebraicRootAffineTransformStatus {
     Undecided,
     /// The enclosing work scope denied refinement or stopped publication.
     BudgetExhausted,
-    /// Endpoint refinement, substitution or a linear point image could not reserve a row.
+    /// Endpoint refinement, substitution or image selection could not reserve a row.
     StorageUnavailable,
 }
 
@@ -365,7 +365,7 @@ pub struct AlgebraicRootValidationReport {
 
 impl AlgebraicRootValidationReport {
     /// Record successful local validation without a failure diagnostic.
-    fn valid() -> Self {
+    pub(crate) fn valid() -> Self {
         Self {
             status: AlgebraicRootValidationStatus::Valid,
             message: None,
@@ -1846,6 +1846,15 @@ fn exact_point_arithmetic_report(
     )
 }
 
+/// Reserve both coefficients of y−v before negating the exact point.
+/// The selector retains its own bounds and provenance.
+#[inline]
+pub(crate) fn linear_point_equation(value: &Real) -> Result<Vec<Real>, TryReserveError> {
+    let mut coefficients = reserved_row(2)?;
+    coefficients.extend([-value.clone(), Real::one()]);
+    Ok(coefficients)
+}
+
 #[inline(always)]
 /// Represent the supplied point v by y−v and a closed singleton, preserving the source identifiers.
 /// Reserve both coefficients before publishing either endpoint. Callers
@@ -1854,8 +1863,7 @@ pub(crate) fn linear_point_carrier(
     source: &AlgebraicRootRepresentation,
     value: Real,
 ) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
-    let mut polynomial_coefficients = reserved_row(2)?;
-    polynomial_coefficients.extend([-value.clone(), Real::one()]);
+    let polynomial_coefficients = linear_point_equation(&value)?;
     let exact_root = Some(value.clone());
     Ok(AlgebraicRootRepresentation {
         constraint_index: source.constraint_index,
@@ -2881,7 +2889,19 @@ fn finish_affine_transform(
         interval,
         validation: AlgebraicRootValidationReport::valid(),
     };
-    validate_transported_root_image(&mut representation, policy);
+    if let Err(reason) = validate_transported_root_image(&mut representation, policy) {
+        return algebraic_affine_transform_report(
+            if reason == UncertaintyReason::StorageUnavailable {
+                AlgebraicRootAffineTransformStatus::StorageUnavailable
+            } else {
+                AlgebraicRootAffineTransformStatus::BudgetExhausted
+            },
+            scale,
+            offset,
+            None,
+            None,
+        );
+    }
     if representation.validation.status == AlgebraicRootValidationStatus::Undecided {
         return algebraic_affine_transform_report(
             AlgebraicRootAffineTransformStatus::Undecided,
@@ -2909,40 +2929,39 @@ fn finish_affine_transform(
     )
 }
 
-/// Replay a polynomial and its transported isolator. On an undecided predicate,
-/// a new unique-root proof over an enclosing box can replace the original
-/// bounds. Otherwise leave the original candidate and its diagnostic intact.
+/// Replay the transported isolator. Only an undecided predicate permits
+/// one new incidence or monotonicity proof over an outward dyadic box at
+/// binary precision −64. An ordinary decline leaves the original evidence
+/// and diagnostic intact. A refused row or denied refinement stops publication.
+/// The grid precision does not bound total polynomial work.
 pub(super) fn validate_transported_root_image(
     image: &mut AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) {
+) -> Result<(), UncertaintyReason> {
+    use crate::classification::Classification;
     image.validation = validate_algebraic_root_representation(image, policy);
-    if image.validation.status == AlgebraicRootValidationStatus::Undecided
-        && let Some(selected) = isolate_enclosed_root_image(image)
-    {
-        *image = selected;
+    if image.validation.status != AlgebraicRootValidationStatus::Undecided {
+        return Ok(());
     }
-}
-
-/// Try one outward enclosure at binary precision −64. The univariate selector
-/// requires incidence on a singleton or strict monotonicity and a root bracket
-/// on the entire closed box. A nearby second root precludes that certificate.
-/// The precision controls the grid and does not bound total polynomial work.
-fn isolate_enclosed_root_image(
-    image: &AlgebraicRootRepresentation,
-) -> Option<AlgebraicRootRepresentation> {
-    crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).ok()?;
-    let [lower, _] = image.interval.lower.certified_dyadic_interval(-64)?;
-    let [_, upper] = image.interval.upper.certified_dyadic_interval(-64)?;
+    crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
+        .map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    let Some([lower, _]) = image.interval.lower.certified_dyadic_interval(-64) else {
+        return Ok(());
+    };
+    let Some([_, upper]) = image.interval.upper.certified_dyadic_interval(-64) else {
+        return Ok(());
+    };
     match crate::represented_univariate_coordinate(
         &image.polynomial_coefficients,
         &Real::new(lower),
         &Real::new(upper),
         image,
     ) {
-        crate::classification::Classification::Decided(selected) => Some(selected),
-        crate::classification::Classification::Uncertain(_) => None,
+        Classification::Decided(selected) => *image = selected,
+        Classification::Uncertain(reason) if reason.is_resource_failure() => return Err(reason),
+        Classification::Uncertain(_) => {}
     }
+    Ok(())
 }
 
 /// Evaluate an exact [`Real`]-coefficient polynomial at a represented

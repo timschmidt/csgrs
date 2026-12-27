@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked derivatives and tangent numerators (27 December 2026)
+
+**Keep for recoverable storage failures.** The
+[derivative review](rustdoc-audit.md#polynomial-derivatives-and-tangent-numerators-27-december-2026)
+reproduced aborts in differentiation, coordinate selection and vertical
+multiplicity. A refused row now permits an exact retry. The optimized
+solver client on x86-64 Linux matched the parent’s results and dispatch
+traces in 18 cases. For 129 numerator coefficients and W = 1+t²,
+warm peak requested heap fell from 56,584 to 34,696 bytes. No measured
+stack peak grew. The development client gained 17,708 text bytes and
+the parameter benchmark lost 2,040 text bytes. Shipped size is unmeasured.
+
+Four runs per revision on CPU 5 alternated order in pairs. All eleven
+strict benchmark checksums matched. For 20,000 selected point and
+tangent queries, the median polynomial quadratic time rose from 130.917
+to 136.587 ms and the rational quadratic time from 131.472 to 136.517 ms.
+The polynomial quadratic uses a dedicated first derivative. These
+timings do not isolate the cost of the general derivative row.
+Recheck both image paths with matched compiler caches and profile
+the coordinate projections before changing their proof order.
+
 ### Selected root witnesses and image guards (26 December 2026)
 
 **Keep for typed failure and exact retry.** The

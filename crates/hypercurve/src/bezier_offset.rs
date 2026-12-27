@@ -98,7 +98,7 @@ use hypersolve::bivariate_arithmetic::{
     bivariate_parameter_derivative, bivariate_second_parameter_coefficient,
     bivariate_storage_bidegree_sum, bivariate_tensor_product,
     deflate_bivariate_parameter_diagonal_exact, polynomial_derivative,
-    polynomial_trim_structural_zeros,
+    polynomial_quotient_derivative_numerator, polynomial_trim_structural_zeros,
 };
 use hypersolve::bivariate_arithmetic::{
     divide_bivariate_system_component, parameter_component_union_support,
@@ -4951,9 +4951,9 @@ impl BezierAlgebraicCuspSemicircleMappedTangentSource2<'_> {
     /// propagating failures in either construction.
     fn tangent_power_basis(&self) -> CurveResult<[Vec<Real>; 2]> {
         match self {
-            Self::Rational { curve, .. } => Ok(rational_parametric_tangent_numerator(
-                curve.homogeneous_power_basis()?,
-            )),
+            Self::Rational { curve, .. } => {
+                rational_parametric_tangent_numerator(curve.homogeneous_power_basis()?)
+            }
             Self::Parallel { parallel, .. } => {
                 let differential = parallel.differential()?;
                 Ok([
@@ -8018,7 +8018,7 @@ fn projected_selected_trivariate_candidate_has_box_root(
 /// Return a defining polynomial whose selected root is simple.
 /// An exact linear equation suffices for a scalar. For a selected root,
 /// try strict square-free reduction before testing successive derivatives
-/// at that same root. A refused copy or reduction row blocks replay.
+/// at that same root. A refused copy, reduction or derivative row blocks replay.
 fn selected_parameter_simple_constraint(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -8042,7 +8042,7 @@ fn selected_parameter_simple_constraint(
         if constraint.len() <= 1 {
             return Err(CurveError::InvalidBezierAlgebraicParameter);
         }
-        let derivative = polynomial_derivative(&constraint);
+        let derivative = decided!(coefficient_storage(polynomial_derivative(&constraint)), Ok);
         match signed_coefficients_at_parameter(&derivative, parameter, &strict)? {
             Classification::Decided(RealSign::Positive | RealSign::Negative) => {
                 return Ok(Classification::Decided(constraint));
@@ -17607,7 +17607,9 @@ fn polynomial_incident_anchor_sign(
             if coefficients.len() == 1 {
                 unreachable!("a normalized parameter polynomial is nonzero");
             }
-            coefficients = Cow::Owned(polynomial_derivative(&coefficients));
+            coefficients = Cow::Owned(decided!(coefficient_storage(polynomial_derivative(
+                &coefficients
+            ))));
             derivative_order += 1;
         }
     })

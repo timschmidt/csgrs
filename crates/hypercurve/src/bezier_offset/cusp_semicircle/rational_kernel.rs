@@ -1898,14 +1898,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         let target_x = polynomial_scale(&target.x_numerator, &target_scale);
         let target_y = polynomial_scale(&target.y_numerator, &target_scale);
         let target_weight = polynomial_scale(&target.weight, &target_scale);
-        let target_tangent_x = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_x), &target_weight),
-            &polynomial_multiply(&target_x, &polynomial_derivative(&target_weight)),
-        );
-        let target_tangent_y = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_y), &target_weight),
-            &polynomial_multiply(&target_y, &polynomial_derivative(&target_weight)),
-        );
+        let target_tangent_x = polynomial_quotient_derivative_numerator(&target_x, &target_weight)?;
+        let target_tangent_y = polynomial_quotient_derivative_numerator(&target_y, &target_weight)?;
         self.chord_normal_dense_target_system(frame_source, Vec::new(), true, |_, rank| {
             let target_axis = rank.checked_sub(1)?;
             let axis = |coefficients: &[Real]| {
@@ -2252,14 +2246,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         let target_x = polynomial_scale(&target.x_numerator, &target_scale);
         let target_y = polynomial_scale(&target.y_numerator, &target_scale);
         let target_weight = polynomial_scale(&target.weight, &target_scale);
-        let target_tangent_x = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_x), &target_weight),
-            &polynomial_multiply(&target_x, &polynomial_derivative(&target_weight)),
-        );
-        let target_tangent_y = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_y), &target_weight),
-            &polynomial_multiply(&target_y, &polynomial_derivative(&target_weight)),
-        );
+        let target_tangent_x = polynomial_quotient_derivative_numerator(&target_x, &target_weight)?;
+        let target_tangent_y = polynomial_quotient_derivative_numerator(&target_y, &target_weight)?;
         let rank = sources.len() + 1;
         let target_axis = sources.len();
         let axis = |coefficients: &[Real]| {
@@ -2340,14 +2328,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         let target_x = polynomial_scale(&target.x_numerator, &target_scale);
         let target_y = polynomial_scale(&target.y_numerator, &target_scale);
         let target_weight = polynomial_scale(&target.weight, &target_scale);
-        let target_tangent_x = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_x), &target_weight),
-            &polynomial_multiply(&target_x, &polynomial_derivative(&target_weight)),
-        );
-        let target_tangent_y = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_y), &target_weight),
-            &polynomial_multiply(&target_y, &polynomial_derivative(&target_weight)),
-        );
+        let target_tangent_x = polynomial_quotient_derivative_numerator(&target_x, &target_weight)?;
+        let target_tangent_y = polynomial_quotient_derivative_numerator(&target_y, &target_weight)?;
         let rank = sources.len() + 1;
         let target_axis = sources.len();
         let axis = |coefficients: &[Real]| {
@@ -3622,10 +3604,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Axis2::X => &source.x_numerator,
                 Axis2::Y => &source.y_numerator,
             };
-            Some(polynomial_subtract(
-                &polynomial_multiply(&polynomial_derivative(axis_numerator), &source.weight),
-                &polynomial_multiply(axis_numerator, &polynomial_derivative(&source.weight)),
-            ))
+            Some(polynomial_quotient_derivative_numerator(
+                axis_numerator,
+                &source.weight,
+            )?)
         };
         let line_axis_sign = if nonlinear_tangent.is_some() {
             let axis_delta = match chord.data.parameter_axis.axis {

@@ -125,12 +125,9 @@ impl BezierParallel2 {
         {
             return Ok(Classification::Uncertain(reason));
         }
-        let regularized_differential = tangent_field.map(|field| BezierParallelDifferential2 {
-            tangent_derivative_x: polynomial_derivative(&field.x),
-            tangent_derivative_y: polynomial_derivative(&field.y),
-            tangent_x: field.x.clone(),
-            tangent_y: field.y.clone(),
-        });
+        let regularized_differential = tangent_field
+            .map(BezierParallelDifferential2::from_field)
+            .transpose()?;
         let differential = match regularized_differential.as_ref() {
             Some(differential) => differential,
             None => self.differential()?,
@@ -430,14 +427,12 @@ impl BezierParallel2 {
         let rational_conic: RationalBezier2 = canonical_conic.into();
         let source = self.source_power_basis()?;
         let conic_power = rational_conic.homogeneous_power_basis()?;
-        let [conic_tangent_x, conic_tangent_y] = rational_parametric_tangent_numerator(conic_power)
-            .map(polynomial_trim_structural_zeros);
-        let regularized_differential = tangent_field.map(|field| BezierParallelDifferential2 {
-            tangent_derivative_x: polynomial_derivative(&field.x),
-            tangent_derivative_y: polynomial_derivative(&field.y),
-            tangent_x: field.x.clone(),
-            tangent_y: field.y.clone(),
-        });
+        let [conic_tangent_x, conic_tangent_y] =
+            rational_parametric_tangent_numerator(conic_power)?
+                .map(polynomial_trim_structural_zeros);
+        let regularized_differential = tangent_field
+            .map(BezierParallelDifferential2::from_field)
+            .transpose()?;
         let differential = match regularized_differential.as_ref() {
             Some(differential) => differential,
             None => self.differential()?,
@@ -894,18 +889,16 @@ impl BezierParallel2 {
         };
 
         let source = self.source_power_basis()?;
-        let regularized_differential = tangent_field.map(|field| BezierParallelDifferential2 {
-            tangent_derivative_x: polynomial_derivative(&field.x),
-            tangent_derivative_y: polynomial_derivative(&field.y),
-            tangent_x: field.x.clone(),
-            tangent_y: field.y.clone(),
-        });
+        let regularized_differential = tangent_field
+            .map(BezierParallelDifferential2::from_field)
+            .transpose()?;
         let differential = match regularized_differential.as_ref() {
             Some(differential) => differential,
             None => self.differential()?,
         };
         let other_power = other.homogeneous_power_basis()?;
-        let [other_tangent_x, other_tangent_y] = rational_parametric_tangent_numerator(other_power);
+        let [other_tangent_x, other_tangent_y] =
+            rational_parametric_tangent_numerator(other_power)?;
         let tangent_cross = bivariate_subtract(
             &bivariate_outer_product(&differential.tangent_x, &other_tangent_y)?,
             &bivariate_outer_product(&differential.tangent_y, &other_tangent_x)?,

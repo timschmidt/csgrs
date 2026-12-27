@@ -308,7 +308,8 @@ pub struct BivariateCurveTopology {
     /// Checked multiplicities for the finite-fiber part when its generic roots repeat.
     repeated: Option<BivariateRepeatedFactorization>,
     /// First-coordinate content and whole vertical intervals discovered during decomposition.
-    vertical: Option<Box<BivariateVerticalContent>>,
+    /// A single reserved slot keeps the optional owner fallible.
+    vertical: Option<Box<[BivariateVerticalContent; 1]>>,
     /// Closed rectangle on which the graph is complete.
     domain: BivariateCurveDomain,
     /// Limits of the successful construction retained for source replay.
@@ -342,7 +343,7 @@ impl BivariateCurveTopology {
     /// and [`Self::repeated_factorization`]. Otherwise the original is reused;
     /// this does not assert that every factor outside the domain is square-free.
     pub fn geometric_equation(&self) -> &BivariatePolynomial {
-        if let Some(vertical) = &self.vertical {
+        if let Some(vertical) = self.vertical_content() {
             return vertical.geometric_equation();
         }
         self.graph_equation()
@@ -353,8 +354,7 @@ impl BivariateCurveTopology {
     pub fn graph_equation(&self) -> &BivariatePolynomial {
         self.repeated.as_ref().map_or_else(
             || {
-                self.vertical
-                    .as_ref()
+                self.vertical_content()
                     .map_or(&self.equation, |v| v.residual_equation())
             },
             |f| f.support(),
@@ -373,12 +373,12 @@ impl BivariateCurveTopology {
 
     /// Checked first-coordinate content and exact residual reconstruction.
     pub fn vertical_content(&self) -> Option<&BivariateVerticalContent> {
-        self.vertical.as_deref()
+        self.vertical.as_ref().map(|owner| &owner[0])
     }
 
     /// Complete closed vertical components, ordered by their event parameters.
     pub fn vertical_components(&self) -> &[BivariateVerticalComponent] {
-        self.vertical.as_ref().map_or(&[], |v| v.components())
+        self.vertical_content().map_or(&[], |v| v.components())
     }
 
     /// Complete queried domain.
@@ -872,24 +872,32 @@ fn refine_parameter(root: &mut AlgebraicRootRepresentation) -> Result<(), Bivari
     }
 }
 
-/// Determine the sign at an exact ordinate using the selected event's algebraic field.
+/// Determine the sign at an exact ordinate using the selected event's
+/// algebraic field. A refused specialization or field operation supplies
+/// no evidence of incidence. Preserve work and storage failures separately.
 fn fiber_sign(
     equation: &BivariatePolynomial,
     parameter: &AlgebraicRootRepresentation,
     value: &Real,
 ) -> Result<Ordering, BivariateTopologyError> {
-    let mut field =
-        AlgebraicField::new(parameter).map_err(|_| BivariateTopologyError::Undecided)?;
+    use crate::algebraic_fiber::AlgebraicFieldError;
+    let failure = |error| match error {
+        AlgebraicFieldError::StorageUnavailable => BivariateTopologyError::StorageUnavailable,
+        AlgebraicFieldError::BudgetExhausted => BivariateTopologyError::BudgetExhausted,
+        AlgebraicFieldError::DivisionByZero
+        | AlgebraicFieldError::InvalidEvidence
+        | AlgebraicFieldError::Undecided => BivariateTopologyError::Undecided,
+    };
+    let mut field = AlgebraicField::new(parameter).map_err(failure)?;
+    let terms = crate::bivariate_arithmetic::second_specialization_terms(equation, value);
+    let mut numerator = topology_row(terms.len())?;
+    numerator.extend(terms);
+    let mut denominator = topology_row(1)?;
+    denominator.push(Real::one());
     let value = field
-        .rational_function(
-            parameter,
-            bivariate_specialize_second(equation, value),
-            vec![Real::one()],
-        )
-        .map_err(|_| BivariateTopologyError::Undecided)?;
-    field
-        .sign(&value)
-        .map_err(|_| BivariateTopologyError::Undecided)
+        .rational_function(parameter, numerator, denominator)
+        .map_err(failure)?;
+    field.sign(&value).map_err(failure)
 }
 
 /// Require an exact distinct-root count before attributing an incidence

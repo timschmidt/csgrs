@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Polynomial derivatives and rational tangents (2026-12-27)
+
+Handle the `Result<Vec<Real>, TryReserveError>` returned by
+`hypersolve::bivariate_arithmetic::polynomial_derivative`. For ascending
+powers the output omits the constant slot and keeps explicit high zeros.
+An empty or constant input succeeds with an empty derivative. A refused
+row leaves the input available for retry.
+
+For a single rational coordinate use
+`polynomial_quotient_derivative_numerator(&n, &w)?` in the same module.
+It computes `N′W − NW′` in ascending powers. The derivative divides by
+`W²` only where the original denominator is nonzero. Keep the original
+domain and pole checks even if the numerator vanishes identically.
+
+Root selection, transported images, vertical multiplicity proofs and
+curve tangents report unavailable coefficient storage to their callers.
+Retry from the original data. A missing row establishes neither a
+stationary point nor a failed intersection.
+
 ## Certified Sturm queries and signed square roots (2026-12-27)
 
 Use the checked operations directly. Each returns a `Result` with

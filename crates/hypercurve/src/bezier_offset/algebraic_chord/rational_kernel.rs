@@ -238,7 +238,7 @@ impl BezierAlgebraicChord2 {
             Ok
         );
         let [tangent_power_x, tangent_power_y] =
-            rational_parametric_tangent_numerator(source_power);
+            rational_parametric_tangent_numerator(source_power)?;
         let constant_coordinate = self.constant_axis_coordinate(
             match self.data.parameter_axis.axis {
                 Axis2::X => Axis2::Y,

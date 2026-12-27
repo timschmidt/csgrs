@@ -2497,7 +2497,7 @@ impl QuadraticBezier2 {
     ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
         tangent_image(
             parameter,
-            derivative_polynomials(quadratic_tangent_coefficients(self)),
+            derivative_polynomials(quadratic_tangent_coefficients(self))?,
             policy,
         )
     }
@@ -2525,7 +2525,7 @@ impl CubicBezier2 {
         parameter: &BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
-        tangent_image(parameter, cubic_tangent_coefficients(self), policy)
+        tangent_image(parameter, cubic_tangent_coefficients(self)?, policy)
     }
 
     /// Evaluates this cubic Bezier's second derivative at an isolated
@@ -2542,7 +2542,7 @@ impl CubicBezier2 {
     ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
         tangent_image(
             parameter,
-            derivative_polynomials(cubic_tangent_coefficients(self)),
+            derivative_polynomials(cubic_tangent_coefficients(self)?)?,
             policy,
         )
     }
@@ -2560,7 +2560,7 @@ impl CubicBezier2 {
     ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
         tangent_image(
             parameter,
-            derivative_polynomials(derivative_polynomials(cubic_tangent_coefficients(self))),
+            derivative_polynomials(derivative_polynomials(cubic_tangent_coefficients(self)?)?)?,
             policy,
         )
     }
@@ -3085,8 +3085,8 @@ fn cubic_point_coefficients(curve: &CubicBezier2) -> CoordinatePolynomials {
     }
 }
 
-/// Differentiate the cubic's power coefficients componentwise.
-fn cubic_tangent_coefficients(curve: &CubicBezier2) -> CoordinatePolynomials {
+/// Differentiate both cubic coordinates, declining the tangent if either row is refused.
+fn cubic_tangent_coefficients(curve: &CubicBezier2) -> CurveResult<CoordinatePolynomials> {
     derivative_polynomials(cubic_point_coefficients(curve))
 }
 
@@ -3132,11 +3132,14 @@ fn cubic_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real, three: &
 }
 
 /// Differentiate the two polynomial components with respect to their common parameter.
-fn derivative_polynomials(polynomials: CoordinatePolynomials) -> CoordinatePolynomials {
-    CoordinatePolynomials {
-        x: polynomial_derivative(&polynomials.x),
-        y: polynomial_derivative(&polynomials.y),
-    }
+/// A refused second row drops the first before either coordinate is projected.
+fn derivative_polynomials(
+    polynomials: CoordinatePolynomials,
+) -> CurveResult<CoordinatePolynomials> {
+    Ok(CoordinatePolynomials {
+        x: polynomial_derivative(&polynomials.x)?,
+        y: polynomial_derivative(&polynomials.y)?,
+    })
 }
 
 /// Power-basis coordinates of a polynomial point or derivative vector.

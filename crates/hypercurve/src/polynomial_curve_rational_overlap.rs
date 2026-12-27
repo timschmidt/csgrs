@@ -202,10 +202,8 @@ pub(super) fn intersect(
     components: &mut Vec<CurveIntersectionParameterComponent2>,
 ) -> ExactCurveResult<Option<Sections>> {
     let basis = input.rational.homogeneous_power_basis().map_err(invalid)?;
-    let dx = polynomial_subtract(
-        &polynomial_multiply(&polynomial_derivative(&basis.x_numerator), &basis.weight),
-        &polynomial_multiply(&basis.x_numerator, &polynomial_derivative(&basis.weight)),
-    );
+    let dx = polynomial_quotient_derivative_numerator(&basis.x_numerator, &basis.weight)
+        .map_err(|_| span_pair_storage_error(families))?;
     if polynomial_is_zero(&dx, policy)? {
         // The discovery envelope already excludes original denominator
         // zeros. Check both homogeneous residuals before using one value

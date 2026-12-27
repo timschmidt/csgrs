@@ -4211,16 +4211,17 @@ impl BezierAlgebraicCuspSemicircle2 {
                     selected_dense_last_axis_projection(projection, sources)?,
                     Ok
                 );
-                let coefficients = univariate.coefficients().to_vec();
-                let derivative = polynomial_derivative(&coefficients);
+                let coefficients = univariate.coefficients();
+                let derivative =
+                    decided!(coefficient_storage(polynomial_derivative(coefficients)), Ok);
                 for refinement_step in 0..=256_usize {
                     if refinement_step >= 16 {
                         let projection_lower_sign = real_sign(
-                            &Real::eval_poly(&coefficients, &lower),
+                            &Real::eval_poly(coefficients, &lower),
                             &CurveContext::STRICT,
                         );
                         let projection_upper_sign = real_sign(
-                            &Real::eval_poly(&coefficients, &upper),
+                            &Real::eval_poly(coefficients, &upper),
                             &CurveContext::STRICT,
                         );
                         let parameter_interval = RealInterval {
@@ -4249,7 +4250,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                             );
                             let Some(parameter) =
                                 BezierAlgebraicParameter2::from_certified_simple_power_basis(
-                                    coefficients.clone(),
+                                    decided!(crate::storage::copy(coefficients), Ok),
                                     interval,
                                 )
                             else {

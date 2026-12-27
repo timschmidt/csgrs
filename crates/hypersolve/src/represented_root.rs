@@ -62,7 +62,9 @@ fn represented_coordinate_interval(lower: &Real, upper: &Real) -> Option<Isolate
 ///
 /// Unordered bounds, inconclusive signs or an inconclusive monotonicity proof
 /// return predicate uncertainty. A constant input, a root-free monotone box
-/// or failed final structural validation returns unsupported.
+/// or failed final structural validation returns unsupported. A refused
+/// derivative, linear point equation or retained source row returns
+/// [`UncertaintyReason::StorageUnavailable`] without a partial selector.
 pub fn represented_univariate_coordinate(
     coefficients: &[Real],
     lower: &Real,
@@ -75,14 +77,16 @@ pub fn represented_univariate_coordinate(
     let Some(mut interval) = represented_coordinate_interval(lower, upper) else {
         return Classification::Uncertain(UncertaintyReason::Predicate);
     };
-    let coefficients = if let Some(root) = interval.exact_root.as_ref() {
+    let row = if let Some(root) = interval.exact_root.as_ref() {
         if strict_real_sign(&Real::eval_poly(coefficients, root)) != Some(RealSign::Zero) {
             return Classification::Uncertain(UncertaintyReason::Predicate);
         }
-        vec![-root.clone(), Real::one()]
+        crate::algebraic::linear_point_equation(root)
     } else {
         // Monotonicity gives uniqueness. Endpoint signs below establish existence.
-        let derivative = polynomial_derivative(coefficients);
+        let Ok(derivative) = polynomial_derivative(coefficients) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
         let parameter_interval = RealInterval {
             lower: interval.lower.clone(),
             upper: interval.upper.clone(),
@@ -116,15 +120,16 @@ pub fn represented_univariate_coordinate(
             (Some(_), Some(_)) => return Classification::Uncertain(UncertaintyReason::Unsupported),
             _ => return Classification::Uncertain(UncertaintyReason::Predicate),
         }
-        coefficients.to_vec()
+        crate::root_isolation::copy_row(coefficients)
+    };
+    let Ok(polynomial_coefficients) = row else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
     let mut representation = AlgebraicRootRepresentation {
-        constraint_index: provenance.constraint_index,
-        symbol: provenance.symbol,
-        interval_index: provenance.interval_index,
-        polynomial_coefficients: coefficients,
+        polynomial_coefficients,
         interval,
-        validation: provenance.validation.clone(),
+        validation: AlgebraicRootValidationReport::valid(),
+        ..*provenance
     };
     representation.validation =
         validate_algebraic_root_representation(&representation, crate::PredicatePolicy::STRICT);

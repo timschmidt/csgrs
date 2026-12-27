@@ -47,7 +47,7 @@ pub enum AlgebraicRootMobiusTransformStatus {
     Undecided,
     /// The enclosing work scope denied a proof step or stopped publication.
     BudgetExhausted,
-    /// Pole or endpoint refinement or an exact point image could not reserve a row.
+    /// Pole or endpoint refinement or image selection could not reserve a row.
     StorageUnavailable,
 }
 
@@ -272,7 +272,21 @@ pub fn transform_algebraic_root_mobius(
             message: None,
         },
     };
-    validate_transported_root_image(&mut representation, policy);
+    if let Err(reason) = validate_transported_root_image(&mut representation, policy) {
+        return mobius_report(
+            if reason == crate::classification::UncertaintyReason::StorageUnavailable {
+                AlgebraicRootMobiusTransformStatus::StorageUnavailable
+            } else {
+                AlgebraicRootMobiusTransformStatus::BudgetExhausted
+            },
+            numerator_scale,
+            numerator_offset,
+            denominator_scale,
+            denominator_offset,
+            None,
+            None,
+        );
+    }
     if !representation.is_valid() {
         return mobius_report(
             if representation.validation.status == AlgebraicRootValidationStatus::Undecided {
@@ -685,6 +699,7 @@ pub fn compose_univariate_polynomial_linear_fractional(
 /// Substitute the inverse root map homogeneously. All-rational input uses
 /// rational Horner arithmetic. Otherwise try symbolic Horner and then the
 /// expanded sum if trimming could not establish the result.
+#[inline(never)]
 fn mobius_transformed_polynomial(
     polynomial: &[Real],
     numerator_scale: &Real,

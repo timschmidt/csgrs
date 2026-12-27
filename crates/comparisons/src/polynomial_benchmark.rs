@@ -115,7 +115,8 @@ pub fn remainder() -> impl Fn() -> Real {
 pub fn second_derivative() -> impl Fn() -> Real {
     let (p, x) = (COEFFICIENTS.map(Real::from), Real::from(7));
     move || {
-        let second = polynomial_derivative(&polynomial_derivative(&p));
+        let first = polynomial_derivative(&p).expect("reserve the first derivative");
+        let second = polynomial_derivative(&first).expect("reserve the second derivative");
         let value = Real::eval_poly(&second, &x);
         assert_eq!(value, Real::from(30));
         value

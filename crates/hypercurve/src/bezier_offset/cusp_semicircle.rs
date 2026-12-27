@@ -3735,7 +3735,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                     BezierAlgebraicCuspSemicircleMappedOverlapMap2::Rational(target) => {
                         rational_parametric_tangent_numerator(
                             target.data.curve.homogeneous_power_basis()?,
-                        )
+                        )?
                     }
                     BezierAlgebraicCuspSemicircleMappedOverlapMap2::Parallel(target) => {
                         let differential = target.data.parallel.differential()?;
@@ -4267,7 +4267,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                 policy: source_policy,
             } => (
                 parameter.clone(),
-                rational_parametric_tangent_numerator(curve.homogeneous_power_basis()?),
+                rational_parametric_tangent_numerator(curve.homogeneous_power_basis()?)?,
                 *source_policy,
             ),
             Self::Parallel {
@@ -7184,7 +7184,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
             }
             let target_tangent = rational_parametric_tangent_numerator(
                 self.map.data.curve.homogeneous_power_basis()?,
-            );
+            )?;
             let candidates = decided!(
                 mapped_circle_tangent_parameter_candidates(
                     source_parameter.as_ref(),

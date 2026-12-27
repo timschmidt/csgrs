@@ -3527,3 +3527,31 @@ proptest! {
         prop_assert!(transformed.is_valid());
     }
 }
+
+/// A valid image at zero with an unresolved upper endpoint needs a
+/// dyadic enclosure. Denial must reach the image caller before publication.
+/// The original selector must still validate on a larger-budget retry.
+#[test]
+fn derivative_transport_enclosure_retries() {
+    use crate::work_budget::{WorkBudget, WorkKind, with_budget};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut image = exact_point_representation(4, real(0));
+        image.interval.upper = crate::test_support::positive_below_terminal_precision();
+        let stopped = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                validate_transported_root_image(&mut image, policy),
+                Err(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                image.validation.status,
+                AlgebraicRootValidationStatus::Undecided
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        validate_transported_root_image(&mut image, policy).unwrap();
+        assert!(image.is_valid());
+        assert_eq!(image.constraint_index, 4);
+        assert_eq!(image.polynomial_coefficients, [real(0), real(1)]);
+        assert_eq!(image.interval.exact_root, Some(real(0)));
+    }
+}

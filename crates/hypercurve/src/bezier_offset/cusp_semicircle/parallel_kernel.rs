@@ -35,14 +35,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         let target_x = polynomial_scale(&target.x_numerator, &target_scale);
         let target_y = polynomial_scale(&target.y_numerator, &target_scale);
         let target_weight = polynomial_scale(&target.weight, &target_scale);
-        let target_tangent_x = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_x), &target_weight),
-            &polynomial_multiply(&target_x, &polynomial_derivative(&target_weight)),
-        );
-        let target_tangent_y = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&target_y), &target_weight),
-            &polynomial_multiply(&target_y, &polynomial_derivative(&target_weight)),
-        );
+        let target_tangent_x = polynomial_quotient_derivative_numerator(&target_x, &target_weight)?;
+        let target_tangent_y = polynomial_quotient_derivative_numerator(&target_y, &target_weight)?;
 
         let radial_distance = self.radial_distance().clone();
         let BezierSelectedRadialCircleFrameSystem2 {
@@ -586,14 +580,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         let radius_squared_denominator =
             bivariate_scale(weight_squared.clone(), &(radius * radius));
 
-        let other_x_derivative = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&other.x_numerator), &other.weight),
-            &polynomial_multiply(&other.x_numerator, &polynomial_derivative(&other.weight)),
-        );
-        let other_y_derivative = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&other.y_numerator), &other.weight),
-            &polynomial_multiply(&other.y_numerator, &polynomial_derivative(&other.weight)),
-        );
+        let other_x_derivative =
+            polynomial_quotient_derivative_numerator(&other.x_numerator, &other.weight)?;
+        let other_y_derivative =
+            polynomial_quotient_derivative_numerator(&other.y_numerator, &other.weight)?;
         let other_x_derivative = bivariate_outer_product(&unit, &other_x_derivative)?;
         let other_y_derivative = bivariate_outer_product(&unit, &other_y_derivative)?;
         let radial_dot_tangent = bivariate_add(
@@ -886,14 +876,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             &self.data.radial_distance,
         );
 
-        let other_x_derivative = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&other.x_numerator), &other.weight),
-            &polynomial_multiply(&other.x_numerator, &polynomial_derivative(&other.weight)),
-        );
-        let other_y_derivative = polynomial_subtract(
-            &polynomial_multiply(&polynomial_derivative(&other.y_numerator), &other.weight),
-            &polynomial_multiply(&other.y_numerator, &polynomial_derivative(&other.weight)),
-        );
+        let other_x_derivative =
+            polynomial_quotient_derivative_numerator(&other.x_numerator, &other.weight)?;
+        let other_y_derivative =
+            polynomial_quotient_derivative_numerator(&other.y_numerator, &other.weight)?;
         let other_x_derivative_bivariate =
             bivariate_outer_product(&[Real::one()], &other_x_derivative)?;
         let other_y_derivative_bivariate =

@@ -6,7 +6,8 @@ use hyperreal::RealSign;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{
     bivariate_active_total_degree, bivariate_parameter_derivative, polynomial_add,
-    polynomial_derivative, polynomial_multiply, polynomial_subtract,
+    polynomial_derivative, polynomial_multiply, polynomial_product_difference,
+    polynomial_quotient_derivative_numerator,
 };
 
 use super::*;
@@ -114,6 +115,7 @@ struct Section {
 impl Section {
     /// Substitute the curve into the equation and both partials. Use a common weight
     /// power for the partials so the tangent sign is valid for either sign of the weight.
+    /// A refused weight or coordinate derivative blocks the entire section.
     fn new(equation: &BivariatePolynomial, curve: &RationalBezier2) -> ExactCurveResult<Self> {
         let basis = curve.homogeneous_power_basis().map_err(invalid)?;
         let (x, y, w) = (&basis.x_numerator, &basis.y_numerator, &basis.weight);
@@ -128,16 +130,15 @@ impl Section {
         let gradient_degree = degree(&fx)?.max(degree(&fy)?);
         let fx = compose(&fx, x, y, w, gradient_degree)?;
         let fy = compose(&fy, x, y, w, gradient_degree)?;
-        let dw = polynomial_derivative(w);
+        let storage = || blocked(UncertaintyReason::StorageUnavailable);
+        let dw = polynomial_derivative(w).map_err(|_| storage())?;
         let derivative = |numerator: &[Real]| {
-            polynomial_subtract(
-                &polynomial_multiply(&polynomial_derivative(numerator), w),
-                &polynomial_multiply(numerator, &dw),
-            )
+            let dn = polynomial_derivative(numerator).map_err(|_| storage())?;
+            polynomial_product_difference(&dn, w, numerator, &dw).ok_or_else(storage)
         };
         let cross = polynomial_add(
-            &polynomial_multiply(&fx, &derivative(x)),
-            &polynomial_multiply(&fy, &derivative(y)),
+            &polynomial_multiply(&fx, &derivative(x)?),
+            &polynomial_multiply(&fy, &derivative(y)?),
         );
         Ok(Self {
             equation: compose(equation, x, y, w, degree(equation)?)?,
