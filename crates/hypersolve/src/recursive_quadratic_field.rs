@@ -93,7 +93,7 @@ pub struct RecursiveQuadraticBaseField {
     /// Exact scalar for each source when available directly or through a proved low-degree factor.
     pub source_real_witnesses: Vec<Option<Real>>,
     /// Shared per-axis isolation progress, allocated on the first positive refinement request.
-    pub source_refinement: OnceLock<Mutex<RecursiveQuadraticSourceRefinement>>,
+    source_refinement: OnceLock<Mutex<RecursiveQuadraticSourceRefinement>>,
     /// Radicand of the first speed generator, expressed on the source axes.
     pub first_speed_squared: DenseTensorPolynomial,
     /// Radicand of the second speed generator on the same axes.
@@ -101,9 +101,9 @@ pub struct RecursiveQuadraticBaseField {
 }
 
 /// Refinement state reused by enclosures over the base tuple.
-pub struct RecursiveQuadraticSourceRefinement {
+struct RecursiveQuadraticSourceRefinement {
     /// One slot per axis, initialized when a selected root needs refinement.
-    pub sources: Vec<Option<RepresentedRootRefinement>>,
+    sources: Vec<Option<RepresentedRootRefinement>>,
 }
 
 impl std::fmt::Debug for RecursiveQuadraticSourceRefinement {
@@ -273,6 +273,18 @@ impl RecursiveQuadraticField {
             (Self::Base(first), Self::Base(second)) => Arc::ptr_eq(first, second),
             (Self::Extension(first), Self::Extension(second)) => Arc::ptr_eq(first, second),
             (Self::Base(_), Self::Extension(_)) | (Self::Extension(_), Self::Base(_)) => false,
+        }
+    }
+
+    /// Borrow the dense tuple without allocating the path of positive
+    /// generators. Source refinement and admission only need the base.
+    fn retained_base(&self) -> &RecursiveQuadraticBaseField {
+        let mut current = self;
+        loop {
+            match current {
+                Self::Base(base) => return base,
+                Self::Extension(extension) => current = &extension.parent,
+            }
         }
     }
 
@@ -487,11 +499,9 @@ impl RecursiveQuadraticField {
                 {
                     let caller = std::panic::Location::caller();
                     let interval = |value: &RecursiveQuadraticValue| {
-                        value
-                            .interval_with_coefficient_precision(64, Some(-128))
-                            .map(|interval| {
-                                (interval.lower.to_f64_lossy(), interval.upper.to_f64_lossy())
-                            })
+                        value.interval(64, Some(-128)).map(|interval| {
+                            (interval.lower.to_f64_lossy(), interval.upper.to_f64_lossy())
+                        })
                     };
                     eprintln!(
                         "recursive field join equality caller={}:{} source-depth={} target-depth={} source={:?} target={:?} difference={:?}",
@@ -1356,28 +1366,18 @@ impl RecursiveQuadraticValue {
         }
     }
 
-    /// Refine the original base tuple once and bound this value and its radicals
-    /// on that box, applying the requested optional precision to coefficient bounds.
-    /// This optional enclosure gives no diagnostic on arithmetic or storage failure.
-    pub fn interval_with_coefficient_precision(
+    /// Bound the value and its radicals over the same retained tuple.
+    /// Request cumulative source bisections and optionally set the dyadic
+    /// precision of the coefficient bounds. Use `None` for default bounds.
+    /// An unavailable enclosure gives `Unsupported`. Refused work and
+    /// storage retain their own reasons, including on a cached selection.
+    pub fn interval(
         &self,
         refinement_steps: usize,
         coefficient_precision: Option<i32>,
-    ) -> Option<RealInterval> {
-        // Every component belongs to this same base tuple. Refine it once
-        // before replaying the shared tower, including all nested radicands.
-        // Preserve source-coordinate witnesses as point enclosures. Collapsing
-        // the entire expression to a scalar belongs to its separate replay
-        // path, after these inexpensive component bounds have had a chance.
-        let (base, _) = self.field().base_and_extension_path();
-        let sources = base.source_box(refinement_steps);
+    ) -> Result<RealInterval, UncertaintyReason> {
+        let sources = self.field().retained_base().source_box(refinement_steps)?;
         self.interval_on_admitted_sources(&sources, coefficient_precision, false)
-            .ok()
-    }
-
-    /// Enclose the value after requesting this many source refinements, using the default coefficient bounds.
-    pub fn interval(&self, refinement_steps: usize) -> Option<RealInterval> {
-        self.interval_with_coefficient_precision(refinement_steps, None)
     }
 
     /// Enclose the value over an already refined box in base-axis order.
@@ -1410,13 +1410,7 @@ impl RecursiveQuadraticValue {
             return Err(UncertaintyReason::BudgetExhausted);
         }
         let field = self.field();
-        let mut current = &field;
-        let base = loop {
-            match current {
-                RecursiveQuadraticField::Base(base) => break base,
-                RecursiveQuadraticField::Extension(extension) => current = &extension.parent,
-            }
-        };
+        let base = field.retained_base();
         if base.sources.len() != sources.len() {
             return Err(UncertaintyReason::Unsupported);
         }
@@ -1524,26 +1518,13 @@ impl RecursiveQuadraticValue {
         if let Err(reason) = self.verify_source_box(sources) {
             return source_box_sign(Err(reason));
         }
-        let mut refinements = crate::decided!(crate::classification::coefficient_storage(
-            crate::integer_interpolation::reserved_row(sources.len())
-        ));
-        refinements.extend(sources.iter().map(RepresentedRootRefinement::new));
+        let mut refinements = crate::decided!(Self::source_refinements(sources));
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if !refinement_range.contains(&refinement_steps) {
                 continue;
             }
-            let mut refined = crate::decided!(crate::classification::coefficient_storage(
-                crate::integer_interpolation::reserved_row(sources.len())
-            ));
-            for refinement in &mut refinements {
-                let root = refinement.refine_to(refinement_steps);
-                if crate::work_budget::exhaustion().is_some() {
-                    return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-                }
-                refined.push(crate::decided!(crate::classification::coefficient_storage(
-                    copy_represented_root(root)
-                )));
-            }
+            let refined =
+                crate::decided!(Self::advance_sources(&mut refinements, refinement_steps));
             let coefficient_bits = refinement_steps.max(64) as i32;
             let interval = self.interval_on_admitted_sources(
                 &refined,
@@ -1570,18 +1551,10 @@ impl RecursiveQuadraticValue {
                 continue;
             }
             let coefficient_bits = refinement_steps.max(64) as i32;
-            let (base, _) = self.field().base_and_extension_path();
-            let sources = base.source_box(refinement_steps);
-            match self.interval_on_admitted_sources(&sources, Some(-coefficient_bits), false) {
-                Ok(interval) => {
-                    if let Some(sign) = dense_strict_interval_sign(&interval) {
-                        return Classification::Decided(Some(sign));
-                    }
-                }
-                Err(reason) if reason.is_resource_failure() => {
-                    return Classification::Uncertain(reason);
-                }
-                Err(_) => {}
+            if let Some(sign) = crate::decided!(source_box_sign(
+                self.interval(refinement_steps, Some(-coefficient_bits))
+            )) {
+                return Classification::Decided(Some(sign));
             }
         }
         Classification::Decided(None)
@@ -1604,18 +1577,19 @@ impl RecursiveQuadraticValue {
     /// Cheap exact sign in the retained field. Interval separation remains
     /// first so the compact scalar replay is paid only for deep or very small
     /// values whose selected axes already carry exact witnesses.
-    pub fn bounded_or_exact_real_witness_sign(&self) -> Option<RealSign> {
+    /// A decided absence permits another proof. Work or storage refusal
+    /// at either interval stage stops before a fallback can hide it.
+    pub fn bounded_or_exact_real_witness_sign(&self) -> Classification<Option<RealSign>> {
         if self.is_structurally_zero() {
-            return Some(RealSign::Zero);
+            return Classification::Decided(Some(RealSign::Zero));
         }
-        let Classification::Decided(sign) = self.bounded_interval_sign(0..=16) else {
-            return None;
-        };
-        sign.or_else(|| self.exact_real_witness_sign_through(-512))
-            .or_else(|| match self.bounded_interval_sign(32..=512) {
-                Classification::Decided(sign) => sign,
-                Classification::Uncertain(_) => None,
-            })
+        let sign = crate::decided!(self.bounded_interval_sign(0..=16))
+            .or_else(|| self.exact_real_witness_sign_through(-512));
+        if sign.is_some() {
+            Classification::Decided(sign)
+        } else {
+            self.bounded_interval_sign(32..=512)
+        }
     }
 
     /// Signs `retained + radical * sqrt(radicand)` without adjoining the
@@ -1672,21 +1646,19 @@ impl RecursiveQuadraticValue {
                 refinement_steps.max(64)
             }
             .min(i32::MAX as usize) as i32;
-            let Some((retained_interval, radical_interval, root_interval)) = (|| {
-                let retained_interval = retained.interval_with_coefficient_precision(
-                    refinement_steps,
-                    Some(-coefficient_bits),
-                )?;
-                let radical_interval = radical.interval_with_coefficient_precision(
-                    refinement_steps,
-                    Some(-coefficient_bits),
-                )?;
-                let root_interval = radicand
-                    .interval_with_coefficient_precision(refinement_steps, Some(-coefficient_bits))?
-                    .nonnegative_square_root(Some(-coefficient_bits))?;
-                Some((retained_interval, radical_interval, root_interval))
-            })() else {
-                continue;
+            let enclose = |value: &Self| value.interval(refinement_steps, Some(-coefficient_bits));
+            let bounds = (|| {
+                let retained_interval = enclose(retained)?;
+                let radical_interval = enclose(radical)?;
+                let root_interval = enclose(radicand)?
+                    .nonnegative_square_root(Some(-coefficient_bits))
+                    .ok_or(UncertaintyReason::Unsupported)?;
+                Ok((retained_interval, radical_interval, root_interval))
+            })();
+            let (retained_interval, radical_interval, root_interval) = match bounds {
+                Ok(bounds) => bounds,
+                Err(UncertaintyReason::Unsupported) => continue,
+                Err(reason) => return Ok(Classification::Uncertain(reason)),
             };
             let Some(value) = radical_interval
                 .multiply(&root_interval)
@@ -1967,7 +1939,7 @@ impl RecursiveQuadraticValue {
         if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
             let (base, extensions) = magnitude_retained.field().base_and_extension_path();
             let describe = |value: &Self| {
-                let interval = value.interval_with_coefficient_precision(512, Some(-512));
+                let interval = value.interval(512, Some(-512)).ok();
                 (
                     value.exact_real_value_with_retained_witnesses().is_some(),
                     interval
@@ -2018,11 +1990,13 @@ impl RecursiveQuadraticValue {
     /// from 64 until an interval certifies the sign. Coefficient precision is capped
     /// at the representable bit count. An unavailable enclosure or step-count
     /// overflow gives `Unsupported`. A refused work charge or observed cancellation
-    /// terminates refinement with `BudgetExhausted`.
+    /// terminates refinement with `BudgetExhausted`. Refused tuple storage
+    /// stops the schedule with `StorageUnavailable`.
     pub fn sign_with_nonzero_certificate(
         &self,
     ) -> Result<Classification<RealSign>, FieldInvariantError> {
-        let (base, _) = self.field().base_and_extension_path();
+        let field = self.field();
+        let base = field.retained_base();
         self.refine_nonzero_sign(64, false, |steps| base.source_box(steps))
     }
 
@@ -2042,16 +2016,45 @@ impl RecursiveQuadraticValue {
             }
             return self.sign_with_nonzero_certificate();
         }
-        let mut refinements = sources
-            .iter()
-            .map(RepresentedRootRefinement::new)
-            .collect::<Vec<_>>();
+        let mut refinements = crate::decided!(Self::source_refinements(sources), Ok);
         self.refine_nonzero_sign(0, true, |steps| {
-            refinements
-                .iter_mut()
-                .map(|root| root.refine_to(steps).clone())
-                .collect()
+            match Self::advance_sources(&mut refinements, steps) {
+                Classification::Decided(roots) => Ok(roots),
+                Classification::Uncertain(reason) => Err(reason),
+            }
         })
+    }
+
+    /// Give each supplied axis its own cumulative refinement state. A
+    /// refused row or source copy discards all states built for this query.
+    fn source_refinements(
+        sources: &[AlgebraicRootRepresentation],
+    ) -> Classification<Vec<RepresentedRootRefinement>> {
+        let mut owners = crate::decided!(crate::classification::coefficient_storage(
+            crate::integer_interpolation::reserved_row(sources.len())
+        ));
+        for source in sources {
+            owners.push(crate::decided!(RepresentedRootRefinement::new(source)));
+        }
+        Classification::Decided(owners)
+    }
+
+    /// Copy the current selection on each axis after advancing to the
+    /// requested target. Never issue a partial tuple after a refusal.
+    fn advance_sources(
+        owners: &mut [RepresentedRootRefinement],
+        steps: usize,
+    ) -> Classification<Vec<AlgebraicRootRepresentation>> {
+        let mut roots = crate::decided!(crate::classification::coefficient_storage(
+            crate::integer_interpolation::reserved_row(owners.len())
+        ));
+        for owner in owners {
+            let root = crate::decided!(owner.refine_to(steps));
+            roots.push(crate::decided!(crate::classification::coefficient_storage(
+                copy_represented_root(root)
+            )));
+        }
+        Classification::Decided(roots)
     }
 
     /// Separate an independently certified nonzero value on successively finer boxes.
@@ -2061,10 +2064,13 @@ impl RecursiveQuadraticValue {
         &self,
         mut steps: usize,
         supplied_box: bool,
-        mut source_box: impl FnMut(usize) -> Vec<AlgebraicRootRepresentation>,
+        mut source_box: impl FnMut(usize) -> Result<Vec<AlgebraicRootRepresentation>, UncertaintyReason>,
     ) -> Result<Classification<RealSign>, FieldInvariantError> {
         while crate::work_budget::exhaustion().is_none() {
-            let sources = source_box(steps);
+            let sources = match source_box(steps) {
+                Ok(sources) => sources,
+                Err(reason) => return Ok(Classification::Uncertain(reason)),
+            };
             if crate::work_budget::exhaustion().is_some() {
                 break;
             }
@@ -2183,7 +2189,10 @@ impl RecursiveQuadraticValue {
                 expression,
                 &field.first_speed_squared,
                 &field.second_speed_squared,
-                &field.source_box(0),
+                &match field.source_box(0) {
+                    Ok(sources) => sources,
+                    Err(reason) => return Ok(Classification::Uncertain(reason)),
+                },
                 policy,
             )?;
             if sign.is_decided() || sign.is_resource_failure() {
@@ -2203,7 +2212,10 @@ impl RecursiveQuadraticValue {
                 expression,
                 &field.first_speed_squared,
                 &field.second_speed_squared,
-                &field.source_box(0),
+                &match field.source_box(0) {
+                    Ok(sources) => sources,
+                    Err(reason) => return Ok(Classification::Uncertain(reason)),
+                },
                 policy,
             ),
             RecursiveQuadraticValueData::Extension {
@@ -2427,49 +2439,71 @@ impl RecursiveQuadraticValue {
 }
 
 impl RecursiveQuadraticBaseField {
-    /// Returns the selected roots with their best available certified brackets after
-    /// requesting the cumulative refinement count. Exact scalar witnesses give singleton intervals.
-    pub fn source_box(&self, refinement_steps: usize) -> Vec<AlgebraicRootRepresentation> {
-        if self.sources.is_empty() {
-            return Vec::new();
+    /// Return one complete tuple of certified brackets. A zero request
+    /// reuses available progress. Exact scalar witnesses give point boxes.
+    /// A refused table, equation copy or refinement returns its reason.
+    /// Earlier axes may keep completed progress for retry. Scalar internals
+    /// allocate separately. The source and witness arrays must correspond.
+    pub fn source_box(
+        &self,
+        refinement_steps: usize,
+    ) -> Result<Vec<AlgebraicRootRepresentation>, UncertaintyReason> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(UncertaintyReason::BudgetExhausted);
         }
-        // Every value and radical over this field refers to the same selected
-        // tuple. Keep certified refinement at that owner, rather than creating
-        // fresh parameters and repeating their bisections for each value.
-        let cache = if refinement_steps == 0 {
-            self.source_refinement.get()
-        } else {
-            Some(self.source_refinement.get_or_init(|| {
-                Mutex::new(RecursiveQuadraticSourceRefinement {
-                    sources: (0..self.sources.len()).map(|_| None).collect(),
-                })
-            }))
-        };
-        let mut cache = cache.map(|cache| cache.lock().unwrap());
-        self.sources
+        let rank = self.sources.len();
+        if self.source_real_witnesses.len() != rank {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        let mut roots = crate::integer_interpolation::reserved_row(rank)
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
+        if rank == 0 {
+            return Ok(roots);
+        }
+        if refinement_steps != 0 && self.source_refinement.get().is_none() {
+            let mut sources = crate::integer_interpolation::reserved_row(rank)
+                .map_err(|_| UncertaintyReason::StorageUnavailable)?;
+            sources.resize_with(rank, || None);
+            // Another caller may have installed its table while we reserved.
+            self.source_refinement
+                .get_or_init(|| Mutex::new(RecursiveQuadraticSourceRefinement { sources }));
+        }
+        let mut cache = self
+            .source_refinement
+            .get()
+            .map(|cache| cache.lock().unwrap());
+        for (axis, (source, witness)) in self
+            .sources
             .iter()
             .zip(&self.source_real_witnesses)
             .enumerate()
-            .map(|(axis, (source, witness))| {
-                let mut source = source.clone();
-                if let Some(witness) = witness {
-                    source.interval = IsolatedRootInterval {
-                        lower: witness.clone(),
-                        upper: witness.clone(),
-                        exact_root: Some(witness.clone()),
-                        distinct_root_count: 1,
-                    };
-                } else if let Some(cache) = cache.as_mut() {
-                    // Refinement changes only the bracket. Preserve the
-                    // defining polynomial, symbol, ordinal and validation
-                    // authority, including when a midpoint becomes exact.
-                    let refinement = cache.sources[axis]
-                        .get_or_insert_with(|| RepresentedRootRefinement::new(&source));
-                    source.interval = refinement.refine_to(refinement_steps).interval.clone();
-                }
-                source
-            })
-            .collect()
+        {
+            let mut root =
+                copy_represented_root(source).map_err(|_| UncertaintyReason::StorageUnavailable)?;
+            if let Some(witness) = witness {
+                root.interval = IsolatedRootInterval {
+                    lower: witness.clone(),
+                    upper: witness.clone(),
+                    exact_root: Some(witness.clone()),
+                    distinct_root_count: 1,
+                };
+            } else if let Some(cache) = cache.as_mut() {
+                let slot = &mut cache.sources[axis];
+                let owner = match slot {
+                    Some(owner) => owner,
+                    None => match RepresentedRootRefinement::new(source) {
+                        Classification::Decided(owner) => slot.insert(owner),
+                        Classification::Uncertain(reason) => return Err(reason),
+                    },
+                };
+                root.interval = match owner.refine_to(refinement_steps) {
+                    Classification::Decided(refined) => refined.interval.clone(),
+                    Classification::Uncertain(reason) => return Err(reason),
+                };
+            }
+            roots.push(root);
+        }
+        Ok(roots)
     }
 }
 
@@ -2674,13 +2708,13 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
             let order = if value.is_coefficientwise_stored_zero() || value.is_structurally_zero() {
                 Some(std::cmp::Ordering::Equal)
             } else {
-                value
-                    .bounded_or_exact_real_witness_sign()
-                    .map(|sign| match sign {
+                crate::decided!(value.bounded_or_exact_real_witness_sign(), Ok).map(|sign| {
+                    match sign {
                         RealSign::Negative => std::cmp::Ordering::Less,
                         RealSign::Zero => std::cmp::Ordering::Equal,
                         RealSign::Positive => std::cmp::Ordering::Greater,
-                    })
+                    }
+                })
             };
             Ok(Classification::Decided(order))
         })? {

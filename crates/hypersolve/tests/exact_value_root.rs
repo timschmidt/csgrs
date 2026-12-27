@@ -130,13 +130,13 @@ fn refinement_keeps_an_admitted_singleton_in_either_operand_position() {
                 assert_eq!(report.comparison.ordering, Some(expected));
                 let (retained, point_steps, interval_steps) = if point_first {
                     (
-                        &report.refined_left,
+                        report.refined_left.as_ref(),
                         &report.left_refinements,
                         &report.right_refinements,
                     )
                 } else {
                     (
-                        &report.refined_right,
+                        report.refined_right.as_ref(),
                         &report.right_refinements,
                         &report.left_refinements,
                     )

@@ -2097,9 +2097,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             if matches!(q_sign, Classification::Uncertain(_)) {
                 for refinement_steps in [128_usize, 256, 512] {
                     let coefficient_bits = refinement_steps.min(i32::MAX as usize) as i32;
-                    let Some(interval) = q.interval_with_coefficient_precision(
-                        refinement_steps,
-                        Some(-coefficient_bits),
+                    let Some(interval) = decided!(
+                        optional_enclosure(q.interval(refinement_steps, Some(-coefficient_bits),)),
+                        Ok
                     ) else {
                         continue;
                     };
@@ -2148,9 +2148,11 @@ impl BezierAlgebraicCuspSemicircle2 {
             if matches!(discriminant_sign, Classification::Uncertain(_)) {
                 for refinement_steps in [128_usize, 256, 512] {
                     let coefficient_bits = refinement_steps.min(i32::MAX as usize) as i32;
-                    let Some(interval) = discriminant.interval_with_coefficient_precision(
-                        refinement_steps,
-                        Some(-coefficient_bits),
+                    let Some(interval) = decided!(
+                        optional_enclosure(
+                            discriminant.interval(refinement_steps, Some(-coefficient_bits),)
+                        ),
+                        Ok
                     ) else {
                         continue;
                     };

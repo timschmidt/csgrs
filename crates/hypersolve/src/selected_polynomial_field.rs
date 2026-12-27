@@ -874,7 +874,10 @@ impl SelectedPolynomialValue {
         if self.stored_zero() {
             return Ok(RealSign::Zero);
         }
-        if let Some(sign) = self.sign_from_selection_bounds() {
+        if let Some(sign) = self
+            .sign_from_selection_bounds()
+            .map_err(SelectedPolynomialError::Uncertain)?
+        {
             return Ok(sign);
         }
         if let Coordinates::Extension { numerator, .. } = &self.0.coordinates {
@@ -883,7 +886,9 @@ impl SelectedPolynomialValue {
             }
             if !self.has_rational_sign_coefficients() {
                 for steps in [4, 8, 16, 32] {
-                    let sign = self.sign_from_refined_selection_bounds(steps);
+                    let sign = self
+                        .sign_from_refined_selection_bounds(steps)
+                        .map_err(SelectedPolynomialError::Uncertain)?;
                     if crate::work_budget::exhaustion().is_some() {
                         return Err(SelectedPolynomialError::Uncertain(
                             UncertaintyReason::BudgetExhausted,
@@ -1003,13 +1008,20 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
         if value.stored_zero() {
             return Ok(Some(Ordering::Equal));
         }
-        Ok(match &value.0.coordinates {
-            Coordinates::Recursive(scalar) => scalar
-                .numerator
-                .bounded_or_exact_real_witness_sign()
-                .map(sign_order),
-            Coordinates::Extension { .. } => value.sign_from_selection_bounds().map(sign_order),
-        })
+        let sign = match &value.0.coordinates {
+            Coordinates::Recursive(scalar) => {
+                match scalar.numerator.bounded_or_exact_real_witness_sign() {
+                    Classification::Decided(sign) => sign,
+                    Classification::Uncertain(reason) => {
+                        return Err(SelectedPolynomialError::Uncertain(reason));
+                    }
+                }
+            }
+            Coordinates::Extension { .. } => value
+                .sign_from_selection_bounds()
+                .map_err(SelectedPolynomialError::Uncertain)?,
+        };
+        Ok(sign.map(sign_order))
     }
     /// Allow ten leading eliminations in bounded speculative passes and the full chain otherwise.
     fn remainder_elimination_budget(&self) -> Option<usize> {

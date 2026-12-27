@@ -3739,6 +3739,122 @@ fn recursive_scalar_publication_accepts_general_exact_witnesses() {
     );
 }
 
+/// For t−1 and t²−1, a denied leading sign must stop before
+/// projection. Retrying must retain the one or two exact roots.
+#[test]
+fn refinement_projective_refusal() {
+    let unit = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
+    let field = RecursiveQuadraticField::base(vec![], unit.clone(), unit).unwrap();
+    for row in [vec![-1, 1], vec![-1, 0, 1]] {
+        let coefficients = row
+            .iter()
+            .map(|n| field.constant(Real::from(*n)).unwrap())
+            .collect::<Vec<_>>();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || {
+                recursive_quadratic_polynomial_projective_roots(
+                    &field,
+                    &coefficients,
+                    None,
+                    &policy,
+                )
+            };
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    run(),
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                ));
+            });
+            let roots = run().unwrap().unwrap();
+            assert_eq!(roots.len(), row.len() - 1);
+            for (index, root) in roots.iter().rev().enumerate() {
+                let expected = if index == 0 {
+                    Real::one()
+                } else {
+                    -Real::one()
+                };
+                assert_eq!(
+                    crate::test_support::decided_ok(root.order_to_real(&expected, &policy)),
+                    std::cmp::Ordering::Equal
+                );
+            }
+        }
+    }
+}
+
+/// The repeated root of (8x³−1)² and the exact ordinate zero
+/// give a singleton after refinement. Refusal of either equation
+/// must leave the Cartesian box unpublished until retry.
+#[test]
+fn refinement_coordinate_refusal() {
+    let half = crate::test_support::repeated_half_root();
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    let bounds = || represented_point_bounds_refined(&half, &zero, 8);
+    for len in [7, 2] {
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(len, 0, bounds),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    let point = Point2::new(r!(1 / 2), Real::zero());
+    let result = crate::test_support::decided(bounds());
+    assert_eq!(result.min(), &point);
+    assert_eq!(result.max(), &point);
+}
+
+/// A homogeneous point (1,1,1) over the selected half needs three
+/// component bounds. Each refused tuple must stop the determinant.
+/// The Bernstein sign and exact crossing must likewise remain retryable.
+#[test]
+fn refinement_component_refusal() {
+    let unit = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
+    let field = RecursiveQuadraticField::base(
+        vec![crate::test_support::repeated_half_root()],
+        unit.clone(),
+        unit,
+    )
+    .unwrap();
+    let one = field.constant(Real::one()).unwrap();
+    let point = BezierRecursiveQuadraticProjectivePoint2 {
+        x: one.clone(),
+        y: one.clone(),
+        denominator: one.clone(),
+    };
+    let bounds = || point.homogeneous_intervals(0);
+    for skip in 0..3 {
+        assert_eq!(
+            refuse_matching_row::<AlgebraicRootRepresentation, _>(1, skip, bounds).unwrap_err(),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    for interval in bounds().unwrap() {
+        assert_eq!(interval.lower, Real::one());
+        assert_eq!(interval.upper, Real::one());
+    }
+    let row = [
+        field.constant(-r!(1 / 2)).unwrap(),
+        one.clone(),
+        field.constant(Real::zero()).unwrap(),
+    ];
+    let crossing = || recursive_quadratic_polynomial_strict_unit_crossing(&field, &row);
+    assert!(matches!(
+        refuse_matching_row::<AlgebraicRootRepresentation, _>(1, 0, crossing),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    let bracket = crate::test_support::decided(crossing()).unwrap();
+    assert_eq!(bracket.lower, r!(1 / 2));
+    assert_eq!(bracket.upper, bracket.lower);
+    let positive = [one];
+    let sign = || recursive_quadratic_closed_unit_bernstein_sign(&positive);
+    assert_eq!(
+        crate::storage::refuse_workspace_for::<RealSign, _>(1, sign),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(sign(), Classification::Decided(Some(RealSign::Positive)));
+}
+
 /// Nest positive radicals over `α⁶⁵=1/2` with repeated references to each previous
 /// value. Check containment and trace source refinement as depth increases.
 #[test]
@@ -3777,7 +3893,7 @@ fn recursive_bounds_refine_each_shared_source_once() {
         for steps in [4, 16, 64] {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::reset();
-            let evaluate = || value.interval_with_coefficient_precision(steps, Some(-128));
+            let evaluate = || value.interval(steps, Some(-128));
             #[cfg(feature = "dispatch-trace")]
             let interval = hyperreal::dispatch_trace::with_recording(evaluate);
             #[cfg(not(feature = "dispatch-trace"))]
@@ -3818,9 +3934,9 @@ fn recursive_bounds_refine_each_shared_source_once() {
         }
     }
     let (base, _) = field.base_and_extension_path();
-    let refined = base.source_box(0);
-    assert_eq!(refined, base.source_box(16));
-    assert_eq!(refined, base.source_box(64));
+    let refined = base.source_box(0).unwrap();
+    assert_eq!(refined, base.source_box(16).unwrap());
+    assert_eq!(refined, base.source_box(64).unwrap());
     assert_eq!(
         refined[0].polynomial_coefficients,
         source.polynomial_coefficients,
@@ -3858,7 +3974,7 @@ fn recursive_source_refinement_keeps_its_equation_after_an_exact_midpoint() {
     let field = RecursiveQuadraticField::base(vec![source.clone()], one.clone(), one).unwrap();
     let (base, _) = field.base_and_extension_path();
     assert!(base.source_real_witnesses[0].is_none());
-    let refined = base.source_box(7);
+    let refined = base.source_box(7).unwrap();
     assert_eq!(refined[0].interval.exact_root, Some(expected));
     assert_eq!(refined[0].polynomial_coefficients.len(), 66);
     assert_eq!(
@@ -3868,8 +3984,8 @@ fn recursive_source_refinement_keeps_its_equation_after_an_exact_midpoint() {
     assert_eq!(refined[0].constraint_index, source.constraint_index);
     assert_eq!(refined[0].symbol, source.symbol);
     assert_eq!(refined[0].interval_index, source.interval_index);
-    assert_eq!(refined, base.source_box(0));
-    assert_eq!(refined, base.source_box(32));
+    assert_eq!(refined, base.source_box(0).unwrap());
+    assert_eq!(refined, base.source_box(32).unwrap());
     assert_eq!(base.sources, vec![source]);
     assert_eq!(
         hypersolve::validate_algebraic_root_representation(
@@ -4099,7 +4215,7 @@ fn unused_positive_radicals_do_not_block_recursive_enclosures() {
         .extension(base.constant(tiny.clone()).unwrap())
         .unwrap();
     let value = field.constant(Real::from(7_i8)).unwrap();
-    let interval = value.interval_with_coefficient_precision(0, None).unwrap();
+    let interval = value.interval(0, None).unwrap();
     assert!(interval.lower == Real::from(7_i8) && interval.upper == Real::from(7_i8));
     let value = field
         .element(
@@ -4108,7 +4224,10 @@ fn unused_positive_radicals_do_not_block_recursive_enclosures() {
         )
         .unwrap();
     assert!(
-        value.interval_with_coefficient_precision(0, None).is_none(),
+        matches!(
+            value.interval(0, None),
+            Err(hypersolve::classification::UncertaintyReason::Unsupported)
+        ),
         "an unresolved coefficient is not an exact zero coefficient"
     );
 }
@@ -26108,8 +26227,10 @@ fn quadratic_crossing_retains_its_root_when_optional_refinement_is_uncertain() {
         .into_iter()
         .map(|value| field.constant(value).unwrap())
         .collect::<Vec<_>>();
-    let crossing = recursive_quadratic_polynomial_strict_unit_crossing(&field, &coefficients)
-        .expect("opposite endpoint signs already certify one unit root");
+    let crossing = crate::test_support::decided(
+        recursive_quadratic_polynomial_strict_unit_crossing(&field, &coefficients),
+    )
+    .expect("opposite endpoint signs already certify one unit root");
     assert_eq!(crossing.start_sign, RealSign::Negative);
     assert_eq!(crossing.end_sign, RealSign::Positive);
     assert_eq!(crossing.leading_sign, None);
@@ -48772,10 +48893,11 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     let nested_candidate =
         DenseTensorPolynomial::from_axis_polynomial(3, 0, &[dyadic(400)]).unwrap();
     let nested_bounded_sources = [
-        refined_represented_root(&first, 64),
-        refined_represented_root(&second, 64),
+        crate::test_support::decided(refine_source_bounds(&first, 64)),
+        crate::test_support::decided(refine_source_bounds(&second, 64)),
     ];
-    let nested_bounded_radical = refined_represented_root(&signed_radical, 64);
+    let nested_bounded_radical =
+        crate::test_support::decided(refine_source_bounds(&signed_radical, 64));
     let nested_bounded_numerator =
         hypersolve::represented_root::dense_tensor_interval(&one, &nested_bounded_sources).unwrap();
     let nested_bounded_denominator =
@@ -48831,8 +48953,8 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
         Classification::Decided(std::cmp::Ordering::Equal)
     );
     let ratio_bounded_sources = [
-        refined_represented_root(&first, 128),
-        refined_represented_root(&second, 128),
+        crate::test_support::decided(refine_source_bounds(&first, 128)),
+        crate::test_support::decided(refine_source_bounds(&second, 128)),
     ];
     let ratio_bounded_numerator =
         hypersolve::represented_root::dense_tensor_interval(&one, &ratio_bounded_sources).unwrap();
@@ -48846,8 +48968,8 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
         "the exact nonzero denominator must still straddle zero at the old quotient ceiling",
     );
     let bounded_sources = [
-        refined_represented_root(&first, 256),
-        refined_represented_root(&second, 256),
+        crate::test_support::decided(refine_source_bounds(&first, 256)),
+        crate::test_support::decided(refine_source_bounds(&second, 256)),
     ];
     assert!(matches!(
         represented_dense_value_with_coefficient_precision(&difference, &bounded_sources, -256,),

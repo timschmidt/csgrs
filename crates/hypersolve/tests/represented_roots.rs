@@ -176,7 +176,7 @@ fn repeated_partition_endpoint_keeps_the_selected_root() {
     let source = root(&coefficients, int(0), int(1));
     assert_selects(&source, &int(1));
     assert_selects(
-        RepresentedRootRefinement::new(&source).refine_to(8),
+        decided(decided(RepresentedRootRefinement::new(&source)).refine_to(8)),
         &int(1),
     );
 }
@@ -247,10 +247,10 @@ fn malformed_sign_brackets_cannot_publish_a_midpoint() {
             validate_algebraic_root_representation(&source, PredicatePolicy::STRICT).status,
             AlgebraicRootValidationStatus::Valid
         );
-        let mut refinement = RepresentedRootRefinement::new(&source);
+        let mut refinement = decided(RepresentedRootRefinement::new(&source));
         for target in [1, 4] {
-            assert_eq!(refinement.refine_to(target), &source);
-            assert_eq!(refined_represented_root(&source, target), source);
+            assert_eq!(decided(refinement.refine_to(target)), &source);
+            assert_eq!(decided(refine_source_bounds(&source, target)), source);
         }
     }
 }
@@ -261,11 +261,11 @@ fn malformed_sign_brackets_cannot_publish_a_midpoint() {
 #[test]
 fn refined_roots_shrink_their_isolator_around_the_same_root() {
     let source = cbrt2();
-    assert_eq!(refined_represented_root(&source, 0), source);
+    assert_eq!(decided(refine_source_bounds(&source, 0)), source);
     let point = exact(&int(3));
-    assert_eq!(refined_represented_root(&point, 16), point);
+    assert_eq!(decided(refine_source_bounds(&point, 16)), point);
 
-    let refined = refined_represented_root(&source, 12);
+    let refined = decided(refine_source_bounds(&source, 12));
     assert_selects_root_of(&refined, &cbrt(2), CBRT2);
     let width = rational(&refined.interval.upper) - rational(&refined.interval.lower);
     assert!(width < hyperreal::Rational::fraction(1, 64).unwrap());
@@ -276,47 +276,51 @@ fn refined_roots_shrink_their_isolator_around_the_same_root() {
     assert!(&(&upper * &upper) * &upper > hyperreal::Rational::new(2));
 }
 
-/// A zero work budget preserves the original cubic selection on successive calls.
+/// Denial on the cubic stops both the first and the repeated request.
+/// A fresh scope can still copy the original selection and narrow it.
 #[test]
-fn exhausted_refinement_budgets_return_the_unrefined_root() {
+fn exhausted_refinement_budgets_stop_both_queries() {
     let source = cbrt2();
     let mut results = Vec::new();
     let outcome = work_budget::with_budget(WorkBudget::ZERO, || {
-        results.push(refined_represented_root(&source, 8));
-        results.push(refined_represented_root(&source, 8));
+        results.push(uncertain(refine_source_bounds(&source, 8)));
+        results.push(uncertain(refine_source_bounds(&source, 8)));
     });
     let error = outcome.result.unwrap_err();
     assert_eq!(error.kind(), WorkKind::RootRefinement);
-    assert_eq!(results, vec![source.clone(), source.clone()]);
+    assert_eq!(results, [UncertaintyReason::BudgetExhausted; 2]);
+    assert_eq!(decided(refine_source_bounds(&source, 0)), source);
+    assert_selects_root_of(&decided(refine_source_bounds(&source, 8)), &cbrt(2), CBRT2);
 }
 
 /// Check cumulative targets and compare zero-budget recovery with a fresh refinement.
 #[test]
 fn incremental_refinement_accumulates_steps_and_retries_after_no_progress() {
     let source = cbrt2();
-    let mut refinement = RepresentedRootRefinement::new(&source);
-    assert_eq!(refinement.refine_to(0), &source);
+    let mut refinement = decided(RepresentedRootRefinement::new(&source));
+    assert_eq!(decided(refinement.refine_to(0)), &source);
 
-    let first = refinement.refine_to(8).clone();
+    let first = decided(refinement.refine_to(8)).clone();
     assert_selects_root_of(&first, &cbrt(2), CBRT2);
     assert_ne!(first, source);
     // A target below the completed count performs no work.
-    assert_eq!(refinement.refine_to(4), &first);
-    let second = refinement.refine_to(16).clone();
+    assert_eq!(decided(refinement.refine_to(4)), &first);
+    let second = decided(refinement.refine_to(16)).clone();
     assert_selects_root_of(&second, &cbrt(2), CBRT2);
     let first_width = rational(&first.interval.upper) - rational(&first.interval.lower);
     let second_width = rational(&second.interval.upper) - rational(&second.interval.lower);
     assert!(second_width < first_width);
 
     // No budgeted progress keeps the completed count, so a later request retries.
-    let mut blocked = RepresentedRootRefinement::new(&source);
+    let mut blocked = decided(RepresentedRootRefinement::new(&source));
     let mut during = None;
     let outcome = work_budget::with_budget(WorkBudget::ZERO, || {
-        during = Some(blocked.refine_to(8).clone());
+        during = Some(uncertain(blocked.refine_to(8)));
     });
     assert!(outcome.result.is_err());
-    assert_eq!(during.unwrap(), source);
-    let retried = blocked.refine_to(8).clone();
+    assert_eq!(during.unwrap(), UncertaintyReason::BudgetExhausted);
+    assert_eq!(decided(blocked.refine_to(0)), &source);
+    let retried = decided(blocked.refine_to(8)).clone();
     assert_eq!(retried, first);
     assert_selects_root_of(&retried, &cbrt(2), CBRT2);
 }
@@ -329,23 +333,27 @@ fn partial_budget_preserves_the_last_completed_refinement() {
     source.constraint_index = 5;
     source.interval_index = 9;
     source.symbol = SymbolId(3);
-    let mut refinement = RepresentedRootRefinement::new(&source);
-    let first = refinement.refine_to(2).clone();
+    let mut refinement = decided(RepresentedRootRefinement::new(&source));
+    let first = decided(refinement.refine_to(2)).clone();
     let outcome = work_budget::with_budget(
         WorkBudget {
             refinements: 2,
             promotions: 0,
         },
         || {
-            assert_eq!(refinement.refine_to(8), &first);
+            assert_eq!(
+                uncertain(refinement.refine_to(8)),
+                UncertaintyReason::BudgetExhausted
+            );
         },
     );
     assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::RootRefinement);
     assert_eq!(outcome.usage.refinements, 2);
-    let finished = refinement.refine_to(8);
+    assert_eq!(decided(refinement.refine_to(2)), &first);
+    let finished = decided(refinement.refine_to(8));
     assert_eq!(
         finished,
-        RepresentedRootRefinement::new(&source).refine_to(8)
+        decided(decided(RepresentedRootRefinement::new(&source)).refine_to(8))
     );
     assert_selects_root_of(finished, &cbrt(2), CBRT2);
     assert_eq!(
@@ -364,23 +372,23 @@ fn partial_budget_preserves_the_last_completed_refinement() {
 fn incremental_refinement_finds_exact_dyadic_roots_and_handles_endpoint_roots() {
     // 4x^2 - 1 has the root 1/2, the first bisection midpoint of [0, 1].
     let half = root(&[-1, 0, 4], int(0), int(1));
-    let mut refinement = RepresentedRootRefinement::new(&half);
-    let refined = refinement.refine_to(4).clone();
+    let mut refinement = decided(RepresentedRootRefinement::new(&half));
+    let refined = decided(refinement.refine_to(4)).clone();
     assert_selects(&refined, &q(1, 2));
     assert_equal(refined.exact_point_witness().unwrap(), &q(1, 2));
     // Refining an exact point leaves it unchanged.
-    assert_eq!(refinement.refine_to(8), &refined);
+    assert_eq!(decided(refinement.refine_to(8)), &refined);
 
     // x - 2 on [1, 2] owns its root at the included upper endpoint, so the
     // endpoint signs are not opposite and the Sturm refinement is used.
     let endpoint = root(&[-2, 1], int(1), int(2));
-    let mut refinement = RepresentedRootRefinement::new(&endpoint);
-    assert_selects(refinement.refine_to(4), &int(2));
+    let mut refinement = decided(RepresentedRootRefinement::new(&endpoint));
+    assert_selects(decided(refinement.refine_to(4)), &int(2));
 
     // (2x - 3)^2 has equal endpoint signs on [1, 2].
     let double = root(&[9, -12, 4], int(1), int(2));
-    let mut refinement = RepresentedRootRefinement::new(&double);
-    let refined = refinement.refine_to(4).clone();
+    let mut refinement = decided(RepresentedRootRefinement::new(&double));
+    let refined = decided(refinement.refine_to(4)).clone();
     assert_exact_zero(&Real::eval_poly(&refined.polynomial_coefficients, &q(3, 2)));
     assert_encloses(
         &RealInterval {
@@ -428,7 +436,7 @@ fn dense_tensor_intervals_enclose_the_value_at_the_selected_tuple() {
     // Enclosures follow the supplied isolators as they narrow.
     let refined = sources
         .iter()
-        .map(|source| refined_represented_root(source, 24))
+        .map(|source| decided(refine_source_bounds(source, 24)))
         .collect::<Vec<_>>();
     let narrow = dense_tensor_interval(&xy_plus_one(), &refined).unwrap();
     assert_encloses(&narrow, &value);
@@ -588,7 +596,7 @@ fn two_square_root_intervals_enclose_every_radical_term() {
     .unwrap();
     assert_encloses(&interval, &value);
 
-    let refined = [refined_represented_root(&sources[0], 20)];
+    let refined = [decided(refine_source_bounds(&sources[0], 20))];
     let witnesses = [None];
     let rounded = dense_two_positive_square_root_interval_with_coefficient_precision(
         &expression,
@@ -2503,5 +2511,30 @@ fn selected_relations_replay_identity_and_preserve_denial() {
             represented_affine_relation(&stale, other),
             Classification::Uncertain(UncertaintyReason::Unsupported)
         );
+    }
+}
+
+/// Each advance on the cubic compares its staged bracket before
+/// publication. Smaller requests reuse the last completed selection.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn refinement_publication_trace() {
+    use hyperreal::dispatch_trace as trace;
+    let source = cbrt2();
+    let mut owner = decided(RepresentedRootRefinement::new(&source));
+    for (steps, advances) in [(0, 0), (2, 1), (4, 1), (8, 1), (4, 0), (16, 1)] {
+        trace::reset();
+        let selection = trace::with_recording(|| decided(owner.refine_to(steps)).clone());
+        let snapshot = trace::take_trace();
+        assert_eq!(
+            snapshot.path_count("hypersolve", "represented-root-refinement", "advance"),
+            advances
+        );
+        assert_eq!(
+            snapshot.path_count("rational", "comparison", "dyadic-borrowed-digits"),
+            advances
+        );
+        assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+        assert_selects_root_of(&selection, &cbrt(2), CBRT2);
     }
 }

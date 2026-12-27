@@ -2244,7 +2244,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
 
     /// Enclose an admitted branch at the requested isolation depth. Reuse
     /// coordinate isolators or projective bounds where available, otherwise
-    /// evaluate both numerators over the same source intervals.
+    /// evaluate both numerators over the same source intervals. A refused
+    /// represented coordinate stops before the box is assembled.
     pub(in crate::bezier_offset) fn contact_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -2254,14 +2255,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             let Ok(data) = self.represented_oblique_contact(contact) else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
-            let [x, y] = data
-                .point
-                .each_ref()
-                .map(|coordinate| refined_represented_root(coordinate, refinement_steps));
-            return Classification::Decided(Aabb2::new_unchecked(
-                Point2::new(x.interval.lower, y.interval.lower),
-                Point2::new(x.interval.upper, y.interval.upper),
-            ));
+            let [x, y] = &data.point;
+            return represented_point_bounds_refined(x, y, refinement_steps);
         }
         if let Some(system) = self.recursive_quadratic_line_system() {
             return system.contact_bounds_refined(contact, refinement_steps);
@@ -2329,13 +2324,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 }
                 Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
             };
-            let [x, y] = point
-                .each_ref()
-                .map(|coordinate| refined_represented_root(coordinate, refinement_steps));
-            return Classification::Decided(Aabb2::new_unchecked(
-                Point2::new(x.interval.lower, y.interval.lower),
-                Point2::new(x.interval.upper, y.interval.upper),
-            ));
+            let [x, y] = &point;
+            return represented_point_bounds_refined(x, y, refinement_steps);
         }
         if let Some(system) = self.recursive_quadratic_line_system() {
             let Ok(contact) = system.contact(contact.branch) else {

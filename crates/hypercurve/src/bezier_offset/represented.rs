@@ -57,8 +57,8 @@ pub(super) fn represented_contact_point(
 /// Enclose a point in the Cartesian product of its two coordinate isolators.
 /// Replay local evidence, then request optional strict refinement. The original
 /// certified bounds suffice when refinement makes no progress within the admitted work.
-/// A reached work limit stops the query. If a refinement row cannot be
-/// reserved, the optional refinement helper keeps the previous enclosure.
+/// Denied work or storage on either axis stops the query before
+/// publishing a Cartesian box.
 pub(super) fn represented_point_bounds_refined(
     x: &AlgebraicRootRepresentation,
     y: &AlgebraicRootRepresentation,
@@ -70,8 +70,8 @@ pub(super) fn represented_point_bounds_refined(
     if !x.has_valid_local_evidence() || !y.has_valid_local_evidence() {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
-    let x = refined_represented_root(x, refinement_steps);
-    let y = refined_represented_root(y, refinement_steps);
+    let x = decided!(refine_source_bounds(x, refinement_steps));
+    let y = decided!(refine_source_bounds(y, refinement_steps));
     decided!(crate::policy::classification_after_work(
         Classification::Decided(())
     ));
@@ -464,7 +464,7 @@ pub(super) fn represented_circle_dot_cross_from_exact_radial(
 /// sign from a one-sided enclosure or zero from an exact zero box. Invalid
 /// local evidence and inconclusive bounds decline the filter. A reached shared
 /// work limit terminates the query, including when the old box still encloses the root.
-/// Optional refinement can reuse the original box after a storage refusal.
+/// A refused coordinate copy stops before testing the enclosure.
 pub(super) fn represented_exact_radial_linear_sign(
     frame: &BezierRepresentedSelectedRadialCircleFrame2,
     x_scale: &Real,
@@ -484,8 +484,14 @@ pub(super) fn represented_exact_radial_linear_sign(
     let x_scale = x_scale * &frame.signed_radius;
     let y_scale = y_scale * &frame.signed_radius;
     for refinement_steps in [0, 2, 4, 8] {
-        let x = refined_represented_root(&frame.unit_radial[0], refinement_steps);
-        let y = refined_represented_root(&frame.unit_radial[1], refinement_steps);
+        let x = decided!(refine_source_bounds(
+            &frame.unit_radial[0],
+            refinement_steps
+        ));
+        let y = decided!(refine_source_bounds(
+            &frame.unit_radial[1],
+            refinement_steps
+        ));
         decided!(crate::policy::classification_after_work(
             Classification::Decided(())
         ));

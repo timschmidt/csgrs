@@ -1697,19 +1697,26 @@ impl BezierAlgebraicChord2 {
         let interval_cross = |first: &BezierRecursiveQuadraticProjectivePoint2,
                               second: &BezierRecursiveQuadraticProjectivePoint2,
                               refinement_steps| {
-            let first_x = first.x.interval(refinement_steps)?;
-            let first_y = first.y.interval(refinement_steps)?;
-            let second_x = second.x.interval(refinement_steps)?;
-            let second_y = second.y.interval(refinement_steps)?;
-            first_x.multiply(&second_y).and_then(|positive| {
-                first_y
-                    .multiply(&second_x)
-                    .map(|negative| positive.subtract(&negative))
-            })
+            let first_x = first.x.interval(refinement_steps, None)?;
+            let first_y = first.y.interval(refinement_steps, None)?;
+            let second_x = second.x.interval(refinement_steps, None)?;
+            let second_y = second.y.interval(refinement_steps, None)?;
+            first_x
+                .multiply(&second_y)
+                .and_then(|positive| {
+                    first_y
+                        .multiply(&second_x)
+                        .map(|negative| positive.subtract(&negative))
+                })
+                .ok_or(UncertaintyReason::Unsupported)
         };
         let mut terminal_refined = false;
         for &refinement_steps in schedule {
-            if let Some(cross) = interval_cross(&first, &second, refinement_steps) {
+            if let Some(cross) = require_projection(optional_enclosure(interval_cross(
+                &first,
+                &second,
+                refinement_steps,
+            )))? {
                 terminal_refined |= refinement_steps == 512;
                 if let Some(sign) = dense_strict_interval_sign(&cross) {
                     return Ok(Some(orient(sign)));
@@ -1797,7 +1804,8 @@ impl BezierAlgebraicChord2 {
             &[0, 8, 128, 512, 1024, 1664, 2560, 4096]
         };
         for &refinement_steps in refinement_schedule {
-            if let Some(interval) = cross.interval(refinement_steps)
+            if let Some(interval) =
+                require_projection(optional_enclosure(cross.interval(refinement_steps, None)))?
                 && let Some(sign) = dense_strict_interval_sign(&interval)
             {
                 #[cfg(test)]
@@ -1907,14 +1915,14 @@ impl BezierAlgebraicChord2 {
             &[0, 8, 128, 256, 512]
         };
         for &refinement_steps in schedule {
-            let interval = |value: &BezierRecursiveQuadraticProjectivePoint2| {
-                Some([
-                    value.x.interval(refinement_steps)?,
-                    value.y.interval(refinement_steps)?,
-                    value.denominator.interval(refinement_steps)?,
-                ])
-            };
-            let (Some(line), Some(point)) = (interval(&line), interval(&point)) else {
+            let (Some(line), Some(point)) = (
+                require_projection(optional_enclosure(
+                    line.homogeneous_intervals(refinement_steps),
+                ))?,
+                require_projection(optional_enclosure(
+                    point.homogeneous_intervals(refinement_steps),
+                ))?,
+            ) else {
                 continue;
             };
             let incidence = line[0]
@@ -1967,8 +1975,9 @@ impl BezierAlgebraicChord2 {
                 return Ok(Some(crate::classify::LineSide::On));
             }
             for refinement_steps in [0, 8, 128, 512] {
-                if let Some(interval) = incidence.interval(refinement_steps)
-                    && let Some(sign) = dense_strict_interval_sign(&interval)
+                if let Some(interval) = require_projection(optional_enclosure(
+                    incidence.interval(refinement_steps, None),
+                ))? && let Some(sign) = dense_strict_interval_sign(&interval)
                 {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(

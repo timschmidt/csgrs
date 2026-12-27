@@ -687,24 +687,6 @@ pub fn dense_tensor_interval(
     dense_tensor_interval_with_coefficient_precision(polynomial, sources, None)
 }
 
-/// Refine a selected root using strict polynomial interval refinement.
-///
-/// A zero step request, an existing exact witness, or exhausted work returns
-/// a clone of the input. A refused reservation or inconclusive proof also
-/// leaves the bounds unchanged. A new interval is published only after successful
-/// refinement and structural validation. For status and work counts consult
-/// [`refine_isolated_univariate_polynomial_interval`]. To distinguish
-/// work or storage refusal from unchanged bounds use [`refine_source_bounds`].
-pub fn refined_represented_root(
-    source: &AlgebraicRootRepresentation,
-    refinement_steps: usize,
-) -> AlgebraicRootRepresentation {
-    match refine_source_bounds(source, refinement_steps) {
-        Classification::Decided(bounds) => bounds,
-        Classification::Uncertain(_) => source.clone(),
-    }
-}
-
 /// Tighten an upstream singleton isolator by at most `refinement_steps`
 /// strict bisections. Keep its defining row, identity and selectors.
 /// Zero steps, a point witness or inconclusive refinement preserve the
@@ -2672,18 +2654,30 @@ pub struct RepresentedRootRefinement {
 }
 
 impl RepresentedRootRefinement {
-    /// Starts refinement from `root`'s current isolating interval.
-    pub fn new(root: &AlgebraicRootRepresentation) -> Self {
-        Self {
-            root: root.clone(),
+    /// Copy the supplied selection and its evidence for private refinement.
+    /// An exhausted scope or refused equation or diagnostic buffer prevents
+    /// construction. The caller still owns the original isolation proof.
+    pub fn new(root: &AlgebraicRootRepresentation) -> Classification<Self> {
+        refine_source_bounds(root, 0).map(|root| Self {
+            root,
             completed_steps: 0,
-        }
+        })
     }
 
-    /// Request the remaining subdivisions needed to reach a cumulative
-    /// target. An exact point can finish earlier. An unchanged selection can be
-    /// retried at the same target, including under a larger work budget.
-    pub fn refine_to(&mut self, target_steps: usize) -> &AlgebraicRootRepresentation {
+    /// Request only the subdivisions beyond the last completed target.
+    /// A smaller request reuses the tightest bracket. A point may finish
+    /// early and an inconclusive proof may leave the selection unchanged.
+    ///
+    /// Denied work or storage leaves the last published selection and
+    /// target intact. Retry in a fresh scope to resume from that bracket.
+    /// The target counts bisections, without bounding scalar work or memory.
+    pub fn refine_to(
+        &mut self,
+        target_steps: usize,
+    ) -> Classification<&AlgebraicRootRepresentation> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
         let additional_steps = target_steps.saturating_sub(self.completed_steps);
         if additional_steps != 0 {
             #[cfg(feature = "dispatch-trace")]
@@ -2692,15 +2686,25 @@ impl RepresentedRootRefinement {
                 "represented-root-refinement",
                 "advance",
             );
-            let refined =
+            if let Some(interval) =
                 refine_root_by_sign_change(&self.root, additional_steps, self.completed_steps != 0)
-                    .unwrap_or_else(|| refined_represented_root(&self.root, additional_steps));
-            if refined != self.root {
-                self.root = refined;
-                self.completed_steps = target_steps;
+            {
+                if crate::work_budget::exhaustion().is_some() {
+                    return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+                }
+                if interval != self.root.interval {
+                    self.root.interval = interval;
+                    self.completed_steps = target_steps;
+                }
+            } else {
+                let refined = crate::decided!(refine_source_bounds(&self.root, additional_steps));
+                if refined != self.root {
+                    self.root = refined;
+                    self.completed_steps = target_steps;
+                }
             }
         }
-        &self.root
+        Classification::Decided(&self.root)
     }
 }
 
@@ -2709,13 +2713,15 @@ impl RepresentedRootRefinement {
 /// of an isolating interval still isolates the same root, so the retained
 /// validation stays authoritative. Returns `None` when the endpoint signs are
 /// not certified opposites, a split sign is undecided, or a refinement unit is unavailable.
+/// Stage only the interval. The owner keeps its equation and checks the
+/// work receipt before publication or a general refinement attempt.
 /// On the first advance, replay the supplied payload before transporting its
 /// upstream isolation proof. Later advances use this owner's private refined clone.
 fn refine_root_by_sign_change(
     root: &AlgebraicRootRepresentation,
     steps: usize,
     already_refined: bool,
-) -> Option<AlgebraicRootRepresentation> {
+) -> Option<IsolatedRootInterval> {
     if root.interval.exact_root.is_some() || (!already_refined && !root.has_valid_local_evidence())
     {
         return None;
@@ -2728,19 +2734,17 @@ fn refine_root_by_sign_change(
     if lower_sign == RealSign::Zero || upper_sign == RealSign::Zero || lower_sign == upper_sign {
         return None;
     }
-    let mut refined = root.clone();
     for _ in 0..steps {
         crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).ok()?;
         let midpoint = scalar_in_open_interval(&lower, &upper);
         match strict_real_sign(&Real::eval_poly(polynomial, &midpoint))? {
             RealSign::Zero => {
-                refined.interval = IsolatedRootInterval {
+                return Some(IsolatedRootInterval {
                     lower: midpoint.clone(),
                     upper: midpoint.clone(),
                     exact_root: Some(midpoint),
                     distinct_root_count: 1,
-                };
-                return Some(refined);
+                });
             }
             sign if sign == lower_sign => {
                 lower = midpoint;
@@ -2749,9 +2753,12 @@ fn refine_root_by_sign_change(
             _ => upper = midpoint,
         }
     }
-    refined.interval.lower = lower;
-    refined.interval.upper = upper;
-    Some(refined)
+    Some(IsolatedRootInterval {
+        lower,
+        upper,
+        exact_root: None,
+        distinct_root_count: 1,
+    })
 }
 
 /// A scalar strictly inside `(lower, upper)`, preferring a short dyadic

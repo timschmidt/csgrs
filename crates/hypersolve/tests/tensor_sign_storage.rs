@@ -1516,8 +1516,8 @@ fn refused_comparison_stops_before_second_root() {
             IsolatedRootRefinementStatus::StorageUnavailable
         );
         assert!(report.right_refinements.is_empty());
-        assert_eq!(report.refined_left, left);
-        assert_eq!(report.refined_right, right);
+        assert_eq!(report.refined_left.as_ref(), &left);
+        assert_eq!(report.refined_right.as_ref(), &right);
         assert_eq!(run().comparison.ordering, Some(std::cmp::Ordering::Less));
     }
 }
@@ -2088,8 +2088,8 @@ fn refused_shared_root_comparison() {
         assert_eq!(report.refinement.refinement_rounds, 0);
         assert!(report.refinement.left_refinements.is_empty());
         assert!(report.refinement.right_refinements.is_empty());
-        assert_eq!(report.refinement.refined_left, left);
-        assert_eq!(report.refinement.refined_right, right);
+        assert_eq!(report.refinement.refined_left.as_ref(), &left);
+        assert_eq!(report.refinement.refined_right.as_ref(), &right);
         assert!(report.difference.is_none());
         let retry = run();
         assert_eq!(retry.comparison.status, Status::Compared);
@@ -2134,8 +2134,8 @@ fn refused_translation_proof() {
             report.refinement.comparison.status,
             Status::OverlappingIntervals
         );
-        assert_eq!(report.refinement.refined_left, left);
-        assert_eq!(report.refinement.refined_right, right);
+        assert_eq!(report.refinement.refined_left.as_ref(), &left);
+        assert_eq!(report.refinement.refined_right.as_ref(), &right);
     }
     let retry = run();
     assert_eq!(retry.comparison.ordering, Some(std::cmp::Ordering::Less));
@@ -7508,4 +7508,195 @@ fn root_order_supplied_box_refusal() {
     assert_eq!(sign(), Classification::Decided(Some(RealSign::Positive)));
     assert_eq!(projected(), Classification::Decided(RealSign::Zero));
     assert_eq!(nonzero(), Classification::Decided(RealSign::Positive));
+}
+
+/// The even root of (8x³−1)² cannot use opposite endpoint signs.
+/// A refused equation must stop both owner construction and Sturm
+/// fallback. A retry still finds the exact half with its provenance.
+#[test]
+fn refinement_owner_refusal() {
+    use hypersolve::RepresentedRootRefinement;
+    let mut source = support::root(&[1, 0, 0, -16, 0, 0, 64], (-1).into(), 1.into());
+    source.constraint_index = 7;
+    source.interval_index = 3;
+    let new = || RepresentedRootRefinement::new(&source);
+    assert_eq!(
+        support::uncertain(refuse_row::<Real, _>(7, new)),
+        UncertaintyReason::StorageUnavailable
+    );
+    let mut owner = support::decided(new());
+    assert_eq!(
+        support::uncertain(refuse_row::<Real, _>(7, || owner.refine_to(8))),
+        UncertaintyReason::StorageUnavailable
+    );
+    assert_eq!(support::decided(owner.refine_to(0)), &source);
+    let root = support::decided(owner.refine_to(8));
+    assert_eq!(root.polynomial_coefficients, source.polynomial_coefficients);
+    assert_eq!(root.constraint_index, 7);
+    assert_eq!(root.interval_index, 3);
+    assert_eq!(root.exact_point_witness(), Some(&support::q(1, 2)));
+    support::assert_selects(root, &support::q(1, 2));
+}
+
+/// On a cubic without a retained witness, refusal of a tuple, cache,
+/// private equation or result copy must stop even a constant sign.
+/// Check both shared and caller-supplied axes before a fresh retry.
+#[test]
+fn refinement_field_refusal() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, RepresentedRootRefinement,
+        recursive_quadratic_field::RecursiveQuadraticField,
+    };
+    let sources = [support::cbrt2()];
+    let unit = support::constant(1, Real::one());
+    let field = RecursiveQuadraticField::base(sources.to_vec(), unit.clone(), unit).unwrap();
+    let (base, _) = field.base_and_extension_path();
+    assert!(base.source_real_witnesses[0].is_none());
+    let one = field.constant(Real::one()).unwrap();
+    let unavailable = UncertaintyReason::StorageUnavailable;
+    let sign = || one.bounded_interval_sign(8..=8);
+    assert_eq!(
+        refuse_row::<AlgebraicRootRepresentation, _>(1, sign),
+        Classification::Uncertain(unavailable)
+    );
+    assert_eq!(
+        refuse_row::<Option<RepresentedRootRefinement>, _>(1, sign),
+        Classification::Uncertain(unavailable)
+    );
+    assert_eq!(
+        refuse_matching_row::<Real, _>(4, 1, sign),
+        Classification::Uncertain(unavailable)
+    );
+    assert_eq!(base.source_box(0).unwrap(), sources);
+    assert_eq!(
+        refuse_row::<Real, _>(4, || one.interval(8, None)).unwrap_err(),
+        unavailable
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(4, || one.bounded_or_exact_real_witness_sign()),
+        Classification::Uncertain(unavailable)
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(4, || one.sign_with_nonzero_certificate().unwrap()),
+        Classification::Uncertain(unavailable)
+    );
+    for witnesses in [false, true] {
+        let supplied =
+            || one.sign_over_progressively_refined_source_box(&sources, 8..=8, witnesses);
+        for skip in [0, 1] {
+            assert_eq!(
+                refuse_matching_row::<Real, _>(4, skip, supplied),
+                Classification::Uncertain(unavailable)
+            );
+        }
+        assert_eq!(
+            supplied(),
+            Classification::Decided(Some(RealSign::Positive))
+        );
+    }
+    let nonzero = || {
+        one.sign_with_nonzero_certificate_over_source_box(&sources)
+            .unwrap()
+    };
+    for skip in [0, 1] {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(4, skip, nonzero),
+            Classification::Uncertain(unavailable)
+        );
+    }
+    assert_eq!(nonzero(), Classification::Decided(RealSign::Positive));
+    assert_eq!(sign(), Classification::Decided(Some(RealSign::Positive)));
+    let refined = base.source_box(0).unwrap();
+    assert_ne!(refined, sources);
+    support::assert_selects_root_of(&refined[0], &support::cbrt(2), &[-2, 0, 0, 1]);
+    assert_eq!(base.source_box(8).unwrap(), refined);
+}
+
+/// Ordering identical cubics borrows both rows. For overlapping
+/// ∛2 and √2, refuse either the first history or the first retained
+/// equation. Neither refusal can decide the order or start the right side.
+#[test]
+fn refinement_report_refusal() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus as Status, IsolatedRootRefinementReport,
+        compare_algebraic_root_representations_by_difference,
+        compare_algebraic_root_representations_with_refinement,
+    };
+    use std::borrow::Cow;
+    let left = support::cbrt2();
+    let right = sqrt2();
+    let identical =
+        compare_algebraic_root_representations_by_difference(&left, &left, Default::default());
+    assert_eq!(
+        identical.comparison.ordering,
+        Some(std::cmp::Ordering::Equal)
+    );
+    assert!(
+        matches!(identical.refinement.refined_left, Cow::Borrowed(root) if std::ptr::eq(root,&left))
+    );
+    assert!(
+        matches!(identical.refinement.refined_right, Cow::Borrowed(root) if std::ptr::eq(root,&left))
+    );
+    let run = || {
+        compare_algebraic_root_representations_with_refinement(&left, &right, Default::default())
+    };
+    let history = refuse_row::<IsolatedRootRefinementReport, _>(4, run);
+    assert!(history.left_refinements.is_empty());
+    let copy = refuse_row_from_end::<Real, _>(4, 0, run);
+    assert_eq!(copy.left_refinements.len(), 1);
+    for stopped in [history, copy] {
+        assert_eq!(stopped.comparison.status, Status::StorageUnavailable);
+        assert_eq!(stopped.comparison.ordering, None);
+        assert!(stopped.right_refinements.is_empty());
+        assert_eq!(stopped.refined_left.as_ref(), &left);
+        assert_eq!(stopped.refined_right.as_ref(), &right);
+    }
+    let complete = run();
+    assert_eq!(complete.comparison.ordering, Some(std::cmp::Ordering::Less));
+    assert!(matches!(complete.refined_left, Cow::Owned(_)));
+    support::assert_selects_root_of(&complete.refined_left, &support::cbrt(2), &[-2, 0, 0, 1]);
+}
+
+/// A selected positive square root over a cubic base uses the base
+/// quotient to enclose its numerator. Refusing that tuple must stop
+/// before a remainder proof or a policy retry can replace the sign.
+#[test]
+fn refinement_selected_refusal() {
+    use hypersolve::{
+        AlgebraicRootRepresentation,
+        recursive_quadratic_field::{RecursiveQuadraticField, RecursiveQuadraticProjectiveScalar},
+        selected_polynomial_field::SelectedPolynomialField,
+    };
+    let unit = support::constant(1, Real::one());
+    let field = RecursiveQuadraticField::base(vec![support::cbrt2()], unit.clone(), unit).unwrap();
+    let one = field.constant(Real::one()).unwrap();
+    let scalar = RecursiveQuadraticProjectiveScalar {
+        numerator: one.clone(),
+        denominator: one,
+    };
+    for skip in [0, 1] {
+        assert_eq!(
+            refuse_matching_row::<AlgebraicRootRepresentation, _>(1, skip, || scalar.interval(8))
+                .unwrap_err(),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    support::assert_encloses(&scalar.interval(8).unwrap(), &Real::one());
+    let base = SelectedPolynomialField::from_recursive(field);
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let row = ints(&[-2, 0, 1])
+            .into_iter()
+            .map(|n| base.constant(n).unwrap())
+            .collect();
+        let extension = support::decided(base.select(row, 1.into(), 2.into(), &policy).unwrap());
+        let root = extension.generator().unwrap();
+        let sign = || root.sign(&policy).unwrap();
+        assert_eq!(
+            refuse_row::<AlgebraicRootRepresentation, _>(1, sign),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(sign(), Classification::Decided(RealSign::Positive));
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
 }

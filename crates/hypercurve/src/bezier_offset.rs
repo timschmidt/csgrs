@@ -132,13 +132,12 @@ use hypersolve::represented_root::{
     dense_positive_square_root_interval, dense_positive_square_root_sum_sign,
     dense_strict_interval_sign, dense_tensor_interval_with_coefficient_precision,
     dense_two_positive_square_root_interval, dense_two_positive_square_root_sum_sign,
-    positive_root_sum_sign_from_components, refined_represented_root,
-    represented_affine_coordinate, represented_affine_relation, represented_dense_value_refined,
-    represented_order, represented_order_to_real, represented_policy_sign,
-    represented_projective_line_intersection, represented_quarter_turns, represented_ratio,
-    represented_tensor_coordinates, represented_tensor_nested_ratio, represented_tensor_ratio,
-    represented_univariate_coordinate, represented_vector_dot_cross,
-    same_positive_root_sheet_signs,
+    positive_root_sum_sign_from_components, refine_source_bounds, represented_affine_coordinate,
+    represented_affine_relation, represented_dense_value_refined, represented_order,
+    represented_order_to_real, represented_policy_sign, represented_projective_line_intersection,
+    represented_quarter_turns, represented_ratio, represented_tensor_coordinates,
+    represented_tensor_nested_ratio, represented_tensor_ratio, represented_univariate_coordinate,
+    represented_vector_dot_cross, same_positive_root_sheet_signs,
 };
 use hypersolve::tensor_support::{
     bivariate_dense_tensor, bivariate_tensor_with_output_axis,
@@ -3103,8 +3102,8 @@ fn represented_biaffine_ratio(
     let mut last_reason = UncertaintyReason::Predicate;
     for refinement_steps in [0_usize, 4, 8, 16, 32, 64, 128, 256, 512] {
         decided!(crate::policy::decided_after_work(()));
-        let x = refined_represented_root(x, refinement_steps);
-        let y = refined_represented_root(y, refinement_steps);
+        let x = decided!(refine_source_bounds(x, refinement_steps));
+        let y = decided!(refine_source_bounds(y, refinement_steps));
         let (Some(numerator), Some(denominator)) = (
             affine_interval(&x, &y, numerator),
             affine_interval(&x, &y, denominator),
@@ -8704,6 +8703,16 @@ impl BezierDirectPairRadialParallelFastPath2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         self.expression_sign(&expression, target_parameter, policy)
+    }
+}
+
+/// A missing field enclosure permits another proof or a finer box.
+/// A work or storage failure must reach the caller before any fallback.
+fn optional_enclosure<T>(bounds: Result<T, UncertaintyReason>) -> Classification<Option<T>> {
+    match bounds {
+        Ok(bounds) => crate::policy::decided_after_work(Some(bounds)),
+        Err(UncertaintyReason::Unsupported) => crate::policy::decided_after_work(None),
+        Err(reason) => Classification::Uncertain(reason),
     }
 }
 

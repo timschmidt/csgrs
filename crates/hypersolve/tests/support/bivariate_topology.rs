@@ -221,9 +221,10 @@ pub fn complete_interior_loop_and_empty_fibers() {
         vec![0, 2, 0]
     );
     for (event, x) in topology.events().iter().zip([-2, -1, 1, 2]) {
+        let expected = AlgebraicRootRepresentation::from_exact_value(&Real::from(x)).unwrap();
         let comparison = hypersolve::compare_algebraic_root_representations_by_difference(
             event.parameter(),
-            &AlgebraicRootRepresentation::from_exact_value(&Real::from(x)).unwrap(),
+            &expected,
             hypersolve::AlgebraicRootRefinementComparisonConfig {
                 policy: STRICT,
                 ..Default::default()

@@ -888,15 +888,22 @@ impl BezierRecursiveMonotoneParameter2 {
             .iter()
             .all(RecursiveQuadraticValue::is_structurally_zero)
         {
-            let conjugate_is_separated = [(0_usize, -128_i32), (8, -256), (32, -512)]
-                .into_iter()
-                .any(|(steps, precision)| {
-                    matches!(
-                        self.system
-                            .conjugate_incidence_interval_sign(&interval, steps, precision),
-                        Some(RealSign::Positive | RealSign::Negative)
-                    )
-                });
+            let mut conjugate_is_separated = false;
+            for (steps, precision) in [(0_usize, -128_i32), (8, -256), (32, -512)] {
+                if matches!(
+                    decided!(
+                        optional_enclosure(
+                            self.system
+                                .conjugate_incidence_interval_sign(&interval, steps, precision)
+                        ),
+                        Ok
+                    ),
+                    Some(RealSign::Positive | RealSign::Negative)
+                ) {
+                    conjugate_is_separated = true;
+                    break;
+                }
+            }
             if !conjugate_is_separated {
                 return Ok(crate::policy::decided_after_work(None));
             }
@@ -1838,14 +1845,17 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                     }
                     Classification::Uncertain(_) => break,
                 };
-                if let Some(sign) = recursive_quadratic_polynomial_interval(
-                    coefficients,
-                    &RealInterval {
-                        lower: refined.data.lower.clone(),
-                        upper: refined.data.upper.clone(),
-                    },
-                    64,
-                    -64,
+                if let Some(sign) = decided!(
+                    optional_enclosure(recursive_quadratic_polynomial_interval(
+                        coefficients,
+                        &RealInterval {
+                            lower: refined.data.lower.clone(),
+                            upper: refined.data.upper.clone(),
+                        },
+                        64,
+                        -64,
+                    )),
+                    Ok
                 )
                 .as_ref()
                 .and_then(dense_strict_interval_sign)
@@ -1918,11 +1928,14 @@ impl BezierRecursivePolynomialParameterAuthority2 {
             };
             let coefficient_steps = refinement_steps.saturating_add(64);
             let coefficient_bits = coefficient_steps.max(64).min(i32::MAX as usize) as i32;
-            if let Some(sign) = recursive_quadratic_polynomial_interval(
-                coefficients,
-                &target,
-                coefficient_steps,
-                -coefficient_bits,
+            if let Some(sign) = decided!(
+                optional_enclosure(recursive_quadratic_polynomial_interval(
+                    coefficients,
+                    &target,
+                    coefficient_steps,
+                    -coefficient_bits,
+                )),
+                Ok
             )
             .as_ref()
             .and_then(dense_strict_interval_sign)
@@ -2821,25 +2834,28 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
     /// interval without adjoining that parameter to the coefficient field.
     /// This is deliberately a sufficient predicate: dependency inflation may
     /// decline, but every returned interval remains exact.
+    /// A missing product gives `Unsupported`. Preserve source failures
+    /// before testing the authored sheet or its conjugate.
     pub(super) fn polynomial_interval_on_real_interval(
         &self,
         coefficients: &[RecursiveQuadraticValue],
         parameter: &RealInterval,
         refinement_steps: usize,
         coefficient_precision: i32,
-    ) -> Option<RealInterval> {
+    ) -> Result<RealInterval, UncertaintyReason> {
         let mut value = RealInterval {
             lower: Real::zero(),
             upper: Real::zero(),
         };
         for coefficient in coefficients.iter().rev() {
-            let coefficient = coefficient.interval_with_coefficient_precision(
-                refinement_steps,
-                Some(coefficient_precision),
-            )?;
-            value = value.multiply(parameter)?.add(&coefficient);
+            let coefficient =
+                coefficient.interval(refinement_steps, Some(coefficient_precision))?;
+            value = value
+                .multiply(parameter)
+                .ok_or(UncertaintyReason::Unsupported)?
+                .add(&coefficient);
         }
-        Some(value)
+        Ok(value)
     }
 
     /// Request one refinement per selected coefficient source and bound each
@@ -2898,7 +2914,7 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         parameter: &RealInterval,
         refinement_steps: usize,
         coefficient_precision: i32,
-    ) -> Option<RealInterval> {
+    ) -> Result<RealInterval, UncertaintyReason> {
         let rational = self.polynomial_interval_on_real_interval(
             &self.incidence.rational,
             parameter,
@@ -2918,23 +2934,28 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
                 refinement_steps,
                 coefficient_precision,
             )?
-            .nonnegative_square_root(Some(coefficient_precision))?;
+            .nonnegative_square_root(Some(coefficient_precision))
+            .ok_or(UncertaintyReason::Unsupported)?;
         if speed.strict_nonzero_sign() != Some(RealSign::Positive) {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
-        radical.multiply(&speed).map(|term| rational.add(&term))
+        radical
+            .multiply(&speed)
+            .map(|term| rational.add(&term))
+            .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Signs the conjugate sheet `a - b*sqrt(S)` of the incidence over a
     /// target parameter interval, with the same enclosures as the authored
     /// sheet. A strict sign proves the squared incidence has no conjugate
-    /// root in the interval.
+    /// root in the interval. Failure to separate gives `Unsupported`.
+    /// Work and storage failures stop the schedule.
     pub(super) fn conjugate_incidence_interval_sign(
         &self,
         parameter: &RealInterval,
         refinement_steps: usize,
         coefficient_precision: i32,
-    ) -> Option<RealSign> {
+    ) -> Result<RealSign, UncertaintyReason> {
         let rational = self.polynomial_interval_on_real_interval(
             &self.incidence.rational,
             parameter,
@@ -2954,11 +2975,13 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
                 refinement_steps,
                 coefficient_precision,
             )?
-            .nonnegative_square_root(Some(coefficient_precision))?;
+            .nonnegative_square_root(Some(coefficient_precision))
+            .ok_or(UncertaintyReason::Unsupported)?;
         let conjugate = radical
             .multiply(&speed)
-            .map(|radical| rational.subtract(&radical))?;
-        dense_strict_interval_sign(&conjugate)
+            .map(|radical| rational.subtract(&radical))
+            .ok_or(UncertaintyReason::Unsupported)?;
+        dense_strict_interval_sign(&conjugate).ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Orient the unsquared numerator by a nonzero homogeneous weight.
@@ -2972,9 +2995,11 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         refinement_steps: usize,
         coefficient_precision: i32,
     ) -> Classification<Option<RealSign>> {
-        let Some(incidence) =
-            self.incidence_interval(parameter, refinement_steps, coefficient_precision)
-        else {
+        let Some(incidence) = decided!(optional_enclosure(self.incidence_interval(
+            parameter,
+            refinement_steps,
+            coefficient_precision
+        ))) else {
             return Classification::Uncertain(UncertaintyReason::Predicate);
         };
         let sign = dense_strict_interval_sign(&incidence);
@@ -2991,16 +3016,16 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         {
             return Classification::Uncertain(UncertaintyReason::Predicate);
         }
-        let Some(weight_sign @ (RealSign::Positive | RealSign::Negative)) = self
-            .polynomial_interval_on_real_interval(
+        let Some(weight_sign @ (RealSign::Positive | RealSign::Negative)) = decided!(
+            optional_enclosure(self.polynomial_interval_on_real_interval(
                 &self.source_weight,
                 parameter,
                 refinement_steps,
                 coefficient_precision,
-            )
-            .as_ref()
-            .and_then(dense_strict_interval_sign)
-        else {
+            ))
+        )
+        .as_ref()
+        .and_then(dense_strict_interval_sign) else {
             return Classification::Uncertain(UncertaintyReason::Boundary);
         };
         crate::policy::decided_after_work(sign.map(|sign| product_sign(sign, weight_sign)))
@@ -3395,19 +3420,15 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             Axis2::Y => &endpoint.y,
         };
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128] {
-            let endpoint_interval =
-                endpoint_numerator
-                    .interval(refinement_steps)
-                    .and_then(|numerator| {
-                        endpoint
-                            .denominator
-                            .interval(refinement_steps)
-                            .and_then(|denominator| numerator.divide(&denominator))
-                    });
-            let Some(endpoint_interval) = decided!(
-                classification_after_work(Classification::Decided(endpoint_interval)),
-                Ok
-            ) else {
+            let endpoint_interval = endpoint_numerator
+                .interval(refinement_steps, None)
+                .and_then(|numerator| {
+                    numerator
+                        .divide(&endpoint.denominator.interval(refinement_steps, None)?)
+                        .ok_or(UncertaintyReason::Unsupported)
+                });
+            let Some(endpoint_interval) = decided!(optional_enclosure(endpoint_interval), Ok)
+            else {
                 continue;
             };
             if compare_reals(&source_interval.upper, &endpoint_interval.lower, strict)
@@ -3802,7 +3823,9 @@ impl BezierRecursiveProjectiveParameter2 {
         }
         let mut refinement_steps = 0_usize;
         loop {
-            if let Some(interval) = scalar.interval(refinement_steps) {
+            if let Some(interval) =
+                decided!(optional_enclosure(scalar.interval(refinement_steps)), Ok)
+            {
                 return Ok(Classification::Decided(Self {
                     data: Arc::new(BezierRecursiveProjectiveParameterData2 {
                         projection: Arc::default(),
@@ -4376,7 +4399,8 @@ impl BezierRecursiveProjectiveParameter2 {
         let scalar = self
             .projective_scalar()
             .expect("a non-monotone recursive parameter owns a projective scalar");
-        let Some(interval) = scalar.interval(refinement_steps) else {
+        let Some(interval) = decided!(optional_enclosure(scalar.interval(refinement_steps)), Ok)
+        else {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         };
         // The scalar's recursively projected interval may be coarser than
@@ -6011,6 +6035,20 @@ impl BezierRecursiveQuadraticParallelExpression2 {
 }
 
 impl BezierRecursiveQuadraticProjectivePoint2 {
+    /// Enclose homogeneous x, y and weight in order for a determinant.
+    /// Stop on the first unavailable component. A missing enclosure
+    /// permits refinement. A resource refusal stops the predicate.
+    pub(in crate::bezier_offset) fn homogeneous_intervals(
+        &self,
+        steps: usize,
+    ) -> Result<[RealInterval; 3], UncertaintyReason> {
+        Ok([
+            self.x.interval(steps, None)?,
+            self.y.interval(steps, None)?,
+            self.denominator.interval(steps, None)?,
+        ])
+    }
+
     /// Reuses the selected generators' scalar witnesses without projecting
     /// independent coordinate roots. The point already owns the nonzero
     /// denominator certificate; its original field remains authoritative.
@@ -6372,13 +6410,17 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             }
             let coordinate_interval =
                 |numerator: &RecursiveQuadraticValue, denominator: &RecursiveQuadraticValue| {
-                    numerator
-                        .interval(refinement_steps)?
-                        .divide(&denominator.interval(refinement_steps)?)
+                    optional_enclosure(numerator.interval(refinement_steps, None).and_then(
+                        |bounds| {
+                            bounds
+                                .divide(&denominator.interval(refinement_steps, None)?)
+                                .ok_or(UncertaintyReason::Unsupported)
+                        },
+                    ))
                 };
             let (Some(first), Some(second)) = (
-                coordinate_interval(first, &self.denominator),
-                coordinate_interval(second, &other.denominator),
+                decided!(coordinate_interval(first, &self.denominator), Ok),
+                decided!(coordinate_interval(second, &other.denominator), Ok),
             ) else {
                 continue;
             };
@@ -6547,9 +6589,11 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             return Classification::Decided(bounds);
         }
         let (Some(x), Some(y), Some(denominator)) = (
-            self.x.interval(refinement_steps),
-            self.y.interval(refinement_steps),
-            self.denominator.interval(refinement_steps),
+            decided!(optional_enclosure(self.x.interval(refinement_steps, None))),
+            decided!(optional_enclosure(self.y.interval(refinement_steps, None))),
+            decided!(optional_enclosure(
+                self.denominator.interval(refinement_steps, None)
+            )),
         ) else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };

@@ -720,7 +720,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 };
                 if unit_covers_range {
-                    source_sign = recursive_quadratic_open_unit_bernstein_sign(&cross);
+                    source_sign = decided!(recursive_quadratic_open_unit_bernstein_sign(&cross),Ok);
                 }
                 recursive_cross = Some((field, cross));
             }
@@ -1129,29 +1129,30 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     upper: upper.clone(),
                 };
                 let polynomial_sign = |polynomial: &[RecursiveQuadraticValue]| {
-                    [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512]
-                        .into_iter()
-                        .find_map(|source_steps| {
-                            let coefficient_bits =
-                                source_steps.saturating_add(64).min(i32::MAX as usize) as i32;
-                            recursive_quadratic_polynomial_interval(
+                    for source_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
+                        let coefficient_bits =
+                            source_steps.saturating_add(64).min(i32::MAX as usize) as i32;
+                        let interval =
+                            decided!(optional_enclosure(recursive_quadratic_polynomial_interval(
                                 polynomial,
                                 &target,
                                 source_steps,
-                                -coefficient_bits,
-                            )
-                            .as_ref()
-                            .and_then(dense_strict_interval_sign)
-                        })
+                                -coefficient_bits
+                            )));
+                        if let Some(sign) = interval.as_ref().and_then(dense_strict_interval_sign) {
+                            return Classification::Decided(Some(sign));
+                        }
+                    }
+                    Classification::Decided(None)
                 };
                 let mut coordinate_signs = [None; 2];
                 if let (Some(numerators), Some(radical_sign)) = (
                     eliminated_coordinate_numerators.as_ref(),
-                    polynomial_sign(&clipping_system.incidence.radical)
+                    decided!(polynomial_sign(&clipping_system.incidence.radical), Ok)
                         .filter(|sign| *sign != RealSign::Zero),
                 ) {
                     for (sign, numerator) in coordinate_signs.iter_mut().zip(numerators) {
-                        *sign = polynomial_sign(numerator).map(|numerator_sign| {
+                        *sign = decided!(polynomial_sign(numerator), Ok).map(|numerator_sign| {
                             product_sign(product_sign(numerator_sign, radical_sign), weight_sign)
                         });
                     }
@@ -1163,12 +1164,15 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     for source_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
                         let coefficient_bits =
                             source_steps.saturating_add(64).min(i32::MAX as usize) as i32;
-                        *sign = recursive_quadratic_parallel_expression_interval(
-                            difference,
-                            false,
-                            &target,
-                            source_steps,
-                            -coefficient_bits,
+                        *sign = decided!(
+                            optional_enclosure(recursive_quadratic_parallel_expression_interval(
+                                difference,
+                                false,
+                                &target,
+                                source_steps,
+                                -coefficient_bits,
+                            )),
+                            Ok
                         )
                         .as_ref()
                         .and_then(dense_strict_interval_sign)

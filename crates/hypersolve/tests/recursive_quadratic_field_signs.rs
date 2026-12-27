@@ -82,13 +82,8 @@ fn tower_enclosures_cover_the_closed_form_at_three_refinement_depths() {
         .unwrap();
     let expected = real(-2) * Tower::first_closed_form() + real(3) * Tower::second_closed_form();
     for steps in [0, 4, 32] {
-        assert_encloses(&value.interval(steps).unwrap(), &expected);
-        assert_encloses(
-            &value
-                .interval_with_coefficient_precision(steps, Some(-64))
-                .unwrap(),
-            &expected,
-        );
+        assert_encloses(&value.interval(steps, None).unwrap(), &expected);
+        assert_encloses(&value.interval(steps, Some(-64)).unwrap(), &expected);
     }
     // Over a witnessed tuple the retained replay is an exact point.
     let point = value
@@ -121,8 +116,8 @@ fn intervals_over_unwitnessed_axes_refine_and_shrink() {
     .unwrap();
     let c = cube_root_two_real();
     let expected = &c + real(3) * root_of(2) - sqrt(c.clone());
-    let coarse = value.interval(0).unwrap();
-    let fine = value.interval(64).unwrap();
+    let coarse = value.interval(0, None).unwrap();
+    let fine = value.interval(64, None).unwrap();
     assert_encloses(&coarse, &expected);
     assert_encloses(&fine, &expected);
     assert_real_lt(
@@ -149,7 +144,7 @@ fn intervals_over_unwitnessed_axes_refine_and_shrink() {
     );
     // The tuple caches its refinement; its debug form names its axes.
     let base = base_arc(&field);
-    let refined = base.source_box(8);
+    let refined = base.source_box(8).unwrap();
     assert_eq!(refined.len(), 1);
     assert_encloses(
         &hypersolve::RealInterval {
@@ -170,9 +165,14 @@ fn intervals_over_unwitnessed_axes_refine_and_shrink() {
         constant_tensor(1, real(1)),
     )
     .unwrap();
-    let sources = base_arc(&witnessed).source_box(4);
+    let sources = base_arc(&witnessed).source_box(4).unwrap();
     assert_real_eq(sources[0].exact_point_witness().unwrap(), &root_of(2));
-    assert!(base_arc(&quadratic_base(2, 3)).source_box(4).is_empty());
+    assert!(
+        base_arc(&quadratic_base(2, 3))
+            .source_box(4)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// A negative extension radicand blocks the generator enclosure while a constant in the same tower remains real.
@@ -183,7 +183,10 @@ fn intervals_decline_imaginary_extension_radicands() {
     let base = quadratic_base(2, 3);
     let imaginary = base.extension(int_value(&base, [-1, 0, 0, 0])).unwrap();
     let root = generator(&imaginary);
-    assert!(root.interval(4).is_none());
+    assert!(matches!(
+        root.interval(4, None),
+        Err(hypersolve::classification::UncertaintyReason::Unsupported)
+    ));
     assert_eq!(
         root.sign_with_nonzero_certificate().unwrap(),
         Classification::Uncertain(UncertaintyReason::Unsupported)
@@ -194,7 +197,11 @@ fn intervals_decline_imaginary_extension_radicands() {
     );
     // The rational part alone still has an enclosure.
     assert_encloses(
-        &imaginary.constant(real(4)).unwrap().interval(4).unwrap(),
+        &imaginary
+            .constant(real(4))
+            .unwrap()
+            .interval(4, None)
+            .unwrap(),
         &real(4),
     );
 }
@@ -223,7 +230,7 @@ fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     );
     assert_eq!(
         above.bounded_or_exact_real_witness_sign(),
-        Some(RealSign::Positive)
+        Classification::Decided(Some(RealSign::Positive))
     );
     // c - 13/10 < 0.
     let below = cube(&field)
@@ -235,7 +242,7 @@ fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     );
     assert_eq!(
         below.bounded_or_exact_real_witness_sign(),
-        Some(RealSign::Negative)
+        Classification::Decided(Some(RealSign::Negative))
     );
     // The unused source axis cancels, exposing the exact zero witness.
     let zero = hidden_zero(&field_with_dependent_speeds());
@@ -255,7 +262,7 @@ fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     );
     assert_eq!(
         stored.bounded_or_exact_real_witness_sign(),
-        Some(RealSign::Zero)
+        Classification::Decided(Some(RealSign::Zero))
     );
 }
 
@@ -277,7 +284,7 @@ fn exact_witness_signs_decide_zero_and_nonzero_values() {
     );
     assert_eq!(
         zero.bounded_or_exact_real_witness_sign(),
-        Some(RealSign::Zero)
+        Classification::Decided(Some(RealSign::Zero))
     );
     assert_sign(zero.sign(&TestContext::strict()), RealSign::Zero);
     let positive = int_value(&field, [0, 3, -1, 0]);

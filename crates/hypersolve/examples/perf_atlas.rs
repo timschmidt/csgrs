@@ -51,7 +51,7 @@ use hypersolve::{
     isolate_univariate_polynomial_expr_with_config,
     polynomial_has_one_distinct_root_in_open_interval, project_origin_onto_simplex,
     prove_univariate_nonnegativity, refine_isolated_univariate_polynomial_interval,
-    refined_represented_root, replay_sparse_linear_residuals, represent_univariate_algebraic_roots,
+    refine_source_bounds, replay_sparse_linear_residuals, represent_univariate_algebraic_roots,
     resultant_bivariate_polynomial_system, resultant_parametric_curve_intersection,
     resultant_trivariate_polynomial_univariate_constraint, resultant_univariate_polynomials,
     sign_at_selected_root, solve_damped_least_squares, solve_dense_linear_system_bareiss,
@@ -461,12 +461,18 @@ fn top_root(
 const REFINEMENT_STEPS: usize = 32;
 
 /// Request up to [`REFINEMENT_STEPS`] bisections of the largest real root.
-/// An exact point or an unsuccessful refinement retains the original representation.
+/// Fixed fixtures must complete setup. An exact point needs no bisection.
+/// Random inputs report isolation and refinement failures separately.
 fn refined_root(coefficients: Vec<Real>) -> AlgebraicRootRepresentation {
-    refined_represented_root(
+    match refine_source_bounds(
         &top_root(coefficients).expect("fixture has a real root"),
         REFINEMENT_STEPS,
-    )
+    ) {
+        hypersolve::classification::Classification::Decided(root) => root,
+        hypersolve::classification::Classification::Uncertain(reason) => {
+            panic!("fixture refinement failed: {reason:?}")
+        }
+    }
 }
 
 // --------------------------------------------------------- bivariate etc. ---
@@ -1490,7 +1496,14 @@ fn algebraic_numbers(atlas: &mut Atlas) {
                 let degree = rng.range(1, m as i64) as usize;
                 let mut p = dense_int(rng, degree, 8);
                 p[degree] = Real::one();
-                top_root(p).map(|r| refined_represented_root(&r, REFINEMENT_STEPS))
+                top_root(p)
+                    .map_err(|status| format!("{status:?}"))
+                    .and_then(|r| match refine_source_bounds(&r, REFINEMENT_STEPS) {
+                        hypersolve::classification::Classification::Decided(root) => Ok(root),
+                        hypersolve::classification::Classification::Uncertain(reason) => {
+                            Err(format!("refinement: {reason:?}"))
+                        }
+                    })
             };
             let op = if rng.coin() {
                 AlgebraicRootArithmeticOp::Add
@@ -1502,10 +1515,10 @@ fn algebraic_numbers(atlas: &mut Atlas) {
         |(left, right, op)| {
             let left = left
                 .as_ref()
-                .map_err(|s| format!("left operand setup: {s:?}"))?;
+                .map_err(|s| format!("left operand setup: {s}"))?;
             let right = right
                 .as_ref()
-                .map_err(|s| format!("right operand setup: {s:?}"))?;
+                .map_err(|s| format!("right operand setup: {s}"))?;
             completed(
                 arithmetic_algebraic_root_representations(left, Some(right), *op, POLICY).status,
                 &[

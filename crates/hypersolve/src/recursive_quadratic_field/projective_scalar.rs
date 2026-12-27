@@ -144,16 +144,18 @@ impl RecursiveQuadraticProjectiveScalar {
         }
     }
 
-    /// Enclose the quotient after the requested source refinements. Returns `None`
-    /// for unrelated fields, an unavailable bound, or a denominator interval
-    /// whose lower endpoint cannot be certified positive.
-    pub fn interval(&self, refinement_steps: usize) -> Option<RealInterval> {
+    /// Enclose the quotient after cumulative source refinement.
+    /// Unrelated fields, unavailable bounds and a denominator interval
+    /// without a certified positive lower bound give `Unsupported`.
+    /// A work or storage refusal on either component stops the quotient.
+    pub fn interval(&self, refinement_steps: usize) -> Result<RealInterval, UncertaintyReason> {
         if !self.shares_field() {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
         self.numerator
-            .interval(refinement_steps)?
-            .divide_by_positive(&self.denominator.interval(refinement_steps)?)
+            .interval(refinement_steps, None)?
+            .divide_by_positive(&self.denominator.interval(refinement_steps, None)?)
+            .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Return a scalar witness for a source-free positive-denominator quotient.
@@ -291,7 +293,11 @@ impl RecursiveQuadraticProjectiveScalar {
             8,
             512,
             "recursive-projective-scalar-image",
-            |_, refinement_steps, _| Classification::Decided(self.interval(refinement_steps)),
+            |_, refinement_steps, _| match self.interval(refinement_steps) {
+                Ok(interval) => Classification::Decided(Some(interval)),
+                Err(UncertaintyReason::Unsupported) => Classification::Decided(None),
+                Err(reason) => Classification::Uncertain(reason),
+            },
         )
         .map(|value| crate::compact_algebraic_root_low_degree_witness(&value).unwrap_or(value)))
     }

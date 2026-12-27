@@ -62946,6 +62946,90 @@ Local evidence branch `rustdoc-root-order-20261227` at
 `docs/evidence/2026-12-27-root-order`
 (102 files, 895,900 bytes, digest `58e5161f11509aa33d92b9658f389ae609f44af83f160f654859bb0edd626c4a`).
 
+## Root refinement and field enclosures (27 December 2026)
+
+Continuing [the comparison review](#selected-root-comparison-and-source-boxes-27-december-2026)
+on `ce3be9ccb36d9ec11ca4f7e30445d0dec9ec5354`, the owners are the
+Hypersolve selected root, field and filter layers and the Hypercurve
+offset consumers. P1, P4–P11, P14, P17–P20 and P35–P37 apply to
+admitted selections, repeated and simple roots, cumulative refinement,
+derived signs and recovery under work or storage denial.
+
+On (8x³ − 1)² in (−1, 1], refusing a seven-coefficient row gave
+`StorageUnavailable` in direct refinement. The cumulative owner
+returned the old selection at target eight. Retrying found 1/2.
+A new comparison control also reproduced a process abort copying
+a cubic equation after supplied admission (192 bytes here).
+The [migration](../MIGRATIONS.md#root-refinement-and-field-enclosures-2026-12-27)
+covers fallible refinement and enclosure calls, report lifetimes and
+optional signs. All 31 references to the old one-shot helper and
+16 references to the precision variant were removed from Rust sources.
+
+Reviewed the changed paths in `represented_root`, `algebraic`,
+`recursive_quadratic_field` and its projective scalar, and
+`selected_polynomial_field` and its filter. Sign bisection stages
+the interval. A completed step commits after comparison. Reports
+borrow unchanged operands and reserve new equation and history rows.
+Field boxes retain completed axis progress and publish complete tuples.
+Filter memo and coefficient reservations propagate refusal.
+Traced these outcomes through Bézier offset coordinates, recursive
+fields and quadratics, represented radial predicates, chord points,
+parallel, rational and tangent kernels, cusp parameters and pair and
+chord kernels. Optional guides, Bernstein and projective decisions
+must distinguish unavailable enclosures from failed work or storage.
+Reviewed the associated tests, bivariate support, difference fuzz
+caller and atlas example. The archived patch and path hashes delimit
+the edits. This review does not certify all scalar or graph allocations.
+
+Four solver and three curve refusal regressions cover ownership,
+report copies, field and filter rows, coordinates, components and
+projective evaluation. Added a publication trace test and strengthened
+work denial checks. The trace caught a missing rational comparison
+during staging. After correction, 24 optimized owner observations
+and 12 field observations matched the parent including brackets,
+requested signs, policy and dispatch counts. See the
+[tradeoff record](feature-tradeoffs.md#root-refinement-and-field-enclosures-27-december-2026).
+
+- Stable all-feature tests passed for 1,314 cases across 24 solver
+  targets, 401 optimized solver cases, 14 atlas tests and 48 doctests
+  across solver, curve and path. Optimized Hypercurve passed 711
+  selected tests with two pre-existing ignores. Hyperpath passed 21.
+  The manual driver stayed ignored. Running the independent-source
+  polynomial query separately still yielded `Uncertain(Unsupported)`
+  where the test requires `Decided(Zero)`.
+- Formatting and all-target all-feature Clippy passed for the affected
+  libraries (Hypersolve and Hypercurve). The difference fuzz target
+  checked. Hyperbrep, Hyperpath and csgrs checked with the same two
+  csgrs manifest dependency warnings as the parent. Rust 1.95 default
+  and WASI all-feature focused runs passed 36 tests each, with 17
+  and 19 supplemental root and storage checks respectively.
+- The three library inventories matched 23,440 declarations, 1,554
+  named re-exports, 409 authored trait implementation members and
+  6,970 fields. Checked derived methods, public and private links,
+  test configurations, atlas pages and targeted text on 25 private
+  and nine public pages. Expansion matched 4,588 documented tests across
+  17 expansions. Removing just eight new comments in scratch identified
+  those eight gaps. The other two profiles matched their own lists.
+- Repository checks passed 99 policy and inventory tests plus 11
+  registration tests. Scope found 100,867 literal docs among 102,646
+  declarations with 1,776 inner docs and three README inclusions,
+  plus 1,253 documented locals. Interval tests passed 13 cases.
+  Refreshed 16 touched owners from 296 to 297 lexical candidates.
+  Inventory counts remain separate from semantic review. Full CI was
+  waived for this session.
+
+Two follow-ups were reproduced in scratch. With sole ownership,
+replacing the selected cube root of two by the cube root of nine
+after eight refinements returned the new equation with the old
+disjoint interval at step zero on both revisions. The separate
+Bézier parameter owner also returns the original selection after
+a refused Sturm row under both policies and finds 1/2 on retry.
+
+Local evidence branch `rustdoc-root-refinement-20261227` at
+`2d0e29a822bb6e1e5715477d7a1cbb5e840f7bd1` retains
+`docs/evidence/2026-12-27-root-refinement`
+(118 files, 1,213,907 bytes, digest `250bdb8d744f51e4adab083f5c739510356b4e370529ebfef37a9dbdee64c6e6`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62960,13 +63044,12 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [selected root comparison](#selected-root-comparison-and-source-boxes-27-december-2026)
-through the reproduced refusal in `RepresentedRootRefinement::refine_to`.
-Audit the 89 method matches and 31 `refined_represented_root` references
-for fallbacks and unchecked copies, starting at the progressive field
-schedule. Check independent-source field joins separately. Exercise
-the isolated parameter row, exact linear witness lookup and retained
-evidence clones.
+Follow [root refinement](#root-refinement-and-field-enclosures-27-december-2026)
+through the reproduced stale base selection after mutation and the
+native Bézier refusal. Audit the 64 cumulative Bézier calls and six
+chord-bound calls. Check independent-source field joins separately.
+Exercise the isolated parameter row, exact linear witness lookup and
+retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

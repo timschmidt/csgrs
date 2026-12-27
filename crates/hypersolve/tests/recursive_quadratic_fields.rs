@@ -1340,7 +1340,10 @@ fn projective_witness_and_enclosure_check_the_public_pair() {
             numerator: field.constant(real(1)).unwrap(),
             denominator: denominator.unwrap(),
         };
-        assert!(scalar.interval(8).is_none());
+        assert!(matches!(
+            scalar.interval(8),
+            Err(hypersolve::classification::UncertaintyReason::Unsupported)
+        ));
         assert!(scalar.exact_real_value().is_none());
     }
 }

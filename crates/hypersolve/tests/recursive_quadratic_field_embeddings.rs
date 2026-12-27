@@ -273,12 +273,18 @@ fn foreign_embeddings_select_polynomial_and_constant_roots() {
             .unwrap()
             .is_structurally_zero()
     );
-    assert_encloses(&embedding.first_root.interval(16).unwrap(), &(real(1) + &c));
+    assert_encloses(
+        &embedding.first_root.interval(16, None).unwrap(),
+        &(real(1) + &c),
+    );
     assert_value(&embedding.second_root, &root_of(2));
     // sqrt(A) + sqrt(B) maps to (1 + c) + sqrt2.
     let value = axis_value(&source, &[real(0)], &[real(1)], &[real(1)], &[real(0)]).unwrap();
     let mapped = embedding.value(&value, &joined).unwrap();
-    assert_encloses(&mapped.interval(16).unwrap(), &(real(1) + &c + root_of(2)));
+    assert_encloses(
+        &mapped.interval(16, None).unwrap(),
+        &(real(1) + &c + root_of(2)),
+    );
 }
 
 /// Adjoin the square root of the cubic axis once and reuse it for a second speed with four times the radicand.
@@ -313,7 +319,10 @@ fn foreign_embeddings_adjoin_irrational_speed_roots_and_reuse_prior_ones() {
             .unwrap()
             .is_structurally_zero()
     );
-    assert_encloses(&first.interval(16).unwrap(), &sqrt(cube_root_two_real()));
+    assert_encloses(
+        &first.interval(16, None).unwrap(),
+        &sqrt(cube_root_two_real()),
+    );
 
     // A field that already holds sqrt(c) reuses its authored generator.
     let existing = target.extension(cube(&target)).unwrap();
@@ -898,7 +907,10 @@ fn projective_scalars_with_undecidable_denominators_stay_undecided() {
         );
         assert_eq!(policy.approximations(), 0);
     }
-    assert!(scalar.interval(4).is_none());
+    assert!(matches!(
+        scalar.interval(4),
+        Err(hypersolve::classification::UncertaintyReason::Unsupported)
+    ));
     assert!(scalar.exact_real_value().is_none());
 }
 
@@ -1069,7 +1081,7 @@ fn foreign_base_roots_select_the_positive_polynomial_sheet() {
             .is_structurally_zero()
     );
     assert_encloses(
-        &root.interval(16).unwrap(),
+        &root.interval(16, None).unwrap(),
         &(cube_root_two_real() - real(1)),
     );
     assert_sign(root.sign(&policy), RealSign::Positive);

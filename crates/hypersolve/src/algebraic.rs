@@ -8,6 +8,7 @@
 //! later predicates or candidate replay decide how that evidence may be
 //! consumed.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::TryReserveError;
 
@@ -110,13 +111,13 @@ impl Default for AlgebraicRootRefinementComparisonConfig {
 
 /// Overlap-aware comparison report for represented algebraic roots.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AlgebraicRootRefinementComparisonReport {
+pub struct AlgebraicRootRefinementComparisonReport<'a> {
     /// Final comparison after optional refinement.
     pub comparison: AlgebraicRootComparisonReport,
-    /// Last left representation considered by the comparison.
-    pub refined_left: AlgebraicRootRepresentation,
-    /// Last right representation considered by the comparison.
-    pub refined_right: AlgebraicRootRepresentation,
+    /// Last left selection. Borrow the original until a refinement needs its own bracket.
+    pub refined_left: Cow<'a, AlgebraicRootRepresentation>,
+    /// Last right selection. Borrow the original until a refinement needs its own bracket.
+    pub refined_right: Cow<'a, AlgebraicRootRepresentation>,
     /// Left-side attempts, including any failure that stopped refinement.
     pub left_refinements: Vec<IsolatedRootRefinementReport>,
     /// Right-side attempts, including any failure that stopped refinement.
@@ -127,11 +128,11 @@ pub struct AlgebraicRootRefinementComparisonReport {
 
 /// Difference-backed comparison report for constructed algebraic values.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AlgebraicRootDifferenceComparisonReport {
+pub struct AlgebraicRootDifferenceComparisonReport<'a> {
     /// First comparison pass, using direct interval order and configured
     /// source-root refinement. A stopped initial shared-root proof appears
     /// here with zero rounds. Later stops preserve the completed refinement pass.
-    pub refinement: AlgebraicRootRefinementComparisonReport,
+    pub refinement: AlgebraicRootRefinementComparisonReport<'a>,
     /// Arithmetic evidence for `left - right` when the refinement pass still
     /// left overlapping intervals.
     pub difference: Option<AlgebraicRootArithmeticReport>,
@@ -770,12 +771,14 @@ fn compare_admitted_algebraic_root_representations(
 /// a point and need no bisection. A direct solve or a midpoint can also
 /// produce a point during refinement. Each side retains its attempted reports.
 /// Reaching the round limit can leave `OverlappingIntervals`. A failed
-/// refinement returns `Undecided`, with its diagnostic in the operand report.
-pub fn compare_algebraic_root_representations_with_refinement(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
+/// geometric refinement gives `Undecided`. A refused history or selection
+/// copy gives `StorageUnavailable` and retains the earlier completed evidence.
+/// Unchanged operands borrow the inputs for the lifetime of the report.
+pub fn compare_algebraic_root_representations_with_refinement<'a>(
+    left: &'a AlgebraicRootRepresentation,
+    right: &'a AlgebraicRootRepresentation,
     mut config: AlgebraicRootRefinementComparisonConfig,
-) -> AlgebraicRootRefinementComparisonReport {
+) -> AlgebraicRootRefinementComparisonReport<'a> {
     config.policy = config.policy.certified_only();
     if let Err(status) = replay_root_comparison_inputs(left, right) {
         return algebraic_refinement_comparison_report(
@@ -787,8 +790,8 @@ pub fn compare_algebraic_root_representations_with_refinement(
                         .to_owned(),
                 ),
             ),
-            left.clone(),
-            right.clone(),
+            Cow::Borrowed(left),
+            Cow::Borrowed(right),
             Vec::new(),
             Vec::new(),
             0,
@@ -801,14 +804,14 @@ pub fn compare_algebraic_root_representations_with_refinement(
 /// Starting from the initial comparison, refine only while intervals overlap.
 /// Retain both final roots and the individual refinement reports up to the
 /// configured round limit. Point witnesses need no bisection.
-fn compare_admitted_algebraic_root_representations_with_refinement(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
+fn compare_admitted_algebraic_root_representations_with_refinement<'a>(
+    left: &'a AlgebraicRootRepresentation,
+    right: &'a AlgebraicRootRepresentation,
     config: AlgebraicRootRefinementComparisonConfig,
     mut comparison: AlgebraicRootComparisonReport,
-) -> AlgebraicRootRefinementComparisonReport {
-    let mut refined_left = left.clone();
-    let mut refined_right = right.clone();
+) -> AlgebraicRootRefinementComparisonReport<'a> {
+    let mut refined_left = Cow::Borrowed(left);
+    let mut refined_right = Cow::Borrowed(right);
     let mut left_refinements = Vec::new();
     let mut right_refinements = Vec::new();
     let mut refinement_rounds = 0;
@@ -834,56 +837,44 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
             max_interval_width: None,
             max_refinement_steps: config.steps_per_round,
         };
-        let left_progress = if left_starts_at_point || refined_left.exact_point_witness().is_some()
-        {
-            true
-        } else {
-            let left_refinement =
+        let advance = |root: &mut Cow<'_, AlgebraicRootRepresentation>,
+                       history: &mut Vec<IsolatedRootRefinementReport>,
+                       point: bool| {
+            if point || root.exact_point_witness().is_some() {
+                return Ok(true);
+            }
+            history.try_reserve(1).map_err(|_| ())?;
+            let attempt =
                 crate::root_isolation::refine_owned_isolated_univariate_polynomial_interval(
-                    &refined_left.polynomial_coefficients,
-                    &refined_left.interval,
+                    &root.polynomial_coefficients,
+                    &root.interval,
                     root_config.clone(),
                 );
-            let refused =
-                left_refinement.status == IsolatedRootRefinementStatus::StorageUnavailable;
-            let progress =
-                apply_refined_interval(&mut refined_left, &left_refinement, config.policy);
-            left_refinements.push(left_refinement);
-            if refused {
-                comparison = algebraic_comparison_report(
-                    AlgebraicRootComparisonStatus::StorageUnavailable,
-                    None,
-                    None,
-                );
-                break;
-            }
+            let progress = apply_refined_interval(root, &attempt, config.policy);
+            history.push(attempt);
             progress
         };
-        let right_progress =
-            if right_starts_at_point || refined_right.exact_point_witness().is_some() {
-                true
-            } else {
-                let right_refinement =
-                    crate::root_isolation::refine_owned_isolated_univariate_polynomial_interval(
-                        &refined_right.polynomial_coefficients,
-                        &refined_right.interval,
-                        root_config,
-                    );
-                let refused =
-                    right_refinement.status == IsolatedRootRefinementStatus::StorageUnavailable;
-                let progress =
-                    apply_refined_interval(&mut refined_right, &right_refinement, config.policy);
-                right_refinements.push(right_refinement);
-                if refused {
-                    comparison = algebraic_comparison_report(
-                        AlgebraicRootComparisonStatus::StorageUnavailable,
-                        None,
-                        None,
-                    );
-                    break;
-                }
-                progress
-            };
+        let progress = advance(
+            &mut refined_left,
+            &mut left_refinements,
+            left_starts_at_point,
+        )
+        .and_then(|left| {
+            advance(
+                &mut refined_right,
+                &mut right_refinements,
+                right_starts_at_point,
+            )
+            .map(|right| (left, right))
+        });
+        let Ok((left_progress, right_progress)) = progress else {
+            comparison = algebraic_comparison_report(
+                AlgebraicRootComparisonStatus::StorageUnavailable,
+                None,
+                None,
+            );
+            break;
+        };
 
         if !left_progress || !right_progress {
             comparison = algebraic_comparison_report(
@@ -946,12 +937,14 @@ fn shared_root_comparison(
 /// order and the optional arithmetic report for construction evidence.
 /// A refused shared-root or translation proof stops the attempt without
 /// an ordering or subtraction. Earlier refinement evidence survives.
-/// Report copies and arbitrary-precision arithmetic can still allocate.
-pub fn compare_algebraic_root_representations_by_difference(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
+/// Borrow original selections until a bracket changes. Refused history
+/// or equation storage stops the comparison. Diagnostic strings and
+/// arbitrary-precision arithmetic can still allocate.
+pub fn compare_algebraic_root_representations_by_difference<'a>(
+    left: &'a AlgebraicRootRepresentation,
+    right: &'a AlgebraicRootRepresentation,
     mut config: AlgebraicRootRefinementComparisonConfig,
-) -> AlgebraicRootDifferenceComparisonReport {
+) -> AlgebraicRootDifferenceComparisonReport<'a> {
     config.policy = config.policy.certified_only();
     if let Err(status) = replay_root_comparison_inputs(left, right) {
         let comparison = algebraic_comparison_report(
@@ -964,8 +957,8 @@ pub fn compare_algebraic_root_representations_by_difference(
         );
         let refinement = algebraic_refinement_comparison_report(
             comparison.clone(),
-            left.clone(),
-            right.clone(),
+            Cow::Borrowed(left),
+            Cow::Borrowed(right),
             Vec::new(),
             Vec::new(),
             0,
@@ -979,8 +972,8 @@ pub fn compare_algebraic_root_representations_by_difference(
     ) {
         let refinement = algebraic_refinement_comparison_report(
             direct.clone(),
-            left.clone(),
-            right.clone(),
+            Cow::Borrowed(left),
+            Cow::Borrowed(right),
             Vec::new(),
             Vec::new(),
             0,
@@ -992,8 +985,8 @@ pub fn compare_algebraic_root_representations_by_difference(
     if let Some(comparison) = shared_root_comparison(common_root) {
         let refinement = algebraic_refinement_comparison_report(
             comparison.clone(),
-            left.clone(),
-            right.clone(),
+            Cow::Borrowed(left),
+            Cow::Borrowed(right),
             Vec::new(),
             Vec::new(),
             0,
@@ -4250,23 +4243,36 @@ fn singleton_isolator_contains(
 }
 
 /// Install a successful refinement and validate its updated root payload before further comparison.
+/// A refused proof or copy returns an error before changing the selection.
+/// An ordinary failure to obtain valid interval evidence returns false.
 fn apply_refined_interval(
-    root: &mut AlgebraicRootRepresentation,
+    root: &mut Cow<'_, AlgebraicRootRepresentation>,
     refinement: &IsolatedRootRefinementReport,
     policy: PredicatePolicy,
-) -> bool {
+) -> Result<bool, ()> {
+    if refinement.status == IsolatedRootRefinementStatus::StorageUnavailable {
+        return Err(());
+    }
     if !matches!(
         refinement.status,
         IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
     ) {
-        return false;
+        return Ok(false);
     }
     let Some(interval) = &refinement.refined_interval else {
-        return false;
+        return Ok(false);
+    };
+    let root = match root {
+        Cow::Owned(root) => root,
+        Cow::Borrowed(original) => {
+            let copy = crate::represented_root::copy_represented_root(original).map_err(|_| ())?;
+            *root = Cow::Owned(copy);
+            root.to_mut()
+        }
     };
     root.interval = interval.clone();
     root.validation = validate_algebraic_root_representation(root, policy);
-    root.is_valid()
+    Ok(root.is_valid())
 }
 
 /// Compare the selected root with zero, replaying local evidence under
@@ -4357,11 +4363,11 @@ fn algebraic_comparison_report(
 }
 
 /// Retain the refinement history and optional difference construction underlying the final ordering.
-fn algebraic_difference_comparison_report(
+fn algebraic_difference_comparison_report<'a>(
     comparison: AlgebraicRootComparisonReport,
-    refinement: AlgebraicRootRefinementComparisonReport,
+    refinement: AlgebraicRootRefinementComparisonReport<'a>,
     difference: Option<AlgebraicRootArithmeticReport>,
-) -> AlgebraicRootDifferenceComparisonReport {
+) -> AlgebraicRootDifferenceComparisonReport<'a> {
     AlgebraicRootDifferenceComparisonReport {
         refinement,
         difference,
@@ -4370,14 +4376,14 @@ fn algebraic_difference_comparison_report(
 }
 
 /// Report both final selections, their per-operand refinement histories and the number of rounds.
-fn algebraic_refinement_comparison_report(
+fn algebraic_refinement_comparison_report<'a>(
     comparison: AlgebraicRootComparisonReport,
-    refined_left: AlgebraicRootRepresentation,
-    refined_right: AlgebraicRootRepresentation,
+    refined_left: Cow<'a, AlgebraicRootRepresentation>,
+    refined_right: Cow<'a, AlgebraicRootRepresentation>,
     left_refinements: Vec<IsolatedRootRefinementReport>,
     right_refinements: Vec<IsolatedRootRefinementReport>,
     refinement_rounds: usize,
-) -> AlgebraicRootRefinementComparisonReport {
+) -> AlgebraicRootRefinementComparisonReport<'a> {
     AlgebraicRootRefinementComparisonReport {
         comparison,
         refined_left,

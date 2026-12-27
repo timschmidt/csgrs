@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Root refinement and field enclosures (27 December 2026)
+
+**Keep for typed failure and proof reuse.** The
+[refinement review](rustdoc-audit.md#root-refinement-and-field-enclosures-27-december-2026)
+reproduced a lost equation refusal and an abort during comparison.
+Bisection stages only the changed interval. Comparison reports borrow
+unchanged inputs, extending the required input lifetime. New retained
+equations and histories require successful reservations. All 24 root
+and 12 field observations matched the parent on completed selections,
+signs where requested, policy observations and dispatch. These controls
+do not measure peak memory, timing or shipped size. Revisit when the
+native parameter owner and shared evidence caches are reviewed.
+
 ### Selected root comparison and source boxes (27 December 2026)
 
 **Keep for typed resource failure.** The

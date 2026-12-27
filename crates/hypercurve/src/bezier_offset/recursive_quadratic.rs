@@ -191,50 +191,66 @@ pub(super) fn recursive_quadratic_power_to_unit_bernstein(
 /// every Bernstein basis function is positive there.  Structural zeros are
 /// accepted at either endpoint, which is essential for adjacent carriers
 /// whose common endpoint may be a stationary support contact.
+/// Check the whole control row before resolving mixed signs. A refused
+/// control or sign table stops before projection.
 pub(super) fn recursive_quadratic_open_unit_bernstein_sign(
     polynomial: &[RecursiveQuadraticValue],
-) -> Option<RealSign> {
-    let signs = recursive_quadratic_power_to_unit_bernstein(polynomial)?
-        .into_iter()
-        .map(|control| control.bounded_or_exact_real_witness_sign())
-        .collect::<Vec<_>>();
+) -> Classification<Option<RealSign>> {
+    let Some(controls) = recursive_quadratic_power_to_unit_bernstein(polynomial) else {
+        return Classification::Decided(None);
+    };
+    let mut signs = decided!(crate::storage::workspace(controls.len()));
+    for control in controls {
+        signs.push(decided!(control.bounded_or_exact_real_witness_sign()));
+    }
     let mut retained = None;
     for sign in signs {
-        let sign = sign?;
+        let Some(sign) = sign else {
+            return Classification::Decided(None);
+        };
         match (retained, sign) {
             (None, RealSign::Positive | RealSign::Negative) => retained = Some(sign),
             (Some(expected), actual @ (RealSign::Positive | RealSign::Negative))
                 if expected != actual =>
             {
-                return None;
+                return Classification::Decided(None);
             }
             (_, RealSign::Zero) | (Some(_), _) => {}
         }
     }
-    retained
+    Classification::Decided(retained)
 }
 
 /// Certifies that a retained-field polynomial has no root anywhere in the
 /// closed unit interval. Endpoint controls must be strictly one-signed;
 /// interior zeros are harmless because the endpoint Bernstein basis
-/// functions remain positive throughout the open interval.
+/// functions remain positive throughout the open interval. Stop at the
+/// first missing sign, preserving any resource refusal.
 pub(super) fn recursive_quadratic_closed_unit_bernstein_sign(
     polynomial: &[RecursiveQuadraticValue],
-) -> Option<RealSign> {
-    let signs = recursive_quadratic_power_to_unit_bernstein(polynomial)?
-        .into_iter()
-        .map(|control| control.bounded_or_exact_real_witness_sign())
-        .collect::<Option<Vec<_>>>()?;
-    let sign = *signs.first()?;
+) -> Classification<Option<RealSign>> {
+    let Some(controls) = recursive_quadratic_power_to_unit_bernstein(polynomial) else {
+        return Classification::Decided(None);
+    };
+    let mut signs = decided!(crate::storage::workspace(controls.len()));
+    for control in controls {
+        let Some(sign) = decided!(control.bounded_or_exact_real_witness_sign()) else {
+            return Classification::Decided(None);
+        };
+        signs.push(sign);
+    }
+    let Some(&sign) = signs.first() else {
+        return Classification::Decided(None);
+    };
     if !matches!(sign, RealSign::Positive | RealSign::Negative)
         || signs.last() != Some(&sign)
         || signs
             .iter()
             .any(|control| *control != sign && *control != RealSign::Zero)
     {
-        return None;
+        return Classification::Decided(None);
     }
-    Some(sign)
+    Classification::Decided(Some(sign))
 }
 
 /// Lift real power coefficients as field constants. An empty input denotes the singleton zero
@@ -429,33 +445,34 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
 }
 
 /// Enclose a power polynomial by interval Horner evaluation over the target interval using the
-/// specified source refinement and coefficient precision.
+/// specified source refinement and coefficient precision. An unavailable
+/// product gives `Unsupported`. Coefficient refusals retain their reason.
 pub(super) fn recursive_quadratic_polynomial_interval(
     coefficients: &[RecursiveQuadraticValue],
     target: &RealInterval,
     source_steps: usize,
     coefficient_precision: i32,
-) -> Option<RealInterval> {
+) -> Result<RealInterval, UncertaintyReason> {
     let zero = Real::zero();
     let mut value = RealInterval {
         lower: zero.clone(),
         upper: zero,
     };
     for coefficient in coefficients.iter().rev() {
-        value = value.multiply(target)?.add(
-            &coefficient
-                .interval_with_coefficient_precision(source_steps, Some(coefficient_precision))?,
-        );
+        value = value
+            .multiply(target)
+            .ok_or(UncertaintyReason::Unsupported)?
+            .add(&coefficient.interval(source_steps, Some(coefficient_precision))?);
     }
-    Some(value)
+    Ok(value)
 }
 
 /// Try strict target refinements through 512 steps. At each level the callback receives 64
 /// additional source steps and a dyadic precision exponent. Return the first proved sign.
-/// Refused target storage stops the proof before any later refinement.
+/// Refused target storage or source refinement stops the proof before a later attempt.
 pub(super) fn recursive_quadratic_parameter_interval_sign(
     target_parameter: &BezierParameter2,
-    interval_value: impl Fn(&RealInterval, usize, i32) -> Option<RealInterval>,
+    interval_value: impl Fn(&RealInterval, usize, i32) -> Result<RealInterval, UncertaintyReason>,
 ) -> CurveResult<Option<RealSign>> {
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
@@ -468,9 +485,13 @@ pub(super) fn recursive_quadratic_parameter_interval_sign(
             lower: target.interval.lower,
             upper: target.interval.upper,
         };
-        if let Some(sign) = interval_value(&interval, source_steps, -coefficient_bits)
-            .as_ref()
-            .and_then(dense_strict_interval_sign)
+        if let Some(sign) = crate::policy::require_projection(optional_enclosure(interval_value(
+            &interval,
+            source_steps,
+            -coefficient_bits,
+        )))?
+        .as_ref()
+        .and_then(dense_strict_interval_sign)
         {
             return Ok(Some(sign));
         }
@@ -486,7 +507,7 @@ pub(super) fn recursive_quadratic_parallel_expression_interval(
     target: &RealInterval,
     source_steps: usize,
     coefficient_precision: i32,
-) -> Option<RealInterval> {
+) -> Result<RealInterval, UncertaintyReason> {
     let rational = recursive_quadratic_polynomial_interval(
         &expression.rational,
         target,
@@ -511,9 +532,14 @@ pub(super) fn recursive_quadratic_parallel_expression_interval(
             source_steps,
             coefficient_precision,
         )?
-        .nonnegative_square_root(Some(coefficient_precision))?
+        .nonnegative_square_root(Some(coefficient_precision))
+        .ok_or(UncertaintyReason::Unsupported)?
     };
-    Some(rational.add(&radical.multiply(&speed)?))
+    Ok(rational.add(
+        &radical
+            .multiply(&speed)
+            .ok_or(UncertaintyReason::Unsupported)?,
+    ))
 }
 
 /// Certifies authored-sheet incidence directly on the candidate box.
@@ -523,7 +549,7 @@ pub(super) fn recursive_quadratic_parallel_expression_interval(
 /// exactly one root of the complete norm projection, it must be the published
 /// parameter. A strictly nonzero enclosure rejects a conjugate candidate
 /// without constructing its field.
-/// Refused target storage stops the proof before any later refinement.
+/// Refused target storage or source refinement stops the proof before a later attempt.
 pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
     expression: &BezierRecursiveQuadraticParallelExpression2,
     unit_target_speed: bool,
@@ -542,15 +568,17 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
             upper: target.interval.upper.clone(),
         };
         let expression_interval = |target| {
-            recursive_quadratic_parallel_expression_interval(
-                expression,
-                unit_target_speed,
-                target,
-                source_steps,
-                coefficient_precision,
-            )
+            crate::policy::require_projection(optional_enclosure(
+                recursive_quadratic_parallel_expression_interval(
+                    expression,
+                    unit_target_speed,
+                    target,
+                    source_steps,
+                    coefficient_precision,
+                ),
+            ))
         };
-        match expression_interval(&interval)
+        match expression_interval(&interval)?
             .as_ref()
             .and_then(dense_strict_interval_sign)
         {
@@ -566,10 +594,10 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
             lower: target.interval.upper.clone(),
             upper: target.interval.upper,
         };
-        let lower_sign = expression_interval(&lower)
+        let lower_sign = expression_interval(&lower)?
             .as_ref()
             .and_then(dense_strict_interval_sign);
-        let upper_sign = expression_interval(&upper)
+        let upper_sign = expression_interval(&upper)?
             .as_ref()
             .and_then(dense_strict_interval_sign);
         if strict_signs_are_opposite(lower_sign, upper_sign) {
@@ -1516,12 +1544,13 @@ pub(super) struct BezierRecursiveQuadraticUnitCrossing2 {
 /// Try the endpoint sign witness for three ascending power coefficients.
 /// At most twelve midpoint signs tighten the bracket. An unavailable midpoint
 /// sign leaves the last certified bracket usable.
+/// Storage or work refusal stops even an optional midpoint query.
 pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
     field: &RecursiveQuadraticField,
     coefficients: &[RecursiveQuadraticValue],
-) -> Option<BezierRecursiveQuadraticUnitCrossing2> {
+) -> Classification<Option<BezierRecursiveQuadraticUnitCrossing2>> {
     let [constant, _, quadratic] = coefficients else {
-        return None;
+        return Classification::Decided(None);
     };
     let value_at = |parameter: &Real| {
         let parameter = field.constant(parameter.clone())?;
@@ -1531,7 +1560,7 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
         }
         Some(value)
     };
-    let start_sign = constant.bounded_or_exact_real_witness_sign();
+    let start_sign = decided!(constant.bounded_or_exact_real_witness_sign());
     #[cfg(test)]
     if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
         eprintln!(
@@ -1543,7 +1572,7 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
         if start_sign.is_none() {
             for (index, coefficient) in coefficients.iter().enumerate() {
                 let witness = coefficient.exact_real_value_with_retained_witnesses();
-                let interval = coefficient.interval_with_coefficient_precision(512, Some(-512));
+                let interval = coefficient.interval(512, Some(-512));
                 eprintln!(
                     "strict unit crossing coefficient={index} structural-zero={} stored-zero={} witness-value={:?} witness-zero={:?} witness-immediate={:?} witness-certified={:?} interval={:?}",
                     coefficient.is_structurally_zero(),
@@ -1562,9 +1591,13 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
             }
         }
     }
-    let start_sign = start_sign?;
-    let end_value = value_at(&Real::one())?;
-    let end_sign = end_value.bounded_or_exact_real_witness_sign();
+    let Some(start_sign) = start_sign else {
+        return Classification::Decided(None);
+    };
+    let Some(end_value) = value_at(&Real::one()) else {
+        return Classification::Decided(None);
+    };
+    let end_sign = decided!(end_value.bounded_or_exact_real_witness_sign());
     #[cfg(test)]
     if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
         eprintln!(
@@ -1574,7 +1607,9 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
                 .is_some(),
         );
     }
-    let end_sign = end_sign?;
+    let Some(end_sign) = end_sign else {
+        return Classification::Decided(None);
+    };
     if matches!(
         (start_sign, end_sign),
         (RealSign::Positive, RealSign::Negative) | (RealSign::Negative, RealSign::Positive)
@@ -1582,9 +1617,7 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
         // Keep the radical-formula fast path when the orientation is cheap,
         // but never let this optional representation choice dominate the
         // exact opposite-sign bracket authority.
-        let Classification::Decided(leading_sign) = quadratic.bounded_interval_sign(0..=16) else {
-            return None;
-        };
+        let leading_sign = decided!(quadratic.bounded_interval_sign(0..=16));
         let leading_sign = leading_sign.filter(|sign| *sign != RealSign::Zero);
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
@@ -1599,14 +1632,16 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
         // handful of low-degree retained-field interval signs and avoids a
         // later recursive norm for ordinary separated offset supports.
         for _refinement_index in 0..12 {
-            let midpoint = ((&lower + &upper) / Real::from(2_i8)).ok()?;
+            let Ok(midpoint) = (&lower + &upper) / Real::from(2_i8) else {
+                return Classification::Decided(None);
+            };
             let Some(midpoint_value) = value_at(&midpoint) else {
                 break;
             };
             let Some(midpoint_sign) = (if midpoint_value.is_structurally_zero() {
                 Some(RealSign::Zero)
             } else {
-                midpoint_value.bounded_or_exact_real_witness_sign()
+                decided!(midpoint_value.bounded_or_exact_real_witness_sign())
             }) else {
                 // This refinement is optional. The existing opposite-sign
                 // bracket still certifies the unique root of degree at most two.
@@ -1631,22 +1666,22 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
                 );
             }
         }
-        Some(BezierRecursiveQuadraticUnitCrossing2 {
+        Classification::Decided(Some(BezierRecursiveQuadraticUnitCrossing2 {
             start_sign,
             end_sign,
             leading_sign,
             lower,
             upper,
-        })
+        }))
     } else {
-        None
+        Classification::Decided(None)
     }
 }
 
 /// Solves one linear or quadratic polynomial directly in its retained
 /// recursive coefficient field. `None` declines the fast path when the active
-/// degree or a required STRICT sign cannot be certified; callers may then use
-/// their complete projection authority. Every returned denominator is
+/// degree or a required strict sign cannot be certified. Denied work and
+/// storage stop the query before projection. Every returned denominator is
 /// strictly positive and the roots are ordered by their authored real value.
 pub(super) fn recursive_quadratic_polynomial_projective_roots(
     field: &RecursiveQuadraticField,
@@ -1654,20 +1689,22 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
     strict_unit_crossing: Option<&BezierRecursiveQuadraticUnitCrossing2>,
     policy: &CurveContext,
 ) -> CurveResult<Option<Vec<RecursiveQuadraticProjectiveScalar>>> {
+    use crate::policy::{optional_predicate, require_projection};
     let strict = policy.strict_counterpart();
     match coefficients {
         [constant, linear] => {
-            let (numerator, denominator) = match linear.sign(&strict)? {
-                Classification::Decided(RealSign::Positive) => {
-                    (constant.scale(&Real::from(-1_i8)), Some(linear.clone()))
-                }
-                Classification::Decided(RealSign::Negative) => {
-                    (Some(constant.clone()), linear.scale(&Real::from(-1_i8)))
-                }
-                Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
-                    return Ok(None);
-                }
-            };
+            let (numerator, denominator) =
+                match require_projection(optional_predicate(linear.sign(&strict)?))? {
+                    Some(RealSign::Positive) => {
+                        (constant.scale(&Real::from(-1_i8)), Some(linear.clone()))
+                    }
+                    Some(RealSign::Negative) => {
+                        (Some(constant.clone()), linear.scale(&Real::from(-1_i8)))
+                    }
+                    Some(RealSign::Zero) | None => {
+                        return Ok(None);
+                    }
+                };
             let (Some(numerator), Some(denominator)) = (numerator, denominator) else {
                 return Ok(None);
             };
@@ -1693,21 +1730,18 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                             .is_some(),
                     );
                 }
-                match quadratic_sign {
-                    Classification::Decided(sign @ (RealSign::Positive | RealSign::Negative)) => {
-                        sign
-                    }
-                    Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
+                match require_projection(optional_predicate(quadratic_sign))? {
+                    Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
+                    Some(RealSign::Zero) | None => {
                         return Ok(None);
                     }
                 }
             };
             if strict_unit_crossing.is_none()
-                && constant.bounded_or_exact_real_witness_sign() == Some(RealSign::Zero)
-                && constant
-                    .add(linear)
-                    .and_then(|value| value.add(quadratic))
-                    .and_then(|value| value.bounded_or_exact_real_witness_sign())
+                && require_projection(constant.bounded_or_exact_real_witness_sign())?
+                    == Some(RealSign::Zero)
+                && let Some(end) = constant.add(linear).and_then(|value| value.add(quadratic))
+                && require_projection(end.bounded_or_exact_real_witness_sign())?
                     == Some(RealSign::Zero)
                 && let (Some(zero), Some(one)) =
                     (field.constant(Real::zero()), field.constant(Real::one()))
@@ -1758,9 +1792,9 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                             .is_some(),
                     );
                 }
-                match discriminant_sign {
-                    Classification::Decided(sign) => sign,
-                    Classification::Uncertain(_) => return Ok(None),
+                match require_projection(optional_predicate(discriminant_sign))? {
+                    Some(sign) => sign,
+                    None => return Ok(None),
                 }
             };
             if discriminant_sign == RealSign::Negative {
@@ -2033,7 +2067,13 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
 
     let unit_domain = matches!(domain, SelectedThirdAxisDomain2::Finite(range) if range == &CurveParameterRange2::unit());
     debug_assert!(strict_unit_crossing.is_none() || unit_domain);
-    if unit_domain && recursive_quadratic_closed_unit_bernstein_sign(&coefficients).is_some() {
+    if unit_domain
+        && decided!(
+            recursive_quadratic_closed_unit_bernstein_sign(&coefficients),
+            Ok
+        )
+        .is_some()
+    {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
@@ -2239,9 +2279,15 @@ pub(super) fn recursive_projective_polynomial_parameters(
     domain: SelectedThirdAxisDomain2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<CurveParameter2>>> {
-    let strict_unit_crossing = (matches!(domain, SelectedThirdAxisDomain2::Finite(range) if range == &CurveParameterRange2::unit()))
-        .then(|| recursive_quadratic_polynomial_strict_unit_crossing(field, &coefficients))
-        .flatten();
+    let strict_unit_crossing = if matches!(domain, SelectedThirdAxisDomain2::Finite(range) if range == &CurveParameterRange2::unit())
+    {
+        decided!(
+            recursive_quadratic_polynomial_strict_unit_crossing(field, &coefficients),
+            Ok
+        )
+    } else {
+        None
+    };
     recursive_projective_polynomial_parameters_with_crossing(
         field,
         coefficients,

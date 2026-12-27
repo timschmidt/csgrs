@@ -497,14 +497,17 @@ impl BezierAlgebraicChord2 {
             );
         }
         let unit_domain = range == &CurveParameterRange2::unit();
-        let strict_unit_crossing = unit_domain
-            .then(|| {
+        let strict_unit_crossing = if unit_domain {
+            decided!(
                 recursive_quadratic_polynomial_strict_unit_crossing(
                     &system.field,
-                    &system.incidence,
-                )
-            })
-            .flatten();
+                    &system.incidence
+                ),
+                Ok
+            )
+        } else {
+            None
+        };
         let mut certified_endpoint_roots = [false; 2];
         let (strict_unit_crossing, geometric_no_roots) = if !unit_domain
             || strict_unit_crossing.is_some()

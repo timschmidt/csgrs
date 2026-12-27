@@ -1193,17 +1193,16 @@ impl BezierAlgebraicChordPairPoint2 {
             if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
                 eprintln!("pair flat determinant stage=interval-{refinement_steps}-begin");
             }
-            let interval_line = |line: &BezierRecursiveQuadraticProjectivePoint2| {
-                Some([
-                    line.x.interval(refinement_steps)?,
-                    line.y.interval(refinement_steps)?,
-                    line.denominator.interval(refinement_steps)?,
-                ])
-            };
             let (Some(first_interval), Some(second_interval), Some(query_interval)) = (
-                interval_line(&first),
-                interval_line(&second),
-                interval_line(&query),
+                crate::policy::require_projection(optional_enclosure(
+                    first.homogeneous_intervals(refinement_steps),
+                ))?,
+                crate::policy::require_projection(optional_enclosure(
+                    second.homogeneous_intervals(refinement_steps),
+                ))?,
+                crate::policy::require_projection(optional_enclosure(
+                    query.homogeneous_intervals(refinement_steps),
+                ))?,
             ) else {
                 continue;
             };
@@ -4025,29 +4024,32 @@ impl BezierAlgebraicChordParallelPoint2 {
         })() else {
             return Ok(Classification::Decided(None));
         };
-        let retained_sign = retained.bounded_or_exact_real_witness_sign();
-        let radical_sign = real_sign(start.data.parallel.distance(), &CurveContext::STRICT)
-            .map(|sign| {
+        let retained_sign = decided!(retained.bounded_or_exact_real_witness_sign(), Ok);
+        let radical_sign =
+            real_sign(start.data.parallel.distance(), &CurveContext::STRICT).map(|sign| {
                 product_sign(
                     product_sign(sign, tangent_displacement_sign),
                     RealSign::Negative,
                 )
-            })
-            .or_else(|| radical.bounded_or_exact_real_witness_sign());
+            });
+        let radical_sign = match radical_sign {
+            Some(sign) => Some(sign),
+            None => decided!(radical.bounded_or_exact_real_witness_sign(), Ok),
+        };
         let tangent_dot_sign = match chord
             .retained_support()
             .retained_rational_tangent_dot_sign_to(&self.data.source, policy)
         {
-            Some(result) => match result? {
-                Classification::Decided(sign) => Some(sign),
-                Classification::Uncertain(_) => None,
-            },
+            Some(result) => decided!(optional_predicate(result?), Ok),
             None => None,
         };
         let constant_sign = tangent_dot_sign
             .zip(real_sign(&self.data.distance, &CurveContext::STRICT))
-            .map(|(tangent, distance)| product_sign(tangent, distance))
-            .or_else(|| constant.bounded_or_exact_real_witness_sign());
+            .map(|(tangent, distance)| product_sign(tangent, distance));
+        let constant_sign = match constant_sign {
+            Some(sign) => Some(sign),
+            None => decided!(constant.bounded_or_exact_real_witness_sign(), Ok),
+        };
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
             eprintln!(

@@ -4001,6 +4001,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// declines a displaced chord. Use the norm only to enumerate roots
     /// of P + √q R on the unit interval or the entire supporting line.
     /// Propagate inconclusive selections before clipping to the semicircle.
+    /// A binary64 guide may decline. Refused proof or guide workspaces
+    /// stop the query even when an older bracket remains available.
     fn project_displaced_chord_parameters(
         incidence_rational: &DenseTensorPolynomial,
         incidence_radical: &DenseTensorPolynomial,
@@ -4023,13 +4025,21 @@ impl BezierAlgebraicCuspSemicircle2 {
         let mut direct_candidate = None;
         if clip_to_finite_chord {
             let expression_sign = |parameter: &Real| {
-                let exact_parameter = AlgebraicRootRepresentation::from_exact_value(parameter)?;
+                let exact_parameter = decided!(
+                    coefficient_storage(AlgebraicRootRepresentation::from_exact_value(parameter)),
+                    Ok
+                );
+                let select = |steps| {
+                    let mut tuple =
+                        decided!(crate::storage::workspace(sources.len().saturating_add(1)));
+                    for source in sources {
+                        tuple.push(decided!(refine_source_bounds(source, steps)));
+                    }
+                    tuple.push(decided!(refine_source_bounds(&exact_parameter, 0)));
+                    Classification::Decided(tuple)
+                };
                 for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-                    let mut tuple = sources
-                        .iter()
-                        .map(|source| refined_represented_root(source, refinement_steps))
-                        .collect::<Vec<_>>();
-                    tuple.push(exact_parameter.clone());
+                    let tuple = decided!(select(refinement_steps), Ok);
                     let value = (|| {
                         let speed = dense_polynomial_value_interval(q, &tuple)?
                             .nonnegative_square_root(None)?;
@@ -4041,8 +4051,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         return Ok(Classification::Decided(sign));
                     }
                 }
-                let mut tuple = sources.to_vec();
-                tuple.push(exact_parameter);
+                let tuple = decided!(select(0), Ok);
                 dense_positive_square_root_sum_sign(
                     incidence_rational,
                     incidence_radical,
@@ -4084,90 +4093,118 @@ impl BezierAlgebraicCuspSemicircle2 {
                 // exact expression below before the interval can become
                 // construction evidence.
                 let approximate_last_axis_coefficients =
-                    |polynomial: &DenseTensorPolynomial| -> Option<Vec<f64>> {
+                    |polynomial: &DenseTensorPolynomial| -> Classification<Option<Vec<f64>>> {
                         let dimensions = polynomial.dimensions();
-                        let target_count = *dimensions.last()?;
-                        let source_values = sources
-                            .iter()
-                            .map(|source| refined_represented_root(source, 64))
-                            .map(|source| {
-                                Some(
-                                    (source.interval.lower.to_f64_lossy()?
-                                        + source.interval.upper.to_f64_lossy()?)
-                                        * 0.5,
-                                )
-                            })
-                            .collect::<Option<Vec<_>>>()?;
-                        let mut result = vec![0.0_f64; target_count];
+                        let Some(&target_count) = dimensions.last() else {
+                            return Classification::Decided(None);
+                        };
+                        let mut source_values = decided!(crate::storage::workspace(sources.len()));
+                        for source in sources {
+                            let source = decided!(refine_source_bounds(source, 64));
+                            let (Some(lower), Some(upper)) = (
+                                source.interval.lower.to_f64_lossy(),
+                                source.interval.upper.to_f64_lossy(),
+                            ) else {
+                                return Classification::Decided(None);
+                            };
+                            source_values.push((lower + upper) * 0.5);
+                        }
+                        let mut result = decided!(crate::storage::workspace(target_count));
+                        result.resize(target_count, 0.0_f64);
+                        let mut exponents = decided!(crate::storage::workspace(dimensions.len()));
+                        exponents.resize(dimensions.len(), 0_usize);
                         for (flat_index, coefficient) in
                             polynomial.coefficients().iter().enumerate()
                         {
                             let mut remaining = flat_index;
-                            let mut exponents = vec![0_usize; dimensions.len()];
                             for axis in (0..dimensions.len()).rev() {
                                 exponents[axis] = remaining % dimensions[axis];
                                 remaining /= dimensions[axis];
                             }
-                            let mut value = coefficient.to_f64_lossy()?;
+                            let Some(mut value) = coefficient.to_f64_lossy() else {
+                                return Classification::Decided(None);
+                            };
                             for (source, exponent) in
                                 source_values.iter().zip(&exponents[..sources.len()])
                             {
-                                value *= source.powi((*exponent).try_into().ok()?);
+                                let Ok(exponent) = i32::try_from(*exponent) else {
+                                    return Classification::Decided(None);
+                                };
+                                value *= source.powi(exponent);
                             }
                             result[exponents[sources.len()]] += value;
                         }
-                        result
-                            .iter()
-                            .all(|value| value.is_finite())
-                            .then_some(result)
+                        Classification::Decided(
+                            result
+                                .iter()
+                                .all(|value| value.is_finite())
+                                .then_some(result),
+                        )
                     };
-                let approximate = (|| {
-                    let rational = approximate_last_axis_coefficients(incidence_rational)?;
-                    let radical = approximate_last_axis_coefficients(incidence_radical)?;
-                    let speed_squared = approximate_last_axis_coefficients(q)?;
-                    let speed = speed_squared.first()?.sqrt();
-                    speed.is_finite().then_some(())?;
-                    let coefficient_count = rational.len().max(radical.len());
-                    let coefficients = (0..coefficient_count)
-                        .map(|index| {
-                            rational.get(index).copied().unwrap_or(0.0)
-                                + speed * radical.get(index).copied().unwrap_or(0.0)
-                        })
-                        .collect::<Vec<_>>();
-                    let evaluate = |parameter: f64| {
-                        coefficients
-                            .iter()
-                            .rev()
-                            .fold(0.0_f64, |value, coefficient| {
-                                value * parameter + coefficient
+                let approximate = (|| -> CurveResult<Option<f64>> {
+                    let Some(rational) = crate::policy::require_projection(
+                        approximate_last_axis_coefficients(incidence_rational),
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(radical) = crate::policy::require_projection(
+                        approximate_last_axis_coefficients(incidence_radical),
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(speed_squared) =
+                        crate::policy::require_projection(approximate_last_axis_coefficients(q))?
+                    else {
+                        return Ok(None);
+                    };
+                    Ok((|| {
+                        let speed = speed_squared.first()?.sqrt();
+                        speed.is_finite().then_some(())?;
+                        let coefficient_count = rational.len().max(radical.len());
+                        let coefficients = (0..coefficient_count)
+                            .map(|index| {
+                                rational.get(index).copied().unwrap_or(0.0)
+                                    + speed * radical.get(index).copied().unwrap_or(0.0)
                             })
-                    };
-                    let mut approximate_lower = 0.0_f64;
-                    let mut approximate_upper = 1.0_f64;
-                    let mut approximate_lower_value = evaluate(approximate_lower);
-                    let approximate_upper_value = evaluate(approximate_upper);
-                    (approximate_lower_value.is_finite()
-                        && approximate_upper_value.is_finite()
-                        && approximate_lower_value.signum() != approximate_upper_value.signum())
-                    .then_some(())?;
-                    for _ in 0..40 {
-                        let midpoint = (approximate_lower + approximate_upper) * 0.5;
-                        let value = evaluate(midpoint);
-                        value.is_finite().then_some(())?;
-                        if value == 0.0 {
-                            approximate_lower = midpoint;
-                            approximate_upper = midpoint;
-                            break;
+                            .collect::<Vec<_>>();
+                        let evaluate = |parameter: f64| {
+                            coefficients
+                                .iter()
+                                .rev()
+                                .fold(0.0_f64, |value, coefficient| {
+                                    value * parameter + coefficient
+                                })
+                        };
+                        let mut approximate_lower = 0.0_f64;
+                        let mut approximate_upper = 1.0_f64;
+                        let mut approximate_lower_value = evaluate(approximate_lower);
+                        let approximate_upper_value = evaluate(approximate_upper);
+                        (approximate_lower_value.is_finite()
+                            && approximate_upper_value.is_finite()
+                            && approximate_lower_value.signum()
+                                != approximate_upper_value.signum())
+                        .then_some(())?;
+                        for _ in 0..40 {
+                            let midpoint = (approximate_lower + approximate_upper) * 0.5;
+                            let value = evaluate(midpoint);
+                            value.is_finite().then_some(())?;
+                            if value == 0.0 {
+                                approximate_lower = midpoint;
+                                approximate_upper = midpoint;
+                                break;
+                            }
+                            if value.signum() == approximate_lower_value.signum() {
+                                approximate_lower = midpoint;
+                                approximate_lower_value = value;
+                            } else {
+                                approximate_upper = midpoint;
+                            }
                         }
-                        if value.signum() == approximate_lower_value.signum() {
-                            approximate_lower = midpoint;
-                            approximate_lower_value = value;
-                        } else {
-                            approximate_upper = midpoint;
-                        }
-                    }
-                    Some((approximate_lower + approximate_upper) * 0.5)
-                })();
+                        Some((approximate_lower + approximate_upper) * 0.5)
+                    })())
+                })()?;
                 if let Some(approximate) = approximate {
                     /// Fractional bits for dyadic trials around the binary64 estimate.
                     /// Only strict opposing signs on the positive-speed sheet can
@@ -4192,10 +4229,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                         };
                         let candidate_lower_sign = match expression_sign(&candidate_lower)? {
                             Classification::Decided(sign) => sign,
+                            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                                return Ok(Classification::Uncertain(reason));
+                            }
                             Classification::Uncertain(_) => continue,
                         };
                         let candidate_upper_sign = match expression_sign(&candidate_upper)? {
                             Classification::Decided(sign) => sign,
+                            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                                return Ok(Classification::Uncertain(reason));
+                            }
                             Classification::Uncertain(_) => continue,
                         };
                         if real_signs_are_opposite(candidate_lower_sign, candidate_upper_sign) {

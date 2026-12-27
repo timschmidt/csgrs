@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Root refinement and field enclosures (2026-12-27)
+
+For a one-shot request use `hypersolve::refine_source_bounds` in
+place of `refined_represented_root`. Match `Classification` on both
+`RepresentedRootRefinement::new` and `refine_to`. The latter borrows
+the latest committed bracket. A refusal leaves the owner ready to
+retry the same cumulative target in a fresh scope.
+
+The refinement and difference comparison reports borrow unchanged
+operands. Keep both inputs alive while using the report. Read
+`refined_left` and `refined_right` through dereference or `as_ref()`.
+The fields use `Cow` to own newly refined selections. A refused
+history or selection copy gives `StorageUnavailable` without an order.
+
+Construct the base with `RecursiveQuadraticField::base`. The refinement
+cache is private. Handle the result of `base.source_box(steps)` before
+using any axis. Use `value.interval(steps, None)` for default coefficient
+bounds or `value.interval(steps, precision)` in place of
+`interval_with_coefficient_precision`. The projective scalar still takes
+only the step count. Both interval queries now return
+`Result<RealInterval, UncertaintyReason>`. An unavailable enclosure
+gives `Unsupported`. Propagate storage and work failures before trying
+a different proof.
+
+`bounded_or_exact_real_witness_sign` now returns
+`Classification<Option<RealSign>>`. Only a decided `None` permits a
+fallback. A refused sign cannot authorize an approximate terminal.
+
 ## Selected root comparison and source boxes (2026-12-27)
 
 Use `hypersolve::represented_order(left, right)` in place of

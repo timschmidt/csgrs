@@ -41,9 +41,11 @@ fn sqrt_root(square: i64) -> AlgebraicRootRepresentation {
 pub(super) fn check(data: [u8; 2]) {
     let left_square = i64::from(data[0] % 15) + 2;
     let right_square = i64::from(data[1] % 15) + 17;
+    let left = sqrt_root(left_square);
+    let right = sqrt_root(right_square);
     let report = compare_algebraic_root_representations_by_difference(
-        &sqrt_root(left_square),
-        &sqrt_root(right_square),
+        &left,
+        &right,
         AlgebraicRootRefinementComparisonConfig {
             max_refinement_rounds: 0,
             ..AlgebraicRootRefinementComparisonConfig::default()
