@@ -60015,18 +60015,106 @@ Local evidence branch `rustdoc-probe-20261226` at
 `docs/evidence/2026-12-26-probe`
 (50 files, 158,022 bytes, digest `21c066ff0a65b494adb39f3afa8e71c690514e756b879564925819a549096c0b`).
 
+## Probe crossing storage and loop references (26 December 2026)
+
+**Reproduction.** Followed [known probe incidence](#known-probe-incidence-26-december-2026)
+into both winding consumers at `573daa430`. Both seven-loop fixtures
+returned the expected geometry but bypassed the fallible allocator for
+their seven-count rows. Two deliberately inconsistent internal
+arrangements panicked. A circle probe indexed a missing source loop
+during its final jump. A boundary probe read a missing loop's length
+while pairing corner contacts, before the delta update checked that
+index. These are internal invariant tests. They do not establish that
+public constructors admit either arrangement.
+
+**Repair.** Under P4, P6, P14–15, P17–20 and P35–37, reviewed both
+probe methods and their callers in
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`.
+Check loop references before use. Reserve crossings by contact count
+and winding rows by loop count. Check the shared work scope before
+returning either orientation. Keep signs, contact order and checked
+integer additions. The circle path borrows parameters from the report.
+The grouped path holds two flags per visit for endpoint roles, one
+pairing flag per visit and one delta per loop. The last delta row
+becomes the outgoing counts while the incoming counts stay intact.
+The constructed endpoint fallback has no final group and still needs
+a fallible copy.
+
+**Witnesses.** In
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`,
+the diagonal from (−1,−1) enters a rectangle through (0,0) and ends
+at (6,6) on the right edge. The two entry contacts contribute one jump.
+The circle probes from (−21,−21) enter and leave four squares before
+ending on the unit disk at (−1,0) or (1,0), giving nine and ten contacts.
+Each certified retry gives left counts (1,0,0,0,0,0,0), right counts
+all zero and forward traversal. Checked both policies, table refusals,
+cancellation during the last loop row and one successful dispatch per
+query on the intended path. The fallback for an undiscovered constructed
+endpoint still needs its own copy-refusal witness.
+
+**Checks.** Passed 347 distinct all-feature units, 32 default cases,
+66 Hypercurve integration tests, 16 HyperBREP face charts, 13 doctests
+and ten inventory tests. Formatting, stable all-target Clippy for both
+crates, WASI test compilation and warning-denied public and private
+Rustdoc passed. Cargo still reports unused `curvo` and `i_overlay`
+dependencies. Three nightly test targets still warn about trait depth.
+The owner waived full CI.
+
+The Hypercurve default and all-feature private inventories found prose
+on 12,399 and 13,032 declarations, increasing to 13,449 and 14,144
+with test helpers. Matched 3,158 and 3,260 documented test registrations
+to executable discovery. All 24 files absent in the default test view
+appeared with all features. Checked 2,320 private and 671 public derived
+methods and links on 6,887 Hypercurve and HyperBREP pages. Removing
+either method's prose, the new helpers' prose or the missing-corner
+registration produced diagnostics.
+
+## Standalone tools and coverage inputs (26 December 2026)
+
+**Reporter review.** Read `scripts/coverage-lines/src/main.rs`,
+`scripts/coverage-lines/tests/report.rs` and
+`scripts/coverage-lines/tests/fixture/src/lib.rs` throughout. Compared
+the gate description in `scripts/coverage-lines/README.md` with the
+reporter and its shell consumer. Under P35–P37, three CLI regressions
+on `573daa430` produced false 100% results. A missed line named
+through the fixture's parent directory disappeared before the physical
+path check. A negative index and a decimal index of 2^64 were each
+discarded as unrelated text in the annotated listing.
+
+Resolve absolute names before testing membership and retain the
+ordinary-library depfile restriction. The two distinct mapped lines
+now give 50% and fail a 50.001% minimum. Reject invalid numeric
+indices before printing totals. The 11 parser tests and eight CLI
+tests passed on 1.95.0 and nightly. Standalone formatting, Clippy
+and the native LLVM runner passed. This gate measures execution
+of mapped production lines. Rustdoc coverage is checked separately.
+
+**Compiler inventory.** Extended the [workspace registration checks](#workspace-test-registrations-and-non-library-rustdoc-26-december-2026)
+to `scripts/coverage-lines/Cargo.toml`,
+`scripts/validated-dynamics/Cargo.toml` and
+`benchmarks/size-harness/Cargo.toml`. Replayed the all-feature nightly
+host builds for six binaries, their six test configurations and one
+integration harness as private Rustdoc libraries. Verified 193 items
+with direct prose, four rendered derived methods and local links on
+98 pages, with the same counts when including hidden items. Shared
+sources count once per configuration. Matched and ran 20 registered
+tests and verified four empty harnesses separately. The size workloads
+were compiled only. These inventory counts confer no whole-file review
+credit on the other tools.
+
+Local evidence branch `rustdoc-crossings-20261226` at
+`fcd391a752a8cb44e16361a679790398cdc45919` retains
+`docs/evidence/2026-12-26-crossings`
+(63 files, 202,473 bytes, digest `17493e92fb0f5cda231b56e1a0e2ff00241237dbcbd3c80804a838393e25a8ee`).
+
 ## Next work
 
-Follow [known probe incidence](#known-probe-incidence-26-december-2026)
-into `regularized_fragment_decision_by_boundary_probe` and
-`regularized_algebraic_cusp_fragment_decision_by_probe` in
-`crates/hypercurve/src/curve_region_boolean/regularization.rs`.
-Check crossing and winding storage, grouped endpoint roles,
-deltas and consumed flags under refusal and retry. Exercise the
-separate comparison and blocker-ordering paths at an exterior
-seed. Follow split actions into the reconstruction vectors.
-Exercise cold line fits on tied rays with an unresolved geometric
-certificate.
+Follow [probe crossing storage](#probe-crossing-storage-and-loop-references-26-december-2026)
+into the retained axis probe with a constructed endpoint omitted by
+replay. Exercise refusal and retry during the final winding copy.
+Check separate comparison and blocker-ordering paths at an exterior
+seed. Follow split actions into reconstruction vectors. Exercise cold
+line fits on tied rays with an unresolved geometric certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
 through the remaining vectors for linear Bézier, rational and circle
 pairs and the cross-operand owned contact append in
@@ -60038,7 +60126,8 @@ when investigating compiler trait depth.
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory. Extend the [workspace checks](#workspace-test-registrations-and-non-library-rustdoc-26-december-2026)
-to independent workspaces, including Comparisons, Hypervoxel, tools,
+to the remaining independent workspaces after the [standalone tools](#standalone-tools-and-coverage-inputs-26-december-2026),
+including Comparisons, Hypervoxel, the OpenSCAD worker,
 demos and fuzz harnesses. Check other feature sets and cross targets.
 Resolve the nightly dependency and trait diagnostics while preserving
 the default recursion tests. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),

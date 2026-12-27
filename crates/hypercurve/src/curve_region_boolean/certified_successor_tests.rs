@@ -11184,3 +11184,239 @@ fn boundary_probe_empty_requires_work() {
     assert!(report.contacts().is_empty());
     assert!(report.overlaps().is_empty());
 }
+
+/// Combine independently authored loops in a fresh arrangement. The old
+/// traversal indices are local to each input and would otherwise collide.
+fn probe_with_disjoint_loops(region: &CurveRegion2, squares: [(i8, i8); 6]) -> CurveRegion2 {
+    let mut loops = vec![
+        region.boundary_loops()[0]
+            .clone()
+            .without_arrangement_sources(),
+    ];
+    for (x, y) in squares {
+        loops.push(
+            square_region(x, y, x + 2, y + 2).boundary_loops()[0]
+                .clone()
+                .without_arrangement_sources(),
+        );
+    }
+    CurveRegion2::try_new_with_loop_topology(
+        loops,
+        vec![CurveRegionLoopRole::Material; 7],
+        vec![FillRule::NonZero; 7],
+        vec![crate::bezier_region::CurveBoundaryInteriorSide2::Left; 7],
+    )
+    .unwrap()
+}
+
+/// Compare complete side evidence before and after refusing each loop row.
+/// Cancel during the last row, when both sides could otherwise be published.
+/// Each successful query must use the intended exterior probe exactly once.
+fn check_probe_winding_retry(
+    policy: &CurveContext,
+    rows: usize,
+    _trace_path: (&str, &str),
+    query: impl Fn() -> ExactCurveResult<RegularizedFragmentDecision>,
+) {
+    let check = || {
+        let run = || {
+            crate::test_support::certified(
+                crate::policy::resolve_certified_operation(policy, |_| query()).unwrap(),
+            )
+        };
+        #[cfg(feature = "dispatch-trace")]
+        let result = {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            let decision = trace::with_recording(run);
+            assert_eq!(
+                trace::take_trace().path_count("hypercurve", _trace_path.0, _trace_path.1),
+                1
+            );
+            decision
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let result = run();
+        assert_eq!(result.action, RegionFragmentAction::Keep);
+        assert_eq!(result.side_windings, [[1, 0, 0, 0, 0, 0, 0], [0; 7]]);
+    };
+    check();
+    let blocked = |reason| ExactCurveError::blocked_unattributed(CurveOperation2::Boolean, reason);
+    for skip in 0..rows {
+        assert_eq!(
+            crate::storage::with_refused_workspace(7, skip, &query).unwrap_err(),
+            blocked(UncertaintyReason::StorageUnavailable),
+            "loop row {skip}",
+        );
+    }
+    let token = crate::CancellationToken::new();
+    let attempt = crate::evaluate_with_cancellable_budget(
+        policy.predicate_policy(),
+        crate::WorkBudget::UNLIMITED,
+        &token,
+        || {
+            let result =
+                crate::storage::interrupt_workspace(7, rows - 1, Some(token.clone()), &query);
+            assert_eq!(
+                result.unwrap_err(),
+                blocked(UncertaintyReason::BudgetExhausted)
+            );
+        },
+    );
+    assert_eq!(
+        attempt.result.unwrap_err().kind(),
+        crate::WorkKind::Cancellation
+    );
+    check();
+}
+
+/// The probe from (−1,−1) to (6,6) enters at (0,0). The bottom and
+/// left edges give one winding jump together. At the right edge the
+/// jump returns to zero. No other loop meets the probe.
+#[test]
+fn boundary_probe_corner_winding_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = probe_with_disjoint_loops(
+            &square_region(0, 0, 6, 12),
+            [(20, 0), (24, 0), (28, 0), (32, 0), (36, 0), (40, 0)],
+        );
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let half = carrier_parameter(BezierParameter2::Exact(r!(1 / 2)));
+        let query = || {
+            context.regularized_fragment_decision_by_boundary_probe(
+                1,
+                pt!(6, 6).into(),
+                Some(&half),
+            )
+        };
+        // The contact slice precedes the three crossing slots. The
+        // entry group at (0,0) needs two roles and two pairing flags.
+        for (len, skip) in [(3, 1), (2, 0), (2, 1)] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(len, skip, query).unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::StorageUnavailable
+                ),
+                "length {len}, row {skip}"
+            );
+        }
+        // The incoming counts and one delta row at each event.
+        check_probe_winding_retry(
+            &policy,
+            3,
+            (
+                "curve-region-regularization-chord-side",
+                "retained-endpoint-winding-probe",
+            ),
+            query,
+        );
+    }
+}
+
+/// The two selected semicircles traverse the unit disk counterclockwise.
+/// At the midpoint of each half only the first loop winds on the left.
+#[test]
+fn boundary_probe_circle_winding_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let disk = unit_disk_on_normal(
+            &QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0)),
+            &policy,
+        );
+        let region = probe_with_disjoint_loops(
+            &disk,
+            [
+                (-20, -20),
+                (-16, -16),
+                (-12, -12),
+                (-8, -8),
+                (20, 0),
+                (24, 0),
+            ],
+        );
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        for index in 0..2 {
+            let CurveSupport2::Circle(fragment) = &context.data.carriers[index].geometry else {
+                panic!("expected a retained semicircle");
+            };
+            let query = || {
+                context.regularized_algebraic_cusp_fragment_decision_by_probe(
+                    index,
+                    fragment,
+                    &r!(1 / 2),
+                )
+            };
+            // From (−21,−21) the probe enters and leaves four squares.
+            // It hits the disk once at (−1,0) or twice on the way to (1,0).
+            // The published contact slice precedes the crossing workspace.
+            assert_eq!(
+                crate::storage::with_refused_workspace(9 + index, 1, query).unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Boolean,
+                    UncertaintyReason::StorageUnavailable
+                ),
+            );
+            // The incoming counts and their copy for the source jump.
+            check_probe_winding_retry(
+                &policy,
+                2,
+                (
+                    "curve-region-regularization-cusp-side",
+                    "exact-boundary-probe",
+                ),
+                query,
+            );
+        }
+    }
+}
+
+/// A missing source loop must give a topology error before indexing
+/// the outgoing winding row at a semicircle midpoint.
+#[test]
+fn boundary_probe_missing_circle_loop() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = unit_disk_on_normal(
+            &QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0)),
+            &policy,
+        );
+        let mut context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        context.data.carriers[0].loop_index = 1;
+        let CurveSupport2::Circle(fragment) = &context.data.carriers[0].geometry else {
+            panic!("expected a retained semicircle");
+        };
+        assert_eq!(
+            context
+                .regularized_algebraic_cusp_fragment_decision_by_probe(0, fragment, &r!(1 / 2))
+                .unwrap_err(),
+            context.invalid(
+                0,
+                CurveError::Topology("a regularization probe lost its source loop".into())
+            ),
+        );
+    }
+}
+
+/// The source is valid, but neither edge at the earlier corner has a
+/// loop. Pairing those adjacent visits must not index a missing loop.
+#[test]
+fn boundary_probe_missing_corner_loop() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = square_region(0, 0, 6, 12);
+        let mut context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        for index in [0, 3] {
+            context.data.carriers[index].loop_index = 1;
+        }
+        let half = carrier_parameter(BezierParameter2::Exact(r!(1 / 2)));
+        assert_eq!(
+            context
+                .regularized_fragment_decision_by_boundary_probe(1, pt!(6, 6).into(), Some(&half))
+                .unwrap_err(),
+            context.invalid(
+                1,
+                CurveError::Topology(
+                    "a retained boundary-side contact references a missing loop".into()
+                )
+            ),
+        );
+    }
+}

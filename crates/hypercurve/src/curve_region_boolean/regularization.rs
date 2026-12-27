@@ -2248,6 +2248,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// distinct transverse crossings before the target and one signed
     /// contact with the source there. Sum those crossings from the exterior
     /// and apply the target jump. Ambiguity on every probe leaves a blocker.
+    /// Reserve at most one crossing per contact and one count per loop on
+    /// each side. Failure to store either side blocks the whole decision.
     pub(super) fn regularized_algebraic_cusp_fragment_decision_by_probe(
         &self,
         carrier_index: usize,
@@ -2327,7 +2329,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 continue;
             }
 
-            let mut crossings = Vec::<(CurveParameter2, usize, bool)>::new();
+            let mut crossings: Vec<(&CurveParameter2, usize, bool)> =
+                boolean_workspace(evidence.contacts().len())?;
             let mut target_cross = None;
             let mut ambiguous = false;
             for contact in evidence.contacts() {
@@ -2412,11 +2415,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 if ambiguous {
                     break;
                 }
-                crossings.push((
-                    contact.first_parameter().clone(),
-                    boundary_index,
-                    cross_is_positive,
-                ));
+                crossings.push((contact.first_parameter(), boundary_index, cross_is_positive));
             }
             if ambiguous {
                 continue;
@@ -2426,7 +2425,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 continue;
             };
 
-            let mut incoming = vec![0_i32; self.data.first.boundary_loops().len()];
+            let mut incoming = filled(self.data.first.boundary_loops().len(), 0_i32)?;
             for (_, boundary_index, cross_is_positive) in crossings {
                 let loop_index = self.data.carriers[boundary_index].loop_index;
                 let Some(winding) = incoming.get_mut(loop_index) else {
@@ -2440,8 +2439,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 *winding = add_ray_winding(*winding, if cross_is_positive { -1 } else { 1 })
                     .map_err(|cause| self.invalid(boundary_index, cause))?;
             }
-            let mut outgoing = incoming.clone();
-            let target = &mut outgoing[self.data.carriers[carrier_index].loop_index];
+            let mut outgoing = ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::copy(&incoming),
+            )?;
+            let Some(target) = outgoing.get_mut(self.data.carriers[carrier_index].loop_index)
+            else {
+                return Err(self.invalid(
+                    carrier_index,
+                    CurveError::Topology("a regularization probe lost its source loop".into()),
+                ));
+            };
             *target = add_ray_winding(*target, if target_cross { -1 } else { 1 })
                 .map_err(|cause| self.invalid(carrier_index, cause))?;
             let (left_windings, right_windings) = if target_cross {
@@ -2455,6 +2463,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             let right = self
                 .location_from_windings(self.data.first, &right_windings)
                 .map_err(|cause| self.invalid(carrier_index, cause))?;
+            Self::check_reconstruction_work()?;
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -2466,6 +2475,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 (right_windings, right),
             ));
         }
+        Self::check_reconstruction_work()?;
         Err(self.blocked(carrier_index, last_reason))
     }
 
@@ -2695,7 +2705,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// A retained axis probe can supply its constructed interior endpoint
     /// jump if replay misses that contact. Only geometric ambiguity permits a
     /// retry. A resource refusal ends the search. Invalid references and
-    /// winding overflow are errors.
+    /// winding overflow are errors. Crossing storage is bounded by the
+    /// contact count. Each equal-parameter group needs endpoint roles and
+    /// pairing flags per visit and a signed delta per loop. A refused row
+    /// blocks both sides, including when earlier groups were complete.
     #[cold]
     pub(super) fn regularized_fragment_decision_by_boundary_probe(
         &self,
@@ -2830,10 +2843,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 }
             }
 
-            let mut crossings =
-                Vec::<(&CurveParameter2, &CurveParameter2, usize, bool)>::with_capacity(
-                    evidence.contacts().len(),
-                );
+            let mut crossings = boolean_workspace(evidence.contacts().len())?;
             for contact in evidence.contacts() {
                 if !contact.is_certified_transverse() {
                     last_reason = UncertaintyReason::Boundary;
@@ -2889,7 +2899,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 }
             }
 
-            let mut windings = vec![0_i32; loop_count];
+            let mut windings = filled(loop_count, 0_i32)?;
             let mut group_start = 0_usize;
             while group_start < crossings.len() {
                 let mut group_end = group_start + 1;
@@ -2958,9 +2968,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     None
                 };
 
-                let mut endpoint_roles = Vec::with_capacity(group.len());
+                let mut endpoint_roles = boolean_workspace(group.len())?;
                 for &(_, parameter, boundary_index, _) in group {
                     let boundary = &self.data.carriers[boundary_index];
+                    // Pairing reads the authored loop length before the
+                    // delta update. Validate every visit before either use.
+                    if boundary.loop_index >= loop_count {
+                        return Err(self.invalid(
+                            carrier_index,
+                            CurveError::Topology(
+                                "a retained boundary-side contact references a missing loop".into(),
+                            ),
+                        ));
+                    }
                     let (start, end) = if boundary.reversed {
                         (&boundary.end, &boundary.start)
                     } else {
@@ -2987,8 +3007,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     };
                     endpoint_roles.push([at_start, at_end]);
                 }
-                let mut group_deltas = vec![0_i32; loop_count];
-                let mut consumed = vec![false; group.len()];
+                let mut group_deltas = filled(loop_count, 0_i32)?;
+                let mut consumed = filled(group.len(), false)?;
+                Self::check_reconstruction_work()?;
                 for index in 0..group.len() {
                     if consumed[index] {
                         continue;
@@ -3028,14 +3049,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         1
                     };
                     let loop_index = self.data.carriers[boundary_index].loop_index;
-                    let Some(winding) = group_deltas.get_mut(loop_index) else {
-                        return Err(self.invalid(
-                            carrier_index,
-                            CurveError::Topology(
-                                "a retained boundary-side contact references a missing loop".into(),
-                            ),
-                        ));
-                    };
+                    let winding = &mut group_deltas[loop_index];
                     *winding = winding.checked_add(delta).ok_or_else(|| {
                         self.invalid(
                             carrier_index,
@@ -3046,9 +3060,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     })?;
                 }
                 if let Some(source_cross_is_positive) = source_cross_is_positive {
-                    let mut opposite = windings.clone();
-                    for (winding, delta) in opposite.iter_mut().zip(group_deltas) {
-                        *winding = winding.checked_add(delta).ok_or_else(|| {
+                    // This is the final group. Its deltas can hold the outgoing
+                    // counts while the incoming windings stay intact.
+                    let mut opposite = group_deltas;
+                    for (winding, delta) in windings.iter().zip(&mut opposite) {
+                        *delta = winding.checked_add(*delta).ok_or_else(|| {
                             self.invalid(
                                 carrier_index,
                                 CurveError::Topology(
@@ -3068,6 +3084,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     let right = self
                         .location_from_windings(self.data.first, &right_windings)
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
+                    Self::check_reconstruction_work()?;
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
                         "hypercurve",
@@ -3109,7 +3126,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
             // open split fragment.
             let source_cross_is_positive =
                 *source_cross_is_positive ^ self.data.carriers[carrier_index].reversed;
-            let mut opposite = windings.clone();
+            let mut opposite = ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::copy(&windings),
+            )?;
             opposite[source_loop_index] = opposite[source_loop_index]
                 .checked_add(if source_cross_is_positive { -1 } else { 1 })
                 .ok_or_else(|| {
@@ -3131,6 +3151,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             let right = self
                 .location_from_windings(self.data.first, &right_windings)
                 .map_err(|cause| self.invalid(carrier_index, cause))?;
+            Self::check_reconstruction_work()?;
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -3142,6 +3163,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 (right_windings, right),
             ));
         }
+        Self::check_reconstruction_work()?;
         Err(self.blocked(carrier_index, last_reason))
     }
 
