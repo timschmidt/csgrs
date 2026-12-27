@@ -8987,15 +8987,20 @@ impl BezierChordNormalDenseChordParameterMapSystem2 {
                     .into(),
             )
         })?;
-        let Some(field) = RecursiveQuadraticField::base(
+        let Some(field) = crate::storage::require_slots(RecursiveQuadraticField::base(
             crate::storage::require_slots(sources_with_target(
                 &self.projective.source_representations,
                 0,
                 || Classification::Decided(target),
             ))?,
-            self.projective.first_speed_squared.clone(),
-            self.projective.second_speed_squared.clone(),
-        ) else {
+            crate::storage::require_slots(copy_recursive_tensor(
+                &self.projective.first_speed_squared,
+            ))?,
+            crate::storage::require_slots(copy_recursive_tensor(
+                &self.projective.second_speed_squared,
+            ))?,
+        ))?
+        else {
             return Ok(None);
         };
         let _ = slot.set(field);
@@ -12650,7 +12655,14 @@ fn represented_chord_normal_line_angular_system(
     let Some(()) = decided!(remove_independent_output_axes(tensors, sources.len()), Ok) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let Some(field) = RecursiveQuadraticField::base(sources, speed_squared, one.clone()) else {
+    let Some(field) = decided!(
+        RecursiveQuadraticField::base(
+            sources,
+            speed_squared,
+            decided!(copy_recursive_tensor(&one), Ok)
+        ),
+        Ok
+    ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     let RecursiveQuadraticField::Base(base) = &field else {

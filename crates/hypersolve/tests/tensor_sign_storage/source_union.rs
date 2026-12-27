@@ -12,7 +12,12 @@ fn source_union_join_refusal() {
     };
     let native = |source| {
         let unit = support::constant(1, Real::one());
-        let field = RecursiveQuadraticField::base(vec![source], unit.clone(), unit).unwrap();
+        let field = support::decided(RecursiveQuadraticField::base(
+            vec![source],
+            unit.clone(),
+            unit,
+        ))
+        .unwrap();
         let root = support::decided(
             field.retained_root_value(&field.base_and_extension_path().0.sources()[0]),
         )
@@ -113,7 +118,12 @@ fn source_union_retained_lookup_refusal() {
         AlgebraicRootRepresentation, recursive_quadratic_field::RecursiveQuadraticField,
     };
     let unit = support::constant(1, Real::one());
-    let field = RecursiveQuadraticField::base(vec![sqrt2()], unit.clone(), unit).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        vec![sqrt2()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
     let tower = field.extension(field.constant(3.into()).unwrap()).unwrap();
     let source = sqrt2();
     let run = || tower.retained_root_value(&source);
@@ -171,7 +181,12 @@ fn source_union_replays_interrupted_selection_and_join() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
     let unit = support::tensor(&[], vec![Real::one()]);
     let base = SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(Vec::new(), unit.clone(), unit).unwrap(),
+        support::decided(RecursiveQuadraticField::base(
+            Vec::new(),
+            unit.clone(),
+            unit,
+        ))
+        .unwrap(),
     );
     let relation = |n: i32| {
         let mut row = vec![base.constant(Real::zero()).unwrap(); 11];

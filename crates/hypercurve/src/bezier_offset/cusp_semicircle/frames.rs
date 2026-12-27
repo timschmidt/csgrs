@@ -565,12 +565,16 @@ impl BezierAlgebraicCuspSemicircle2 {
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
         let root = bezier_parameter_root_representation(&center_parameter)?;
         let roots = decided!(crate::storage::singleton(root), Ok);
+        let Some(speed) = dense(&parallel_speed_squared_polynomial(differential)) else {
+            return Ok(Classification::Decided(None));
+        };
+        let Some(field) = decided!(
+            RecursiveQuadraticField::base(roots, speed, decided!(recursive_unit_tensor(1), Ok)),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
         let Some((field, center, support_center)) = (|| {
-            let field = RecursiveQuadraticField::base(
-                roots,
-                dense(&parallel_speed_squared_polynomial(differential))?,
-                dense(&[Real::one()])?,
-            )?;
             let RecursiveQuadraticField::Base(base) = &field else {
                 unreachable!("a parallel-normal frame begins in its source field")
             };
@@ -802,10 +806,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Decided(None));
         };
         let source = parameter_representation(&frame.data.parameter, policy);
-        let Some(field) = (|| {
-            let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()])?;
-            RecursiveQuadraticField::base(vec![source], one.clone(), one)
-        })() else {
+        let sources = decided!(crate::storage::singleton(source), Ok);
+        let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",

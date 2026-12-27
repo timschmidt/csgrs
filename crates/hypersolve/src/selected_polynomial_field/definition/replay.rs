@@ -1,8 +1,8 @@
 //! Check field and value definitions against previously admitted records before resolving outputs.
 
 use super::super::{
-    FieldData, SelectedPolynomialField, StorageUnavailable, array_row, copy_row, reserved_row,
-    unavailable,
+    FieldData, SelectedPolynomialField, StorageUnavailable, array_row, copy_row, require_native,
+    reserved_row, unavailable,
 };
 use super::*;
 use crate::classification::{Classification, UncertaintyReason};
@@ -210,7 +210,7 @@ impl Reader<'_> {
                         .push(copy_represented_root(root).map_err(|_| StorageUnavailable)?);
                 }
                 let RecursiveQuadraticField::Base(validation) =
-                    unavailable(RecursiveQuadraticField::base(
+                    require_native(RecursiveQuadraticField::base(
                         validation_sources,
                         one.checked_copy().ok_or(StorageUnavailable)?,
                         one,
@@ -229,7 +229,7 @@ impl Reader<'_> {
                         return Err(Error::InvalidRadicand { node });
                     }
                 }
-                Admitted::NativeField(unavailable(RecursiveQuadraticField::base(
+                Admitted::NativeField(require_native(RecursiveQuadraticField::base(
                     admitted,
                     first_speed_squared
                         .checked_copy()

@@ -40,11 +40,11 @@ fn root(
 /// Construct the positive cube root of two over the empty rational source tuple.
 fn cube_root() -> SelectedPolynomialValue {
     let q = SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             Vec::new(),
             constant_tensor(0, real(1)),
             constant_tensor(0, real(1)),
-        )
+        ))
         .unwrap(),
     );
     root(&q, &q.constant(real(2)).unwrap(), 3)

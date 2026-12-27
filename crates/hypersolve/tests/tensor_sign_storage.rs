@@ -177,7 +177,12 @@ fn tuple_reduction_reports_the_failed_remainder() {
     assert_eq!(result.unwrap_err(), UncertaintyReason::StorageUnavailable);
     use hypersolve::recursive_quadratic_field::{RecursiveQuadraticField, RecursiveQuadraticValue};
     let one = on_axis(1, 0, ints(&[1]));
-    let field = RecursiveQuadraticField::base(sources.to_vec(), one.clone(), one).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        sources.to_vec(),
+        one.clone(),
+        one,
+    ))
+    .unwrap();
     let base = field.base_and_extension_path().0;
     let expression = terms();
     let result = refuse_row::<Real, _>(2, || {
@@ -245,7 +250,12 @@ fn source_interval_workspace_retries() {
     // A sign query must distinguish refusal from an inconclusive box.
     use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
     let one = on_axis(1, 0, ints(&[1]));
-    let field = RecursiveQuadraticField::base(sources.to_vec(), one.clone(), one).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        sources.to_vec(),
+        one.clone(),
+        one,
+    ))
+    .unwrap();
     let value = field.constant(Real::one()).unwrap();
     let sign = || value.bounded_interval_sign(0..=16);
     assert_eq!(
@@ -481,7 +491,7 @@ fn selected_polynomial_convolution_refusal_is_retryable() {
 
     let one = tensor(&[], vec![Real::one()]);
     let base = SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(Vec::new(), one.clone(), one).unwrap(),
+        support::decided(RecursiveQuadraticField::base(Vec::new(), one.clone(), one)).unwrap(),
     );
     for mode in [Mode::Strict, Mode::StrictPassOfApproximate] {
         let policy = Context::new(mode, Authority::Defer, false);
@@ -5501,7 +5511,12 @@ fn inverse_row_recursive() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialField;
     let root = inverse_root();
     let unit = support::constant(1, Real::one());
-    let native = RecursiveQuadraticField::base(vec![root.clone()], unit.clone(), unit).unwrap();
+    let native = support::decided(RecursiveQuadraticField::base(
+        vec![root.clone()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
     let x = support::decided(native.retained_root_value(&root)).unwrap();
     let field = SelectedPolynomialField::from_recursive(native);
     let one = field.constant(Real::one()).unwrap();
@@ -7427,7 +7442,12 @@ fn root_order_supplied_box_refusal() {
         Real::from(2),
     )];
     let unit = support::constant(1, Real::one());
-    let field = RecursiveQuadraticField::base(vec![retained], unit.clone(), unit).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        vec![retained],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
     let one = field.constant(Real::one()).unwrap();
     let nonzero = || {
         one.sign_with_nonzero_certificate_over_source_box(&supplied)
@@ -7549,7 +7569,12 @@ fn refinement_field_refusal() {
     };
     let sources = [support::cbrt2()];
     let unit = support::constant(1, Real::one());
-    let field = RecursiveQuadraticField::base(sources.to_vec(), unit.clone(), unit).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        sources.to_vec(),
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
     let (base, _) = field.base_and_extension_path();
     assert!(base.source_real_witnesses()[0].is_none());
     let one = field.constant(Real::one()).unwrap();
@@ -7668,7 +7693,12 @@ fn refinement_selected_refusal() {
         selected_polynomial_field::SelectedPolynomialField,
     };
     let unit = support::constant(1, Real::one());
-    let field = RecursiveQuadraticField::base(vec![support::cbrt2()], unit.clone(), unit).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        vec![support::cbrt2()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
     let one = field.constant(Real::one()).unwrap();
     let scalar = RecursiveQuadraticProjectiveScalar {
         numerator: one.clone(),
@@ -7712,3 +7742,7 @@ mod selected_rows;
 /// Exercise graph traversal, retained native coordinates and replay under refusal.
 #[path = "tensor_sign_storage/definitions.rs"]
 mod definitions;
+
+/// Exercise native witness admission through construction, joins and replay.
+#[path = "tensor_sign_storage/native_base.rs"]
+mod native_base;

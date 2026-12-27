@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native base witnesses (27 December 2026)
+
+**Keep the checked witness table.** The constructor can now report a
+refused allocation before publishing a field. It polls the active work
+scope while building the table. The [review](rustdoc-audit.md#native-base-witnesses-27-december-2026)
+compared tuples repeating the explicit point 7, the positive square
+root of 2 and the positive cube root of 2. All 36 paired debug samples
+matched in allocation count and requested bytes, including copies
+of the inputs. The 33-axis case used 10,347 requests and 648,592
+requested bytes in each run. The dispatch counts also matched.
+
+These observations cover construction on the test thread. They do
+not measure peak memory, elapsed time or downstream curve imports.
+Revisit the polling cost and retained data when extending cancellation
+and checked storage to the radical maps and source validation.
+
 ### Selected polynomial export (27 December 2026)
 
 **Keep the checked graph traversal.** Export now holds the active

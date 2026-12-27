@@ -303,6 +303,14 @@ fn unavailable<T>(value: Option<T>) -> ArithmeticResult<T> {
     value.ok_or(SelectedPolynomialArithmeticError::ConstructionUnavailable)
 }
 
+/// Translate native absence into a construction error and preserve undecided predicate reasons.
+fn require_native<T, E>(value: Classification<Option<T>>) -> Result<T, SelectedPolynomialError<E>> {
+    match value {
+        Classification::Decided(value) => Ok(unavailable(value)?),
+        Classification::Uncertain(reason) => Err(SelectedPolynomialError::Uncertain(reason)),
+    }
+}
+
 /// Walk native parent links looking for shared authority with the requested ancestor.
 fn recursive_ancestor(field: &RecursiveQuadraticField, ancestor: &RecursiveQuadraticField) -> bool {
     if field.same_field(ancestor) {

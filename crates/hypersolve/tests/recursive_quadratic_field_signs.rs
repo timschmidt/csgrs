@@ -20,11 +20,11 @@ use support::*;
 
 /// A rank-one base over `c = 2^(1/3)` with the given speed polynomials.
 fn cube_field(first: &[Real], second: &[Real]) -> RecursiveQuadraticField {
-    RecursiveQuadraticField::base(
+    support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         axis_tensor(first),
         axis_tensor(second),
-    )
+    ))
     .expect("rank-one speeds")
 }
 
@@ -159,11 +159,11 @@ fn intervals_over_unwitnessed_axes_refine_and_shrink() {
     );
     assert!(format!("{base:?}").contains("axes: 1"));
     // A witnessed source becomes an exact point box.
-    let witnessed = RecursiveQuadraticField::base(
+    let witnessed = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let sources = base_arc(&witnessed).source_box(4).unwrap();
     assert_real_eq(sources[0].exact_point_witness().unwrap(), &root_of(2));
@@ -907,11 +907,11 @@ fn sign_at_projected_zero_replays_the_authored_sheet() {
 fn exact_value_sources_carry_their_witness() {
     // A representation passed through `from_exact_value` keeps its witness.
     let point = AlgebraicRootRepresentation::from_exact_value(&root_of(5)).unwrap();
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![point.clone()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let axis = decided(field.retained_root_value(&point)).unwrap();
     assert_value(&axis, &root_of(5));
@@ -996,11 +996,11 @@ fn extension_signs_combine_exactly_signed_components() {
 /// Resolve a small positive separation at the cube root of two with a second source axis and compare cold and warmed bounded passes.
 #[test]
 fn sign_of_values_needing_deeper_refinement_over_two_axes() {
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two(), cube_root_three()],
         constant_tensor(2, real(1)),
         constant_tensor(2, real(1)),
-    )
+    ))
     .unwrap();
     let c = decided(field.retained_root_value(&cube_root_two())).unwrap();
     // 2^(1/3) - 1.2599210 ~ 5e-8: separated only after deeper refinement.
@@ -1302,11 +1302,11 @@ fn supplied_boxes_must_select_the_values_own_ordered_roots() {
         Classification::Decided(Some(RealSign::Negative))
     );
     let tuple = vec![cube_root_two(), cube_root_three()];
-    let two_axis = RecursiveQuadraticField::base(
+    let two_axis = support::decided(RecursiveQuadraticField::base(
         tuple.clone(),
         constant_tensor(2, real(1)),
         constant_tensor(2, real(1)),
-    )
+    ))
     .unwrap();
     let constant = two_axis.constant(real(1)).unwrap();
     let mut swapped = tuple.clone();

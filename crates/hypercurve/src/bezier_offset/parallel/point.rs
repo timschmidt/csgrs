@@ -1694,14 +1694,18 @@ impl BezierAnalyticParallelPoint2 {
         let source_root = bezier_parameter_root_representation(&parameter)?;
         let tensor =
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
-        let (Some(speed_squared), Some(one)) = (
-            tensor(&speed_squared),
-            tensor(std::slice::from_ref(&Real::one())),
-        ) else {
+        let Some(speed_squared) = tensor(&speed_squared) else {
             return Ok(Classification::Decided(None));
         };
-        let Some(field) = RecursiveQuadraticField::base(vec![source_root], speed_squared, one)
-        else {
+        let one = decided!(recursive_unit_tensor(1), Ok);
+        let Some(field) = decided!(
+            RecursiveQuadraticField::base(
+                decided!(crate::storage::singleton(source_root), Ok),
+                speed_squared,
+                one
+            ),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let RecursiveQuadraticField::Base(base) = &field else {
@@ -2071,13 +2075,9 @@ impl BezierAnalyticParallelPoint2 {
         let parameter_source = bezier_parameter_root_representation(&parameter)?;
         let tensor =
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
-        let Some(one) = tensor(std::slice::from_ref(&Real::one())) else {
-            return Ok(Classification::Decided(None));
-        };
+        let sources = decided!(crate::storage::singleton(parameter_source), Ok);
         let point = if translation.is_some() {
-            let Some(field) =
-                RecursiveQuadraticField::base(vec![parameter_source], one.clone(), one)
-            else {
+            let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
                 return Ok(Classification::Decided(None));
             };
             let RecursiveQuadraticField::Base(base) = &field else {
@@ -2121,9 +2121,14 @@ impl BezierAnalyticParallelPoint2 {
             let Some(speed_squared) = tensor(&speed_squared) else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(field) =
-                RecursiveQuadraticField::base(vec![parameter_source], speed_squared, one)
-            else {
+            let Some(field) = decided!(
+                RecursiveQuadraticField::base(
+                    sources,
+                    speed_squared,
+                    decided!(recursive_unit_tensor(1), Ok)
+                ),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             let RecursiveQuadraticField::Base(base) = &field else {

@@ -63601,6 +63601,93 @@ Local evidence branch `rustdoc-definition-storage-20261227` at
 `docs/evidence/2026-12-27-definition-storage`
 (83 files, 647,700 bytes, digest `d1586c46d16f372788b846cd2897915944e445c687b4e0dcbf5fe2d420071dc8`).
 
+## Native base witnesses (27 December 2026)
+
+On `a68b87e1518dcb328af53c5bb855df149bb33a37`, refusing the
+eleven witness slots for eleven isolated copies of ∛2 aborted the
+process (528 bytes on this host). Refusing the final three coefficients
+for the positive root of x² − 2 instead published a field with
+`[None]`. Backtraces identified table construction and the compact
+equation copy. P4, P6, P10, P19 and P35–P37 govern the retained
+evidence, explicit failures and qualification of this change.
+
+**Manual review.** Reviewed the constructor and its immediate callers
+in `crates/hypersolve/src/recursive_quadratic_field.rs`,
+`crates/hypersolve/src/selected_polynomial_field.rs`,
+`crates/hypersolve/src/selected_polynomial_field/join.rs` and
+`crates/hypersolve/src/selected_polynomial_field/definition/replay.rs`.
+Checked the distinction between an absent candidate and a failed copy
+in `crates/hypersolve/src/algebraic_tensor_image.rs`. Local checks
+precede witness construction. An explicit point takes precedence.
+An interval-only axis with no compact witness retains the polynomial
+and isolator. The [constructor](../MIGRATIONS.md#native-base-witnesses-2026-12-27)
+now distinguishes rejection, successful admission and interrupted
+work or storage. Replay preserves the reason in both its radicand
+validation field and the published field. Joins preserve it when
+rebuilding a common base.
+
+Reviewed the changed Hypercurve imports for rational images, analytic
+parallels, circle frames, chord contacts, selected polynomial fields
+and selected fibers. Source copies keep axis order and use zero
+refinement steps. Unit radicands cover rank zero. The optional
+projective fiber import propagates resource failures before caching
+a selected root. Other geometric declines leave projection available.
+The reviewed paths still rely on shared allocations, scalar arithmetic,
+parameter copies and some dense coefficient operations without a
+complete resource contract. The constructor checks local evidence.
+Isolation of interval-only roots and nonnegative squared speeds
+remain caller obligations.
+
+**Regressions.** The five tests in
+`crates/hypersolve/tests/tensor_sign_storage/native_base.rs` preserve
+both original failures, check the recovered positive square root and
+cubic isolators, reject stale point evidence and a mismatched rank,
+and retry after cancellation. Instrumented refusals reached both
+replay tables and the join table under STRICT and APPROXIMATE_512.
+The source-row refusal in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` checks both
+caches before retrying the selected fiber, including both quadratic
+branches and a negative gauge. A rank-zero test fixture initially
+called a helper requiring a first axis. It now constructs the empty
+dimension list directly.
+
+[Paired debug probes](feature-tradeoffs.md#native-base-witnesses-27-december-2026)
+checked 36 mixed source constructions and 18 quotient export and replay
+runs. Allocation counts and requested bytes matched the parent in
+every pair. All 42 native and 28 quotient dispatch counts matched
+under both policies, with equal encoded quotient graphs, exact
+equations and no observed approximate terminal. These fixtures give
+no general bound on work or memory.
+
+**Focused validation.** Passed 726 Hypersolve library tests, 473
+integration tests, 417 Hypercurve release tests including a separate
+run of the ignored selected-fiber Boolean case, 21 Hyperpath release
+tests and 52 doctests. Formatting, all-target all-feature Clippy
+with warnings denied for those three crates and downstream checks
+through Hyperbrep and csgrs passed. The non-doc root check warned
+about the two documentation-only dependencies `csgrs-wasm-docs`
+and `doc-image-embed`. Full CI was waived.
+
+**Automated coverage.** Public and private nightly Rustdoc, private
+JSON, field and export inventories, link and derived method checks
+covered Hypersolve, Hypercurve, Hyperpath, Hyperbrep and csgrs with
+6,961, 13,063, 3,437, 5,089 and 1,939 documented declarations.
+Checked the classified public signature and private helper pages.
+The binding inventory counted 96 documented members on 16 WASM
+exports. Stable expansion matched 4,580 documented registrations in
+22 harnesses. Each of five removed comments exposed exactly the
+intended missing test description. Rust 1.95 and WASI each matched
+five harnesses and passed 95 selected tests. The repository scan
+found 100,932 literal descriptions in 102,712 declarations. The
+remaining 1,777 inner module descriptions and three included READMEs
+were resolved separately. All 1,253 block-local declarations had
+literal documentation. This inventory leaves semantic review open.
+
+Local evidence branch `rustdoc-native-base-20261227` at
+`08f2374928bcce1f2d52f57b726acaf419bb3f23` retains
+`docs/evidence/2026-12-27-native-base`
+(73 files, 841,832 bytes, digest `f3fbf7b3bea0c607d8de693f4e4f845407d9f794bc935945a2cbc3375d4f7786`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63623,10 +63710,9 @@ into native tower replay and formula roots. Follow [selected source unions](#sel
 into source validation, factor proposals and underlying radical maps.
 Follow [selected polynomial rows](#selected-polynomial-rows-27-december-2026)
 into generic polynomial copies and derivative rows outside normalization.
-Follow [selected polynomial export](#selected-polynomial-export-27-december-2026)
-into native base witness tables and compact source lookup. Separate a
-refused witness from a failed local evidence check, including inside
-joins and both native base constructions during replay.
+Follow [native base witnesses](#native-base-witnesses-27-december-2026)
+into shared field allocation, scalar arithmetic, certified parameter
+copies, unchecked dense coefficient images and extension maps.
 Exercise the isolated parameter row, exact linear
 witness lookup and retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and

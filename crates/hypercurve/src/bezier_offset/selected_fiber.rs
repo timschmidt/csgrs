@@ -597,6 +597,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// The original certified singleton selects the branch.
     /// Neither the base root nor this scalar needs an independent global image.
     /// Successful imports are shared across clones and interval refinements.
+    /// No unique usable root leaves the cache cold. Work and storage
+    /// refusals are errors and permit a fresh attempt.
     pub(super) fn recursive_projective_parameter(
         &self,
         policy: &CurveContext,
@@ -621,39 +623,40 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         if !(1..=2).contains(&degree) {
             return Ok(None);
         }
-        // This optional import never turns a failed field construction or
-        // bounded predicate into a restriction on the complete projection.
+        // A geometric decline leaves global projection available. A resource
+        // refusal must reach the caller without installing a cache entry.
+        use crate::storage::{require_slots, singleton, workspace};
         let attempt = policy.bounded_exact_predicate_pass(|| -> CurveResult<Option<_>> {
             let source = certified_parameter_representation(
                 &self.data.authority.data.retained_parameter,
                 policy,
             );
-            let Some(one) = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()])
-            else {
-                return Ok(None);
-            };
-            let Some(field) = RecursiveQuadraticField::base(vec![source], one.clone(), one) else {
+            let sources = require_slots(singleton(source))?;
+            let Some(field) = require_slots(recursive_rational_base(sources))? else {
                 return Ok(None);
             };
             let RecursiveQuadraticField::Base(base) = &field else {
                 unreachable!("a selected fiber begins at its retained base");
             };
-            let coefficients = (0..=degree)
-                .map(|power| {
-                    let coefficients = incidence
+            let mut coefficients = require_slots(workspace(degree + 1))?;
+            let mut column = require_slots(workspace(incidence.coefficients.len()))?;
+            for power in 0..=degree {
+                column.clear();
+                column.extend(
+                    incidence
                         .coefficients
                         .iter()
-                        .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero))
-                        .collect::<Vec<_>>();
-                    recursive_quadratic_rational_value(
-                        base,
-                        DenseTensorPolynomial::from_axis_polynomial(1, 0, &coefficients)?,
-                    )
-                })
-                .collect::<Option<Vec<_>>>();
-            let Some(coefficients) = coefficients else {
-                return Ok(None);
-            };
+                        .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero)),
+                );
+                let Some(tensor) = DenseTensorPolynomial::from_axis_polynomial(1, 0, &column)
+                else {
+                    return Ok(None);
+                };
+                let Some(value) = recursive_quadratic_rational_value(base, tensor) else {
+                    return Ok(None);
+                };
+                coefficients.push(value);
+            }
             let Some(roots) = recursive_quadratic_polynomial_projective_roots(
                 &field,
                 &coefficients,
@@ -667,9 +670,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             for root in roots {
                 let lower = root.order_to_real(&self.data.root.lower, policy)?;
                 let upper = root.order_to_real(&self.data.root.upper, policy)?;
-                let (Classification::Decided(lower), Classification::Decided(upper)) =
-                    (lower, upper)
-                else {
+                let (Some(lower), Some(upper)) = (
+                    require_slots(crate::policy::optional_predicate(lower))?,
+                    require_slots(crate::policy::optional_predicate(upper))?,
+                ) else {
                     return Ok(None);
                 };
                 if lower != std::cmp::Ordering::Less && upper != std::cmp::Ordering::Greater {
@@ -682,18 +686,19 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             let Some(selected) = selected else {
                 return Ok(None);
             };
-            Ok(
-                match BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
+            require_slots(crate::policy::optional_coordinate_proof(
+                BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
                     selected,
                     Some((self.data.root.lower.clone(), self.data.root.upper.clone())),
                     policy,
-                )? {
-                    Classification::Decided(parameter) => Some(parameter),
-                    Classification::Uncertain(_) => None,
-                },
-            )
+                ),
+            ))
         });
-        let Ok(Some(parameter)) = attempt else {
+        let outcome = attempt
+            .map(Classification::Decided)
+            .unwrap_or_else(crate::policy::projection_failure);
+        let Some(parameter) = require_slots(crate::policy::optional_specialization(outcome))?
+        else {
             return Ok(None);
         };
         let _ = self.data.representations.projective.set(parameter);

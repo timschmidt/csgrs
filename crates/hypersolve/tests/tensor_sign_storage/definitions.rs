@@ -12,7 +12,12 @@ use hypersolve::selected_polynomial_field::{
 fn native_value() -> SelectedPolynomialValue {
     let source = support::cbrt2();
     let unit = support::constant(1, Real::one());
-    let field = RecursiveQuadraticField::base(vec![source.clone()], unit.clone(), unit).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        vec![source.clone()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
     let x = support::decided(field.retained_root_value(&source)).unwrap();
     SelectedPolynomialField::from_recursive(field)
         .import_recursive(&x)

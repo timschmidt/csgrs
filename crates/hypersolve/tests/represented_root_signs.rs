@@ -1211,7 +1211,7 @@ fn reducible_cubic_root_coefficient() -> (
     };
     // The real root of (x³ − 2)(x² + 1) satisfies x³ − 2 = 0.
     let source = root(&[-2, 0, -2, 1, 0, 1], int(1), int(2));
-    let native = RecursiveQuadraticField::base(vec![source], c(1), c(1)).unwrap();
+    let native = support::decided(RecursiveQuadraticField::base(vec![source], c(1), c(1))).unwrap();
     let leading = recursive_quadratic_rational_value(
         &native.base_and_extension_path().0,
         on_axis(1, 0, ints(&[-2, 0, 0, 1])),

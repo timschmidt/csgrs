@@ -22,11 +22,11 @@ use support::*;
 /// Build the source-free recursive field with unit radicands for rational coefficients.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             Vec::new(),
             constant_tensor(0, real(1)),
             constant_tensor(0, real(1)),
-        )
+        ))
         .unwrap(),
     )
 }

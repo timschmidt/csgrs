@@ -26,14 +26,36 @@ use support::*;
 fn base_rejects_speed_polynomials_whose_rank_differs_from_the_tuple() {
     let one_axis = constant_tensor(1, real(2));
     let no_axis = constant_tensor(0, real(3));
-    assert!(RecursiveQuadraticField::base(Vec::new(), one_axis.clone(), no_axis.clone()).is_none());
-    assert!(RecursiveQuadraticField::base(Vec::new(), no_axis.clone(), one_axis.clone()).is_none());
     assert!(
-        RecursiveQuadraticField::base(vec![sqrt_two_root()], no_axis.clone(), one_axis.clone())
-            .is_none()
+        support::decided(RecursiveQuadraticField::base(
+            Vec::new(),
+            one_axis.clone(),
+            no_axis.clone()
+        ))
+        .is_none()
     );
-    let field = RecursiveQuadraticField::base(vec![sqrt_two_root()], one_axis.clone(), one_axis)
-        .expect("matching ranks");
+    assert!(
+        support::decided(RecursiveQuadraticField::base(
+            Vec::new(),
+            no_axis.clone(),
+            one_axis.clone()
+        ))
+        .is_none()
+    );
+    assert!(
+        support::decided(RecursiveQuadraticField::base(
+            vec![sqrt_two_root()],
+            no_axis.clone(),
+            one_axis.clone()
+        ))
+        .is_none()
+    );
+    let field = support::decided(RecursiveQuadraticField::base(
+        vec![sqrt_two_root()],
+        one_axis.clone(),
+        one_axis,
+    ))
+    .expect("matching ranks");
     assert!(matches!(field, RecursiveQuadraticField::Base(_)));
 }
 
@@ -41,11 +63,11 @@ fn base_rejects_speed_polynomials_whose_rank_differs_from_the_tuple() {
 #[test]
 fn base_retains_exact_source_witnesses_only_where_they_are_proved() {
     let point = hypersolve::AlgebraicRootRepresentation::from_exact_value(&fraction(1, 2)).unwrap();
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![point, sqrt_two_root(), cube_root_two()],
         constant_tensor(3, real(1)),
         constant_tensor(3, real(1)),
-    )
+    ))
     .expect("matching ranks");
     let base = base_arc(&field);
     assert_eq!(base.source_real_witnesses().len(), 3);
@@ -78,17 +100,22 @@ fn rebuilt_base_keeps_disjoint_cubic_brackets_separate() {
     )
     .unwrap();
     let one = constant_tensor(1, real(1));
-    let original = RecursiveQuadraticField::base(vec![first.clone()], one.clone(), one).unwrap();
+    let original = support::decided(RecursiveQuadraticField::base(
+        vec![first.clone()],
+        one.clone(),
+        one,
+    ))
+    .unwrap();
     let base = base_arc(&original);
     let warm = base.source_box(8).unwrap();
     assert_real_lt(&warm[0].interval.upper, &second.interval.lower);
     assert_eq!(base.sources(), std::slice::from_ref(&first));
 
-    let rebuilt = RecursiveQuadraticField::base(
+    let rebuilt = support::decided(RecursiveQuadraticField::base(
         vec![second.clone()],
         base.first_speed_squared().clone(),
         base.second_speed_squared().clone(),
-    )
+    ))
     .unwrap();
     let replacement = base_arc(&rebuilt);
     assert_eq!(replacement.sources(), std::slice::from_ref(&second));
@@ -295,11 +322,11 @@ fn element_requires_an_extension_and_parent_coefficients() {
 /// Exercise all four coefficient ranks and reduce the square of the selected √2 coordinate to two.
 #[test]
 fn from_base_rejects_rank_mismatches_and_reduces_at_the_tuple() {
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .expect("rank one");
     let base = base_arc(&field);
     let rank_zero = constant_tensor(0, real(1));
@@ -512,11 +539,11 @@ fn stored_equivalence_is_an_exact_certificate() {
 /// Use a common cubic coordinate to distinguish unequal radical expressions without scalar witnesses.
 #[test]
 fn stored_equivalence_never_identifies_different_unwitnessed_values() {
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(8)),
-    )
+    ))
     .unwrap();
     // c + 2*sqrt2 and c + sqrt8 are equal; c + 3*sqrt2 is not. The cube
     // root has no compact witness, so only a positive certificate counts.
@@ -588,11 +615,11 @@ fn exact_witnesses_decline_for_negative_radicands_and_unwitnessed_axes() {
     let rational = imaginary.constant(real(5)).unwrap();
     assert_value(&rational, &real(5));
 
-    let cubic = RecursiveQuadraticField::base(
+    let cubic = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let axis = decided(cubic.retained_root_value(&cube_root_two())).unwrap();
     assert!(axis.exact_real_value_with_retained_witnesses().is_none());
@@ -613,11 +640,11 @@ fn exact_witnesses_decline_for_negative_radicands_and_unwitnessed_axes() {
 /// Import the selected quadratic and cubic axes, replay their equations and decline an absent cubic axis.
 #[test]
 fn retained_root_value_imports_only_existing_axes() {
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root(), cube_root_two()],
         constant_tensor(2, real(1)),
         constant_tensor(2, real(1)),
-    )
+    ))
     .unwrap();
     let tower = field.extension(field.constant(real(3)).unwrap()).unwrap();
     let sqrt_two = decided(tower.retained_root_value(&sqrt_two_root())).unwrap();
@@ -919,11 +946,11 @@ fn joins_adjoin_independent_generators_and_keep_both_roots() {
 #[test]
 fn joins_prove_equal_generators_whose_stored_radicands_differ() {
     let policy = TestContext::strict();
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(8)),
-    )
+    ))
     .unwrap();
     // c + 2*sqrt2 == c + sqrt8 with c = 2^(1/3): only an exact sign proof,
     // not stored coefficients, identifies these generators.
@@ -1194,11 +1221,11 @@ fn polynomial_projection_eliminates_every_generator() {
 fn exact_witnesses_skip_coefficients_that_vanish_at_duplicate_axes() {
     // Two copies of the same selected root x = y = sqrt2: the radical
     // coefficient x*y - 2 is not stored as zero but vanishes at the tuple.
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root(), sqrt_two_root()],
         constant_tensor(2, real(3)),
         constant_tensor(2, real(5)),
-    )
+    ))
     .unwrap();
     let vanishing =
         DenseTensorPolynomial::try_new(vec![2, 2], vec![real(-2), real(0), real(0), real(1)])
@@ -1406,11 +1433,11 @@ fn projective_witness_and_enclosure_check_the_public_pair() {
 #[test]
 fn projective_scalars_over_selected_axes_publish_through_projection() {
     let policy = TestContext::strict();
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let cube = decided(field.retained_root_value(&cube_root_two())).unwrap();
     let scalar = RecursiveQuadraticProjectiveScalar {
@@ -1485,7 +1512,12 @@ fn base_replays_each_selected_point_before_retaining_its_witness() {
     assert!(!stale.has_valid_local_evidence());
     let one = constant_tensor(2, real(1));
     assert!(
-        RecursiveQuadraticField::base(vec![sqrt_two_root(), stale], one.clone(), one).is_none()
+        support::decided(RecursiveQuadraticField::base(
+            vec![sqrt_two_root(), stale],
+            one.clone(),
+            one
+        ))
+        .is_none()
     );
 }
 
@@ -1624,11 +1656,11 @@ fn direct_embedding_checks_the_equivalent_prefix_before_lifting() {
 #[test]
 fn direct_embedding_preserves_the_selected_cubic_under_a_generator() {
     let build = |axis| {
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             vec![axis],
             constant_tensor(1, real(2)),
             constant_tensor(1, real(3)),
-        )
+        ))
         .unwrap()
     };
     let source_base = build(cube_root_two());

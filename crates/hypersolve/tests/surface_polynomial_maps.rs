@@ -124,7 +124,11 @@ fn homogeneous_field_evaluation_preserves_degree_and_shared_denominator() {
         RecursiveQuadraticField, evaluate_bivariate_homogeneous_polynomial,
     };
     let one = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
-    let field = RecursiveQuadraticField::base(vec![], one.clone(), one).unwrap();
+    let hypersolve::classification::Classification::Decided(Some(field)) =
+        RecursiveQuadraticField::base(vec![], one.clone(), one)
+    else {
+        panic!("the rank-zero base needs no source witnesses")
+    };
     let x = field.constant(2.into()).unwrap();
     let y = field.constant(3.into()).unwrap();
     let w = field.constant(5.into()).unwrap();

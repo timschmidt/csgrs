@@ -14,11 +14,11 @@ use support::*;
 /// Builds a selected field over rational constants without adjoining any roots.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             Vec::new(),
             constant_tensor(0, real(1)),
             constant_tensor(0, real(1)),
-        )
+        ))
         .unwrap(),
     )
 }
@@ -237,11 +237,11 @@ fn selected_field_elliptic_contact_discovery_frontier() {
         13,
     )
     .expect("4a³ + 3 has one root in (−1, 0]");
-    let native = RecursiveQuadraticField::base(
+    let native = support::decided(RecursiveQuadraticField::base(
         vec![root.clone()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let a = decided(native.retained_root_value(&root)).unwrap();
     let r = fraction(1, 64);

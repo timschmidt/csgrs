@@ -217,11 +217,11 @@ fn perturbation_counts_inner_field_work_and_retries_after_exhaustion() {
 fn perturbation_retains_an_independently_selected_irreducible_quintic_field() {
     for policy in [TestContext::strict(), TestContext::approximate()] {
         let base = SelectedPolynomialField::from_recursive(
-            RecursiveQuadraticField::base(
+            support::decided(RecursiveQuadraticField::base(
                 Vec::new(),
                 constant_tensor(0, real(1)),
                 constant_tensor(0, real(1)),
-            )
+            ))
             .unwrap(),
         );
         // The reciprocal polynomial is Eisenstein at 2, so the selected
@@ -550,11 +550,11 @@ fn resource_and_coefficient_failures_never_become_partial_polynomials() {
 #[test]
 fn selected_quintic_coefficients_remain_in_their_original_field() {
     let base = SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             Vec::new(),
             constant_tensor(0, real(1)),
             constant_tensor(0, real(1)),
-        )
+        ))
         .unwrap(),
     );
     let policy = TestContext::strict();

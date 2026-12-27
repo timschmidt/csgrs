@@ -522,11 +522,11 @@ pub fn extension_arc(field: &RecursiveQuadraticField) -> Arc<RecursiveQuadraticE
 
 /// `Q(sqrt(first), sqrt(second))` over the empty selected tuple.
 pub fn quadratic_base(first: i64, second: i64) -> RecursiveQuadraticField {
-    RecursiveQuadraticField::base(
+    decided(RecursiveQuadraticField::base(
         Vec::new(),
         constant_tensor(0, real(first)),
         constant_tensor(0, real(second)),
-    )
+    ))
     .expect("rank-zero speeds match the empty tuple")
 }
 

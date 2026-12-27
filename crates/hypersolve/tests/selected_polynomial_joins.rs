@@ -14,11 +14,11 @@ use support::*;
 /// Create an independent native coefficient field with unit squared speeds and no selected axes.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             Vec::new(),
             constant_tensor(0, real(1)),
             constant_tensor(0, real(1)),
-        )
+        ))
         .unwrap(),
     )
 }
@@ -167,11 +167,11 @@ fn independently_selected_equal_values_and_opposite_roots_are_distinguished() {
 /// native bases.
 #[test]
 fn foreign_native_roots_and_radicals_keep_their_relations() {
-    let first_native = RecursiveQuadraticField::base(
+    let first_native = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let a_native = decided(first_native.retained_root_value(&cube_root_two())).unwrap();
     let first = SelectedPolynomialField::from_recursive(first_native);
@@ -185,11 +185,11 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
     let a = first.import_recursive(&a_native).unwrap();
     let b = root(&first, &a, 3);
 
-    let second_base = RecursiveQuadraticField::base(
+    let second_base = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(3)),
-    )
+    ))
     .unwrap();
     let s_native = decided(second_base.retained_root_value(&sqrt_two_root())).unwrap();
     let radicand = s_native
@@ -227,11 +227,11 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
     check(&native_a.square().unwrap().multiply(&native_a).unwrap(), 2);
     check(&native_s.square().unwrap(), 2);
     check(&native_r.square().unwrap().subtract(&native_s).unwrap(), 1);
-    let unrelated = RecursiveQuadraticField::base(
+    let unrelated = support::decided(RecursiveQuadraticField::base(
         Vec::new(),
         constant_tensor(0, real(1)),
         constant_tensor(0, real(1)),
-    )
+    ))
     .unwrap();
     assert!(matches!(join.embed_recursive(&unrelated.constant(real(1)).unwrap()), Err(hypersolve::selected_polynomial_field::SelectedPolynomialArithmeticError::IncompatibleField)));
     let x = join.embed(&b.generator().unwrap()).unwrap();

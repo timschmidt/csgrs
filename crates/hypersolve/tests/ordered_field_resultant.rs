@@ -23,11 +23,11 @@ fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
 /// Construct the constant field with no selected generators.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             vec![],
             constant_tensor(0, Real::one()),
             constant_tensor(0, Real::one()),
-        )
+        ))
         .unwrap(),
     )
 }

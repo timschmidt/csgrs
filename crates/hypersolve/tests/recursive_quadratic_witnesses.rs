@@ -17,7 +17,7 @@ use support::{constant_tensor, cube_root_two, real, sqrt_two_root};
 /// Make the ordered source tuple with both speed radicands fixed at one.
 fn field(sources: Vec<AlgebraicRootRepresentation>) -> RecursiveQuadraticField {
     let one = constant_tensor(sources.len(), real(1));
-    RecursiveQuadraticField::base(sources, one.clone(), one).unwrap()
+    support::decided(RecursiveQuadraticField::base(sources, one.clone(), one)).unwrap()
 }
 
 /// Import a rational tensor in the indicated axis order and reduce it at the selected tuple.

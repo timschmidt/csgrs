@@ -2,13 +2,60 @@
 
 use super::*;
 
-/// Build a dense base on the selected roots with the pair discriminant as its first radicand
-/// and one as its second.
-pub(super) fn recursive_quadratic_pair_base(
+/// Represent the unit radicand on every selected axis, including the empty tuple.
+/// Either row can be refused before the tensor is published.
+pub(super) fn recursive_unit_tensor(rank: usize) -> Classification<DenseTensorPolynomial> {
+    let mut dimensions = decided!(crate::storage::workspace(rank));
+    dimensions.resize(rank, 1);
+    let coefficients = decided!(crate::storage::singleton(Real::one()));
+    Classification::Decided(
+        DenseTensorPolynomial::try_new(dimensions, coefficients)
+            .expect("one coefficient covers the unit extents"),
+    )
+}
+
+/// Import a rational image of selected roots without adjoining new radicals.
+/// Unit radicands leave both generators trivial. Preserve a refused row or
+/// interrupted witness search separately from rejected local evidence.
+pub(super) fn recursive_rational_base(
     sources: Vec<AlgebraicRootRepresentation>,
+) -> Classification<Option<RecursiveQuadraticField>> {
+    let first = decided!(recursive_unit_tensor(sources.len()));
+    let second = decided!(recursive_unit_tensor(sources.len()));
+    RecursiveQuadraticField::base(sources, first, second)
+}
+
+/// Copy a validated radicand or embedded polynomial without changing its shape.
+/// The extents and coefficient count are already known to fit.
+pub(super) fn copy_recursive_tensor(
+    polynomial: &DenseTensorPolynomial,
+) -> Classification<DenseTensorPolynomial> {
+    match hypersolve::tensor_support::try_clone_dense_tensor(polynomial) {
+        Some(copy) => Classification::Decided(copy),
+        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
+}
+
+/// Preserve axis order, equations and isolators without refining the selected roots.
+/// Stop at the first refused row or interrupted copy.
+pub(super) fn copy_recursive_sources(
+    sources: &[AlgebraicRootRepresentation],
+) -> Classification<Vec<AlgebraicRootRepresentation>> {
+    let mut copies = decided!(crate::storage::workspace(sources.len()));
+    for source in sources {
+        copies.push(decided!(hypersolve::refine_source_bounds(source, 0)));
+    }
+    Classification::Decided(copies)
+}
+
+/// Use the pair discriminant as the first radicand and one as the second.
+/// Keep storage and work refusal distinct from rejected base evidence.
+pub(super) fn recursive_quadratic_pair_base(
+    sources: &[AlgebraicRootRepresentation],
     discriminant: DenseTensorPolynomial,
-) -> Option<RecursiveQuadraticField> {
-    let one = DenseTensorPolynomial::try_new(vec![1; sources.len()], vec![Real::one()])?;
+) -> Classification<Option<RecursiveQuadraticField>> {
+    let sources = decided!(copy_recursive_sources(sources));
+    let one = decided!(recursive_unit_tensor(sources.len()));
     RecursiveQuadraticField::base(sources, discriminant, one)
 }
 
@@ -100,9 +147,10 @@ pub(super) fn recursive_merge_projective_point_fields(
     ) else {
         return Ok(Classification::Decided(None));
     };
-    let Some(target_base_field) =
-        RecursiveQuadraticField::base(sources, first_speed_squared, second_speed_squared)
-    else {
+    let Some(target_base_field) = decided!(
+        RecursiveQuadraticField::base(sources, first_speed_squared, second_speed_squared),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     let RecursiveQuadraticField::Base(target_base) = &target_base_field else {
@@ -292,45 +340,55 @@ pub(super) fn recursive_quadratic_target_embedding(
     base: &Arc<RecursiveQuadraticBaseField>,
     target: &AlgebraicRootRepresentation,
 ) -> Classification<Option<BezierRecursiveQuadraticTargetEmbedding2>> {
-    recursive_quadratic_source_union(base.sources(), std::slice::from_ref(target)).map(
-        |(sources, source_axes, target_axes)| {
-            let embed_base = |polynomial: &DenseTensorPolynomial| {
-                let embedded = dense_tensor_embed_axes(polynomial, sources.len(), &source_axes)?;
-                Some(
-                    dense_reduce_selected_tuple_relations(embedded.clone(), &sources)
-                        .unwrap_or(embedded),
-                )
-            };
-            let rank = sources.len();
-            let first = embed_base(base.first_speed_squared())?;
-            let second = embed_base(base.second_speed_squared())?;
-            let target_field = RecursiveQuadraticField::base(sources, first, second)?;
-            let RecursiveQuadraticField::Base(target_base) = &target_field else {
-                unreachable!("a target-augmented recursive field begins at its dense base")
-            };
-            let target_base = target_base.clone();
-            let (field, source_base, extensions) =
-                recursive_rebase_field_preserving_base(field, target_base.clone(), &source_axes)?;
-            let target_axis = *target_axes
-                .first()
-                .expect("one target parameter retains one dense axis");
-            let target_polynomial = DenseTensorPolynomial::from_axis_polynomial(
-                rank,
-                target_axis,
-                &[Real::zero(), Real::one()],
-            )?;
-            let target = recursive_quadratic_rational_value(&target_base, target_polynomial)?;
-            Some(BezierRecursiveQuadraticTargetEmbedding2 {
-                parameter: field.lift(&target)?,
-                field,
-                source_base,
-                target_base,
-                source_axes,
-                target_axis,
-                extensions,
-            })
-        },
-    )
+    let (sources, source_axes, target_axes) = decided!(recursive_quadratic_source_union(
+        base.sources(),
+        std::slice::from_ref(target)
+    ));
+    let rank = sources.len();
+    let embed_base = |polynomial: &DenseTensorPolynomial| {
+        let Some(embedded) = dense_tensor_embed_axes(polynomial, rank, &source_axes) else {
+            return Classification::Decided(None);
+        };
+        let copy = decided!(copy_recursive_tensor(&embedded));
+        Classification::Decided(Some(
+            dense_reduce_selected_tuple_relations(copy, &sources).unwrap_or(embedded),
+        ))
+    };
+    let Some(first) = decided!(embed_base(base.first_speed_squared())) else {
+        return Classification::Decided(None);
+    };
+    let Some(second) = decided!(embed_base(base.second_speed_squared())) else {
+        return Classification::Decided(None);
+    };
+    let Some(target_field) = decided!(RecursiveQuadraticField::base(sources, first, second)) else {
+        return Classification::Decided(None);
+    };
+    Classification::Decided((|| {
+        let RecursiveQuadraticField::Base(target_base) = &target_field else {
+            unreachable!("a target-augmented recursive field begins at its dense base")
+        };
+        let target_base = target_base.clone();
+        let (field, source_base, extensions) =
+            recursive_rebase_field_preserving_base(field, target_base.clone(), &source_axes)?;
+        let target_axis = *target_axes
+            .first()
+            .expect("one target parameter retains one dense axis");
+        let target_polynomial = DenseTensorPolynomial::from_axis_polynomial(
+            rank,
+            target_axis,
+            &[Real::zero(), Real::one()],
+        )?;
+        let target = recursive_quadratic_rational_value(&target_base, target_polynomial)?;
+        Some(BezierRecursiveQuadraticTargetEmbedding2 {
+            parameter: field.lift(&target)?,
+            field,
+            source_base,
+            target_base,
+            source_axes,
+            target_axis,
+            extensions,
+        })
+    })())
 }
 
 /// Certifies identity on the authored coefficient sheet. A formal norm can
@@ -626,10 +684,8 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
 pub(super) fn recursive_projective_algebraic_point_source(
     point: &RationalBezierAlgebraicPointImage2,
 ) -> Classification<Option<BezierRecursiveQuadraticProjectivePoint2>> {
-    let sources = vec![point.parameter().clone()];
-    let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()])
-        .expect("one constant coefficient");
-    let Some(field) = RecursiveQuadraticField::base(sources, one.clone(), one) else {
+    let sources = copy_recursive_sources(std::slice::from_ref(point.parameter()));
+    let Some(field) = decided!(recursive_rational_base(decided!(sources))) else {
         return Classification::Decided(None);
     };
     recursive_projective_point_source_in_field(
@@ -1185,7 +1241,7 @@ pub(super) fn recursive_projective_evidence_points(
     points: &[&CurvePoint2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierRecursiveQuadraticProjectivePoint2>>>> {
-    let mut sources = Vec::with_capacity(points.len());
+    let mut sources = decided!(crate::storage::workspace(points.len()), Ok);
     for point in points {
         match recursive_projective_point_source(point, policy)? {
             Classification::Decided(Some(source)) => sources.push(source),
@@ -1210,20 +1266,21 @@ pub(super) fn recursive_projective_evidence_points(
                 continue;
             };
             if !base_sources.contains(point.parameter()) {
-                base_sources.push(point.parameter().clone());
+                decided!(
+                    crate::storage::push(
+                        &mut base_sources,
+                        decided!(hypersolve::refine_source_bounds(point.parameter(), 0), Ok)
+                    ),
+                    Ok
+                );
             }
         }
-        let Some(one) =
-            DenseTensorPolynomial::try_new(vec![1; base_sources.len()], vec![Real::one()])
-        else {
-            return Ok(Classification::Decided(None));
-        };
-        let Some(field) = RecursiveQuadraticField::base(base_sources, one.clone(), one) else {
+        let Some(field) = decided!(recursive_rational_base(base_sources), Ok) else {
             return Ok(Classification::Decided(None));
         };
         field
     };
-    let mut represented = Vec::with_capacity(sources.len());
+    let mut represented = decided!(crate::storage::workspace(sources.len()), Ok);
     for source in &sources {
         if let Some(point) = decided!(
             recursive_projective_point_source_in_field(&field, source),
@@ -1444,11 +1501,8 @@ pub(super) fn represented_projective_evidence_points(
     ) else {
         return Ok(Classification::Decided(None));
     };
-    let Some(one) = DenseTensorPolynomial::try_new(vec![1; sources.len()], vec![Real::one()])
-    else {
-        return Ok(Classification::Decided(None));
-    };
-    let Some(field) = RecursiveQuadraticField::base(sources, one.clone(), one.clone()) else {
+    let one = decided!(recursive_unit_tensor(sources.len()), Ok);
+    let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
         return Ok(Classification::Decided(None));
     };
     let RecursiveQuadraticField::Base(base) = &field else {

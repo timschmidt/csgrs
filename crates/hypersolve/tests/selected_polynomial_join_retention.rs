@@ -18,11 +18,11 @@ fn value<T>(v: Classification<T>) -> T {
 /// Independently select the real cube root of the integer in (1, 2).
 fn root(n: i64) -> SelectedPolynomialField {
     let field = SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             vec![],
             constant_tensor(0, real(1)),
             constant_tensor(0, real(1)),
-        )
+        ))
         .unwrap(),
     );
     let coeff = [(-n), 0, 0, 1]
@@ -81,7 +81,7 @@ fn a_contained_native_axis_retains_its_original_polynomial_tower() {
     let context = TestContext::strict();
     let native = |sources: Vec<_>| {
         let one = constant_tensor(sources.len(), real(1));
-        RecursiveQuadraticField::base(sources, one.clone(), one).unwrap()
+        support::decided(RecursiveQuadraticField::base(sources, one.clone(), one)).unwrap()
     };
     let first_native = native(vec![cube_root_two(), cube_root_three()]);
     let second_native = native(vec![cube_root_two()]);
@@ -542,11 +542,11 @@ fn join_recipes_validate_original_selectors_references_and_resource_retries() {
 /// Reuse the second operand before exporting both generator images and their coefficients.
 fn foreign_join_graph() -> SelectedPolynomialDefinition {
     let context = TestContext::strict();
-    let first_native = RecursiveQuadraticField::base(
+    let first_native = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let a_native = value(first_native.retained_root_value(&cube_root_two())).unwrap();
     let first = SelectedPolynomialField::from_recursive(first_native);
@@ -565,11 +565,11 @@ fn foreign_join_graph() -> SelectedPolynomialDefinition {
         )
     };
     let first_root = root_over(&a);
-    let second_base = RecursiveQuadraticField::base(
+    let second_base = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(3)),
-    )
+    ))
     .unwrap();
     let s = value(second_base.retained_root_value(&sqrt_two_root())).unwrap();
     let radicand = s.add(&second_base.constant(real(1)).unwrap()).unwrap();

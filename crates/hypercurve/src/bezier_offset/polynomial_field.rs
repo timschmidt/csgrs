@@ -12,14 +12,11 @@ pub(crate) fn selected_field_bezier(
 ) -> field::Result<Value> {
     let sources = match parameter {
         BezierParameter2::Exact(_) => Vec::new(),
-        BezierParameter2::Algebraic(root) => vec![certified_parameter_representation(root, policy)],
+        BezierParameter2::Algebraic(root) => field::decided(crate::storage::singleton(
+            certified_parameter_representation(root, policy),
+        ))?,
     };
-    let rank = sources.len();
-    let one = field::available(DenseTensorPolynomial::try_new(
-        vec![1; rank],
-        vec![Real::one()],
-    ))?;
-    let native = field::available(RecursiveQuadraticField::base(sources, one.clone(), one))?;
+    let native = field::available(field::decided(recursive_rational_base(sources))?)?;
     let field = Field::from_recursive(native.clone());
     match parameter {
         BezierParameter2::Exact(value) => Ok(field.constant(value.clone())?),

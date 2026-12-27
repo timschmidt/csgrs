@@ -14,11 +14,11 @@ use support::*;
 
 /// Allocate a field retaining the positive cube root of two and unit squared speeds.
 fn cubic_field() -> RecursiveQuadraticField {
-    RecursiveQuadraticField::base(
+    support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap()
 }
 

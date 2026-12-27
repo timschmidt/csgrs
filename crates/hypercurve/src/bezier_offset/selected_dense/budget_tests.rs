@@ -306,7 +306,12 @@ fn dense_projection_retained_coefficient_refusal() {
     use super::super::k06_selected_field_bench::refuse_matching_row;
     let source = source(2, fraction(2, 3), fraction(3, 4));
     let one = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()]).unwrap();
-    let field = RecursiveQuadraticField::base(vec![source], one.clone(), one).unwrap();
+    let field = crate::test_support::decided(RecursiveQuadraticField::base(
+        vec![source],
+        one.clone(),
+        one,
+    ))
+    .unwrap();
     let RecursiveQuadraticField::Base(base) = &field else {
         unreachable!();
     };

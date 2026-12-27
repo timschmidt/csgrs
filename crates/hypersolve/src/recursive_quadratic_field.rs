@@ -237,44 +237,63 @@ pub struct RecursiveQuadraticForeignBaseEmbedding {
 }
 
 impl RecursiveQuadraticField {
-    /// Retain an upstream-isolated tuple with one axis per speed polynomial dimension.
-    /// Replay each selection’s local evidence before caching a point or a compact
-    /// scalar witness. Inconsistent evidence or rank gives `None`. The caller
-    /// establishes interval-only isolation and supplies valid speed radicands.
+    /// Build the two-radical base of an upstream-isolated root tuple.
+    /// Each squared speed needs one axis per source, in source order.
+    /// The caller supplies nonnegative squared speeds and establishes
+    /// isolation for interval-only selections. This constructor checks local
+    /// evidence and returns `Decided(None)` on a rank or evidence mismatch.
+    ///
+    /// Reuse an explicit point or seek a proved compact scalar witness for
+    /// each remaining source. An absent witness leaves the original root and
+    /// its isolator authoritative. A refused witness table or compact equation
+    /// copy returns [`UncertaintyReason::StorageUnavailable`]. A stopped work
+    /// scope gives [`UncertaintyReason::BudgetExhausted`]. No partial field
+    /// escapes. These checks do not bound scalar arithmetic or shared allocation.
     pub fn base(
         sources: Vec<AlgebraicRootRepresentation>,
         first_speed_squared: DenseTensorPolynomial,
         second_speed_squared: DenseTensorPolynomial,
-    ) -> Option<Self> {
+    ) -> Classification<Option<Self>> {
+        use crate::classification::coefficient_storage;
+        use crate::integer_interpolation::reserved_row;
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
         let rank = sources.len();
-        (first_speed_squared.dimensions().len() == rank
+        let valid = first_speed_squared.dimensions().len() == rank
             && second_speed_squared.dimensions().len() == rank
-            && sources_replay_strictly(&sources))
-        .then(|| {
-            let source_real_witnesses = sources
-                .iter()
-                .map(|source| {
-                    source.exact_point_witness().cloned().or_else(|| {
-                        // A selected root may arrive through a higher-
-                        // degree eliminant even when its authored factor
-                        // is rational or pure quadratic. Hypersolve's
-                        // compact witness proves that factor by exact
-                        // division before publishing a canonical `Real`,
-                        // so recursive predicates can reuse the scalar
-                        // instead of refining a redundant dense axis.
-                        crate::compact_algebraic_root_low_degree_witness(source)
-                            .and_then(|root| root.exact_point_witness().cloned())
-                    })
-                })
-                .collect();
-            Self::Base(Arc::new(RecursiveQuadraticBaseField {
-                sources,
-                source_real_witnesses,
-                source_refinement: OnceLock::new(),
-                first_speed_squared,
-                second_speed_squared,
-            }))
-        })
+            && sources_replay_strictly(&sources);
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        if !valid {
+            return Classification::Decided(None);
+        }
+        let mut source_real_witnesses = decided!(coefficient_storage(reserved_row(rank)));
+        for source in &sources {
+            if crate::work_budget::exhaustion().is_some() {
+                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            }
+            let witness = if let Some(point) = source.exact_point_witness() {
+                Some(point.clone())
+            } else {
+                decided!(coefficient_storage(
+                    crate::algebraic_tensor_image::selected_root_compaction(source).transpose()
+                ))
+                .and_then(|root| root.exact_point_witness().cloned())
+            };
+            source_real_witnesses.push(witness);
+        }
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        Classification::Decided(Some(Self::Base(Arc::new(RecursiveQuadraticBaseField {
+            sources,
+            source_real_witnesses,
+            source_refinement: OnceLock::new(),
+            first_speed_squared,
+            second_speed_squared,
+        }))))
     }
 
     /// Adjoins the positive square root of a caller-proved positive radicand.

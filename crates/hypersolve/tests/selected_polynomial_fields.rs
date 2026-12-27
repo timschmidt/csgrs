@@ -19,11 +19,11 @@ use support::*;
 /// Create a fresh native coefficient field with no selected sources and both squared speeds equal to one.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
-        RecursiveQuadraticField::base(
+        support::decided(RecursiveQuadraticField::base(
             Vec::new(),
             constant_tensor(0, real(1)),
             constant_tensor(0, real(1)),
-        )
+        ))
         .unwrap(),
     )
 }
@@ -111,11 +111,11 @@ fn exact_selected_sign_completes_beyond_the_requested_approximate_terminal() {
         )
         .expect("the defining quintic for b has one root in (0, 1]"),
     ];
-    let native = RecursiveQuadraticField::base(
+    let native = support::decided(RecursiveQuadraticField::base(
         sources,
         constant_tensor(2, real(1)),
         constant_tensor(2, real(1)),
-    )
+    ))
     .unwrap();
     let first =
         DenseTensorPolynomial::from_axis_polynomial(2, 0, &[real(0), real(0), real(1)]).unwrap();
@@ -324,11 +324,11 @@ fn selection_budget_refusal_does_not_poison_retry_or_permit_approximation() {
 /// Count distinct roots of a factored quintic under rescaling and reject endpoint and zero-polynomial cases.
 #[test]
 fn exact_root_count_preserves_repeated_and_negative_factors() {
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         Vec::new(),
         constant_tensor(0, real(1)),
         constant_tensor(0, real(1)),
-    )
+    ))
     .unwrap();
     let mut context = RecursiveQuadraticOrderedFieldContext {
         field: field.clone(),
@@ -367,11 +367,11 @@ fn elliptic_corner_contact_keeps_original_curve_distance_and_selected_side() {
         13,
     )
     .expect("4a³ + 3 has one root in (−1, 0]");
-    let native = RecursiveQuadraticField::base(
+    let native = support::decided(RecursiveQuadraticField::base(
         vec![root.clone()],
         constant_tensor(1, real(1)),
         constant_tensor(1, real(1)),
-    )
+    ))
     .unwrap();
     let a = decided(native.retained_root_value(&root)).unwrap();
     let r = fraction(1, 64);

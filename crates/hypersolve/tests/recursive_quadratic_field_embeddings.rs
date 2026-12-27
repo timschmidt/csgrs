@@ -29,11 +29,11 @@ use support::*;
 
 /// A rank-one base over `x = sqrt2` with constant squared speeds 2 and 3.
 fn sqrt_two_base() -> RecursiveQuadraticField {
-    RecursiveQuadraticField::base(
+    support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(3)),
-    )
+    ))
     .unwrap()
 }
 
@@ -51,16 +51,21 @@ fn pair_base(
     first: DenseTensorPolynomial,
     second: DenseTensorPolynomial,
 ) -> RecursiveQuadraticField {
-    RecursiveQuadraticField::base(vec![cube_root_two(), sqrt_two_root()], first, second).unwrap()
+    support::decided(RecursiveQuadraticField::base(
+        vec![cube_root_two(), sqrt_two_root()],
+        first,
+        second,
+    ))
+    .unwrap()
 }
 
 /// A rank-one base over `c = 2^(1/3)` with the given squared-speed polynomials.
 fn cube_field(first: &[Real], second: &[Real]) -> RecursiveQuadraticField {
-    RecursiveQuadraticField::base(
+    support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         axis_tensor(first),
         axis_tensor(second),
-    )
+    ))
     .unwrap()
 }
 
@@ -175,22 +180,22 @@ fn foreign_embeddings_reuse_an_existing_equal_generator() {
 fn foreign_embeddings_prove_equal_generators_stored_differently() {
     let policy = TestContext::strict();
     // Source over c = 2^(1/3) with sqrt(1 + c); speeds 2 and 8.
-    let source_base = RecursiveQuadraticField::base(
+    let source_base = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(8)),
-    )
+    ))
     .unwrap();
     let c = decided(source_base.retained_root_value(&cube_root_two())).unwrap();
     let source = source_base
         .extension(c.add(&source_base.constant(real(1)).unwrap()).unwrap())
         .unwrap();
     // The target already holds sqrt(1 + c + 2*sqrt2 - sqrt8) = sqrt(1 + c).
-    let target = RecursiveQuadraticField::base(
+    let target = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(8)),
-    )
+    ))
     .unwrap();
     let disguised = axis_value(
         &target,
@@ -765,11 +770,11 @@ fn projection_retains_zeros_of_a_lone_speed_radical() {
 /// Positive nonconstant speed factors preserve the lone zero of a linear multiplier.
 #[test]
 fn projection_preserves_the_free_parameter_zero_with_nonconstant_speeds() {
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
         axis_tensor(&[real(1), real(1)]),
         axis_tensor(&[real(2), real(1)]),
-    )
+    ))
     .unwrap();
     for term in 1..=3 {
         let mut parts = [0; 4];
@@ -918,11 +923,11 @@ fn projective_scalars_with_undecidable_denominators_stay_undecided() {
 #[test]
 fn projective_scalars_over_mixed_witness_tuples_publish_their_value() {
     let policy = TestContext::strict();
-    let field = RecursiveQuadraticField::base(
+    let field = support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root(), cube_root_two()],
         constant_tensor(2, real(1)),
         constant_tensor(2, real(1)),
-    )
+    ))
     .unwrap();
     // (sqrt2 + c) / 2 with only the sqrt2 axis witnessed.
     let x = decided(field.retained_root_value(&sqrt_two_root())).unwrap();
@@ -1136,11 +1141,11 @@ fn ordered_field_context_separates_exact_witness_zeros() {
         Some(Ordering::Equal)
     );
     // A hidden zero without a witness is not separated cheaply.
-    let cube_field = RecursiveQuadraticField::base(
+    let cube_field = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(2)),
         constant_tensor(1, real(8)),
-    )
+    ))
     .unwrap();
     let hidden = axis_value(
         &cube_field,

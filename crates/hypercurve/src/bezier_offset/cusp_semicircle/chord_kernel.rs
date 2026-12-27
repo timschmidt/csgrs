@@ -982,9 +982,13 @@ impl BezierAlgebraicCuspSemicircle2 {
             if let Some(field) = system.pair_map.data.recursive_field.get() {
                 field.clone()
             } else {
-                let Some(field) =
-                    recursive_quadratic_pair_base(sources.clone(), discriminant.clone())
-                else {
+                let Some(field) = decided!(
+                    recursive_quadratic_pair_base(
+                        &sources,
+                        decided!(copy_recursive_tensor(&discriminant), Ok)
+                    ),
+                    Ok
+                ) else {
                     return Ok(Classification::Decided(None));
                 };
                 let _ = system.pair_map.data.recursive_field.set(field.clone());
@@ -997,7 +1001,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                     .unwrap_or(field)
             }
         } else {
-            let Some(field) = recursive_quadratic_pair_base(sources.clone(), discriminant) else {
+            let Some(field) = decided!(recursive_quadratic_pair_base(&sources, discriminant), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             field
@@ -6417,18 +6422,21 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         let output_axis = map.source_representations.len();
         let mut speeds = [
-            map.first_speed_squared.clone(),
-            map.second_speed_squared.clone(),
+            decided!(copy_recursive_tensor(&map.first_speed_squared), Ok),
+            decided!(copy_recursive_tensor(&map.second_speed_squared), Ok),
         ];
         let Some(()) = decided!(remove_independent_output_axes(&mut speeds, output_axis), Ok)
         else {
             return Ok(Classification::Decided(None));
         };
         let [first_speed_squared, second_speed_squared] = speeds;
-        let Some(field) = RecursiveQuadraticField::base(
-            map.source_representations.clone(),
-            first_speed_squared,
-            second_speed_squared,
+        let Some(field) = decided!(
+            RecursiveQuadraticField::base(
+                decided!(copy_recursive_sources(&map.source_representations), Ok),
+                first_speed_squared,
+                second_speed_squared,
+            ),
+            Ok
         ) else {
             return Ok(Classification::Decided(None));
         };

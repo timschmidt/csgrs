@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native base witnesses (2026-12-27)
+
+Match the result of `RecursiveQuadraticField::base` before using a
+new field. The source order fixes the axis order of both squared speeds.
+
+- `Decided(Some(field))` admits the tuple. An axis without a compact scalar
+  witness keeps its original equation and isolating interval.
+- `Decided(None)` rejects a rank mismatch or invalid local selection evidence.
+- `Uncertain(StorageUnavailable)` reports a refused witness table or
+  compact equation copy. `Uncertain(BudgetExhausted)` reports stopped work.
+  Propagate the reason and retry with fresh resources if appropriate.
+
+The caller still establishes isolation and nonnegative squared speeds.
+The constructor consumes the tuple and tensors on every path. Keep
+their defining data if another attempt may be needed.
+
 ## Selected polynomial export (2026-12-27)
 
 Match the error from `SelectedPolynomialDefinition::from_values` as

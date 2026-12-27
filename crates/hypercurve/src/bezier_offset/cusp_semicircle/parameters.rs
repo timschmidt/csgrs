@@ -536,7 +536,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 "an axis chord contact retained an invalid radical branch".into(),
             ));
         }
-        let sources = vec![
+        let sources = [
             bezier_parameter_root_representation(&system.cusp_parameter)?,
             bezier_parameter_root_representation(&system.support_parameter)?,
         ];
@@ -554,7 +554,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 Ok(grid) => grid,
                 Err(reason) => return Ok(decline(reason)),
             };
-            let Some(field) = recursive_quadratic_pair_base(sources.clone(), discriminant) else {
+            let Some(field) = decided!(recursive_quadratic_pair_base(&sources, discriminant), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             self.retain_recursive_import_field(field)
@@ -613,7 +614,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 "an oblique chord contact retained an invalid radical branch".into(),
             ));
         }
-        let sources = vec![
+        let sources = [
             bezier_parameter_root_representation(&system.first_parameter)?,
             bezier_parameter_root_representation(&system.second_parameter)?,
             bezier_parameter_root_representation(&system.cusp_parameter)?,
@@ -624,9 +625,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let field = if let Some(field) = self.data.recursive_import_field.get() {
             field.clone()
         } else {
-            let Some(field) = dense(&system.discriminant).and_then(|discriminant| {
-                recursive_quadratic_pair_base(sources.clone(), discriminant)
-            }) else {
+            let Some(discriminant) = dense(&system.discriminant) else {
+                return Ok(Classification::Decided(None));
+            };
+            let Some(field) = decided!(recursive_quadratic_pair_base(&sources, discriminant), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             self.retain_recursive_import_field(field)
@@ -683,7 +686,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 "a retained-offset chord contact retained an invalid radical branch".into(),
             ));
         }
-        let sources = vec![
+        let sources = [
             bezier_parameter_root_representation(&system.first_parameter)?,
             bezier_parameter_root_representation(&system.second_parameter)?,
             bezier_parameter_root_representation(&system.cusp_parameter)?,
@@ -694,9 +697,12 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let field = if let Some(field) = self.data.recursive_import_field.get() {
             field.clone()
         } else {
-            let Some(base_field) = dense(&system.speed_squared).and_then(|speed_squared| {
-                recursive_quadratic_pair_base(sources.clone(), speed_squared)
-            }) else {
+            let Some(speed_squared) = dense(&system.speed_squared) else {
+                return Ok(Classification::Decided(None));
+            };
+            let Some(base_field) =
+                decided!(recursive_quadratic_pair_base(&sources, speed_squared), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             let RecursiveQuadraticField::Base(base) = &base_field else {
@@ -818,9 +824,12 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let field = if let Some(field) = self.data.recursive_import_field.get() {
             field.clone()
         } else {
-            let Some(base_field) = dense(&system.pair_discriminant).and_then(|discriminant| {
-                recursive_quadratic_pair_base(sources.clone(), discriminant)
-            }) else {
+            let Some(discriminant) = dense(&system.pair_discriminant) else {
+                return Ok(Classification::Decided(None));
+            };
+            let Some(base_field) =
+                decided!(recursive_quadratic_pair_base(&sources, discriminant), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             let RecursiveQuadraticField::Base(base) = &base_field else {
@@ -968,22 +977,19 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             return Ok(Classification::Decided(None));
         };
         let contact = self.represented_oblique_contact(contact)?;
-        let mut sources = Vec::with_capacity(4);
+        let mut sources = decided!(crate::storage::workspace(4), Ok);
         for source in system.center.iter().chain(&contact.point) {
             if !sources.contains(source) {
-                sources.push(source.clone());
+                sources.push(decided!(hypersolve::refine_source_bounds(source, 0), Ok));
             }
         }
-        let Some(one) = DenseTensorPolynomial::try_new(vec![1; sources.len()], vec![Real::one()])
-        else {
-            return Ok(Classification::Decided(None));
-        };
-        let Some(field) = RecursiveQuadraticField::base(sources.clone(), one.clone(), one) else {
+        let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
             return Ok(Classification::Decided(None));
         };
         let RecursiveQuadraticField::Base(base) = &field else {
             unreachable!("a represented contact import begins at its dense base")
         };
+        let sources = base.sources();
         let coordinate = |source: &AlgebraicRootRepresentation| {
             let axis = sources.iter().position(|candidate| candidate == source)?;
             recursive_quadratic_rational_value(
@@ -7727,14 +7733,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 6] = coordinates
                 .try_into()
                 .expect("a represented pair frame retains six coordinates");
-            let Some(one) =
-                DenseTensorPolynomial::try_new(vec![1; sources.len()], vec![Real::one()])
-            else {
-                return Ok(deferred_reason
-                    .map_or(Classification::Decided(None), Classification::Uncertain));
-            };
-            let Some(field) = RecursiveQuadraticField::base(sources, one.clone(), one.clone())
-            else {
+            let one = decided!(recursive_unit_tensor(sources.len()), Ok);
+            let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
                 return Ok(deferred_reason
                     .map_or(Classification::Decided(None), Classification::Uncertain));
             };

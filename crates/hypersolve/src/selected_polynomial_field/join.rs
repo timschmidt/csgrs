@@ -523,14 +523,6 @@ impl SelectedPolynomialValue {
     }
 }
 
-/// Translate native absence into a construction error and preserve undecided predicate reasons.
-fn require_native<T, E>(value: Classification<Option<T>>) -> Result<T, SelectedPolynomialError<E>> {
-    match value {
-        Classification::Decided(value) => Ok(unavailable(value)?),
-        Classification::Uncertain(reason) => Err(SelectedPolynomialError::Uncertain(reason)),
-    }
-}
-
 /// Join native radical towers over their shared base or the union of their selected root axes.
 /// Return the maps needed beyond ancestor lifting.
 fn join_native<C: SelectedAlgebraContext>(
@@ -593,7 +585,7 @@ fn join_native<C: SelectedAlgebraContext>(
     };
     let first_speed = unavailable(embed_speed(first_base.first_speed_squared()))?;
     let second_speed = unavailable(embed_speed(first_base.second_speed_squared()))?;
-    let base = unavailable(RecursiveQuadraticField::base(
+    let base = require_native(RecursiveQuadraticField::base(
         sources,
         first_speed,
         second_speed,

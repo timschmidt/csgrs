@@ -11,7 +11,7 @@ use hypersolve::selected_polynomial_field::{
 /// Represent rational coefficients without introducing any source axes.
 fn native() -> RecursiveQuadraticField {
     let unit = support::tensor(&[], vec![Real::one()]);
-    RecursiveQuadraticField::base(vec![], unit.clone(), unit).unwrap()
+    support::decided(RecursiveQuadraticField::base(vec![], unit.clone(), unit)).unwrap()
 }
 
 /// Select the unique root of the supplied ascending equation in the open interval (1, 2).
