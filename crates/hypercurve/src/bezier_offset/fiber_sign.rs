@@ -623,7 +623,10 @@ pub(super) fn selected_fiber_root_intervals_in_interval(
     upper: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<IsolatedRootInterval>>>> {
-    let refined_retained = retained_parameter.refined_isolating_interval(64, &CurveContext::STRICT);
+    let refined_retained = decided!(
+        retained_parameter.refined_isolating_interval(64, &CurveContext::STRICT)?,
+        Ok
+    );
     let retained_root = match refined_retained {
         BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy),
         BezierParameter2::Exact(parameter) => {
@@ -820,8 +823,11 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         ),
         Ok
     );
-    let refined_retained = BezierParameter2::Algebraic(retained_parameter.clone())
-        .refined_isolating_interval(64, &CurveContext::STRICT);
+    let refined_retained = decided!(
+        BezierParameter2::Algebraic(retained_parameter.clone())
+            .refined_isolating_interval(64, &CurveContext::STRICT)?,
+        Ok
+    );
     let retained_root = match refined_retained {
         BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy),
         BezierParameter2::Exact(parameter) => {
@@ -1615,14 +1621,14 @@ pub(super) fn algebraic_selected_fiber_contains_parameter(
     let mut other_refinement = BezierParameterRefinement2::new(other_parameter, policy);
     let mut steps = 0_usize;
     loop {
-        let cusp = cusp_refinement.refine_to(steps).clone();
-        let other = other_refinement.refine_to(steps).clone();
+        let cusp = decided!(cusp_refinement.refine_to(steps)?, Ok).clone();
+        let other = decided!(other_refinement.refine_to(steps)?, Ok).clone();
         let (BezierParameter2::Algebraic(cusp), BezierParameter2::Algebraic(other)) = (cusp, other)
         else {
             return algebraic_selected_fiber_contains_parameter(
                 incidence,
-                cusp_refinement.refine_to(steps),
-                other_refinement.refine_to(steps),
+                decided!(cusp_refinement.refine_to(steps)?, Ok),
+                decided!(other_refinement.refine_to(steps)?, Ok),
                 policy,
             );
         };
@@ -1723,8 +1729,8 @@ pub(crate) fn algebraic_selected_correlated_predicate_sign(
     let mut other_refinement = BezierParameterRefinement2::new(other_parameter, policy);
     let mut steps = 0_usize;
     loop {
-        let cusp = cusp_refinement.refine_to(steps).clone();
-        let other = other_refinement.refine_to(steps).clone();
+        let cusp = decided!(cusp_refinement.refine_to(steps)?, Ok).clone();
+        let other = decided!(other_refinement.refine_to(steps)?, Ok).clone();
         if let Some(sign) = bivariate_parameter_box_strict_sign(predicate, &cusp, &other, policy)? {
             return Ok(Classification::Decided(sign));
         }
@@ -1864,7 +1870,10 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
         return Ok(Classification::Decided(root.clone()));
     }
     let incidence = &authority.data.incidence;
-    let retained_parameter = authority.retained_parameter_refined(refinement_steps.max(64));
+    let retained_parameter = decided!(
+        authority.retained_parameter_refined(refinement_steps.max(64))?,
+        Ok
+    );
     if hypersolve::work_budget::exhaustion().is_some() {
         return Ok(Classification::Uncertain(
             UncertaintyReason::BudgetExhausted,
@@ -1878,7 +1887,11 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
             match selected_fiber_parameter_at_exact_retained(incidence, &retained_parameter, root)?
             {
                 Classification::Decided(parameter) => {
-                    parameter.refined_isolating_interval(refinement_steps, &CurveContext::STRICT)
+                    decided!(
+                        parameter
+                            .refined_isolating_interval(refinement_steps, &CurveContext::STRICT)?,
+                        Ok
+                    )
                 }
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
@@ -2038,7 +2051,7 @@ pub(super) fn sign_at_admitted_fiber_root(
             return Ok(Classification::Decided(sign));
         }
     }
-    let retained_parameter = authority.retained_parameter_refined(64);
+    let retained_parameter = decided!(authority.retained_parameter_refined(64)?, Ok);
     decided!(
         crate::policy::classification_after_work(Classification::Decided(())),
         Ok
@@ -2175,8 +2188,10 @@ pub(super) fn sign_at_admitted_fiber_root(
                 policy,
             );
         }
-        let retained_refined = match authority.retained_parameter_refined(refinement_steps.max(64))
-        {
+        let retained_refined = match decided!(
+            authority.retained_parameter_refined(refinement_steps.max(64))?,
+            Ok
+        ) {
             BezierParameter2::Algebraic(parameter) => parameter,
             BezierParameter2::Exact(value) => return sign_at_exact_retained(&value, &latest),
         };
@@ -2493,8 +2508,11 @@ pub(super) fn selected_fiber_rebind_incidence(
                     .parameter(trusted.data.root.clone()),
             ));
         }
-        let retained_refined = BezierParameter2::Algebraic(retained.clone())
-            .refined_isolating_interval(steps.max(64), strict);
+        let retained_refined = decided!(
+            BezierParameter2::Algebraic(retained.clone())
+                .refined_isolating_interval(steps.max(64), strict)?,
+            Ok
+        );
         let retained_root = match retained_refined {
             BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, strict),
             BezierParameter2::Exact(parameter) => {
@@ -2680,8 +2698,11 @@ pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
         // forever. Growing both gaps handles arbitrarily steep branches.
         let source_steps = steps.saturating_mul(2).saturating_add(64);
         let alpha_steps = source_steps.saturating_add(steps);
-        let alpha = BezierParameter2::Algebraic(retained.clone())
-            .refined_isolating_interval(alpha_steps, &strict);
+        let alpha = decided!(
+            BezierParameter2::Algebraic(retained.clone())
+                .refined_isolating_interval(alpha_steps, &strict)?,
+            Ok
+        );
         let BezierParameter2::Algebraic(alpha) = alpha else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -3073,8 +3094,11 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
             };
             let source_steps = steps.saturating_mul(2).saturating_add(64);
             let alpha_steps = source_steps.saturating_add(steps);
-            let alpha = BezierParameter2::Algebraic(retained.clone())
-                .refined_isolating_interval(alpha_steps, strict);
+            let alpha = decided!(
+                BezierParameter2::Algebraic(retained.clone())
+                    .refined_isolating_interval(alpha_steps, strict)?,
+                Ok
+            );
             let BezierParameter2::Algebraic(alpha) = alpha else {
                 break;
             };

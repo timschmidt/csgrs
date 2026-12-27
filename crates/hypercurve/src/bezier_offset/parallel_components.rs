@@ -1433,7 +1433,7 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         for (target_steps, precision) in
             [(8, -64), (16, -128), (32, -256), (64, -512), (128, -1024)]
         {
-            let parameter = interval_refinement.refine_to(target_steps);
+            let parameter = decided!(interval_refinement.refine_to(target_steps)?, Ok);
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
             }
@@ -1458,7 +1458,7 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         // control independently.
         let mut refinement = BezierParameterRefinement2::new(&retained_parameter, &strict);
         for target_steps in [0, 1, 2, 4, 8, 16, 32, 64] {
-            let parameter = refinement.refine_to(target_steps);
+            let parameter = decided!(refinement.refine_to(target_steps)?, Ok);
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
             }
@@ -1495,7 +1495,7 @@ pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
         // controls, which also excludes a root on the closed child boundary.
         // Bound the certificate work so genuinely intersecting fibers promptly
         // return to the authoritative projection path.
-        let refined_retained_parameter = refinement.refine_to(64).clone();
+        let refined_retained_parameter = decided!(refinement.refine_to(64)?, Ok).clone();
         let mut pending = vec![(controls, 0_u8)];
         let mut certified_sign = None;
         let mut visited = 0_usize;
@@ -1723,26 +1723,28 @@ pub(super) fn projected_bivariate_parameter_pair_has_box_root(
     {
         return Ok(false);
     }
-    Ok(refine_parameter_pair_for_certificate(
-        first_parameter,
-        second_parameter,
-        policy,
-        |first_parameter, second_parameter| {
-            let restricted_first =
-                bivariate_restrict_to_parameter_box(first, first_parameter, second_parameter)?;
-            let restricted_second =
-                bivariate_restrict_to_parameter_box(second, first_parameter, second_parameter)?;
-            Ok(
-                bivariate_unit_square_has_preconditioned_poincare_miranda_root(
-                    &restricted_first,
-                    &restricted_second,
-                    policy,
-                )?
-                .then_some(()),
-            )
-        },
-    )?
-    .is_some())
+    Ok(
+        crate::storage::require_slots(refine_parameter_pair_for_certificate(
+            first_parameter,
+            second_parameter,
+            policy,
+            |first_parameter, second_parameter| {
+                let restricted_first =
+                    bivariate_restrict_to_parameter_box(first, first_parameter, second_parameter)?;
+                let restricted_second =
+                    bivariate_restrict_to_parameter_box(second, first_parameter, second_parameter)?;
+                Ok(
+                    bivariate_unit_square_has_preconditioned_poincare_miranda_root(
+                        &restricted_first,
+                        &restricted_second,
+                        policy,
+                    )?
+                    .then_some(()),
+                )
+            },
+        )?)?
+        .is_some(),
+    )
 }
 
 /// Seek a strict sign on successively narrower Cartesian boxes. Completing the
@@ -1754,44 +1756,42 @@ pub(crate) fn bivariate_parameter_pair_strict_sign_by_refinement(
     second_parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<RealSign>>> {
-    let sign = refine_parameter_pair_for_certificate(
+    refine_parameter_pair_for_certificate(
         first_parameter,
         second_parameter,
         policy,
         |first, second| bivariate_parameter_box_strict_sign(polynomial, first, second, policy),
-    )?;
-    Ok(crate::policy::classification_after_work(
-        Classification::Decided(sign),
-    ))
+    )
 }
 
 /// Shares incremental parameter refinement across the predicates of one
 /// certificate query. Declining this finite schedule leaves exact replay
-/// authoritative; an unchanged box is never evaluated a second time.
+/// authoritative. An unchanged box is never evaluated twice. A refusal
+/// on either axis interrupts the schedule before the next evaluation.
 pub(super) fn refine_parameter_pair_for_certificate<T>(
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
     policy: &CurveContext,
     mut evaluate: impl FnMut(&BezierParameter2, &BezierParameter2) -> CurveResult<Option<T>>,
-) -> CurveResult<Option<T>> {
+) -> CurveResult<Classification<Option<T>>> {
     let mut first_refinement = BezierParameterRefinement2::new(first_parameter, policy);
     let mut second_refinement = BezierParameterRefinement2::new(second_parameter, policy);
     let mut previous_box = None;
     for target_steps in [0, 2, 4, 8, 16, 32] {
-        let refined_first = first_refinement.refine_to(target_steps).clone();
-        let refined_second = second_refinement.refine_to(target_steps).clone();
+        let refined_first = decided!(first_refinement.refine_to(target_steps)?, Ok);
+        let refined_second = decided!(second_refinement.refine_to(target_steps)?, Ok);
         if previous_box
             .as_ref()
-            .is_some_and(|(first, second)| first == &refined_first && second == &refined_second)
+            .is_some_and(|(first, second)| first == refined_first && second == refined_second)
         {
             break;
         }
         previous_box = Some((refined_first.clone(), refined_second.clone()));
-        if let Some(certificate) = evaluate(&refined_first, &refined_second)? {
-            return Ok(Some(certificate));
+        if let Some(certificate) = evaluate(refined_first, refined_second)? {
+            return Ok(crate::policy::decided_after_work(Some(certificate)));
         }
     }
-    Ok(None)
+    Ok(crate::policy::decided_after_work(None))
 }
 
 /// Extract components on the unit parameter square with the strict selector
@@ -3344,10 +3344,13 @@ pub(super) fn refine_implicit_parameter_event_neighborhood(
             }
         }
         BezierParameter2::Algebraic(_) => {
-            let next = neighborhood
-                .parameter
-                .clone()
-                .refined_isolating_interval(8, policy);
+            let next = decided!(
+                neighborhood
+                    .parameter
+                    .clone()
+                    .refined_isolating_interval(8, policy)?,
+                Ok
+            );
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -3554,9 +3557,11 @@ pub(super) fn implicit_parameter_fiber_incidence(
             ));
         }
         retained_refinement_steps = retained_refinement_steps.saturating_add(8);
-        let refined_retained = retained_refinement
-            .refine_to(retained_refinement_steps)
-            .clone();
+        let refined_retained = decided!(
+            retained_refinement.refine_to(retained_refinement_steps)?,
+            Ok
+        )
+        .clone();
         if hypersolve::work_budget::exhaustion().is_some() {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -4014,7 +4019,7 @@ pub(super) fn parameter_component_point_root_rank(
                     }
                 }
                 refinement_steps = refinement_steps.saturating_add(8);
-                let next = refinement.refine_to(refinement_steps);
+                let next = decided!(refinement.refine_to(refinement_steps)?, Ok);
                 if hypersolve::work_budget::exhaustion().is_some() {
                     return Ok(Classification::Uncertain(
                         UncertaintyReason::BudgetExhausted,

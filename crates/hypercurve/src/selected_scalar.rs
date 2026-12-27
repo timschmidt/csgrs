@@ -169,8 +169,7 @@ impl SelectedScalar2 {
     }
 
     /// Attempt the requested subdivisions in the selected scalar's own field.
-    /// A denied subdivision propagates even when the native refiner returns
-    /// the previous valid enclosure.
+    /// Propagate refusals before constructing a new scalar view.
     pub(crate) fn refined(
         &self,
         refinement_steps: usize,
@@ -180,14 +179,10 @@ impl SelectedScalar2 {
             Self::Polynomial(parameter) => Ok(parameter
                 .refined(refinement_steps, policy)?
                 .map(Self::Polynomial)),
-            Self::Bezier(parameter) => {
-                let refined = parameter
-                    .clone()
-                    .refined_isolating_interval(refinement_steps, policy);
-                Ok(crate::policy::classification_after_work(
-                    Classification::Decided(Self::Bezier(refined)),
-                ))
-            }
+            Self::Bezier(parameter) => Ok(parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, policy)?
+                .map(Self::Bezier)),
             Self::SelectedFiber(parameter) => Ok(parameter
                 .refined(refinement_steps, policy)?
                 .map(Self::SelectedFiber)),

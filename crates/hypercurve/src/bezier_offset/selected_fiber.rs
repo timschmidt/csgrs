@@ -146,7 +146,7 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
                 incidence,
                 retained_parameter,
                 policy,
-                retained_refinement_64: OnceLock::new(),
+                retained_refinement_64: once_cell::sync::OnceCell::new(),
                 incidence_has_parameter_diagonal: once_cell::sync::OnceCell::new(),
                 root_refiner: Mutex::new(None),
             }),
@@ -183,10 +183,14 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
         })
     }
 
-    /// Reuse a strict 64-step base enclosure for requests up to that depth.
-    /// Larger requests refine the original base directly. A denied attempt
-    /// returns its available enclosure and leaves the shared slot retryable.
-    pub(super) fn retained_parameter_refined(&self, refinement_steps: usize) -> BezierParameter2 {
+    /// Share a completed strict 64-step enclosure for requests up to that
+    /// depth. Larger requests start from the original selection. A denied
+    /// lookup cannot consume a warm slot. A failed refinement or reservation
+    /// leaves the slot empty for the next caller.
+    pub(super) fn retained_parameter_refined(
+        &self,
+        refinement_steps: usize,
+    ) -> CurveResult<Classification<BezierParameter2>> {
         let refine = |steps| {
             BezierParameter2::Algebraic(self.data.retained_parameter.clone())
                 .refined_isolating_interval(steps, &CurveContext::STRICT)
@@ -194,20 +198,24 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
         if refinement_steps > 64 {
             return refine(refinement_steps);
         }
-        let cache = &self.data.retained_refinement_64;
-        let cached = if hypersolve::work_budget::is_active() {
-            if let Some(value) = cache.get() {
-                return value.as_ref().clone();
+        crate::policy::classify_result_with_work(|| {
+            let cached = self.data.retained_refinement_64.get_or_try_init(|| {
+                let refined = crate::storage::require_slots(refine(64)?)?;
+                let value = crate::storage::share(refined)?;
+                crate::policy::check_curve_work()?;
+                Ok(value)
+            });
+            match cached {
+                Ok(value) => Ok(Classification::Decided(value.as_ref().clone())),
+                Err(CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                )),
+                Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                    Ok(Classification::Uncertain(reason))
+                }
+                Err(error) => Err(error),
             }
-            let value = refine(64);
-            if hypersolve::work_budget::exhaustion().is_some() {
-                return value;
-            }
-            cache.get_or_init(|| Arc::new(value))
-        } else {
-            cache.get_or_init(|| Arc::new(refine(64)))
-        };
-        cached.as_ref().clone()
+        })
     }
 
     /// Attach an already isolated root to this authority with empty alternate representations.
@@ -369,8 +377,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             let mut steps = 0_usize;
             loop {
                 let source = decided!(self.refined(steps, &strict)?, Ok);
-                let base = BezierParameter2::Algebraic(retained.clone())
-                    .refined_isolating_interval(steps, &strict);
+                let base = decided!(
+                    BezierParameter2::Algebraic(retained.clone())
+                        .refined_isolating_interval(steps, &strict)?,
+                    Ok
+                );
                 let base_bounds = real_interval_from_parameter(&base);
                 let (lower, upper) = source.isolating_bounds();
                 let fiber_bounds = RealInterval {
@@ -1820,8 +1831,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         let mut refinement_steps = 0_usize;
         loop {
             let selected = decided!(self.refined(refinement_steps, policy)?, Ok);
-            let other = BezierParameter2::Algebraic(other_algebraic.clone())
-                .refined_isolating_interval(refinement_steps, &CurveContext::STRICT);
+            let other = decided!(
+                BezierParameter2::Algebraic(other_algebraic.clone())
+                    .refined_isolating_interval(refinement_steps, &CurveContext::STRICT)?,
+                Ok
+            );
             let BezierParameter2::Algebraic(other) = other else {
                 return selected.order_to_real(
                     other

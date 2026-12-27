@@ -221,7 +221,9 @@ mod tests {
                     }
                     let parameter = BezierParameter2::Algebraic(selected.clone());
                     let mut refinement = BezierParameterRefinement2::new(&parameter, &policy);
-                    let BezierParameter2::Algebraic(refined) = refinement.refine_to(8) else {
+                    let BezierParameter2::Algebraic(refined) =
+                        crate::test_support::decided_ok(refinement.refine_to(8))
+                    else {
                         panic!("the root authority must survive its optional scalar view");
                     };
                     assert!(Arc::ptr_eq(&refined.data.shared, &selected.data.shared));

@@ -216,7 +216,7 @@ fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
         projected_selected_dense_candidate_box_incidence(
             &linear,
             &[],
-            refinement.refine_to(8),
+            crate::test_support::decided_ok(refinement.refine_to(8)),
             0,
             0,
         )

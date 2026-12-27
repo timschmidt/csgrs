@@ -1100,8 +1100,12 @@ impl RationalBezierAlgebraicPointImage2 {
         policy: &CurveContext,
     ) -> Option<Classification<Aabb2>> {
         if let Some(source) = self.parametric_source() {
-            let parameter = crate::BezierParameter2::Algebraic(source.parameter.clone())
-                .refined_isolating_interval(refinement_steps, policy);
+            let parameter = decided!(
+                crate::BezierParameter2::Algebraic(source.parameter.clone())
+                    .refined_isolating_interval(refinement_steps, policy)
+                    .unwrap_or_else(crate::policy::projection_failure),
+                Some
+            );
             let (start, end) = match &parameter {
                 crate::BezierParameter2::Exact(parameter) => (parameter, parameter),
                 crate::BezierParameter2::Algebraic(parameter) => {
@@ -1729,7 +1733,10 @@ impl RationalBezierAlgebraicPointImage2 {
                 x_numerator,
                 y_numerator,
                 denominator,
-                parameter: parameter.refined_isolating_interval(1, &CurveContext::STRICT),
+                parameter: decided!(
+                    parameter.refined_isolating_interval(1, &CurveContext::STRICT)?,
+                    Ok
+                ),
                 denominator_sign,
             },
         ))

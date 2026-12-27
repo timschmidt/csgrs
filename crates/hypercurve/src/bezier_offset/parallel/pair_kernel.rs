@@ -2045,21 +2045,26 @@ impl BezierParallel2 {
                 // Test every equation at each box before refining either root
                 // again. A zero equation cannot consume all refinement steps
                 // before another equation gets a chance to reject the pair.
-                if refine_parameter_pair_for_certificate(
-                    first_parameter,
-                    second_parameter,
-                    policy,
-                    |first, second| {
-                        for equation in [projection_first, projection_second, third_filter] {
-                            if bivariate_parameter_box_strict_sign(equation, first, second, policy)?
+                if decided!(
+                    refine_parameter_pair_for_certificate(
+                        first_parameter,
+                        second_parameter,
+                        policy,
+                        |first, second| {
+                            for equation in [projection_first, projection_second, third_filter] {
+                                if bivariate_parameter_box_strict_sign(
+                                    equation, first, second, policy,
+                                )?
                                 .is_some()
-                            {
-                                return Ok(Some(()));
+                                {
+                                    return Ok(Some(()));
+                                }
                             }
-                        }
-                        Ok(None)
-                    },
-                )?
+                            Ok(None)
+                        },
+                    )?,
+                    Ok
+                )
                 .is_some()
                 {
                     continue;

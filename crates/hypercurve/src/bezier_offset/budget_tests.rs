@@ -258,6 +258,24 @@ fn incremental_endpoint_bounds_preserve_refusal_and_retry() {
         assert!(fine.min_x() > &Real::zero());
         assert!(fine.min_x() * fine.min_x() < fraction(1, 2));
         assert!(fine.max_x() * fine.max_x() > fraction(1, 2));
+
+        // The same endpoint path must stop on a refused Sturm row even
+        // when it could still publish a conservative box from the input.
+        let repeated = BezierParameter2::Algebraic(crate::test_support::repeated_half_parameter());
+        let endpoint = CurvePoint2::from(BezierAnalyticParallelPoint2::new(
+            parallel.clone(),
+            repeated,
+            &policy,
+        ));
+        let mut refinement = AlgebraicChordEndpointBoundsRefinement2::new(&endpoint, &policy);
+        assert_eq!(
+            refuse_comparison_row(|| refinement.refine_to(2)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            refinement.refine_to(2),
+            Classification::Decided(Aabb2::from_point(Point2::new(fraction(1, 2), Real::zero())))
+        );
     }
 }
 
@@ -364,6 +382,48 @@ fn selected_pair_subresultant_storage_preserves_the_selected_conjugate() {
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
             );
             assert_eq!(correlate(), Classification::Decided(expected));
+        }
+    }
+}
+
+/// Refusing either axis of a pair cannot run the certificate on a stale
+/// rectangle. The tangent query must carry the same refusal across its
+/// optional proof boundary. Retry on the exact midpoint in each chart.
+#[test]
+fn native_refinement_stops_pair_and_tangent_proofs() {
+    use crate::test_support::{decided_ok, repeated_half_parameter};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for axis in [0, 1] {
+            let repeated = BezierParameter2::Algebraic(repeated_half_parameter());
+            let tangent = BezierAnalyticParallelPointParameter2::Bezier(repeated.clone());
+            let bounds = || tangent.tangent_parameter_interval(2, &policy);
+            assert!(matches!(
+                refuse_comparison_row(bounds),
+                Err(CurveError::StorageUnavailable)
+            ));
+            let mut pair = [
+                BezierParameter2::Exact(Real::zero()),
+                BezierParameter2::Exact(Real::zero()),
+            ];
+            pair[axis] = repeated;
+            let mut evaluations = 0;
+            let query = |count: &mut usize| {
+                refine_parameter_pair_for_certificate(&pair[0], &pair[1], &policy, |a, b| {
+                    *count += 1;
+                    Ok([a, b][axis].scalar().cloned())
+                })
+            };
+            assert_eq!(
+                refuse_comparison_row(|| query(&mut evaluations)).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(evaluations, 1);
+            let half = fraction(1, 2);
+            assert_eq!(decided_ok(query(&mut evaluations)), Some(half.clone()));
+            assert_eq!(evaluations, 3);
+            let interval = bounds().unwrap().unwrap();
+            assert_eq!(interval.lower, half);
+            assert_eq!(interval.upper, half);
         }
     }
 }

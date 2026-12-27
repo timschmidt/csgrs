@@ -63162,6 +63162,84 @@ Local evidence branch `rustdoc-scalar-witness-20261227` at
 `docs/evidence/2026-12-27-scalar-witness`
 (89 files, 527,975 bytes, digest `60648ee0f33d6f52227d7a55192ba1255b13b6484557b3be1e131ab51e4263fd`).
 
+## Native Bézier refinement (27 December 2026)
+
+Following [root refinement](#root-refinement-and-field-enclosures-27-december-2026)
+on `72583da632718e142231ecfc8c192fc61eb79ee5`, Hypercurve owns the
+native parameter bracket, its cumulative depth and the retained base
+of a selected fiber. P4, P6, P9–P11, P17–P20 and P35–P37 apply to
+admitted exact parameters, overlapping singleton isolators, repeated
+roots, and attempts interrupted before publication.
+
+For (1 − 8t³)² on (−1, 1], refusing a seven-entry Sturm row produced
+`StorageUnavailable` inside one step. The cumulative owner returned
+its input. The selected fiber published the same coarse bracket in
+its 64-step slot and returned it again on retry. Both policies
+reproduced both failures. The first two splits probe 0 and 1/2,
+so successful replay must yield the scalar 1/2.
+
+Reviewed the 46 direct refinement calls, 64 cumulative parameter
+calls and six chord enclosure calls on the parent. The archived
+call list, patch and hashes delimit this review. Both parameter
+entry points now return a classified result. The owner commits
+the bracket and depth together. The fiber shares only a completed
+strict base after a successful reservation. Interior Sturm comparison
+and exact difference replay preserve resource refusals. Optional
+tangent tests share one chart enclosure rule. Pair certificates
+stop before evaluating a stale rectangle. Tensor targets still
+follow source refinement. Rational image candidates preserve visit
+order and stop on a second possible root or a refusal.
+
+Traced the changed calls through algebraic images, rational maps,
+selected scalars and polynomial points, finite projection and region
+cuts, cusp and parallel bounds, chord sides, dense, multivariate,
+fiber and recursive signs and their fixtures. No public names or
+native data formats changed. This review leaves the allocation
+strategy for the underlying bracket and chain open.
+
+Five regressions and strengthened endpoint and cache tests check
+storage refusal, work denial after partial progress, invalid lower
+endpoint evidence, refused publication, warm reads, pair axes,
+tangent enclosures, parameter order and exact retry. The irrational
+control recovers the bracket (11/16, 23/32) for √(1/2) with exactly
+three more charged splits after the first committed split.
+
+- The first trace comparison mixed a prior cache test with a
+  fresh process and differed by one first-observation count. A
+  shared Cargo directory also returned the wrong binary on switching
+  back. Discarded that run. Separate build directories yielded
+  identical selections, certainty receipts, work charges and full
+  dispatch traces in 56 fresh and 56 equally primed observations
+  across four polynomials and both policies. See the
+  [tradeoff entry](feature-tradeoffs.md#native-bézier-refinement-27-december-2026).
+- Nine focused tests passed. Optimized all-feature runs passed 788
+  Hypercurve cases, 31 additional cases and 21 Hyperpath cases.
+  The ignored independent-source query failed separately on the
+  parent and revision with `Unsupported` instead of a zero sign.
+  Rust 1.95 default and WASI all-feature runs each passed 33 curve
+  and ten path cases. All 27 curve and path doctests passed.
+  Formatting and all-target all-feature Clippy passed for the affected
+  crates. Downstream checks included Hyperbrep and csgrs with the two
+  existing unused manifest dependency warnings for `csgrs-wasm-docs`
+  and `doc-image-embed`.
+- Nightly private JSON and both HTML views passed the field, item,
+  derived method and link checks for Hypersolve, Hypercurve and
+  Hyperpath. Checked the visibility and rendered refinement methods.
+  Stable test expansions matched 3,357 curve and 21 path registrations.
+  Removing each new test comment in isolation exposed its exact gap.
+  Both additional profiles matched their own test lists.
+- Repository checks passed 99 cases, 11 registration checks and 13
+  interval checks. Refreshed 244 lexical candidates across 22 owners,
+  retaining the reviewed projection rows. The inventory found 100,884
+  literal docs among 102,663 declarations, 1,776 inner docs, three
+  README inclusions and 1,253 documented locals. Full CI was waived.
+  The inventory does not establish complete semantic review.
+
+Local evidence branch `rustdoc-parameter-refinement-20261227` at
+`84e8811a9a1823de37aa0fccc4ccbc210f9cea19` retains
+`docs/evidence/2026-12-27-parameter-refinement`
+(88 files, 672,645 bytes, digest `6c6493c53e743ab5407c3aaef3a55136f3be66b59eab6db2ad3223475694db76`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63176,9 +63254,9 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [root refinement](#root-refinement-and-field-enclosures-27-december-2026)
-through the native Bézier refusal. Audit the 64 cumulative Bézier
-calls and six chord-bound calls. Follow [scalar witnesses](#recursive-scalar-witnesses-27-december-2026)
+Follow [native refinement](#native-bézier-refinement-27-december-2026)
+into fallible ownership of the certified interval, the retained Sturm chain
+and callers of the optional tangent and projection tests. Follow [scalar witnesses](#recursive-scalar-witnesses-27-december-2026)
 into extension radicands and embedding authority. Check independent-source
 field joins separately. Exercise the isolated parameter row, exact linear
 witness lookup and retained evidence clones.

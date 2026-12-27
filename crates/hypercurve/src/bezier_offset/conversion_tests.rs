@@ -5375,8 +5375,10 @@ fn selected_fiber_rational_quarter(
     };
     if exact_center {
         assert_eq!(
-            BezierParameter2::Algebraic(center_parameter.clone())
-                .refined_isolating_interval(64, &CurveContext::STRICT),
+            crate::test_support::decided_ok(
+                BezierParameter2::Algebraic(center_parameter.clone())
+                    .refined_isolating_interval(64, &CurveContext::STRICT)
+            ),
             BezierParameter2::Exact(half),
         );
     }
@@ -24042,9 +24044,11 @@ fn multi_affine_box_sign_matches_generic_bernstein_conversion() {
     ];
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for refinement_steps in [0, 2, 8] {
-            let refined = parameters
-                .clone()
-                .map(|parameter| parameter.refined_isolating_interval(refinement_steps, &policy));
+            let refined = parameters.clone().map(|parameter| {
+                crate::test_support::decided_ok(
+                    parameter.refined_isolating_interval(refinement_steps, &policy),
+                )
+            });
             for polynomial in &polynomials {
                 let expected = trivariate_unit_cube_strict_bernstein_sign(
                     trivariate_restrict_to_parameter_box(
@@ -27337,8 +27341,10 @@ fn recursive_root_retains_its_proved_native_equality() {
         let Classification::Decided(refined) = root.refined(12, &policy).unwrap() else {
             panic!("the retained root refines exactly")
         };
-        let narrowed = BezierParameter2::Algebraic(native.clone())
-            .refined_isolating_interval(24, &CurveContext::STRICT);
+        let narrowed = crate::test_support::decided_ok(
+            BezierParameter2::Algebraic(native.clone())
+                .refined_isolating_interval(24, &CurveContext::STRICT),
+        );
         for (left, right) in [(&refined, larger), (&root.clone(), &narrowed)] {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::reset();
@@ -47921,11 +47927,13 @@ fn selected_fiber_predicate_handles_a_retained_root_becoming_exact_after_64_step
             panic!("one positive fiber root")
         };
         assert!(matches!(
-            selected.data.authority.retained_parameter_refined(64),
+            crate::test_support::decided_ok(selected.data.authority.retained_parameter_refined(64)),
             BezierParameter2::Algebraic(_)
         ));
         assert_eq!(
-            selected.data.authority.retained_parameter_refined(128),
+            crate::test_support::decided_ok(
+                selected.data.authority.retained_parameter_refined(128)
+            ),
             BezierParameter2::Exact(retained_value.clone())
         );
         // At u^2=1/2 these predicates have signs +/-2^-100. The initial
@@ -50906,9 +50914,11 @@ fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact()
         };
         let center = BezierParameter2::Algebraic(center);
         assert_eq!(
-            center
-                .clone()
-                .refined_isolating_interval(64, &CurveContext::STRICT),
+            crate::test_support::decided_ok(
+                center
+                    .clone()
+                    .refined_isolating_interval(64, &CurveContext::STRICT)
+            ),
             BezierParameter2::Exact(half.clone()),
         );
         let Classification::Decided(Some(circle)) =
@@ -63751,7 +63761,9 @@ fn point_equation_faces() {
         refuse_matching_row::<Real, _>(2, 0, || sources_with_target(
             &sources,
             64,
-            || -> BezierParameter2 { panic!("target refinement started after a refused source") }
+            || -> Classification<BezierParameter2> {
+                panic!("target refinement started after a refused source")
+            }
         )),
         Classification::Uncertain(UncertaintyReason::StorageUnavailable)
     );

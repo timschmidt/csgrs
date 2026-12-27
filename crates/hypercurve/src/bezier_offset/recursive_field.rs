@@ -5180,10 +5180,7 @@ impl BezierRecursiveProjectiveParameter2 {
                 classification_after_work(selected.refined(refinement_steps, policy)?),
                 Ok
             );
-            let refined_native = decided!(
-                decided_after_work(native_refinement.refine_to(refinement_steps)),
-                Ok
-            );
+            let refined_native = decided!(native_refinement.refine_to(refinement_steps)?, Ok);
             let BezierParameter2::Algebraic(other) = refined_native else {
                 return selected.order_to_real(
                     refined_native

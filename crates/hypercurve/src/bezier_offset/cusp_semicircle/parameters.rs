@@ -1209,7 +1209,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             }
         }
         let sources = decided!(
-            sources_with_target(&system.projective.source_representations, 0, || parameter),
+            sources_with_target(&system.projective.source_representations, 0, || {
+                Classification::Decided(parameter)
+            }),
             Ok
         );
         let Some(denominator) = dense_tensor_with_output_axis(&system.geometry.common_denominator)
@@ -2218,6 +2220,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             || target
                 .clone()
                 .refined_isolating_interval(refinement_steps, &CurveContext::STRICT)
+                .unwrap_or_else(crate::policy::projection_failure)
         ));
         let Some(common_denominator) =
             dense_polynomial_value_interval(&system.geometry.common_denominator, &sources)
@@ -2445,18 +2448,27 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let Some(system) = self.retained_offset_system() else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
-        let first = system
-            .first_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
-        let second = system
-            .second_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
-        let cusp = system
-            .cusp_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
+        let first = decided!(
+            system
+                .first_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
+        let second = decided!(
+            system
+                .second_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
+        let cusp = decided!(
+            system
+                .cusp_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
         let first = real_interval_from_parameter(&first);
         let second = real_interval_from_parameter(&second);
         let cusp = real_interval_from_parameter(&cusp);
@@ -2530,19 +2542,19 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
+        let refine = |parameter: &BezierParameter2| {
+            parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+                .map(|refined| real_interval_from_parameter(&refined))
+        };
         let parameters = [
-            &first_cusp_parameter,
-            &second_cusp_parameter,
-            &system.first_parameter,
-            &system.second_parameter,
-        ]
-        .map(|parameter| {
-            real_interval_from_parameter(
-                &parameter
-                    .clone()
-                    .refined_isolating_interval(refinement_steps, &self.data.policy),
-            )
-        });
+            decided!(refine(&first_cusp_parameter)),
+            decided!(refine(&second_cusp_parameter)),
+            decided!(refine(&system.first_parameter)),
+            decided!(refine(&system.second_parameter)),
+        ];
         let evaluate = |polynomial: &DenseTensorPolynomial| {
             quadrivariate_power_basis_interval(
                 polynomial,
@@ -2616,14 +2628,20 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let Some(system) = self.axis_system() else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
-        let cusp = system
-            .cusp_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
-        let support = system
-            .support_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
+        let cusp = decided!(
+            system
+                .cusp_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
+        let support = decided!(
+            system
+                .support_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
         let cusp = real_interval_from_parameter(&cusp);
         let support = real_interval_from_parameter(&support);
         let evaluate = |polynomial: &BivariatePolynomial| {
@@ -2677,18 +2695,27 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let Some(system) = self.oblique_system() else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
-        let first = system
-            .first_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
-        let second = system
-            .second_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
-        let cusp = system
-            .cusp_parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, &self.data.policy);
+        let first = decided!(
+            system
+                .first_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
+        let second = decided!(
+            system
+                .second_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
+        let cusp = decided!(
+            system
+                .cusp_parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, &self.data.policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
         let first = real_interval_from_parameter(&first);
         let second = real_interval_from_parameter(&second);
         let cusp = real_interval_from_parameter(&cusp);

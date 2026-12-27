@@ -662,7 +662,7 @@ pub(super) fn conic_parameter_from_candidates(
     let mut certified_absent = vec![false; candidates.len()];
     let mut refinement = BezierParameterRefinement2::new(curve_parameter, &strict);
     for max_refinement_steps in refinement_steps {
-        let refined_curve_parameter = refinement.refine_to(max_refinement_steps);
+        let refined_curve_parameter = decided!(refinement.refine_to(max_refinement_steps)?, Ok);
         let root = parameter_root_representation(refined_curve_parameter, &strict)?;
         for (candidate_index, candidate) in candidates.iter().enumerate() {
             if certified_absent[candidate_index] {
@@ -870,7 +870,13 @@ pub(super) fn locally_certified_rational_image_parameter(
     }
     let mut refinement = BezierParameterRefinement2::new(source_parameter, policy);
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256] {
-        let refined = refinement.refine_to(refinement_steps);
+        let refined = match refinement.refine_to(refinement_steps)? {
+            Classification::Decided(parameter) => parameter,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+            Classification::Uncertain(_) => return Ok(None),
+        };
         let source_interval = match refined.known_interval_with_policy(policy)? {
             Classification::Decided(interval) => RealInterval {
                 lower: interval.start().clone(),
@@ -1086,7 +1092,7 @@ pub(super) fn real_coefficient_rational_image_parameter(
     let mut denominator_sign = None;
     let mut excluded_endpoints = [false; 2];
     loop {
-        let refined = refinement.refine_to(refinement_steps);
+        let refined = decided!(refinement.refine_to(refinement_steps)?, Ok);
         let source_interval = match refined.known_interval_with_policy(&strict)? {
             Classification::Decided(interval) => RealInterval {
                 lower: interval.start().clone(),
@@ -1124,26 +1130,29 @@ pub(super) fn real_coefficient_rational_image_parameter(
             // the image. A scalar witness must not hide another overlapping
             // algebraic root merely because its carrier has a wider interval.
             if inside == [true; 2] {
-                let mut possible = image_refinements.iter_mut().filter_map(|refinement| {
-                    let parameter = refinement.refine_to(0);
+                let mut possible = None;
+                for refinement in &mut image_refinements {
+                    let parameter = decided!(refinement.refine_to(0)?, Ok);
                     if !image_parameter_may_meet_map_interval(parameter, &image_interval, &strict) {
-                        return None;
+                        continue;
                     }
                     // A deflated isolator may still cover another image root.
-                    // Refine possible competitors as well as the source; only
-                    // narrowing the source cannot separate such retained boxes.
+                    // Refine possible competitors as well as the source.
                     let steps = if parameter.scalar().is_some() {
                         0
                     } else {
                         refinement_steps.saturating_sub(64)
                     };
-                    let parameter = refinement.refine_to(steps);
-                    image_parameter_may_meet_map_interval(parameter, &image_interval, &strict)
-                        .then_some(parameter)
-                });
-                if let Some(parameter) = possible.next()
-                    && possible.next().is_none()
-                {
+                    let parameter = decided!(refinement.refine_to(steps)?, Ok);
+                    if image_parameter_may_meet_map_interval(parameter, &image_interval, &strict) {
+                        if possible.is_some() {
+                            possible = None;
+                            break;
+                        }
+                        possible = Some(parameter);
+                    }
+                }
+                if let Some(parameter) = possible {
                     return Ok(Classification::Decided(Some(parameter.clone())));
                 }
             } else if refinement_steps >= 64 {

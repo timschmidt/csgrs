@@ -477,8 +477,9 @@ pub(super) fn recursive_quadratic_parameter_interval_sign(
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        let target =
-            bezier_parameter_root_representation(target_refinement.refine_to(target_steps))?;
+        let target = bezier_parameter_root_representation(crate::storage::require_slots(
+            target_refinement.refine_to(target_steps)?,
+        )?)?;
         let source_steps = target_steps.saturating_add(64);
         let coefficient_bits = source_steps.max(64).min(i32::MAX as usize) as i32;
         let interval = RealInterval {
@@ -558,8 +559,9 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        let target =
-            bezier_parameter_root_representation(target_refinement.refine_to(target_steps))?;
+        let target = bezier_parameter_root_representation(crate::storage::require_slots(
+            target_refinement.refine_to(target_steps)?,
+        )?)?;
         let source_steps = target_steps.saturating_add(64);
         let coefficient_bits = source_steps.max(64).min(i32::MAX as usize) as i32;
         let coefficient_precision = -coefficient_bits;
@@ -3039,9 +3041,9 @@ pub(super) fn trivariate_parameter_triple_bounded_box_sign(
         if target_steps > maximum_steps {
             break;
         }
-        let first = first_refinement.refine_to(target_steps);
-        let second = second_refinement.refine_to(target_steps);
-        let third = third_refinement.refine_to(target_steps);
+        let first = crate::storage::require_slots(first_refinement.refine_to(target_steps)?)?;
+        let second = crate::storage::require_slots(second_refinement.refine_to(target_steps)?)?;
+        let third = crate::storage::require_slots(third_refinement.refine_to(target_steps)?)?;
         let sign = if is_multi_affine {
             trivariate_multi_affine_parameter_box_strict_sign(
                 polynomial, first, second, third, strict,

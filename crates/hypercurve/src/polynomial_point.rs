@@ -469,7 +469,11 @@ impl PolynomialPoint2 {
         let PolynomialPointAuthority2::Fiber { base, fiber } = &self.authority else {
             return self.joint_bounds(steps, policy);
         };
-        let base = base.clone().refined_isolating_interval(steps, policy);
+        let base = decided!(
+            base.clone()
+                .refined_isolating_interval(steps, policy)
+                .unwrap_or_else(crate::policy::projection_failure)
+        );
         let (lower, upper) = match &base {
             BezierParameter2::Exact(value) => (value, value),
             BezierParameter2::Algebraic(value) => {

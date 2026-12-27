@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native Bézier refinement (27 December 2026)
+
+**Keep the explicit outcome and retryable base cache.** The
+[native review](rustdoc-audit.md#native-bézier-refinement-27-december-2026)
+reproduced publication of an unchanged isolator as a completed
+64-step refinement. The cache now reserves the owner before publication.
+Concurrent callers can wait for initialization. A failed attempt leaves
+the slot open. Successful native selections, certainty receipts, work
+charges and dispatch counts agreed with the parent for 56 observations
+from a fresh process and 56 after a common cache exercise. These are
+single-thread controls. Check contention, peak memory and linked size
+when revisiting the other shared parameter owners.
+
 ### Root refinement and field enclosures (27 December 2026)
 
 **Keep for typed failure and proof reuse.** The

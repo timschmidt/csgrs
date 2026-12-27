@@ -431,8 +431,9 @@ fn retained_rational_value_preserves_exhaustion_and_retry() {
 fn retained_base_refinement_retries_after_exhaustion() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let reference = selected_parameter(&policy);
-        let expected =
-            real_interval_from_parameter(&reference.data.authority.retained_parameter_refined(64));
+        let expected = real_interval_from_parameter(&crate::test_support::decided_ok(
+            reference.data.authority.retained_parameter_refined(64),
+        ));
         for refinements in [0, 2] {
             let selected = selected_parameter(&policy);
             let authority = &selected.data.authority;
@@ -441,14 +442,23 @@ fn retained_base_refinement_retries_after_exhaustion() {
                     refinements,
                     promotions: 0,
                 },
-                || authority.retained_parameter_refined(64),
+                || {
+                    assert_eq!(
+                        authority.retained_parameter_refined(64).unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )
+                },
             );
             assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
-            let actual = real_interval_from_parameter(&authority.retained_parameter_refined(64));
+            let actual = real_interval_from_parameter(&crate::test_support::decided_ok(
+                authority.retained_parameter_refined(64),
+            ));
             assert_eq!(actual.lower, expected.lower);
             assert_eq!(actual.upper, expected.upper);
             let warm = hypersolve::work_budget::with_budget(WorkBudget::ZERO, || {
-                real_interval_from_parameter(&authority.retained_parameter_refined(8))
+                real_interval_from_parameter(&crate::test_support::decided_ok(
+                    authority.retained_parameter_refined(8),
+                ))
             });
             let reused = warm.result.unwrap();
             assert_eq!((reused.lower, reused.upper), (actual.lower, actual.upper));
@@ -1123,5 +1133,40 @@ fn selected_incidence_storage() {
                 Classification::Decided(expected)
             );
         }
+    }
+}
+
+/// At the selected repeated half the fiber u = t must receive the
+/// exact base on retry. Failed refinement and failed publication must
+/// both leave the shared 64-step slot empty.
+#[test]
+fn native_refinement_fiber_cache_requires_completion() {
+    use crate::test_support::{decided_ok, repeated_half_parameter};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let authority = BezierAlgebraicSelectedFiberAuthority2::new(
+            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]),
+            repeated_half_parameter(),
+            &policy,
+        );
+        let refine = || authority.retained_parameter_refined(64).unwrap();
+        let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        assert_eq!(refuse_comparison_row(refine), refused);
+        assert!(authority.data.retained_refinement_64.get().is_none());
+        assert_eq!(
+            crate::storage::interrupt_owner::<BezierParameter2, _>(0, None, refine),
+            refused
+        );
+        assert!(authority.data.retained_refinement_64.get().is_none());
+        let half = BezierParameter2::Exact(fraction(1, 2));
+        assert_eq!(decided_ok(authority.retained_parameter_refined(8)), half);
+        let denied = hypersolve::work_budget::with_budget(WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                refine(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(refine(), Classification::Decided(half));
     }
 }

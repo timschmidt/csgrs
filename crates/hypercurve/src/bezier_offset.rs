@@ -2358,7 +2358,7 @@ struct BezierAlgebraicSelectedFiberAuthorityData2 {
     /// Retained construction policy checked before reuse.
     policy: CurveContext,
     /// Reusable base enclosure after strict refinement with a limit of 64 steps.
-    retained_refinement_64: OnceLock<Arc<BezierParameter2>>,
+    retained_refinement_64: once_cell::sync::OnceCell<triomphe::Arc<BezierParameter2>>,
     /// Strict proof or refutation of the polynomial identity F(t,t) = 0.
     /// A coefficient with undecided sign alone cannot populate this shared slot.
     incidence_has_parameter_diagonal: once_cell::sync::OnceCell<bool>,
@@ -5315,9 +5315,12 @@ fn analytic_parallel_point_bounds_refined(
     policy: &CurveContext,
 ) -> Classification<Aabb2> {
     decided!(crate::policy::decided_after_work(()));
-    let parameter = parameter
-        .clone()
-        .refined_isolating_interval(refinement_steps, policy);
+    let parameter = decided!(
+        parameter
+            .clone()
+            .refined_isolating_interval(refinement_steps, policy)
+            .unwrap_or_else(crate::policy::projection_failure)
+    );
     let parameter = real_interval_from_parameter(&parameter);
     analytic_parallel_point_bounds_over_interval(
         parallel,
@@ -5358,9 +5361,12 @@ fn rational_bezier_point_bounds_refined(
     policy: &CurveContext,
 ) -> Classification<Aabb2> {
     decided!(crate::policy::decided_after_work(()));
-    let parameter = parameter
-        .clone()
-        .refined_isolating_interval(refinement_steps, policy);
+    let parameter = decided!(
+        parameter
+            .clone()
+            .refined_isolating_interval(refinement_steps, policy)
+            .unwrap_or_else(crate::policy::projection_failure)
+    );
     rational_bezier_point_bounds_over_interval(curve, &real_interval_from_parameter(&parameter))
 }
 
@@ -5956,6 +5962,41 @@ enum BezierAnalyticParallelPointParameter2 {
 }
 
 impl BezierAnalyticParallelPointParameter2 {
+    /// Enclose the selected parameter in its own chart for a tangent test.
+    /// A geometric decline leaves the enclosing box unavailable at this
+    /// depth. Propagate invalid input and resource failures before fallback.
+    fn tangent_parameter_interval(
+        &self,
+        steps: usize,
+        policy: &CurveContext,
+    ) -> CurveResult<Option<RealInterval>> {
+        crate::policy::check_curve_work()?;
+        let interval = match self {
+            Self::Bezier(parameter) => parameter
+                .clone()
+                .refined_isolating_interval(steps, policy)?
+                .map(|refined| real_interval_from_parameter(&refined)),
+            Self::SelectedFiber(parameter) => {
+                parameter
+                    .refined(steps, policy)?
+                    .map(|refined| RealInterval {
+                        lower: refined.root().lower.clone(),
+                        upper: refined.root().upper.clone(),
+                    })
+            }
+            Self::RecursiveProjective(parameter) => {
+                parameter.refined(steps, policy)?.map(|refined| {
+                    let (lower, upper) = refined.isolating_bounds();
+                    RealInterval {
+                        lower: lower.clone(),
+                        upper: upper.clone(),
+                    }
+                })
+            }
+        };
+        crate::storage::require_slots(crate::policy::optional_predicate(interval))
+    }
+
     /// Wrap the retained chart for region operations without projecting its root.
     fn curve_parameter(&self) -> CurveParameter2 {
         match self {
@@ -7952,9 +7993,12 @@ fn projected_selected_trivariate_candidate_has_box_root(
         // Refine the retained source axes ahead of that width so their
         // coefficient variation cannot mask the transverse third-axis sign.
         let source_steps = target_steps.saturating_add(64);
-        let first = first_refinement.refine_to(source_steps).clone();
-        let second = second_refinement.refine_to(source_steps).clone();
-        let third = third_refinement.refine_to(target_steps).clone();
+        let first =
+            crate::storage::require_slots(first_refinement.refine_to(source_steps)?)?.clone();
+        let second =
+            crate::storage::require_slots(second_refinement.refine_to(source_steps)?)?.clone();
+        let third =
+            crate::storage::require_slots(third_refinement.refine_to(target_steps)?)?.clone();
         if previous_box
             .as_ref()
             .is_some_and(|(old_first, old_second, old_third)| {
@@ -8724,13 +8768,13 @@ fn optional_enclosure<T>(bounds: Result<T, UncertaintyReason>) -> Classification
 fn sources_with_target<T: std::borrow::Borrow<BezierParameter2>>(
     sources: &[AlgebraicRootRepresentation],
     steps: usize,
-    target: impl FnOnce() -> T,
+    target: impl FnOnce() -> Classification<T>,
 ) -> Classification<Vec<AlgebraicRootRepresentation>> {
     let mut roots = decided!(crate::storage::workspace(sources.len().saturating_add(1)));
     for source in sources {
         roots.push(decided!(hypersolve::refine_source_bounds(source, steps)));
     }
-    let target = decided!(crate::policy::decided_after_work(target()));
+    let target = decided!(crate::policy::classification_after_work(target()));
     roots.push(decided!(coefficient_storage(
         bezier_parameter_root_representation(target.borrow())
     )));
@@ -8749,7 +8793,9 @@ impl BezierRepresentedCircleParallelSystem2 {
         dense_polynomial_tuple_sign(
             polynomial,
             &decided!(
-                sources_with_target(&self.sources, 0, || target_parameter),
+                sources_with_target(&self.sources, 0, || Classification::Decided(
+                    target_parameter
+                )),
                 Ok
             ),
             policy,
@@ -8769,7 +8815,9 @@ impl BezierRepresentedCircleParallelSystem2 {
             &expression.radical,
             &self.speed_squared,
             &decided!(
-                sources_with_target(&self.sources, 0, || target_parameter),
+                sources_with_target(&self.sources, 0, || Classification::Decided(
+                    target_parameter
+                )),
                 Ok
             ),
             policy,
@@ -8943,7 +8991,7 @@ impl BezierChordNormalDenseChordParameterMapSystem2 {
             crate::storage::require_slots(sources_with_target(
                 &self.projective.source_representations,
                 0,
-                || target,
+                || Classification::Decided(target),
             ))?,
             self.projective.first_speed_squared.clone(),
             self.projective.second_speed_squared.clone(),
@@ -8971,7 +9019,9 @@ impl BezierChordNormalDenseMapSystem2 {
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64] {
             let sources = decided!(
                 sources_with_target(&self.source_representations, refinement_steps, || {
-                    target_refinement.refine_to(refinement_steps)
+                    target_refinement
+                        .refine_to(refinement_steps)
+                        .unwrap_or_else(crate::policy::projection_failure)
                 }),
                 Ok
             );
@@ -9155,7 +9205,9 @@ fn dense_two_positive_square_root_transverse_root(
         let mut sources = decided!(sources_with_target(
             source_representations,
             source_steps,
-            || target_refinement.refine_to(target_steps)
+            || target_refinement
+                .refine_to(target_steps)
+                .unwrap_or_else(crate::policy::projection_failure)
         ));
         let value = dense_two_positive_square_root_interval(
             expression,
@@ -9221,7 +9273,9 @@ fn dense_positive_square_root_transverse_root(
         let mut sources = decided!(sources_with_target(
             source_representations,
             source_steps,
-            || target_refinement.refine_to(target_steps)
+            || target_refinement
+                .refine_to(target_steps)
+                .unwrap_or_else(crate::policy::projection_failure)
         ));
         let value = dense_positive_square_root_interval(rational, radical, radicand, &sources);
         if matches!(
@@ -13227,9 +13281,11 @@ impl<'a> AlgebraicChordEndpointBoundsRefinement2<'a> {
     fn refine_to(&mut self, refinement_steps: usize) -> Classification<Aabb2> {
         match self {
             Self::AnalyticParallelBezier { point, parameter } => {
-                let parameter = decided!(crate::policy::classification_after_work(
-                    Classification::Decided(parameter.refine_to(refinement_steps))
-                ));
+                let parameter = decided!(
+                    parameter
+                        .refine_to(refinement_steps)
+                        .unwrap_or_else(crate::policy::projection_failure)
+                );
                 crate::policy::classification_after_work(
                     retained_analytic_parallel_point_bounds_at_bezier_parameter(point, parameter),
                 )
@@ -13421,8 +13477,12 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
                         return Classification::Uncertain(UncertaintyReason::Unsupported);
                     }
                 },
-            }
-            .refined_isolating_interval(refinement_steps, policy);
+            };
+            let parameter = decided!(
+                parameter
+                    .refined_isolating_interval(refinement_steps, policy)
+                    .unwrap_or_else(crate::policy::projection_failure)
+            );
             let parameter = real_interval_from_parameter(&parameter);
             let denominator = RealInterval::evaluate_power_basis(denominator, &parameter);
             let x = RealInterval::evaluate_power_basis(x, &parameter);
@@ -17110,7 +17170,9 @@ fn strict_polynomial_sign_on_curve_region_range(
         // speculative bisection makes the fallback strictly more expensive.
         for (steps, precision) in [(0, -32), (2, -64), (4, -96), (8, -128), (16, -192)] {
             let start = match start_refinement.as_mut() {
-                Some(refinement) => CurveParameter2::from(refinement.refine_to(steps).clone()),
+                Some(refinement) => {
+                    CurveParameter2::from(decided!(refinement.refine_to(steps)?, Ok).clone())
+                }
                 None => match range.start().refined_for_finite_envelope(steps, strict)? {
                     Classification::Decided(parameter) => parameter,
                     Classification::Uncertain(reason) if reason.is_resource_failure() => {
@@ -17120,7 +17182,9 @@ fn strict_polynomial_sign_on_curve_region_range(
                 },
             };
             let end = match end_refinement.as_mut() {
-                Some(refinement) => CurveParameter2::from(refinement.refine_to(steps).clone()),
+                Some(refinement) => {
+                    CurveParameter2::from(decided!(refinement.refine_to(steps)?, Ok).clone())
+                }
                 None => match range.end().refined_for_finite_envelope(steps, strict)? {
                     Classification::Decided(parameter) => parameter,
                     Classification::Uncertain(reason) if reason.is_resource_failure() => {
@@ -17527,7 +17591,7 @@ fn algebraic_incident_ray_regular_anchor_from_polynomials(
                 represented_anchor,
             }));
         }
-        let next = refined.clone().refined_isolating_interval(1, strict);
+        let next = decided!(refined.clone().refined_isolating_interval(1, strict)?, Ok);
         if hypersolve::work_budget::exhaustion().is_some() {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,

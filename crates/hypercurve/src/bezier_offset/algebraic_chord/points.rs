@@ -2211,26 +2211,30 @@ impl BezierAlgebraicChordPairPoint2 {
         }
         let classify = |chord: &BezierAlgebraicChord2| {
             if let CurvePoint2(CurvePointData2::AnalyticParallel(point)) = other
-                && let Ok(Some(side)) = point.oriented_side_to_analytic_tangent_chord(chord, policy)
+                && let Some(side) = decided!(crate::policy::optional_specialization(
+                    point
+                        .oriented_side_to_analytic_tangent_chord(chord, policy)
+                        .map(Classification::Decided)
+                        .unwrap_or_else(crate::policy::projection_failure)
+                ))
             {
                 return Classification::Decided(side);
             }
-            let predicate = match BezierAlgebraicChordSupportPredicate2::try_new(chord, policy) {
-                Ok(Classification::Decided(predicate)) => predicate,
-                Ok(Classification::Uncertain(reason)) => {
-                    return Classification::Uncertain(reason);
-                }
-                Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-            };
-            match predicate.oriented_side(other, policy) {
-                Ok(classification) => classification,
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
-            }
+            let predicate = decided!(
+                BezierAlgebraicChordSupportPredicate2::try_new(chord, policy)
+                    .unwrap_or_else(crate::policy::projection_failure)
+            );
+            predicate
+                .oriented_side(other, policy)
+                .unwrap_or_else(crate::policy::projection_failure)
         };
-        let incidence = match (classify(&self.data.first), classify(&self.data.second)) {
-            (Classification::Uncertain(reason), _) if reason.is_resource_failure() => {
-                return Classification::Uncertain(reason);
-            }
+        let first = classify(&self.data.first);
+        if let Classification::Uncertain(reason) = first
+            && reason.is_resource_failure()
+        {
+            return Classification::Uncertain(reason);
+        }
+        let incidence = match (first, classify(&self.data.second)) {
             (_, Classification::Uncertain(reason)) if reason.is_resource_failure() => {
                 return Classification::Uncertain(reason);
             }
@@ -3563,37 +3567,6 @@ impl BezierAlgebraicChordParallelPoint2 {
         let scale = |value: &RealInterval, scalar: &Real| value.multiply(&exact(scalar));
         let mut parameter_lower = parameter.data.lower.clone();
         let mut parameter_upper = parameter.data.upper.clone();
-        let source_parameter_interval = |refinement_steps| -> CurveResult<Option<RealInterval>> {
-            Ok(Some(match &source.data.parameter {
-                BezierAnalyticParallelPointParameter2::Bezier(parameter) => {
-                    let parameter = parameter
-                        .clone()
-                        .refined_isolating_interval(refinement_steps, policy);
-                    real_interval_from_parameter(&parameter)
-                }
-                BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => {
-                    let parameter = match parameter.refined(refinement_steps, policy)? {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(_) => return Ok(None),
-                    };
-                    RealInterval {
-                        lower: parameter.root().lower.clone(),
-                        upper: parameter.root().upper.clone(),
-                    }
-                }
-                BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) => {
-                    let parameter = match parameter.refined(refinement_steps, policy)? {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(_) => return Ok(None),
-                    };
-                    let (lower, upper) = parameter.isolating_bounds();
-                    RealInterval {
-                        lower: lower.clone(),
-                        upper: upper.clone(),
-                    }
-                }
-            }))
-        };
         let bounded_exact_pass = policy.has_bounded_exact_predicate_budget();
         let refinement_schedule: &[usize] = if bounded_exact_pass {
             &[0, 2, 4, 8, 16, 32, 64, 128]
@@ -3602,11 +3575,11 @@ impl BezierAlgebraicChordParallelPoint2 {
         };
         let mut terminal_refined = false;
         for &refinement_steps in refinement_schedule {
-            let refined_parameter = match parameter.refined(refinement_steps, policy)? {
-                Classification::Decided(parameter) => parameter,
-                Classification::Uncertain(_) => {
-                    continue;
-                }
+            let Some(refined_parameter) = crate::storage::require_slots(
+                crate::policy::optional_predicate(parameter.refined(refinement_steps, policy)?),
+            )?
+            else {
+                continue;
             };
             if compare_reals(
                 &refined_parameter.data.lower,
@@ -3628,15 +3601,21 @@ impl BezierAlgebraicChordParallelPoint2 {
                 lower: parameter_lower.clone(),
                 upper: parameter_upper.clone(),
             };
-            let Some(source_parameter) = source_parameter_interval(refinement_steps)? else {
+            let Some(source_parameter) = source
+                .data
+                .parameter
+                .tangent_parameter_interval(refinement_steps, policy)?
+            else {
                 continue;
             };
-            let [direction_start, direction_end] =
-                self.source_direction_endpoints(policy).map(|point| {
-                    algebraic_chord_endpoint_bounds_refined(point, refinement_steps, policy)
-                });
-            let (Classification::Decided(direction_start), Classification::Decided(direction_end)) =
-                (direction_start, direction_end)
+            let endpoint_bounds = |point| {
+                crate::storage::require_slots(crate::policy::optional_predicate(
+                    algebraic_chord_endpoint_bounds_refined(point, refinement_steps, policy),
+                ))
+            };
+            let [start, end] = self.source_direction_endpoints(policy);
+            let (Some(direction_start), Some(direction_end)) =
+                (endpoint_bounds(start)?, endpoint_bounds(end)?)
             else {
                 continue;
             };
@@ -3665,22 +3644,19 @@ impl BezierAlgebraicChordParallelPoint2 {
                     &source.data.translation_x,
                     &source.data.translation_y,
                 );
-                let other_bounds = algebraic_chord_endpoint_bounds_refined(
-                    if anchor_index == 0 {
-                        self.data.source.end()
-                    } else {
-                        self.data.source.start()
-                    },
-                    refinement_steps,
-                    policy,
-                );
-                let (start, end) = if anchor_index == 0 {
+                let source_bounds = crate::storage::require_slots(
+                    crate::policy::optional_predicate(source_bounds),
+                )?;
+                let other_bounds = endpoint_bounds(if anchor_index == 0 {
+                    self.data.source.end()
+                } else {
+                    self.data.source.start()
+                })?;
+                let (Some(start), Some(end)) = (if anchor_index == 0 {
                     (source_bounds, other_bounds)
                 } else {
                     (other_bounds, source_bounds)
-                };
-                let (Classification::Decided(start), Classification::Decided(end)) = (start, end)
-                else {
+                }) else {
                     continue;
                 };
                 let physical_x = real_interval_from_axis(&end, Axis2::X)

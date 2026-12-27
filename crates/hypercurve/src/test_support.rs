@@ -344,3 +344,14 @@ pub(crate) fn repeated_half_root() -> hypersolve::AlgebraicRootRepresentation {
     assert!(parameter.has_valid_local_evidence());
     parameter
 }
+
+/// Keep the repeated half in its native two-step isolator with a cold
+/// Sturm chain. Equal endpoint signs rule out simple sign bisection.
+pub(crate) fn repeated_half_parameter() -> crate::BezierAlgebraicParameter2 {
+    let root = repeated_half_root();
+    strict_parameter(
+        root.polynomial_coefficients,
+        root.interval.lower,
+        root.interval.upper,
+    )
+}

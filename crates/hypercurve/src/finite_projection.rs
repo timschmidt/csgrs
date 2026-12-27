@@ -1127,8 +1127,8 @@ fn finite_parameter_pair(
     let mut start_refinement = BezierParameterRefinement2::new(start, policy);
     let mut end_refinement = BezierParameterRefinement2::new(end, policy);
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64] {
-        let start = start_refinement.refine_to(refinement_steps);
-        let end = end_refinement.refine_to(refinement_steps);
+        let start = crate::storage::require_slots(start_refinement.refine_to(refinement_steps)?)?;
+        let end = crate::storage::require_slots(end_refinement.refine_to(refinement_steps)?)?;
         let start = finite_parameter_representative(start, policy)?;
         let end = finite_parameter_representative(end, policy)?;
         let order = crate::classify::compare_reals(&start, &end, policy);
@@ -1354,9 +1354,11 @@ fn finite_region_parameter_projection(
 ) -> CurveResult<FiniteParameterProjection2> {
     check_curve_work()?;
     if let Some(parameter) = parameter.as_bezier_parameter() {
-        let refined = parameter
-            .clone()
-            .refined_isolating_interval(refinement_steps, policy);
+        let refined = crate::storage::require_slots(
+            parameter
+                .clone()
+                .refined_isolating_interval(refinement_steps, policy)?,
+        )?;
         check_curve_work()?;
         return Ok(match refined {
             BezierParameter2::Exact(value) => FiniteParameterProjection2 {
@@ -2007,7 +2009,11 @@ fn finite_sample_parameter_representative(
         return Ok(exact.clone());
     }
     for steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        let refined = parameter.clone().refined_isolating_interval(steps, policy);
+        let refined = crate::storage::require_slots(
+            parameter
+                .clone()
+                .refined_isolating_interval(steps, policy)?,
+        )?;
         check_curve_work()?;
         if let Some(exact) = refined.scalar() {
             return Ok(exact.clone());

@@ -112,39 +112,6 @@ impl BezierAnalyticParallelPoint2 {
         let point_weight_coefficients = point_source.weight.unwrap_or(&unit_weight);
         let tangent_weight_coefficients = tangent_source.weight.unwrap_or(&unit_weight);
         let strict = &CurveContext::STRICT;
-        let parameter_interval = |parameter: &BezierAnalyticParallelPointParameter2,
-                                  refinement_steps|
-         -> CurveResult<Option<RealInterval>> {
-            Ok(Some(match parameter {
-                BezierAnalyticParallelPointParameter2::Bezier(parameter) => {
-                    let parameter = parameter
-                        .clone()
-                        .refined_isolating_interval(refinement_steps, policy);
-                    real_interval_from_parameter(&parameter)
-                }
-                BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => {
-                    let parameter = match parameter.refined(refinement_steps, policy)? {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(_) => return Ok(None),
-                    };
-                    RealInterval {
-                        lower: parameter.root().lower.clone(),
-                        upper: parameter.root().upper.clone(),
-                    }
-                }
-                BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) => {
-                    let parameter = match parameter.refined(refinement_steps, policy)? {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(_) => return Ok(None),
-                    };
-                    let (lower, upper) = parameter.isolating_bounds();
-                    RealInterval {
-                        lower: lower.clone(),
-                        upper: upper.clone(),
-                    }
-                }
-            }))
-        };
         let oriented_side = |mut sign| {
             sign = product_sign(sign, tangent_displacement_sign);
             if chord.retained_support_orientation_is_reversed() {
@@ -156,11 +123,17 @@ impl BezierAnalyticParallelPoint2 {
             if policy.has_bounded_exact_predicate_budget() && refinement_steps > 8 {
                 break;
             }
-            let Some(parameter) = parameter_interval(&start.data.parameter, refinement_steps)?
+            let Some(parameter) = start
+                .data
+                .parameter
+                .tangent_parameter_interval(refinement_steps, policy)?
             else {
                 continue;
             };
-            let Some(point_parameter) = parameter_interval(&self.data.parameter, refinement_steps)?
+            let Some(point_parameter) = self
+                .data
+                .parameter
+                .tangent_parameter_interval(refinement_steps, policy)?
             else {
                 continue;
             };
@@ -412,39 +385,14 @@ impl BezierAnalyticParallelPoint2 {
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
             let bounds = |parameter: &BezierAnalyticParallelPointParameter2| {
-                let (lower, upper) = match parameter {
-                    BezierAnalyticParallelPointParameter2::Bezier(parameter) => {
-                        let parameter = parameter.clone().refined_isolating_interval(512, policy);
-                        let interval = real_interval_from_parameter(&parameter);
-                        (interval.lower, interval.upper)
-                    }
-                    BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => {
-                        let Classification::Decided(parameter) =
-                            parameter.refined(512, policy).ok()?
-                        else {
-                            return None;
-                        };
-                        (
-                            parameter.root().lower.clone(),
-                            parameter.root().upper.clone(),
-                        )
-                    }
-                    BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) => {
-                        let Classification::Decided(parameter) =
-                            parameter.refined(512, policy).ok()?
-                        else {
-                            return None;
-                        };
-                        let (lower, upper) = parameter.isolating_bounds();
-                        (lower.clone(), upper.clone())
-                    }
-                };
-                Some((lower.to_f64_lossy(), upper.to_f64_lossy()))
+                parameter
+                    .tangent_parameter_interval(512, policy)
+                    .map(|bounds| bounds.map(|b| (b.lower.to_f64_lossy(), b.upper.to_f64_lossy())))
             };
             eprintln!(
                 "same-parallel tangent interval unresolved point={:?} tangent={:?} distance={:?}",
-                bounds(&self.data.parameter),
-                bounds(&start.data.parameter),
+                bounds(&self.data.parameter)?,
+                bounds(&start.data.parameter)?,
                 self.data.parallel.distance().to_f64_lossy(),
             );
         }
@@ -2946,9 +2894,12 @@ impl BezierAnalyticParallelPoint2 {
         decided!(self.consume_policy(policy));
         classification_after_work(match &self.data.parameter {
             BezierAnalyticParallelPointParameter2::Bezier(parameter) => {
-                let parameter = parameter
-                    .clone()
-                    .refined_isolating_interval(refinement_steps, policy);
+                let parameter = decided!(
+                    parameter
+                        .clone()
+                        .refined_isolating_interval(refinement_steps, policy)
+                        .unwrap_or_else(crate::policy::projection_failure)
+                );
                 retained_analytic_parallel_point_bounds_at_bezier_parameter(self, &parameter)
             }
             BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => {

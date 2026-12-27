@@ -392,7 +392,7 @@ fn represented_base_refinement_keeps_the_native_work_denial() {
         &CurveContext::STRICT,
     );
     assert_eq!(
-        authority.retained_parameter_refined(64),
+        crate::test_support::decided_ok(authority.retained_parameter_refined(64)),
         BezierParameter2::Exact(half.clone())
     );
     let selected = authority.parameter(IsolatedRootInterval {

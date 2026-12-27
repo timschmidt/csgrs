@@ -5609,12 +5609,13 @@ fn split_carrier_with_refinement(
         ));
     }
     let mut cuts = require_slots(storage::workspace(events.len()))?;
-    cuts.extend(parameters.map(|parameter| {
-        parameter
+    for parameter in parameters {
+        let cut = parameter
             .expect("validated Bezier cut")
             .clone()
-            .refined_isolating_interval(max_refinement_steps, policy)
-    }));
+            .refined_isolating_interval(max_refinement_steps, policy)?;
+        cuts.push(require_slots(cut)?);
+    }
     let range = BezierParameterRange2::new_validated(
         carrier
             .start
@@ -6268,11 +6269,11 @@ fn split_analytic_carrier(
             CurveError::Topology("algebraic cusp cut reached an analytic carrier".into())
         })?;
         Ok::<_, CurveError>(CarrierEvent {
-            parameter: CurveParameter2::from(
+            parameter: CurveParameter2::from(crate::storage::require_slots(
                 parameter
                     .clone()
-                    .refined_isolating_interval(max_refinement_steps, policy),
-            ),
+                    .refined_isolating_interval(max_refinement_steps, policy)?,
+            )?),
             topology_vertex: event.topology_vertex,
         })
     }))?)?;

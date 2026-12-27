@@ -4227,7 +4227,8 @@ impl RationalBezier2 {
                 let source = BezierParameter2::Algebraic(parameter.clone());
                 let mut refinement = BezierParameterRefinement2::new(&source, policy);
                 for refinement_steps in [16, 32, 64, 128] {
-                    let refined = refinement.refine_to(refinement_steps);
+                    let refined =
+                        crate::storage::require_slots(refinement.refine_to(refinement_steps)?)?;
                     let BezierParameter2::Algebraic(refined) = refined else {
                         return self.candidate_point_replay(refined, policy);
                     };
@@ -11767,10 +11768,10 @@ mod tests {
         assert_eq!(image_parameters.len(), 2);
 
         let mut old_refinement = BezierParameterRefinement2::new(&source, &strict);
-        let Classification::Decided(old_interval) = old_refinement
-            .refine_to(64)
-            .known_interval_with_policy(&strict)
-            .unwrap()
+        let Classification::Decided(old_interval) =
+            crate::test_support::decided_ok(old_refinement.refine_to(64))
+                .known_interval_with_policy(&strict)
+                .unwrap()
         else {
             panic!("the selected source did not retain an exact interval");
         };

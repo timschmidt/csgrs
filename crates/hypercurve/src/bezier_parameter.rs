@@ -2400,7 +2400,7 @@ impl BezierParameter2 {
                 {
                     break parameter;
                 }
-                let next = refined.clone().refined_isolating_interval(1, policy);
+                let next = decided!(refined.clone().refined_isolating_interval(1, policy)?, Ok);
                 if next == refined {
                     return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
                 }
@@ -2620,9 +2620,9 @@ impl BezierParameter2 {
         let mut left_refinement = BezierParameterRefinement2::new(self, policy);
         let mut right_refinement = BezierParameterRefinement2::new(other, policy);
         for refinement_steps in [1, 2, 4, 8] {
-            let refined_left = left_refinement.refine_to(refinement_steps);
+            let refined_left = decided!(left_refinement.refine_to(refinement_steps)?, Ok);
             decided!(crate::policy::decided_after_work(()), Ok);
-            let refined_right = right_refinement.refine_to(refinement_steps);
+            let refined_right = decided!(right_refinement.refine_to(refinement_steps)?, Ok);
             let Some(left) = decided!(
                 crate::policy::optional_predicate(refined_left.known_interval_with_policy(policy)?),
                 Ok
@@ -2822,52 +2822,49 @@ impl BezierParameter2 {
         )))
     }
 
-    /// Attempt up to the requested number of subdivisions of the native isolator.
-    /// Return an exact midpoint if found, or the narrowed algebraic interval.
-    /// Zero steps, an exhausted scope or an unsuccessful fallback can return
-    /// the original enclosure. The caller owns any completion or budget claim.
+    /// Bisect a native singleton, retaining its defining relation until a
+    /// midpoint proves the root exactly. A learned scalar does not replace
+    /// the isolator. Zero steps and exact inputs need no subdivisions.
+    ///
+    /// Denied work or storage stops the attempt, including on a warm chain.
+    /// An undecided step returns its reason and inconsistent isolator
+    /// evidence returns an error. No partial bracket is published.
     pub(crate) fn refined_isolating_interval(
         self,
         max_refinement_steps: usize,
         policy: &CurveContext,
-    ) -> Self {
-        if max_refinement_steps == 0 || hypersolve::work_budget::exhaustion().is_some() {
-            return self;
-        }
-        // A learned scalar is an additional view. Keep refining the native
-        // isolator so consumers of its bounds retain both progress and the
-        // defining relation, rather than replacing that owner with the view.
-        let Self::Algebraic(algebraic) = self else {
-            return self;
-        };
-        if let Some(refined) =
-            refine_algebraic_sign_change(&algebraic, max_refinement_steps, policy)
-        {
-            return refined;
-        }
-        let mut refined = RefinedParameter::Algebraic {
-            parameter: &algebraic,
-            interval: algebraic.interval().clone(),
-            sturm_sequence: algebraic.data.shared.sturm_sequence.get().map(Arc::clone),
-            start_variations: None,
-        };
-        for _ in 0..max_refinement_steps {
-            match refined.refine_once(policy) {
-                Ok(Classification::Decided(_)) => {}
-                Ok(Classification::Uncertain(_)) | Err(_) => {
-                    return Self::Algebraic(algebraic);
+    ) -> CurveResult<Classification<Self>> {
+        crate::policy::classify_result_with_work(|| {
+            if max_refinement_steps == 0 {
+                return Ok(Classification::Decided(self));
+            }
+            let Self::Algebraic(algebraic) = self else {
+                return Ok(Classification::Decided(self));
+            };
+            let shortcut = refine_algebraic_sign_change(&algebraic, max_refinement_steps, policy);
+            decided!(crate::policy::decided_after_work(()), Ok);
+            if let Some(refined) = shortcut {
+                return Ok(Classification::Decided(refined));
+            }
+            let mut refined = RefinedParameter::Algebraic {
+                parameter: &algebraic,
+                interval: algebraic.interval().clone(),
+                sturm_sequence: algebraic.data.shared.sturm_sequence.get().map(Arc::clone),
+                start_variations: None,
+            };
+            for _ in 0..max_refinement_steps {
+                decided!(refined.refine_once(policy)?, Ok);
+                if matches!(refined, RefinedParameter::Exact(_)) {
+                    break;
                 }
             }
-            if matches!(refined, RefinedParameter::Exact(_)) {
-                break;
-            }
-        }
-        match refined {
-            RefinedParameter::Exact(exact) => Self::Exact(exact),
-            RefinedParameter::Algebraic { interval, .. } => {
-                Self::Algebraic(algebraic.with_certified_interval(interval))
-            }
-        }
+            Ok(Classification::Decided(match refined {
+                RefinedParameter::Exact(exact) => Self::Exact(exact),
+                RefinedParameter::Algebraic { interval, .. } => {
+                    Self::Algebraic(algebraic.with_certified_interval(interval))
+                }
+            }))
+        })
     }
 
     /// Compares available scalar values, then retained bounds. Overlapping bounds
@@ -3003,8 +3000,8 @@ impl BezierParameter2 {
         let mut left_refinement = BezierParameterRefinement2::new(self, policy);
         let mut right_refinement = BezierParameterRefinement2::new(other, policy);
         for steps in [1, 3, 7, 15, 31] {
-            let refined_left = left_refinement.refine_to(steps);
-            let refined_right = right_refinement.refine_to(steps);
+            let refined_left = decided!(left_refinement.refine_to(steps)?, Ok);
+            let refined_right = decided!(right_refinement.refine_to(steps)?, Ok);
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -3217,10 +3214,15 @@ impl<'a> BezierParameterRefinement2<'a> {
         }
     }
 
-    /// Request the additional subdivisions up to a cumulative target and return
-    /// the best retained parameter. Callers requiring completion must observe
-    /// the shared work receipt even when a usable bracket remains.
-    pub(crate) fn refine_to(&mut self, target_steps: usize) -> &BezierParameter2 {
+    /// Advance to a cumulative depth and borrow the committed selection.
+    /// A smaller request reuses it. An invalid or undecided step leaves
+    /// the prior bracket and completed depth available for a fresh retry.
+    /// A denied scope cannot consume even a cached result.
+    pub(crate) fn refine_to(
+        &mut self,
+        target_steps: usize,
+    ) -> CurveResult<Classification<&BezierParameter2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let additional_steps = target_steps.saturating_sub(self.completed_steps);
         if additional_steps != 0 {
             #[cfg(feature = "dispatch-trace")]
@@ -3229,17 +3231,20 @@ impl<'a> BezierParameterRefinement2<'a> {
                 "bezier-parameter-refinement",
                 "advance",
             );
-            let refined = self
-                .parameter
-                .clone()
-                .refined_isolating_interval(additional_steps, self.policy);
+            let refined = decided!(
+                self.parameter
+                    .clone()
+                    .refined_isolating_interval(additional_steps, self.policy)?,
+                Ok
+            );
             let progressed = refined.scalar().is_some() || refined != self.parameter;
+            decided!(crate::policy::decided_after_work(()), Ok);
             self.parameter = refined;
             if progressed {
                 self.completed_steps = target_steps;
             }
         }
-        &self.parameter
+        Ok(Classification::Decided(&self.parameter))
     }
 }
 
@@ -3654,7 +3659,7 @@ fn strict_polynomial_sign_on_refined_parameter_interval(
     // Bernstein control would have to acquire the same strict sign.
     let mut refinement = BezierParameterRefinement2::new(parameter, policy);
     for target_steps in [0, 1, 2, 4, 8, 16, 32] {
-        let parameter = refinement.refine_to(target_steps);
+        let parameter = decided!(refinement.refine_to(target_steps)?, Ok);
         if work_budget::exhaustion().is_some() {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -3698,7 +3703,7 @@ pub(crate) fn deep_exact_coefficients_sign_at_parameter(
         (128, -2048),
         (128, -4096),
     ] {
-        let parameter = refinement.refine_to(target_steps);
+        let parameter = decided!(refinement.refine_to(target_steps)?, Ok);
         if work_budget::exhaustion().is_some() {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -4148,11 +4153,13 @@ impl<'a> RefinedParameter<'a> {
     /// A Sturm variation drop of one places the unique root before the point,
     /// including for even multiplicity. Both endpoint containment and the
     /// point evidence must be certified. Missing evidence leaves the order open.
+    /// Work and storage refusals stop the comparison.
     fn order_at_interior_point(
         &self,
         point: &Real,
         policy: &CurveContext,
-    ) -> CurveResult<Option<Ordering>> {
+    ) -> CurveResult<Classification<Option<Ordering>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let Self::Algebraic {
             interval,
             sturm_sequence: Some(sequence),
@@ -4160,24 +4167,26 @@ impl<'a> RefinedParameter<'a> {
             ..
         } = self
         else {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         };
         if compare_reals(interval.start(), point, policy) != Some(Ordering::Less)
             || compare_reals(point, interval.end(), policy) != Some(Ordering::Less)
         {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         }
-        match sturm_point_evidence(sequence, point, policy)? {
-            Classification::Decided(SturmPointEvidence::Root) => Ok(Some(Ordering::Equal)),
-            Classification::Decided(SturmPointEvidence::NonRoot(count)) => {
-                match start.checked_sub(count) {
-                    Some(0) => Ok(Some(Ordering::Greater)),
-                    Some(1) => Ok(Some(Ordering::Less)),
-                    _ => Err(CurveError::InvalidBezierAlgebraicParameter),
-                }
-            }
-            Classification::Uncertain(_) => Ok(None),
-        }
+        let evidence = decided!(
+            crate::policy::optional_predicate(sturm_point_evidence(sequence, point, policy)?),
+            Ok
+        );
+        Ok(Classification::Decided(match evidence {
+            Some(SturmPointEvidence::Root) => Some(Ordering::Equal),
+            Some(SturmPointEvidence::NonRoot(count)) => match start.checked_sub(count) {
+                Some(0) => Some(Ordering::Greater),
+                Some(1) => Some(Ordering::Less),
+                _ => return Err(CurveError::InvalidBezierAlgebraicParameter),
+            },
+            None => None,
+        }))
     }
 
     /// Advances a certified owner in place. An unavailable proof leaves the
@@ -4228,6 +4237,9 @@ impl<'a> RefinedParameter<'a> {
                 return Ok(Classification::Decided(true));
             }
             Classification::Decided(SturmPointEvidence::NonRoot(variations)) => variations,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 // The original row can still prove zero when an auxiliary
                 // Sturm row is undecidable. Do not discard that exact witness.
@@ -4357,11 +4369,12 @@ fn compare_distinct_parameters(
             if !policy.permits_approximate_512() {
                 let order = match (&first, &second) {
                     (root, RefinedParameter::Exact(point)) => {
-                        root.order_at_interior_point(point, policy)?
+                        decided!(root.order_at_interior_point(point, policy)?, Ok)
                     }
-                    (RefinedParameter::Exact(point), root) => root
-                        .order_at_interior_point(point, policy)?
-                        .map(Ordering::reverse),
+                    (RefinedParameter::Exact(point), root) => {
+                        decided!(root.order_at_interior_point(point, policy)?, Ok)
+                            .map(Ordering::reverse)
+                    }
                     _ => None,
                 };
                 if work_budget::exhaustion().is_some() {
@@ -4406,8 +4419,8 @@ fn compare_distinct_parameters(
     Ok(Classification::Uncertain(UncertaintyReason::Ordering))
 }
 
-/// Try the strict algebraic-difference certificate after a refinement refusal.
-/// When the operands cannot supply it, propagate the original uncertainty.
+/// A geometric decline permits strict algebraic difference replay.
+/// A work or storage refusal terminates the comparison before replay.
 #[cold]
 #[inline(never)]
 fn exact_difference_or_uncertain(
@@ -4418,6 +4431,9 @@ fn exact_difference_or_uncertain(
     policy: &CurveContext,
     reason: UncertaintyReason,
 ) -> Classification<Ordering> {
+    if reason.is_resource_failure() {
+        return Classification::Uncertain(reason);
+    }
     decided!(compare_parameters_by_exact_difference(
         first_parameter,
         second_parameter,
@@ -6888,7 +6904,9 @@ mod conversion_tests {
                 assert_eq!(chart.numerator, [Real::zero(), Real::one()]);
                 assert_eq!(chart.denominator, [Real::one(), Real::zero()]);
             }
-            let refined = current.clone().refined_isolating_interval(8, &policy);
+            let refined = crate::test_support::decided_ok(
+                current.clone().refined_isolating_interval(8, &policy),
+            );
             let (BezierParameter2::Algebraic(mapped), BezierParameter2::Algebraic(refined)) =
                 (&current, &refined)
             else {
@@ -8256,7 +8274,8 @@ mod conversion_tests {
                     };
                     let mut refinement = BezierParameterRefinement2::new(&parameter, &policy);
                     for steps in [2_usize, 8, 16] {
-                        let BezierParameter2::Algebraic(refined) = refinement.refine_to(steps)
+                        let BezierParameter2::Algebraic(refined) =
+                            crate::test_support::decided_ok(refinement.refine_to(steps))
                         else {
                             panic!("sqrt(2) cannot become a dyadic bisection witness");
                         };
@@ -8315,7 +8334,9 @@ mod conversion_tests {
             )
             .refined_interval
             .expect("the reference refinement succeeds");
-            let refined = source.clone().refined_isolating_interval(3, &policy);
+            let refined = crate::test_support::decided_ok(
+                source.clone().refined_isolating_interval(3, &policy),
+            );
             let BezierParameter2::Algebraic(refined) = refined else {
                 panic!("the irrational test roots remain algebraic");
             };
@@ -8601,6 +8622,104 @@ mod conversion_tests {
         }
     }
 
+    /// Refusing the seven-entry Sturm row for (1−8t³)² cannot complete
+    /// a subdivision or consume the cumulative target. A retry finds 1/2.
+    #[test]
+    fn native_refinement_storage_and_retry() {
+        use crate::bezier_offset::refuse_comparison_row;
+        use crate::test_support::{decided_ok, repeated_half_parameter};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let parameter = BezierParameter2::Algebraic(repeated_half_parameter());
+            let refused = UncertaintyReason::StorageUnavailable;
+            let point = BezierParameter2::Exact(rational(1, 3));
+            let compare = || parameter.cmp_by_refinement_with_policy(&point, &policy);
+            assert_eq!(
+                refuse_comparison_row(compare).unwrap(),
+                Classification::Uncertain(refused)
+            );
+            assert_eq!(
+                refuse_comparison_row(|| parameter.clone().refined_isolating_interval(2, &policy))
+                    .unwrap(),
+                Classification::Uncertain(refused)
+            );
+            let mut owner = BezierParameterRefinement2::new(&parameter, &policy);
+            assert_eq!(
+                refuse_comparison_row(|| owner.refine_to(2)).unwrap(),
+                Classification::Uncertain(refused)
+            );
+            assert_eq!(owner.completed_steps, 0);
+            assert_eq!(decided_ok(owner.refine_to(0)), &parameter);
+            let exact = BezierParameter2::Exact(rational(1, 2));
+            assert_eq!(decided_ok(owner.refine_to(2)), &exact);
+            assert_eq!(decided_ok(owner.refine_to(1)), &exact);
+            assert_eq!(owner.completed_steps, 2);
+            assert_eq!(decided_ok(compare()), Ordering::Greater);
+        }
+    }
+
+    /// A denied later bisection must leave the committed bracket and its
+    /// depth paired. Reusing that bracket in a denied scope also fails.
+    #[test]
+    fn native_refinement_keeps_committed_progress() {
+        use crate::test_support::decided_ok;
+        use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = BezierParameter2::Algebraic(crate::test_support::sqrt_half_parameter());
+            let mut owner = BezierParameterRefinement2::new(&source, &policy);
+            let first = decided_ok(owner.refine_to(1)).clone();
+            let attempt = with_budget(
+                WorkBudget {
+                    refinements: 1,
+                    promotions: 0,
+                },
+                || {
+                    for target in [4, 1, 0] {
+                        assert_eq!(
+                            owner.refine_to(target).unwrap(),
+                            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                        );
+                    }
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(owner.completed_steps, 1);
+            assert_eq!(decided_ok(owner.refine_to(1)), &first);
+            let retry = with_budget(
+                WorkBudget {
+                    refinements: 3,
+                    promotions: 0,
+                },
+                || decided_ok(owner.refine_to(4)).clone(),
+            );
+            assert_eq!(retry.usage.refinements, 3);
+            let BezierParameter2::Algebraic(refined) = retry.result.unwrap() else {
+                panic!("irrational root")
+            };
+            let interval = refined.interval();
+            assert_eq!(interval.start(), &rational(11, 16));
+            assert_eq!(interval.end(), &rational(23, 32));
+        }
+    }
+
+    /// A fabricated lower endpoint root violates the singleton certificate.
+    /// The Sturm path must report that error before committing any bracket.
+    #[test]
+    fn native_refinement_rejects_invalid_endpoint() {
+        // (t+1)(2t-1) has roots at the excluded lower endpoint and at 1/2.
+        let source =
+            BezierParameter2::Algebraic(BezierAlgebraicParameter2::from_certified_singleton(
+                polynomial(&[-1, 1, 2]),
+                BezierParameterInterval::try_new((-1).into(), Real::one()).unwrap(),
+            ));
+        let mut owner = BezierParameterRefinement2::new(&source, &CurveContext::STRICT);
+        assert!(matches!(
+            owner.refine_to(1),
+            Err(CurveError::InvalidBezierAlgebraicParameter)
+        ));
+        assert_eq!(owner.completed_steps, 0);
+        assert_eq!(owner.parameter, source);
+    }
+
     /// Within a singleton bracket for (2t² − 1)², signs of the defining
     /// polynomial agree on both sides. The retained variations order the root
     /// against interior scalars, and decline a point outside the bracket.
@@ -8619,7 +8738,7 @@ mod conversion_tests {
             (Real::one(), None),
         ] {
             assert_eq!(
-                refined.order_at_interior_point(&point, &policy).unwrap(),
+                crate::test_support::decided_ok(refined.order_at_interior_point(&point, &policy)),
                 expected
             );
         }
@@ -8651,15 +8770,25 @@ mod conversion_tests {
     fn progressive_refinement_matches_one_pass_proof_budget() {
         let policy = CurveContext::STRICT;
         let source = algebraic_parameter(&polynomial(&[-1, 0, 2]));
-        let direct = source.clone().refined_isolating_interval(8, &policy);
+        let direct =
+            crate::test_support::decided_ok(source.clone().refined_isolating_interval(8, &policy));
         let mut progressive = BezierParameterRefinement2::new(&source, &policy);
 
-        assert_eq!(progressive.refine_to(0), &source);
-        let _ = progressive.refine_to(2);
-        let _ = progressive.refine_to(4);
-        assert_eq!(progressive.refine_to(8), &direct);
+        assert_eq!(
+            crate::test_support::decided_ok(progressive.refine_to(0)),
+            &source
+        );
+        let _ = crate::test_support::decided_ok(progressive.refine_to(2));
+        let _ = crate::test_support::decided_ok(progressive.refine_to(4));
+        assert_eq!(
+            crate::test_support::decided_ok(progressive.refine_to(8)),
+            &direct
+        );
         for steps in [0, 2, 8] {
-            assert_eq!(progressive.refine_to(steps), &direct);
+            assert_eq!(
+                crate::test_support::decided_ok(progressive.refine_to(steps)),
+                &direct
+            );
         }
     }
 
@@ -9550,7 +9679,9 @@ mod conversion_tests {
                     owner.represented_exact_point_with_policy(&policy).unwrap(),
                     Classification::Decided(None)
                 ));
-                let refined = parameter.clone().refined_isolating_interval(3, &policy);
+                let refined = crate::test_support::decided_ok(
+                    parameter.clone().refined_isolating_interval(3, &policy),
+                );
                 assert!(parameter.scalar().is_none());
                 policy.strict_predicate_pass(|| {
                     assert_eq!(
@@ -9711,7 +9842,7 @@ mod conversion_tests {
             );
             let mut refinement = BezierParameterRefinement2::new(&parameter, &policy);
             for steps in [1, 8, 32] {
-                let refined = refinement.refine_to(steps);
+                let refined = crate::test_support::decided_ok(refinement.refine_to(steps));
                 let BezierParameter2::Algebraic(retained) = refined else {
                     panic!("a scalar view must not replace its selected-root authority");
                 };
@@ -9767,7 +9898,8 @@ mod conversion_tests {
                     let parameter = BezierParameter2::Algebraic(selected.clone());
                     let mut refinement = BezierParameterRefinement2::new(&parameter, &policy);
                     for steps in [8, 32, 128] {
-                        let BezierParameter2::Algebraic(refined) = refinement.refine_to(steps)
+                        let BezierParameter2::Algebraic(refined) =
+                            crate::test_support::decided_ok(refinement.refine_to(steps))
                         else {
                             panic!("an irrational root retains its original algebraic owner");
                         };

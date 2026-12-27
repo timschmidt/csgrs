@@ -1201,9 +1201,9 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     let dimensions = polynomial.dimensions();
     let is_multi_affine = dimensions.0 <= 2 && dimensions.1 <= 2 && dimensions.2 <= 2;
     for target_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        let first_refined = first_refinement.refine_to(target_steps);
-        let second_refined = second_refinement.refine_to(target_steps);
-        let third_refined = third_refinement.refine_to(target_steps);
+        let first_refined = decided!(first_refinement.refine_to(target_steps)?, Ok);
+        let second_refined = decided!(second_refinement.refine_to(target_steps)?, Ok);
+        let third_refined = decided!(third_refinement.refine_to(target_steps)?, Ok);
         if hypersolve::work_budget::exhaustion().is_some() {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -1284,9 +1284,9 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
                 }
                 let restricted = trivariate_restrict_to_parameter_box(
                     reduced,
-                    first_refinement.refine_to(target_steps),
-                    second_refinement.refine_to(target_steps),
-                    third_refinement.refine_to(target_steps),
+                    decided!(first_refinement.refine_to(target_steps)?, Ok),
+                    decided!(second_refinement.refine_to(target_steps)?, Ok),
+                    decided!(third_refinement.refine_to(target_steps)?, Ok),
                 );
                 if let Some(sign) =
                     trivariate_unit_cube_strict_bernstein_sign(restricted, &CurveContext::STRICT)?
@@ -1323,9 +1323,9 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
                 }
                 let restricted = trivariate_restrict_to_parameter_box(
                     primitive,
-                    first_refinement.refine_to(target_steps),
-                    second_refinement.refine_to(target_steps),
-                    third_refinement.refine_to(target_steps),
+                    decided!(first_refinement.refine_to(target_steps)?, Ok),
+                    decided!(second_refinement.refine_to(target_steps)?, Ok),
+                    decided!(third_refinement.refine_to(target_steps)?, Ok),
                 );
                 let primitive_sign = if let Some(sign) =
                     trivariate_unit_cube_strict_bernstein_sign(restricted, &CurveContext::STRICT)?
