@@ -63521,6 +63521,86 @@ Local evidence branch `rustdoc-selected-rows-20261227` at
 `docs/evidence/2026-12-27-selected-rows`
 (81 files, 857,322 bytes, digest `d87f62c27ac48d619595e0b4768d458e9fe6193fef595f94eb9094d7d97b80c8`).
 
+## Selected polynomial export (27 December 2026)
+
+On `bd7c1129de4c7f05a455f3d749b08d338c188d5e` three allocation
+refusals aborted a test process with a valid native ∛2 selection.
+Backtraces identified the final 37-index output list (296 bytes on
+this host), a pending export stack (192) and the four-coefficient
+equation copied by replay (192). Identical sizes alone did not locate
+the failures. P4, P6, P10, P19 and P35–P37 govern sharing, exact
+replay, distinct outcomes and qualification.
+
+**Manual review.** Read the graph records, exporter and reader in
+`crates/hypersolve/src/selected_polynomial_field/definition.rs`,
+`crates/hypersolve/src/selected_polynomial_field/definition/encode.rs`
+and `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs`.
+Reviewed the public binding in
+`crates/hypersolve/src/selected_polynomial_field.rs` and the component
+copy in `crates/hypersolve/src/radical_expression.rs`.
+[Callers](../MIGRATIONS.md#selected-polynomial-export-2026-12-27)
+can distinguish a refused buffer from a graph that exceeds the
+inclusive construction record limit.
+
+Each active ancestor in this immutable acyclic graph still needs a
+distinct record. The exporter checks that count before adding a new
+child and visits siblings in recipe order. The identity map uses live
+allocations only within the call. Output positions can repeat a record,
+and independently constructed equal values can have distinct records.
+The graph retains original equations, selectors and join operands.
+Replay checks every record including unused ones. Native row and
+tensor copies now propagate storage refusal before any output escapes.
+Scalar internals, shared allocation and the underlying native base
+witness table still have infallible paths. The record cap gives no
+total work, cancellation or memory bound.
+
+Reviewed the limit assertions in
+`crates/hypersolve/tests/selected_polynomial_replay.rs` and the
+thread-local allocator in `crates/hypersolve/tests/tensor_sign_storage.rs`.
+The four regressions in
+`crates/hypersolve/tests/tensor_sign_storage/definitions.rs` cover the
+original layouts and retry, every observed allocation in one native
+and polynomial export, empty and exact record limits, 4,096 repeated
+outputs and padded radicand and value tensors under both policies.
+Distinct constructions of ∛2 retain separate output records.
+[Paired debug probes](feature-tradeoffs.md#selected-polynomial-export-27-december-2026)
+checked 27 native exports and 18 cubic quotient runs against the
+parent. Encoded graphs matched byte for byte. All 28 dispatch counts
+matched for the quotient under STRICT and APPROXIMATE_512. No terminal
+approximation was observed.
+
+**Focused validation.** Passed 726 Hypersolve library tests, 453
+integration tests including fresh-process replay, 118 Hypercurve and
+21 Hyperpath release tests, and 52 doctests. Formatting, all-target
+all-feature Clippy with warnings denied for those three packages and
+downstream checks through Hyperbrep and csgrs passed. The non-doc
+root check warned about `csgrs-wasm-docs` and `doc-image-embed`,
+which are referenced under `cfg(doc)`. Full CI was waived.
+
+**Automated coverage.** Public and private nightly Rustdoc, private
+JSON, fields, rendered links, derived methods and crate checks passed
+for Hypersolve, Hypercurve and Hyperpath, with 6,961, 13,059 and
+3,437 documented declarations. Confirmed both export outcomes and
+the private traversal helper in the rendered views. Hyperbrep and
+csgrs passed the same checks with 5,089 and 1,939 declarations.
+The locked binding inventory confirmed direct documentation for
+64 generated functions and 32 associated types on 16 WASM exports.
+Stable expansion matched 4,520 documented registrations across
+16 harnesses. Each of four removed test comments produced the
+corresponding gap. Rust 1.95 and WASI each matched five harnesses
+and passed 89 selected tests. The repository scan found 100,921
+literal comments on 102,701 declarations, with 1,777 inner module
+comments and three README inclusions accounting for the rest.
+All 1,253 block locals had literal documentation. Passed 11 registration,
+13 interval and 99 repository checks. Refreshed one lexical interval
+location. This inventory does not establish repository-wide semantic
+coverage.
+
+Local evidence branch `rustdoc-definition-storage-20261227` at
+`2c280a6d42fb9207a1988b19592b4d1aeecaea93` retains
+`docs/evidence/2026-12-27-definition-storage`
+(83 files, 647,700 bytes, digest `d1586c46d16f372788b846cd2897915944e445c687b4e0dcbf5fe2d420071dc8`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63542,8 +63622,11 @@ into extension radicands and embedding authority. Follow [independent coefficien
 into native tower replay and formula roots. Follow [selected source unions](#selected-source-unions-27-december-2026)
 into source validation, factor proposals and underlying radical maps.
 Follow [selected polynomial rows](#selected-polynomial-rows-27-december-2026)
-into native replay and definition export, scalar witness buffers and the
-generic polynomial copies and derivative rows outside normalization.
+into generic polynomial copies and derivative rows outside normalization.
+Follow [selected polynomial export](#selected-polynomial-export-27-december-2026)
+into native base witness tables and compact source lookup. Separate a
+refused witness from a failed local evidence check, including inside
+joins and both native base constructions during replay.
 Exercise the isolated parameter row, exact linear
 witness lookup and retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and

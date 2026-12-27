@@ -237,6 +237,17 @@ pub struct TwoSquareRootExpression<P> {
 }
 
 impl<P: ExactPolynomialRing> TwoSquareRootExpression<P> {
+    /// Copy all four coefficient layouts without evaluating either radical.
+    /// A refused component discards the partial copy and leaves the source intact.
+    pub(crate) fn checked_copy(&self) -> Option<Self> {
+        Some(Self {
+            rational: self.rational.checked_copy()?,
+            first: self.first.checked_copy()?,
+            second: self.second.checked_copy()?,
+            product: self.product.checked_copy()?,
+        })
+    }
+
     /// Embed a rational polynomial using one zero and two checked copies.
     /// Return `None` if any of the three radical components is unavailable.
     pub fn from_rational(rational: P) -> Option<Self> {

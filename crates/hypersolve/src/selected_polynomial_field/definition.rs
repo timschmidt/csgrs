@@ -131,6 +131,26 @@ pub struct SelectedPolynomialNodeLimit {
     pub limit: usize,
 }
 
+/// Export stops before publishing any records or output indices.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectedPolynomialExportError {
+    /// Another distinct construction record would exceed the caller's allowance.
+    NodeLimit(
+        /// Inclusive upper bound on the number of records.
+        SelectedPolynomialNodeLimit,
+    ),
+    /// A traversal table, output list or retained coefficient buffer could
+    /// not be reserved. Retry with the same values when storage is available.
+    StorageUnavailable,
+}
+
+impl From<std::collections::TryReserveError> for SelectedPolynomialExportError {
+    /// Preserve reservation failure independently of the record count.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 /// Replay failure before any output is published.
 #[derive(Debug)]
 pub enum SelectedPolynomialReplayError<E> {
@@ -187,16 +207,22 @@ impl<E> From<super::SelectedPolynomialArithmeticError> for SelectedPolynomialRep
 }
 
 impl SelectedPolynomialDefinition {
-    /// Exports shared immutable storage with iterative dependency traversal.
-    /// Pointer keys live only during this call and never define value equality.
+    /// Export the reachable definitions in dependency order. Each shared
+    /// allocation has one record. Repeated outputs keep their positions and
+    /// point to that record. Distinct allocations can represent equal values.
+    /// No address, proof cache or scalar approximation is exported as evidence.
     ///
-    /// `node_limit` counts records, not coefficient storage, arithmetic work,
-    /// temporary memory or cancellation. Underlying arithmetic has its own
-    /// resource limitations; this limit is not a total resource bound.
+    /// `node_limit` bounds the number of distinct records, including fields.
+    /// An empty slice needs no records. Exceeding the inclusive bound gives
+    /// [`SelectedPolynomialExportError::NodeLimit`]. Refused graph and coefficient
+    /// buffers give [`SelectedPolynomialExportError::StorageUnavailable`].
+    /// Neither failure publishes a partial graph. The limit does not bound
+    /// output multiplicity, coefficient size, total memory, work or cancellation.
+    /// Scalar copies retain their own allocation behavior.
     pub fn from_values(
         values: &[SelectedPolynomialValue],
         node_limit: usize,
-    ) -> Result<Self, SelectedPolynomialNodeLimit> {
+    ) -> Result<Self, SelectedPolynomialExportError> {
         encode::encode(values, node_limit)
     }
 }

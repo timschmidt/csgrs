@@ -12,8 +12,9 @@ use hypersolve::classification::Classification;
 use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
 use hypersolve::selected_polynomial_field::{
     SelectedPolynomialDefinition, SelectedPolynomialDefinitionNode as Node,
-    SelectedPolynomialError, SelectedPolynomialField, SelectedPolynomialNodeLimit,
-    SelectedPolynomialReplayError as ReplayError, SelectedPolynomialValue,
+    SelectedPolynomialError, SelectedPolynomialExportError as ExportError, SelectedPolynomialField,
+    SelectedPolynomialNodeLimit, SelectedPolynomialReplayError as ReplayError,
+    SelectedPolynomialValue,
 };
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
@@ -404,7 +405,7 @@ fn graph_limits_refuse_atomically_and_retry_without_approximation() {
     assert_eq!(graph.roots[1], graph.roots[2]);
     let limit = graph.nodes.len() - 1;
     assert!(
-        matches!(SelectedPolynomialDefinition::from_values(&roots, limit), Err(SelectedPolynomialNodeLimit { limit: n }) if n == limit)
+        matches!(SelectedPolynomialDefinition::from_values(&roots, limit), Err(ExportError::NodeLimit(SelectedPolynomialNodeLimit { limit: n })) if n == limit)
     );
     assert!(
         matches!(graph.replay(limit, &TestContext::strict()), Err(ReplayError::NodeLimit(SelectedPolynomialNodeLimit { limit: n })) if n == limit)

@@ -6,7 +6,10 @@ use super::super::{
 };
 use super::*;
 use crate::classification::{Classification, UncertaintyReason};
+use crate::radical_expression::ExactPolynomialRing;
 use crate::recursive_quadratic_field::{RecursiveQuadraticField, RecursiveQuadraticValue};
+use crate::represented_root::copy_represented_root;
+use crate::tensor_resultant::unit_extents;
 use crate::{
     AlgebraicField, AlgebraicFieldError, AlgebraicRootRepresentation,
     AlgebraicRootValidationReport, AlgebraicRootValidationStatus, IsolatedRootInterval,
@@ -154,66 +157,72 @@ impl Reader<'_> {
                         .all(|p| p.dimensions().len() == sources.len()),
                 )?;
                 promotion()?;
-                let sources = sources
-                    .iter()
-                    .enumerate()
-                    .map(|(source, definition)| {
-                        let root = AlgebraicRootRepresentation {
-                            constraint_index: definition.constraint_index,
-                            symbol: definition.symbol,
-                            interval_index: definition.interval_index,
-                            polynomial_coefficients: definition.polynomial.clone(),
-                            interval: IsolatedRootInterval {
-                                lower: definition.lower.clone(),
-                                upper: definition.upper.clone(),
-                                exact_root: definition.exact_root.clone(),
-                                distinct_root_count: 1,
-                            },
-                            // This provisional payload is never published without
-                            // full strict selection replay below. A count of one or
-                            // this flag alone is not a uniqueness proof.
-                            validation: AlgebraicRootValidationReport {
-                                status: AlgebraicRootValidationStatus::Valid,
-                                message: None,
-                            },
+                let mut admitted = reserved_row(sources.len()).map_err(|_| StorageUnavailable)?;
+                for (source, definition) in sources.iter().enumerate() {
+                    let root = AlgebraicRootRepresentation {
+                        constraint_index: definition.constraint_index,
+                        symbol: definition.symbol,
+                        interval_index: definition.interval_index,
+                        polynomial_coefficients: copy_row(&definition.polynomial)
+                            .map_err(|_| StorageUnavailable)?,
+                        interval: IsolatedRootInterval {
+                            lower: definition.lower.clone(),
+                            upper: definition.upper.clone(),
+                            exact_root: definition.exact_root.clone(),
+                            distinct_root_count: 1,
+                        },
+                        // This provisional payload is never published without
+                        // full strict selection replay below. A count of one or
+                        // this flag alone is not a uniqueness proof.
+                        validation: AlgebraicRootValidationReport {
+                            status: AlgebraicRootValidationStatus::Valid,
+                            message: None,
+                        },
+                    };
+                    if let Err(error) = AlgebraicField::new(&root) {
+                        let reason = match error {
+                            AlgebraicFieldError::StorageUnavailable => {
+                                UncertaintyReason::StorageUnavailable
+                            }
+                            AlgebraicFieldError::BudgetExhausted => {
+                                UncertaintyReason::BudgetExhausted
+                            }
+                            AlgebraicFieldError::Undecided => UncertaintyReason::Predicate,
+                            AlgebraicFieldError::InvalidEvidence
+                            | AlgebraicFieldError::DivisionByZero => {
+                                return Err(Error::InvalidNativeRoot { node, source });
+                            }
                         };
-                        match AlgebraicField::new(&root) {
-                            Ok(_) => Ok(root),
-                            Err(AlgebraicFieldError::StorageUnavailable) => {
-                                Err(Error::Field(SelectedPolynomialError::Uncertain(
-                                    UncertaintyReason::StorageUnavailable,
-                                )))
-                            }
-                            Err(AlgebraicFieldError::BudgetExhausted) => {
-                                Err(Error::Field(SelectedPolynomialError::Uncertain(
-                                    UncertaintyReason::BudgetExhausted,
-                                )))
-                            }
-                            Err(AlgebraicFieldError::Undecided) => Err(Error::Field(
-                                SelectedPolynomialError::Uncertain(UncertaintyReason::Predicate),
-                            )),
-                            Err(
-                                AlgebraicFieldError::InvalidEvidence
-                                | AlgebraicFieldError::DivisionByZero,
-                            ) => Err(Error::InvalidNativeRoot { node, source }),
-                        }
-                    })
-                    .collect::<Result<Vec<_>, C::Error>>()?;
+                        return Err(SelectedPolynomialError::Uncertain(reason).into());
+                    }
+                    admitted.push(root);
+                }
                 // Prove native speed squares in an already valid unit-radical
                 // base, before constructing any field with the supplied squares.
                 let one = unavailable(DenseTensorPolynomial::try_new(
-                    vec![1; sources.len()],
-                    vec![Real::one()],
+                    unit_extents(admitted.len()).ok_or(StorageUnavailable)?,
+                    array_row([Real::one()]).map_err(|_| StorageUnavailable)?,
                 ))?;
-                let RecursiveQuadraticField::Base(validation) = unavailable(
-                    RecursiveQuadraticField::base(sources.clone(), one.clone(), one),
-                )?
+                let mut validation_sources =
+                    reserved_row(admitted.len()).map_err(|_| StorageUnavailable)?;
+                for root in &admitted {
+                    validation_sources
+                        .push(copy_represented_root(root).map_err(|_| StorageUnavailable)?);
+                }
+                let RecursiveQuadraticField::Base(validation) =
+                    unavailable(RecursiveQuadraticField::base(
+                        validation_sources,
+                        one.checked_copy().ok_or(StorageUnavailable)?,
+                        one,
+                    ))?
                 else {
                     unreachable!()
                 };
                 for square in [first_speed_squared, second_speed_squared] {
-                    let expression =
-                        unavailable(TwoSquareRootExpression::from_rational(square.clone()))?;
+                    let expression = TwoSquareRootExpression::from_rational(
+                        square.checked_copy().ok_or(StorageUnavailable)?,
+                    )
+                    .ok_or(StorageUnavailable)?;
                     let value = RecursiveQuadraticValue::from_base(validation.clone(), expression)
                         .map_err(SelectedPolynomialError::Uncertain)?;
                     if native_sign(&value, policy)? == RealSign::Negative {
@@ -221,9 +230,13 @@ impl Reader<'_> {
                     }
                 }
                 Admitted::NativeField(unavailable(RecursiveQuadraticField::base(
-                    sources,
-                    first_speed_squared.clone(),
-                    second_speed_squared.clone(),
+                    admitted,
+                    first_speed_squared
+                        .checked_copy()
+                        .ok_or(StorageUnavailable)?,
+                    second_speed_squared
+                        .checked_copy()
+                        .ok_or(StorageUnavailable)?,
                 ))?)
             }
             Node::NativeExtension { parent, radicand } => {
@@ -251,8 +264,11 @@ impl Reader<'_> {
                     .all(|p| p.dimensions().len() == field.sources().len()),
                 )?;
                 Admitted::NativeValue(
-                    RecursiveQuadraticValue::from_base(field, expression.clone())
-                        .map_err(SelectedPolynomialError::Uncertain)?,
+                    RecursiveQuadraticValue::from_base(
+                        field,
+                        expression.checked_copy().ok_or(StorageUnavailable)?,
+                    )
+                    .map_err(SelectedPolynomialError::Uncertain)?,
                 )
             }
             Node::NativeExtensionValue {
@@ -364,8 +380,9 @@ impl Reader<'_> {
 impl SelectedPolynomialDefinition {
     /// Re-establishes every selection and denominator, including unused records.
     /// No root is exposed until all records and root references pass.
-    /// A refused record table, selected coefficient row or output list
-    /// gives [`UncertaintyReason::StorageUnavailable`].
+    /// A refused record table, native equation or tensor copy, selected
+    /// coefficient row or output list gives [`UncertaintyReason::StorageUnavailable`].
+    /// The original definition remains available for a fresh attempt.
     ///
     /// The caller's record limit is separate from the shared promotion counter:
     /// each native base/extension admission uses one promotion, and polynomial

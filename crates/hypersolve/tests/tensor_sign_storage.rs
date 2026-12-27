@@ -24,7 +24,7 @@ thread_local! {
     static WATCH: Cell<Option<Layout>> = const { Cell::new(None) };
     /// Smallest unavailable single allocation while evaluating a previously built polynomial.
     static SIZE_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
-    /// Size and ordinal of the checked reservation to refuse on this test thread.
+    /// Size and ordinal to refuse on this thread. Size zero matches any allocation at that ordinal.
     static REFUSAL: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
@@ -49,7 +49,7 @@ unsafe impl GlobalAlloc for TensorAllocator {
             .try_with(|slot| match slot.get() {
                 Some((size, 0)) => {
                     slot.set(None);
-                    layout.size() == size
+                    size == 0 || layout.size() == size
                 }
                 Some((size, remaining)) => {
                     slot.set(Some((size, remaining - 1)));
@@ -7708,3 +7708,7 @@ mod source_union;
 /// Exercise the checked rows of selected polynomial arithmetic and replay.
 #[path = "tensor_sign_storage/selected_rows.rs"]
 mod selected_rows;
+
+/// Exercise graph traversal, retained native coordinates and replay under refusal.
+#[path = "tensor_sign_storage/definitions.rs"]
+mod definitions;

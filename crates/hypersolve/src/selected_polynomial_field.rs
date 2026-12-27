@@ -26,6 +26,9 @@ pub use definition::SelectedPolynomialDefinition;
 /// References earlier records to preserve dependencies among selected values.
 ///
 pub use definition::SelectedPolynomialDefinitionNode;
+/// Distinguishes an oversized definition graph from a refused allocation.
+///
+pub use definition::SelectedPolynomialExportError;
 /// Reports that the graph cannot fit within the inclusive record allowance.
 ///
 pub use definition::SelectedPolynomialNodeLimit;

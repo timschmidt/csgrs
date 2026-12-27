@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected polynomial export (27 December 2026)
+
+**Keep the checked graph traversal.** Export now holds the active
+ancestor path and visits dependencies one at a time. It retains one
+output index per occurrence. The [review](rustdoc-audit.md#selected-polynomial-export-27-december-2026)
+checks export of the same native ∛2 value under three output counts.
+Nine paired debug runs per count gave the following allocation totals
+on the test thread during export, with byte-identical encoded graphs.
+
+| Output count | Earlier requests | Current requests | Earlier requested bytes | Current requested bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 35 | 28 | 4,172 | 3,828 |
+| 37 | 34 | 28 | 6,812 | 4,116 |
+| 4,096 | 34 | 28 | 331,532 | 36,588 |
+
+A separate cubic quotient probe included selection, arithmetic, export,
+encoding, replay and verification. Each of nine paired runs per policy
+used 53 fewer requests and 2,464 fewer requested bytes. Dispatch counts
+matched. These measurements cover requested allocations only. Check
+peak memory and traversal cost for deep towers and many distinct
+outputs in the next review.
+
 ### Selected polynomial rows (27 December 2026)
 
 **Keep checked rows and reuse numerator storage.** Refusing a small

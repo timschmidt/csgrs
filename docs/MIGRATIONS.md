@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected polynomial export (2026-12-27)
+
+Match the error from `SelectedPolynomialDefinition::from_values` as
+`SelectedPolynomialExportError`. Its `NodeLimit(SelectedPolynomialNodeLimit { limit })`
+variant means the graph needs more distinct records than the inclusive
+limit allows. Repeated references to the same value count once.
+
+`StorageUnavailable` means a buffer could not be reserved. Raising
+the record limit alone does not address that failure. Both errors
+leave the original values available for retry. Replay continues to
+report an oversized input through `SelectedPolynomialReplayError::NodeLimit`
+and a refused graph or coefficient copy through
+`Classification::Uncertain(UncertaintyReason::StorageUnavailable)`.
+
 ## Positive coefficient scaling (2026-12-27)
 
 Implement `OrderedFieldPolynomialContext::normalize_positive_scale` with
