@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ordered-field storage (2026-12-27)
+
+Implement `OrderedFieldPolynomialContext::storage_error` for every
+coefficient field. Convert the supplied `std::collections::TryReserveError`
+to the field's storage failure without allocating or charging arithmetic.
+Propagate that failure through root counts, signs and isolation. A refused
+reservation cannot justify switching from Bernstein subdivision to Sturm
+isolation. The field still owns allocations inside its operations and
+coefficient clones.
+
 ## Integer GCD ownership (2026-12-27)
 
 `Rational::gcd_magnitudes` returns `Cow<'a, BigUint>` tied to both

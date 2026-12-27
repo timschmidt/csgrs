@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ordered-field storage (27 December 2026)
+
+**Keep fallible solver buffers and count possible sign variations in
+one pass.** The [ordered-field audit](rustdoc-audit.md#ordered-field-storage-27-december-2026)
+reproduced an abort on a refused Sturm row. The field supplies the
+failure type. A run of unknown Bernstein signs needs only its length,
+the preceding nonzero sign and the accumulated decision.
+
+Against `ad07e99d7`, all 192 release probe records matched, including
+dispatch and work. Eight alternating pairs on CPU 15 each used 101
+warmed samples per case. Across both policies, the eight completed
+Bernstein cases used fewer allocations and the median paired changes
+in time ranged from −5.76% to −2.00%. For two simple roots the strict
+case fell from 76 requests for 4,280 bytes to 55 for 3,864. The
+approximate policy went from 74 for 3,928 to 53 for 3,512. All twelve
+Sturm cases used the same allocation counts and fewer requested bytes.
+Their median time changes ranged from −2.37% to +2.45%. Four declined
+Bernstein cases have no completion timing credit.
+
+The development probe shrank from 3,391,696 to 3,389,504 bytes.
+These small row measurements exclude Hypercurve replay and do not
+establish a general speedup, peak memory bound or shipped size change.
+Recheck longer chains and large coefficient clones when extending
+fallible storage into the fields.
+
 ### Scaled polynomial residuals (27 December 2026)
 
 **Keep single-point evaluation up to positive scale in Hyperreal,

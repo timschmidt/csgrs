@@ -10,32 +10,34 @@ pub(crate) struct PreparedSturmChain<C> {
 impl<C: Clone> PreparedSturmChain<C> {
     /// Prepares a chain after removing leading zeros. A nonzero constant needs one entry.
     /// An empty or zero equation, or a declined remainder sequence, returns `None`.
+    /// Storage failure while preparing or retaining any row returns the
+    /// field error and drops the private table before a count can use it.
     pub(crate) fn new<F: OrderedFieldPolynomialContext<C>>(
         defining: &[C],
         field: &mut F,
     ) -> Result<Option<Self>, F::Error> {
-        let mut first = defining.to_vec();
+        let mut first = copy_row(defining).map_err(F::storage_error)?;
         field.normalize_positive_scale(&mut first)?;
         trim_polynomial(&mut first, field)?;
         let Some(leading) = first.last() else {
             return Ok(None);
         };
         if first.len() == 1 {
-            return Ok((field.sign(leading)? != Ordering::Equal).then_some(Self {
-                polynomials: vec![first],
+            if field.sign(leading)? == Ordering::Equal {
+                return Ok(None);
+            }
+            return Ok(Some(Self {
+                polynomials: array_row([first]).map_err(F::storage_error)?,
             }));
         }
-        let second = first
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(power, coefficient)| field.scale(coefficient, &Real::from(power as u128)))
-            .collect::<Result<Vec<_>, _>>()?;
+        let second = field_derivative(&first, field)?;
         let budget = RemainderBudget::new(field.remainder_elimination_budget());
-        let mut polynomials = vec![first.clone()];
+        let mut polynomials =
+            array_row([copy_row(&first).map_err(F::storage_error)?]).map_err(F::storage_error)?;
         Ok(
             visit_signed_remainders(first, second, budget, field, |polynomial, _| {
-                polynomials.push(polynomial.to_vec());
+                polynomials.try_reserve(1).map_err(F::storage_error)?;
+                polynomials.push(copy_row(polynomial).map_err(F::storage_error)?);
                 Ok(())
             })?
             .map(|()| Self { polynomials }),

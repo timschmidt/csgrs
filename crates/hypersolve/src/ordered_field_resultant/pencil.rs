@@ -34,6 +34,10 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContex
 {
     /// Wrap a base-field failure or an arithmetic storage or work-scope failure.
     type Error = ArithmeticError<F::Error>;
+    /// A denied workspace consumes no coefficient operation.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        Self::Error::StorageUnavailable
+    }
     /// Represent a known zero by the empty polynomial. Lift other scalars through the base context.
     fn constant(&mut self, value: &Real) -> Result<Vec<C>, Self::Error> {
         PolynomialArithmetic(self.0).constant(value)

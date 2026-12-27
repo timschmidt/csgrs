@@ -65498,6 +65498,99 @@ Local evidence branch `rustdoc-horner-signs-20261227` at
 `docs/evidence/2026-12-27-horner-signs`
 (215 files, 2,275,176 bytes, digest `17b1514d55b4e75ca7e8706bfafbef08174b3ed70bd2a80a1be35015d9d6ab3f`).
 
+## Ordered-field storage (27 December 2026)
+
+Reviewed the changed declarations and consumers below against
+`ad07e99d7` for P1, P4–P6, P8–P11, P14, P18–P20 and P35–P37.
+The domain is finite ordered-field coefficient rows, their selected
+roots on represented intervals and the Bézier sign proofs using those
+selections. Rejecting a solver allocation must end that attempt without
+publishing a partial partition, consuming an approximate terminal or
+starting a different isolation method.
+
+- In `crates/hypersolve/src/ordered_field_roots.rs`,
+  `crates/hypersolve/src/ordered_field_roots/complete.rs`,
+  `crates/hypersolve/src/root_sign.rs` and
+  `crates/hypersolve/src/root_sign/prepared.rs`, followed row copies,
+  remainders, derivatives, deflation, Bernstein conversion, partition
+  stacks, prepared and streaming counts and signed queries. A refused
+  five-element copy aborted the parent in `PreparedSturmChain::new`
+  (40 bytes here). Reserve rows and growing buffers fallibly and route
+  failures through the required field conversion. A single unresolved
+  Bernstein coefficient between opposite signs always contributes one
+  variation. Two can add another two. Preserve every sign call even
+  after ambiguity so later errors remain observable.
+- Checked field error ownership in
+  `crates/hypersolve/src/algebraic_fiber.rs`,
+  `crates/hypersolve/src/ordered_field_resultant/bounded.rs`,
+  `crates/hypersolve/src/ordered_field_resultant/pencil.rs`,
+  `crates/hypersolve/src/recursive_quadratic_field.rs`,
+  `crates/hypersolve/src/selected_polynomial_field.rs`,
+  `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` and
+  `crates/hypercurve/src/bezier_parameter.rs`. Updated all 21
+  implementations directly, including test contexts in
+  `crates/hypersolve/tests/ordered_field_resultant.rs`,
+  `crates/hypersolve/tests/ordered_field_resultants.rs` and
+  `crates/hypersolve/tests/selected_polynomial_root_discovery.rs`.
+  Only an unavailable scalar sign can decline the scalar field call.
+  `crates/hypercurve/src/bezier_parameter/conversion_tests/root_owners.rs`
+  denies each tableau for π(1+t⁴) and checks the storage error.
+- In `crates/hypersolve/tests/tensor_sign_storage.rs`, deny both
+  result lists, selected coefficient rows, counts, signs and vanishing
+  proofs. Retry (4t−1)²(4t−3)² with both policies. After deflating 1/4,
+  the root 3/4 lies two thirds along the remaining interval. Corrected
+  the initial test expectation against the parent. Bernstein declines
+  and two Sturm refinements leave [5/8,13/16]. Keep that case and a
+  second row with exact point roots 1/4 and 1/2. In
+  `crates/hypersolve/tests/ordered_field_sturm_reuse.rs`, check
+  cancellation, endpoint retry and arithmetic dispatch. The variation
+  oracle tries all completions of 21,845 sign rows through length seven.
+- Reproduced three additional parent failures in
+  `crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs`
+  and `crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs`.
+  Traced the pair refusal to the Bernstein box before factor extraction.
+  In `crates/hypercurve/src/bezier_offset/bivariate_replay.rs` and
+  `crates/hypercurve/src/bezier_offset/fiber_sign.rs`, preserve the
+  reason from box and bracket proofs as terminal uncertainty. Reserve
+  the ragged constant column. In
+  `crates/hypercurve/src/bezier_offset/selected_fiber.rs`, check work
+  after policy validation and before copying the retained selection.
+  Direct factor, axis and typed singleton refusals supplement ordinal
+  interruptions. Retry on the same cache with no lift after refusal.
+
+All 192 release probe records matched the parent across two policies,
+six rows, two routes and eight work limits. See the
+[paired measurements](feature-tradeoffs.md#ordered-field-storage-27-december-2026).
+The probes exclude scalar allocation guarantees, complete memory
+accounting and end-to-end modeling performance. Coefficient clones,
+arithmetic internals and ordinary real Sturm buffers need separate review.
+
+Passed 433 focused Hypersolve and 236 Hypercurve tests plus 44
+doctests, both crates' formatting and all-feature all-target Clippy,
+and all-feature checks through Hyperpath, Hyperbrep and csgrs.
+Checked public and private docs, generated methods, links, 20,090
+declarations, 994 named re-exports, 408 implementation members and
+5,743 fields. Test builds cover the 22 and 115 respective source
+files absent from ordinary library docs. Repeated Hypercurve expansion
+after edits invalidated an earlier span comparison. All 4,460 native
+registrations across seven targets matched documented expansions.
+Removing the five new test comments exposed exactly five gaps.
+Matched the same targets on Rust 1.95 defaults and all-feature WASI
+and reran the five affected curve checks on both profiles.
+
+Verified 115 integration digests, interval inventory tests and the
+changed lexical rows, repository budget, evidence, property and scope
+checks. All 3,517 tracked Rust paths have ledger references. Of 102,967
+parsed declarations, 101,176 have direct literal docs. Resolved 1,788
+module declarations to inner docs and three to README includes.
+All 1,253 block-local declarations have literal docs. These inventories
+leave repository-wide semantic review open. Full CI was waived.
+
+Local evidence branch `rustdoc-field-storage-20261227` at
+`555b7deed9436747b63be83dc271e91b43cf1a7c` retains
+`docs/evidence/2026-12-27-field-storage`
+(149 files, 1,249,579 bytes, digest `752ec29bec99fe279e060b8fee0a822d853ecd83f13ea9e2f3fd64fcc30d3cc2`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -65523,10 +65616,13 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
+Follow [ordered-field storage](#ordered-field-storage-27-december-2026)
+into coefficient clones, shared field allocations, ordinary real Sturm
+rows and cancellation during cold selected-fiber replay. Check which
+resource failures can reach cached selectors and retained lifts.
 Follow [scaled polynomial residuals](#scaled-polynomial-residuals-27-december-2026)
 into wide numerator storage and denominator growth in the fallback.
-Probe power-sum evaluation separately. Audit Hypersolve’s ordered-field
-subdivision and fallback buffers under refusal, cancellation and retry.
+Probe power-sum evaluation separately.
 Follow [Bézier endpoint decisions](#bézier-endpoint-decisions-27-december-2026)
 into projected incidence and tangent tests, candidate lists, cold
 coordinate replay and projective weight restriction. Audit order

@@ -118,6 +118,40 @@ fn both_bernstein_owners() {
     }
 }
 
+/// The positive polynomial π(1+t⁴) needs no roots. Refuse each
+/// solver tableau after the caller's input copy. Neither refusal
+/// permits a rootless success or a decline to the Sturm fallback.
+#[test]
+fn ordered_field_tableau_refusal() {
+    use crate::bezier_offset::refuse_matching_row;
+    let source = BezierParameterPolynomial::try_new_power_basis(vec![
+        Real::pi(),
+        r!(0),
+        r!(0),
+        r!(0),
+        Real::pi(),
+    ])
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            exact_nonrational_bernstein_interval_roots(
+                &source,
+                &r!(0),
+                &r!(2),
+                &policy,
+                &mut BezierRootIsolationTrace2::default(),
+            )
+        };
+        for skip in [1, 2] {
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(5, skip, query),
+                Err(CurveError::StorageUnavailable)
+            ));
+        }
+        assert!(matches!(query(), Ok(Some(RootSearch::Isolated(roots))) if roots.is_empty()));
+    }
+}
+
 /// A refused partition chain stops isolation. A refused or cancelled
 /// refinement chain cannot fill the cache, even though every Sturm
 /// polynomial was computed successfully before requesting its owner.

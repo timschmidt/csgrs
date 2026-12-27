@@ -17,7 +17,8 @@ use std::cmp::Ordering;
 
 use hyperreal::Real;
 
-use crate::root_isolation::IsolatedRootInterval;
+use crate::integer_interpolation::{array_row, reserved_row};
+use crate::root_isolation::{IsolatedRootInterval, copy_row};
 
 /// Arithmetic and sign authority for one exact ordered coefficient field.
 ///
@@ -27,6 +28,15 @@ use crate::root_isolation::IsolatedRootInterval;
 pub trait OrderedFieldPolynomialContext<C> {
     /// Caller-owned arithmetic or predicate error.
     type Error;
+
+    /// Map a refused solver reservation to the field’s storage failure.
+    ///
+    /// Preserve this failure through the enclosing operation. It cannot
+    /// justify a sign, a partial result or a retry on a fallback route.
+    /// This conversion must not allocate or charge a field operation.
+    /// It covers the solver's own rows and stacks. Allocations within
+    /// coefficient cloning and arithmetic remain the field's responsibility.
+    fn storage_error(error: std::collections::TryReserveError) -> Self::Error;
 
     /// Embeds a represented exact real in this coefficient field.
     fn constant(&mut self, value: &Real) -> Result<C, Self::Error>;
@@ -80,7 +90,9 @@ pub struct OrderedFieldRootIsolationConfig {
     /// requests its complete caller fallback; configured Sturm reports
     /// `BudgetExhausted` when this limit prevents a required subdivision.
     pub max_subdivision_depth: usize,
-    /// Additional dyadic refinements after a variation-one interval is found.
+    /// Requested extra splits after a singleton is found. Bernstein can
+    /// stop early on an unresolved interior sign. Either route may need
+    /// additional splits to move away from a separately reported root.
     pub refinement_steps: usize,
 }
 
@@ -217,7 +229,7 @@ pub fn ordered_field_polynomial_linear_quotient<C: Clone, F: OrderedFieldPolynom
     if degree == 0 {
         return Ok(Vec::new());
     }
-    let mut quotient = Vec::with_capacity(degree);
+    let mut quotient = reserved_row(degree).map_err(F::storage_error)?;
     quotient.push(polynomial[degree].clone());
     for coefficient in polynomial[1..degree].iter().rev() {
         let product = field.multiply(
@@ -297,7 +309,7 @@ fn eliminating_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 ) -> Result<Vec<C>, F::Error> {
     let degree = lower_modulus.len();
     let negative_one = Real::from(-1_i8);
-    let mut remainder = polynomial.to_vec();
+    let mut remainder = copy_row(polynomial).map_err(F::storage_error)?;
     while remainder.len() > degree {
         let leading = remainder.pop().expect("an elimination has a leading term");
         let shift = remainder.len() - degree;
@@ -355,7 +367,7 @@ fn horner_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     let degree = lower_modulus.len();
     let negative_one = Real::from(-1_i8);
     let reduced = polynomial.len() - degree;
-    let mut remainder = polynomial[reduced..].to_vec();
+    let mut remainder = copy_row(&polynomial[reduced..]).map_err(F::storage_error)?;
     let mut power: Option<C> = None;
     for coefficient in polynomial[..reduced].iter().rev() {
         let leading = remainder
@@ -407,13 +419,13 @@ pub fn ordered_field_polynomial_gcd<C: Clone, F: OrderedFieldPolynomialContext<C
         field.normalize_positive_scale(polynomial)?;
         Ok(())
     };
-    let mut left = left.to_vec();
-    let mut right = right.to_vec();
+    let mut left = copy_row(left).map_err(F::storage_error)?;
+    let mut right = copy_row(right).map_err(F::storage_error)?;
     trim(&mut left, field)?;
     trim(&mut right, field)?;
     while !right.is_empty() {
         if right.len() == 1 {
-            return Ok(vec![field.constant(&Real::one())?]);
+            return array_row([field.constant(&Real::one())?]).map_err(F::storage_error);
         }
         let mut remainder = ordered_field_polynomial_sign_remainder(&left, &right, field)?
             .expect("the divisor has a certified nonzero leading coefficient");
@@ -443,6 +455,7 @@ fn deflate_at_represented_root<C: Clone, F: OrderedFieldPolynomialContext<C>>(
             Some(Ordering::Equal) => {}
             Some(_) => break,
             None => {
+                pending.try_reserve(1).map_err(F::storage_error)?;
                 pending.push(value);
                 break;
             }
@@ -473,7 +486,8 @@ pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomial
     let width = upper - lower;
     // Compose by `lower + width*x` using Horner form. Periodic recomposition
     // bounds expression depth even when field operations retain lazy nodes.
-    let mut shifted_power = vec![leading.clone()];
+    let mut shifted_power = reserved_row(polynomial.len()).map_err(F::storage_error)?;
+    shifted_power.push(leading.clone());
     for coefficient in polynomial[..degree].iter().rev() {
         let old_len = shifted_power.len();
         let highest_power = field.scale(&shifted_power[old_len - 1], &width)?;
@@ -488,7 +502,7 @@ pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomial
     }
 
     // x^j = sum_{i=j}^n C(i,j)/C(n,j) B_i^n(x).
-    let mut controls = Vec::with_capacity(degree + 1);
+    let mut controls = reserved_row(polynomial.len()).map_err(F::storage_error)?;
     for index in 0..=degree {
         let mut control = shifted_power[0].clone();
         let mut ratio = Real::one();
@@ -529,8 +543,8 @@ pub(crate) fn midpoint_subdivide<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 ) -> Result<(Vec<C>, Vec<C>), F::Error> {
     let degree = work.len() - 1;
     let half = (Real::one() / Real::from(2_u8)).expect("two is nonzero");
-    let mut left = Vec::with_capacity(work.len());
-    let mut right = Vec::with_capacity(work.len());
+    let mut left = reserved_row(work.len()).map_err(F::storage_error)?;
+    let mut right = reserved_row(work.len()).map_err(F::storage_error)?;
     left.push(work[0].clone());
     right.push(work[degree].clone());
     let mut scale = Real::one();
@@ -582,37 +596,42 @@ fn bernstein_sign_variations<C, F: OrderedFieldPolynomialContext<C>>(
     controls: &[C],
     field: &mut F,
 ) -> Result<Option<usize>, F::Error> {
-    // Preserve every exact assignment compatible with a nonseparated
-    // coefficient. A common variation count remains a valid Descartes count;
-    // disagreement asks the caller to subdivide.
-    let mut states = vec![(None, 0_usize)];
-    for control in controls {
-        let sign = field.sign_if_separated(control)?;
-        let options: &[Option<Ordering>] = match sign {
-            Some(Ordering::Less) => &[Some(Ordering::Less)],
-            Some(Ordering::Equal) => &[None],
-            Some(Ordering::Greater) => &[Some(Ordering::Greater)],
-            None => &[None, Some(Ordering::Less), Some(Ordering::Greater)],
-        };
-        let mut next = Vec::with_capacity(states.len().saturating_mul(options.len()));
-        for &(previous, variations) in &states {
-            for &option in options {
-                let state = match option {
-                    None => (previous, variations),
-                    Some(sign) => (
-                        Some(sign),
-                        variations + usize::from(previous.is_some_and(|value| value != sign)),
-                    ),
-                };
-                if !next.contains(&state) {
-                    next.push(state);
-                }
+    common_variation_count(
+        controls
+            .iter()
+            .map(|control| field.sign_if_separated(control)),
+    )
+}
+
+/// Count changes after deleting known zeros, allowing each unresolved
+/// sign to be negative, zero or positive. One unknown between opposite
+/// signs always contributes exactly one change. Between equal signs it
+/// can add two. Two unknowns can add two even between opposite signs.
+/// An open end with an unknown is ambiguous unless the entire row has
+/// just one possible nonzero entry. Keep consuming signs after ambiguity
+/// so later field errors and the order of predicate calls are preserved.
+fn common_variation_count<E>(
+    signs: impl Iterator<Item = Result<Option<Ordering>, E>>,
+) -> Result<Option<usize>, E> {
+    let mut last = None;
+    let mut gap = 0;
+    let mut changes = 0;
+    let mut ambiguous = false;
+    for sign in signs {
+        match sign? {
+            Some(Ordering::Equal) => {}
+            None => gap += 1,
+            Some(current) => {
+                let change = last.is_some_and(|previous| previous != current);
+                ambiguous |= gap > usize::from(change);
+                changes += usize::from(change);
+                gap = 0;
+                last = Some(current);
             }
         }
-        states = next;
     }
-    let first = states.first().map(|state| state.1).unwrap_or(0);
-    Ok(states.iter().all(|state| state.1 == first).then_some(first))
+    ambiguous |= gap > usize::from(last.is_none());
+    Ok((!ambiguous).then_some(changes))
 }
 
 /// Attempts to isolate every distinct root of `polynomial` in a closed represented range.
@@ -627,6 +646,8 @@ fn bernstein_sign_variations<C, F: OrderedFieldPolynomialContext<C>>(
 /// then requests complete isolation. Pending cuts retain one field value per
 /// undecided sign until the partition is discarded or its result checked.
 /// Subdivision depth does not bound total field work or retained memory.
+/// A refused solver buffer propagates through [`OrderedFieldPolynomialContext::storage_error`]
+/// without requesting the complete fallback or publishing earlier selectors.
 pub fn isolate_ordered_field_polynomial_roots<C, F>(
     mut polynomial: Vec<C>,
     lower: &Real,
@@ -663,6 +684,7 @@ where
         }
     }
     if polynomial.is_empty() {
+        polynomial.try_reserve(1).map_err(F::storage_error)?;
         polynomial.push(field.constant(&Real::zero())?);
     }
     trim_polynomial(&mut polynomial, field)?;
@@ -675,7 +697,7 @@ where
         return Ok(report(status, Vec::new(), 0));
     }
 
-    let mut boundaries = Vec::with_capacity(2);
+    let mut boundaries = reserved_row(2).map_err(F::storage_error)?;
     let mut pending = Vec::new();
     for endpoint in [lower, upper] {
         let had_root = deflate_at_represented_root(&mut polynomial, endpoint, &mut pending, field)?;
@@ -702,11 +724,14 @@ where
     let mut subdivision_steps = 0_usize;
     loop {
         if polynomial.len() == 1 {
-            let intervals = boundaries
-                .iter()
-                .filter(|b| b.exact_root)
-                .map(|b| exact_interval(&b.value))
-                .collect();
+            let mut intervals = reserved_row(boundaries.iter().filter(|b| b.exact_root).count())
+                .map_err(F::storage_error)?;
+            intervals.extend(
+                boundaries
+                    .iter()
+                    .filter(|b| b.exact_root)
+                    .map(|b| exact_interval(&b.value)),
+            );
             return Ok(report(
                 OrderedFieldRootIsolationStatus::Isolated,
                 intervals,
@@ -714,7 +739,7 @@ where
             ));
         }
 
-        let mut stack = Vec::with_capacity(boundaries.len());
+        let mut stack = reserved_row(boundaries.len()).map_err(F::storage_error)?;
         for (index, segment) in boundaries.windows(2).enumerate().rev() {
             let Some(controls) = power_to_bernstein_on_interval(
                 &polynomial,
@@ -750,6 +775,7 @@ where
             // boundary precedes every singleton emitted for that segment.
             if node.segment == next_boundary {
                 if lower_boundary.exact_root {
+                    isolated.try_reserve(1).map_err(F::storage_error)?;
                     isolated.push(exact_interval(&lower_boundary.value));
                 }
                 next_boundary += 1;
@@ -849,6 +875,7 @@ where
                         subdivision_steps,
                     ));
                 }
+                isolated.try_reserve(1).map_err(F::storage_error)?;
                 isolated.push(IsolatedRootInterval {
                     lower: node.lower,
                     upper: node.upper,
@@ -890,11 +917,18 @@ where
                     break;
                 }
                 Some(_) => {}
-                None => pending.push(split.clone()),
+                None => {
+                    pending.try_reserve(1).map_err(F::storage_error)?;
+                    pending.push(split.clone());
+                }
             }
             let left_variations = bernstein_sign_variations(&left, field)?;
             let right_variations = bernstein_sign_variations(&right, field)?;
             let next_depth = node.depth + 1;
+            // Popping the parent freed one slot. Only a pair can grow the stack.
+            if right_variations != Some(0) && left_variations != Some(0) {
+                stack.try_reserve(2).map_err(F::storage_error)?;
+            }
             if right_variations != Some(0) {
                 stack.push(Node {
                     segment: node.segment,
@@ -926,6 +960,7 @@ where
                     subdivision_steps,
                 ));
             }
+            boundaries.try_reserve(1).map_err(F::storage_error)?;
             boundaries.insert(
                 index,
                 Boundary {
@@ -952,6 +987,7 @@ where
             .last()
             .expect("both range endpoints are retained");
         if last.exact_root {
+            isolated.try_reserve(1).map_err(F::storage_error)?;
             isolated.push(exact_interval(&last.value));
         }
         return Ok(report(
@@ -967,12 +1003,64 @@ where
 mod tests {
     use super::*;
 
+    /// Compare every row of up to seven controls with the set of
+    /// variation counts obtained by substituting every concrete sign
+    /// for each unknown. Known zeros disappear before adjacent comparisons.
+    #[test]
+    fn variation_gaps_match_all_assignments() {
+        use Ordering::{Equal, Greater, Less};
+        for len in 0..=7 {
+            for mut code in 0..4_usize.pow(len) {
+                let mut missing = 0;
+                let row: Vec<_> = (0..len)
+                    .map(|_| {
+                        let sign = [None, Some(Equal), Some(Less), Some(Greater)][code % 4];
+                        code /= 4;
+                        missing += u32::from(sign.is_none());
+                        sign
+                    })
+                    .collect();
+                let mut counts = 0_u32;
+                for mut assignment in 0..3_usize.pow(missing) {
+                    let signs: Vec<_> = row
+                        .iter()
+                        .map(|entry| {
+                            entry.unwrap_or_else(|| {
+                                let sign = [Less, Equal, Greater][assignment % 3];
+                                assignment /= 3;
+                                sign
+                            })
+                        })
+                        .filter(|sign| *sign != Equal)
+                        .collect();
+                    let changes = signs.windows(2).filter(|pair| pair[0] != pair[1]).count();
+                    counts |= 1 << changes;
+                }
+                let expected = counts
+                    .is_power_of_two()
+                    .then_some(counts.trailing_zeros() as usize);
+                assert_eq!(
+                    common_variation_count(row.iter().copied().map(Ok::<_, ()>)),
+                    Ok(expected),
+                    "{row:?}"
+                );
+            }
+        }
+        // Two unknowns are already ambiguous. Still visit each callback
+        // through the first error and leave the rest of the stream alone.
+        let mut signs = [Ok(None), Ok(None), Err(1), Err(2)].into_iter();
+        assert_eq!(common_variation_count(&mut signs), Err(1));
+        assert_eq!(signs.next(), Some(Err(2)));
+    }
+
     /// Uses exact real arithmetic and removes common rational content when available.
     struct RealContext;
 
     impl OrderedFieldPolynomialContext<Real> for RealContext {
         /// Represents an unavailable scalar decision.
         type Error = ();
+        /// The fixture has a single failure outcome for uncompleted arithmetic.
+        fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
 
         /// Copies a represented real as a field element.
         fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
@@ -1062,6 +1150,8 @@ mod tests {
         impl OrderedFieldPolynomialContext<Quadratic> for Field {
             /// Represents an unavailable scalar decision.
             type Error = ();
+            /// The fixture has a single failure outcome for uncompleted arithmetic.
+            fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
             /// Embeds the scalar with zero generator coefficient.
             fn constant(&mut self, value: &Real) -> Result<Quadratic, ()> {
                 Ok(Quadratic([value.clone(), Real::zero()]))
@@ -1268,6 +1358,8 @@ mod tests {
         impl OrderedFieldPolynomialContext<Real> for CountingContext {
             /// Represents an unavailable scalar decision.
             type Error = ();
+            /// The fixture has a single failure outcome for uncompleted arithmetic.
+            fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
             /// Copies a represented real as a field element.
             fn constant(&mut self, value: &Real) -> Result<Real, ()> {
                 Ok(value.clone())
@@ -1472,6 +1564,8 @@ mod tests {
         impl OrderedFieldPolynomialContext<Real> for ArithmeticOnly {
             /// Unit placeholder for this arithmetic-only fixture.
             type Error = ();
+            /// The fixture has a single failure outcome for uncompleted arithmetic.
+            fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
             /// Panics if the quotient requests reconstruction from a scalar.
             fn constant(&mut self, _: &Real) -> Result<Real, ()> {
                 panic!("synthetic division does not reconstruct the zero remainder")
@@ -1560,6 +1654,8 @@ mod tests {
         impl OrderedFieldPolynomialContext<Quadratic> for QuadraticField {
             /// Unit placeholder for this arithmetic-only fixture.
             type Error = ();
+            /// The fixture has a single failure outcome for uncompleted arithmetic.
+            fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
 
             /// Panics if the quotient requests reconstruction from a scalar.
             fn constant(&mut self, _: &Real) -> Result<Quadratic, ()> {
@@ -1675,6 +1771,8 @@ mod tests {
     impl OrderedFieldPolynomialContext<DepthTracked> for DepthTrackingContext {
         /// Represents an unavailable scalar decision.
         type Error = ();
+        /// The fixture has a single failure outcome for uncompleted arithmetic.
+        fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
 
         /// Embeds a represented scalar at depth zero.
         fn constant(&mut self, value: &Real) -> Result<DepthTracked, Self::Error> {

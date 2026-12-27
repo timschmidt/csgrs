@@ -188,6 +188,21 @@ fn selected_image_storage_singleton() {
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
             ));
         }
+        // Keep both result-list refusals covered even when a sign
+        // query has already requested a singleton column or integer row.
+        for attempt in [
+            crate::storage::refuse_workspace_for::<Real, _>(1, run),
+            crate::storage::refuse_workspace_for::<num::BigInt, _>(1, run),
+            crate::storage::refuse_workspace_for::<IsolatedRootInterval, _>(1, run),
+            crate::storage::refuse_workspace_for::<BezierAlgebraicSelectedFiberParameter2, _>(
+                1, run,
+            ),
+        ] {
+            assert!(matches!(
+                attempt,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
         let Classification::Decided(image) = run() else {
             panic!("lost the constant image")
         };

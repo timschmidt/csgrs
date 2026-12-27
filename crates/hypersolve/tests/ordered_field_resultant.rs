@@ -358,6 +358,10 @@ struct CancellingContext<'a> {
 impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
     /// Propagate the selected-field error with its test policy diagnostics.
     type Error = SelectedPolynomialError<support::TestError>;
+    /// Terminate the selected proof if the polynomial workspace cannot be reserved.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        Self::Error::Uncertain(hypersolve::classification::UncertaintyReason::StorageUnavailable)
+    }
     /// Embed the scalar, then cancel on a successfully embedded zero when configured.
     fn constant(&mut self, v: &Real) -> Result<Value, Self::Error> {
         let value = self.inner.constant(v)?;
@@ -818,6 +822,10 @@ impl CountedRationalField {
 impl OrderedFieldPolynomialContext<Real> for CountedRationalField {
     /// Identify a callback-limit refusal or an undecided sign.
     type Error = &'static str;
+    /// Distinguish workspace refusal from injected operation failures.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        "storage unavailable"
+    }
     /// Charge one slot and clone the scalar into the coefficient sequence.
     fn constant(&mut self, v: &Real) -> Result<Real, Self::Error> {
         self.tick()?;

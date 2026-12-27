@@ -95,6 +95,10 @@ impl<F> Counted<'_, F> {
 impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> for Counted<'_, F> {
     /// Distinguish callback refusal from either the local cap or the enclosing work scope.
     type Error = Error<F::Error>;
+    /// A denied workspace consumes no coefficient operation.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        Self::Error::StorageUnavailable
+    }
 
     /// Charge one callback to embed an exact scalar.
     fn constant(&mut self, value: &Real) -> Result<C, Self::Error> {

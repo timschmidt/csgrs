@@ -659,6 +659,156 @@ fn refuse_matching_row<T, R>(length: usize, skip: usize, prove: impl FnOnce() ->
     result
 }
 
+/// Refine (4x−1)²(4x−3)² and (4x−1)²(2x−1)² on both routes.
+/// Refuse each five-entry work row in turn. A lost row must escape
+/// through the selected field, even after the first split. A fresh
+/// attempt must retain the original partition or request a complete count.
+#[test]
+fn ordered_field_isolation_storage() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    use hypersolve::selected_polynomial_field::{
+        SelectedPolynomialContext, SelectedPolynomialError, SelectedPolynomialField,
+        SelectedPolynomialValue,
+    };
+    use hypersolve::{
+        OrderedFieldRootIsolationConfig, OrderedFieldRootIsolationStatus,
+        isolate_ordered_field_polynomial_roots as bernstein,
+        isolate_ordered_field_polynomial_roots_complete_with_config as sturm,
+    };
+    use support::{Authority, Mode, decided, tensor};
+
+    let one = tensor(&[], vec![Real::one()]);
+    let base = SelectedPolynomialField::from_recursive(
+        decided(RecursiveQuadraticField::base(Vec::new(), one.clone(), one)).unwrap(),
+    );
+    let embed = |row: [i32; 5]| row.map(|n| base.constant(Real::from(n)).unwrap());
+    let row = embed([9, -96, 352, -512, 256]);
+    let points = embed([1, -12, 52, -96, 64]);
+    let (lower, upper) = (Real::zero(), Real::one());
+    let config = OrderedFieldRootIsolationConfig {
+        max_subdivision_depth: 8,
+        refinement_steps: 2,
+    };
+    for mode in [Mode::Strict, Mode::Approximate] {
+        let policy = Context::new(mode, Authority::Defer, false);
+        let mut field = SelectedPolynomialContext {
+            field: base.clone(),
+            policy: &policy,
+        };
+        for (complete, requests) in [(true, 3), (false, 6)] {
+            let mut isolate = |input| {
+                if complete {
+                    sturm(input, &lower, &upper, config, &mut field)
+                } else {
+                    bernstein(input, &lower, &upper, config, &mut field)
+                }
+            };
+            for skip in 0..requests {
+                let input = row.to_vec();
+                let refused =
+                    refuse_matching_row::<SelectedPolynomialValue, _>(5, skip, || isolate(input));
+                assert!(matches!(
+                    refused,
+                    Err(SelectedPolynomialError::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
+            let report = isolate(row.to_vec()).unwrap();
+            // After removing 1/4, the remaining 3/4 lies two thirds
+            // of the way across [1/4,1]. No dyadic cut can hit it.
+            if complete {
+                assert_eq!(report.status, OrderedFieldRootIsolationStatus::Isolated);
+                assert_eq!(report.intervals.len(), 2);
+                let first = &report.intervals[0];
+                assert_eq!(first.exact_root, Some(support::q(1, 4)));
+                let last = &report.intervals[1];
+                assert_eq!(last.lower, support::q(5, 8));
+                assert_eq!(last.upper, support::q(13, 16));
+                assert_eq!(last.exact_root, None);
+                assert_eq!(last.distinct_root_count, 1);
+            } else {
+                assert_eq!(
+                    report.status,
+                    OrderedFieldRootIsolationStatus::CompleteFallbackRequired
+                );
+                assert!(report.intervals.is_empty());
+            }
+            // Sturm grows the output as segments finish. Bernstein
+            // knows both roots after deflation and reserves exactly two.
+            let mut output = Vec::<hypersolve::IsolatedRootInterval>::new();
+            output.try_reserve(1).unwrap();
+            let capacity = if complete { output.capacity() } else { 2 };
+            let input = points.to_vec();
+            assert!(matches!(
+                refuse_row::<hypersolve::IsolatedRootInterval, _>(capacity, || isolate(input)),
+                Err(SelectedPolynomialError::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            let report = isolate(points.to_vec()).unwrap();
+            assert_eq!(report.status, OrderedFieldRootIsolationStatus::Isolated);
+            assert_eq!(report.intervals.len(), 2);
+            for (root, n) in report.intervals.iter().zip([1, 2]) {
+                let expected = support::q(n, 4);
+                assert_eq!(root.lower, expected);
+                assert_eq!(root.upper, expected);
+                assert_eq!(root.exact_root.as_ref(), Some(&expected));
+                assert_eq!(root.distinct_root_count, 1);
+            }
+        }
+
+        // Reuse the original repeated equation to sign and count
+        // the lower selection. Its root makes 4x−1 vanish and x positive.
+        let interval = hypersolve::IsolatedRootInterval {
+            lower: lower.clone(),
+            upper: support::q(1, 2),
+            exact_root: None,
+            distinct_root_count: 1,
+        };
+        let x = [0, 1].map(|n| base.constant(Real::from(n)).unwrap());
+        let factor = [-1, 4].map(|n| base.constant(Real::from(n)).unwrap());
+        let mut count = || {
+            hypersolve::ordered_field_count_roots(
+                &row,
+                &interval.lower,
+                &interval.upper,
+                &mut field,
+            )
+        };
+        assert!(matches!(
+            refuse_row::<SelectedPolynomialValue, _>(5, &mut count),
+            Err(SelectedPolynomialError::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert_eq!(count().unwrap(), Some(1));
+        let mut sign =
+            || hypersolve::ordered_field_sign_at_selected_root(&row, &x, &interval, &mut field);
+        for skip in [0, 1] {
+            assert!(matches!(
+                refuse_matching_row::<SelectedPolynomialValue, _>(5, skip, &mut sign),
+                Err(SelectedPolynomialError::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        assert_eq!(sign().unwrap(), Some(std::cmp::Ordering::Greater));
+        let mut vanishes = || {
+            hypersolve::ordered_field_vanishes_at_selected_root(
+                &row, &factor, &interval, &mut field,
+            )
+        };
+        assert!(matches!(
+            refuse_row::<SelectedPolynomialValue, _>(5, &mut vanishes),
+            Err(SelectedPolynomialError::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert_eq!(vanishes().unwrap(), Some(true));
+    }
+}
+
 /// (4x−1)²(4x−3)² needs a split despite its positive midpoint.
 /// Refuse the original copy and then the work stack. Neither failure
 /// certifies the interval or makes a later retry undecidable.

@@ -50,6 +50,10 @@ struct Coefficients<'a> {
 impl hypersolve::OrderedFieldPolynomialContext<Form> for Coefficients<'_> {
     /// Propagate geometry, field and resource failures through elimination.
     type Error = ExactCurveError;
+    /// Attribute a refused workspace to the mapped chord operation.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        blocked(UncertaintyReason::StorageUnavailable)
+    }
     /// Lift a real value to a constant query in the selected field.
     fn constant(&mut self, value: &Real) -> ExactCurveResult<Form> {
         form(

@@ -981,6 +981,10 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
 {
     /// Preserve coefficient construction failures, predicate uncertainty and errors from the caller’s policy.
     type Error = SelectedPolynomialError<C::Error>;
+    /// Terminate the selected proof if the polynomial workspace cannot be reserved.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        Self::Error::Uncertain(UncertaintyReason::StorageUnavailable)
+    }
     /// Embed a scalar into the current ordered coefficient field.
     fn constant(&mut self, value: &Real) -> Result<SelectedPolynomialValue, Self::Error> {
         Ok(self.field.constant(value.clone())?)

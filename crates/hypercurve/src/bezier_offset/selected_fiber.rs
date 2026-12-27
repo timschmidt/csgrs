@@ -724,8 +724,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// Transfer each reduced row to an axis of shape `[length, 1]`.
     /// An ordinary decline permits projection. Refused shape storage,
     /// quotient storage or work stops the attempt before that fallback.
-    /// Failure to lift the input coefficients stops the strict pass with a
-    /// curve storage error before the solver receives a reduction request.
+    /// An already exhausted scope returns uncertainty before copying the
+    /// retained selection. Failure to lift the input coefficients stops the
+    /// strict pass with a curve storage error before solver reduction.
     pub(super) fn represented_retained_field_rational_value(
         &self,
         numerator: &[Real],
@@ -733,6 +734,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<AlgebraicRootRepresentation>>> {
         self.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         let retained_root = policy.strict_predicate_pass(|| {
             parameter_representation(&self.data.authority.data.retained_parameter, policy)
         })?;

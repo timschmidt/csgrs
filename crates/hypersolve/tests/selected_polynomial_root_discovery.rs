@@ -766,6 +766,10 @@ impl<C, F: hypersolve::OrderedFieldPolynomialContext<C>>
 {
     /// Preserves the underlying arithmetic or decision failure.
     type Error = F::Error;
+    /// Keep the wrapped field’s storage error independent of the elimination cap.
+    fn storage_error(error: std::collections::TryReserveError) -> Self::Error {
+        F::storage_error(error)
+    }
     /// Embeds the scalar through the wrapped field.
     fn constant(&mut self, value: &Real) -> Result<C, Self::Error> {
         self.0.constant(value)

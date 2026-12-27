@@ -289,6 +289,10 @@ impl CancellingScalars {
 impl OrderedFieldPolynomialContext<Real> for CancellingScalars {
     /// Propagate the wrapped scalar fixture diagnostic.
     type Error = &'static str;
+    /// Distinguish workspace refusal from injected operation failures.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        "storage unavailable"
+    }
     /// Count an embedding before delegating it.
     fn constant(&mut self, v: &Real) -> Result<Real, Self::Error> {
         self.tick();
@@ -369,6 +373,10 @@ fn perturbation_does_not_publish_after_cancellation_in_the_final_coefficient_sca
 impl OrderedFieldPolynomialContext<Real> for Scalars {
     /// Report a deliberately refused sign or an unresolved scalar comparison.
     type Error = &'static str;
+    /// Distinguish workspace refusal from injected operation failures.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        "storage unavailable"
+    }
     /// Embed by retaining the original exact scalar.
     fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
         Ok(value.clone())

@@ -4931,6 +4931,7 @@ fn rational_bernstein_basis_sign(
 /// Its singleton proof belongs to the original polynomial, including when
 /// interval endpoints and coefficients lie in different exact scalar fields.
 /// Unavailable signs or repeated roots retain the complete Sturm fallback.
+/// A refused solver workspace terminates the attempt before that fallback.
 fn exact_nonrational_bernstein_interval_roots(
     polynomial: &BezierParameterPolynomial,
     lower: &Real,
@@ -4959,22 +4960,26 @@ fn exact_nonrational_bernstein_interval_roots(
         &'a CurveContext,
     );
     impl OrderedFieldPolynomialContext<Real> for ScalarField<'_> {
-        /// An unavailable required sign sends this attempt back to Sturm isolation.
-        type Error = ();
+        /// Only an unavailable sign may decline to Sturm. Storage refusal stops the operation.
+        type Error = UncertaintyReason;
+        /// Keep a failed reservation separate from an undecided scalar sign.
+        fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+            UncertaintyReason::StorageUnavailable
+        }
         /// Keep the supplied scalar expression as the constant coefficient.
-        fn constant(&mut self, value: &Real) -> Result<Real, ()> {
+        fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
             Ok(value.clone())
         }
         /// Combine terms in the original real field during subdivision.
-        fn add(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
+        fn add(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
             Ok(left + right)
         }
         /// Form an exact coefficient product without requesting its sign.
-        fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
+        fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
             Ok(left * right)
         }
         /// Apply a real scale directly so nonrational interval bounds remain exact.
-        fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, ()> {
+        fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, Self::Error> {
             Ok(value * scale)
         }
         /// Leave the coefficients unchanged. No common scale is extracted.
@@ -4982,11 +4987,12 @@ fn exact_nonrational_bernstein_interval_roots(
             Ok(())
         }
         /// Require a strict sign for a decision that cannot be deferred.
-        fn sign(&mut self, value: &Real) -> Result<Ordering, ()> {
-            self.sign_if_separated(value)?.ok_or(())
+        fn sign(&mut self, value: &Real) -> Result<Ordering, Self::Error> {
+            self.sign_if_separated(value)?
+                .ok_or(UncertaintyReason::RealSign)
         }
         /// Return a certified ordering against zero or leave the sign open.
-        fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, ()> {
+        fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, Self::Error> {
             // These signs certify a root, so an approximate terminal decision
             // cannot become part of its reusable algebraic authority.
             Ok(self
@@ -5010,7 +5016,8 @@ fn exact_nonrational_bernstein_interval_roots(
         &mut ScalarField(policy),
     ) {
         Ok(report) => report,
-        Err(()) => return Ok(None),
+        Err(UncertaintyReason::RealSign) => return Ok(None),
+        Err(reason) => return Err(crate::storage::proof_error(reason)),
     };
     if report.status != OrderedFieldRootIsolationStatus::Isolated {
         return Ok(None);

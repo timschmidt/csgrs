@@ -25,6 +25,8 @@ struct Field {
 impl OrderedFieldPolynomialContext<Real> for Field {
     /// Represents an undecided scalar comparison.
     type Error = ();
+    /// The fixture has a single failure outcome for uncompleted arithmetic.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
     /// Copies a represented real into the test field.
     fn constant(&mut self, x: &Real) -> Result<Real, ()> {
         Ok(x.clone())
@@ -252,6 +254,29 @@ fn bernstein_observes_cancellation_before_returning_roots() {
     }
 }
 
+/// A cancellation raised while validating the range must survive
+/// endpoint deflation and the final report. Reuse the same field
+/// after unwinding the work scope and recover the exact endpoint.
+#[test]
+fn sturm_cancellation_then_endpoint_retry() {
+    let token = CancellationToken::default();
+    let mut field = Field {
+        cancel_on_sign: Some(token.clone()),
+        ..Field::default()
+    };
+    let mut run = || isolate(polynomial(&[0, 0, 1]), &0.into(), &1.into(), 0, &mut field).unwrap();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let report = run();
+        assert_eq!(report.status, Status::BudgetExhausted);
+        assert!(report.intervals.is_empty());
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let retry = run();
+    assert_eq!(retry.status, Status::Isolated);
+    assert_eq!(retry.intervals.len(), 1);
+    assert_eq!(retry.intervals[0].exact_root, Some(Real::zero()));
+}
+
 /// A valid range closer than the comparison precision can resolve still has a rootless constant.
 #[test]
 fn unresolved_order_of_a_valid_range_never_reports_invalid_input() {
@@ -338,5 +363,48 @@ fn bernstein_deflates_a_repeated_radical_at_an_endpoint_or_split() {
         assert_eq!(point.exact_root.as_ref(), Some(&alpha));
         assert_eq!(point.lower, alpha);
         assert_eq!(point.upper, alpha);
+    }
+}
+
+/// The repeated roots at 1/4 and 3/4 exercise a deflation restart.
+/// Retain the full arithmetic schedule on both the bounded decline
+/// and completed Sturm count after making the work rows fallible.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn ordered_field_partition_dispatch() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    use hypersolve::OrderedFieldRootIsolationConfig;
+    let row = polynomial(&[9, -96, 352, -512, 256]);
+    for (complete, additions, products, divisions, status) in [
+        (false, 130, 180, 47, Status::CompleteFallbackRequired),
+        (true, 124, 151, 6, Status::Isolated),
+    ] {
+        let mut field = Field::default();
+        reset();
+        let report = with_recording(|| {
+            if complete {
+                isolate(row.clone(), &Real::zero(), &Real::one(), 4, &mut field)
+            } else {
+                bernstein(
+                    row.clone(),
+                    &Real::zero(),
+                    &Real::one(),
+                    OrderedFieldRootIsolationConfig {
+                        max_subdivision_depth: 12,
+                        refinement_steps: 4,
+                    },
+                    &mut field,
+                )
+            }
+        })
+        .unwrap();
+        let trace = take_trace();
+        assert_eq!(report.status, status);
+        assert_eq!(
+            trace.path_count("real", "add", "same-symbolic-basis"),
+            additions
+        );
+        assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
+        assert_eq!(trace.path_count("real", "div", "same-class"), divisions);
     }
 }

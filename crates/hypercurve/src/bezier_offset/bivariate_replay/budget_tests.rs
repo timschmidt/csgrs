@@ -338,8 +338,8 @@ fn rank_one_sign_requires_both_factor_workspaces() {
 }
 
 /// At x = y = √(1/2), (2x²−1)(1+y) and 2y²−1 both vanish.
-/// Neither diagonal substitution nor a fiber or lift proof may hide a
-/// refused factor or axis extraction. Retry on the original pair cache.
+/// Refuse factor and axis rows directly, then interrupt box evaluation
+/// in the full replay. No lift may hide a refusal. Retry with the same cache.
 #[test]
 fn projected_pair_retries_rank_one_and_single_axis_storage() {
     use crate::test_support::{bivariate, sqrt_half_parameter};
@@ -350,6 +350,33 @@ fn projected_pair_retries_rank_one_and_single_axis_storage() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let x = BezierParameter2::Algebraic(sqrt_half_parameter());
         let y = BezierParameter2::Algebraic(sqrt_half_parameter());
+        let rank_one =
+            || signed_rank_one_bivariate_at_parameter_pair(&equations[0], &x, &y, &policy).unwrap();
+        let axis = || {
+            bivariate_single_axis_coefficients(
+                &equations[1],
+                CurveResultantParameter::Second,
+                &policy,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(3, rank_one),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<num::BigInt, _>(3, rank_one),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(rank_one(), Classification::Decided(Some(RealSign::Zero)));
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(3, axis),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            axis(),
+            Classification::Decided(Some(vec![r!(-1), r!(0), r!(2)]))
+        );
         let replay = |cache: &mut BivariateParameterPairReplayCache| {
             replay_projected_bivariate_parameter_pair(
                 &equations,

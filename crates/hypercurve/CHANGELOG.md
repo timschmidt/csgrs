@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve storage refusals from ordered-field Bézier isolation.
+  Pair and selected-fiber sign replay retain work and storage failures
+  as uncertainty. Check exhausted work before copying a retained
+  rational selection.
 - Avoid constructing full rational residuals for short Bézier
   polynomials when bisection needs only a sign. This removes two
   digit allocations in the repeated-root regression at 3/4.

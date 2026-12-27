@@ -1521,6 +1521,10 @@ struct LocalFieldContext<'a> {
 impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> {
     /// Propagate coefficient, selection and resource failures to the root kernel.
     type Error = LocalFieldError;
+    /// Preserve a solver row refusal in the local field proof.
+    fn storage_error(error: std::collections::TryReserveError) -> Self::Error {
+        error.into()
+    }
 
     /// Embed a base scalar as a degree-zero coefficient.
     fn constant(&mut self, value: &Real) -> Result<LocalFieldElement, Self::Error> {

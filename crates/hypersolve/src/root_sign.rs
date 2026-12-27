@@ -23,12 +23,15 @@ use hyperreal::Real;
 
 use crate::algebraic::AlgebraicRootRepresentation;
 use crate::classification::UncertaintyReason;
-use crate::integer_interpolation::primitive_integer_signed_remainder_sequence;
+use crate::integer_interpolation::{
+    array_row, primitive_integer_signed_remainder_sequence, reserved_row,
+};
 use crate::ordered_field_roots::{
     OrderedFieldPolynomialContext, ordered_field_polynomial_sign_remainder, trim_polynomial,
 };
 use crate::root_isolation::{
-    IsolatedRootInterval, polynomial_div_rem, polynomial_has_one_distinct_root_in_open_interval,
+    IsolatedRootInterval, copy_row, polynomial_div_rem,
+    polynomial_has_one_distinct_root_in_open_interval,
 };
 use crate::tensor_resultant::{DenseTensorPolynomial, compact_exact_coefficients};
 
@@ -145,7 +148,7 @@ fn compact_tuple_row(row: &[Real]) -> Result<std::borrow::Cow<'_, [Real]>, Uncer
 /// through later remainders, preserving the caller's original root authority.
 /// Only two successive polynomials are retained; no root refinement, field
 /// projection or independent root isolation is required. Unavailable field
-/// decisions propagate through the context's error type.
+/// decisions and refused solver rows propagate through the context's error type.
 pub fn ordered_field_sign_at_selected_root<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     predicate: &[C],
@@ -157,7 +160,7 @@ pub fn ordered_field_sign_at_selected_root<C: Clone, F: OrderedFieldPolynomialCo
     {
         return Ok(None);
     }
-    let mut first = defining.to_vec();
+    let mut first = copy_row(defining).map_err(F::storage_error)?;
     field.normalize_positive_scale(&mut first)?;
     trim_polynomial(&mut first, field)?;
     if first.len() < 2 {
@@ -168,7 +171,7 @@ pub fn ordered_field_sign_at_selected_root<C: Clone, F: OrderedFieldPolynomialCo
     if lower_sign == Ordering::Equal || upper_sign == Ordering::Equal {
         return Ok(None);
     }
-    let mut predicate = predicate.to_vec();
+    let mut predicate = copy_row(predicate).map_err(F::storage_error)?;
     field.normalize_positive_scale(&mut predicate)?;
     trim_polynomial(&mut predicate, field)?;
     if predicate.is_empty() {
@@ -186,7 +189,9 @@ pub fn ordered_field_sign_at_selected_root<C: Clone, F: OrderedFieldPolynomialCo
     if !budget.covers(product_len.saturating_sub(first.len() - 1)) {
         return Ok(None);
     }
-    let mut second = vec![field.constant(&Real::zero())?; product_len];
+    let zero = field.constant(&Real::zero())?;
+    let mut second = reserved_row(product_len).map_err(F::storage_error)?;
+    second.resize(product_len, zero);
     for (power, coefficient) in first.iter().enumerate().skip(1) {
         let derivative = field.scale(coefficient, &Real::from(power as u128))?;
         for (other_power, other) in predicate.iter().enumerate() {
@@ -215,7 +220,7 @@ pub fn ordered_field_sign_at_selected_root<C: Clone, F: OrderedFieldPolynomialCo
 /// endpoints must be off its zero set. The zero equation, an invalid interval,
 /// an endpoint root, or an unavailable bounded remainder chain returns `None`;
 /// a nonzero constant or a rootless interval returns `Some(0)`. Coefficient
-/// decisions propagate through the caller's field context. This is a selection
+/// decisions and refused rows propagate through the caller's field context. This is a selection
 /// proof, not an isolator metadata check and not a total resource bound.
 pub fn ordered_field_count_roots<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
@@ -233,13 +238,27 @@ pub fn ordered_field_count_roots<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     )
 }
 
+/// Construct the formal derivative in ascending order for both streaming
+/// counts and retained chains. Reserve the whole row before any scaling.
+/// Individual coefficients may own additional storage in the field.
+fn field_derivative<C, F: OrderedFieldPolynomialContext<C>>(
+    polynomial: &[C],
+    field: &mut F,
+) -> Result<Vec<C>, F::Error> {
+    let mut row = reserved_row(polynomial.len().saturating_sub(1)).map_err(F::storage_error)?;
+    for (power, coefficient) in polynomial.iter().enumerate().skip(1) {
+        row.push(field.scale(coefficient, &Real::from(power as u128))?);
+    }
+    Ok(row)
+}
+
 /// Normalize the defining equation and count distinct open-interval roots by variations of the derivative remainder chain.
 fn count_roots_at_endpoints<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     bounds: [FieldEndpoint<'_, C>; 2],
     field: &mut F,
 ) -> Result<Option<usize>, F::Error> {
-    let mut first = defining.to_vec();
+    let mut first = copy_row(defining).map_err(F::storage_error)?;
     field.normalize_positive_scale(&mut first)?;
     trim_polynomial(&mut first, field)?;
     let Some(leading) = first.last() else {
@@ -255,12 +274,7 @@ fn count_roots_at_endpoints<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     if previous.contains(&Ordering::Equal) {
         return Ok(None);
     }
-    let second = first
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(power, coefficient)| field.scale(coefficient, &Real::from(power as u128)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let second = field_derivative(&first, field)?;
     let budget = RemainderBudget::new(field.remainder_elimination_budget());
     Ok(
         field_remainder_variations(first, second, bounds, previous, budget, field)?
@@ -324,10 +338,10 @@ fn visit_signed_remainders<C: Clone, F: OrderedFieldPolynomialContext<C>>(
             return Ok(None);
         };
         first = second;
-        second = remainder
-            .iter()
-            .map(|coefficient| field.scale(coefficient, &Real::from(-1_i8)))
-            .collect::<Result<Vec<_>, _>>()?;
+        second = reserved_row(remainder.len()).map_err(F::storage_error)?;
+        for coefficient in &remainder {
+            second.push(field.scale(coefficient, &Real::from(-1_i8))?);
+        }
     }
 }
 
@@ -354,13 +368,13 @@ pub fn ordered_field_vanishes_at_selected_root<C: Clone, F: OrderedFieldPolynomi
     {
         return Ok(None);
     }
-    let mut first = defining.to_vec();
+    let mut first = copy_row(defining).map_err(F::storage_error)?;
     field.normalize_positive_scale(&mut first)?;
     trim_polynomial(&mut first, field)?;
     if first.len() < 2 {
         return Ok(None);
     }
-    let mut second = predicate.to_vec();
+    let mut second = copy_row(predicate).map_err(F::storage_error)?;
     field.normalize_positive_scale(&mut second)?;
     trim_polynomial(&mut second, field)?;
     if second.len() == 1 && field.sign(&second[0])? == Ordering::Equal {
@@ -1085,6 +1099,8 @@ mod tests {
     impl OrderedFieldPolynomialContext<Real> for RealContext {
         /// Report an unresolved sign.
         type Error = ();
+        /// The fixture has a single failure outcome for uncompleted arithmetic.
+        fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
 
         /// Retain the exact scalar as a field coefficient.
         fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
@@ -1258,6 +1274,10 @@ mod tests {
         impl OrderedFieldPolynomialContext<Real> for BoundedField {
             /// Describe an invalid coefficient, unresolved sign or exceeded bit ceiling.
             type Error = &'static str;
+            /// Distinguish workspace refusal from injected operation failures.
+            fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+                "storage unavailable"
+            }
 
             /// Retain the exact scalar as a field coefficient and check its bit length.
             fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {

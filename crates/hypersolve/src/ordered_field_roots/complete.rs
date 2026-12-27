@@ -49,7 +49,9 @@ fn deflate<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 /// no polynomial degree or dyadic subdivision-depth cap is imposed. Termination
 /// assumes that the caller's exact field decisions complete. A configured
 /// remainder-chain limit can still return `CompleteFallbackRequired`.
-/// The existing Bernstein API remains the separate speculative fast path.
+/// A refused solver buffer returns the field's storage error. No partial
+/// partition escapes, even after a restart or a successful earlier segment.
+/// Coefficient copies and field operations can still allocate internally.
 ///
 /// `refinement_steps` requests additional subdivisions after a singleton is
 /// found. Every subdivision consumes one shared root-refinement unit. These
@@ -81,7 +83,7 @@ where
 /// Shared work accounting remains active across all segments and nested calls.
 /// Reaching the depth limit returns `BudgetExhausted` without partial output;
 /// a later larger-limit retry remains valid. The unrestricted entry point keeps
-/// its existing behavior and shares this implementation.
+/// the same field errors, including a refused chain, stack or output row.
 pub fn isolate_ordered_field_polynomial_roots_complete_with_config<C, F>(
     polynomial: Vec<C>,
     lower: &Real,
@@ -126,6 +128,7 @@ where
         return Ok(report(Status::InvalidInterval, Vec::new(), 0));
     }
     if polynomial.is_empty() {
+        polynomial.try_reserve(1).map_err(F::storage_error)?;
         polynomial.push(field.constant(&Real::zero())?);
     }
     trim_polynomial(&mut polynomial, field)?;
@@ -137,7 +140,7 @@ where
         };
         return Ok(report(status, Vec::new(), 0));
     }
-    let mut boundaries = Vec::with_capacity(2);
+    let mut boundaries = reserved_row(2).map_err(F::storage_error)?;
     for value in [lower, upper] {
         let exact_root = field_polynomial_sign(&polynomial, value, field)? == Ordering::Equal;
         if exact_root {
@@ -161,12 +164,13 @@ where
             let lower = &boundaries[segment];
             let upper = &boundaries[segment + 1];
             if lower.exact_root {
+                intervals.try_reserve(1).map_err(F::storage_error)?;
                 intervals.push(exact_interval(&lower.value));
             }
             let Some(count) = chain.count(&lower.value, &upper.value, field)? else {
                 return Ok(report(Status::CompleteFallbackRequired, Vec::new(), steps));
             };
-            let mut stack = vec![Node {
+            let mut stack = array_row([Node {
                 lower: lower.value.clone(),
                 upper: upper.value.clone(),
                 count,
@@ -174,7 +178,8 @@ where
                 depth: 0,
                 lower_is_removed_root: lower.exact_root,
                 upper_is_removed_root: upper.exact_root,
-            }];
+            }])
+            .map_err(F::storage_error)?;
             while let Some(node) = stack.pop() {
                 if node.count == 0 {
                     continue;
@@ -184,6 +189,7 @@ where
                     && !node.lower_is_removed_root
                     && !node.upper_is_removed_root
                 {
+                    intervals.try_reserve(1).map_err(F::storage_error)?;
                     intervals.push(IsolatedRootInterval {
                         lower: node.lower,
                         upper: node.upper,
@@ -206,6 +212,7 @@ where
                 steps = steps.saturating_add(1);
                 if field_polynomial_sign(&polynomial, &middle, field)? == Ordering::Equal {
                     polynomial = deflate(polynomial, &middle, field)?;
+                    boundaries.try_reserve(1).map_err(F::storage_error)?;
                     boundaries.insert(
                         segment + 1,
                         Boundary {
@@ -226,6 +233,7 @@ where
                 } else {
                     0
                 };
+                stack.try_reserve(2).map_err(F::storage_error)?;
                 stack.push(Node {
                     lower: middle.clone(),
                     upper: node.upper,
@@ -250,6 +258,7 @@ where
             .last()
             .expect("both interval endpoints are retained");
         if last.exact_root {
+            intervals.try_reserve(1).map_err(F::storage_error)?;
             intervals.push(exact_interval(&last.value));
         }
         return Ok(report(Status::Isolated, intervals, steps));

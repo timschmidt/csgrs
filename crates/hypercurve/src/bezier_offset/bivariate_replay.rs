@@ -257,12 +257,12 @@ pub(super) fn signed_bivariate_for_replay_or_parameter_box(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     if let Some(sign) = decided!(
-        bivariate_parameter_pair_strict_sign_by_refinement(
+        replay_proof(bivariate_parameter_pair_strict_sign_by_refinement(
             polynomial,
             first_parameter,
             second_parameter,
             policy,
-        )?,
+        ))?,
         Ok
     ) {
         return Ok(Classification::Decided(sign));
@@ -292,12 +292,12 @@ pub(super) fn signed_bivariate_for_either_replay(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     if let Some(sign) = decided!(
-        bivariate_parameter_pair_strict_sign_by_refinement(
+        replay_proof(bivariate_parameter_pair_strict_sign_by_refinement(
             polynomial,
             first_parameter,
             second_parameter,
             policy,
-        )?,
+        ))?,
         Ok
     ) {
         return Ok(Classification::Decided(sign));
@@ -1074,18 +1074,14 @@ pub(super) fn signed_bivariate_on_parameter_lift(
         Ok
     );
     let cleared_sign = decided!(
-        signed_coefficients_at_parameter(&cleared, retained_parameter, policy)?,
+        replay_coefficient_sign(&cleared, retained_parameter, policy)?,
         Ok
     );
     if cleared_sign == RealSign::Zero || lifted_degree.is_multiple_of(2) {
         return Ok(Classification::Decided(cleared_sign));
     }
     let denominator_sign = decided!(
-        signed_coefficients_at_parameter(
-            &map.denominator_coefficients,
-            retained_parameter,
-            policy,
-        )?,
+        replay_coefficient_sign(&map.denominator_coefficients, retained_parameter, policy,)?,
         Ok
     );
     if denominator_sign == RealSign::Zero {
@@ -1203,7 +1199,7 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
         }
-        (BezierParameter2::Exact(first), second) => signed_coefficients_at_parameter(
+        (BezierParameter2::Exact(first), second) => replay_coefficient_sign(
             &decided!(
                 coefficient_storage(bivariate_specialize_first(polynomial, first)),
                 Ok
@@ -1211,7 +1207,7 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
             second,
             policy,
         ),
-        (first, BezierParameter2::Exact(second)) => signed_coefficients_at_parameter(
+        (first, BezierParameter2::Exact(second)) => replay_coefficient_sign(
             &decided!(
                 coefficient_storage(bivariate_specialize_second(polynomial, second)),
                 Ok
@@ -1228,12 +1224,12 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
             // refinements. Prove that cheap case before attempting structural
             // reduction or concluding that the two-field value is unknown.
             if let Some(sign) = decided!(
-                bivariate_parameter_pair_strict_sign_by_refinement(
+                replay_proof(bivariate_parameter_pair_strict_sign_by_refinement(
                     polynomial,
                     first,
                     second,
                     &CurveContext::STRICT,
-                )?,
+                ))?,
                 Ok
             ) {
                 return Ok(Classification::Decided(sign));
@@ -1248,12 +1244,8 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 ] {
                     match bivariate_single_axis_coefficients(query, axis, policy)? {
                         Classification::Decided(Some(coefficients)) => {
-                            return signed_coefficients_at_parameter(
-                                &coefficients,
-                                parameter,
-                                policy,
-                            )
-                            .map(Some);
+                            return replay_coefficient_sign(&coefficients, parameter, policy)
+                                .map(Some);
                         }
                         Classification::Decided(None) => {}
                         Classification::Uncertain(reason) if reason.is_resource_failure() => {
@@ -1278,7 +1270,7 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 Classification::Uncertain(reason) => blocker = reason,
             }
             if decided!(optional_predicate(first.same_value(second, policy)?), Ok) == Some(true) {
-                return signed_coefficients_at_parameter(
+                return replay_coefficient_sign(
                     &decided!(
                         coefficient_storage(bivariate_substitute_second_equal_first(polynomial)),
                         Ok
@@ -1293,7 +1285,7 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 Ok
             ) == Some(true)
             {
-                return signed_coefficients_at_parameter(
+                return replay_coefficient_sign(
                     &decided!(
                         coefficient_storage(bivariate_substitute_second_equal_one_minus_first(
                             polynomial
@@ -1321,7 +1313,7 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 Classification::Uncertain(reason) => blocker = reason,
             }
             if let Some((scale, offset)) = exact_parameter_affine_relation(first, second)? {
-                return signed_coefficients_at_parameter(
+                return replay_coefficient_sign(
                     &decided!(
                         coefficient_storage(bivariate_substitute_second_equal_affine_first(
                             polynomial, &scale, &offset
@@ -1339,9 +1331,42 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
     }
 }
 
+/// Sign a univariate factor or specialization during pair or fiber replay.
+/// Keep the bracket proof's storage and work limits on the same
+/// classification channel as a refused coefficient row.
+pub(super) fn replay_coefficient_sign(
+    coefficients: &[Real],
+    parameter: &BezierParameter2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<RealSign>> {
+    replay_proof(signed_coefficients_at_parameter(
+        coefficients,
+        parameter,
+        policy,
+    ))
+}
+
+/// A box or bracket proof can report a refused workspace or exhausted
+/// work as an error. Return the same reason as terminal uncertainty so
+/// another factor, a lift or an approximate predicate cannot hide it.
+/// Propagate errors unrelated to resources without reinterpreting them.
+fn replay_proof<T>(proof: CurveResult<Classification<T>>) -> CurveResult<Classification<T>> {
+    match proof {
+        Err(CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        )),
+        Err(CurveError::UncertainFiniteCurveProjection { reason })
+            if reason.is_resource_failure() =>
+        {
+            Ok(Classification::Uncertain(reason))
+        }
+        result => result,
+    }
+}
+
 /// Copy one column in ascending row order. An absent entry in a ragged
 /// row contributes zero. Reserve the whole column before cloning scalars.
-fn coefficient_column(rows: &[Vec<Real>], index: usize) -> Classification<Vec<Real>> {
+pub(super) fn coefficient_column(rows: &[Vec<Real>], index: usize) -> Classification<Vec<Real>> {
     let mut column = decided!(workspace(rows.len()));
     column.extend(
         rows.iter()
@@ -1423,7 +1448,7 @@ pub(super) fn signed_rank_one_bivariate_at_parameter_pair(
             coefficient_column(&polynomial.coefficients, pivot_column_index),
             Ok
         );
-        signed_coefficients_at_parameter(&column, first_parameter, policy)?
+        replay_coefficient_sign(&column, first_parameter, policy)?
     };
     if let Classification::Uncertain(reason) = first_sign
         && reason.is_resource_failure()
@@ -1431,12 +1456,12 @@ pub(super) fn signed_rank_one_bivariate_at_parameter_pair(
         return Ok(Classification::Uncertain(reason));
     }
     let second_sign = if pivot_row.len() == column_count {
-        signed_coefficients_at_parameter(pivot_row, second_parameter, policy)?
+        replay_coefficient_sign(pivot_row, second_parameter, policy)?
     } else {
         let mut row = decided!(workspace(column_count), Ok);
         row.extend_from_slice(pivot_row);
         row.resize_with(column_count, Real::zero);
-        signed_coefficients_at_parameter(&row, second_parameter, policy)?
+        replay_coefficient_sign(&row, second_parameter, policy)?
     };
     if let Classification::Uncertain(reason) = second_sign
         && reason.is_resource_failure()

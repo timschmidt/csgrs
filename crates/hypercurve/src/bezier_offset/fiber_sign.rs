@@ -2006,7 +2006,10 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
 /// construction evidence. A projective chart can then require strict arithmetic
 /// for its denominator while retaining the qualification of the input selection.
 /// A divisibility proof certifies zero on the whole incidence. A declined
-/// proof permits selection-specific tests. Refused rows stop before replay.
+/// proof permits selection-specific tests. A base-only query reserves
+/// the constant column before evaluating its bracket. A refused column,
+/// sign workspace or work unit returns the corresponding uncertainty.
+/// Invalid selections and arithmetic errors still propagate as errors.
 pub(super) fn sign_at_admitted_fiber_root(
     authority: &BezierAlgebraicSelectedFiberAuthority2,
     predicate: &BivariatePolynomial,
@@ -2041,7 +2044,7 @@ pub(super) fn sign_at_admitted_fiber_root(
                 selected_fiber_parameter_at_exact_retained(incidence, &Real::zero(), root)?,
                 Ok
             );
-            signed_coefficients_at_parameter(
+            replay_coefficient_sign(
                 predicate.coefficients.first().map_or(&[], Vec::as_slice),
                 &parameter,
                 policy,
@@ -2057,15 +2060,8 @@ pub(super) fn sign_at_admitted_fiber_root(
         Ok
     );
     if predicate.coefficients.iter().all(|row| row.len() <= 1) {
-        return signed_coefficients_at_parameter(
-            &predicate
-                .coefficients
-                .iter()
-                .map(|row| row.first().cloned().unwrap_or_else(Real::zero))
-                .collect::<Vec<_>>(),
-            &retained_parameter,
-            policy,
-        );
+        let column = decided!(coefficient_column(&predicate.coefficients, 0), Ok);
+        return replay_coefficient_sign(&column, &retained_parameter, policy);
     }
     // Any refinement stage may discover a represented retained root. Share
     // its exact univariate dispatch with the initial 64-step fast path.
@@ -2084,7 +2080,7 @@ pub(super) fn sign_at_admitted_fiber_root(
             selected_fiber_parameter_at_exact_retained(incidence, retained_value, selected_root,)?,
             Ok
         );
-        signed_coefficients_at_parameter(
+        replay_coefficient_sign(
             &decided!(
                 coefficient_storage(bivariate_specialize_first(predicate, retained_value)),
                 Ok
@@ -2097,7 +2093,7 @@ pub(super) fn sign_at_admitted_fiber_root(
         return sign_at_exact_retained(retained_value, root);
     }
     if let Some(exact_root) = &root.exact_root {
-        let sign = signed_coefficients_at_parameter(
+        let sign = replay_coefficient_sign(
             &decided!(
                 coefficient_storage(bivariate_specialize_second(predicate, exact_root)),
                 Ok
@@ -2144,7 +2140,7 @@ pub(super) fn sign_at_admitted_fiber_root(
             "selected-fiber-predicate-sign",
             "retained-diagonal-identity",
         );
-        return signed_coefficients_at_parameter(
+        return replay_coefficient_sign(
             &decided!(
                 coefficient_storage(bivariate_substitute_second_equal_first(predicate)),
                 Ok
@@ -2179,7 +2175,7 @@ pub(super) fn sign_at_admitted_fiber_root(
             );
         }
         if let Some(exact_root) = &latest.exact_root {
-            return signed_coefficients_at_parameter(
+            return replay_coefficient_sign(
                 &decided!(
                     coefficient_storage(bivariate_specialize_second(predicate, exact_root)),
                     Ok

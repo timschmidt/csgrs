@@ -2773,6 +2773,10 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
 {
     /// Propagates a context failure or an unresolved coefficient sign to the polynomial engine.
     type Error = RecursiveQuadraticOrderedFieldError<C::Error>;
+    /// Terminate the selected proof if the polynomial workspace cannot be reserved.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        Self::Error::Uncertain(UncertaintyReason::StorageUnavailable)
+    }
 
     /// Embed a scalar in the context tower and report an invariant error on construction failure.
     fn constant(&mut self, value: &Real) -> Result<RecursiveQuadraticValue, Self::Error> {

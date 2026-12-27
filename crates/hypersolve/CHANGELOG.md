@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Return field errors on refused ordered-field root, sign and Sturm
+  workspaces. Implement the required `storage_error` conversion on
+  coefficient contexts. Bernstein sign variations now use constant
+  auxiliary space and still visit every sign predicate.
 - Root isolation can discard a positive denominator when testing
   a residual against zero. Each Sturm member keeps its sign and
   common zeros still use the right-hand Taylor signs.
