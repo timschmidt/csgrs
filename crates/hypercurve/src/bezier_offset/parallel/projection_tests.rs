@@ -1,0 +1,444 @@
+//! Ownership and resource failures when fixed-distance searches combine
+//! a finite chart, an algebraic endpoint bridge and an open incident ray.
+
+use super::*;
+use crate::test_support::{bivariate, decided_ok, point, ratio, sqrt_half_parameter};
+use BezierParameterRayDirection2::{Decreasing, Increasing};
+
+/// The regular support P(t)=(2t,0) has no pole or speed barrier.
+fn line() -> BezierParallel2 {
+    QuadraticBezier2::new(point(0, 0), point(1, 0), point(2, 0))
+        .parallel_left(Real::zero())
+        .unwrap()
+}
+
+/// Select u=alpha with 2 alpha²=1 over the same positive base root.
+/// The initial isolator gives the decreasing bridge its lower anchor 1/2.
+fn diagonal(policy: &CurveContext) -> BezierAlgebraicSelectedFiberParameter2 {
+    let base = sqrt_half_parameter();
+    let root = IsolatedRootInterval {
+        lower: base.interval().start().clone(),
+        upper: base.interval().end().clone(),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    BezierAlgebraicSelectedFiberAuthority2::new(bivariate(&[&[0, 1], &[-1]]), base, policy)
+        .parameter(root)
+}
+
+/// For a quarter-unit setback the two roots are c±1/8. Each lies
+/// strictly inside both orientations of the finite domain. Extending
+/// from an interior center must not enumerate either contact twice.
+fn check_overlap(center: CurveParameter2, policy: &CurveContext) {
+    let support = line();
+    for (start, end) in [(Real::zero(), Real::one()), (Real::one(), Real::zero())] {
+        let range = CurveParameterRange2::new_validated(start.into(), end.into());
+        for direction in [None, Some(Decreasing), Some(Increasing)] {
+            let cuts = decided_ok(support.fixed_distance_incidence(
+                &support,
+                &center,
+                &ratio(1, 4),
+                &range,
+                direction,
+                policy,
+            ));
+            assert_eq!(cuts.len(), 2, "{direction:?}");
+            for shift in [ratio(-1, 8), ratio(1, 8)] {
+                let expected =
+                    decided_ok(center.affine_image_unbounded(&Real::one(), &shift, policy));
+                assert_eq!(
+                    cuts.iter()
+                        .filter(|cut| decided_ok(cut.cmp_by_refinement(&expected, policy)).is_eq())
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+}
+
+/// A represented center at 1/2 has one finite root on each open ray.
+#[test]
+fn represented_overlap() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        check_overlap(ratio(1, 2).into(), &policy);
+    }
+}
+
+/// The same two contacts must survive once each for an ordinary
+/// algebraic center and for its selected diagonal representation.
+#[test]
+fn algebraic_overlap() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        check_overlap(
+            CurveParameter2::from_selected_fiber(diagonal(&policy)),
+            &policy,
+        );
+        check_overlap(
+            BezierParameter2::Algebraic(sqrt_half_parameter()).into(),
+            &policy,
+        );
+    }
+}
+
+/// Roots of (4t−3)(2t−1)(t+1) in traversal groups. The decreasing
+/// bridge owns 1/2 at the ray anchor. The open ray contributes −1.
+#[test]
+fn algebraic_bridge_and_ray() {
+    let support = line();
+    let center = sqrt_half_parameter();
+    let range = CurveParameterRange2::new_validated(
+        BezierParameter2::Algebraic(center.clone()).into(),
+        Real::one().into(),
+    );
+    let equation = bivariate(&[&[3, -7, -2, 8]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let project = || {
+            support.fixed_distance_candidate_parameters(
+                &equation,
+                &center,
+                &range,
+                Some(Decreasing),
+                &policy,
+            )
+        };
+        let verify = || {
+            let cuts = decided_ok(project());
+            assert_eq!(cuts.len(), 3);
+            for (cut, expected) in cuts.iter().zip([ratio(3, 4), ratio(1, 2), -Real::one()]) {
+                assert!(decided_ok(cut.cmp_by_refinement(&expected.into(), &policy)).is_eq());
+            }
+        };
+        verify();
+        assert!(matches!(
+            crate::storage::interrupt_growth::<CurveParameter2, _>(0, None, project),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        verify();
+    }
+}
+
+/// A local image of 2t−1 selects exactly one point. Both the global
+/// schedule and local isolation must stop on a refused finite list.
+#[test]
+fn selected_finite_list() {
+    let support = line();
+    let equation = bivariate(&[&[-1, 2]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let center = diagonal(&policy);
+        for global in [true, false] {
+            let project = || {
+                support.selected_fiber_image_parameters(
+                    &center,
+                    &equation,
+                    global.then(|| equation.coefficients[0].clone()),
+                    &CurveParameterRange2::unit(),
+                    None,
+                    &policy,
+                )
+            };
+            for skip in 0..2 {
+                assert!(matches!(
+                    crate::storage::interrupt_workspace_for::<
+                        BezierAlgebraicSelectedFiberParameter2,
+                        _,
+                    >(1, skip, None, project),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+                let cuts = decided_ok(project()).unwrap();
+                assert_eq!(cuts.len(), 1);
+                assert!(
+                    decided_ok(
+                        cuts[0]
+                            .cmp_bezier_parameter(&BezierParameter2::Exact(ratio(1, 2)), &policy)
+                    )
+                    .is_eq()
+                );
+            }
+        }
+    }
+}
+
+/// A finite interval owns *both* closed endpoints even if an incident
+/// ray from c=1/2 crosses one of them. Outside that interval the same
+/// contact must be appended exactly once and retain its orientation.
+#[test]
+fn represented_shared_endpoints() {
+    let support = line();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (direction, limit, other) in [(Decreasing, 3, 5), (Increasing, 5, 3)] {
+            for inner in [limit, 4] {
+                let range = CurveParameterRange2::new_validated(
+                    ratio(inner, 8).into(),
+                    ratio(other, 8).into(),
+                );
+                let run = || {
+                    support.fixed_distance_incidence(
+                        &support,
+                        &ratio(1, 2).into(),
+                        &ratio(1, 4),
+                        &range,
+                        Some(direction),
+                        &policy,
+                    )
+                };
+                let cuts = decided_ok(run());
+                assert_eq!(cuts.len(), 2);
+                for expected in [ratio(3, 8), ratio(5, 8)] {
+                    assert!(cuts.iter().any(|cut| {
+                        decided_ok(cut.cmp_by_refinement(&expected.clone().into(), &policy)).is_eq()
+                    }));
+                }
+                if inner == 4 {
+                    assert!(matches!(
+                        crate::storage::interrupt_growth::<CurveParameter2, _>(0, None, run),
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::StorageUnavailable
+                        ))
+                    ));
+                    let retry = decided_ok(run());
+                    assert_eq!(retry, cuts);
+                }
+            }
+        }
+    }
+}
+
+/// Discarding a failed append must not publish just the retained
+/// interval. Both the bridge anchor and the open ray are required.
+#[test]
+fn selected_bridge_and_ray() {
+    let support = line();
+    let equation = bivariate(&[&[3, -7, -2, 8]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let center = diagonal(&policy);
+        let range = CurveParameterRange2::new_validated(
+            CurveParameter2::from_selected_fiber(center.clone()),
+            Real::one().into(),
+        );
+        let project = || {
+            support.selected_fiber_image_parameters(
+                &center,
+                &equation,
+                None,
+                &range,
+                Some(Decreasing),
+                &policy,
+            )
+        };
+        let verify = || {
+            let cuts = decided_ok(project()).unwrap();
+            assert_eq!(cuts.len(), 3);
+            for (cut, expected) in cuts.iter().zip([ratio(3, 4), ratio(1, 2), -Real::one()]) {
+                assert!(
+                    decided_ok(
+                        cut.cmp_bezier_parameter(&BezierParameter2::Exact(expected), &policy)
+                    )
+                    .is_eq()
+                );
+                assert_eq!(
+                    decided_ok(cut.predicate_sign(&equation, &policy)),
+                    RealSign::Zero
+                );
+            }
+        };
+        verify();
+        assert!(matches!(
+            crate::storage::interrupt_growth::<BezierAlgebraicSelectedFiberParameter2, _>(
+                0, None, project
+            ),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        verify();
+    }
+}
+
+/// With an affine selected center, both translated parameters use the
+/// same two-slot output. Cancellation at reservation must stop the cut.
+#[test]
+fn selected_affine_cancel() {
+    let support = line();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let center = CurveParameter2::from_selected_fiber(diagonal(&policy));
+        let run = || {
+            support.fixed_distance_incidence(
+                &support,
+                &center,
+                &ratio(1, 4),
+                &CurveParameterRange2::unit(),
+                None,
+                &policy,
+            )
+        };
+        let token = crate::CancellationToken::new();
+        let cancelled = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let result = crate::storage::interrupt_workspace_for::<CurveParameter2, _>(
+                    2,
+                    0,
+                    Some(token.clone()),
+                    run,
+                );
+                assert!(
+                    matches!(
+                        result,
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    ),
+                    "{result:?}"
+                );
+            },
+        );
+        assert_eq!(
+            cancelled.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        assert_eq!(decided_ok(run()).len(), 2);
+    }
+}
+
+/// Between P(c)=(2c,0) and Q(t)=(2t,1) the squared distance
+/// 17/16 gives t=c±1/8. The diagonal stays local. A translated
+/// center can promote, but a refused promotion must stop the query.
+#[test]
+fn selected_cross_chart_projection() {
+    let source = line();
+    let target = QuadraticBezier2::new(point(0, 1), point(1, 1), point(2, 1))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let setback = ratio(17, 16).sqrt().unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let base = diagonal(&policy);
+        for translated in [false, true] {
+            let center = CurveParameter2::from_selected_fiber(if translated {
+                base.translated(&ratio(-1, 8)).unwrap()
+            } else {
+                base.clone()
+            });
+            let run = || {
+                target.fixed_distance_incidence(
+                    &source,
+                    &center,
+                    &setback,
+                    &CurveParameterRange2::unit(),
+                    None,
+                    &policy,
+                )
+            };
+            if translated {
+                let denied = hypersolve::work_budget::with_budget(
+                    crate::WorkBudget {
+                        promotions: 0,
+                        ..crate::WorkBudget::UNLIMITED
+                    },
+                    || {
+                        assert!(matches!(
+                            run(),
+                            Ok(Classification::Uncertain(
+                                UncertaintyReason::BudgetExhausted
+                            ))
+                        ))
+                    },
+                );
+                assert_eq!(
+                    denied.result.unwrap_err().kind(),
+                    crate::WorkKind::AlgebraicPromotion
+                );
+            }
+            #[cfg(feature = "dispatch-trace")]
+            let cuts = {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                let result = dispatch_trace::with_recording(run);
+                let trace = dispatch_trace::take_trace();
+                let count =
+                    |path| trace.path_count("hypercurve", "selected-fiber-fixed-distance", path);
+                assert_eq!(count("retained-local-image"), u64::from(!translated));
+                assert_eq!(
+                    count("bounded-ordinary-center-promotion"),
+                    u64::from(translated)
+                );
+                decided_ok(result)
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let cuts = decided_ok(run());
+            assert_eq!(cuts.len(), 2);
+            for shift in [ratio(-1, 8), ratio(1, 8)] {
+                let expected =
+                    decided_ok(center.affine_image_unbounded(&Real::one(), &shift, &policy));
+                assert_eq!(
+                    cuts.iter()
+                        .filter(|cut| decided_ok(cut.cmp_by_refinement(&expected, &policy)).is_eq())
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+}
+
+/// On the unit left parallel of the horizontal line, the circle
+/// centered at (1,1) of radius 1/4 meets t=3/8 and 5/8. Refusing
+/// the contact records must stop both the crossing and cut consumers.
+#[test]
+fn shifted_contact_records() {
+    let support = QuadraticBezier2::new(point(0, 0), point(1, 0), point(2, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let range = CurveParameterRange2::unit();
+        let crossing =
+            || support.circle_incidence(&point(1, 1), &ratio(1, 16), &range, &[], &policy);
+        let project = || {
+            support.fixed_distance_incidence(
+                &support,
+                &ratio(1, 2).into(),
+                &ratio(1, 4),
+                &range,
+                Some(Increasing),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<BezierParallelCircleIncidence2, _>(2, crossing),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let hits = decided_ok(crossing());
+        assert_eq!(hits.len(), 2);
+        for ((hit, sign), (expected, orientation)) in hits.iter().zip([
+            (ratio(3, 8), RealSign::Negative),
+            (ratio(5, 8), RealSign::Positive),
+        ]) {
+            assert_eq!(*sign, Some(orientation));
+            assert!(
+                decided_ok(
+                    hit.cmp_by_refinement_with_policy(&BezierParameter2::Exact(expected), &policy)
+                )
+                .is_eq()
+            );
+        }
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<BezierParallelCircleIncidence2, _>(2, project),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let cuts = decided_ok(project());
+        assert_eq!(cuts.len(), 2);
+        for (cut, (hit, _)) in cuts.iter().zip(hits) {
+            assert!(decided_ok(cut.cmp_by_refinement(&hit.into(), &policy)).is_eq());
+        }
+    }
+}

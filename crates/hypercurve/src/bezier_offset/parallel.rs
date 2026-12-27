@@ -13,6 +13,8 @@ mod circular_incidence;
 mod circular_incidence_tests;
 mod pair_kernel;
 mod point;
+#[cfg(test)]
+mod projection_tests;
 mod pythagorean_hodograph;
 mod rational_kernel;
 
@@ -57,6 +59,38 @@ pub(crate) struct BezierParallelCircleIncidence2 {
     pub(crate) radial_crossing_sign: Option<RealSign>,
     /// Exact contact point when the solving construction supplied its coordinates.
     pub(crate) point: Option<Point2>,
+}
+
+/// Restrict projected roots to the actual chart. Isolation can use a
+/// wider rational envelope around an algebraic endpoint. A failed order
+/// proof or reservation invalidates the entire list.
+fn finite_distance_cuts(
+    roots: impl ExactSizeIterator<Item = CurveParameter2>,
+    domain: CurveParameterDomain2<'_>,
+    policy: &CurveContext,
+) -> CurveResult<Classification<Vec<CurveParameter2>>> {
+    let mut cuts = decided!(crate::storage::workspace(roots.len()), Ok);
+    for root in roots {
+        if decided!(domain.contains_finite_parameter(&root, policy)?, Ok) {
+            decided!(crate::storage::push(&mut cuts, root), Ok);
+        }
+    }
+    Ok(decided_after_work(cuts))
+}
+
+/// The finite chart owns every shared parameter, including a closed
+/// endpoint. Append only the remainder of a bridge or incident ray.
+/// Distinct parameters at a self-intersection remain distinct contacts.
+fn append_extension_cut(
+    cuts: &mut Vec<CurveParameter2>,
+    candidate: CurveParameter2,
+    domain: CurveParameterDomain2<'_>,
+    policy: &CurveContext,
+) -> CurveResult<Classification<()>> {
+    if !decided!(domain.contains_finite_parameter(&candidate, policy)?, Ok) {
+        decided!(crate::storage::push(cuts, candidate), Ok);
+    }
+    Ok(decided_after_work(()))
 }
 
 impl BezierParallel2 {
@@ -1973,7 +2007,9 @@ impl BezierParallel2 {
     /// `None` means the selected relation is identically zero on at least one
     /// requested cell. Keeping that outcome distinct lets the caller descend
     /// to an unsquared lower equation instead of promoting the selected center.
-    /// Refused reduction storage blocks both isolation schedules.
+    /// The finite chart owns shared roots. Bridge roots follow in ray
+    /// order, then the open ray. Refused reduction or result storage
+    /// blocks publication even after a nonempty prefix.
     pub(super) fn selected_fiber_image_parameters(
         &self,
         center: &BezierAlgebraicSelectedFiberParameter2,
@@ -2001,12 +2037,12 @@ impl BezierParallel2 {
                 };
                 let schedule = decided!(schedule, Ok);
                 let exact_authority = BezierAlgebraicSelectedFiberAuthority2::new(
-                    incidence.clone(),
+                    decided!(crate::storage::copy_bivariate(incidence), Ok),
                     retained.clone(),
                     policy,
                 );
                 let retained_parameter = BezierParameter2::Algebraic(retained.clone());
-                let mut selected = Vec::with_capacity(schedule.len());
+                let mut selected = decided!(crate::storage::workspace(schedule.len()), Ok);
                 for candidate in schedule {
                     match candidate {
                         BezierParameter2::Exact(candidate) => {
@@ -2021,14 +2057,18 @@ impl BezierParallel2 {
                                 policy,
                             )? {
                                 Classification::Decided(RealSign::Zero) => {
-                                    selected.push(exact_authority.parameter(
-                                        IsolatedRootInterval {
-                                            lower: candidate.clone(),
-                                            upper: candidate.clone(),
-                                            exact_root: Some(candidate),
-                                            distinct_root_count: 1,
-                                        },
-                                    ));
+                                    decided!(
+                                        crate::storage::push(
+                                            &mut selected,
+                                            exact_authority.parameter(IsolatedRootInterval {
+                                                lower: candidate.clone(),
+                                                upper: candidate.clone(),
+                                                exact_root: Some(candidate),
+                                                distinct_root_count: 1,
+                                            },)
+                                        ),
+                                        Ok
+                                    );
                                 }
                                 Classification::Decided(
                                     RealSign::Negative | RealSign::Positive,
@@ -2047,7 +2087,14 @@ impl BezierParallel2 {
                                 policy,
                             )? {
                                 Classification::Decided(Some(mut local)) => {
-                                    selected.append(&mut local)
+                                    decided!(
+                                        crate::storage::reserve_for_append(
+                                            &mut selected,
+                                            local.len()
+                                        ),
+                                        Ok
+                                    );
+                                    selected.append(&mut local);
                                 }
                                 Classification::Decided(None) => {
                                     return Ok(Classification::Decided(None));
@@ -2071,7 +2118,7 @@ impl BezierParallel2 {
                     }
                 }
             };
-            let mut finite = Vec::with_capacity(candidates.len());
+            let mut finite = decided!(crate::storage::workspace(candidates.len()), Ok);
             for candidate in candidates {
                 match CurveParameterDomain2::new(range, None).contains_finite_parameter(
                     &CurveParameter2::from_selected_fiber(candidate.clone()),
@@ -2107,7 +2154,7 @@ impl BezierParallel2 {
                             return Ok(Classification::Uncertain(reason));
                         }
                     };
-                    let mut retained_adjacent = Vec::with_capacity(adjacent.len());
+                    let bridge_start = candidates.len();
                     for parameter in adjacent {
                         let ordering = decided!(parameter.cmp_by_refinement(center, policy)?, Ok);
                         let beyond_endpoint = match direction {
@@ -2130,13 +2177,12 @@ impl BezierParallel2 {
                                 }
                             }
                         {
-                            retained_adjacent.push(parameter);
+                            decided!(crate::storage::push(&mut candidates, parameter), Ok);
                         }
                     }
                     if direction == BezierParameterRayDirection2::Decreasing {
-                        retained_adjacent.reverse();
+                        candidates[bridge_start..].reverse();
                     }
-                    candidates.extend(retained_adjacent);
                 }
                 let exterior = match selected_fiber_parameters_on_incident_ray(
                     incidence,
@@ -2160,14 +2206,16 @@ impl BezierParallel2 {
                         policy,
                     )? {
                         Classification::Decided(true) => {}
-                        Classification::Decided(false) => candidates.push(parameter),
+                        Classification::Decided(false) => {
+                            decided!(crate::storage::push(&mut candidates, parameter), Ok)
+                        }
                         Classification::Uncertain(reason) => {
                             return Ok(Classification::Uncertain(reason));
                         }
                     }
                 }
             }
-            Ok(Classification::Decided(Some(candidates)))
+            Ok(decided_after_work(Some(candidates)))
         })
     }
 
@@ -2333,6 +2381,9 @@ impl BezierParallel2 {
     /// in another support's parameter chart. Finite chart enumeration is
     /// independent of the chart that owns the corner. An incident extension
     /// ray is meaningful only when the center uses this same support chart.
+    /// A ray may overlap the finite range. Shared parameters belong to
+    /// the finite result once. Failed storage or cancellation discards
+    /// the whole enumeration, including any certified prefix.
     pub(crate) fn fixed_distance_incidence(
         &self,
         center_parallel: &Self,
@@ -2347,6 +2398,7 @@ impl BezierParallel2 {
                 "a fixed-distance extension needs an anchor in its support chart".into(),
             ));
         }
+        decided!(decided_after_work(()), Ok);
         if let Some(parameter) = center.as_bezier_parameter() {
             self.fixed_distance_incidence_from_parameter_with_domain(
                 center_parallel,
@@ -2415,7 +2467,7 @@ impl BezierParallel2 {
                 } else {
                     None
                 };
-                let mut retained = Vec::with_capacity(2);
+                let mut retained = decided!(crate::storage::workspace(2), Ok);
                 for candidate in [
                     center.translated(&(-delta.clone()))?,
                     center.translated(&delta)?,
@@ -2443,7 +2495,7 @@ impl BezierParallel2 {
                     }
                     retained.push(candidate);
                 }
-                return Ok(Classification::Decided(retained));
+                return Ok(decided_after_work(retained));
             }
             Classification::Decided(None) => {}
             Classification::Uncertain(reason) => {
@@ -2453,15 +2505,19 @@ impl BezierParallel2 {
         let radius_squared = setback * setback;
         let retained_parameter =
             BezierParameter2::Algebraic(center.data.authority.data.retained_parameter.clone());
-        let retains_base_root = matches!(
-            policy.strict_predicate_pass(|| {
+        let retains_base_root = decided!(
+            optional_predicate(policy.strict_predicate_pass(|| {
                 center.cmp_bezier_parameter(&retained_parameter, policy)
-            })?,
-            Classification::Decided(std::cmp::Ordering::Equal)
-        );
+            })?),
+            Ok
+        ) == Some(std::cmp::Ordering::Equal);
         if !retains_base_root
-            && let Classification::Decided(parameter) =
-                policy.strict_predicate_pass(|| center.promoted_bezier_parameter(policy))?
+            && let Some(parameter) = decided!(
+                optional_predicate(
+                    policy.strict_predicate_pass(|| center.promoted_bezier_parameter(policy))?
+                ),
+                Ok
+            )
         {
             // Prefer the bounded ordinary projection when this local scalar
             // has a compact global parameter. Fixed-distance incidence can
@@ -2486,12 +2542,14 @@ impl BezierParallel2 {
                 policy,
             );
         }
+        let source_incidence;
+        let projected_system;
         let (projected_incidence, radical_system) =
             if real_sign(self.distance(), &CurveContext::STRICT) == Some(RealSign::Zero)
                 && real_sign(center_parallel.distance(), &CurveContext::STRICT)
                     == Some(RealSign::Zero)
             {
-                let incidence = decided!(
+                source_incidence = decided!(
                     parallel_source_fixed_distance_incidence(
                         center_parallel,
                         self,
@@ -2502,9 +2560,9 @@ impl BezierParallel2 {
                     )?,
                     Ok
                 );
-                (incidence, None)
+                (&source_incidence, None)
             } else {
-                let system = decided!(
+                projected_system = decided!(
                     parallel_fixed_distance_system(
                         center_parallel,
                         self,
@@ -2515,10 +2573,10 @@ impl BezierParallel2 {
                     )?,
                     Ok
                 );
-                (system.incidence.clone(), Some(system))
+                (&projected_system.incidence, Some(&projected_system))
             };
         let selected_image =
-            match center.retained_polynomial_image_relation(&projected_incidence, policy)? {
+            match center.retained_polynomial_image_relation(projected_incidence, policy)? {
                 Classification::Decided(Some(image)) => image,
                 Classification::Decided(None) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
@@ -2586,7 +2644,7 @@ impl BezierParallel2 {
         let candidates =
             if let Some(candidates) = candidates {
                 candidates
-            } else if let Some(system) = &radical_system {
+            } else if let Some(system) = radical_system {
                 match self.selected_fiber_parallel_normal_positive_dimensional_projection(
                 center, system, isolation_range, direction, policy,
             )? {
@@ -2653,14 +2711,14 @@ impl BezierParallel2 {
             .max()
             .unwrap_or_default()
             <= 2;
-        let mut retained_candidates = Vec::with_capacity(candidates.len());
+        let mut retained_candidates = decided!(crate::storage::workspace(candidates.len()), Ok);
         for candidate in candidates {
             if projected_root_required {
                 let projected_root = decided!(
                     algebraic_selected_fiber_pair_projected_root(
                         center,
                         &candidate,
-                        &projected_incidence,
+                        projected_incidence,
                         policy,
                     )?,
                     Ok
@@ -2681,7 +2739,7 @@ impl BezierParallel2 {
                 }
             }
             if authored_positive_incidence.is_none()
-                && let Some(system) = &radical_system
+                && let Some(system) = radical_system
             {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
@@ -2713,7 +2771,7 @@ impl BezierParallel2 {
             }
             retained_candidates.push(CurveParameter2::from_selected_fiber(candidate));
         }
-        Ok(Classification::Decided(retained_candidates))
+        Ok(decided_after_work(retained_candidates))
     }
 
     /// Builds the fixed-distance equation from one recursively retained
@@ -2973,7 +3031,7 @@ impl BezierParallel2 {
                 } else {
                     None
                 };
-                let mut retained = Vec::with_capacity(2);
+                let mut retained = decided!(crate::storage::workspace(2), Ok);
                 for candidate in [first, second] {
                     let in_range = decided!(
                         CurveParameterDomain2::new(range, None).contains_finite_parameter(
@@ -2999,7 +3057,7 @@ impl BezierParallel2 {
                     }
                     retained.push(CurveParameter2::from_recursive_projective(candidate));
                 }
-                return Ok(Classification::Decided(retained));
+                return Ok(decided_after_work(retained));
             }
             Classification::Decided(None) => {}
             Classification::Uncertain(reason) => {
@@ -3100,7 +3158,7 @@ impl BezierParallel2 {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
         };
-        let mut retained = Vec::with_capacity(candidates.len());
+        let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
         for candidate in candidates {
             let in_range = decided!(
                 CurveParameterDomain2::new(range, None)
@@ -3147,7 +3205,7 @@ impl BezierParallel2 {
                 }
             }
         }
-        Ok(Classification::Decided(retained))
+        Ok(decided_after_work(retained))
     }
 
     /// Solves analytic-parallel circle incidence on the regular affine cell
@@ -3169,18 +3227,23 @@ impl BezierParallel2 {
         let direction = incident.direction();
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
-        let weight_coefficients = source
-            .weight
-            .map_or_else(|| vec![Real::one()], ToOwned::to_owned);
+        let unit;
+        let weight_coefficients = match source.weight {
+            Some(weight) => weight,
+            None => {
+                unit = [Real::one()];
+                &unit
+            }
+        };
         let speed_squared = parallel_speed_squared_polynomial(differential);
 
         let delta_x = polynomial_subtract(
             source.x_numerator,
-            &polynomial_scale(&weight_coefficients, center.x()),
+            &polynomial_scale(weight_coefficients, center.x()),
         );
         let delta_y = polynomial_subtract(
             source.y_numerator,
-            &polynomial_scale(&weight_coefficients, center.y()),
+            &polynomial_scale(weight_coefficients, center.y()),
         );
         let distance_square_delta = self.distance() * self.distance() - radius_squared;
         let radial = polynomial_add(
@@ -3189,7 +3252,7 @@ impl BezierParallel2 {
                 &polynomial_multiply(&delta_y, &delta_y),
             ),
             &polynomial_scale(
-                &polynomial_multiply(&weight_coefficients, &weight_coefficients),
+                &polynomial_multiply(weight_coefficients, weight_coefficients),
                 &distance_square_delta,
             ),
         );
@@ -3198,7 +3261,7 @@ impl BezierParallel2 {
             &polynomial_multiply(&delta_x, &differential.tangent_y),
         );
         let normal = polynomial_scale(
-            &polynomial_multiply(&weight_coefficients, &normal_projection),
+            &polynomial_multiply(weight_coefficients, &normal_projection),
             &(Real::from(2_u8) * self.distance()),
         );
         let squared = polynomial_subtract(
@@ -3230,7 +3293,7 @@ impl BezierParallel2 {
             )?,
             Ok
         );
-        let mut retained = Vec::with_capacity(candidates.len());
+        let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
         for candidate in candidates {
             let radial_sign = decided!(
                 signed_coefficients_at_parameter(&radial, &candidate, policy)?,
@@ -3256,7 +3319,7 @@ impl BezierParallel2 {
                 }
             }
         }
-        Ok(Classification::Decided(retained))
+        Ok(decided_after_work(retained))
     }
 
     /// Solves circle incidence while retaining the oriented radial crossing
@@ -3268,6 +3331,7 @@ impl BezierParallel2 {
     /// known factors before Sturm isolation, avoiding a request that the scalar
     /// layer rediscover nested-radical cancellation. Every remaining root is
     /// still isolated and branch-filtered by the complete generic engine.
+    /// Refused crossing storage discards the entire contact sequence.
     pub(crate) fn circle_incidence(
         &self,
         center: &Point2,
@@ -3276,25 +3340,29 @@ impl BezierParallel2 {
         certified_tangent_parameters: &[(Real, u8)],
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<(BezierParameter2, Option<RealSign>)>>> {
-        Ok(self
-            .circle_incidence_with_point_evidence(
+        let contacts = decided!(
+            self.circle_incidence_with_point_evidence(
                 center,
                 radius_squared,
                 range,
                 certified_tangent_parameters,
                 policy,
-            )?
-            .map(|contacts| {
-                contacts
-                    .into_iter()
-                    .map(|contact| (contact.parameter, contact.radial_crossing_sign))
-                    .collect()
-            }))
+            )?,
+            Ok
+        );
+        let mut crossings = decided!(crate::storage::workspace(contacts.len()), Ok);
+        crossings.extend(
+            contacts
+                .into_iter()
+                .map(|contact| (contact.parameter, contact.radial_crossing_sign)),
+        );
+        Ok(decided_after_work(crossings))
     }
 
     /// Find circle contacts on the selected parallel range, retaining exact points
     /// when the circular shortcut constructs them. Ordinary declines use the
     /// tangent-field solver. A zero supplied multiplicity leaves incidence unresolved.
+    /// Both paths require storage for every contact before publication.
     pub(crate) fn circle_incidence_with_point_evidence(
         &self,
         center: &Point2,
@@ -3320,27 +3388,30 @@ impl BezierParallel2 {
         ) {
             return Ok(Classification::Decided(contacts));
         }
-        Ok(self
-            .circle_incidence_with_tangent_field(
+        let crossings = decided!(
+            self.circle_incidence_with_tangent_field(
                 center,
                 radius_squared,
                 range,
                 certified_tangent_parameters,
                 None,
                 policy,
-            )?
-            .map(|contacts| {
-                contacts
-                    .into_iter()
-                    .map(
-                        |(parameter, radial_crossing_sign)| BezierParallelCircleIncidence2 {
-                            parameter,
-                            radial_crossing_sign,
-                            point: None,
-                        },
-                    )
-                    .collect()
-            }))
+            )?,
+            Ok
+        );
+        let mut contacts = decided!(crate::storage::workspace(crossings.len()), Ok);
+        contacts.extend(
+            crossings
+                .into_iter()
+                .map(
+                    |(parameter, radial_crossing_sign)| BezierParallelCircleIncidence2 {
+                        parameter,
+                        radial_crossing_sign,
+                        point: None,
+                    },
+                ),
+        );
+        Ok(decided_after_work(contacts))
     }
 
     /// Isolate finite circle contacts using the supplied tangent field or source
@@ -3644,25 +3715,34 @@ impl BezierParallel2 {
                 center_parallel.point_at_with_policy(center_parameter, policy)?,
                 Ok
             );
-            let mut parameters = match if real_sign(self.distance(), &CurveContext::STRICT)
+            let mut parameters = if real_sign(self.distance(), &CurveContext::STRICT)
                 == Some(RealSign::Zero)
             {
-                self.source_circle_incidence(&center, radius_squared, isolation_range, policy)
-                    .map(|result| {
-                        result.map(|parameters| {
-                            parameters
-                                .into_iter()
-                                .map(|parameter| (parameter, None))
-                                .collect()
-                        })
-                    })
+                let roots = decided!(
+                    self.source_circle_incidence(&center, radius_squared, isolation_range, policy)?,
+                    Ok
+                );
+                let mut cuts = decided!(crate::storage::workspace(roots.len()), Ok);
+                cuts.extend(roots.into_iter().map(CurveParameter2::from));
+                cuts
             } else {
-                self.circle_incidence(&center, radius_squared, isolation_range, &[], policy)
-            }? {
-                Classification::Decided(parameters) => parameters,
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
+                let contacts = decided!(
+                    self.circle_incidence_with_point_evidence(
+                        &center,
+                        radius_squared,
+                        isolation_range,
+                        &[],
+                        policy
+                    )?,
+                    Ok
+                );
+                let mut cuts = decided!(crate::storage::workspace(contacts.len()), Ok);
+                cuts.extend(
+                    contacts
+                        .into_iter()
+                        .map(|contact| CurveParameter2::from(contact.parameter)),
+                );
+                cuts
             };
             if let Some(direction) = incident_direction {
                 let endpoint = CurveParameter2::from(center_parameter.clone());
@@ -3679,14 +3759,15 @@ impl BezierParallel2 {
                     )?,
                     Ok
                 );
-                parameters.extend(exterior);
+                let domain = CurveParameterDomain2::new(isolation_range, None);
+                for (root, _) in exterior {
+                    decided!(
+                        append_extension_cut(&mut parameters, root.into(), domain, policy)?,
+                        Ok
+                    );
+                }
             }
-            return Ok(Classification::Decided(
-                parameters
-                    .into_iter()
-                    .map(|(parameter, _)| CurveParameter2::from(parameter))
-                    .collect(),
-            ));
+            return Ok(decided_after_work(parameters));
         };
 
         if real_sign(self.distance(), &CurveContext::STRICT) == Some(RealSign::Zero)
@@ -3849,7 +3930,7 @@ impl BezierParallel2 {
                 Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
             }
         };
-        let mut retained = Vec::with_capacity(candidates.len());
+        let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
         for candidate in candidates {
             if let Some(parameter) = candidate.as_selected_fiber() {
                 let sign = parameter.two_normal_sum_sign(
@@ -3890,7 +3971,7 @@ impl BezierParallel2 {
                 }
             }
         }
-        Ok(Classification::Decided(retained))
+        Ok(decided_after_work(retained))
     }
 
     /// Isolate fixed-distance candidates over a selected center. Use direct fiber
@@ -3906,15 +3987,14 @@ impl BezierParallel2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<CurveParameter2>>> {
         let finite_range = isolation_range;
-        let candidates: Vec<CurveParameter2> =
+        let domain = CurveParameterDomain2::new(finite_range, None);
+        let mut candidates =
             if center_parameter.polynomial().degree() > MAX_FIXED_DISTANCE_QUOTIENT_DEGREE {
                 // A global norm multiplies the candidate degree by the selected
                 // center field degree. Retain high-degree contacts directly in
                 // Q(alpha), sharing the reduced incidence across every root.
-                let (_, [isolation_lower, isolation_upper]) = decided!(
-                    CurveParameterDomain2::new(finite_range, None).finite_envelope(policy)?,
-                    Ok
-                );
+                let (_, [isolation_lower, isolation_upper]) =
+                    decided!(domain.finite_envelope(policy)?, Ok);
                 let roots = match selected_fiber_parameters_in_interval(
                     incidence,
                     center_parameter,
@@ -3930,10 +4010,14 @@ impl BezierParallel2 {
                         return Ok(Classification::Uncertain(reason));
                     }
                 };
-                roots
-                    .into_iter()
-                    .map(CurveParameter2::from_selected_fiber)
-                    .collect()
+                decided!(
+                    finite_distance_cuts(
+                        roots.into_iter().map(CurveParameter2::from_selected_fiber),
+                        domain,
+                        policy
+                    )?,
+                    Ok
+                )
             } else {
                 match algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
                     incidence,
@@ -3945,7 +4029,14 @@ impl BezierParallel2 {
                 )? {
                     Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(
                         candidates,
-                    )) => candidates.into_iter().map(CurveParameter2::from).collect(),
+                    )) => decided!(
+                        finite_distance_cuts(
+                            candidates.into_iter().map(CurveParameter2::from),
+                            domain,
+                            policy
+                        )?,
+                        Ok
+                    ),
                     Classification::Decided(
                         BezierAlgebraicFiberProjection2::IdenticallyZero
                         | BezierAlgebraicFiberProjection2::Degenerate,
@@ -3955,21 +4046,8 @@ impl BezierParallel2 {
                     }
                 }
             };
-        let mut finite = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            let inside = CurveParameterDomain2::new(isolation_range, None)
-                .contains_finite_parameter(&candidate, policy)?;
-            match inside {
-                Classification::Decided(true) => finite.push(candidate),
-                Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-        }
-        let mut candidates = finite;
         let Some(direction) = incident_direction else {
-            return Ok(Classification::Decided(candidates));
+            return Ok(decided_after_work(candidates));
         };
         let center = BezierParameter2::Algebraic(center_parameter.clone());
         let incident = decided!(
@@ -3992,7 +4070,7 @@ impl BezierParallel2 {
                     return Ok(Classification::Uncertain(reason));
                 }
             };
-            let mut retained_adjacent = Vec::with_capacity(adjacent.len());
+            let bridge_start = candidates.len();
             for parameter in adjacent {
                 let ordering = decided!(parameter.cmp_bezier_parameter(&center, policy)?, Ok);
                 let beyond_endpoint = match direction {
@@ -4004,17 +4082,20 @@ impl BezierParallel2 {
                     }
                 };
                 if beyond_endpoint {
-                    retained_adjacent.push(parameter);
+                    decided!(
+                        append_extension_cut(
+                            &mut candidates,
+                            CurveParameter2::from_selected_fiber(parameter),
+                            domain,
+                            policy
+                        )?,
+                        Ok
+                    );
                 }
             }
             if direction == BezierParameterRayDirection2::Decreasing {
-                retained_adjacent.reverse();
+                candidates[bridge_start..].reverse();
             }
-            candidates.extend(
-                retained_adjacent
-                    .into_iter()
-                    .map(CurveParameter2::from_selected_fiber),
-            );
         }
         let exterior = match selected_fiber_parameters_on_incident_ray(
             incidence,
@@ -4032,12 +4113,18 @@ impl BezierParallel2 {
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        candidates.extend(
-            exterior
-                .into_iter()
-                .map(CurveParameter2::from_selected_fiber),
-        );
-        Ok(Classification::Decided(candidates))
+        for parameter in exterior {
+            decided!(
+                append_extension_cut(
+                    &mut candidates,
+                    CurveParameter2::from_selected_fiber(parameter),
+                    domain,
+                    policy
+                )?,
+                Ok
+            );
+        }
+        Ok(decided_after_work(candidates))
     }
 
     /// Returns two inverse rational-quadratic parameter charts on a supporting

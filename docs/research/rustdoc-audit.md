@@ -66720,15 +66720,126 @@ Local evidence branch `rustdoc-ray-contacts-20261227` at
 `dcc4ab7c3bb7da474e7d25e7b0013a1d73046b9b` retains `docs/evidence/2026-12-27-ray-contacts`
 (160 files, 563,291 bytes, digest `2ab89036c9af2bdac9ebee209c19e5e2edf204909ac13d48ed3c1f82b0f7ec41`).
 
+## Fixed-distance contacts on overlapping domains (27 December 2026)
+
+**Manual scope.** Followed [batched fiber counts](#ray-candidates-and-batched-fiber-counts-27-december-2026)
+from `bf3417a09` under P4, P6, P8–P9, P18–P19 and P35–P37.
+Reviewed the entire new test module
+`crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs`.
+In `crates/hypercurve/src/bezier_offset/parallel.rs`, reviewed the
+selected image lists, ordinary and selected fixed-distance routes,
+recursive cut buffers, circle result adapters and signed ray filter.
+Traced finite membership in `crates/hypercurve/src/bezier_split.rs`,
+the ownership precedent in `crates/hypercurve/src/bezier_offset.rs`
+and the callers in `crates/hypercurve/src/curve_corner_cuts.rs`.
+These larger files have partial review here.
+
+**Authored domains.** Read all 762 lines of
+`crates/hypercurve/src/curve_corner_domain.rs` and checked the
+19 documented source items plus rendered derived Debug formatting.
+Traced calls in `crates/hypercurve/src/curve.rs`,
+`crates/hypercurve/src/curve_corner_reconstruction.rs` and
+`crates/hypercurve/src/curve_fillet.rs`. The incident chart owns
+extension. Finite spline seams coalesce only on matching parameters
+and points. Closed circular sweeps exclude authored points from
+extension, even when an endpoint cannot serve as a trim. On one
+closed curve the surviving next-to-previous interval must respect
+traversal. Partitioned fillets prepare charts before pairing them
+and publish counterclockwise candidates first. Five focused fillet
+tests covered seam ownership, closed intervals, major arcs, affine
+carriers and selected spline contacts. The sweep and chart vectors,
+per-chart cache owners, contact pairs, overflow cuts and ordered
+fillet lists still have unchecked allocations.
+
+**Reproduction and correction.** The parent passed 32 related unit
+tests. New probes for P(t) = (2t,0) with setback 1/4 found three
+contacts instead of two when a requested incident ray traversed
+part of the finite range. The exact solutions are c ± 1/8 for
+center parameter c. Both represented and ordinary algebraic centers
+repeated a root. The finite chart now owns shared parameters,
+including its closed endpoints. The extension checks strict finite
+membership before appending. This keeps different parameters at a
+self-contact distinct. Tests cover both range orientations, both
+rays, an omitted ray and a selected diagonal center.
+
+The decreasing bridge for the positive root of 2c² = 1 includes
+its lower anchor 1/2. The cubic (4t−3)(2t−1)(t+1) checks the
+finite, bridge and open-ray groups in order with roots 3/4, 1/2
+and −1. A decreasing bridge reverses only its own suffix. Candidate
+lists, selected schedules, incidence copies and circle record
+conversions now request storage before publishing results. The
+selected route borrows the radical equation. Resource failures
+while testing the base root or promoting the center stop the search.
+Refusal, cancellation and retry probes include an affine pair,
+a missing tail after a finite prefix and a shifted parallel whose
+two crossings have opposite radial signs.
+
+For distinct charts P(c) = (2c,0) and Q(t) = (2t,1), squared
+distance 17/16 gives the same two displacements. Under both
+policies the diagonal used one retained local image and zero
+ordinary promotions. The translated center used zero local images
+and one bounded promotion after a denied attempt. These are
+operation-specific dispatch counts.
+
+**Documentation inventory.** Built private Hypercurve JSON with
+hidden items for all 32 subsets of the five optional features
+on native Linux. Each set matched the union of its single-feature
+additions to 12,638 documented named source positions. All features
+added 650 positions. The field checks covered 3,329 minimal and
+3,463 full fields. Native and WASI full builds each exposed 13,117
+declarations, 178 handwritten implementation members and 314
+named exports. Compared source positions and documentation strings
+on Linux and wasm32-unknown-unknown for the minimal and full builds.
+All 12,638 minimal and 13,288 full positions matched. WASI matched
+the full set too. Native test-helper JSON included all 326 tracked
+source files and 3,485 fields. Matched documented compiler
+expansions to all 3,480 native full, 3,379 native default and 3,474
+WASI full registrations.
+
+Ordinary rendered checks passed for 2,319 private and 671 public
+generated methods including export copies. The hidden native and
+WASI checks each reported the same 45 compiler-generated
+`Eq::assert_fields_are_eq` signatures without prose. Verified
+byte-identical companion guides, annotated owners and index links
+on both targets. Supplementary notes leave those raw gaps open.
+Checked the changed private pages and links on 6,918 Hypercurve
+and HyperBREP pages. The source scan found literal prose on all
+1,256 block locals and 101,289 of 103,082 parsed declarations.
+Resolved 1,790 external modules through inner docs and three
+README inclusions. Matched all 115 integration review digests.
+These counts carry no additional whole-file review credit.
+
+**Validation.** All nine new regressions passed on native Linux
+with default and all features and on WASI with all features.
+The nine cases plus the quartic parallel and recursive radial
+chamfer tests also passed on the all-feature native release build.
+Passed 731 distinct native all-feature unit tests, 86 default
+and 88 WASI tests, 143 Hypercurve integrations, 19 doctests and
+16 HyperBREP face-chart cases. Three strict editing benchmark
+lanes ran twice each in the test profile. The two-quadratic,
+polynomial spline and NURBS cases each returned two candidates
+in total. No speed or size comparison is claimed. Passed workspace
+formatting, Hypercurve all-target all-feature Clippy with warnings
+denied, 15 registration checks, 14 interval checks and 104
+repository checks. Refreshed 13 interval candidate locations.
+Full CI was waived.
+
+Local evidence branch `rustdoc-parallel-projection-20261227` at
+`7215673903a4c042bac797950a93851ffd84c876` retains `docs/evidence/2026-12-27-parallel-projection`
+(126 files, 521,460 bytes, digest `0b5efb609db941a326aa219bc63966ade0f61cc6c484b7daaea314948a7c6019`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed
-integrals and nesting caches. Follow [batched fiber counts](#ray-candidates-and-batched-fiber-counts-27-december-2026)
-into the adjacent-cell and exterior lists of
-`selected_fiber_image_parameters` and `fixed_distance_candidate_parameters`
-in `crates/hypercurve/src/bezier_offset/parallel.rs`. Check shared
-authority and parameter payload allocation in `selected_fiber.rs`.
+integrals and nesting caches. Follow [fixed-distance contacts](#fixed-distance-contacts-on-overlapping-domains-27-december-2026)
+into overflow storage in `CornerCuts2::push` in
+`crates/hypercurve/src/curve.rs` and its callers. Keep the three
+represented cubic cuts in `crates/hypercurve/tests/hypercurve_curve.rs`.
+Check shared authority and parameter payload allocation, optional
+promotion, candidate selection and projective comparison in
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`. Check
+the remaining coefficient buffers on incident circle rays.
 Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
