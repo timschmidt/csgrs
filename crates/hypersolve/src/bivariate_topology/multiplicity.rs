@@ -157,6 +157,7 @@ fn product(
 
 /// Accumulate common axis content and checked generic components until the residuals are coprime.
 /// Require exact division and degree progress for each generic component.
+/// Refusing the joint axis factor grid stops before either quotient.
 pub(super) fn gcd(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -195,7 +196,8 @@ pub(super) fn gcd(
                 let factor = bivariate_outer_product(
                     &axes.first_parameter_factor,
                     &axes.second_parameter_factor,
-                );
+                )
+                .map_err(|_| BivariateTopologyError::StorageUnavailable)?;
                 // Recheck the reported factor by exact division. Its entire
                 // zero set stays in the accumulated gcd, including axis fibers.
                 pair = [quotient(&pair[0], &factor)?, quotient(&pair[1], &factor)?];

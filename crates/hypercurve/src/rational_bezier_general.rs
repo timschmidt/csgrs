@@ -7835,7 +7835,7 @@ mod tests {
         }
     }
 
-    /// The shared segment x in [1,3] has x = 4t on the first chart and
+    /// The shared segment x in `[1,3]` has x = 4t on the first chart and
     /// x = (3−s)/(1+s) on the reversed weighted chart. Check x = 2 in
     /// both directions after refusing construction of the restricted map.
     #[test]

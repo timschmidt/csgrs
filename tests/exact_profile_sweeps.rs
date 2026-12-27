@@ -1759,7 +1759,7 @@ fn regularized_revolution_continues_through_export_and_subtraction() {
 
 /// A trapezoid with a diamond hole crosses the axis on both sloping boundaries.
 /// At height y the outer radius is r = 2 + y and the hole radius is
-/// h = max(0, 1 - |y - 2|). Their squared integrals on [0,4] are 208/3 and 2/3.
+/// h = max(0, 1 - |y - 2|). Their squared integrals on `[0,4]` are 208/3 and 2/3.
 ///
 /// Four samples give coincident squares of area 2r² with a square hole 2h².
 /// Three give opposite equilateral triangles of area 3√3 r²/4 each. Their

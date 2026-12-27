@@ -638,7 +638,7 @@ fn parity_checks_shared_heights_before_geometric_replay() {
 }
 
 /// Two perpendicular planes share the x axis. The horizontal triangle
-/// occupies [0,4] on that line. Move the vertical edge through a gap, a
+/// occupies `[0,4]` on that line. Move the vertical edge through a gap, a
 /// single common endpoint and a shared interval, then exchange the operands.
 #[test]
 fn coplanar_edges_of_spatial_triangles_replay_finite_contact() {

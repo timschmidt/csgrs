@@ -401,7 +401,7 @@ fn contact_storage_quadratic() {
 }
 
 /// The first NURBS span lies on the plane. Its right endpoint is
-/// absorbed into [2,3]. A transverse crossing survives at u=9/2.
+/// absorbed into `[2,3]`. A transverse crossing survives at u=9/2.
 /// Check refusal in span collection, sorting and final assembly.
 #[test]
 fn contact_storage_plane_components() {

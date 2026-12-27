@@ -1517,7 +1517,7 @@ mod tests {
         }
     }
 
-    /// Map local cuts back to 9/4 and 13/4 in the NURBS knot interval [2,4].
+    /// Map local cuts back to 9/4 and 13/4 in the NURBS knot interval `[2,4]`.
     #[test]
     fn parameter_retaining_trim_maps_nurbs_spans_to_the_public_domain() {
         let region = native_region(vec![rectangle(0, 0, 4, 4)], Vec::new());

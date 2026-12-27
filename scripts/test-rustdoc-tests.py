@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -10,7 +11,54 @@ from check_rustdoc_tests import libtest_names, test_coverage
 
 
 class IntegrationSummaries(unittest.TestCase):
-    """Guard crate documentation when Cargo builds an empty feature-gated harness."""
+    """Check doc comments omitted from ordinary library inventories."""
+
+    def test_numeric_brackets_in_doc_comments(self):
+        """Catch accidental Rust paths in intervals, knot lists and matrix indices.
+
+        Rustdoc omits registered tests even with cfg(test). Render each
+        candidate comment block on its own item, so Markdown handles code
+        spans, escapes and explicit links. Ordinary item paths cannot be
+        resolved outside their crate and are checked in the real builds.
+        """
+        root = Path(__file__).resolve().parents[1]
+        paths = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "*.rs"], cwd=root, text=True,
+        ).split("\0")
+        blocks = re.compile(r"(?m)(?:^[ \t]*//(?:!|/(?!/))[^\n]*\n)+")
+        numeric = re.compile(r"\[\d+,")
+        lines = ["/// A bare interval [2,3].", "pub fn broken() {}",
+                 "/// A span `[2,3]` and a [2,3](#valid) link.", "pub fn valid() {}"]
+        locations = {1: "control", 3: "valid"}
+        for name in filter(None, paths):
+            source = (root / name).read_text(encoding="utf-8")
+            if not numeric.search(source):
+                continue
+            for block in blocks.finditer(source + "\n"):
+                if not numeric.search(block[0]):
+                    continue
+                start = source.count("\n", 0, block.start()) + 1
+                for offset, line in enumerate(block[0].splitlines()):
+                    lines.append("///" + line.lstrip()[3:])
+                    locations[len(lines)] = f"{name}:{start + offset}"
+                lines.append(f"pub fn example_{len(lines)}() {{}}")
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                ["rustdoc", "--edition=2024", "--crate-name", "notation",
+                 "--error-format=json", "-W", "rustdoc::broken_intra_doc_links",
+                 "-o", directory, "-"],
+                input="\n".join(lines), text=True, capture_output=True, check=True,
+            )
+        broken = []
+        for message in map(json.loads, result.stderr.splitlines()):
+            if (message.get("code") or {}).get("code") != "rustdoc::broken_intra_doc_links":
+                continue
+            if re.search(r"unresolved link to `\d+,", message["message"]):
+                span = next(s for s in message["spans"] if s["is_primary"])
+                broken.append(locations[span["line_start"]])
+        self.assertIn("control", broken, "rustdoc did not diagnose the bare interval")
+        broken.remove("control")
+        self.assertFalse(broken, "quote mathematical brackets with backticks in " + ", ".join(broken))
 
     def test_summary_precedes_crate_gate(self):
         """Rustdoc drops inner comments following a false crate-level cfg."""

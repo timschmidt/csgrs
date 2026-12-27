@@ -623,7 +623,7 @@ fn assert_pi_ratio(entry: &Real, [a, b]: [i64; 2], [c, d]: [i64; 2]) {
 
 /// Checks X·right = left on exact rational affine and projective cases.
 ///
-/// For symbolic division, Cramer's rule gives X[0,0] by replacing the
+/// For symbolic division, Cramer's rule gives `X[0,0]` by replacing the
 /// divisor's first row with the dividend's first row and taking the ratio
 /// of determinants. The integer coefficients below come from expansion
 /// along that row. Both checked solves decline unresolved symbolic pivots.
@@ -1227,7 +1227,7 @@ fn projective_by_translated_scale(axis: usize) -> (Matrix4, Matrix4) {
 
 /// For h = 2⁻⁶⁰ the mean value theorem gives d = sin(1) − sin(1+h)
 /// between −h and −h/2. The bottom row of X in X·right = left has
-/// X[3,axis] = 1/d and X[3,3] = −(axis+2)/d after two unit corrections.
+/// `X[3,axis]` = 1/d and `X[3,3]` = −(axis+2)/d after two unit corrections.
 /// Use fresh inputs so a successful call cannot prime the next overload.
 #[test]
 fn translated_scale_division_resolves_each_axis_in_all_ownership_forms() {

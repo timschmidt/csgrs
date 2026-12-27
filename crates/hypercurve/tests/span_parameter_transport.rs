@@ -7,7 +7,7 @@ mod test_macros;
 use hypercurve::{Curve2, CurveParameter2, Point2};
 use hyperreal::Real;
 
-/// Map each self-overlap endpoint into the original [2,5] knot chart in both traversals and reject an invalid span index.
+/// Map each self-overlap endpoint into the original `[2,5]` knot chart in both traversals and reject an invalid span index.
 #[test]
 fn overlap_parameters_use_the_original_nonunit_nurbs_chart() {
     let curve = Curve2::try_nurbs(

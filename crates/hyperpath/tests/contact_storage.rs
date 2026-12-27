@@ -77,7 +77,7 @@ fn refuse_after<T>(layout: Layout, skip: usize, run: impl FnOnce() -> T) -> T {
 /// Both policies must use certified topology even after a failed attempt.
 const POLICIES: [PredicatePolicy; 2] = [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512];
 
-/// The sole root of 2t³−1 in [0,1] requires one solver selection and
+/// The sole root of 2t³−1 in `[0,1]` requires one solver selection and
 /// one retained visit. Refusing the variable or constraint table,
 /// the root list or the mapped visit must preserve the failure.
 #[test]

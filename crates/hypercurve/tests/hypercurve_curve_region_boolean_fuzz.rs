@@ -1289,7 +1289,7 @@ fn retired_exact_curve_region_boolean_failures_remain_in_the_corpus() {
 }
 
 /// Rebuild the overlapping horizontal edges of the retired rectangle pair in
-/// two independently elevated Bernstein bases. Their common image is [20,28],
+/// two independently elevated Bernstein bases. Their common image is `[20,28]`,
 /// traversed by x=20+8t and x=28−9u in opposite directions.
 #[test]
 fn independently_elevated_edges_keep_the_exact_overlap_correspondence() {

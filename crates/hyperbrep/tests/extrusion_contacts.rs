@@ -252,7 +252,7 @@ fn cubic_contact_is_a_selected_root_that_splits_and_replays() {
     );
 }
 
-/// Two quadratic spans on the x axis (knots [2,2,2,3,4,4,4], controls at
+/// Two quadratic spans on the x axis (knots `[2,2,2,3,4,4,4]`, controls at
 /// x = -2, -1, 1, 2) give x = 2u - 6. The strip x = 1 swept along z meets it
 /// at u = 7/2 in the original knot chart.
 #[test]

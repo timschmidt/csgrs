@@ -501,7 +501,7 @@ fn distinct_field_equality_preserves_projection_exhaustion() {
 }
 
 /// Over a shared base, positive roots sqrt(2)/2^1100 and sqrt(3)/2^1100
-/// still share the first 1023 bisections of [0,1]. Their order is decidable.
+/// still share the first 1023 bisections of `[0,1]`. Their order is decidable.
 #[test]
 fn shared_base_orders_distinct_roots_beyond_the_projection_schedule() {
     let outcome =
@@ -666,6 +666,7 @@ fn selected_fiber_charts_preserve_qualified_source() {
             fraction(1, 4),
             attempt,
         )
+        .unwrap()
     })
     .value;
     let complement = resolve_certified_value(&policy, |_| source.unit_complement().unwrap()).value;
@@ -1081,5 +1082,46 @@ fn selected_chart_storage() {
             );
         });
         assert_eq!(retry.certainty, crate::CurveCertainty::Certified);
+    }
+}
+
+/// Both a scalar and an isolated root need a complete incidence row
+/// over the selected base. A refusal leaves no reusable selection.
+/// Retry and compare the original values on the retained fibers.
+#[test]
+fn selected_incidence_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let base = selected_base();
+        let half = fraction(1, 2);
+        for (input, width, expected) in [
+            (
+                BezierParameter2::Exact(half.clone()),
+                2,
+                std::cmp::Ordering::Equal,
+            ),
+            (
+                BezierParameter2::Algebraic(base.clone()),
+                3,
+                std::cmp::Ordering::Greater,
+            ),
+        ] {
+            let run = || {
+                BezierAlgebraicSelectedFiberAuthority2::from_bezier_parameter(
+                    base.clone(),
+                    input.clone(),
+                    &policy,
+                )
+            };
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(width, 0, run),
+                Err(CurveError::StorageUnavailable)
+            ));
+            let retry = run().unwrap();
+            assert_eq!(
+                retry.order_to_real(&half, &policy).unwrap(),
+                Classification::Decided(expected)
+            );
+        }
     }
 }

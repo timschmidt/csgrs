@@ -1380,8 +1380,8 @@ impl BezierAnalyticParallelPoint2 {
             Axis2::Y => &target.y_numerator,
         };
         let equation = bivariate_subtract(
-            &bivariate_outer_product(&point.weight, target_axis),
-            &bivariate_outer_product(point_axis, &target.weight),
+            &bivariate_outer_product(&point.weight, target_axis)?,
+            &bivariate_outer_product(point_axis, &target.weight)?,
         );
         if equation
             .coefficients
@@ -2315,10 +2315,10 @@ impl BezierAnalyticParallelPoint2 {
             Axis2::Y => source.y_numerator,
         };
         let numerator = bivariate_subtract(
-            &bivariate_outer_product(weight, coordinate),
-            &bivariate_outer_product(coordinate, weight),
+            &bivariate_outer_product(weight, coordinate)?,
+            &bivariate_outer_product(coordinate, weight)?,
         );
-        let denominator = bivariate_outer_product(weight, weight);
+        let denominator = bivariate_outer_product(weight, weight)?;
         let (numerator_sign, denominator_sign) = policy.strict_predicate_pass(|| {
             Ok::<_, CurveError>((
                 selected.predicate_sign(&numerator, policy)?,
@@ -2477,7 +2477,7 @@ impl BezierAnalyticParallelPoint2 {
             // exact predicate proves that this rational chart is finite at the
             // selected root. APPROXIMATE_512 remains terminal equality policy,
             // never construction evidence.
-            let denominator_predicate = bivariate_outer_product(&[Real::one()], weight);
+            let denominator_predicate = bivariate_outer_product(&[Real::one()], weight)?;
             let denominator_nonzero = match policy.strict_predicate_pass(|| {
                 parameter.predicate_sign(&denominator_predicate, policy)
             })? {
@@ -2530,7 +2530,7 @@ impl BezierAnalyticParallelPoint2 {
                     );
                     let speed_positive = match policy.strict_predicate_pass(|| {
                         parameter.predicate_sign(
-                            &bivariate_outer_product(&[Real::one()], &speed_squared),
+                            &bivariate_outer_product(&[Real::one()], &speed_squared)?,
                             policy,
                         )
                     })? {
@@ -2561,7 +2561,7 @@ impl BezierAnalyticParallelPoint2 {
                             polynomial_square_root(&speed_squared, policy)
                         })?;
                         if let Some(speed) = decided!(optional_specialization(speed), Ok) {
-                            let speed_predicate = bivariate_outer_product(&[Real::one()], &speed);
+                            let speed_predicate = bivariate_outer_product(&[Real::one()], &speed)?;
                             let speed = match policy.strict_predicate_pass(|| {
                                 parameter.predicate_sign(&speed_predicate, policy)
                             })? {
@@ -3166,7 +3166,10 @@ impl BezierAnalyticParallelPoint2 {
                 signed_coefficients_at_parameter(polynomial, parameter, policy)
             }
             BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => parameter
-                .predicate_sign(&bivariate_outer_product(&[Real::one()], polynomial), policy),
+                .predicate_sign(
+                    &bivariate_outer_product(&[Real::one()], polynomial)?,
+                    policy,
+                ),
             BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) => {
                 parameter.polynomial_sign(polynomial, policy)
             }

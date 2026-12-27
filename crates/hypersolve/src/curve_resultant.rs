@@ -3529,7 +3529,10 @@ type ComponentConstructionError = (
 );
 
 /// Scale every power coefficient without changing the stored length.
-fn scale_exact_polynomial(polynomial: &[Real], scale: &Real) -> Result<Vec<Real>, TryReserveError> {
+pub(crate) fn scale_exact_polynomial(
+    polynomial: &[Real],
+    scale: &Real,
+) -> Result<Vec<Real>, TryReserveError> {
     let mut row = reserved_row(polynomial.len())?;
     row.extend(polynomial.iter().map(|c| c * scale));
     Ok(row)

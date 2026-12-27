@@ -2811,7 +2811,7 @@ fn axis_saturation_preserves_rootful_fibers_and_closed_boundaries() {
     );
 }
 
-/// The factor x−2 can be removed on [0,1] or the singleton {1}. A box containing its root or a
+/// The factor x−2 can be removed on `[0,1]` or the singleton {1}. A box containing its root or a
 /// reversed box yields no reduction.
 #[test]
 fn axis_saturation_uses_the_requested_exact_rectangle() {

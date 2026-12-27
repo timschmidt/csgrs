@@ -17,7 +17,7 @@ fn grid() -> SdfPreviewGrid {
     )
 }
 
-/// x(x−1) has two roots on [0,2] although only the first endpoint is zero.
+/// x(x−1) has two roots on `[0,2]` although only the first endpoint is zero.
 #[test]
 fn a_zero_endpoint_does_not_prove_uniqueness() {
     let field = Sdf::new(SdfExpr::x().mul_expr(SdfExpr::x().offset(1.into())));

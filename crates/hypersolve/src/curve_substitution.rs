@@ -203,7 +203,7 @@ pub enum BsplineKnotSpanSubstitutionStatus {
     Constructed,
     /// The control net or knot vector was empty.
     EmptyInput,
-    /// The requested degree is zero or exceeds the configured bounded package.
+    /// The degree is zero, incompatible with the control count or beyond the configured limit.
     InvalidDegree,
     /// The required knot count `control_count + degree + 1` overflows or differs from the supplied length.
     InvalidKnotVectorLength,
@@ -219,6 +219,9 @@ pub enum BsplineKnotSpanSubstitutionStatus {
     DivisionByZero,
     /// A blossom denominator sign remained undecided or exact knot division failed.
     DivisionFailed,
+    /// A table or coefficient row could not be reserved while expanding
+    /// the active basis in the original knot coordinate.
+    StorageUnavailable,
 }
 
 /// Exact report for converting one B-spline knot span to Bezier/power basis.

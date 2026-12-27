@@ -79,7 +79,7 @@ impl BezierAlgebraicChord2 {
         let component_sign = |coefficients: &[Real]| match &parameter {
             BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => parameter
                 .predicate_sign(
-                    &bivariate_outer_product(&[Real::one()], coefficients),
+                    &bivariate_outer_product(&[Real::one()], coefficients)?,
                     policy,
                 ),
             BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) => {
@@ -5042,8 +5042,8 @@ impl BezierAlgebraicChord2 {
         let [source_tangent_x, source_tangent_y] =
             rational_parametric_tangent_numerator(source_power);
         let tangent_cross = bivariate_subtract(
-            &bivariate_outer_product(&system.line_x, &source_tangent_y),
-            &bivariate_outer_product(&system.line_y, &source_tangent_x),
+            &bivariate_outer_product(&system.line_x, &source_tangent_y)?,
+            &bivariate_outer_product(&system.line_y, &source_tangent_x)?,
         );
         let mut contacts = Vec::with_capacity(
             candidates

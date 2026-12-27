@@ -2475,6 +2475,7 @@ pub(crate) fn exact_selected_fiber_parameter_for_test(
     policy: &CurveContext,
 ) -> BezierAlgebraicSelectedFiberParameter2 {
     BezierAlgebraicSelectedFiberAuthority2::exact_parameter(retained_parameter, value, policy)
+        .unwrap()
 }
 
 /// Isolate `α⁹ = retained_constant` on `[0,1]`, then require one strict unit root of
@@ -4858,7 +4859,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointParameterRef2<'_> {
                 signed_coefficients_at_parameter(coefficients, parameter, policy)
             }
             Self::Selected(parameter) => parameter.predicate_sign(
-                &bivariate_outer_product(&[Real::one()], coefficients),
+                &bivariate_outer_product(&[Real::one()], coefficients)?,
                 policy,
             ),
         }
@@ -5777,24 +5778,24 @@ fn parametric_point_parameter_candidates(
     let unit_weight = [Real::one()];
     let source_weight = source.weight.unwrap_or(&unit_weight);
     let delta_x = bivariate_subtract(
-        &bivariate_outer_product(x, source_weight),
-        &bivariate_outer_product(weight, source.x_numerator),
+        &bivariate_outer_product(x, source_weight)?,
+        &bivariate_outer_product(weight, source.x_numerator)?,
     );
     let delta_y = bivariate_subtract(
-        &bivariate_outer_product(y, source_weight),
-        &bivariate_outer_product(weight, source.y_numerator),
+        &bivariate_outer_product(y, source_weight)?,
+        &bivariate_outer_product(weight, source.y_numerator)?,
     );
     if distance_sign == RealSign::Zero {
         return recover(&delta_x, &delta_y, None);
     }
     let differential = target.differential()?;
-    let tangent_x = bivariate_outer_product(&[Real::one()], &differential.tangent_x);
-    let tangent_y = bivariate_outer_product(&[Real::one()], &differential.tangent_y);
+    let tangent_x = bivariate_outer_product(&[Real::one()], &differential.tangent_x)?;
+    let tangent_y = bivariate_outer_product(&[Real::one()], &differential.tangent_y)?;
     let orthogonality = bivariate_add(
         &bivariate_multiply(&delta_x, &tangent_x),
         &bivariate_multiply(&delta_y, &tangent_y),
     );
-    let common_weight = bivariate_outer_product(weight, source_weight);
+    let common_weight = bivariate_outer_product(weight, source_weight)?;
     let distance_squared = target.distance() * target.distance();
     let distance_relation = bivariate_subtract(
         &bivariate_add(
@@ -5813,7 +5814,7 @@ fn parametric_point_parameter_candidates(
     let orientation = if source.weight.is_some() {
         bivariate_multiply(
             &orientation,
-            &bivariate_outer_product(&[Real::one()], source_weight),
+            &bivariate_outer_product(&[Real::one()], source_weight)?,
         )
     } else {
         orientation
@@ -7705,8 +7706,8 @@ fn signed_algebraic_point_linear_difference(
     let first_numerator = algebraic_point_linear_numerator(first, x_factor, y_factor);
     let second_numerator = algebraic_point_linear_numerator(second, x_factor, y_factor);
     let difference = bivariate_subtract(
-        &bivariate_outer_product(&first_numerator, second_denominator),
-        &bivariate_outer_product(first_denominator, &second_numerator),
+        &bivariate_outer_product(&first_numerator, second_denominator)?,
+        &bivariate_outer_product(first_denominator, &second_numerator)?,
     );
     Ok(crate::policy::classification_after_work(
         selected_bivariate_parameter_pair_sign(&difference, first, second, policy)?.map(|sign| {
@@ -9567,20 +9568,20 @@ fn algebraic_point_oriented_line_side_distinct_fields(
     let (end_x, end_y, end_denominator) = end.coordinate_polynomials();
     let (point_x, point_y, point_denominator) = point.coordinate_polynomials();
     let line_x = bivariate_subtract(
-        &bivariate_outer_product(start_denominator, end_x),
-        &bivariate_outer_product(start_x, end_denominator),
+        &bivariate_outer_product(start_denominator, end_x)?,
+        &bivariate_outer_product(start_x, end_denominator)?,
     );
     let line_y = bivariate_subtract(
-        &bivariate_outer_product(start_denominator, end_y),
-        &bivariate_outer_product(start_y, end_denominator),
+        &bivariate_outer_product(start_denominator, end_y)?,
+        &bivariate_outer_product(start_y, end_denominator)?,
     );
     let point_delta_x = bivariate_subtract(
-        &bivariate_outer_product(start_denominator, point_x),
-        &bivariate_outer_product(start_x, point_denominator),
+        &bivariate_outer_product(start_denominator, point_x)?,
+        &bivariate_outer_product(start_x, point_denominator)?,
     );
     let point_delta_y = bivariate_subtract(
-        &bivariate_outer_product(start_denominator, point_y),
-        &bivariate_outer_product(start_y, point_denominator),
+        &bivariate_outer_product(start_denominator, point_y)?,
+        &bivariate_outer_product(start_y, point_denominator)?,
     );
     let Some(determinant) =
         TrivariatePolynomial::ab_ac_determinant(&line_x, &point_delta_y, &line_y, &point_delta_x)
@@ -9626,12 +9627,12 @@ fn algebraic_point_oriented_line_side(
         &polynomial_multiply(start_y, end_denominator),
     );
     let point_delta_x = bivariate_subtract(
-        &bivariate_outer_product(start_denominator, point_x),
-        &bivariate_outer_product(start_x, point_denominator),
+        &bivariate_outer_product(start_denominator, point_x)?,
+        &bivariate_outer_product(start_x, point_denominator)?,
     );
     let point_delta_y = bivariate_subtract(
-        &bivariate_outer_product(start_denominator, point_y),
-        &bivariate_outer_product(start_y, point_denominator),
+        &bivariate_outer_product(start_denominator, point_y)?,
+        &bivariate_outer_product(start_y, point_denominator)?,
     );
     let determinant = bivariate_subtract(
         &bivariate_multiply_first_parameter(&point_delta_y, &line_x),
@@ -9657,14 +9658,14 @@ fn algebraic_point_circle_residual_sign(
     let (center_x, center_y, center_denominator) = center.coordinate_polynomials();
     let (point_x, point_y, point_denominator) = point.coordinate_polynomials();
     let delta_x = bivariate_subtract(
-        &bivariate_outer_product(center_denominator, point_x),
-        &bivariate_outer_product(center_x, point_denominator),
+        &bivariate_outer_product(center_denominator, point_x)?,
+        &bivariate_outer_product(center_x, point_denominator)?,
     );
     let delta_y = bivariate_subtract(
-        &bivariate_outer_product(center_denominator, point_y),
-        &bivariate_outer_product(center_y, point_denominator),
+        &bivariate_outer_product(center_denominator, point_y)?,
+        &bivariate_outer_product(center_y, point_denominator)?,
     );
-    let common_denominator = bivariate_outer_product(center_denominator, point_denominator);
+    let common_denominator = bivariate_outer_product(center_denominator, point_denominator)?;
     let residual = bivariate_subtract(
         &bivariate_add(
             &bivariate_multiply(&delta_x, &delta_x),
@@ -14032,8 +14033,8 @@ impl BezierParallelPointQuery2<'_> {
         );
         // `source_term = qW*W*f·(P-query)`.
         let source_term = bivariate_subtract(
-            &bivariate_outer_product(query_weight, &source_linear),
-            &bivariate_outer_product(&query_linear, &weight),
+            &bivariate_outer_product(query_weight, &source_linear)?,
+            &bivariate_outer_product(&query_linear, &weight)?,
         );
         if real_sign(self.parallel.distance(), &CurveContext::STRICT) == Some(RealSign::Zero) {
             return Ok(BezierParallelAlgebraicIncidenceSystem2 {
@@ -14055,7 +14056,7 @@ impl BezierParallelPointQuery2<'_> {
             bivariate_outer_product(
                 query_weight,
                 &polynomial_multiply(&weight, &normal_projection),
-            ),
+            )?,
             self.parallel.distance(),
         );
         let speed_squared = bivariate_outer_product(
@@ -14064,7 +14065,7 @@ impl BezierParallelPointQuery2<'_> {
                 &polynomial_multiply(tangent_x, tangent_x),
                 &polynomial_multiply(tangent_y, tangent_y),
             ),
-        );
+        )?;
         let incidence = bivariate_subtract(
             &bivariate_multiply(&normal_term, &normal_term),
             &bivariate_multiply(
@@ -16148,7 +16149,7 @@ fn algebraic_selected_square_root_polynomial_is_identically_zero(
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
     let speed = bivariate_specialize_second(radicand, &Real::zero());
-    if *radicand != bivariate_outer_product(&speed, &[Real::one()]) {
+    if *radicand != bivariate_outer_product(&speed, &[Real::one()])? {
         return Err(CurveError::Topology(
             "a selected-center speed unexpectedly depended on the target parameter".into(),
         ));

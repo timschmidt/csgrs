@@ -567,7 +567,8 @@ fn selected_overlap_rejects_other_parameter_outside_the_cell() {
                 .clone(),
             Real::from(2),
             &policy,
-        );
+        )
+        .unwrap();
         assert!(matches!(
             overlap.cusp_parameter_for_other(&exterior, &policy),
             Err(CurveError::InvalidCurveParameter)
@@ -595,7 +596,8 @@ fn selected_overlap_refusal_is_retryable() {
                 .clone(),
             r!(1 / 2),
             &policy,
-        );
+        )
+        .unwrap();
         for parameter in [
             overlap.other_start_parameter(),
             middle,

@@ -237,7 +237,7 @@ fn control_storage_patch_split() {
 }
 
 /// Each quadratic span has unit weights. Inserting the simple interior
-/// knot gives shared x=3, with the original [2,4] and [4,6] charts.
+/// knot gives shared x=3, with the original `[2,4]` and `[4,6]` charts.
 /// A refusal while decomposing must stay distinct from an absent family.
 #[test]
 fn control_storage_spans() {
@@ -346,7 +346,7 @@ fn control_storage_line_projection() {
 
 /// In the skew basis (1,0,0), (1,2,-1) the profile has planar
 /// coordinates (0,x). Lifting in either traversal keeps every weight.
-/// A negative affine map sends spline knots [2,6] to [3,11] and
+/// A negative affine map sends spline knots `[2,6]` to `[3,11]` and
 /// reverses the two endpoints. Bézier children keep the unit chart.
 #[test]
 fn control_storage_plane_round_trip() {

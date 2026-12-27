@@ -718,7 +718,7 @@ fn sturm_integer_refusal_stops_before_field_fallback() {
     );
 }
 
-/// √2−3x+x² decreases strictly from positive to negative on [0,1].
+/// √2−3x+x² decreases strictly from positive to negative on `[0,1]`.
 /// A refused field row is distinct from uncertainty about the radical.
 #[test]
 fn sturm_field_and_taylor_rows_retry() {
@@ -6049,5 +6049,114 @@ mod chart_storage {
         };
         drop(run());
         check_quotient_dispatch(run, 0, 1398, 11);
+    }
+}
+
+/// The quartic span on `[2,3]` has first and last basis functions
+/// (3−u)⁴ and (u−2)⁴. Each of the four left terms uses a product
+/// and a scale. The four right terms also need a sum. None of the
+/// twenty degree-four rows may disappear on allocation failure.
+#[test]
+fn spline_basis_storage() {
+    use hypersolve::BsplineKnotSpanSubstitutionStatus as Status;
+    use hypersolve::curve_substitution::bspline_span_basis_power_basis;
+    let knots = ints(&[2, 2, 2, 2, 2, 3, 3, 3, 3, 3]);
+    let run = || bspline_span_basis_power_basis(&knots, 4, 4, -512);
+    assert_eq!(
+        refuse_row::<Vec<Real>, _>(5, run),
+        Err(Status::StorageUnavailable)
+    );
+    for skip in 0..20 {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(5, skip, run),
+            Err(Status::StorageUnavailable)
+        );
+    }
+    let rows = run().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0], ints(&[81, -108, 54, -12, 1]));
+    assert_eq!(rows[4], ints(&[16, -32, 24, -8, 1]));
+    for power in 0..5 {
+        assert_eq!(
+            rows.iter().fold(Real::zero(), |s, row| s + &row[power]),
+            Real::from(i32::from(power == 0))
+        );
+    }
+    assert_eq!(
+        bspline_span_basis_power_basis(&knots, usize::MAX, 4, -512),
+        Err(Status::InvalidDegree)
+    );
+}
+
+/// The two separable constructors retain the full rectangle, including
+/// trailing zeros. A refused final row must also prevent the publication
+/// of a cleared difference, even when both separable products cancel.
+#[test]
+fn separable_product_storage() {
+    use hypersolve::bivariate_arithmetic::{
+        bivariate_outer_product, bivariate_parameter_difference, bivariate_tensor_product,
+        polynomial_add_scaled,
+    };
+    let a = ints(&[2, -1, 0, 1, 0]);
+    let b = ints(&[3, 0, -2, 1, 0, 4, 0]);
+    for product in [bivariate_outer_product, bivariate_tensor_product] {
+        let run = || product(&a, &b);
+        assert!(refuse_row::<Vec<Real>, _>(5, run).is_err());
+        for skip in 0..5 {
+            assert!(refuse_matching_row::<Real, _>(7, skip, run).is_err());
+        }
+        let rows = run().unwrap().coefficients;
+        assert_eq!(rows.len(), 5);
+        for (r, i) in rows.iter().zip([2, -1, 0, 1, 0]) {
+            assert_eq!(
+                r.as_slice(),
+                [3, 0, -2, 1, 0, 4, 0].map(|j| Real::from(i * j))
+            );
+        }
+        assert_eq!(
+            product(&a, &[]).unwrap().coefficients,
+            vec![Vec::<Real>::new(); 5]
+        );
+        assert!(product(&[], &b).unwrap().coefficients.is_empty());
+    }
+    let difference = || bivariate_parameter_difference(&a, &b, &a, &b);
+    for table in 0..3 {
+        assert!(refuse_matching_row::<Vec<Real>, _>(5, table, difference).is_err());
+        assert!(refuse_matching_row::<Real, _>(7, 5 * table + 4, difference).is_err());
+    }
+    assert_eq!(
+        difference().unwrap().coefficients,
+        vec![vec![Real::zero(); 7]; 5]
+    );
+    let add = || polynomial_add_scaled(&a, &b, &Real::from(-2));
+    for skip in 0..2 {
+        assert!(refuse_matching_row::<Real, _>(7, skip, add).is_err());
+    }
+    assert_eq!(add().unwrap(), ints(&[-4, -1, 4, -1, 0, -8, 0]));
+    assert_eq!(polynomial_add_scaled(&b, &a, &Real::zero()).unwrap(), b);
+}
+
+/// Products used in angle projection write their coefficients directly.
+/// A difference uses three grid seeds. Equal terms produce additional
+/// zeros at both diagonal entries for swapped axes, or at all six
+/// entries for matching products.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn separable_product_dispatch() {
+    use hypersolve::bivariate_arithmetic::{
+        bivariate_outer_product, bivariate_parameter_difference, bivariate_tensor_product,
+    };
+    let a = ints(&[2, 3, 5]);
+    let b = ints(&[7, 11]);
+    check_quotient_dispatch(|| bivariate_tensor_product(&a, &b).unwrap(), 0, 0, 0);
+    check_quotient_dispatch(|| bivariate_outer_product(&a, &b).unwrap(), 0, 1, 0);
+    let c = ints(&[17, 19]);
+    for (left, right, zeros) in [(&c, &a, 3), (&b, &a, 5), (&a, &b, 9)] {
+        check_quotient_dispatch(
+            || bivariate_parameter_difference(&a, &b, left, right).unwrap(),
+            0,
+            zeros,
+            0,
+        );
     }
 }

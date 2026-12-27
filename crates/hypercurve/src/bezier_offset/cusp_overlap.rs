@@ -198,6 +198,7 @@ pub(super) fn bivariate_sign_at_cusp_and_region_parameter(
 /// permit this projection. Specialize the diameter at that value, clear
 /// any speed radical and check the resulting roots against the original
 /// map. Cache a completed answer, including absence, under its policy.
+/// Failure to reserve a separable product leaves the scalar cache unchanged.
 pub(super) fn rational_mapped_cusp_scalar_value(
     map: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
     contact: &BezierAlgebraicCuspSemicircleRationalMapContact2,
@@ -257,8 +258,8 @@ pub(super) fn rational_mapped_cusp_scalar_value(
         BezierAlgebraicCuspSemicircleRationalDiameter2::Rational(diameter) => {
             let diameter = bivariate_specialize_second(diameter, &represented_other_parameter);
             bivariate_subtract(
-                &bivariate_tensor_product(&diameter, &denominator),
-                &bivariate_tensor_product(&radius_squared_denominator, &radial),
+                &bivariate_tensor_product(&diameter, &denominator)?,
+                &bivariate_tensor_product(&radius_squared_denominator, &radial)?,
             )
         }
         BezierAlgebraicCuspSemicircleRationalDiameter2::ParallelNormal {
@@ -272,14 +273,14 @@ pub(super) fn rational_mapped_cusp_scalar_value(
             let speed_squared =
                 bivariate_specialize_second(speed_squared, &represented_other_parameter);
             let rational = bivariate_subtract(
-                &bivariate_tensor_product(&diameter_rational, &denominator),
-                &bivariate_tensor_product(&radius_squared_denominator, &radial),
+                &bivariate_tensor_product(&diameter_rational, &denominator)?,
+                &bivariate_tensor_product(&radius_squared_denominator, &radial)?,
             );
-            let radical = bivariate_tensor_product(&diameter_radical, &denominator);
+            let radical = bivariate_tensor_product(&diameter_radical, &denominator)?;
             bivariate_subtract(
                 &bivariate_multiply(
                     &bivariate_multiply(&rational, &rational),
-                    &bivariate_tensor_product(&speed_squared, &[Real::one()]),
+                    &bivariate_tensor_product(&speed_squared, &[Real::one()])?,
                 ),
                 &bivariate_multiply(&radical, &radical),
             )
@@ -303,6 +304,7 @@ pub(super) fn rational_mapped_cusp_scalar_value(
 /// checking projected candidates against the unsquared order predicate.
 /// Other frame systems keep their mapped cuts. A cached terminal result
 /// still requires permission in the current operation.
+/// A refused incidence product cannot be cached as an absent parameter.
 pub(super) fn parallel_mapped_cusp_scalar_value(
     map: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
     contact: &BezierAlgebraicCuspSemicircleParallelContact2,
@@ -344,17 +346,17 @@ pub(super) fn parallel_mapped_cusp_scalar_value(
     let speed_squared = bivariate_specialize_second(speed_squared, &other_parameter);
     let denominator = [Real::one(), Real::from(-2_i8), Real::from(2_i8)];
     let rational = bivariate_subtract(
-        &bivariate_tensor_product(&diameter_rational, &denominator),
+        &bivariate_tensor_product(&diameter_rational, &denominator)?,
         &bivariate_tensor_product(
             &radius_squared_denominator,
             &[Real::one(), Real::from(-2_i8)],
-        ),
+        )?,
     );
-    let radical = bivariate_tensor_product(&diameter_radical, &denominator);
+    let radical = bivariate_tensor_product(&diameter_radical, &denominator)?;
     let incidence = bivariate_subtract(
         &bivariate_multiply(
             &bivariate_multiply(&rational, &rational),
-            &bivariate_tensor_product(&speed_squared, &[Real::one()]),
+            &bivariate_tensor_product(&speed_squared, &[Real::one()])?,
         ),
         &bivariate_multiply(&radical, &radical),
     );
@@ -1383,8 +1385,8 @@ pub(super) fn mapped_circle_tangent_parameter_candidates(
 ) -> CurveResult<Classification<Vec<CurveParameter2>>> {
     decided!(decided_after_work(()), Ok);
     let incidence = bivariate_subtract(
-        &bivariate_outer_product(&source_tangent[0], &target_tangent[1]),
-        &bivariate_outer_product(&source_tangent[1], &target_tangent[0]),
+        &bivariate_outer_product(&source_tangent[0], &target_tangent[1])?,
+        &bivariate_outer_product(&source_tangent[1], &target_tangent[0])?,
     );
     let candidates = match source_parameter {
         BezierAlgebraicCuspSemicircleMappedPointParameterRef2::Ordinary(parameter) => {

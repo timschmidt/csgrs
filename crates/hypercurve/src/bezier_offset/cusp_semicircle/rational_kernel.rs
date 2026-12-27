@@ -69,43 +69,43 @@ impl BezierAlgebraicCuspSemicircle2 {
         );
         let radial_alignment = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_subtract(
-                &bivariate_outer_product(&delta_y, &other_delta_x),
-                &bivariate_outer_product(&delta_x, &other_delta_y),
+                &bivariate_outer_product(&delta_y, &other_delta_x)?,
+                &bivariate_outer_product(&delta_x, &other_delta_y)?,
             ),
             radical: bivariate_scale(
                 bivariate_add(
                     &bivariate_outer_product(
                         &polynomial_multiply(source_weight, &differential.tangent_x),
                         &other_delta_x,
-                    ),
+                    )?,
                     &bivariate_outer_product(
                         &polynomial_multiply(source_weight, &differential.tangent_y),
                         &other_delta_y,
-                    ),
+                    )?,
                 ),
                 frame.center_support.distance(),
             ),
         };
         let radial_dot = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_add(
-                &bivariate_outer_product(&delta_x, &other_delta_x),
-                &bivariate_outer_product(&delta_y, &other_delta_y),
+                &bivariate_outer_product(&delta_x, &other_delta_x)?,
+                &bivariate_outer_product(&delta_y, &other_delta_y)?,
             ),
             radical: bivariate_scale(
                 bivariate_subtract(
                     &bivariate_outer_product(
                         &polynomial_multiply(source_weight, &differential.tangent_x),
                         &other_delta_y,
-                    ),
+                    )?,
                     &bivariate_outer_product(
                         &polynomial_multiply(source_weight, &differential.tangent_y),
                         &other_delta_x,
-                    ),
+                    )?,
                 ),
                 frame.center_support.distance(),
             ),
         };
-        let speed_squared = bivariate_outer_product(&speed_squared, &unit);
+        let speed_squared = bivariate_outer_product(&speed_squared, &unit)?;
         let incidence = bivariate_subtract(
             &bivariate_multiply(
                 &bivariate_multiply(&radial_alignment.rational, &radial_alignment.rational),
@@ -629,21 +629,23 @@ impl BezierAlgebraicCuspSemicircle2 {
             center_parameter.clone(),
             policy,
         );
-        let exact_boundary = |value: Real| Boundary {
-            parameter: BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
-                center_parameter.clone(),
-                value,
-                policy,
-            ),
-            represented_endpoint: true,
+        let exact_boundary = |value: Real| -> CurveResult<_> {
+            Ok(Boundary {
+                parameter: BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
+                    center_parameter.clone(),
+                    value,
+                    policy,
+                )?,
+                represented_endpoint: true,
+            })
         };
         let mut boundaries = Vec::with_capacity(roots.len() + 2);
-        boundaries.push(exact_boundary(lower.clone()));
+        boundaries.push(exact_boundary(lower.clone())?);
         boundaries.extend(roots.into_iter().map(|root| Boundary {
             parameter: authority.parameter(root),
             represented_endpoint: false,
         }));
-        boundaries.push(exact_boundary(upper.clone()));
+        boundaries.push(exact_boundary(upper.clone())?);
         for index in 1..boundaries.len() {
             let mut cursor = index;
             while cursor > 0 {

@@ -366,7 +366,7 @@ fn collinear_orientation() {
     }
 }
 
-/// On [2,3] the regular interior of x=(t−2)² traverses [0,1]
+/// On `[2,3]` the regular interior of x=(t−2)² traverses `[0,1]`
 /// eastward. Its unit left offset is the segment at y=1.
 /// The strict direction proof must allow a qualified finite clip.
 #[test]

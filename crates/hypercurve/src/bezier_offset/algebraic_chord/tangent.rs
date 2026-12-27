@@ -433,12 +433,12 @@ impl BezierAlgebraicChord2 {
                 second_parameter.as_bezier_parameter(),
             ) {
                 let cross = bivariate_subtract(
-                    &bivariate_outer_product(first_x, second_y),
-                    &bivariate_outer_product(first_y, second_x),
+                    &bivariate_outer_product(first_x, second_y)?,
+                    &bivariate_outer_product(first_y, second_x)?,
                 );
                 let dot = bivariate_add(
-                    &bivariate_outer_product(first_x, second_x),
-                    &bivariate_outer_product(first_y, second_y),
+                    &bivariate_outer_product(first_x, second_x)?,
+                    &bivariate_outer_product(first_y, second_y)?,
                 );
                 signed_bivariate_at_parameter_pair(
                     &bivariate_add(

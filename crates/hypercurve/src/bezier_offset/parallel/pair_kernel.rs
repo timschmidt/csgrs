@@ -1154,7 +1154,7 @@ impl BezierParallel2 {
                 rational_pair_defined_selector(
                     source.weight.unwrap_or(&unit_weight),
                     &other_power.weight,
-                ),
+                )?,
             )
         } else {
             let differential = match regularized_differential.as_ref() {
@@ -1166,7 +1166,7 @@ impl BezierParallel2 {
                 differential,
                 self.distance(),
                 other_power,
-            );
+            )?;
             (
                 [orthogonality, distance],
                 parallel_rational_component_branch(
@@ -1175,7 +1175,7 @@ impl BezierParallel2 {
                     self.distance(),
                     other_power,
                     distance_sign,
-                ),
+                )?,
             )
         };
         if off_diagonal {

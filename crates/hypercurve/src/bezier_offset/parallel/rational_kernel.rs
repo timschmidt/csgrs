@@ -164,7 +164,7 @@ impl BezierParallel2 {
             differential,
             self.distance(),
             other_power,
-        );
+        )?;
         let equations = [orthogonality, distance_relation];
         for parameter in [
             CurveResultantParameter::First,
@@ -223,7 +223,7 @@ impl BezierParallel2 {
                     self.distance(),
                     other_power,
                     distance_sign,
-                );
+                )?;
                 let config = CurveIntersectionResultantConfig {
                     min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
                     max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
@@ -301,7 +301,7 @@ impl BezierParallel2 {
                 self.distance(),
                 other_power,
                 distance_sign,
-            );
+            )?;
             let config = CurveIntersectionResultantConfig {
                 min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
                 max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
@@ -442,21 +442,21 @@ impl BezierParallel2 {
             None => self.differential()?,
         };
         let tangent_cross = bivariate_subtract(
-            &bivariate_outer_product(&differential.tangent_x, &conic_tangent_y),
-            &bivariate_outer_product(&differential.tangent_y, &conic_tangent_x),
+            &bivariate_outer_product(&differential.tangent_x, &conic_tangent_y)?,
+            &bivariate_outer_product(&differential.tangent_y, &conic_tangent_x)?,
         );
         let tangent_dot = bivariate_add(
-            &bivariate_outer_product(&differential.tangent_x, &conic_tangent_x),
-            &bivariate_outer_product(&differential.tangent_y, &conic_tangent_y),
+            &bivariate_outer_product(&differential.tangent_x, &conic_tangent_x)?,
+            &bivariate_outer_product(&differential.tangent_y, &conic_tangent_y)?,
         );
         let (orthogonality, distance_relation) = parallel_rational_intersection_equations(
             &source,
             differential,
             self.distance(),
             conic_power,
-        );
+        )?;
         let selected_branch =
-            parallel_rational_selected_branch(&source, differential, self.distance(), conic_power);
+            parallel_rational_selected_branch(&source, differential, self.distance(), conic_power)?;
         let mut parameter_maps =
             parameter_map_coefficients
                 .each_ref()
@@ -906,22 +906,25 @@ impl BezierParallel2 {
         let other_power = other.homogeneous_power_basis()?;
         let [other_tangent_x, other_tangent_y] = rational_parametric_tangent_numerator(other_power);
         let tangent_cross = bivariate_subtract(
-            &bivariate_outer_product(&differential.tangent_x, &other_tangent_y),
-            &bivariate_outer_product(&differential.tangent_y, &other_tangent_x),
+            &bivariate_outer_product(&differential.tangent_x, &other_tangent_y)?,
+            &bivariate_outer_product(&differential.tangent_y, &other_tangent_x)?,
         );
         let tangent_dot = bivariate_add(
-            &bivariate_outer_product(&differential.tangent_x, &other_tangent_x),
-            &bivariate_outer_product(&differential.tangent_y, &other_tangent_y),
+            &bivariate_outer_product(&differential.tangent_x, &other_tangent_x)?,
+            &bivariate_outer_product(&differential.tangent_y, &other_tangent_y)?,
         );
-        let [orthogonality, distance_relation] = replay_equations.unwrap_or_else(|| {
-            let (orthogonality, distance_relation) = parallel_rational_intersection_equations(
-                &source,
-                differential,
-                self.distance(),
-                other_power,
-            );
-            [orthogonality, distance_relation]
-        });
+        let [orthogonality, distance_relation] = match replay_equations {
+            Some(equations) => equations,
+            None => {
+                let (orthogonality, distance_relation) = parallel_rational_intersection_equations(
+                    &source,
+                    differential,
+                    self.distance(),
+                    other_power,
+                )?;
+                [orthogonality, distance_relation]
+            }
+        };
         let distance_sign = match real_sign(self.distance(), policy) {
             Some(sign) => sign,
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -932,7 +935,7 @@ impl BezierParallel2 {
             self.distance(),
             other_power,
             distance_sign,
-        );
+        )?;
 
         let mut contacts = Vec::new();
         let mut incomplete = residual_degenerate;

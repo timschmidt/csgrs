@@ -7032,7 +7032,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
                     retained_parameter.clone(),
                     candidate,
                     policy,
-                )
+                )?
             };
             match self.contains_other_parameter(&candidate, policy)? {
                 Classification::Decided(true) => {}
@@ -7501,10 +7501,10 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         let predicate = bivariate_outer_product(
             &[Real::one()],
             &polynomial_subtract(numerator, &polynomial_scale(&source.weight, value)),
-        );
+        )?;
         let numerator_sign = decided!(other_parameter.predicate_sign(&predicate, policy)?, Ok);
         let weight_sign = match other_parameter.predicate_sign(
-            &bivariate_outer_product(&[Real::one()], &source.weight),
+            &bivariate_outer_product(&[Real::one()], &source.weight)?,
             policy,
         )? {
             Classification::Decided(RealSign::Positive) => RealSign::Positive,

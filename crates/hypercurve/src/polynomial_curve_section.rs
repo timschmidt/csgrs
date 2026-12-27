@@ -716,7 +716,7 @@ mod tests {
         }
     }
 
-    /// A translated half turn maps the diagonal to itself on [0,1].
+    /// A translated half turn maps the diagonal to itself on `[0,1]`.
     /// Both boundary cuts and the inverse chart must survive retry.
     #[test]
     fn polynomial_chart_cuts_retry() {

@@ -688,6 +688,14 @@ impl std::error::Error for CurveError {
     }
 }
 
+impl From<std::collections::TryReserveError> for CurveError {
+    /// A refused coefficient grid prevents construction. Keep it
+    /// distinct from a geometric rejection or an undecided sign.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 impl From<hyperreal::Problem> for CurveError {
     /// Preserve the original error category without allocating a diagnostic string.
     fn from(value: hyperreal::Problem) -> Self {

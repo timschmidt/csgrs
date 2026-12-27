@@ -100,13 +100,13 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
         second_source.x_numerator,
         first_source.x_numerator,
         second_weight,
-    );
+    )?;
     let delta_y = bivariate_parameter_difference(
         first_weight,
         second_source.y_numerator,
         first_source.y_numerator,
         second_weight,
-    );
+    )?;
     let first_speed_squared = polynomial_add(
         &polynomial_multiply(first_tangent_x, first_tangent_x),
         &polynomial_multiply(first_tangent_y, first_tangent_y),
@@ -116,15 +116,15 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
         &polynomial_multiply(second_tangent_y, second_tangent_y),
     );
     let tangent_cross = bivariate_subtract(
-        &bivariate_outer_product(first_tangent_x, second_tangent_y),
-        &bivariate_outer_product(first_tangent_y, second_tangent_x),
+        &bivariate_outer_product(first_tangent_x, second_tangent_y)?,
+        &bivariate_outer_product(first_tangent_y, second_tangent_x)?,
     );
     let tangent_dot = bivariate_add(
-        &bivariate_outer_product(first_tangent_x, second_tangent_x),
-        &bivariate_outer_product(first_tangent_y, second_tangent_y),
+        &bivariate_outer_product(first_tangent_x, second_tangent_x)?,
+        &bivariate_outer_product(first_tangent_y, second_tangent_y)?,
     );
-    let second_tangent_x = bivariate_outer_product(&unit_weight, second_tangent_x);
-    let second_tangent_y = bivariate_outer_product(&unit_weight, second_tangent_y);
+    let second_tangent_x = bivariate_outer_product(&unit_weight, second_tangent_x)?;
+    let second_tangent_y = bivariate_outer_product(&unit_weight, second_tangent_y)?;
     let first_projection = bivariate_add(
         &bivariate_multiply(&delta_x, &second_tangent_x),
         &bivariate_multiply(&delta_y, &second_tangent_y),
@@ -137,7 +137,7 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
         &bivariate_multiply_first_parameter(&delta_y, first_tangent_x),
         &bivariate_multiply_first_parameter(&delta_x, first_tangent_y),
     );
-    let weight = bivariate_outer_product(first_weight, second_weight);
+    let weight = bivariate_outer_product(first_weight, second_weight)?;
     let weight_squared = bivariate_multiply(&weight, &weight);
     let cross_weight_squared = bivariate_multiply(
         &bivariate_multiply(&tangent_cross, &tangent_cross),
@@ -145,7 +145,7 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
     );
     let first_equation = bivariate_subtract(
         &bivariate_multiply(
-            &bivariate_outer_product(&first_speed_squared, &unit_weight),
+            &bivariate_outer_product(&first_speed_squared, &unit_weight)?,
             &bivariate_multiply(&first_projection, &first_projection),
         ),
         &bivariate_scale(
@@ -155,7 +155,7 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
     );
     let second_equation = bivariate_subtract(
         &bivariate_multiply(
-            &bivariate_outer_product(&unit_weight, &second_speed_squared),
+            &bivariate_outer_product(&unit_weight, &second_speed_squared)?,
             &bivariate_multiply(&second_projection, &second_projection),
         ),
         &bivariate_scale(
@@ -173,7 +173,7 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
         &squared_delta,
         &bivariate_scale(weight_squared.clone(), &distance_square_sum),
     );
-    let speed_product = bivariate_outer_product(&first_speed_squared, &second_speed_squared);
+    let speed_product = bivariate_outer_product(&first_speed_squared, &second_speed_squared)?;
     let norm_equation = bivariate_subtract(
         &bivariate_multiply(
             &bivariate_multiply(&norm_residual, &norm_residual),
@@ -483,12 +483,13 @@ pub(super) fn parallel_pair_selected_branch(
 /// Form the tangent-orthogonality and squared-distance equations for a normal offset
 /// against a rational curve. Clearing weights admits candidates requiring denominator,
 /// regularity and normal-side replay.
+/// A refused displacement or weight grid stops both equations.
 pub(super) fn parallel_rational_intersection_equations(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
     distance: &Real,
     other: &RationalParametricCurve2,
-) -> (BivariatePolynomial, BivariatePolynomial) {
+) -> CurveResult<(BivariatePolynomial, BivariatePolynomial)> {
     let unit_weight = [Real::one()];
     let source_weight = source.weight.unwrap_or(&unit_weight);
     let delta_x = bivariate_parameter_difference(
@@ -496,13 +497,13 @@ pub(super) fn parallel_rational_intersection_equations(
         &other.x_numerator,
         source.x_numerator,
         &other.weight,
-    );
+    )?;
     let delta_y = bivariate_parameter_difference(
         source_weight,
         &other.y_numerator,
         source.y_numerator,
         &other.weight,
-    );
+    )?;
     let orthogonality = bivariate_add(
         &bivariate_multiply_first_parameter(&delta_x, &differential.tangent_x),
         &bivariate_multiply_first_parameter(&delta_y, &differential.tangent_y),
@@ -515,24 +516,25 @@ pub(super) fn parallel_rational_intersection_equations(
         bivariate_outer_product(
             &polynomial_multiply(source_weight, source_weight),
             &polynomial_multiply(&other.weight, &other.weight),
-        ),
+        )?,
         &(distance * distance),
     );
-    (
+    Ok((
         orthogonality,
         bivariate_subtract(&squared_delta, &weighted_distance_squared),
-    )
+    ))
 }
 
 /// Form the signed orientation selector for a nonzero offset and a rational target.
 /// Multiplication by both homogeneous weights restores the displacement orientation.
 /// A positive value selects the prescribed side at a regular contact.
+/// Failure to reserve either displacement or the weight grid blocks selection.
 pub(super) fn parallel_rational_selected_branch(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
     distance: &Real,
     other: &RationalParametricCurve2,
-) -> BivariatePolynomial {
+) -> CurveResult<BivariatePolynomial> {
     let unit_weight = [Real::one()];
     let source_weight = source.weight.unwrap_or(&unit_weight);
     let delta_x = bivariate_parameter_difference(
@@ -540,47 +542,50 @@ pub(super) fn parallel_rational_selected_branch(
         &other.x_numerator,
         source.x_numerator,
         &other.weight,
-    );
+    )?;
     let delta_y = bivariate_parameter_difference(
         source_weight,
         &other.y_numerator,
         source.y_numerator,
         &other.weight,
-    );
+    )?;
     let orientation = bivariate_subtract(
         &bivariate_multiply_first_parameter(&delta_y, &differential.tangent_x),
         &bivariate_multiply_first_parameter(&delta_x, &differential.tangent_y),
     );
-    bivariate_scale(
+    Ok(bivariate_scale(
         bivariate_multiply(
             &orientation,
-            &bivariate_outer_product(source_weight, &other.weight),
+            &bivariate_outer_product(source_weight, &other.weight)?,
         ),
         distance,
-    )
+    ))
 }
 
 /// Return the product of squared weights, positive precisely where both rational charts
 /// have nonzero denominators.
+/// The two univariate squares allocate separately. A refused product grid
+/// returns a storage error and supplies no denominator witness.
 pub(super) fn rational_pair_defined_selector(
     first_weight: &[Real],
     second_weight: &[Real],
-) -> BivariatePolynomial {
-    bivariate_outer_product(
+) -> CurveResult<BivariatePolynomial> {
+    Ok(bivariate_outer_product(
         &polynomial_multiply(first_weight, first_weight),
         &polynomial_multiply(second_weight, second_weight),
-    )
+    )?)
 }
 
 /// Select the component guard using the supplied sign of the offset distance. At zero
 /// distance only chart definedness is required here. Otherwise use the normal-side selector.
+/// Propagate a storage failure from the selected guard only.
 pub(super) fn parallel_rational_component_branch(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
     distance: &Real,
     other: &RationalParametricCurve2,
     distance_sign: RealSign,
-) -> BivariatePolynomial {
+) -> CurveResult<BivariatePolynomial> {
     if distance_sign == RealSign::Zero {
         let unit_weight = [Real::one()];
         rational_pair_defined_selector(source.weight.unwrap_or(&unit_weight), &other.weight)

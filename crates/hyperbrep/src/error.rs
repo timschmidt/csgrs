@@ -302,6 +302,9 @@ impl GeometryError {
                 cause: hypercurve::CurveError::Scalar(Problem::Exhausted | Problem::Cancelled),
                 ..
             })
+            | GeometryError::SplineBasisSubstitution(
+                hypersolve::BsplineKnotSpanSubstitutionStatus::StorageUnavailable,
+            )
             | GeometryError::PolynomialResultant(
                 hypersolve::CurveIntersectionResultantStatus::BudgetExhausted
                 | hypersolve::CurveIntersectionResultantStatus::StorageUnavailable,

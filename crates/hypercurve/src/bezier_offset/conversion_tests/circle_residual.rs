@@ -331,7 +331,7 @@ fn qualified_tangent_clip() {
     );
 }
 
-/// The horizontal tangent point is outside x in [1,3]. Only the
+/// The horizontal tangent point is outside x in `[1,3]`. Only the
 /// unrestricted line has a contact. Refusal must precede either answer.
 #[test]
 fn tangent_outside_segment() {

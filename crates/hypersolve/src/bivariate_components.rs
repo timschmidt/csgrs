@@ -68,7 +68,9 @@ pub struct BivariateAxisComponents {
 /// lifted subresultant need not publish it. Hypersolve's axis-content report
 /// discovers those factors; exact division here remains the authorization for
 /// saturation. Square-free reduction keeps one copy of each geometric fiber
-/// whenever strict exact arithmetic can prove it.
+/// whenever strict exact arithmetic can prove it. A refused grid
+/// for either the support or the full divisor returns storage
+/// uncertainty before attempting division.
 pub fn extract_bivariate_axis_components(
     equations: &[BivariatePolynomial; 2],
 ) -> Classification<Option<BivariateAxisComponents>> {
@@ -108,15 +110,17 @@ pub fn extract_bivariate_axis_components(
         }
         let square_free = crate::square_free_part(factor.clone(), crate::PredicatePolicy::STRICT)
             .unwrap_or_else(|| factor.clone());
-        let support = match axis {
-            CurveResultantParameter::First => bivariate_outer_product(&square_free, &[Real::one()]),
+        let lift = |coefficients: &[Real]| match axis {
+            CurveResultantParameter::First => bivariate_outer_product(coefficients, &[Real::one()]),
             CurveResultantParameter::Second => {
-                bivariate_outer_product(&[Real::one()], &square_free)
+                bivariate_outer_product(&[Real::one()], coefficients)
             }
         };
-        let division_support = match axis {
-            CurveResultantParameter::First => bivariate_outer_product(&factor, &[Real::one()]),
-            CurveResultantParameter::Second => bivariate_outer_product(&[Real::one()], &factor),
+        let Ok(support) = lift(&square_free) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        let Ok(division_support) = lift(&factor) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         let Some(reduced) = divide_bivariate_system_component(&residual, &division_support) else {
             return Classification::Uncertain(UncertaintyReason::Boundary);

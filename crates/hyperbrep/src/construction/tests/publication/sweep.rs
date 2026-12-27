@@ -4,7 +4,7 @@ use super::*;
 use crate::geometry::{SweepProgress, certified_straight_sweep_image, certified_sweep_progress};
 use crate::reservation::with_refused_layout;
 
-/// On the z axis the heights [0,13,1,14] give the positive speed
+/// On the z axis the heights `[0,13,1,14]` give the positive speed
 /// 150(t−1/2)² + 3/2. The control dip requires a Sturm check. Refuse
 /// the height, binomial, derivative and ascending power arrays in turn.
 #[test]

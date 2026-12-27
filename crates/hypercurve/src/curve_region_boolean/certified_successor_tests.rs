@@ -10204,7 +10204,7 @@ fn circular_split_preserves_reduction_storage_refusal() {
 
 /// Intersect two squares. Denial at the final four-index uniqueness
 /// check must stop reconstruction before another walk can replace it.
-/// On retry the four directed line segments bound [1,2]² with material left.
+/// On retry the four directed line segments bound `[1,2]`² with material left.
 #[test]
 fn boolean_walk_preserves_traversal_storage_refusal() {
     let left = square_region(0, 0, 2, 2);

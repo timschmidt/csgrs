@@ -91,18 +91,19 @@ impl BezierAlgebraicCuspSemicircle2 {
             &support.x,
             &center_x,
             &support.denominator,
-        );
+        )?;
         let delta_y = bivariate_parameter_difference(
             &center_denominator,
             &support.y,
             &center_y,
             &support.denominator,
-        );
+        )?;
         let support_delta = bivariate_add(
             &bivariate_scale(delta_x, &normal_axis_x),
             &bivariate_scale(delta_y, &normal_axis_y),
         );
-        let common_denominator = bivariate_outer_product(&center_denominator, &support.denominator);
+        let common_denominator =
+            bivariate_outer_product(&center_denominator, &support.denominator)?;
         let radius_squared = self.radial_distance() * self.radial_distance();
         let discriminant = bivariate_subtract(
             &bivariate_scale(
@@ -131,7 +132,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &turn_radius,
             ),
             radical: bivariate_scale(
-                bivariate_outer_product(&normal_cross_tangent, &[Real::one()]),
+                bivariate_outer_product(&normal_cross_tangent, &[Real::one()])?,
                 &turn_radius,
             ),
         };
@@ -141,7 +142,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 self.radial_distance(),
             ),
             radical: bivariate_scale(
-                bivariate_outer_product(&normal_dot_tangent, &[Real::one()]),
+                bivariate_outer_product(&normal_dot_tangent, &[Real::one()])?,
                 self.radial_distance(),
             ),
         };
@@ -150,15 +151,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             &radius_squared,
         );
 
-        let center_x_common = bivariate_outer_product(&center_x, &support.denominator);
-        let center_y_common = bivariate_outer_product(&center_y, &support.denominator);
+        let center_x_common = bivariate_outer_product(&center_x, &support.denominator)?;
+        let center_y_common = bivariate_outer_product(&center_y, &support.denominator)?;
         let point_x = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_add(
                 &center_x_common,
                 &bivariate_scale(support_delta.clone(), &normal_axis_x),
             ),
             radical: bivariate_scale(
-                bivariate_outer_product(&[Real::one()], &[Real::one()]),
+                bivariate_outer_product(&[Real::one()], &[Real::one()])?,
                 &tangent_x,
             ),
         };
@@ -168,7 +169,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &bivariate_scale(support_delta, &normal_axis_y),
             ),
             radical: bivariate_scale(
-                bivariate_outer_product(&[Real::one()], &[Real::one()]),
+                bivariate_outer_product(&[Real::one()], &[Real::one()])?,
                 &tangent_y,
             ),
         };
@@ -180,8 +181,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &support.denominator,
                 &center_denominator,
                 &support_tangent,
-            ),
-            radical: bivariate_outer_product(&[Real::one()], &[Real::one()]),
+            )?,
+            radical: bivariate_outer_product(&[Real::one()], &[Real::one()])?,
         };
         let incidence = match &support.parameter {
             BezierParameter2::Algebraic(parameter) => {
@@ -6139,13 +6140,13 @@ impl BezierAlgebraicCuspSemicircle2 {
 
         let unit = [Real::one()];
         let source_weight = source.weight.unwrap_or(&unit);
-        let weight = bivariate_outer_product(source_weight, &unit);
+        let weight = bivariate_outer_product(source_weight, &unit)?;
         let common_denominator = bivariate_multiply(&weight, &system.speed_squared);
         let (line_delta_x, line_delta_y) = line.delta();
         let line_x =
-            bivariate_outer_product(&unit, &[line.start().x().clone(), line_delta_x.clone()]);
+            bivariate_outer_product(&unit, &[line.start().x().clone(), line_delta_x.clone()])?;
         let line_y =
-            bivariate_outer_product(&unit, &[line.start().y().clone(), line_delta_y.clone()]);
+            bivariate_outer_product(&unit, &[line.start().y().clone(), line_delta_y.clone()])?;
         let point_x = bivariate_multiply(&line_x, &common_denominator);
         let point_y = bivariate_multiply(&line_y, &common_denominator);
 
@@ -6155,10 +6156,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         // by the rational projective denominator W*S.  The contact point and
         // center then share one strictly nonzero rational denominator, as the
         // common recursive line map requires.
-        let source_x = bivariate_outer_product(source.x_numerator, &unit);
-        let source_y = bivariate_outer_product(source.y_numerator, &unit);
-        let tangent_x = bivariate_outer_product(&differential.tangent_x, &unit);
-        let tangent_y = bivariate_outer_product(&differential.tangent_y, &unit);
+        let source_x = bivariate_outer_product(source.x_numerator, &unit)?;
+        let source_y = bivariate_outer_product(source.y_numerator, &unit)?;
+        let tangent_x = bivariate_outer_product(&differential.tangent_x, &unit)?;
+        let tangent_y = bivariate_outer_product(&differential.tangent_y, &unit)?;
         let center_distance = frame.center_support.distance();
         let center_x = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_multiply(&source_x, &system.speed_squared),

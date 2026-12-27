@@ -16,12 +16,12 @@ pub(super) fn selected_fiber_square_root_polynomial_is_identically_zero(
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
     let speed = bivariate_specialize_second(radicand, &Real::zero());
-    if *radicand != bivariate_outer_product(&speed, &[Real::one()]) {
+    if *radicand != bivariate_outer_product(&speed, &[Real::one()])? {
         return Err(CurveError::Topology(
             "a selected-fiber center speed unexpectedly depended on the target parameter".into(),
         ));
     }
-    let speed = bivariate_outer_product(&[Real::one()], &speed);
+    let speed = bivariate_outer_product(&[Real::one()], &speed)?;
     match center.predicate_sign(&speed, policy)? {
         Classification::Decided(RealSign::Positive) => {}
         Classification::Decided(RealSign::Zero) => {
@@ -49,11 +49,11 @@ pub(super) fn selected_fiber_square_root_polynomial_is_identically_zero(
             rational: bivariate_outer_product(
                 &[Real::one()],
                 &bivariate_second_parameter_coefficient(&expression.rational, power),
-            ),
+            )?,
             radical: bivariate_outer_product(
                 &[Real::one()],
                 &bivariate_second_parameter_coefficient(&expression.radical, power),
-            ),
+            )?,
         };
         match center.square_root_sum_sign(&coefficient, &speed, policy)? {
             Classification::Decided(RealSign::Zero) => {}
@@ -206,7 +206,7 @@ pub(super) fn parallel_normal_positive_dimensional_projection(
         };
 
     let candidate_speed = bivariate_specialize_first(candidate_speed_squared, &Real::zero());
-    if *candidate_speed_squared != bivariate_outer_product(&[Real::one()], &candidate_speed) {
+    if *candidate_speed_squared != bivariate_outer_product(&[Real::one()], &candidate_speed)? {
         return Err(CurveError::Topology(
             "a target speed unexpectedly depended on the selected center parameter".into(),
         ));
@@ -231,7 +231,7 @@ pub(super) fn parallel_normal_positive_dimensional_projection(
                 }
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
-            let speed = bivariate_outer_product(&[Real::one()], &speed);
+            let speed = bivariate_outer_product(&[Real::one()], &speed)?;
             let collapsed = BezierAlgebraicCuspTwoTermExpression2 {
                 rational: bivariate_add(
                     &circle.rational,
@@ -435,7 +435,7 @@ fn selected_fiber_without_vertical_content(
     if sign == RealSign::Zero {
         return Ok(Classification::Decided(None));
     }
-    let divisor = bivariate_outer_product(&factor, &[Real::one()]);
+    let divisor = bivariate_outer_product(&factor, &[Real::one()])?;
     match divide_bivariate_polynomial_exact(incidence, &divisor) {
         Some(residual) => Ok(Classification::Decided(Some(residual))),
         None if hypersolve::work_budget::exhaustion().is_some() => Ok(Classification::Uncertain(
@@ -2327,7 +2327,7 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
                     coefficient_storage(bivariate_substitute_second_equal_first(predicate)),
                     Ok
                 ),
-            ),
+            )?,
             policy,
         );
     }
@@ -2345,7 +2345,7 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
                 &bivariate_outer_product(
                     &[Real::one()],
                     &bivariate_specialize_first(predicate, first),
-                ),
+                )?,
                 policy,
             );
         }
@@ -2354,7 +2354,7 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
                 &bivariate_outer_product(
                     &[Real::one()],
                     &bivariate_specialize_second(predicate, second),
-                ),
+                )?,
                 policy,
             );
         }
@@ -3151,15 +3151,17 @@ pub(super) fn algebraic_selected_fiber_pair_square_root_sum_sign(
 
 /// Substitute the selected source and image speed polynomials on their respective axes
 /// into the rational, single-speed and product terms of the two-normal equation.
+/// Both speed grids must be available before the collapse. Subsequent
+/// polynomial operations still have independent allocation costs.
 pub(super) fn collapse_two_normal_polynomial_speeds(
     expression: &BezierParallelTwoNormalExpression2,
     source_speed: &[Real],
     image_speed: &[Real],
-) -> BivariatePolynomial {
-    let source_speed = bivariate_outer_product(source_speed, &[Real::one()]);
-    let image_speed = bivariate_outer_product(&[Real::one()], image_speed);
+) -> CurveResult<BivariatePolynomial> {
+    let source_speed = bivariate_outer_product(source_speed, &[Real::one()])?;
+    let image_speed = bivariate_outer_product(&[Real::one()], image_speed)?;
     let speed_product = bivariate_multiply(&source_speed, &image_speed);
-    bivariate_add(
+    Ok(bivariate_add(
         &bivariate_add(
             &bivariate_multiply(&expression.product, &speed_product),
             &bivariate_multiply(&expression.center, &source_speed),
@@ -3168,7 +3170,7 @@ pub(super) fn collapse_two_normal_polynomial_speeds(
             &bivariate_multiply(&expression.candidate, &image_speed),
             &expression.rational,
         ),
-    )
+    ))
 }
 
 /// Return a polynomial square root with strictly positive value at the selected parameter
@@ -3217,8 +3219,8 @@ pub(super) fn algebraic_selected_fiber_pair_two_normal_sum_sign(
 ) -> CurveResult<Classification<RealSign>> {
     let source_speed = bivariate_specialize_second(source_speed_squared, &Real::zero());
     let image_speed = bivariate_specialize_first(image_speed_squared, &Real::zero());
-    if *source_speed_squared == bivariate_outer_product(&source_speed, &[Real::one()])
-        && *image_speed_squared == bivariate_outer_product(&[Real::one()], &image_speed)
+    if *source_speed_squared == bivariate_outer_product(&source_speed, &[Real::one()])?
+        && *image_speed_squared == bivariate_outer_product(&[Real::one()], &image_speed)?
         && let (
             Classification::Decided(Some(source_speed)),
             Classification::Decided(Some(image_speed)),
@@ -3242,7 +3244,7 @@ pub(super) fn algebraic_selected_fiber_pair_two_normal_sum_sign(
             "polynomial-speed-collapse",
         );
         let collapsed =
-            collapse_two_normal_polynomial_speeds(expression, &source_speed, &image_speed);
+            collapse_two_normal_polynomial_speeds(expression, &source_speed, &image_speed)?;
         return algebraic_selected_fiber_pair_predicate_sign(source, image, &collapsed, policy);
     }
     let square_root_sign = |expression: &BezierAlgebraicCuspTwoTermExpression2,

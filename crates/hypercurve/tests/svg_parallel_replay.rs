@@ -419,7 +419,7 @@ fn parallel_replay_rejects_invalid_references_and_changed_singular_ranges() {
     );
 }
 
-/// Checks the exterior interval [2,3] and the interior pole at 1/2 at two signed distances.
+/// Checks the exterior interval `[2,3]` and the interior pole at 1/2 at two signed distances.
 #[test]
 fn rational_parallel_replay_checks_only_the_declared_range_for_poles() {
     use hypercurve::{ExactCurveError, SvgError, UncertaintyReason};

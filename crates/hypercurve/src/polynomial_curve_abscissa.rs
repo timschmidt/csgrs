@@ -94,6 +94,7 @@ pub(super) fn pullback(
 /// Check the original denominator at the selected base, then build the fiber equation and the map (N/D, y).
 /// A vanishing denominator is invalid. An unresolved sign or refused
 /// substitution row blocks evaluation before building the coordinate map.
+/// Each lifted map coordinate also checks its own coefficient grid.
 fn selected_fiber(
     equation: &BivariatePolynomial,
     base: BezierParameter2,
@@ -112,10 +113,11 @@ fn selected_fiber(
         .map_err(row_failure)?;
     let map = crate::RationalMap2::new(
         [
-            bivariate_outer_product(&numerator, &[Real::one()]),
-            bivariate_outer_product(&denominator, &[Real::zero(), Real::one()]),
+            bivariate_outer_product(&numerator, &[Real::one()]).map_err(row_failure)?,
+            bivariate_outer_product(&denominator, &[Real::zero(), Real::one()])
+                .map_err(row_failure)?,
         ],
-        bivariate_outer_product(&denominator, &[Real::one()]),
+        bivariate_outer_product(&denominator, &[Real::one()]).map_err(row_failure)?,
     );
     Ok((base, pulled, map))
 }

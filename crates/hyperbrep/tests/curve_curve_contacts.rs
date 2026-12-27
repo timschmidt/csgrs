@@ -180,7 +180,7 @@ fn line_meets_a_cubic_at_selected_parameters() {
     }
 }
 
-/// Two quadratic spans on the x axis (knots [2,2,2,3,4,4,4], x = 2u - 6) meet
+/// Two quadratic spans on the x axis (knots `[2,2,2,3,4,4,4]`, x = 2u - 6) meet
 /// the segment x = 0, y in [-1, 1], at the interior knot u = 3, τ = 1/2.
 #[test]
 fn line_meets_a_nurbs_curve_at_its_knot() {
@@ -1137,7 +1137,7 @@ fn check_paired_visit(
 }
 
 /// Equal-control quadratic spans with weights 1,2,4 traverse the unweighted
-/// parabola at t=2u/(1+u). The first NURBS knot chart is [2,5].
+/// parabola at t=2u/(1+u). The first NURBS knot chart is `[2,5]`.
 #[test]
 fn spatial_overlap_replays_projective_parameters_on_nonunit_knots() {
     let controls = vec![pi(0, 0, 2), pi(1, 2, 2), pi(2, 0, 2)];

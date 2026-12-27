@@ -226,13 +226,14 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
     }
 
     /// Embed an exact value as the point root of u − value over the supplied base.
+    /// A refused incidence grid prevents creation of the authority.
     pub(super) fn exact_parameter(
         retained_parameter: BezierAlgebraicParameter2,
         value: Real,
         policy: &CurveContext,
-    ) -> BezierAlgebraicSelectedFiberParameter2 {
-        Self::new(
-            bivariate_outer_product(&[Real::one()], &[(-value.clone()), Real::one()]),
+    ) -> CurveResult<BezierAlgebraicSelectedFiberParameter2> {
+        Ok(Self::new(
+            bivariate_outer_product(&[Real::one()], &[(-value.clone()), Real::one()])?,
             retained_parameter,
             policy,
         )
@@ -241,7 +242,7 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
             upper: value.clone(),
             exact_root: Some(value),
             distinct_root_count: 1,
-        })
+        }))
     }
 
     /// Retains an ordinary exact scalar as a root of an equation over the selected
@@ -250,11 +251,12 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
     /// The univariate root relation is independent of `alpha`, but keeping it
     /// under the selected authority lets later point and tangent predicates
     /// evaluate the scalar together with the already-selected circle frame.
+    /// A refused row leaves no cached selection on either path.
     pub(super) fn from_bezier_parameter(
         retained_parameter: BezierAlgebraicParameter2,
         parameter: BezierParameter2,
         policy: &CurveContext,
-    ) -> BezierAlgebraicSelectedFiberParameter2 {
+    ) -> CurveResult<BezierAlgebraicSelectedFiberParameter2> {
         match parameter {
             BezierParameter2::Exact(value) => {
                 Self::exact_parameter(retained_parameter, value, policy)
@@ -267,13 +269,13 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
                     distinct_root_count: 1,
                 };
                 let selected = Self::new(
-                    bivariate_outer_product(&[Real::one()], parameter.polynomial().coefficients()),
+                    bivariate_outer_product(&[Real::one()], parameter.polynomial().coefficients())?,
                     retained_parameter,
                     policy,
                 )
                 .parameter(root);
                 selected.retain_certified_parameter(BezierParameter2::Algebraic(parameter));
-                selected
+                Ok(selected)
             }
         }
     }
@@ -706,6 +708,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// Transfer each reduced row to an axis of shape `[length, 1]`.
     /// An ordinary decline permits projection. Refused shape storage,
     /// quotient storage or work stops the attempt before that fallback.
+    /// Failure to lift the input coefficients stops the strict pass with a
+    /// curve storage error before the solver receives a reduction request.
     pub(super) fn represented_retained_field_rational_value(
         &self,
         numerator: &[Real],
@@ -716,16 +720,16 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         let retained_root = policy.strict_predicate_pass(|| {
             parameter_representation(&self.data.authority.data.retained_parameter, policy)
         });
-        let report = policy.strict_predicate_pass(|| {
-            reduce_bivariate_rational_function_at_algebraic_parameter(
+        let report = policy.strict_predicate_pass(|| -> CurveResult<_> {
+            Ok(reduce_bivariate_rational_function_at_algebraic_parameter(
                 &self.data.authority.data.incidence,
-                &bivariate_outer_product(&[Real::one()], numerator),
-                &bivariate_outer_product(&[Real::one()], denominator),
+                &bivariate_outer_product(&[Real::one()], numerator)?,
+                &bivariate_outer_product(&[Real::one()], denominator)?,
                 CurveResultantParameter::First,
                 &retained_root,
                 policy.predicate_policy(),
-            )
-        });
+            ))
+        })?;
         if report.status == AlgebraicFiberRationalReductionStatus::StorageUnavailable {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::StorageUnavailable,
@@ -1252,7 +1256,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 }
             };
             let denominator_predicate =
-                bivariate_outer_product(&[Real::one()], denominator.as_slice());
+                bivariate_outer_product(&[Real::one()], denominator.as_slice())?;
             match crate::policy::classification_after_work(sign_at_admitted_fiber_root(
                 &self.data.authority,
                 &denominator_predicate,
@@ -1484,7 +1488,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         ) {
             return Ok(Classification::Decided(order));
         }
-        let predicate = bivariate_outer_product(&[Real::one()], &[(-value.clone()), Real::one()]);
+        let predicate = bivariate_outer_product(&[Real::one()], &[(-value.clone()), Real::one()])?;
         Ok(self
             .predicate_sign(&predicate, policy)?
             .map(|sign| match sign {
@@ -1509,14 +1513,14 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             return Ok(Classification::Decided(None));
         };
         let coefficients = polynomial.into_iter().map(Real::from).collect::<Vec<_>>();
-        let annihilator = bivariate_outer_product(&[Real::one()], &coefficients);
+        let annihilator = bivariate_outer_product(&[Real::one()], &coefficients)?;
         let root_sign =
             crate::policy::optional_predicate(self.predicate_sign(&annihilator, policy)?);
         if decided!(root_sign, Ok) != Some(RealSign::Zero) {
             return Ok(Classification::Decided(None));
         }
         let above_center =
-            bivariate_outer_product(&[Real::one()], &[Real::from(-shift), Real::one()]);
+            bivariate_outer_product(&[Real::one()], &[Real::from(-shift), Real::one()])?;
         Ok(
             crate::policy::optional_predicate(self.predicate_sign(&above_center, policy)?).map(
                 |sign| (sign == Some(RealSign::Positive)).then_some(std::cmp::Ordering::Equal),
@@ -1805,7 +1809,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             // original polynomial still provides a usable zero certificate.
         }
         let other_predicate =
-            bivariate_outer_product(&[Real::one()], other_algebraic.polynomial().coefficients());
+            bivariate_outer_product(&[Real::one()], other_algebraic.polynomial().coefficients())?;
         let is_other_root = match self.predicate_sign(&other_predicate, policy)? {
             Classification::Decided(RealSign::Zero) => true,
             Classification::Decided(RealSign::Negative | RealSign::Positive) => false,

@@ -1026,8 +1026,8 @@ impl BezierParameterComponentOverlap2 {
         };
         let defining = algebraic.polynomial().coefficients();
         let axis_equation = match retained_parameter {
-            CurveResultantParameter::First => bivariate_outer_product(defining, &[Real::one()]),
-            CurveResultantParameter::Second => bivariate_outer_product(&[Real::one()], defining),
+            CurveResultantParameter::First => bivariate_outer_product(defining, &[Real::one()])?,
+            CurveResultantParameter::Second => bivariate_outer_product(&[Real::one()], defining)?,
         };
         let config = CurveIntersectionResultantConfig {
             min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
@@ -5833,13 +5833,13 @@ pub(super) fn parallel_source_equality_equations(
             second_source.x_numerator,
             first_source.x_numerator,
             second_weight,
-        ),
+        )?,
         bivariate_parameter_difference(
             first_weight,
             second_source.y_numerator,
             first_source.y_numerator,
             second_weight,
-        ),
+        )?,
     ])
 }
 
@@ -7812,14 +7812,14 @@ pub(super) fn parallel_source_fixed_distance_incidence(
         candidate_source.x_numerator,
         center_source.x_numerator,
         candidate_weight,
-    );
+    )?;
     let delta_y = bivariate_parameter_difference(
         center_weight,
         candidate_source.y_numerator,
         center_source.y_numerator,
         candidate_weight,
-    );
-    let weight_product = bivariate_outer_product(center_weight, candidate_weight);
+    )?;
+    let weight_product = bivariate_outer_product(center_weight, candidate_weight)?;
     Ok(Classification::Decided(bivariate_subtract(
         &bivariate_add(
             &bivariate_multiply(&delta_x, &delta_x),
@@ -7891,20 +7891,20 @@ pub(super) fn parallel_fixed_distance_system(
         candidate_source.x_numerator,
         center_source.x_numerator,
         candidate_weight,
-    );
+    )?;
     let delta_y = bivariate_parameter_difference(
         center_weight,
         candidate_source.y_numerator,
         center_source.y_numerator,
         candidate_weight,
-    );
+    )?;
     let center_speed_squared = bivariate_outer_product(
         &parallel_speed_squared_polynomial(center_differential),
         &unit,
-    );
-    let candidate_speed_squared = bivariate_outer_product(&unit, &candidate_speed);
-    let candidate_tangent_x = bivariate_outer_product(&unit, &candidate_differential.tangent_x);
-    let candidate_tangent_y = bivariate_outer_product(&unit, &candidate_differential.tangent_y);
+    )?;
+    let candidate_speed_squared = bivariate_outer_product(&unit, &candidate_speed)?;
+    let candidate_tangent_x = bivariate_outer_product(&unit, &candidate_differential.tangent_x)?;
+    let candidate_tangent_y = bivariate_outer_product(&unit, &candidate_differential.tangent_y)?;
     let candidate_normal_projection = bivariate_subtract(
         &bivariate_multiply(&delta_y, &candidate_tangent_x),
         &bivariate_multiply(&delta_x, &candidate_tangent_y),
@@ -7917,13 +7917,13 @@ pub(super) fn parallel_fixed_distance_system(
         &bivariate_outer_product(
             &center_differential.tangent_x,
             &candidate_differential.tangent_x,
-        ),
+        )?,
         &bivariate_outer_product(
             &center_differential.tangent_y,
             &candidate_differential.tangent_y,
-        ),
+        )?,
     );
-    let weight = bivariate_outer_product(center_weight, candidate_weight);
+    let weight = bivariate_outer_product(center_weight, candidate_weight)?;
     let weight_squared = bivariate_multiply(&weight, &weight);
     let squared_delta = bivariate_add(
         &bivariate_multiply(&delta_x, &delta_x),

@@ -309,7 +309,7 @@ fn check_radial_turns(profile: Curve3, inner: Real) {
     }
 }
 
-/// The radius 8 + 2t(4t−3)² covers [8,10] three times, turning at
+/// The radius 8 + 2t(4t−3)² covers `[8,10]` three times, turning at
 /// 1/4 and 3/4. A spline with nonuniform knot spacing has the same image.
 #[test]
 fn repeated_radial_sheets_keep_one_hole() {

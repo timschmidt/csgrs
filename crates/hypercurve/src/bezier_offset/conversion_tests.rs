@@ -1110,7 +1110,7 @@ fn chord_parallel_monotonicity_rejects_opposed_endpoint_signs() {
 }
 
 /// The tangent cross has roots at 3/2 and 5/2. They preclude one
-/// sign on [1,3] even though the two endpoint signs agree. Reversing
+/// sign on `[1,3]` even though the two endpoint signs agree. Reversing
 /// the range preserves the sign on the open middle cell.
 #[test]
 fn chord_parallel_monotonicity_covers_the_retained_parameter_range() {
@@ -2500,7 +2500,8 @@ fn recursive_scalar_comparison_replays_exact_equality_before_approximation() {
                 owner.clone(),
                 other.clone(),
                 &policy,
-            ),
+            )
+            .unwrap(),
         );
         let recursive = CurveParameter2::from_recursive_projective(parameter);
         for (first, second) in [(&selected, &recursive), (&recursive, &selected)] {
@@ -2894,7 +2895,8 @@ fn chord_root_import_observes_only_representable_fiber_values() {
                     base.clone(),
                     value.clone(),
                     attempt,
-                ),
+                )
+                .unwrap(),
             )
         })
         .value;
@@ -5376,7 +5378,8 @@ fn check_selected_fiber_rational_overlap(exact_center: bool) {
                         .clone(),
                     half.clone(),
                     &policy,
-                );
+                )
+                .unwrap();
                 let mut endpoints = [
                     (Real::zero(), Point2::new(half.clone(), Real::one())),
                     (half.clone(), Point2::new(-half.clone(), Real::zero())),
@@ -5527,7 +5530,8 @@ fn selected_fiber_circle_overlap_does_not_prove_source_parameter_identity() {
             retained,
             half.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         let Classification::Decided(first) =
             overlap.cusp_parameter_for_other(&first, &policy).unwrap()
         else {
@@ -8052,7 +8056,7 @@ fn independent_represented_unit_tangents_keep_exact_forward_and_reverse_relation
     }
 }
 
-/// Order a crossing at x=2 beyond the witness [0,1] against
+/// Order a crossing at x=2 beyond the witness `[0,1]` against
 /// points on either side, then reverse the chord.
 #[test]
 fn chord_pair_orders_support_intersections_beyond_a_finite_witness() {
@@ -11212,13 +11216,13 @@ fn rational_incidence_derivative_is_the_exact_tangent_cross_sign_authority() {
             &bivariate_scale(system.tangent_cross, &Real::from(2_i8)),
             &bivariate_multiply(
                 &tangent_sign,
-                &bivariate_outer_product(&[Real::one()], &weight_squared),
+                &bivariate_outer_product(&[Real::one()], &weight_squared).unwrap(),
             ),
         );
         let expected = bivariate_scale(
             bivariate_multiply(
                 &system.incidence,
-                &bivariate_outer_product(&[Real::one()], &twice_weight_derivative),
+                &bivariate_outer_product(&[Real::one()], &twice_weight_derivative).unwrap(),
             ),
             &circle.turn_sign(),
         );
@@ -47972,6 +47976,7 @@ fn selected_fiber_import_and_refinement_retain_the_known_scalar_representation()
                 ordinary.clone(),
                 attempt,
             )
+            .unwrap()
         });
         assert_eq!(construction.certainty, CurveCertainty::Certified);
         let selected = construction.value;
@@ -57438,7 +57443,8 @@ fn nonlinear_parameter_component_maps_and_clips_its_exact_branch() {
                     retained_parameter.clone(),
                     value,
                     &policy,
-                ),
+                )
+                .unwrap(),
             )
         };
         let first = CurveParameterRange2::new_validated(

@@ -251,7 +251,8 @@ fn independent_and_correlated_signs_propagate_a_denied_box_refinement() {
             .unwrap(),
         )
     };
-    let query = bivariate_outer_product(&[r!(-1 / 2), Real::zero(), Real::one()], &[Real::one()]);
+    let query =
+        bivariate_outer_product(&[r!(-1 / 2), Real::zero(), Real::one()], &[Real::one()]).unwrap();
     let incidence =
         BivariatePolynomial::new(vec![vec![Real::zero(), Real::from(-2)], vec![Real::one()]]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -431,7 +432,7 @@ fn lower_degree_remainder_retries_ragged_grid_storage() {
 }
 
 /// Unit offsets of translated parabolas have disjoint x ranges
-/// [−1,3] and [9,13]. Refusing the affine hull of either source must
+/// `[−1,3]` and `[9,13]`. Refusing the affine hull of either source must
 /// prevent both root projection and a successful empty result.
 #[test]
 fn parallel_pair_bounds_require_both_hulls() {

@@ -164,7 +164,7 @@ fn mixed_sparse_terms_ignore_unused_bindings_and_reuse_on_points() {
     ));
 }
 
-/// Bound the fourth normalized derivative of the geometric series and its whole omitted tail on [0,¼].
+/// Bound the fourth normalized derivative of the geometric series and its whole omitted tail on `[0,¼]`.
 #[test]
 fn rational_function_retains_the_entire_nonzero_tail() {
     let x = SymbolId(0);

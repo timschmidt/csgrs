@@ -88,8 +88,7 @@ pub fn bivariate_substitute_first_rational(
     let mut result = BivariatePolynomial::new(Vec::new());
     for (power, row) in polynomial.coefficients.iter().take(degree + 1).enumerate() {
         let factor = power_product(&numerators[power], &denominators[degree - power])?;
-        let grid = zero_grid(factor.len(), row.len())?;
-        result = result.sum(&outer_product_into(&factor, row, grid))?;
+        result = result.sum(&bivariate_outer_product(&factor, row)?)?;
     }
     Ok(result)
 }
@@ -149,7 +148,7 @@ fn zero_power_row(length: usize) -> Result<Vec<Real>, TryReserveError> {
 
 /// Multiply two power rows without trimming. A missing factor gives an
 /// empty row. The two live slices each fit in isize::MAX bytes.
-fn power_product(first: &[Real], second: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+pub(crate) fn power_product(first: &[Real], second: &[Real]) -> Result<Vec<Real>, TryReserveError> {
     if first.is_empty() || second.is_empty() {
         return Ok(Vec::new());
     }
@@ -177,7 +176,7 @@ pub fn polynomial_powers(
 /// Reserve all rows through `maximum` and install the constant one.
 /// A saturated count exceeds the addressable table size and fails
 /// before constructing the unit.
-fn power_table_with_unit(maximum: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
+pub(crate) fn power_table_with_unit(maximum: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
     let mut powers = reserved_row(maximum.saturating_add(1))?;
     let mut unit = reserved_row(1)?;
     unit.push(Real::one());
@@ -326,40 +325,35 @@ fn restrict_with_affine_powers(
 }
 
 /// Returns `first_left(s) * second_left(t) - first_right(s) * second_right(t)`.
+/// Keep both parameter axes and all stored padding. A refused factor
+/// grid or difference row discards the complete equation.
 pub fn bivariate_parameter_difference(
     first_left: &[Real],
     second_left: &[Real],
     first_right: &[Real],
     second_right: &[Real],
-) -> BivariatePolynomial {
-    bivariate_subtract(
-        &bivariate_outer_product(first_left, second_left),
-        &bivariate_outer_product(first_right, second_right),
-    )
+) -> Result<BivariatePolynomial, TryReserveError> {
+    bivariate_outer_product(first_left, second_left)?
+        .difference(&bivariate_outer_product(first_right, second_right)?)
 }
 
-/// Returns the separable product `first(s) * second(t)`.
-pub fn bivariate_outer_product(first: &[Real], second: &[Real]) -> BivariatePolynomial {
-    outer_product_into(
-        first,
-        second,
-        vec![vec![Real::zero(); second.len()]; first.len()],
-    )
-}
-
-/// Fill the complete preallocated rectangle with coefficient products
-/// in first-axis order, including products with stored zeros.
-fn outer_product_into(
+/// Return the separable product `first(s) * second(t)` in ascending
+/// powers. Each entry of the first slice supplies a row as long as
+/// the second slice, even for zero coefficients. An empty first
+/// slice gives no rows. Reserve the rectangle using one shared zero seed
+/// before multiplying. Refusal of any row discards the grid.
+/// Scalar payloads have separate allocation costs.
+pub fn bivariate_outer_product(
     first: &[Real],
     second: &[Real],
-    mut coefficients: Vec<Vec<Real>>,
-) -> BivariatePolynomial {
+) -> Result<BivariatePolynomial, TryReserveError> {
+    let mut coefficients = zero_grid(first.len(), second.len())?;
     for (first_power, first_coefficient) in first.iter().enumerate() {
         for (second_power, second_coefficient) in second.iter().enumerate() {
             coefficients[first_power][second_power] = first_coefficient * second_coefficient;
         }
     }
-    BivariatePolynomial::new(coefficients)
+    Ok(BivariatePolynomial::new(coefficients))
 }
 
 /// Exact bivariate sum.
@@ -744,13 +738,35 @@ pub(crate) fn independent_zero_grid(
 
 /// Exact univariate sum in ascending power coefficients.
 pub fn polynomial_add(first: &[Real], second: &[Real]) -> Vec<Real> {
-    let length = first.len().max(second.len());
-    (0..length)
-        .map(|index| {
-            first.get(index).cloned().unwrap_or_else(Real::zero)
-                + second.get(index).cloned().unwrap_or_else(Real::zero)
-        })
-        .collect()
+    sum_coefficients(first, second).collect()
+}
+
+/// Add ascending coefficients with exact zero extension on the shorter
+/// side. No leading slot is removed when the highest terms cancel.
+fn sum_coefficients<'a>(
+    first: &'a [Real],
+    second: &'a [Real],
+) -> impl ExactSizeIterator<Item = Real> + 'a {
+    (0..first.len().max(second.len())).map(|index| {
+        first.get(index).cloned().unwrap_or_else(Real::zero)
+            + second.get(index).cloned().unwrap_or_else(Real::zero)
+    })
+}
+
+/// Compute `sum + scale * term` in ascending powers, retaining the
+/// longer length even for zero scale or exact cancellation. Form the
+/// scaled coefficients before adding in basis order. Refusal of
+/// either row returns no partial polynomial.
+pub fn polynomial_add_scaled(
+    sum: &[Real],
+    term: &[Real],
+    scale: &Real,
+) -> Result<Vec<Real>, TryReserveError> {
+    let scaled = crate::curve_resultant::scale_exact_polynomial(term, scale)?;
+    let values = sum_coefficients(sum, &scaled);
+    let mut row = reserved_row(values.len())?;
+    row.extend(values);
+    Ok(row)
 }
 
 /// Exact univariate difference in ascending power coefficients.
@@ -867,14 +883,22 @@ pub fn bivariate_second_parameter_coefficient(
         .collect()
 }
 
-/// Form A(s)B(t) from two univariate coefficient lists in ascending powers.
-pub fn bivariate_tensor_product(first: &[Real], second: &[Real]) -> BivariatePolynomial {
-    BivariatePolynomial::new(
-        first
-            .iter()
-            .map(|first| second.iter().map(|second| first * second).collect())
-            .collect(),
-    )
+/// Construct A(s)B(t) directly in row order for scalar projection.
+/// Compared with [`bivariate_outer_product`], each row is reserved immediately
+/// before its products, without initializing a zero grid. A late
+/// refusal drops the preceding rows. Empty inputs preserve both
+/// axis lengths wherever the nested representation permits.
+pub fn bivariate_tensor_product(
+    first: &[Real],
+    second: &[Real],
+) -> Result<BivariatePolynomial, TryReserveError> {
+    let mut rows = reserved_row(first.len())?;
+    for a in first {
+        let mut row = reserved_row(second.len())?;
+        row.extend(second.iter().map(|b| a * b));
+        rows.push(row);
+    }
+    Ok(BivariatePolynomial::new(rows))
 }
 
 /// Returns the exact partial derivative with respect to one parameter.
@@ -1259,10 +1283,10 @@ mod tests {
             Real::eval_poly(&affine, &s),
             evaluate(&p, &s, &(r(2) * &s - r(1)))
         );
-        let outer = bivariate_outer_product(&[r(1), r(2)], &[r(3), r(-1)]);
+        let outer = bivariate_outer_product(&[r(1), r(2)], &[r(3), r(-1)]).unwrap();
         assert_eq!(evaluate(&outer, &r(2), &r(5)), r(5) * r(-2));
         let difference =
-            bivariate_parameter_difference(&[r(1), r(1)], &[r(2)], &[r(0), r(2)], &[r(1)]);
+            bivariate_parameter_difference(&[r(1), r(1)], &[r(2)], &[r(0), r(2)], &[r(1)]).unwrap();
         assert_eq!(evaluate(&difference, &r(4), &r(9)), r(10) - r(8));
         assert_eq!(
             polynomial_powers(&[r(1), r(1)], 2).unwrap()[2],

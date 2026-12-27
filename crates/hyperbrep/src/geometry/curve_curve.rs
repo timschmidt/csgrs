@@ -1451,7 +1451,7 @@ mod tests {
     /// The circle and ellipse contact polynomial −5t⁴+118t²−5 has
     /// squared roots (59 ± 24√6)/5. Only the smaller positive root lies
     /// on the quarter span. Refuse the power series, quadratic roots
-    /// and lifted roots separately, then compare against the isolated contact on [0,1].
+    /// and lifted roots separately, then compare against the isolated contact on `[0,1]`.
     #[test]
     fn conic_candidate_storage_retry() {
         let numerator = [

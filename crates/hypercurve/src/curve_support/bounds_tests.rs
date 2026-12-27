@@ -100,7 +100,7 @@ fn native_hull_refusal_stops_fallback() {
     }
 }
 
-/// Both coordinates of (2t,t²) increase on [1,2]. Preserve storage
+/// Both coordinates of (2t,t²) increase on `[1,2]`. Preserve storage
 /// refusal during either promotion or the denominator proof.
 #[test]
 fn exterior_hull_refusal_preserves_reason() {

@@ -68,7 +68,8 @@ fn selected_cut() -> Arc<Map> {
             .clone(),
         r!(1 / 2),
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     let cut = qualified_replay(|| overlap.cusp_parameter_for_other(&root, &PERMIT));
     let data = mapped(cut);
     assert!(matches!(data.as_ref(), Map::SelectedFiberRational { .. }));
@@ -443,7 +444,8 @@ fn transverse() -> Arc<Map> {
             .clone(),
         r!(1 / 2),
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     map.mapped_data(root, *location, *tangent_cross_sign)
 }
 
@@ -591,6 +593,7 @@ pub(super) fn qualified_root() -> Arc<Map> {
             r!(1 / 2),
             &PERMIT,
         )
+        .unwrap()
     })
     .into_unverified();
     assert_eq!(root.data.authority.data.policy, PERMIT);

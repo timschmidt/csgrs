@@ -958,12 +958,12 @@ impl BezierParallel2 {
         let first = self.differential()?;
         let second = other.differential()?;
         let cross = bivariate_subtract(
-            &bivariate_outer_product(&first.tangent_x, &second.tangent_y),
-            &bivariate_outer_product(&first.tangent_y, &second.tangent_x),
+            &bivariate_outer_product(&first.tangent_x, &second.tangent_y)?,
+            &bivariate_outer_product(&first.tangent_y, &second.tangent_x)?,
         );
         let dot = bivariate_add(
-            &bivariate_outer_product(&first.tangent_x, &second.tangent_x),
-            &bivariate_outer_product(&first.tangent_y, &second.tangent_y),
+            &bivariate_outer_product(&first.tangent_x, &second.tangent_x)?,
+            &bivariate_outer_product(&first.tangent_y, &second.tangent_y)?,
         );
         let cross = decided!(
             signed_bivariate_at_parameter_pair(&cross, parameter, other_parameter, policy)?,
@@ -1010,12 +1010,12 @@ impl BezierParallel2 {
         let first = self.differential()?;
         let second = other.differential()?;
         let cross = bivariate_subtract(
-            &bivariate_outer_product(&first.tangent_x, &second.tangent_y),
-            &bivariate_outer_product(&first.tangent_y, &second.tangent_x),
+            &bivariate_outer_product(&first.tangent_x, &second.tangent_y)?,
+            &bivariate_outer_product(&first.tangent_y, &second.tangent_x)?,
         );
         let dot = bivariate_add(
-            &bivariate_outer_product(&first.tangent_x, &second.tangent_x),
-            &bivariate_outer_product(&first.tangent_y, &second.tangent_y),
+            &bivariate_outer_product(&first.tangent_x, &second.tangent_x)?,
+            &bivariate_outer_product(&first.tangent_y, &second.tangent_y)?,
         );
         let expression = bivariate_add(
             &bivariate_scale(cross, cross_scale),
@@ -2240,9 +2240,9 @@ impl BezierParallel2 {
         let candidate_speed_squared =
             bivariate_specialize_first(&system.candidate_speed_squared, &Real::zero());
         if system.center_speed_squared
-            == bivariate_outer_product(&center_speed_squared, &[Real::one()])
+            == bivariate_outer_product(&center_speed_squared, &[Real::one()])?
             && system.candidate_speed_squared
-                == bivariate_outer_product(&[Real::one()], &candidate_speed_squared)
+                == bivariate_outer_product(&[Real::one()], &candidate_speed_squared)?
             && let (
                 Classification::Decided(Some(center_speed)),
                 Classification::Decided(Some(candidate_speed)),
@@ -2259,7 +2259,7 @@ impl BezierParallel2 {
                 &system.circle,
                 &center_speed,
                 &candidate_speed,
-            );
+            )?;
             match self.selected_fiber_fixed_distance_equation_projection(
                 center, &incidence, range, direction, policy,
             )? {
@@ -3741,7 +3741,7 @@ impl BezierParallel2 {
             )
         {
             let incidence =
-                collapse_two_normal_polynomial_speeds(&circle, &center_speed, &candidate_speed);
+                collapse_two_normal_polynomial_speeds(&circle, &center_speed, &candidate_speed)?;
             let incidence = decided!(
                 reduce_algebraic_cusp_bivariate(incidence, center_parameter, policy)?,
                 Ok

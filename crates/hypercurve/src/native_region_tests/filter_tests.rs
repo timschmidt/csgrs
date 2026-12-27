@@ -11,7 +11,7 @@ fn storage(operation: CurveOperation2) -> ExactCurveError {
 }
 
 /// Each open string has a single line. The two cutters isolate the
-/// interior interval [1,3] on the horizontal source.
+/// interior interval `[1,3]` on the horizontal source.
 #[test]
 fn native_string_filters_reject_refusal() {
     for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

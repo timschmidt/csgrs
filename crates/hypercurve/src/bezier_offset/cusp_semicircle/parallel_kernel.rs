@@ -531,14 +531,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             &other.x_numerator,
             source.x_numerator,
             &other.weight,
-        );
+        )?;
         let delta_y = bivariate_parameter_difference(
             source_weight,
             &other.y_numerator,
             source.y_numerator,
             &other.weight,
-        );
-        let weight = bivariate_outer_product(source_weight, &other.weight);
+        )?;
+        let weight = bivariate_outer_product(source_weight, &other.weight)?;
         let weight_squared = bivariate_multiply(&weight, &weight);
         let speed_squared = bivariate_outer_product(
             &polynomial_add(
@@ -546,7 +546,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &polynomial_multiply(&differential.tangent_y, &differential.tangent_y),
             ),
             &unit,
-        );
+        )?;
         let normal_projection = bivariate_subtract(
             &bivariate_multiply_first_parameter(&delta_y, &differential.tangent_x),
             &bivariate_multiply_first_parameter(&delta_x, &differential.tangent_y),
@@ -594,8 +594,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             &polynomial_multiply(&polynomial_derivative(&other.y_numerator), &other.weight),
             &polynomial_multiply(&other.y_numerator, &polynomial_derivative(&other.weight)),
         );
-        let other_x_derivative = bivariate_outer_product(&unit, &other_x_derivative);
-        let other_y_derivative = bivariate_outer_product(&unit, &other_y_derivative);
+        let other_x_derivative = bivariate_outer_product(&unit, &other_x_derivative)?;
+        let other_y_derivative = bivariate_outer_product(&unit, &other_y_derivative)?;
         let radial_dot_tangent = bivariate_add(
             &bivariate_multiply(&delta_x, &other_x_derivative),
             &bivariate_multiply(&delta_y, &other_y_derivative),
@@ -693,26 +693,28 @@ impl BezierAlgebraicCuspSemicircle2 {
         let unit = [Real::one()];
         let center_weight = center_source.weight.unwrap_or(&unit);
         let candidate_weight = candidate_source.weight.unwrap_or(&unit);
-        let weight = bivariate_outer_product(center_weight, candidate_weight);
+        let weight = bivariate_outer_product(center_weight, candidate_weight)?;
         let weight_squared = bivariate_multiply(&weight, &weight);
         let delta_x = bivariate_parameter_difference(
             center_weight,
             candidate_source.x_numerator,
             center_source.x_numerator,
             candidate_weight,
-        );
+        )?;
         let delta_y = bivariate_parameter_difference(
             center_weight,
             candidate_source.y_numerator,
             center_source.y_numerator,
             candidate_weight,
-        );
+        )?;
         let center_tangent_projection = bivariate_add(
             &bivariate_multiply_first_parameter(&delta_x, &center_differential.tangent_x),
             &bivariate_multiply_first_parameter(&delta_y, &center_differential.tangent_y),
         );
-        let candidate_tangent_x = bivariate_outer_product(&unit, &candidate_differential.tangent_x);
-        let candidate_tangent_y = bivariate_outer_product(&unit, &candidate_differential.tangent_y);
+        let candidate_tangent_x =
+            bivariate_outer_product(&unit, &candidate_differential.tangent_x)?;
+        let candidate_tangent_y =
+            bivariate_outer_product(&unit, &candidate_differential.tangent_y)?;
         let candidate_tangent_projection = bivariate_add(
             &bivariate_multiply(&delta_x, &candidate_tangent_x),
             &bivariate_multiply(&delta_y, &candidate_tangent_y),
@@ -729,21 +731,21 @@ impl BezierAlgebraicCuspSemicircle2 {
             &bivariate_outer_product(
                 &center_differential.tangent_x,
                 &candidate_differential.tangent_y,
-            ),
+            )?,
             &bivariate_outer_product(
                 &center_differential.tangent_y,
                 &candidate_differential.tangent_x,
-            ),
+            )?,
         );
         let tangent_dot = bivariate_add(
             &bivariate_outer_product(
                 &center_differential.tangent_x,
                 &candidate_differential.tangent_x,
-            ),
+            )?,
             &bivariate_outer_product(
                 &center_differential.tangent_y,
                 &candidate_differential.tangent_y,
-            ),
+            )?,
         );
         let half_scale = -self.turn_sign() * self.radial_distance();
         let selected_half_plane = BezierAlgebraicCuspTwoTermExpression2 {
@@ -830,6 +832,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// oriented tangent numerators in homogeneous coordinates. Requires
     /// a rational frame and the target’s homogeneous power basis. The
     /// consumer still has to isolate and select the actual contacts.
+    /// A refused separable product blocks the system before root isolation.
     pub(crate) fn rational_system(
         &self,
         other: &RationalBezier2,
@@ -845,14 +848,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             &other.x_numerator,
             &center_x,
             &other.weight,
-        );
+        )?;
         let dy = bivariate_parameter_difference(
             &frame.denominator,
             &other.y_numerator,
             &center_y,
             &other.weight,
-        );
-        let common_denominator = bivariate_outer_product(&frame.denominator, &other.weight);
+        )?;
+        let common_denominator = bivariate_outer_product(&frame.denominator, &other.weight)?;
         let radius_squared_denominator = bivariate_scale(
             bivariate_multiply(&common_denominator, &common_denominator),
             &(&self.data.radial_distance * &self.data.radial_distance),
@@ -869,7 +872,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             &bivariate_multiply_first_parameter(&dy, &frame.normal_x_numerator),
             &bivariate_multiply_first_parameter(&dx, &frame.normal_y_numerator),
         );
-        let other_weight = bivariate_outer_product(&[Real::one()], &other.weight);
+        let other_weight = bivariate_outer_product(&[Real::one()], &other.weight)?;
         let selected_half_plane = bivariate_scale(
             bivariate_multiply(&radial_cross, &other_weight),
             &(&self.turn_sign() * &self.data.radial_distance),
@@ -892,9 +895,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             &polynomial_multiply(&other.y_numerator, &polynomial_derivative(&other.weight)),
         );
         let other_x_derivative_bivariate =
-            bivariate_outer_product(&[Real::one()], &other_x_derivative);
+            bivariate_outer_product(&[Real::one()], &other_x_derivative)?;
         let other_y_derivative_bivariate =
-            bivariate_outer_product(&[Real::one()], &other_y_derivative);
+            bivariate_outer_product(&[Real::one()], &other_y_derivative)?;
         let radial_dot_tangent = bivariate_add(
             &bivariate_multiply(&dx, &other_x_derivative_bivariate),
             &bivariate_multiply(&dy, &other_y_derivative_bivariate),
@@ -922,6 +925,7 @@ impl BezierAlgebraicCuspSemicircle2 {
 
     /// Formal homogeneous equations. Intersection admission owns the finite
     /// source/normal proof; retained maps only replay its certified contacts.
+    /// A refused product grid cannot establish a contact or its orientation.
     pub(in crate::bezier_offset) fn parallel_system(
         &self,
         other: &BezierParallel2,
@@ -941,23 +945,23 @@ impl BezierAlgebraicCuspSemicircle2 {
             source.x_numerator,
             &center_x,
             weight,
-        );
+        )?;
         let delta_y = bivariate_parameter_difference(
             &frame.denominator,
             source.y_numerator,
             &center_y,
             weight,
-        );
-        let common_denominator = bivariate_outer_product(&frame.denominator, weight);
+        )?;
+        let common_denominator = bivariate_outer_product(&frame.denominator, weight)?;
         let common_denominator_squared =
             bivariate_multiply(&common_denominator, &common_denominator);
         let speed_squared = polynomial_add(
             &polynomial_multiply(&differential.tangent_x, &differential.tangent_x),
             &polynomial_multiply(&differential.tangent_y, &differential.tangent_y),
         );
-        let speed_squared = bivariate_outer_product(&unit_weight, &speed_squared);
-        let tangent_x = bivariate_outer_product(&unit_weight, &differential.tangent_x);
-        let tangent_y = bivariate_outer_product(&unit_weight, &differential.tangent_y);
+        let speed_squared = bivariate_outer_product(&unit_weight, &speed_squared)?;
+        let tangent_x = bivariate_outer_product(&unit_weight, &differential.tangent_x)?;
+        let tangent_y = bivariate_outer_product(&unit_weight, &differential.tangent_y)?;
         let squared_delta = bivariate_add(
             &bivariate_multiply(&delta_x, &delta_x),
             &bivariate_multiply(&delta_y, &delta_y),
@@ -984,17 +988,17 @@ impl BezierAlgebraicCuspSemicircle2 {
             &bivariate_multiply(&circle_radical, &circle_radical),
         );
 
-        let weight_polynomial = bivariate_outer_product(&unit_weight, weight);
+        let weight_polynomial = bivariate_outer_product(&unit_weight, weight)?;
         let weight_squared = polynomial_multiply(weight, weight);
         let frame_denominator_weight_squared =
-            bivariate_outer_product(&frame.denominator, &weight_squared);
+            bivariate_outer_product(&frame.denominator, &weight_squared)?;
         let frame_normal_cross_delta = bivariate_subtract(
             &bivariate_multiply_first_parameter(&delta_y, &frame.normal_x_numerator),
             &bivariate_multiply_first_parameter(&delta_x, &frame.normal_y_numerator),
         );
         let frame_normal_dot_tangent = bivariate_add(
-            &bivariate_outer_product(&frame.normal_x_numerator, &differential.tangent_x),
-            &bivariate_outer_product(&frame.normal_y_numerator, &differential.tangent_y),
+            &bivariate_outer_product(&frame.normal_x_numerator, &differential.tangent_x)?,
+            &bivariate_outer_product(&frame.normal_y_numerator, &differential.tangent_y)?,
         );
         let half_scale = &self.turn_sign() * &self.data.radial_distance;
         let selected_half_plane = BezierAlgebraicCuspTwoTermExpression2 {
@@ -1013,8 +1017,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             &bivariate_multiply_first_parameter(&delta_y, &frame.normal_y_numerator),
         );
         let frame_normal_cross_tangent = bivariate_subtract(
-            &bivariate_outer_product(&frame.normal_x_numerator, &differential.tangent_y),
-            &bivariate_outer_product(&frame.normal_y_numerator, &differential.tangent_x),
+            &bivariate_outer_product(&frame.normal_x_numerator, &differential.tangent_y)?,
+            &bivariate_outer_product(&frame.normal_y_numerator, &differential.tangent_x)?,
         );
         let diameter_side = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_scale(

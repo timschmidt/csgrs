@@ -204,7 +204,7 @@ fn preparation_refusal() {
 }
 
 /// The unit parallel of (t,t²) has scale 1−2/(1+4t²)^(3/2).
-/// Both signs occur on [0,1]. Failure during a speculative one-sheet
+/// Both signs occur on `[0,1]`. Failure during a speculative one-sheet
 /// analysis must block preparation. A fresh solve retains both offsets.
 #[test]
 fn parallel_sheets() {

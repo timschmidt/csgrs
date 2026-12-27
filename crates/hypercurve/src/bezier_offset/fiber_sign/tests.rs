@@ -493,11 +493,11 @@ fn a_foreign_vertical_component_keeps_the_selected_finite_and_exterior_roots() {
     let polynomial =
         BezierParameterPolynomial::try_new_power_basis(polynomial_multiply(&x2(2), &x2(8)))
             .unwrap();
-    let content = bivariate_outer_product(&x2(8), &[Real::one()]);
+    let content = bivariate_outer_product(&x2(8), &[Real::one()]).unwrap();
     let repeated = bivariate_multiply(&content, &content);
     let diagonal =
         BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![Real::from(-1)]]);
-    let two = bivariate_outer_product(&[Real::one()], &[Real::from(-2), Real::one()]);
+    let two = bivariate_outer_product(&[Real::one()], &[Real::from(-2), Real::one()]).unwrap();
     let incidence = bivariate_multiply(&repeated, &bivariate_multiply(&diagonal, &two));
     let range = CurveParameterRange2::unit();
     let anchor = Real::one();

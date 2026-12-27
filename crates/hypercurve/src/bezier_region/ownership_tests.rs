@@ -255,7 +255,7 @@ fn ownership_dispatch() {
     }
 }
 
-/// The parabola (2t,t²) lies in [0,2] × [0,1]. Its midpoint powers
+/// The parabola (2t,t²) lies in `[0,2]` × `[0,1]`. Its midpoint powers
 /// can be warm while its three affine controls are still cold. Denying
 /// that net must stop both nesting and the selected query at (−√½,0).
 #[test]

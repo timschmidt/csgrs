@@ -61637,6 +61637,105 @@ Local evidence branch `rustdoc-tensor-20261227` at
 `docs/evidence/2026-12-27-tensor`
 (111 files, 430,284 bytes, digest `7d63d84a7654226e241d7d91b1eb7f6b3ef6d27d1f39a6f5a4a33fc55308d752`).
 
+## Separable products, spline spans and numeric brackets (27 December 2026)
+
+At `a2fb2288b`, denying a coefficient row or table could terminate
+native surface evaluation. Followed P6, P8–9, P11, P14–15, P17–20 and
+P35–37 from finite ascending coefficient slices and valid nonempty
+knot spans into selected parameters, contacts and joint UV images.
+The archive's `paths.txt` lists the 37 Rust files in this change to
+arithmetic and callers. `complete.txt` also includes the documentation
+corrections, their test and the review register.
+
+Read `crates/hypersolve/src/curve_substitution/basis.rs` throughout.
+Bernstein expansion retains trailing zeros. Cox–de Boor expansion
+uses the original knot coordinate, skips terms with zero gaps and
+checks the knot sequence before building the unit row. The recurrence
+uses cubic scalar work and quadratic live coefficient slots in the
+degree, apart from the knot scan and scalar costs. Reviewed the
+changed helpers in `crates/hypersolve/src/bivariate_arithmetic.rs`,
+the scale in `crates/hypersolve/src/curve_resultant.rs` and status
+in `crates/hypersolve/src/curve_substitution.rs`. The outer product
+reserves the rectangle with one shared zero before multiplying. The
+tensor product fills rows directly. A difference requires both grids.
+A scaled sum preserves zero padding even when the scale vanishes.
+
+Read `crates/hypersolve/src/bivariate_components.rs` throughout and
+checked the changed lift in
+`crates/hypersolve/src/bivariate_topology/multiplicity.rs`.
+Failure to lift a square-free support or full axis factor now stops
+extraction. Residual copies, support products and the possible loss
+of a division failure in component deflation remain open.
+
+Checked direct callers of the three fallible products and differences.
+Of 221 calls in Hypercurve, 213 propagate with `?`, three map the
+error explicitly and five unwrap in tests. Traced construction and
+failure order through selected fibers, replay equations, denominator
+guards, parallel and semicircle systems and the two projected cusp
+caches. Missing incidence rows block selection before publication.
+Reviewed these paths and changed calls, without claiming full review
+of every surrounding module. In HyperBREP read
+`crates/hyperbrep/src/geometry/surface_point/rational.rs` throughout
+and followed the span through point and partial queries on `Surface`
+and `SurfaceRef`. A refused basis retains the substitution status
+and prevents alternative proofs. Refused control and profile storage
+reports numeric exhaustion. See `docs/MIGRATIONS.md`.
+
+Nine matched refusals aborted the parent in isolated runs. On retry
+with the revised code five returned spline storage failure and four
+returned numeric exhaustion. A separate initial probe missed the last
+control and was corrected to table 73. Both policies certified the
+same coefficients and dispatch traces as the parent, including 741
+zero and 71 one constructions and no approximation. For these two
+maps together after warmup, both runs made 801 allocation requests
+and retained 48 blocks with 4,560 bytes until drop. These are
+fixture measurements. Scalar storage, caches and other unchecked
+arithmetic remain outside the checked row reservations.
+
+Six new tests cover quartic basis partition and endpoint polynomials,
+refusals through the last row, empty and padded products, cancellation,
+dispatch, selected incidence and native patch and extrusion retries.
+The selected root of `2a² = 1` on the positive branch exceeds one
+half. At `(5/2,1)` the patch gives `(2,1,2)` and the wall `(2,1,0)`.
+The tests also check the vertical component of the v derivative.
+Removing those six comments in memory exposed exactly six gaps.
+
+A test helper's unquoted interval broke private Rustdoc. Registered
+test bodies fall outside the usual library JSON inventory.
+`scripts/test-rustdoc-tests.py` now renders tracked line-doc blocks
+containing an opening bracket, digits and comma, with a failing bare
+interval and passing code and link controls. It reproduced 49 unintended
+links in 36 files. Verified delimiter-only changes in those comments,
+including `crates/hypersolve/tests/program_taylor_model.rs`. The
+projection cannot resolve ordinary module paths or cover every form
+of mathematical notation. All 11 tests passed on nightly, and the
+new test alone passed on stable and Rust 1.95.
+
+Native checks passed 378 tests including 49 doctests. Optimized runs
+covered 12, 76 and 71 filtered Hypercurve unit cases, 113 and 116
+Hypercurve integration cases, 224 HyperBREP and 26 HyperBREP IO cases.
+Filters can overlap. Rechecked 170 cases after the comment fixes.
+Targeted default Rust 1.95, stable all-feature and WASI runs passed
+16, 20 and 19 cases respectively before the final delimiter changes,
+with separate solver reruns. Expanded lists matched all documented
+registrations for the checked harnesses on each target.
+
+Nightly all-feature library inventories for Hypersolve, Hypercurve
+and HyperBREP found documentation for 6,938, 13,057 and 5,089
+declarations and checked 2,276, 3,450 and 1,655 local fields.
+Checked 29 private and 11 public rendered contracts, 12 glob sources,
+derived methods, test helpers and links across 8,235 private, 2,130
+public and 9,807 test-mode pages. Workspace source inventory accounted
+for 100,787 literal declarations, 1,776 inner docs and three README
+inclusions, plus 1,253 block-local items. Formatting, all-target
+all-feature Clippy for the three crates and 99 repository tests passed.
+Inventories and selected checks leave the wider semantic audit open.
+
+Local evidence branch `rustdoc-basis-20261227` at
+`2800eba551e0f52469caa75267b9c8976c6fc607` retains
+`docs/evidence/2026-12-27-basis`
+(125 files, 857,267 bytes, digest `f462e8eae77bc5f0d9e31cc7f98d1f8d9adfd275b069da522dc017dc963568bd`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61653,10 +61752,11 @@ Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-dec
 into shared authority allocation, selected abscissa and map buffers.
 Trace component supports after
 [chart exchange](#polynomial-chart-storage-and-axis-exchange-27-december-2026).
-Follow [tensor pullbacks](#tensor-pullbacks-and-polynomial-powers-27-december-2026)
-into NURBS span bases, profile expansion and separable products.
-Distinguish the zero-initialized outer product from the direct
-tensor product used in cusp calculations when checking dispatch.
+Follow [separable products](#separable-products-spline-spans-and-numeric-brackets-27-december-2026)
+into rational component supports, residual copies and products,
+including deflation after a previously successful division. Trace
+remaining unchecked sums, univariate squares and tangent products
+in replay and cusp systems.
 Preserve the distinction between exact division failure and a refused
 quotient in component deflation.
 Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)

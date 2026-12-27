@@ -123,8 +123,9 @@ impl RationalSurfacePoint {
 /// Expand one positive-length native knot cell into homogeneous X, Y, Z and W
 /// in the original knot coordinates. Both indices identify active spans.
 /// Scale a checked basis copy for each spatial numerator, then consume
-/// the original basis for W. A refused copy or sum discards the whole
-/// cell. Construction of the separable basis has its own allocation cost.
+/// the original basis for W. Refused span tables retain the solver's
+/// substitution status. Refused separable products, copies and sums
+/// return numeric exhaustion before any component is published.
 pub(in crate::geometry) fn nurbs_span_coefficients(
     surface: &NurbsSurface,
     u_span: usize,
@@ -135,7 +136,7 @@ pub(in crate::geometry) fn nurbs_span_coefficients(
     let mut coefficients = std::array::from_fn(|_| BivariatePolynomial::new(Vec::new()));
     for (j, v) in v_basis.iter().enumerate() {
         for (i, u) in u_basis.iter().enumerate() {
-            let basis = bivariate_outer_product(u, v);
+            let basis = bivariate_outer_product(u, v)?;
             let point = &surface.homogeneous_controls()?[v_span - surface.v_degree + j]
                 [u_span - surface.u_degree + i];
             for (component, coefficient) in coefficients[..3].iter_mut().enumerate() {
@@ -171,8 +172,7 @@ pub(in crate::geometry) fn tensor_coefficients(
                 row.iter()
                     .map(|point| homogeneous_component(point, component)),
             );
-            write_bernstein_power_basis(&line, powers)
-                .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+            write_bernstein_power_basis(&line, powers)?;
         }
         // Equal u powers from each row now give the controls in v.
         let coefficients = crate::reservation::collect_geometry((0..rows[0].len()).map(|i| {
@@ -239,14 +239,16 @@ fn span_basis(knots: &[Real], degree: usize, span: usize) -> GeometryResult<Vec<
 /// Lift the homogeneous profile in u by v·W(u) times the sweep
 /// direction. Finish the temporary profile and displacement tables
 /// before performing the joint weight test in the caller. A refused
-/// displacement product or sum discards all four lifted coordinates.
+/// lift, displacement product or sum discards all four coordinates.
 #[inline(never)]
 fn extrusion_coefficients(
     surface: &ExtrusionSurface,
     uv: &hypercurve::CurvePoint2,
 ) -> GeometryResult<[BivariatePolynomial; 4]> {
     let profile = profile_coefficients(&surface.profile, uv)?;
-    let mut coefficients = profile.map(|p| bivariate_outer_product(&p, &[Real::one()]));
+    let lift = |p: Vec<Real>| bivariate_outer_product(&p, &[Real::one()]);
+    let [x, y, z, w] = profile;
+    let mut coefficients = [lift(x)?, lift(y)?, lift(z)?, lift(w)?];
     for i in 0..3 {
         let direction = &surface.direction[i];
         let displacement =
@@ -260,8 +262,9 @@ fn extrusion_coefficients(
 
 /// Expand a line, rational Bézier or selected NURBS profile in u for extrusion.
 /// Return the four homogeneous power series. Other profile families report
-/// unsupported selected evaluation. A refused Bézier component
-/// discards the full set of four series.
+/// unsupported selected evaluation. At internal knots use the span on
+/// the right. Preserve high zeros when combining the active controls.
+/// A refused basis, scaled term or component sum discards all four series.
 fn profile_coefficients(
     curve: &Curve3,
     uv: &hypercurve::CurvePoint2,
@@ -298,24 +301,18 @@ fn profile_coefficients(
             )?;
             let basis = span_basis(&curve.knots, curve.degree, span)?;
             let controls = curve.homogeneous_controls()?;
-            Ok(std::array::from_fn(|component| {
-                basis
-                    .iter()
-                    .enumerate()
-                    .fold(Vec::new(), |sum, (i, polynomial)| {
-                        use hypersolve::bivariate_arithmetic::{polynomial_add, polynomial_scale};
-                        polynomial_add(
-                            &sum,
-                            &polynomial_scale(
-                                polynomial,
-                                &homogeneous_component(
-                                    &controls[span - curve.degree + i],
-                                    component,
-                                ),
-                            ),
-                        )
-                    })
-            }))
+            let mut maps = std::array::from_fn(|_| Vec::new());
+            for (component, map) in maps.iter_mut().enumerate() {
+                for (i, polynomial) in basis.iter().enumerate() {
+                    let control = &controls[span - curve.degree + i];
+                    *map = hypersolve::bivariate_arithmetic::polynomial_add_scaled(
+                        map,
+                        polynomial,
+                        &homogeneous_component(control, component),
+                    )?;
+                }
+            }
+            Ok(maps)
         }
         _ => Err(GeometryError::UnsupportedSelectedEvaluation),
     }
@@ -431,5 +428,130 @@ fn tensor_partial_storage() {
                 Ordering::Equal
             );
         }
+    }
+}
+
+/// A quartic profile and a ruled tensor on `[2,3]` with x=4(u−2).
+/// The extrusion has z=0 and the tensor has z=xv.
+#[cfg(test)]
+fn profile_patch() -> (Surface, Surface) {
+    let row = |j: i32| {
+        (0..=4)
+            .map(|i: i32| Point3::new(i.into(), j.into(), (i * j).into()))
+            .collect::<Vec<_>>()
+    };
+    let knots = || [2, 2, 2, 2, 2, 3, 3, 3, 3, 3].map(Real::from).to_vec();
+    let profile = Curve3::nurbs(4, row(0), vec![Real::one(); 5], knots()).unwrap();
+    let wall = Surface::extrusion(profile, Vector3::y()).unwrap();
+    let patch = Surface::nurbs(
+        4,
+        1,
+        vec![row(0), row(1)],
+        vec![vec![Real::one(); 5]; 2],
+        knots(),
+        [0, 0, 1, 1].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    (wall, patch)
+}
+
+/// Withhold the last basis table, first and last control products,
+/// and both ends of profile accumulation. Reuse the same native sources
+/// for a joint evaluation at u=5/2, v=1 after every failed construction.
+#[cfg(test)]
+#[test]
+fn native_spline_storage() {
+    use crate::test_allocation::refuse;
+    use hypersolve::BsplineKnotSpanSubstitutionStatus::StorageUnavailable;
+    use std::alloc::Layout;
+    let (wall, patch) = profile_patch();
+    let SurfaceGeometry::Extrusion(extrusion) = &wall.data.geometry else {
+        panic!()
+    };
+    let SurfaceGeometry::Nurbs(surface) = &patch.data.geometry else {
+        panic!()
+    };
+    let uv = CurvePoint2::from_values((Real::from(5) / Real::from(2)).unwrap(), 1).into();
+    let tensor = || nurbs_span_coefficients(surface, 4, 1);
+    let sweep = || extrusion_coefficients(extrusion, &uv);
+    let table = Some(Layout::array::<Vec<Real>>(5).unwrap());
+    let row = Some(Layout::array::<Real>(5).unwrap());
+    let basis = GeometryError::SplineBasisSubstitution(StorageUnavailable);
+    let numeric = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+    assert!(basis.is_resource_failure());
+    assert!(!basis.allows_alternative_proof());
+    assert_eq!(refuse(table, 0, tensor).unwrap_err(), basis);
+    for skip in [0, 1, 2, 19] {
+        assert_eq!(refuse(row, skip, tensor).unwrap_err(), basis);
+    }
+    // Per control there is one grid, three copies and four sums.
+    for skip in [1, 1 + 9 * 8] {
+        assert_eq!(refuse(table, skip, tensor).unwrap_err(), numeric);
+    }
+    // Four basis functions of lower degree feed the twenty quartic
+    // rows. Each of four profile coordinates needs five scales and sums.
+    for skip in [20, 59] {
+        assert_eq!(refuse(row, skip, sweep).unwrap_err(), numeric);
+    }
+    for skip in [1, 4] {
+        assert_eq!(refuse(table, skip, sweep).unwrap_err(), numeric);
+    }
+    for (source, expected_z) in [(&wall, 0), (&patch, 2)] {
+        let image = RationalSurfacePoint::new(source, &uv).unwrap();
+        for (axis, expected) in [2, 1, expected_z].into_iter().enumerate() {
+            assert_eq!(
+                image
+                    .coordinate(&uv, axis)
+                    .unwrap()
+                    .compare_to_real(&Real::from(expected))
+                    .unwrap(),
+                Ordering::Equal
+            );
+        }
+        let partials = image.partials(&uv).unwrap();
+        assert_eq!(
+            partials
+                .v
+                .compare_linear_form(&Vector3::z(), &Real::from(expected_z))
+                .unwrap(),
+            Ordering::Equal
+        );
+    }
+}
+
+/// Count scalar construction for the complete quartic patch and extrusion,
+/// including both knot scans and selection of the native profile span.
+#[cfg(all(test, feature = "dispatch-trace"))]
+#[test]
+fn native_spline_dispatch() {
+    use hyperreal::dispatch_trace;
+    let (wall, patch) = profile_patch();
+    let SurfaceGeometry::Extrusion(wall) = &wall.data.geometry else {
+        panic!()
+    };
+    let SurfaceGeometry::Nurbs(patch) = &patch.data.geometry else {
+        panic!()
+    };
+    let uv = CurvePoint2::from_values(2, 0).into();
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        dispatch_trace::reset();
+        let out = hypercurve::evaluate_under(policy, || {
+            dispatch_trace::with_recording(|| {
+                (
+                    nurbs_span_coefficients(patch, 4, 1).unwrap(),
+                    extrusion_coefficients(wall, &uv).unwrap(),
+                )
+            })
+        });
+        let trace = dispatch_trace::take_trace();
+        let (tensor, sweep) = out.certified().unwrap();
+        assert_eq!(trace.path_count("real", "constructor", "zero"), 741);
+        assert_eq!(trace.path_count("real", "constructor", "one"), 71);
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
+        assert_eq!(tensor[2].coefficients[1][1], Real::from(4));
+        assert_eq!(sweep[0].coefficients[0][0], Real::from(-8));
     }
 }

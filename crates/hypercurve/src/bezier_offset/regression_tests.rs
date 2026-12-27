@@ -1580,7 +1580,8 @@ mod regular_parallel_contact_tests {
                 .unwrap(),
         );
         let selected =
-            BezierAlgebraicSelectedFiberAuthority2::exact_parameter(alpha, value.clone(), policy);
+            BezierAlgebraicSelectedFiberAuthority2::exact_parameter(alpha, value.clone(), policy)
+                .unwrap();
         let one = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
         let field = RecursiveQuadraticField::base(vec![], one.clone(), one).unwrap();
         let recursive = decided(

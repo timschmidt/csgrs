@@ -3118,12 +3118,12 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             let anchor_tangent = anchor.differential()?;
             let contact_tangent = parallel.differential()?;
             let tangent_cross = bivariate_subtract(
-                &bivariate_outer_product(&anchor_tangent.tangent_x, &contact_tangent.tangent_y),
-                &bivariate_outer_product(&anchor_tangent.tangent_y, &contact_tangent.tangent_x),
+                &bivariate_outer_product(&anchor_tangent.tangent_x, &contact_tangent.tangent_y)?,
+                &bivariate_outer_product(&anchor_tangent.tangent_y, &contact_tangent.tangent_x)?,
             );
             let tangent_dot = bivariate_add(
-                &bivariate_outer_product(&anchor_tangent.tangent_x, &contact_tangent.tangent_x),
-                &bivariate_outer_product(&anchor_tangent.tangent_y, &contact_tangent.tangent_y),
+                &bivariate_outer_product(&anchor_tangent.tangent_x, &contact_tangent.tangent_x)?,
+                &bivariate_outer_product(&anchor_tangent.tangent_y, &contact_tangent.tangent_y)?,
             );
             let predicate = bivariate_subtract(
                 &bivariate_scale(tangent_dot, &tangential),

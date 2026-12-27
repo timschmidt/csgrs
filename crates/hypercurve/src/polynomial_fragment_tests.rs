@@ -13,7 +13,7 @@ use crate::{
     Similarity2, UncertaintyReason::StorageUnavailable,
 };
 
-/// Both ways to restrict the diagonal to [0,1] must retain the selected
+/// Both ways to restrict the diagonal to `[0,1]` must retain the selected
 /// origin at the end of the reversed piece. A second reversal restores it.
 #[test]
 fn restriction_and_reversal_retry() {

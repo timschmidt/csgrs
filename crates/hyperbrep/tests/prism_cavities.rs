@@ -212,9 +212,9 @@ fn tilted_cavities_retain_material_queries() {
     }
 }
 
-/// The notch removes [5,7] × [1,10]. All eight vertices of the
+/// The notch removes `[5,7]` × `[1,10]`. All eight vertices of the
 /// cavity and both complete rims stay in material, yet at z = 5 the
-/// section [5,7] × [2,4] lies entirely within the notch.
+/// section `[5,7]` × `[2,4]` lies entirely within the notch.
 #[test]
 fn a_concave_wall_can_cut_a_generator_between_inside_vertices() {
     let outline = [

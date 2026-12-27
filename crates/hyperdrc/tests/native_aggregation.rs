@@ -321,7 +321,7 @@ fn inherited_nonempty_cannot_hide_behind_a_cover_or_handoff() {
     );
 }
 
-/// Overlapping rows span [0,19] × [0,7]. Keep the detached square
+/// Overlapping rows span `[0,19]` × `[0,7]`. Keep the detached square
 /// separate, retain every report and remove interior subdivisions.
 #[test]
 fn aligned_rectangle_runs_keep_only_the_two_outer_boundaries() {

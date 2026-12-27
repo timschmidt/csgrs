@@ -1707,8 +1707,8 @@ impl BezierAlgebraicChord2 {
             Axis2::Y => (point_y, &source_power.y_numerator),
         };
         let incidence = bivariate_subtract(
-            &bivariate_outer_product(point_weight, source_axis),
-            &bivariate_outer_product(point_axis, &source_power.weight),
+            &bivariate_outer_product(point_weight, source_axis)?,
+            &bivariate_outer_product(point_axis, &source_power.weight)?,
         );
         let selected =
             BezierAlgebraicSelectedFiberAuthority2::new(incidence, parameter.clone(), &strict)
@@ -1844,12 +1844,12 @@ impl BezierAlgebraicChord2 {
         let start_denominator_sign = start.denominator_sign();
         let end_denominator_sign = end.denominator_sign();
         let line_x = bivariate_subtract(
-            &bivariate_outer_product(start_denominator, end_x),
-            &bivariate_outer_product(start_x, end_denominator),
+            &bivariate_outer_product(start_denominator, end_x)?,
+            &bivariate_outer_product(start_x, end_denominator)?,
         );
         let line_y = bivariate_subtract(
-            &bivariate_outer_product(start_denominator, end_y),
-            &bivariate_outer_product(start_y, end_denominator),
+            &bivariate_outer_product(start_denominator, end_y)?,
+            &bivariate_outer_product(start_y, end_denominator)?,
         );
         Ok(Classification::Decided(
             BezierAlgebraicChordIndependentSupport2 {
@@ -1943,12 +1943,12 @@ impl BezierAlgebraicChord2 {
             &polynomial_multiply(start_y, end_weight),
         );
         let point_delta_x = bivariate_subtract(
-            &bivariate_outer_product(start_weight, &source.x_numerator),
-            &bivariate_outer_product(start_x, &source.weight),
+            &bivariate_outer_product(start_weight, &source.x_numerator)?,
+            &bivariate_outer_product(start_x, &source.weight)?,
         );
         let point_delta_y = bivariate_subtract(
-            &bivariate_outer_product(start_weight, &source.y_numerator),
-            &bivariate_outer_product(start_y, &source.weight),
+            &bivariate_outer_product(start_weight, &source.y_numerator)?,
+            &bivariate_outer_product(start_y, &source.weight)?,
         );
         let incidence = bivariate_subtract(
             &bivariate_multiply_first_parameter(&point_delta_y, &line_x),

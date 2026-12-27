@@ -126,7 +126,7 @@ fn injective_polygon() {
     }
 }
 
-/// A cached sign on [0,1] must not bypass a denied range query.
+/// A cached sign on `[0,1]` must not bypass a denied range query.
 #[test]
 fn unit_weight() {
     let curve = weighted_cubic();

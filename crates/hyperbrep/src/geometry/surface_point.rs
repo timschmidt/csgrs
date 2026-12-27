@@ -24,7 +24,9 @@ impl Surface {
     /// A refused local control grid, evaluation buffer, coefficient copy
     /// or shared image returns numeric exhaustion. For a selected rational image
     /// the original weight must pass its nonzero check before the point
-    /// is retained. Scalar arithmetic and solver tables allocate separately.
+    /// is retained. Refused NURBS basis storage retains the solver's
+    /// span-substitution status. A failed profile sum or tensor product
+    /// returns numeric exhaustion. Scalar arithmetic can still allocate.
     ///
     /// ```
     /// use hyperbrep::{Surface, Point3, Vector3};
@@ -59,7 +61,8 @@ impl Surface {
     /// each component uses `(X′W − XW′) / W²` at that same UV selection.
     /// Refusal of a local grid, derivative buffer, quotient-rule product
     /// or difference, denominator copy or vector definition returns numeric
-    /// exhaustion before either partial is published.
+    /// exhaustion before either partial is published. A NURBS basis
+    /// failure preserves its knot-span status, including unavailable storage.
     pub fn partials_at(
         &self,
         parameter: &hypercurve::CurvePoint2,

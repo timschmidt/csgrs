@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Separable products and native spline spans (2026-12-27)
+
+Propagate `TryReserveError` from `bivariate_outer_product`,
+`bivariate_tensor_product` and `bivariate_parameter_difference`
+before testing a coefficient or recording a contact. The outer
+product reserves the full rectangle before multiplication. The tensor
+product fills one row at a time. Both retain stored zero coefficients.
+
+When matching `BsplineKnotSpanSubstitutionStatus`, handle
+`StorageUnavailable` as a retryable failure of basis expansion.
+HyperBREP preserves that status in `GeometryError::SplineBasisSubstitution`.
+The knot chart, endpoint ownership and serialized geometry are unchanged.
+
 ## Hypersolve diagonal restrictions and affine maps (2026-12-27)
 
 Handle `TryReserveError` before testing a coefficient or choosing

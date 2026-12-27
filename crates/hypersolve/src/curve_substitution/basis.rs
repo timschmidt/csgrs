@@ -1,7 +1,9 @@
 //! Scalar basis conversion shared by curve and tensor surface consumers.
 
 use super::*;
-use crate::bivariate_arithmetic::{polynomial_add, polynomial_multiply, polynomial_scale};
+use crate::bivariate_arithmetic::{polynomial_add_scaled, power_product, power_table_with_unit};
+use crate::curve_resultant::scale_exact_polynomial;
+use crate::integer_interpolation::reserved_row;
 
 /// Convert scalar Bernstein controls to ascending power coefficients,
 /// including trailing zeros. Empty input denotes the zero polynomial.
@@ -76,8 +78,12 @@ fn expand_bernstein(values: &[Real], output: &mut Vec<Real>) {
 ///
 /// Invalid dimensions, an out-of-range span, a decrease, a zero-length
 /// active span, an undecided knot order and a failed exact division have
-/// distinct statuses. `min_precision` governs sign refinement. The recurrence
-/// also allocates polynomial coefficients whose sizes depend on the data.
+/// distinct statuses. A refused basis table, product, scaled term or
+/// sum returns [`BsplineKnotSpanSubstitutionStatus::StorageUnavailable`]
+/// without a partial basis. The recurrence uses cubic scalar work
+/// and quadratic live coefficient slots in the degree. The knot scan
+/// is linear. `min_precision` bounds individual sign refinement, not
+/// total work, scalar allocation or coefficient growth.
 pub fn bspline_span_basis_power_basis(
     knots: &[Real],
     degree: usize,
@@ -116,9 +122,10 @@ pub fn bspline_span_basis_power_basis(
     if !positive(&(&knots[span + 1] - &knots[span]))? {
         return Err(Status::ZeroLengthSpan);
     }
-    let mut previous = vec![vec![Real::one()]];
+    let refused = |_| Status::StorageUnavailable;
+    let mut previous = power_table_with_unit(0).map_err(refused)?;
     for order in 1..=degree {
-        let mut next = Vec::with_capacity(order + 1);
+        let mut next = reserved_row(order + 1).map_err(refused)?;
         for local in 0..=order {
             let i = span - order + local;
             let mut value = Vec::new();
@@ -126,26 +133,21 @@ pub fn bspline_span_basis_power_basis(
                 let gap = &knots[i + order] - &knots[i];
                 if positive(&gap)? {
                     let factor = (Real::one() / gap).map_err(|_| Status::DivisionFailed)?;
-                    value = polynomial_scale(
-                        &polynomial_multiply(&previous[local - 1], &[-&knots[i], Real::one()]),
-                        &factor,
-                    );
+                    let term = power_product(&previous[local - 1], &[-&knots[i], Real::one()])
+                        .map_err(refused)?;
+                    value = scale_exact_polynomial(&term, &factor).map_err(refused)?;
                 }
             }
             if local < order {
                 let gap = &knots[i + order + 1] - &knots[i + 1];
                 if positive(&gap)? {
                     let factor = (Real::one() / gap).map_err(|_| Status::DivisionFailed)?;
-                    value = polynomial_add(
-                        &value,
-                        &polynomial_scale(
-                            &polynomial_multiply(
-                                &previous[local],
-                                &[knots[i + order + 1].clone(), Real::from(-1)],
-                            ),
-                            &factor,
-                        ),
-                    );
+                    let term = power_product(
+                        &previous[local],
+                        &[knots[i + order + 1].clone(), Real::from(-1)],
+                    )
+                    .map_err(refused)?;
+                    value = polynomial_add_scaled(&value, &term, &factor).map_err(refused)?;
                 }
             }
             next.push(value);

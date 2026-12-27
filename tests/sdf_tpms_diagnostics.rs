@@ -497,7 +497,7 @@ fn sdf_reports_exterior_and_unresolved_edge_parameters_separately() {
     }
 }
 
-/// The radius-1/2 sphere lies strictly inside [0,2]³. Sampling just the
+/// The radius-1/2 sphere lies strictly inside `[0,2]`³. Sampling just the
 /// corners misses it. Adding the center exposes six sign-changing edges,
 /// whose linear roots are 1/4 from the center. Each cell averages three
 /// such points, giving coordinate offsets of 1/12 on the sampled mesh.
