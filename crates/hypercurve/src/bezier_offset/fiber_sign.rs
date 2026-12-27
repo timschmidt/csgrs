@@ -506,12 +506,9 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
                 "algebraic-selected-incident-fiber-projection",
                 "general-resultant-fallback",
             );
-            let defining = BivariatePolynomial::new(
-                cusp.polynomial()
-                    .coefficients()
-                    .iter()
-                    .map(|coefficient| vec![coefficient.clone()])
-                    .collect(),
+            let defining = decided!(
+                crate::storage::first_variable(cusp.polynomial().coefficients()),
+                Ok
             );
             let report = resultant_bivariate_polynomial_system(
                 &defining,
@@ -947,6 +944,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
 /// Project into the finite range envelope with the caller’s resultant degree limit.
 /// On degree overflow, try the bounded quotient norm. Filter conjugate candidates by
 /// selected-fiber root counts or individual membership proofs before returning them.
+/// A refused defining-polynomial grid blocks projection before elimination.
 pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -960,12 +958,9 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
         Ok
     );
     let cusp_root = parameter_representation(cusp, policy)?;
-    let defining = BivariatePolynomial::new(
-        cusp.polynomial()
-            .coefficients()
-            .iter()
-            .map(|coefficient| vec![coefficient.clone()])
-            .collect(),
+    let defining = decided!(
+        crate::storage::first_variable(cusp.polynomial().coefficients()),
+        Ok
     );
     let report = resultant_bivariate_polynomial_system(
         &defining,

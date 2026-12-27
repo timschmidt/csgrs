@@ -314,10 +314,23 @@ pub(crate) fn refuse_box_for<T, R>(query: impl FnOnce() -> R) -> R {
 /// request identical workspaces.
 #[cfg(test)]
 pub(crate) fn refuse_workspace_for<T, R>(len: usize, query: impl FnOnce() -> R) -> R {
+    interrupt_workspace_for::<T, _>(len, 0, None, query)
+}
+
+/// Skip a specified number of matching typed rows, then refuse the next
+/// reservation or signal cancellation while allowing that allocation.
+/// Unrelated element types with the same row length do not count.
+#[cfg(test)]
+pub(crate) fn interrupt_workspace_for<T, R>(
+    len: usize,
+    skip: usize,
+    cancel: Option<crate::CancellationToken>,
+    query: impl FnOnce() -> R,
+) -> R {
     interrupt(
         Allocation::Workspace(std::any::type_name::<T>(), len),
-        0,
-        None,
+        skip,
+        cancel,
         query,
     )
 }

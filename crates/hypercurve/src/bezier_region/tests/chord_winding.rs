@@ -6,7 +6,7 @@ use crate::BezierAlgebraicChord2;
 use crate::test_support::{after_denial, decided_ok, qualified_replay, sqrt_half_parameter};
 
 /// Select (1+t,y) at the positive root t²=1/2, between the vertical sides.
-fn origin(y: i32) -> RationalBezierAlgebraicPointImage2 {
+pub(super) fn origin(y: i32) -> RationalBezierAlgebraicPointImage2 {
     let line = RationalBezier2::try_new(vec![p(1, y), p(2, y)], vec![Real::one(); 2]).unwrap();
     decided_ok(line.point_at_algebraic_parameter(&sqrt_half_parameter(), &CurveContext::STRICT))
 }
@@ -303,5 +303,28 @@ fn point_ray_storage_retry() {
                 Classification::Uncertain(UncertaintyReason::BudgetExhausted)
             )
         });
+    }
+}
+
+/// A point on the bottom edge does not authorize skipping the top.
+/// An interior point cannot serve as the origin of either side probe.
+#[test]
+fn represented_side_ray_validates_the_named_fragment() {
+    let region = square(false);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let ray = |height, source| {
+            region.point_evidence_loop_windings_from_boundary_side_ray(
+                &CurvePoint2::from(p(2, height)),
+                Real::zero(),
+                Real::one(),
+                0,
+                source,
+                &policy,
+            )
+        };
+        assert!(matches!(ray(0, 2), Err(CurveError::Topology(_))));
+        assert!(matches!(ray(1, 0), Err(CurveError::Topology(_))));
+        assert_eq!(decided_ok(ray(0, 0)), [1]);
+        assert_eq!(decided_ok(ray(2, 2)), [0]);
     }
 }

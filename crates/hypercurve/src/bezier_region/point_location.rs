@@ -5,7 +5,10 @@
 //! evaluator. Both paths classify boundary contacts before parity.
 
 use super::*;
-use crate::policy::classification_after_work;
+use crate::HomogeneousControl2;
+use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
+use crate::rational_bezier_general::{derivative_power_polynomial, split_homogeneous_controls};
+use crate::storage::{require_slots, workspace};
 
 /// Evaluate the first boundary fragment at parameter one half. An empty loop has no sample.
 pub(super) fn native_loop_sample_point(
@@ -299,17 +302,6 @@ pub(super) fn classify_algebraic_point_against_line_loop(
     Ok(Classification::Decided(winding_location(
         winding, fill_rule,
     )))
-}
-
-/// A homogeneous Bézier control for subdivision and ray-side or forward-sign tests.
-#[derive(Clone)]
-pub(super) struct AlgebraicRayHomogeneousControl2 {
-    /// Weighted x numerator.
-    pub(super) x: Real,
-    /// Weighted y numerator.
-    pub(super) y: Real,
-    /// Denominator control paired with the two coordinate numerators.
-    pub(super) weight: Real,
 }
 
 /// Rational source, optional retained trim and traversal used by ray winding.
@@ -735,6 +727,11 @@ pub(super) fn algebraic_ray_retained_fragments_winding(
                         policy,
                     )? {
                         Classification::Decided(Some(delta)) => Classification::Decided(delta),
+                        Classification::Decided(None) if skipped_fragment == Some(index) => {
+                            return Err(CurveError::Topology(
+                                "the algebraic side-ray origin is outside its source arc".into(),
+                            ));
+                        }
                         Classification::Decided(None) => fragment.forward_ray_winding_delta(
                             point,
                             direction_x,
@@ -936,6 +933,8 @@ pub(super) fn retained_fragment_algebraic_ray_curve(
 /// Clear both homogeneous denominators in a linear projection of curve minus query.
 /// The first power axis is the selected query parameter and the second the curve
 /// parameter. Restore both denominator signs when interpreting a nonzero sign.
+/// Reserve the projected rows and rectangular coefficient grid fallibly.
+/// A refused row or interrupted construction discards the partial equation.
 pub(super) fn algebraic_point_rational_curve_linear_equation(
     curve: &RationalBezier2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -950,82 +949,56 @@ pub(super) fn algebraic_point_rational_curve_linear_equation(
         .len()
         .max(power.y_numerator.len())
         .max(power.weight.len());
-    let query_linear = (0..first_count)
-        .map(|index| {
-            x_factor * query_x.get(index).cloned().unwrap_or_else(Real::zero)
-                + y_factor * query_y.get(index).cloned().unwrap_or_else(Real::zero)
-        })
-        .collect::<Vec<_>>();
-    let curve_linear = (0..second_count)
-        .map(|index| {
-            x_factor
-                * power
-                    .x_numerator
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_else(Real::zero)
-                + y_factor
-                    * power
-                        .y_numerator
-                        .get(index)
-                        .cloned()
-                        .unwrap_or_else(Real::zero)
-        })
-        .collect::<Vec<_>>();
-    Ok(BivariatePolynomial::new(
-        (0..first_count)
-            .map(|first_power| {
-                (0..second_count)
-                    .map(|second_power| {
-                        query_weight
-                            .get(first_power)
-                            .cloned()
-                            .unwrap_or_else(Real::zero)
-                            * &curve_linear[second_power]
-                            - &query_linear[first_power]
-                                * power
-                                    .weight
-                                    .get(second_power)
-                                    .cloned()
-                                    .unwrap_or_else(Real::zero)
-                    })
-                    .collect()
-            })
-            .collect(),
-    ))
+    let project = |x: &[Real], y: &[Real], count| -> CurveResult<Vec<Real>> {
+        let mut row = require_slots(workspace(count))?;
+        row.extend((0..count).map(|index| {
+            x_factor * x.get(index).cloned().unwrap_or_else(Real::zero)
+                + y_factor * y.get(index).cloned().unwrap_or_else(Real::zero)
+        }));
+        Ok(row)
+    };
+    let query_linear = project(query_x, query_y, first_count)?;
+    let curve_linear = project(&power.x_numerator, &power.y_numerator, second_count)?;
+    let mut rows = require_slots(workspace(first_count))?;
+    for (i, query) in query_linear.iter().enumerate() {
+        crate::policy::check_curve_work()?;
+        let mut row = require_slots(workspace(second_count))?;
+        row.extend(curve_linear.iter().enumerate().map(|(j, curve)| {
+            query_weight.get(i).cloned().unwrap_or_else(Real::zero) * curve
+                - query * power.weight.get(j).cloned().unwrap_or_else(Real::zero)
+        }));
+        rows.push(row);
+    }
+    crate::policy::check_curve_work()?;
+    Ok(BivariatePolynomial::new(rows))
 }
 
 /// Try to exclude the query using coordinate control signs under a known weight
 /// sign. Otherwise count common roots of the two coordinate equations over the unit
 /// interval at the query’s selected base. Include endpoint and whole-fiber incidence.
+/// A refused denominator or hull proof stops before another coordinate or root count.
 pub(super) fn algebraic_point_on_rational_curve(
     curve: &RationalBezier2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let weight_sign = match curve.denominator_sign(&CurveParameterRange2::unit()) {
-        Classification::Decided(sign) => sign,
-        Classification::Uncertain(_) => RealSign::Zero,
-    };
-    if weight_sign != RealSign::Zero {
-        let controls = curve
-            .homogeneous_controls()
-            .iter()
-            .map(|control| AlgebraicRayHomogeneousControl2 {
-                x: control.x().clone(),
-                y: control.y().clone(),
-                weight: control.weight().clone(),
-            })
-            .collect::<Vec<_>>();
+    if let Some(weight_sign) = decided!(
+        optional_predicate(curve.denominator_sign(&CurveParameterRange2::unit())),
+        Ok
+    ) && weight_sign != RealSign::Zero
+    {
         for (factor_x, factor_y) in [(Real::one(), Real::zero()), (Real::zero(), Real::one())] {
-            if let Classification::Decided(hull) = algebraic_ray_control_sign_hull(
-                &controls,
-                point,
-                &factor_x,
-                &factor_y,
-                weight_sign,
-                policy,
-            )? && !hull.zero
+            if let Some(hull) = decided!(
+                optional_predicate(algebraic_ray_control_sign_hull(
+                    curve.homogeneous_controls(),
+                    point,
+                    &factor_x,
+                    &factor_y,
+                    weight_sign,
+                    policy,
+                )?),
+                Ok
+            ) && !hull.zero
                 && (hull.negative ^ hull.positive)
             {
                 return Ok(Classification::Decided(false));
@@ -1052,9 +1025,12 @@ pub(super) fn algebraic_point_on_rational_curve(
         AlgebraicFiberRootCountStatus::BudgetExhausted => {
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }
-        AlgebraicFiberRootCountStatus::Counted => {
-            Classification::Decided(report.distinct_root_count.unwrap_or(0) != 0)
-        }
+        AlgebraicFiberRootCountStatus::Counted => Classification::Decided(
+            report
+                .distinct_root_count
+                .expect("a counted fiber has a certified root count")
+                != 0,
+        ),
         AlgebraicFiberRootCountStatus::IdenticallyZeroFiber
         | AlgebraicFiberRootCountStatus::EndpointRoot => Classification::Decided(true),
         AlgebraicFiberRootCountStatus::UnsupportedCoefficient => {
@@ -1077,6 +1053,8 @@ pub(super) fn algebraic_point_on_rational_curve(
 /// Test incidence on the whole span or the retained trim. For a trim, project one
 /// coordinate equation, check candidate range membership, then replay the other
 /// at that same selected pair. Two identically zero fibers imply incidence.
+/// Geometric uncertainty permits exchanging axes. A resource refusal
+/// terminates the proof even when the other axis could settle incidence.
 pub(super) fn algebraic_point_on_rational_fragment(
     fragment: &AlgebraicRayRationalFragment2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -1114,6 +1092,9 @@ pub(super) fn algebraic_point_on_rational_fragment(
                 continue;
             }
             Classification::Decided(BezierAlgebraicFiberProjection2::Degenerate) => continue,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 last_reason = reason;
                 continue;
@@ -1155,6 +1136,8 @@ pub(super) fn algebraic_point_on_rational_fragment(
 /// Compute this fragment’s signed forward crossings. A retained trim uses fiber
 /// projection. Whole rational spans use homogeneous control signs and midpoint
 /// subdivision. Collinear forward spans and contacts at the origin can be unresolved.
+/// Borrow the original net and visit left children first. Reserve each pending
+/// right child and subdivision row before use. Refusal discards the running sum.
 pub(super) fn algebraic_point_rational_curve_ray_winding(
     fragment: &AlgebraicRayRationalFragment2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -1178,22 +1161,15 @@ pub(super) fn algebraic_point_rational_curve_ray_winding(
             .denominator_sign(&CurveParameterRange2::unit()),
         Ok
     );
-    let controls = fragment
-        .curve
-        .homogeneous_controls()
-        .iter()
-        .map(|control| AlgebraicRayHomogeneousControl2 {
-            x: control.x().clone(),
-            y: control.y().clone(),
-            weight: control.weight().clone(),
-        })
-        .collect::<Vec<_>>();
+    use std::borrow::Cow;
+    let mut next = Some(Cow::Borrowed(fragment.curve.homogeneous_controls()));
     let side_x = -direction_y.clone();
     let side_y = direction_x.clone();
     let half = (Real::one() / Real::from(2_i8))?;
-    let mut stack = vec![controls];
+    let mut stack = Vec::new();
     let mut winding = 0_i32;
-    while let Some(controls) = stack.pop() {
+    while let Some(controls) = next.take().or_else(|| stack.pop().map(Cow::Owned)) {
+        decided!(decided_after_work(()), Ok);
         let side = algebraic_ray_control_sign_hull(
             &controls,
             point,
@@ -1244,9 +1220,13 @@ pub(super) fn algebraic_point_rational_curve_ray_winding(
             })?;
             continue;
         }
-        let (left, right) = split_algebraic_ray_controls_at_half(&controls, &half);
+        decided!(crate::storage::reserve_for_append(&mut stack, 1), Ok);
+        let (left, right) = decided!(
+            split_homogeneous_controls(&controls, &half, Some(&half)),
+            Ok
+        );
         stack.push(right);
-        stack.push(left);
+        next = Some(Cow::Owned(left));
     }
     Ok(Classification::Decided(if fragment.reversed {
         winding.checked_neg().ok_or_else(|| {
@@ -1390,11 +1370,9 @@ pub(super) fn algebraic_point_retained_rational_curve_ray_winding(
             RealSign::Positive => false,
         };
 
-        let mut derivative = incidence.clone();
-        let mut derivative_order = 0_usize;
+        let mut derivative = decided!(algebraic_ray_bivariate_second_derivative(&incidence), Ok);
+        let mut derivative_order = 1_usize;
         let (before_positive, after_positive) = loop {
-            derivative_order += 1;
-            derivative = algebraic_ray_bivariate_second_derivative(&derivative);
             let derivative_sign = decided!(
                 algebraic_selected_correlated_predicate_sign(
                     &incidence,
@@ -1418,6 +1396,8 @@ pub(super) fn algebraic_point_retained_rational_curve_ray_winding(
             if derivative.coefficients.iter().all(|row| row.len() <= 1) {
                 return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
             }
+            derivative = decided!(algebraic_ray_bivariate_second_derivative(&derivative), Ok);
+            derivative_order += 1;
         };
         if at_origin {
             if before_positive == after_positive {
@@ -1446,32 +1426,22 @@ pub(super) fn algebraic_point_retained_rational_curve_ray_winding(
 
 /// Differentiate once with respect to the second (curve parameter) axis. Keep a
 /// single zero coefficient for each constant or empty row so repeated derivatives
-/// retain the query-parameter row layout.
+/// retain the query-parameter row layout. A denied row blocks the entire
+/// multiplicity proof, including rows that would be identically zero.
 pub(super) fn algebraic_ray_bivariate_second_derivative(
     polynomial: &BivariatePolynomial,
-) -> BivariatePolynomial {
-    BivariatePolynomial::new(
-        polynomial
-            .coefficients
-            .iter()
-            .map(|row| {
-                if row.len() <= 1 {
-                    return vec![Real::zero()];
-                }
-                row.iter()
-                    .enumerate()
-                    .skip(1)
-                    .map(|(power, coefficient)| coefficient * Real::from(power as u64))
-                    .collect()
-            })
-            .collect(),
-    )
+) -> Classification<BivariatePolynomial> {
+    let mut rows = decided!(workspace(polynomial.coefficients.len()));
+    for row in &polynomial.coefficients {
+        rows.push(decided!(derivative_power_polynomial(row)));
+    }
+    decided_after_work(BivariatePolynomial::new(rows))
 }
 
 /// Accumulate certified linear-difference signs for the homogeneous controls
 /// in order. Propagate the first unresolved sign before returning a hull.
 pub(super) fn algebraic_ray_control_sign_hull(
-    controls: &[AlgebraicRayHomogeneousControl2],
+    controls: &[HomogeneousControl2],
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
     x_factor: &Real,
     y_factor: &Real,
@@ -1481,9 +1451,9 @@ pub(super) fn algebraic_ray_control_sign_hull(
     let mut hull = AlgebraicRaySignHull2::default();
     for control in controls {
         match point.homogeneous_linear_difference_sign(
-            &control.x,
-            &control.y,
-            &control.weight,
+            control.x(),
+            control.y(),
+            control.weight(),
             x_factor,
             y_factor,
             weight_sign,
@@ -1496,38 +1466,6 @@ pub(super) fn algebraic_ray_control_sign_hull(
         }
     }
     Ok(Classification::Decided(hull))
-}
-
-/// Subdivide a nonempty homogeneous control polygon by de Casteljau averaging
-/// with the supplied exact one half. Return oriented left and right control lists.
-pub(super) fn split_algebraic_ray_controls_at_half(
-    controls: &[AlgebraicRayHomogeneousControl2],
-    half: &Real,
-) -> (
-    Vec<AlgebraicRayHomogeneousControl2>,
-    Vec<AlgebraicRayHomogeneousControl2>,
-) {
-    let mut level = controls.to_vec();
-    let mut left = Vec::with_capacity(level.len());
-    let mut right = Vec::with_capacity(level.len());
-    left.push(level[0].clone());
-    right.push(level[level.len() - 1].clone());
-    for next_len in (1..level.len()).rev() {
-        for index in 0..next_len {
-            level[index] = AlgebraicRayHomogeneousControl2 {
-                x: Real::dot2_refs([&level[index].x, &level[index + 1].x], [half, half]),
-                y: Real::dot2_refs([&level[index].y, &level[index + 1].y], [half, half]),
-                weight: Real::dot2_refs(
-                    [&level[index].weight, &level[index + 1].weight],
-                    [half, half],
-                ),
-            };
-        }
-        left.push(level[0].clone());
-        right.push(level[next_len - 1].clone());
-    }
-    right.reverse();
-    (left, right)
 }
 
 /// Classify a native loop by even–odd fill after the caller’s bounding-box pass.

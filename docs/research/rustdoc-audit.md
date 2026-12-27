@@ -66510,12 +66510,115 @@ Local evidence branch `rustdoc-reverse-mates-20261227` at
 `docs/evidence/2026-12-27-reverse-mates`
 (129 files, 449,991 bytes, digest `2b74b6ca252426ac1c49f625ea1676173e0746307a5ce8f5d8268315e4507f24`).
 
+## Side-ray ownership and rational winding (27 December 2026)
+
+**Manual review.** Followed [reverse mates and proof refusals](#reverse-mates-native-views-and-proof-refusals-27-december-2026)
+on `7f6eff2f4` under P4, P6, P8–P9, P12–P20 and P35–P37.
+Read the point-ray implementation and the chord and rational winding
+tests, including the new file. In the larger files below the review
+covers the cited predicates, callers and fixtures.
+
+**Origin ownership.** A side query names a particular loop and
+fragment. A northward ray at the bottom of a square could name
+the top as its source. A selected algebraic point on the lower half
+of a circle could name the upper half. Both cases now return a
+topology error when incidence is disproved. Only the source loop
+requires that specific contact. A complementary arc on another
+loop still contributes its real crossing. The oblique ray from
+a point on the original arc still counts a second forward hit.
+
+- `crates/hypercurve/src/bezier_region/point_ray.rs`
+- `crates/hypercurve/src/bezier_region/point_location.rs`
+- `crates/hypercurve/src/bezier_region/tests/chord_winding.rs`
+- `crates/hypercurve/src/bezier_region/tests.rs`
+
+**Incidence and winding.** The denominator and sign hull can exclude
+a point before a common-root count. A declined geometric proof can
+leave another coordinate available. Resource failures now stop both
+the hull shortcut and the axis search on retained ranges. With
+`t > 0`, `2t² = 1`, the northward ray from `(1+t,0)` crosses
+`(1+u,4u−1)` at `u = t` above the origin. Its signed contribution is
+−1 and becomes +1 on reversal. For membership, the second equation
+alone supplies the candidate `u = 1/4`, whose x coordinate differs.
+Once the defining polynomial became fallible, refusal on the first
+axis still produced a definite false through that second route.
+The regression now requires a storage blocker, then an exact retry.
+
+The whole-span route borrows the original controls. It uses the
+rational Bézier splitter, keeping only pending right children on the
+stack. The trim route builds the cleared equations and differentiates
+their curve-parameter rows without first copying the incidence grid.
+Removed the private duplicate homogeneous control type and midpoint
+splitter. The tests refuse the three subdivision rows separately,
+cancel at the last one, withhold stack growth and check the linear
+forms, grid, sign and multiplicity rows. The tested reservations do
+not bound scalar storage, solver memory or total subdivision work.
+
+- `crates/hypercurve/src/bezier_algebraic_image.rs`
+- `crates/hypercurve/src/bezier_offset/fiber_sign.rs`
+- `crates/hypercurve/src/rational_bezier_general.rs`
+- `crates/hypercurve/src/storage.rs`
+- `crates/hypercurve/src/bezier_region/tests/rational_winding.rs`
+
+**Dispatch and allocation checks.** The first shared split recomputed
+the midpoint complement. Hoisting one query weight also changed
+zero construction counts. Supplied the known half to the shared
+splitter, updated the other callers explicitly, restored per-entry
+weight evaluation and added dispatch count assertions. The final
+70 unoptimized paired observations matched signed results, certification
+and dispatch records across seven queries and both policies. On the
+last repetition the selected side ray went from 662 allocation requests
+for 18,740 bytes to 653 for 16,076. The subdivided crossing in either
+direction went from 254 for 6,760 to 252 for 6,448. These calling-thread
+counts do not measure time or peak memory. Direct compiler probes
+reported four unused development dependencies.
+
+**Configuration evidence.** Tested the native private library inventory,
+including hidden items, on all 32 subsets of the five optional Hypercurve
+features with the empty default marker disabled. Checked fields, authored
+declarations, implementation members and exports in each build. The 650
+additional documented, named source positions in individual features
+were present in each combination containing the corresponding feature.
+Counts added to the minimal baseline without discrepancies. The native
+all-features build also covered 13,115 library declarations, 178
+handwritten implementation members, 314 named exports, two documented
+glob exports and 3,463 fields. With test helpers, 14,279 declarations,
+186 handwritten members and 3,485 fields were visible. Both test JSON
+views included all 325 tracked Rust files under `crates/hypercurve/src`.
+An intermediate inventory failed the source-position check after the
+dispatch edits. The rebuilt documentation matched the final sources.
+
+The raw check identifies compiler-derived members without literal
+comments separately. Checked 2,319 private and 671 public generated
+methods, and 6,916 Hypercurve and HyperBREP pages for link errors.
+Matched all 3,466 native all-feature, 3,365 native default and 3,460
+WASI all-feature test registrations against documented expansions.
+The repository source scan found literal prose on 101,266 of 103,058
+parsed declarations. Resolved the remaining 1,789 external module
+declarations and three README inclusions. All 115 integration review
+digests matched. These inventories do not establish semantic review
+of every file, platform or generated item.
+
+**Validation.** Passed 620 distinct all-feature native unit tests
+including 357 direct fault-injection cases, 58 native default and 59
+WASI tests, 125 Hypercurve integrations, 19 doctests, seven HyperBREP
+axial-shell and 16 face-chart tests. Passed Hypercurve formatting and
+all-target all-feature Clippy with warnings denied. Updated 44 interval
+candidate locations. Passed 14 inventory and 104 repository tests.
+Full CI was waived.
+
+Local evidence branch `rustdoc-winding-refusals-20261227` at
+`b1e468ff43300b64293c6ec88898b6eee7eedca2` retains
+`docs/evidence/2026-12-27-winding-refusals`
+(119 files, 519,862 bytes, digest `5528f2f0ea3840daf1f5fc5347786c10372be69f9819f52c13b6f658443ea355`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed
-integrals and nesting caches. Follow [reverse mates and proof refusals](#reverse-mates-native-views-and-proof-refusals-27-december-2026)
-into later winding predicates and their error channels.
+integrals and nesting caches. Follow [rational winding](#side-ray-ownership-and-rational-winding-27-december-2026)
+into scalar ray candidate storage, linear-order and oriented-line
+coefficient rows, and the contact lists used after fiber projection.
 Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.

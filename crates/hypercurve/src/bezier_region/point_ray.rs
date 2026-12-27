@@ -51,13 +51,15 @@ fn prepare_point_ray_fragments(
 /// Test incidence before counting crossings with strict predicates.
 /// Ordinary membership returns boundary on the first proved contact.
 /// A side ray records all incident pieces, omits their origin contacts
-/// and rejects directions collinear with an endpoint.
+/// and rejects directions collinear with an endpoint. Only the source loop
+/// supplies a fragment index. Its designated piece must contain the origin.
 fn prepared_point_ray_winding(
     fragments: &[AlgebraicRayRetainedFragment2],
     point: &CurvePoint2,
     direction_x: &Real,
     direction_y: &Real,
     skip_incident_origin: bool,
+    source: Option<usize>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RetainedRayWinding>> {
     // A direction can be discarded for an endpoint contact or an undecided
@@ -66,7 +68,7 @@ fn prepared_point_ray_winding(
     // Keep the caller's replay policy for qualified source dependencies.
     policy.strict_predicate_pass(|| {
         let mut incident = decided!(workspace(fragments.len()), Ok);
-        for fragment in fragments {
+        for (index, fragment) in fragments.iter().enumerate() {
             let contains = match fragment {
                 AlgebraicRayRetainedFragment2::AlgebraicCusp(circle) => {
                     circle.contains_point_for_point(point, policy)?
@@ -79,6 +81,11 @@ fn prepared_point_ray_winding(
             match contains {
                 Classification::Decided(true) if !skip_incident_origin => {
                     return Ok(Classification::Decided(RetainedRayWinding::Boundary));
+                }
+                Classification::Decided(false) if source == Some(index) => {
+                    return Err(CurveError::Topology(
+                        "the side-ray origin is outside its source fragment".into(),
+                    ));
                 }
                 Classification::Decided(contains) => incident.push(contains),
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -180,6 +187,7 @@ pub(super) fn point_evidence_loop_winding(
             &Real::one(),
             &Real::from(slope),
             false,
+            None,
             policy,
         )?) {
             decided @ Classification::Decided(_) => return Ok(decided),
@@ -221,9 +229,9 @@ impl CurveRegion2 {
     /// Count each loop along a nonzero ray from a known boundary point,
     /// skipping every incident origin contact. Try native algebraic
     /// predicates first. On geometric uncertainty the general route
-    /// checks the source indices and direction, then counts chords and
-    /// minor arcs. A resource error in the algebraic proof blocks the
-    /// winding classification before fallback. Invalid inputs remain errors.
+    /// checks the source indices, direction and incidence before accepting
+    /// the signed counts for chords and minor arcs. A refused algebraic
+    /// proof blocks fallback. Invalid inputs remain errors.
     pub(crate) fn point_evidence_loop_windings_from_boundary_side_ray(
         &self,
         point: &CurvePoint2,
@@ -278,7 +286,7 @@ impl CurveRegion2 {
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
         let mut windings = decided!(workspace(self.data.boundary_loops.len()), Ok);
-        for boundary in &self.data.boundary_loops {
+        for (index, boundary) in self.data.boundary_loops.iter().enumerate() {
             let fragments = decided!(prepare_point_ray_fragments(boundary, policy)?, Ok);
             match prepared_point_ray_winding(
                 &fragments,
@@ -286,6 +294,7 @@ impl CurveRegion2 {
                 &direction_x,
                 &direction_y,
                 true,
+                (index == source_loop_index).then_some(source_fragment_index),
                 policy,
             )? {
                 Classification::Decided(RetainedRayWinding::Winding(winding)) => {

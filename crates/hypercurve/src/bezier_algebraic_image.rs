@@ -1888,6 +1888,8 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
 
     /// Sign a linear form on a supplied homogeneous point minus the same form on this image. The
     /// caller supplies the nonzero sign of the first point's weight.
+    /// Reserve the full cleared numerator before evaluating the selected
+    /// parameter. Refusal leaves the sign undecided.
     pub(crate) fn homogeneous_linear_difference_sign(
         &self,
         x_numerator: &Real,
@@ -1904,29 +1906,28 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
             .len()
             .max(self.y_numerator.len())
             .max(self.denominator.len());
-        let difference = (0..coefficient_count)
-            .map(|index| {
-                let query_linear = x_factor
+        let mut difference = decided!(crate::storage::workspace(coefficient_count), Ok);
+        difference.extend((0..coefficient_count).map(|index| {
+            let query_linear = x_factor
+                * self
+                    .x_numerator
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(Real::zero)
+                + y_factor
                     * self
-                        .x_numerator
+                        .y_numerator
                         .get(index)
                         .cloned()
-                        .unwrap_or_else(Real::zero)
-                    + y_factor
-                        * self
-                            .y_numerator
-                            .get(index)
-                            .cloned()
-                            .unwrap_or_else(Real::zero);
-                &curve_linear
-                    * self
-                        .denominator
-                        .get(index)
-                        .cloned()
-                        .unwrap_or_else(Real::zero)
-                    - weight * query_linear
-            })
-            .collect();
+                        .unwrap_or_else(Real::zero);
+            &curve_linear
+                * self
+                    .denominator
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(Real::zero)
+                - weight * query_linear
+        }));
         Ok(self.geometric_sign(difference, policy)?.map(|sign| {
             if curve_weight_sign == RealSign::Negative {
                 match sign {

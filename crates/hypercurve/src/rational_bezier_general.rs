@@ -1512,7 +1512,7 @@ fn rational_coordinate_tangent_numerator(
 
 /// Differentiate ascending powers, returning a single zero for a constant
 /// or empty input. Preserve reservation failure before scaling coefficients.
-fn derivative_power_polynomial(coefficients: &[Real]) -> Classification<Vec<Real>> {
+pub(crate) fn derivative_power_polynomial(coefficients: &[Real]) -> Classification<Vec<Real>> {
     let mut derivative = decided!(crate::storage::workspace(
         coefficients.len().saturating_sub(1).max(1)
     ));
@@ -2482,7 +2482,8 @@ impl RationalBezier2 {
                 Classification::Decided(Some(_)) => {}
                 Classification::Decided(None) => {
                     decided!(crate::storage::reserve_for_append(&mut stack, 2));
-                    let (left, right) = decided!(split_homogeneous_controls(&controls, &half));
+                    let (left, right) =
+                        decided!(split_homogeneous_controls(&controls, &half, None));
                     stack.push(right);
                     stack.push(left);
                     continue;
@@ -7154,10 +7155,13 @@ impl HomogeneousControl2 {
 /// Split a nonempty Bernstein net by de Casteljau interpolation. Collect the
 /// two outer edges of the triangle in increasing local parameter order. This
 /// works in homogeneous space, including zero weights and extrapolated cuts.
+/// Supply a shared complement only when it equals one minus the parameter,
+/// as in midpoint subdivision where both factors are exactly one half.
 /// Reserve all three rows before interpolation. Work denial discards both edges.
-fn split_homogeneous_controls(
+pub(crate) fn split_homogeneous_controls(
     source: &[HomogeneousControl2],
     parameter: &Real,
+    complement: Option<&Real>,
 ) -> Classification<(Vec<HomogeneousControl2>, Vec<HomogeneousControl2>)> {
     let mut level = decided!(crate::storage::copy(source));
     let mut left = decided!(crate::storage::workspace(level.len()));
@@ -7172,7 +7176,12 @@ fn split_homogeneous_controls(
     for next_len in (1..level.len()).rev() {
         decided!(crate::policy::decided_after_work(()));
         for index in 0..next_len {
-            level[index] = level[index].lerp(&level[index + 1], parameter);
+            level[index] = match complement {
+                Some(other) => {
+                    level[index].lerp_with_complement(&level[index + 1], parameter, other)
+                }
+                None => level[index].lerp(&level[index + 1], parameter),
+            };
         }
         left.push(level[0].clone());
         right.push(level[next_len - 1].clone());
@@ -7193,7 +7202,7 @@ fn affine_homogeneous_subcurve_controls(
     policy: &CurveContext,
 ) -> CurveResult<Vec<HomogeneousControl2>> {
     let split = |net: &[HomogeneousControl2], t: &Real| {
-        crate::policy::require_projection(split_homogeneous_controls(net, t))
+        crate::policy::require_projection(split_homogeneous_controls(net, t, None))
     };
     if compare_reals(start, end, policy) == Some(Ordering::Equal) {
         let (mut left, _) = split(source, start)?;

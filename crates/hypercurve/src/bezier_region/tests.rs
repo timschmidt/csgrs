@@ -8,6 +8,7 @@ use super::*;
 mod filled_sides;
 mod loop_roles;
 mod query_bounds;
+mod rational_winding;
 use std::cmp::Ordering;
 
 use crate::{
@@ -12155,6 +12156,28 @@ fn boundary_side_rays_skip_retained_cusp_contacts_across_loops() {
         else {
             panic!("the algebraic selected semicircle must construct");
         };
+        // The complementary half intersects the northward ray at the top.
+        // It cannot certify the bottom point as its own origin.
+        let opposite = crate::BezierAlgebraicCuspSemicircleFragment2::full(
+            support.complementary_half(),
+            &policy,
+        );
+        let arcs = [AlgebraicRayRetainedFragment2::AlgebraicCusp(
+            crate::test_support::decided_ok(opposite.algebraic_ray_evaluator(&policy)),
+        )];
+        let north = |source| {
+            algebraic_ray_retained_fragments_winding(
+                &arcs,
+                &query,
+                &Real::zero(),
+                &Real::one(),
+                source,
+                true,
+                &policy,
+            )
+        };
+        assert_eq!(crate::test_support::decided_ok(north(None)), -1);
+        assert!(matches!(north(Some(0)), Err(CurveError::Topology(_))));
         let fragment = crate::BezierAlgebraicCuspSemicircleFragment2::full(support, &policy);
         let Classification::Decided(evaluator) = fragment.algebraic_ray_evaluator(&policy).unwrap()
         else {
