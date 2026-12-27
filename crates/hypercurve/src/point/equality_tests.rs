@@ -135,23 +135,21 @@ fn aborted_cached_operands_keep_exact_equality_behavior() {
     assert_ne!(left, right);
 }
 
-/// Concurrent refinements preserve the same equal and distinct integer-offset decisions.
+/// Four readers refine the same point across alternating precisions.
+/// Race the readers where threads are available and repeat each exact
+/// equality and separation check on threadless WebAssembly.
 #[test]
-fn shared_point_comparisons_are_stable_across_threads() {
+fn shared_point_comparisons_are_stable_across_readers() {
     let origin = origin(2);
     let scale: Real = "-3".parse().unwrap();
     let left = translated(&origin, &scale, 7, -4);
     let equal = translated(&origin, &scale, 7, -4);
     let distinct = translated(&origin, &scale, 7, -3);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                for precision in [-8, -128, -16, -96] {
-                    prepare(&left, precision);
-                    assert_eq!(left, equal);
-                    assert_ne!(left, distinct);
-                }
-            });
+    crate::test_support::shared_reads(4, |_| {
+        for precision in [-8, -128, -16, -96] {
+            prepare(&left, precision);
+            assert_eq!(left, equal);
+            assert_ne!(left, distinct);
         }
     });
 }

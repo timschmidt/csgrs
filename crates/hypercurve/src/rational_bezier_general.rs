@@ -9366,26 +9366,16 @@ mod tests {
         }
     }
 
-    /// Race eight readers of the elevation cache and check each requested degree.
+    /// Check degree and endpoint preservation for eight cache readers.
+    /// Threaded readers race on degree ten before lower degrees are queried.
     #[test]
-    fn concurrent_degree_elevations_preserve_the_requested_degree() {
+    fn shared_degree_elevations_preserve_the_requested_degree() {
         let curve = finite_mixed_weight_quadratic();
-        let barrier = std::sync::Barrier::new(8);
-        std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..8)
-                .map(|_| {
-                    scope.spawn(|| {
-                        barrier.wait();
-                        let elevated = curve.elevated_to_degree(10).unwrap();
-                        assert_eq!(elevated.degree(), 10);
-                        assert_eq!(elevated.start(), curve.start());
-                        assert_eq!(elevated.end(), curve.end());
-                    })
-                })
-                .collect();
-            for thread in threads {
-                thread.join().unwrap();
-            }
+        crate::test_support::shared_reads(8, |_| {
+            let elevated = curve.elevated_to_degree(10).unwrap();
+            assert_eq!(elevated.degree(), 10);
+            assert_eq!(elevated.start(), curve.start());
+            assert_eq!(elevated.end(), curve.end());
         });
         for degree in 2..=10 {
             assert_eq!(curve.elevated_to_degree(degree).unwrap().degree(), degree);

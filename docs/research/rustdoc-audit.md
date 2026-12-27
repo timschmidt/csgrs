@@ -60479,11 +60479,117 @@ Local evidence branch `rustdoc-events-20261226` at
 `docs/evidence/2026-12-26-events`
 (104 files, 446,272 bytes, digest `8173fccd9de9562ee279322736d2652c9833d623133f4d01a227a0b8cd01c1a5`).
 
+## Region side certificates and shared readers (26 December 2026)
+
+**Manual scope.** On f6819bcd5, traced the material-side query in
+`crates/hypercurve/src/bezier_region.rs` through role and area evidence,
+normalization, component extraction, affine transport and the offset and
+arrangement consumers (P4, P6, P12–P15, P17–P20, P35–P37). Each side
+belongs to one oriented loop in boundary order. For example, positive
+signed area puts material on the left for a material loop and on the
+right for a hole. A normalized region has material on the left throughout.
+
+The existing clockwise square control passed. Three injected storage
+refusals went undetected and a missing sign proof produced a topology
+error. After fixing the strict path, a second failure remained for
+the triangle (0,0), (2,0), (1,h) represented by linear quadratic spans.
+Its area h is 2^-16384 plus an exact angle-addition zero outside the
+bounded sign proof. The rational term alone gives a certified positive
+sign. A provisional zero on the full expression incorrectly rejected
+this nondegenerate triangle. The public query now reports RealSign
+under STRICT, Boundary with Approximate512Consumed under APPROXIMATE_512
+and RealSign on strict retry, leaving the cache empty. Proved zero in
+the role path and mismatched role counts remain topology errors.
+An unavailable optional integral permits another proof. A resource
+failure ends the attempt.
+
+**Publication and reuse.** The area row, Boolean workspace and final
+shared slice now use fallible storage. A writer checks the loop count,
+then checks agreement with any existing or concurrently published
+certificate. Its internal iterator must supply exactly the promised
+entries without panicking. Region handles share the cache for immutable
+ordered loops. It retains at most one certified answer and one provisional
+answer with its strict blocker, preferring the certified answer. There
+is no eviction or per-precision key. The query checks inherited topology
+qualification before reuse. Copies that change roles or retained policy
+on normalized boundaries share the same filled-left slice in fresh
+region caches. Transformed or edited loops need their own evidence.
+The last owner releases the slice. Static empty initialization, region
+and role owners, deep clones, scalar payloads, integration and nesting
+work still lack a complete allocation bound.
+
+Six regressions in
+`crates/hypercurve/src/bezier_region/tests/filled_sides.rs` cover
+orientation, refusal, cancellation, retry, provenance, contradictory
+evidence and mixed-policy readers. A separate diagnostic forced 128
+two-writer interleavings with agreeing and conflicting sides across
+both policies. Only matching evidence could claim publication.
+
+**Shared readers.** Three existing native checks panicked on WASI
+because the runtime rejected thread creation. Reviewed and updated
+`crates/hypercurve/src/test_support.rs`,
+`crates/hypercurve/src/point/equality_tests.rs`,
+`crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs`
+and `crates/hypercurve/src/rational_bezier_general.rs`. The four
+reader tests now use a common start barrier on threaded hosts. Only
+an unsupported first spawn on WebAssembly runs the same reads serially.
+The tests retain point comparisons, selected-field authority, degree
+elevation and side-slice identity checks. All four passed 32 native
+repetitions each. WASI covers reuse without testing concurrency.
+
+**Paired diagnostic.** The parent dispatch counts changed between cold
+and warm process repetitions. Comparing corresponding repetitions
+between builds gave identical traces and certified answers for five
+runs of each case under each policy. Final repetition allocation
+requests and requested bytes on the calling thread were identical
+between policies. These unoptimized probes measure neither peak
+storage nor runtime.
+
+| Case | Parent requests / bytes | Revised requests / bytes |
+| --- | ---: | ---: |
+| Fresh clockwise square | 1 / 24 | 1 / 16 |
+| Fresh square with role | 3 / 80 | 3 / 65 |
+| Cached square | 0 / 0 | 0 / 0 |
+| Install roles on a shared normalized pair | 8 / 3538 | 6 / 3512 |
+| Normalize two fresh analytic loops | 2 / 26 | 1 / 16 |
+
+**Automated coverage.** Hypercurve private all-feature inventories on
+native and WASI covered 13,037 library declarations, 314 named exports,
+175 implementation members and 3,450 fields each. With test helpers
+they covered 14,153 and 14,150 declarations respectively, 182 members
+and 3,466 fields each. Only two layout modules and one depth module
+differed. Expanded test documentation covered 3,276/3,276 native,
+3,272/3,272 WASI and 3,174/3,174 native default registrations. Three
+layout tests and one depth test account for the platform difference.
+All 24 files absent from the default test view appear with all features.
+Two unnamed re-exports and generated members are counted separately.
+Native HTML checks passed for 2,320 derived methods on 994 private
+pages and 671 on 239 public pages. Hypercurve and HyperBREP Rustdoc
+with warnings denied and link checks passed across 6,890 native
+public and private pages and 5,859 WASI private pages. These inventories
+leave the rest of the manual review open.
+
+**Validation.** Passed 728 distinct native all-feature Hypercurve unit
+tests, 109 default tests, ten focused WASI tests, 124 integration
+cases, 16 HyperBREP face-chart cases and 13 doctests. The integration
+and region groups ran on the final production code before the reader
+test changes. Passed workspace formatting, stable all-target all-feature
+Clippy for both crates with warnings denied, WASI test compilation,
+99 repository checks and ten registration checker cases. Cargo still
+warns about curvo and i_overlay. Nightly still reports trait-depth
+warnings for polynomial map sharing and curve carrier traits and,
+on native, work budget tests. Full CI was waived.
+
+Local evidence branch `rustdoc-sides-20261226` at
+`132016ff2f1942c2d88f727f64ed6269e995b9dc` retains
+`docs/evidence/2026-12-26-sides`
+(106 files, 491,684 bytes, digest `83b336dcb710cded378f42b0fadc87b1c11a9d492f35b6eecba1176fe0087c55`).
+
 ## Next work
 
-Follow [split and contact storage](#split-events-and-contact-index-storage-26-december-2026)
-into deep fragment and loop clones, cached filled-side evidence and
-shared owners at region publication. Check separate comparison and
+Follow [region side certificates](#region-side-certificates-and-shared-readers-26-december-2026)
+into deep fragment and loop clones, role and region owners, signed
+integral and nesting caches. Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)

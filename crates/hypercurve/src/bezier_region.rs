@@ -67,7 +67,7 @@ use crate::bezier_offset::{
 use crate::bezier_split::BezierSelectedFiberSource2;
 use crate::bezier_topology::exact_polynomial_line_contact_relation_from_direction;
 use crate::classify::LineSide;
-use crate::classify::{compare_reals, is_zero, real_sign};
+use crate::classify::{classified_real_sign, compare_reals, is_zero, real_sign};
 use crate::curve::{
     CornerPlacement2, CornerTrimCut2, RetainedFilletFrame2, compact_optional_corner_solutions,
     exact_corner_carrier, solve_exact_chamfer_corner, solve_exact_fillet_corner,
@@ -81,6 +81,7 @@ use crate::policy::{
 };
 use crate::region::LineArcRegion2;
 use crate::region_nesting::assemble_unordered_segment_rings;
+use crate::storage::{self, require_slots};
 use crate::{
     Aabb2, BezierAlgebraicEndpointImage2, BezierAreaMoments2, BezierArrangementGraph2,
     BezierArrangementTraversal2, BezierEndpoint, BezierFlatteningOptions, BezierLineContact,
@@ -206,8 +207,10 @@ struct CurveRegionData2 {
     certified_regularization: OnceLock<CurveRegion2>,
     /// Whether all consecutive native endpoints match exactly, including closure.
     strict_materialized_connectivity_certified: bool,
-    /// Policy-checked material side for each oriented boundary.
-    filled_side_is_left: PolicyClassificationCache<Arc<[bool]>>,
+    /// One material-side decision per oriented loop. The shared
+    /// slice is complete before publication. Normalized carriers retain
+    /// a certified all-left slice under their inherited topology policy.
+    filled_side_is_left: PolicyClassificationCache<triomphe::Arc<[bool]>>,
     /// Complete native conversion or a cached absence if any loop lacks that view.
     native_boundary_loops: OnceLock<Option<Arc<[BezierBoundaryLoop2]>>>,
     /// Conservative boxes in native loop order for rejecting distant candidates.
@@ -257,14 +260,51 @@ impl CurveRegionData2 {
         }
     }
 
-    /// Reuse the same boundaries with independent query caches. Only a
-    /// normalized state implies a filled-left certificate for every loop.
+    /// Install one already proved side per loop without recomputing winding.
+    /// Callers supply a complete, nonpanicking iterator in boundary order.
+    /// Refusal or cancellation leaves the cache untouched. If another
+    /// handle has published a certificate, require exact agreement.
+    fn certify_filled_sides(
+        &self,
+        sides: impl IntoIterator<Item = bool, IntoIter: ExactSizeIterator>,
+    ) -> CurveResult<()> {
+        let sides = sides.into_iter();
+        if sides.len() != self.boundary_loops.len() {
+            return Err(CurveError::Topology(
+                "curved-region filled-side evidence must match the boundary-loop count".into(),
+            ));
+        }
+        crate::policy::check_curve_work()?;
+        let cache = &self.filled_side_is_left;
+        let agrees = if let Some(existing) = cache.certified() {
+            existing.iter().copied().eq(sides)
+        } else {
+            let proof = require_slots(storage::share_slice(sides))?;
+            cache.certify(proof.clone());
+            cache.certified().is_some_and(|existing| {
+                triomphe::Arc::ptr_eq(existing, &proof) || *existing == proof
+            })
+        };
+        if !agrees {
+            return Err(CurveError::Topology(
+                "conflicting material sides for the same oriented boundary loops".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Copy the boundaries with fresh region caches. A change of retained
+    /// policy or roles on an already normalized region preserves its
+    /// oriented loops, so share the complete filled-left proof.
     fn copy_with_state(&self, state: CurveRegionState2) -> Self {
         let mut data = Self::new(self.boundary_loops.clone());
         data.state = state;
         if data.normalized_policy().is_some() {
-            data.filled_side_is_left
-                .certify(Arc::from(vec![true; data.boundary_loops.len()]));
+            let sides = self
+                .filled_side_is_left
+                .certified()
+                .expect("normalized boundaries carry their filled-left proof");
+            data.filled_side_is_left.certify(sides.clone());
         }
         data
     }
@@ -327,7 +367,7 @@ fn shared_empty_curve_region_data() -> Arc<CurveRegionData2> {
         let mut data = CurveRegionData2::new(Vec::new());
         data.state = CurveRegionState2::Normalized(CurveContext::STRICT);
         data.certified_loop_roles = Some(Arc::from(Vec::new()));
-        data.filled_side_is_left.certify(Arc::from(Vec::new()));
+        data.filled_side_is_left.certify(Vec::new().into());
         data.line_image_region
             .certify(Some(LineArcRegion2::empty()));
         Arc::new(data)
@@ -2618,7 +2658,9 @@ impl CurveRegion2 {
         // representation, so the next operation does not normalize again.
         data.state = CurveRegionState2::Normalized(policy.retained_object_policy());
         data.filled_side_is_left
-            .certify(Arc::from(vec![true; loop_count]));
+            .certify(require_slots(storage::share_slice(std::iter::repeat_n(
+                true, loop_count,
+            )))?);
         data.line_image_region
             .certify(Some(LineArcRegion2::new(material_contours, hole_contours)));
         Ok(Self {
@@ -3041,16 +3083,13 @@ impl CurveRegion2 {
             .filled_side_is_left_raw(policy)
             .map_err(affine_region_error)?
         {
-            Classification::Decided(sides) => sides
-                .iter()
-                .map(|side| {
-                    if orientation_reversing != reverse_canonical_loops {
-                        !side
-                    } else {
-                        *side
-                    }
-                })
-                .collect(),
+            Classification::Decided(sides) => sides.iter().map(|side| {
+                if orientation_reversing != reverse_canonical_loops {
+                    !side
+                } else {
+                    *side
+                }
+            }),
             Classification::Uncertain(reason) => {
                 return Err(ExactCurveError::blocked(
                     CurveOperation2::Transformation,
@@ -3113,8 +3152,7 @@ impl CurveRegion2 {
         region.with_certified_filled_side_is_left(
             interior_sides
                 .into_iter()
-                .map(|side| side == CurveBoundaryInteriorSide2::Left)
-                .collect(),
+                .map(|side| side == CurveBoundaryInteriorSide2::Left),
         )
     }
 
@@ -3129,20 +3167,13 @@ impl CurveRegion2 {
         }
     }
 
-    /// Require one certified side per loop before storing the shared slice. No winding
-    /// is recomputed here.
+    /// Attach proved material sides in boundary order. Reject a wrong
+    /// count or a conflict with evidence published through another handle.
     pub(crate) fn with_certified_filled_side_is_left(
         self,
-        filled_side_is_left: Vec<bool>,
+        sides: impl IntoIterator<Item = bool, IntoIter: ExactSizeIterator>,
     ) -> CurveResult<Self> {
-        if filled_side_is_left.len() != self.data.boundary_loops.len() {
-            return Err(CurveError::Topology(
-                "curved-region filled-side evidence must match the boundary-loop count".into(),
-            ));
-        }
-        self.data
-            .filled_side_is_left
-            .certify(Arc::from(filled_side_is_left));
+        self.data.certify_filled_sides(sides)?;
         Ok(self)
     }
 
@@ -3176,8 +3207,7 @@ impl CurveRegion2 {
             return Ok(self);
         }
         let data = self.data_mut_for_construction();
-        data.filled_side_is_left
-            .certify(Arc::from(vec![true; loop_count]));
+        data.certify_filled_sides(std::iter::repeat_n(true, loop_count))?;
         if loop_count == 1 && data.certified_loop_roles.is_none() {
             data.certified_loop_roles = Some(shared_all_material_curve_region_loop_roles(1));
         }
@@ -3356,6 +3386,8 @@ impl CurveRegion2 {
     /// empty region returns an empty slice. The query checks inherited topology
     /// qualification before reusing cached sides and can return a blocker if
     /// orientation or nesting cannot be decided under the active policy.
+    /// A refused side table or interrupted query leaves no partial answer
+    /// in the cache. The same region can be queried again.
     pub fn filled_side_is_left(&self) -> crate::ExactCurveResult<&[bool]> {
         crate::ExactCurveError::principal_query(
             crate::CurveOperation2::Classification,
@@ -3395,48 +3427,45 @@ impl CurveRegion2 {
     }
 
     /// Use known roles and signed areas where available, then the single-loop
-    /// area sign, native nesting or certified line-image contours.
+    /// area sign, native nesting or certified line-image contours. Missing
+    /// integrals allow another proof. A resource failure terminates the
+    /// attempt before a weaker policy or a different proof can be tried.
     fn compute_filled_side_is_left_with_area_cache(
         &self,
         policy: &CurveContext,
         rational_quadratic_cache: &mut RationalQuadraticAreaIntegralCache,
-    ) -> CurveResult<Classification<Arc<[bool]>>> {
+    ) -> CurveResult<Classification<triomphe::Arc<[bool]>>> {
         if let Some(roles) = self.data.certified_loop_roles.as_deref() {
-            let mut signed_areas = Vec::with_capacity(self.data.boundary_loops.len());
+            let mut signed_areas = decided!(storage::workspace(self.len()), Ok);
             for boundary_loop in &self.data.boundary_loops {
-                match boundary_loop.signed_area_with_cache(policy, rational_quadratic_cache)? {
-                    Classification::Decided(Some(area)) => signed_areas.push(area),
-                    Classification::Decided(None) | Classification::Uncertain(_) => {
-                        signed_areas.clear();
-                        break;
-                    }
+                match decided!(
+                    crate::policy::optional_specialization(
+                        boundary_loop.signed_area_with_cache(policy, rational_quadratic_cache)?
+                    ),
+                    Ok
+                ) {
+                    Some(area) => signed_areas.push(area),
+                    None => break,
                 }
             }
             if signed_areas.len() == self.data.boundary_loops.len() {
-                return filled_sides_from_roles_and_areas(roles, &signed_areas, policy)
-                    .map(|sides| Classification::Decided(Arc::from(sides)));
+                return filled_sides_from_roles_and_areas(roles, &signed_areas, policy);
             }
         }
-        if self.data.boundary_loops.len() == 1 {
-            match self.data.boundary_loops[0]
-                .signed_area_with_cache(policy, rational_quadratic_cache)?
-            {
-                Classification::Decided(Some(area)) => {
-                    return Ok(match real_sign(&area, policy) {
-                        Some(RealSign::Positive) => {
-                            Classification::Decided(Arc::from([true].as_slice()))
-                        }
-                        Some(RealSign::Negative) => {
-                            Classification::Decided(Arc::from([false].as_slice()))
-                        }
-                        Some(RealSign::Zero) => {
-                            Classification::Uncertain(UncertaintyReason::Boundary)
-                        }
-                        None => Classification::Uncertain(UncertaintyReason::RealSign),
-                    });
-                }
-                Classification::Decided(None) | Classification::Uncertain(_) => {}
-            }
+        if self.len() == 1
+            && let Some(area) = decided!(
+                crate::policy::optional_specialization(
+                    self.data.boundary_loops[0]
+                        .signed_area_with_cache(policy, rational_quadratic_cache)?
+                ),
+                Ok
+            )
+        {
+            return Ok(match decided!(classified_real_sign(&area, policy), Ok) {
+                RealSign::Positive => storage::share_slice([true]),
+                RealSign::Negative => storage::share_slice([false]),
+                RealSign::Zero => Classification::Uncertain(UncertaintyReason::Boundary),
+            });
         }
 
         match self.native_loop_nesting_raw(policy)? {
@@ -3445,8 +3474,7 @@ impl CurveRegion2 {
                     &evidence.roles,
                     &evidence.signed_areas,
                     policy,
-                )
-                .map(|sides| Classification::Decided(Arc::from(sides)));
+                );
             }
             Classification::Uncertain(UncertaintyReason::Unsupported) => {}
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -3454,7 +3482,7 @@ impl CurveRegion2 {
 
         match self.line_image_roles_and_contours_raw(policy)? {
             Classification::Decided((roles, contours)) => {
-                let mut areas = Vec::with_capacity(contours.len());
+                let mut areas = decided!(storage::workspace(contours.len()), Ok);
                 for contour in &contours {
                     let Some(area) = contour.signed_area()? else {
                         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -3462,7 +3490,6 @@ impl CurveRegion2 {
                     areas.push(area);
                 }
                 filled_sides_from_roles_and_areas(&roles, &areas, policy)
-                    .map(|sides| Classification::Decided(Arc::from(sides)))
             }
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
@@ -4026,20 +4053,21 @@ impl CurveRegion2 {
                     ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
                 let mut roles =
                     ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
-                let mut sides =
-                    ExactCurveError::decided(operation, crate::storage::workspace(loop_count))?;
+                let sides = ExactCurveError::decided(
+                    operation,
+                    storage::share_slice(std::iter::repeat_n(true, loop_count)),
+                )?;
                 ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
                 boundaries.push(profile.material.clone());
                 boundaries.extend(profile.holes.into_iter().cloned());
                 roles.push(CurveRegionLoopRole::Material);
                 roles.resize(loop_count, CurveRegionLoopRole::Hole);
-                sides.resize(loop_count, true);
                 let mut data = CurveRegionData2::new(boundaries);
                 data.certified_loop_roles = Some(roles.into());
                 // Removing complete components preserves each surviving boundary.
                 // Normalization and ownership remain decision dependencies.
                 data.state = CurveRegionState2::Normalized(retained_policy);
-                data.filled_side_is_left.certify(sides.into());
+                data.filled_side_is_left.certify(sides);
                 components.push(Self {
                     data: Arc::new(data),
                 });
@@ -5289,7 +5317,7 @@ impl CurveRegion2 {
             data.state = CurveRegionState2::Authored(Arc::from(fill_rules));
         }
         raw = raw
-            .with_certified_filled_side_is_left(filled_sides.to_vec())
+            .with_certified_filled_side_is_left(filled_sides.iter().copied())
             .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?;
         if certified_convex_filled_left_dilation {
             #[cfg(feature = "dispatch-trace")]
@@ -7036,32 +7064,37 @@ fn affine_region_point(
     )
 }
 
-/// Material lies on the left for positive material loops and negative hole loops. Reject
-/// mismatched evidence counts, zero area or an undecided orientation as topology errors.
+/// Positive material loops and negative hole loops put material on
+/// the left. Reject mismatched evidence or proved zero area as invalid.
+/// A provisional zero leaves the side undecided. Only a certified
+/// zero proves degeneracy. Propagate resource refusals without
+/// returning a prefix of the side table.
 fn filled_sides_from_roles_and_areas(
     roles: &[CurveRegionLoopRole],
     signed_areas: &[Real],
     policy: &CurveContext,
-) -> CurveResult<Vec<bool>> {
+) -> CurveResult<Classification<triomphe::Arc<[bool]>>> {
     if roles.len() != signed_areas.len() {
         return Err(CurveError::Topology(
             "curved-region role and orientation evidence counts differ".into(),
         ));
     }
-    roles
-        .iter()
-        .zip(signed_areas)
-        .map(|(role, area)| match real_sign(area, policy) {
-            Some(RealSign::Positive) => Ok(*role == CurveRegionLoopRole::Material),
-            Some(RealSign::Negative) => Ok(*role == CurveRegionLoopRole::Hole),
-            Some(RealSign::Zero) => Err(CurveError::Topology(
-                "curved-region boundary loop has zero signed area".into(),
-            )),
-            None => Err(CurveError::Topology(
-                "curved-region boundary orientation could not be certified".into(),
-            )),
-        })
-        .collect()
+    let mut sides = decided!(storage::workspace(roles.len()), Ok);
+    for (role, area) in roles.iter().zip(signed_areas) {
+        sides.push(match decided!(classified_real_sign(area, policy), Ok) {
+            RealSign::Positive => *role == CurveRegionLoopRole::Material,
+            RealSign::Negative => *role == CurveRegionLoopRole::Hole,
+            RealSign::Zero if policy.retained_object_policy() != policy.strict_counterpart() => {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            }
+            RealSign::Zero => {
+                return Err(CurveError::Topology(
+                    "curved-region boundary loop has zero signed area".into(),
+                ));
+            }
+        });
+    }
+    Ok(storage::share_slice(sides))
 }
 
 /// Sort the collected arrangement indices and reject a repeated index with the supplied

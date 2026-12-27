@@ -5,6 +5,7 @@
 
 use super::*;
 
+mod filled_sides;
 mod query_bounds;
 use std::cmp::Ordering;
 

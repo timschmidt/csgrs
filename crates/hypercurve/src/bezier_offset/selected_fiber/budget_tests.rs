@@ -375,26 +375,16 @@ fn selected_field_import_reuses_one_authority_after_budget_retry_and_refinement(
     }
 }
 
-/// Start four simultaneous imports and compare the retained authority for each coordinate.
+/// Four imports must share each coordinate's retained authority,
+/// including when threaded readers race to initialize the field.
 #[test]
-fn selected_field_import_concurrent_queries_share_the_retained_winner() {
+fn selected_field_import_readers_share_the_retained_winner() {
     use crate::bezier_offset::selected_field_fiber;
     let parameter = selected_parameter(&CurveContext::STRICT);
-    let barrier = std::sync::Barrier::new(4);
-    let values = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..4)
-            .map(|_| {
-                scope.spawn(|| {
-                    barrier.wait();
-                    selected_field_fiber(&parameter, &CurveContext::STRICT).unwrap()
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .map(|worker| worker.join().unwrap())
-            .collect::<Vec<_>>()
+    let values = crate::test_support::shared_reads(4, |_| {
+        selected_field_fiber(&parameter, &CurveContext::STRICT).unwrap()
     });
+    assert_eq!(values.len(), 4);
     for pair in values.windows(2) {
         assert!(pair[0][0].field().shares_authority(pair[1][0].field()));
         assert!(pair[0][1].field().shares_authority(pair[1][1].field()));

@@ -253,3 +253,44 @@ pub(crate) fn homogeneous_parabola() -> crate::RationalBezier2 {
         .map(|(x, y)| crate::HomogeneousControl2::new(scalar(x), scalar(y), scalar(1)));
     crate::RationalBezier2::from_homogeneous_controls(controls.into()).unwrap()
 }
+
+/// Start one scoped thread per reader and release them together. Preserve
+/// reader order in the results and propagate every worker panic. A WASM
+/// host that rejects the first spawn as unsupported runs the same reads
+/// serially. That run checks reuse, without claiming concurrency coverage.
+pub(crate) fn shared_reads<T: Send>(count: usize, read: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    use std::sync::{Barrier, OnceLock};
+    use std::thread;
+
+    let start = OnceLock::<Barrier>::new();
+    thread::scope(|scope| {
+        let mut workers = Vec::with_capacity(count);
+        for index in 0..count {
+            let start = &start;
+            let read = &read;
+            match thread::Builder::new().spawn_scoped(scope, move || {
+                start.wait().wait();
+                read(index)
+            }) {
+                Ok(worker) => workers.push(worker),
+                Err(error)
+                    if cfg!(target_family = "wasm")
+                        && index == 0
+                        && error.kind() == std::io::ErrorKind::Unsupported =>
+                {
+                    return (0..count).map(read).collect();
+                }
+                Err(error) => {
+                    // Release earlier workers before the scope joins them.
+                    start.set(Barrier::new(index.max(1))).unwrap();
+                    panic!("could not start reader {index}: {error}");
+                }
+            }
+        }
+        start.set(Barrier::new(count)).unwrap();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect()
+    })
+}
