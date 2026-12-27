@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Rational denominator clearing (2026-12-27)
+
+Keep the slice of references alive while consuming
+`Rational::clear_common_denominator_slice(&refs)`. It now returns
+`impl ExactSizeIterator<Item = Rational>`. Call `.len()` for the
+remaining count. Pass the iterator directly to `extend` or `map`.
+Reserve destination storage first where allocation failure must
+be reported. Hypercurve now fills its checked scalar row directly.
+The common scale still includes every stored denominator, even
+if the caller consumes only a prefix.
+
 ## Affine restriction and Bernstein enclosures (2026-12-27)
 
 Handle the reservation error on both Hypersolve pullbacks.

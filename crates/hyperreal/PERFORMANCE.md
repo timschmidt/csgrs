@@ -2552,12 +2552,11 @@ polynomial/rational Bézier, arc, spline/NURBS, offset, and region workloads.
 ### Primitive integer ratios and exact integer quotients
 
 Elimination polynomials and projective coordinate tuples are invariant under
-one shared nonzero scale. `Rational::clear_common_denominator_slice` now exposes
-the existing exact common-denominator machinery for dynamic coefficient sets,
-while the fixed-array `primitive_integer_ratio` additionally removes their
-integer content without a result-vector allocation. Both retain every component
-and apply one positive common scale; empty and all-zero inputs remain
-shape-preserving.
+one shared nonzero scale. `Rational::clear_common_denominator_slice` computes
+one positive scale for the full slice, then yields the scaled integers in
+order. A caller can stream them directly into reserved coefficient storage.
+The fixed-array `primitive_integer_ratio` additionally removes integer
+content. Both preserve the shape of empty and all-zero inputs.
 
 Fraction-free Bareiss elimination also guarantees that its integer numerator is
 exactly divisible by the previous integer pivot. The new

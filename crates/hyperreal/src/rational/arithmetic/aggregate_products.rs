@@ -2006,27 +2006,31 @@ impl Rational {
     ///
     /// Every output is an exact integer and all inputs receive the same scale,
     /// preserving projective coordinates or polynomial zero sets. Internally
-    /// unreduced inputs are supported without canonicalizing their caches; the
-    /// stored LCM need not be minimal for the reduced values. Empty input returns
-    /// an empty vector before denominator work or tracing. Nonempty inputs emit
-    /// the clearing trace. Big integers and the result vector allocate without a
-    /// total-work, memory or cancellation budget.
-    pub fn clear_common_denominator_slice(values: &[&Self]) -> Vec<Self> {
-        if values.is_empty() {
-            return Vec::new();
-        }
-        let common_denominator = Self::common_denominator(values.iter().copied());
-        crate::trace_dispatch!("rational", "common-scale", "clear-denominator-slice");
-        values
-            .iter()
-            .map(|value| {
-                if value.sign == NoSign {
-                    return Self::zero();
-                }
-                let scale = &common_denominator / &value.denominator;
-                Self::from_integer_magnitude(value.sign, &value.numerator * scale)
-            })
-            .collect()
+    /// unreduced inputs are supported without canonicalizing their caches.
+    /// The stored LCM need not be minimal for the reduced values.
+    ///
+    /// Creating the iterator computes the scale from the entire nonempty
+    /// slice and records one clearing event. Empty input skips both steps.
+    /// Each requested item applies that scale in input order, so even a
+    /// prefix depends on the denominators of unconsumed entries. The iterator
+    /// borrows the slice and retains the scale without a result vector.
+    /// Big integer arithmetic can still allocate without a work, memory
+    /// or cancellation budget.
+    pub fn clear_common_denominator_slice(values: &[&Self]) -> impl ExactSizeIterator<Item = Self> {
+        let common_denominator = if values.is_empty() {
+            BigUint::default()
+        } else {
+            let denominator = Self::common_denominator(values.iter().copied());
+            crate::trace_dispatch!("rational", "common-scale", "clear-denominator-slice");
+            denominator
+        };
+        values.iter().map(move |value| {
+            if value.sign == NoSign {
+                return Self::zero();
+            }
+            let scale = &common_denominator / &value.denominator;
+            Self::from_integer_magnitude(value.sign, &value.numerator * scale)
+        })
     }
 
     /// Return the nonnegative integer GCD of the two reduced numerator magnitudes.

@@ -47,6 +47,10 @@ use hypersolve::exact_factor::write_linear_quotient;
 use hypersolve::represented_root::scalar_in_open_interval;
 use hypersolve::work_budget::{self, WorkKind};
 
+mod bernstein_roots;
+use bernstein_roots::{
+    exact_nonrational_bernstein_unit_roots, exact_rational_square_free_bernstein_unit_roots,
+};
 mod multiplicity;
 mod sturm_isolation;
 use sturm_isolation::isolate_roots_in_interval;
@@ -767,25 +771,30 @@ impl BezierParameterPolynomial {
     /// Callers own the square-free certificate. One Bernstein sign variation
     /// then certifies one simple root, so recursive exact subdivision has no
     /// historical degree cap. A root on a dyadic split or an undecided sign
-    /// uses the general complete isolator instead.
+    /// uses general isolation instead. A refused split or reservation
+    /// blocks the whole list before fallback or publication.
     pub(crate) fn isolate_square_free_unit_interval_roots(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
-        let mut trace = BezierRootIsolationTrace2::default();
-        if let Some(roots) =
-            exact_rational_square_free_bernstein_unit_roots(self, policy, &mut trace)?
-        {
-            return ordered_root_isolation_result(roots, trace, policy)
-                .map(|result| result.map(BezierRootIsolationResult2::into_roots));
-        }
-        self.isolate_unit_interval_roots_with_policy(policy)
+        crate::policy::classify_result_with_work(|| {
+            let mut trace = BezierRootIsolationTrace2::default();
+            if let Some(roots) =
+                exact_rational_square_free_bernstein_unit_roots(self, policy, &mut trace)?
+            {
+                return ordered_root_isolation_result(roots, trace, policy)
+                    .map(|result| result.map(BezierRootIsolationResult2::into_roots));
+            }
+            decided!(crate::policy::decided_after_work(()), Ok);
+            self.isolate_unit_interval_roots_with_policy(policy)
+        })
     }
 
     /// Isolates every distinct root in `[0, 1]` and reports isolation work.
     /// A policy-qualified midpoint is a represented parameter under the
     /// enclosing observation. Its scalar alone cannot certify incidence.
-    /// Refusing the input copy, a deflation buffer, a Sturm partition
+    /// Refusing the input copy, a Bernstein control, weight, enclosure
+    /// or pending cell row, a deflation buffer, a Sturm partition
     /// or stack row, a retained polynomial copy or result list growth
     /// blocks isolation with `StorageUnavailable`, even after earlier
     /// roots were found. Retry with the original polynomial. Checked
@@ -794,7 +803,8 @@ impl BezierParameterPolynomial {
     /// A retained bracket can refer to the residual polynomial after
     /// removing represented factors. Use the original polynomial for
     /// [sign changes](Self::changes_sign_at_root). The trace records
-    /// splits into children. Work usage also counts Sturm attempts
+    /// successful Bernstein bisections (including midpoint hits) and
+    /// Sturm splits into children. Work usage also counts Sturm attempts
     /// that ended at an exact midpoint.
     pub fn isolate_unit_interval_roots_with_trace(
         &self,
@@ -4723,12 +4733,21 @@ fn rational_bernstein_basis_value(coefficients: &[Real], weights: &[HyperRationa
 }
 
 /// Enclose every coefficient at the same precision or decline the entire
-/// interval filter when any bound is missing.
-fn coefficient_intervals(coefficients: &[Real], precision: i32) -> Option<CoefficientIntervals> {
-    coefficients
-        .iter()
-        .map(|coefficient| coefficient.certified_rational_interval(precision))
-        .collect()
+/// interval filter when any bound is missing. Failure to reserve the
+/// shared table blocks isolation before querying any coefficient.
+fn coefficient_intervals(
+    coefficients: &[Real],
+    precision: i32,
+) -> CurveResult<Option<CoefficientIntervals>> {
+    let mut intervals =
+        crate::policy::require_projection(crate::storage::workspace(coefficients.len()))?;
+    for coefficient in coefficients {
+        let Some(interval) = coefficient.certified_rational_interval(precision) else {
+            return Ok(None);
+        };
+        intervals.push(interval);
+    }
+    Ok(Some(intervals))
 }
 
 /// Use nonnegative weights to combine lower and upper bounds separately.
@@ -4768,63 +4787,6 @@ fn rational_bernstein_basis_sign(
         &rational_bernstein_basis_value(coefficients, weights),
         policy,
     )
-}
-
-/// Count sign changes between known nonzero endpoints, ignoring zero
-/// interior controls. An unknown sign prevents the count.
-fn rational_bernstein_sign_variations(
-    coefficients: &[Real],
-    coefficient_intervals: &CoefficientIntervals,
-    controls: &RationalBernsteinBasis,
-    start_sign: RealSign,
-    end_sign: RealSign,
-    policy: &CurveContext,
-) -> Option<usize> {
-    debug_assert!(start_sign != RealSign::Zero);
-    debug_assert!(end_sign != RealSign::Zero);
-    let mut previous = start_sign;
-    let mut variations = 0_usize;
-    for control in &controls[1..controls.len() - 1] {
-        let sign =
-            rational_bernstein_basis_sign(coefficients, coefficient_intervals, control, policy)?;
-        if sign != RealSign::Zero {
-            variations += usize::from(previous != sign);
-            previous = sign;
-        }
-    }
-    Some(variations + usize::from(previous != end_sign))
-}
-
-/// Average two equal-width rows coefficientwise for a half subdivision.
-fn midpoint_rational_bernstein_basis(
-    first: &[HyperRational],
-    second: &[HyperRational],
-) -> Vec<HyperRational> {
-    first
-        .iter()
-        .zip(second)
-        .map(|(first, second)| HyperRational::average_pair(first, second))
-        .collect()
-}
-
-/// Split the control rows at one half by de Casteljau averaging. Return
-/// both children in increasing local parameter order.
-fn subdivide_rational_bernstein_half(
-    controls: &RationalBernsteinBasis,
-) -> (RationalBernsteinBasis, RationalBernsteinBasis) {
-    let mut level = controls.clone();
-    let mut left = Vec::with_capacity(controls.len());
-    let mut right = Vec::with_capacity(controls.len());
-    while !level.is_empty() {
-        left.push(level[0].clone());
-        right.push(level[level.len() - 1].clone());
-        level = level
-            .windows(2)
-            .map(|pair| midpoint_rational_bernstein_basis(&pair[0], &pair[1]))
-            .collect();
-    }
-    right.reverse();
-    (left, right)
 }
 
 /// Try the shared division-free isolator on the actual finite interval.
@@ -4900,7 +4862,7 @@ fn exact_nonrational_bernstein_interval_roots(
         }
     }
     let report = match isolate_ordered_field_polynomial_roots(
-        polynomial.coefficients().to_vec(),
+        crate::policy::require_projection(crate::storage::copy(polynomial.coefficients()))?,
         lower,
         upper,
         OrderedFieldRootIsolationConfig {
@@ -4927,7 +4889,8 @@ fn exact_nonrational_bernstein_interval_roots(
         return Ok(Some(RootSearch::RepresentedRoot(root.clone())));
     }
     let strict = policy.strict_counterpart();
-    let mut roots = Vec::with_capacity(report.intervals.len());
+    let mut roots =
+        crate::policy::require_projection(crate::storage::workspace(report.intervals.len()))?;
     for interval in report.intervals {
         let interval = match BezierParameterInterval::try_new_with_policy(
             interval.lower,
@@ -4938,7 +4901,7 @@ fn exact_nonrational_bernstein_interval_roots(
             Classification::Uncertain(_) => return Ok(None),
         };
         let mut parameter = BezierAlgebraicParameter2::from_certified_simple_singleton(
-            polynomial.clone(),
+            crate::policy::require_projection(polynomial.copy_for_root())?,
             interval,
         );
         // Unit Bernstein and Sturm isolation both move singleton brackets
@@ -4966,295 +4929,6 @@ fn exact_nonrational_bernstein_interval_roots(
     Ok(Some(RootSearch::Isolated(roots)))
 }
 
-/// Isolate roots of a nonrational power polynomial on the unit interval
-/// with Bernstein sign variations. Keep disjoint interior singleton brackets
-/// and represented midpoints. Decline the whole search on a boundary root,
-/// unresolved sign, unseparated cell or work refusal. The caller owns the
-/// fallback and observes any terminal signs consumed under `policy`.
-fn exact_nonrational_bernstein_unit_roots(
-    polynomial: &BezierParameterPolynomial,
-    policy: &CurveContext,
-    trace: &mut BezierRootIsolationTrace2,
-) -> CurveResult<Option<Vec<BezierParameter2>>> {
-    if polynomial.degree() < 2
-        || polynomial
-            .coefficients()
-            .iter()
-            .all(|coefficient| coefficient.exact_rational_ref().is_some())
-    {
-        return Ok(None);
-    }
-
-    let coefficients = polynomial.coefficients();
-    let controls = power_to_rational_bernstein_basis(polynomial.degree())?;
-    let Some(coefficient_intervals) =
-        coefficient_intervals(coefficients, BERNSTEIN_COEFFICIENT_INTERVAL_PRECISION)
-    else {
-        return Ok(None);
-    };
-    let start_sign = match rational_bernstein_basis_sign(
-        coefficients,
-        &coefficient_intervals,
-        &controls[0],
-        policy,
-    ) {
-        Some(RealSign::Positive) => RealSign::Positive,
-        Some(RealSign::Negative) => RealSign::Negative,
-        Some(RealSign::Zero) | None => return Ok(None),
-    };
-    let end_sign = match rational_bernstein_basis_sign(
-        coefficients,
-        &coefficient_intervals,
-        &controls[controls.len() - 1],
-        policy,
-    ) {
-        Some(RealSign::Positive) => RealSign::Positive,
-        Some(RealSign::Negative) => RealSign::Negative,
-        Some(RealSign::Zero) | None => return Ok(None),
-    };
-    let mut pending = vec![(
-        controls,
-        Real::zero(),
-        Real::one(),
-        0_usize,
-        true,
-        true,
-        start_sign,
-        end_sign,
-    )];
-    let mut isolated = Vec::new();
-    while let Some((
-        controls,
-        start,
-        end,
-        depth,
-        touches_start,
-        touches_end,
-        start_sign,
-        end_sign,
-    )) = pending.pop()
-    {
-        trace.maximum_depth = trace.maximum_depth.max(depth);
-        let variations = match rational_bernstein_sign_variations(
-            coefficients,
-            &coefficient_intervals,
-            &controls,
-            start_sign,
-            end_sign,
-            policy,
-        ) {
-            Some(variations) => variations,
-            None => return Ok(None),
-        };
-        trace.interval_root_counts += 1;
-        if variations == 0 {
-            continue;
-        }
-        if variations == 1 && !touches_start && !touches_end {
-            let interval = match BezierParameterInterval::try_new_with_policy(start, end, policy)? {
-                Classification::Decided(interval) => interval,
-                Classification::Uncertain(_) => return Ok(None),
-            };
-            isolated.push(BezierParameter2::Algebraic(
-                BezierAlgebraicParameter2::from_certified_simple_singleton(
-                    polynomial.clone(),
-                    interval,
-                ),
-            ));
-            continue;
-        }
-        if depth >= 64 {
-            return Ok(None);
-        }
-        if hypersolve::work_budget::consume(hypersolve::work_budget::WorkKind::RootRefinement, 1)
-            .is_err()
-        {
-            return Ok(None);
-        }
-        let midpoint = Real::average_pair(&start, &end);
-        let (left, right) = subdivide_rational_bernstein_half(&controls);
-        let midpoint_sign = match rational_bernstein_basis_sign(
-            coefficients,
-            &coefficient_intervals,
-            &left[left.len() - 1],
-            policy,
-        ) {
-            Some(RealSign::Positive) => RealSign::Positive,
-            Some(RealSign::Negative) => RealSign::Negative,
-            // One variation with nonzero endpoints accounts for exactly
-            // one simple interior root. Check the original power basis too.
-            // A qualified zero must stay in this operation's observation.
-            // The certified-only Sturm fallback cannot replay that decision.
-            Some(RealSign::Zero)
-                if variations == 1
-                    && real_sign(&polynomial.evaluate(&midpoint), policy)
-                        == Some(RealSign::Zero) =>
-            {
-                trace.bisections += 1;
-                isolated.push(BezierParameter2::Exact(midpoint));
-                continue;
-            }
-            Some(RealSign::Zero) | None => return Ok(None),
-        };
-        trace.bisections += 1;
-        pending.push((
-            right,
-            midpoint.clone(),
-            end,
-            depth + 1,
-            false,
-            touches_end,
-            midpoint_sign,
-            end_sign,
-        ));
-        pending.push((
-            left,
-            start,
-            midpoint,
-            depth + 1,
-            touches_start,
-            false,
-            start_sign,
-            midpoint_sign,
-        ));
-    }
-    Ok(Some(isolated))
-}
-
-/// Try sign-variation isolation for a square-free rational polynomial of
-/// degree at least two. Clear denominators by one positive factor. Keep
-/// singletons off the original endpoints. A zero split value or ambiguous
-/// sign declines this pass. The caller checks for denied work before fallback.
-fn exact_rational_square_free_bernstein_unit_roots(
-    polynomial: &BezierParameterPolynomial,
-    policy: &CurveContext,
-    trace: &mut BezierRootIsolationTrace2,
-) -> CurveResult<Option<Vec<BezierParameter2>>> {
-    if polynomial.degree() < 2
-        || polynomial
-            .coefficients()
-            .iter()
-            .any(|coefficient| coefficient.exact_rational_ref().is_none())
-    {
-        return Ok(None);
-    }
-    let controls = power_to_bernstein_coefficients(polynomial.coefficients(), polynomial.degree())?;
-    // Isolation consumes only coefficient signs. One positive common scale
-    // leaves every de Casteljau sign and zero unchanged, while integer initial
-    // controls keep all later averages dyadic. Clear the original denominators
-    // once instead of repeatedly reducing their odd factors at every level.
-    let Some(rationals) = controls
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
-    let controls = HyperRational::clear_common_denominator_slice(&rationals)
-        .into_iter()
-        .map(Real::new)
-        .collect::<Vec<_>>();
-    let endpoint_sign = |value: &Real| match real_sign(value, policy) {
-        Some(RealSign::Positive) => Some(RealSign::Positive),
-        Some(RealSign::Negative) => Some(RealSign::Negative),
-        Some(RealSign::Zero) | None => None,
-    };
-    let Some(start_sign) = endpoint_sign(&controls[0]) else {
-        return Ok(None);
-    };
-    let Some(end_sign) = endpoint_sign(&controls[controls.len() - 1]) else {
-        return Ok(None);
-    };
-    let variations = |controls: &[Real], start_sign: RealSign, end_sign: RealSign| {
-        let mut previous = start_sign;
-        let mut variations = 0_usize;
-        for control in &controls[1..controls.len() - 1] {
-            let sign = real_sign(control, policy)?;
-            if sign != RealSign::Zero {
-                variations += usize::from(previous != sign);
-                previous = sign;
-            }
-        }
-        Some(variations + usize::from(previous != end_sign))
-    };
-    let mut pending = vec![(
-        controls,
-        Real::zero(),
-        Real::one(),
-        0_usize,
-        true,
-        true,
-        start_sign,
-        end_sign,
-    )];
-    let mut isolated = Vec::new();
-    while let Some((
-        controls,
-        start,
-        end,
-        depth,
-        touches_start,
-        touches_end,
-        start_sign,
-        end_sign,
-    )) = pending.pop()
-    {
-        trace.maximum_depth = trace.maximum_depth.max(depth);
-        let Some(variation_count) = variations(&controls, start_sign, end_sign) else {
-            return Ok(None);
-        };
-        trace.interval_root_counts += 1;
-        if variation_count == 0 {
-            continue;
-        }
-        if variation_count == 1 && !touches_start && !touches_end {
-            let interval = match BezierParameterInterval::try_new_with_policy(start, end, policy)? {
-                Classification::Decided(interval) => interval,
-                Classification::Uncertain(_) => return Ok(None),
-            };
-            isolated.push(BezierParameter2::Algebraic(
-                BezierAlgebraicParameter2::from_certified_simple_singleton(
-                    polynomial.clone(),
-                    interval,
-                ),
-            ));
-            continue;
-        }
-        if hypersolve::work_budget::consume(hypersolve::work_budget::WorkKind::RootRefinement, 1)
-            .is_err()
-        {
-            return Ok(None);
-        }
-        let midpoint = Real::average_pair(&start, &end);
-        let (left, right) = subdivide_scalar_bernstein_half(&controls)?;
-        let Some(midpoint_sign) = endpoint_sign(&left[left.len() - 1]) else {
-            return Ok(None);
-        };
-        trace.bisections += 1;
-        pending.push((
-            right,
-            midpoint.clone(),
-            end,
-            depth + 1,
-            false,
-            touches_end,
-            midpoint_sign,
-            end_sign,
-        ));
-        pending.push((
-            left,
-            start,
-            midpoint,
-            depth + 1,
-            touches_start,
-            false,
-            start_sign,
-            midpoint_sign,
-        ));
-    }
-    Ok(Some(isolated))
-}
-
 /// Try scalar low-degree roots and nonrational Bernstein isolation before
 /// endpoint deflation and general interval isolation. A denied subdivision
 /// ends the operation even if another algorithm could avoid that split.
@@ -5276,7 +4950,7 @@ fn isolate_unit_roots(
         .any(|coefficient| coefficient.exact_rational_ref().is_none())
     {
         let polynomial = match BezierParameterPolynomial::try_new_power_basis_with_policy(
-            coefficients.clone(),
+            decided!(crate::storage::copy(&coefficients), Ok),
             policy,
         ) {
             Ok(Classification::Decided(polynomial)) => Some(polynomial),
@@ -5326,7 +5000,7 @@ fn exact_nonrational_low_degree_unit_roots(
         return Ok(None);
     };
 
-    let mut roots = Vec::with_capacity(candidates.len());
+    let mut roots = crate::policy::require_projection(crate::storage::workspace(candidates.len()))?;
     for candidate in candidates {
         match real_sign(&Real::eval_poly(coefficients, &candidate), policy) {
             Some(RealSign::Zero) => {}
@@ -5547,32 +5221,6 @@ fn exact_rational_product_sum_chunk(terms: &[(&HyperRational, Real)]) -> HyperRa
         4 => HyperRational::signed_product_sum([true; 4], [pair(0), pair(1), pair(2), pair(3)]),
         _ => unreachable!("exact product sums are reduced in four-term chunks"),
     }
-}
-
-/// Split a nonempty scalar Bernstein net at one half, returning both
-/// children in increasing parameter order with their shared midpoint.
-pub(crate) fn subdivide_scalar_bernstein_half(
-    controls: &[Real],
-) -> CurveResult<(Vec<Real>, Vec<Real>)> {
-    if controls.is_empty() {
-        return Err(CurveError::InvalidBezierPolynomial);
-    }
-
-    let degree = controls.len() - 1;
-    let mut work = crate::policy::require_projection(crate::storage::copy(controls))?;
-    let mut left = crate::policy::require_projection(crate::storage::workspace(controls.len()))?;
-    let mut right = crate::policy::require_projection(crate::storage::workspace(controls.len()))?;
-    left.push(work[0].clone());
-    right.push(work[degree].clone());
-    for level in 1..=degree {
-        for index in 0..=degree - level {
-            work[index] = Real::average_pair(&work[index], &work[index + 1]);
-        }
-        left.push(work[0].clone());
-        right.push(work[degree - level].clone());
-    }
-    right.reverse();
-    Ok((left, right))
 }
 
 /// Embed an unsigned integer exactly, using a machine word when possible
@@ -7004,10 +6652,11 @@ mod conversion_tests {
             rational(17, 11),
             rational(-19, 13),
         ];
-        let expected = subdivide_scalar_bernstein_half(&controls).unwrap();
+        let expected = bernstein_roots::subdivide_scalar_bernstein_half(controls.to_vec()).unwrap();
         let coefficients = bernstein_to_power_coefficients(controls.to_vec()).unwrap();
         let basis = power_to_rational_bernstein_basis(4).unwrap();
-        let (left_basis, right_basis) = subdivide_rational_bernstein_half(&basis);
+        let (left_basis, right_basis) =
+            bernstein_roots::subdivide_rational_bernstein_half(basis.clone()).unwrap();
         let left = left_basis
             .iter()
             .map(|control| rational_bernstein_basis_value(&coefficients, control))
@@ -7023,7 +6672,9 @@ mod conversion_tests {
         let pi = Real::pi();
         let nonrational_coefficients: [Real; 5] =
             std::array::from_fn(|index| &pi * &coefficients[index]);
-        let intervals = coefficient_intervals(&nonrational_coefficients, -32).unwrap();
+        let intervals = coefficient_intervals(&nonrational_coefficients, -32)
+            .unwrap()
+            .unwrap();
         for control in basis {
             assert_eq!(
                 rational_bernstein_basis_sign(

@@ -64901,6 +64901,81 @@ Local evidence branch `rustdoc-root-multiplicity-20261227` at
 `docs/evidence/2026-12-27-root-multiplicity`
 (187 files, 2,344,072 bytes, digest `b0dcffcd5e8c5ef2930a0c2da08d548fe77fffa5e5dc3cf3b2c3b9b1cb57e33c`).
 
+## Unit Bernstein isolation (27 December 2026)
+
+Hyperreal owns positive common scaling. Hypercurve owns the
+parameter selection, work receipt and decision to fall back.
+Reviewed P4, P6, P8–11, P14, P19–20 and P35–37 against
+`afac955b4` and the staged change.
+
+- Read `crates/hypercurve/src/bezier_parameter/bernstein_roots.rs`
+  and `crates/hypercurve/src/bezier_parameter/bernstein_roots/tests.rs`
+  throughout. In `crates/hypercurve/src/bezier_parameter.rs` reviewed
+  both former unit searches, their entry points, low-degree result
+  storage, weight construction, enclosure and sign filters, half
+  subdivision, ordered-field handoff, retained polynomial copies
+  and ordering. Checked the restart conditions in
+  `crates/hypercurve/src/bezier_parameter/sturm_isolation.rs`.
+- In `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`
+  reviewed slice clearing, common denominator selection and the
+  fixed-array comparison. Reviewed clearing tests in
+  `crates/hyperreal/src/rational/arithmetic/tests.rs` and checked
+  callers. The iterator borrows the slice. Even a prefix uses the
+  full stored LCM. The [migration](../MIGRATIONS.md#rational-denominator-clearing-2026-12-27)
+  covers the return type and reservation order.
+- Nonzero cell endpoints and one sign variation isolate one simple
+  interior root. Keep the original equation and move the bracket
+  off the unit endpoints. A square-free rational split at a zero
+  goes to general isolation. The nonrational path can discharge
+  one cell with a midpoint only after checking its power value.
+  An undecided sign, missing bound or unresolved depth-64 cell
+  declines this attempt. A refused row blocks the result. The
+  in-place triangle keeps the right edge in traversal order.
+- Reproduced allocator aborts on the parent with the quadratic
+  (3t − 1)(3t − 2)/17 and the cubic π(t + 1)(3t − 1)(3t − 2).
+  Each probe refused one matching allocation in a fresh process.
+  The parent gave 50 typed refusals and 150 aborts. The revision
+  gave 71 typed refusals, each followed by both roots on retry,
+  and 116 aborts. Layouts can coincide and the allocation sequence
+  changed. These counts include overlapping probes, with at most
+  126 requests per layout. Ten end-of-sequence assertions on each
+  side located the first absent request. Replaying every abort
+  with a stack trace located the remaining failures in 112 integer
+  digit buffers and four shared singleton constructions. Checked
+  vector storage does not bound those allocations. The tests also
+  interrupt stack growth, result growth and individual weight rows,
+  and check both split limits and cancellation without partial output.
+- All 112 comparisons of ordered selectors, coefficients, brackets,
+  simplicity flags, work usage, outcome and dispatch matched across
+  eight inputs, two policies and seven budgets. See the
+  [timings and limits](feature-tradeoffs.md#unit-bernstein-isolation-27-december-2026).
+  These fixtures do not settle reuse of a proof after a qualified
+  interior sign or arbitrary-degree root isolation.
+- Passed formatting and all-feature, all-target Clippy for both
+  crates, 394 selected Hypercurve unit tests, 103 integration tests,
+  16 Hyperreal tests and 63 doctests. The focused 54-test run
+  overlaps the wider selection. Rust 1.95 ran 52 Hypercurve and
+  three Hyperreal tests. WASI ran 54 Hypercurve tests with Hyperreal
+  as a dependency. Downstream all-feature checks reached Hyperpath,
+  Hyperbrep and csgrs with existing unused manifest dependencies
+  `csgrs-wasm-docs` and `doc-image-embed`. Full CI was waived.
+- Public, private and test Rustdoc builds passed with field,
+  link and derived-member checks. Fixed a malformed interval link
+  detected by the test build. The calculator binary accounts for
+  Hyperreal's separate `src/main.rs`. Expanded native test names
+  matched all 3,404 and 1,185 documented entries. Negative controls
+  removed one field comment in each inventory and six individual
+  test comments. The source scan matched 1,246 block-local comments
+  and resolved 1,786 external modules and three README inclusions.
+  Updated the two affected lexical inventories and verified 115
+  integration file hashes. These counts track automated checks
+  separately from the semantic review above.
+
+Local evidence branch `rustdoc-bernstein-roots-20261227` at
+`1149c9da2ae329ea1fd58ee8e0180efd5bae57b0` retains
+`docs/evidence/2026-12-27-bernstein-roots`
+(91 files, 1,420,193 bytes, digest `6865f67cb59774fad69c2be1bef12075a63ff15d0d4d5d123be556c87b1f0a58`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64926,11 +65001,15 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [source root multiplicity](#source-root-multiplicity-27-december-2026)
-into allocation of shared root owners and the lifetime of the
-simplicity witness across chart changes and strict retries.
-Check denominator clearing, pending cells and the simple-root
-certificate in nonrational and square-free Bernstein isolation.
+Follow [unit Bernstein isolation](#unit-bernstein-isolation-27-december-2026)
+into both shared root owners. Check failure and retry at construction,
+chart changes, refinement and replay. Verify the lifetime of
+the simplicity witness after a qualified sign decision and a strict
+retry. Follow the wide integer allocations in coefficient bounds,
+common scales and basis conversion into Hyperreal. Check the
+ordered-field fallback's own buffers separately in Hypersolve.
+Revisit [source root multiplicity](#source-root-multiplicity-27-december-2026)
+for batches that retain only part of a deflated polynomial.
 Measure the generic GCD on restricted batches with symbolic
 coefficients and omitted represented roots.
 Measure the small-degree conversion path with checked

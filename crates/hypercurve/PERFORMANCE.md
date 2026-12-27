@@ -5108,6 +5108,18 @@ AddressSanitizer region-Boolean replay completed all 2,509 executions at 5,894
 coverage points and 19,157 feature edges with no finding; LeakSanitizer alone
 remained disabled under ptrace.
 
+### Unit Bernstein isolation
+
+The scalar and rational-weight paths use the same stack. During
+de Casteljau subdivision the active prefix shrinks in place.
+The suffix retains the right edge of the triangle in parameter
+order. Copy the left edge into one new net. The weighted case
+therefore needs just one new row per level, including the initial
+control, plus the outer vector. Each selected bracket keeps its
+own copy of the original equation. The
+[measurements](../../docs/research/feature-tradeoffs.md#unit-bernstein-isolation-27-december-2026)
+include that copy, the root owners and the final ordering step.
+
 ### Batch root multiplicity
 
 After isolation, the batch classifier can reuse a retained

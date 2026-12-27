@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Unit Bernstein isolation reports refused control rows, subdivision
+  storage, retained polynomial copies and root list growth. A failure
+  discards all previously selected roots. Retry on the same polynomial.
 - Bézier contact classification checks multiplicity in the source
   equation. A root that is simple in a retained factor can be
   repeated in the source. Refusal of a derivative, divisibility

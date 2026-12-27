@@ -2,6 +2,12 @@
 
 ## [0.14.0] - Unreleased
 
+### Denominator clearing
+
+- `Rational::clear_common_denominator_slice` returns an exact-size
+  iterator borrowing the input slice. The first item uses the scale
+  of the whole slice. Callers can reserve their destination once.
+
 ### Binary64 bounds near zero
 
 - For reduced dyadics below the least normal magnitude, binary64

@@ -3438,23 +3438,36 @@ mod tests {
             [Rational::new(9), Rational::new(-10), Rational::zero()]
         );
         assert_eq!(
-            Rational::clear_common_denominator_slice(&[
-                &values[0],
-                &values[1],
-                &values[2],
-            ]),
+            Rational::clear_common_denominator_slice(&[&values[0], &values[1], &values[2],])
+                .collect::<Vec<_>>(),
             vec![Rational::new(9), Rational::new(-10), Rational::zero()]
         );
     }
 
-    /// Require an empty slice of rational inputs to produce an empty output vector.
-    ///
-    /// Exercises the slice entry's successful empty case only. It makes no claim
-    /// about the fixed-array entry's separate nonempty-input requirement, allocation
-    /// counts or dispatch events.
+    /// The unseen fifths must already contribute to the shared scale
+    /// when the caller consumes just the leading half.
+    #[test]
+    fn clear_common_denominator_slice_scales_prefix_by_entire_slice() {
+        let values = [
+            Rational::fraction(-1, 2).unwrap(),
+            Rational::fraction(2, 5).unwrap(),
+        ];
+        let refs = values.each_ref();
+        let mut iter = Rational::clear_common_denominator_slice(&refs);
+        assert_eq!(iter.len(), 2);
+        assert_eq!(iter.next(), Some(Rational::new(-5)));
+        assert_eq!(iter.len(), 1);
+        assert_eq!(iter.next(), Some(Rational::new(4)));
+        assert_eq!(iter.len(), 0);
+    }
+
+    /// An empty denominator set has no first element. It must yield
+    /// nothing without entering the nonempty LCM routine.
     #[test]
     fn clear_common_denominator_slice_preserves_empty_input() {
-        assert!(Rational::clear_common_denominator_slice(&[]).is_empty());
+        let mut iter = Rational::clear_common_denominator_slice(&[]);
+        assert_eq!(iter.len(), 0);
+        assert_eq!(iter.next(), None);
     }
 
     /// Check positively scaled primitive integer tuples while preserving component signs.

@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Unit Bernstein isolation (27 December 2026)
+
+**Keep the checked traversal and reuse the right control net.**
+On `afac955b4`, refusing a single vector allocation could abort
+the process. The [audit](rustdoc-audit.md#unit-bernstein-isolation-27-december-2026)
+separates those rows from scalar and shared-owner failures.
+Direct consumption of Hyperreal's scaled integers saves an
+intermediate vector. In-place subdivision retains the same
+averaging order and the same root brackets.
+
+Eight alternating pairs of release probes on CPU 15 compared
+the median of 101 samples per run. Each sample includes two
+complete isolations with ordering and destruction. On the
+quadratic with roots at thirds, strict allocation requests fell
+from 39 to 32 and cumulative requested bytes from 4,120 to 3,224.
+On the π-scaled cubic they fell from 529 to 472 and from 30,768
+to 28,416 bytes. Across six fixtures with roots and two policies,
+median paired time fell by 1.54–6.79%. The two positive inputs
+returned empty lists 1.96–5.21% more slowly. Recheck the costs
+of polling and reserving before an empty result at the next
+review. The development probe grew from 5,145,392 to 5,156,136
+bytes. These observations exclude peak memory, shipped binary
+size and complete modeling workloads.
+
 ### Source root multiplicity (27 December 2026)
 
 **Keep the source check and reuse complete deflation.** On
