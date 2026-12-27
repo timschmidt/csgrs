@@ -64577,6 +64577,77 @@ Local evidence branch `rustdoc-fiber-enclosures-20261227` at
 `docs/evidence/2026-12-27-fiber-enclosures`
 (84 files, 752,132 bytes, digest `44f95d885920d4c9ae6fe73fff89745b4d7f363791cb59b04eba4c712afc319e`).
 
+## Integer bracket signs (27 December 2026)
+
+**P6, P8, P10, P11, P14, P19, P35–P37.** On `883b2147f`,
+refusing a 544-byte scaled coefficient row, final denominator
+power or resulting homogeneous row aborted three isolated release
+processes. The filter was `4 − 6t + 6t²` padded through degree 16
+on the unit isolator for the positive root of `2t² − 1`. Interval
+Horner bounds meet zero. The Bernstein controls certify positivity.
+All three revised runs returned `StorageUnavailable`.
+
+Read both new files line by line and followed the affected callers
+in `crates/hypercurve/src/bezier_parameter.rs` through retained
+signs, coprimality replay and progressive refinement. Also checked
+the two uses in
+`crates/hypercurve/src/bezier_offset/parallel_components.rs`
+where an inconclusive sign permits another proof.
+A refused or cancelled row must terminate the query.
+
+- `crates/hypercurve/src/bezier_parameter/bracket_sign.rs`
+  owns the private enclosure workspace. Multiplying coefficients
+  by their positive common denominator preserves signs and zero
+  high powers. A new bracket gets a new positive endpoint denominator.
+  Horner takes the extrema of all four products, including across
+  zero. If needed, the Bernstein test advances the homogeneous
+  denominator and polynomial in two linear rows. The k-th entry
+  is the control times a positive scale and binomial coefficient.
+  An exact midpoint bypasses both tests. A scalar witness can
+  establish zero directly. A mixed or touching hull cannot.
+- `crates/hypercurve/src/bezier_parameter/bracket_sign/rational_bernstein_sign_regression.rs`
+  preserves the 1,152 rational comparisons against separate
+  exact basis conversion and interval Horner references. It also
+  checks nonrational fallback, singleton and reversed brackets,
+  cancellation at all three rows and retry. A synthetic degree-27
+  case with a 63,500-bit multiplier checks every homogeneous
+  coefficient by independent binomial expansion. The sign of
+  `256t − 181` at the selected root needs the second enclosure
+  in the bisection helper. A limit of 15 fails and 16 succeeds.
+  The exact midpoint of a linear defining polynomial takes one unit.
+
+The [original R14 evidence](../research-program.md#r14-evaluation-no-preparation-change-retained)
+supplied two further degree-27 inputs. Both policies preserved
+the positive sign at 1,024 bisections and the inconclusive result
+at 4,096 on the other input. Matched 18 complete work and dispatch
+records including symbolic, endpoint, exact zero and midpoint
+queries. The [cost review](feature-tradeoffs.md#integer-bracket-signs-27-december-2026)
+also covers the unchanged strict refilleting workflow. The new
+contract covers row storage. Integer magnitudes, internal scalar
+allocations and total arithmetic work have no new bound.
+
+Passed 163 Hypercurve unit tests, 12 work-budget tests and 19
+doctests. Eight focused cases passed on Rust 1.95 and WASI.
+The native, Rust 1.95 and WASI expansions matched 3,377, 3,281
+and 3,372 documented tests. Removing each of the four bracket
+test descriptions in isolation exposed exactly that gap. Checked
+13,073 library declarations, public and private links, fields,
+derived members, rendered contracts and the test build.
+
+The source scan found 101,018 literal descriptions in 102,800
+declarations, 1,779 inner module descriptions, three README
+inclusions and all 1,253 local descriptions. Refreshed 43 lexical
+interval candidates. Hypercurve formatting, all-feature all-target
+Clippy and downstream checks through csgrs passed. Cargo repeated
+the existing unused dependency warnings for `csgrs-wasm-docs` and
+`doc-image-embed`. The owner waived the full workflow matrix.
+Repository-wide semantic and configuration review remains open.
+
+Local evidence branch `rustdoc-integer-brackets-20261227` at
+`920309cbf9221d7f7575db96719029540f4f2aae` retains
+`docs/evidence/2026-12-27-integer-brackets`
+(105 files, 1,498,564 bytes, digest `377a0a5f061893be1a9cca9e1a79bf3d6e708d02ff0624a38ef6a5d583972e4b`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64602,12 +64673,13 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [affine enclosures](#affine-restriction-and-bernstein-enclosures-27-december-2026)
-into the separate integer bracket filter, its common denominators,
-power table and interval Horner rows. Check when an unchanged exact
-hull can safely avoid repeated subdivision without losing a work
-receipt. Check sum and scale buffers for the two parallel line
-equations and the cost of repeated subdivision endpoint searches.
+Follow [integer bracket signs](#integer-bracket-signs-27-december-2026)
+into rational root candidates and the separate content-removing
+integer sieve. Measure the small-degree conversion path with checked
+storage and work polling intact. Check when an unchanged exact hull
+can safely avoid repeated subdivision without losing a work receipt.
+Check sum and scale buffers for the two parallel line equations and
+the cost of repeated subdivision endpoint searches.
 Check retained evidence clones, optional sign and basis queries,
 and the rational witness replacement copy for line contacts.
 Inspect polynomial sections for the remaining gradient, product and

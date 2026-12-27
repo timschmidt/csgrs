@@ -134,7 +134,7 @@ part of this program's execution or coordination.
 | R11 | Transport loop roles through exact line-boundary coalescing | admission reopened and inconclusive: repeated mixed-loop proofs disappear, but unchanged-control latency nonregression is unproved. The handoff does not permit treating noisy overlap as nonregression. The production change has been removed; evidence and the separate line-fit proposal remain open. |
 | R12 | Share a private lazy tangent cross and direction result | rejected: isolated builds preserve 19,200 exact results and reduce analytic allocations, but two whole-workflow controls have adverse latency intervals. The 192-byte WASM saving cannot override that gate. The production change has been removed. |
 | R13 | Reuse the forced successor bijection before tangent construction | rejected for the measured corpus: a dedicated build passes 186 tests and visits 133 reconstruction sites. None has one unmatched pair before or after tangent construction. Modeling and PCB consumers add no such sites. No production change retained; the separate H17 API alternative remains open. |
-| R14 | Prepare rational integer polynomials once per refinement proof | evaluated; no production change retained. The proposed point kernel already exists in Hyperreal. Two private variants pass exact oracles and Clippy; preparation-only and baseline both pass the unchanged full refilleting gate. Preparation accounts for only 0.417% / 0.0102% of the captured proofs in phase diagnostics, with no established native latency benefit. Further work requires a changed premise at the midpoint-evaluation owner. |
+| R14 | Prepare rational integer polynomials once per refinement proof | The October preparation-only experiment was inconclusive. The [December storage fix](#r14-checked-integer-enclosures-27-december-2026) shares a checked coefficient row and uses incremental powers. Midpoint evaluation remains in Hyperreal. |
 | R15 | Finish local root comparisons and share singleton selection certificates | equivalent-field replay kept for exact-comparison completion after all eight final primary checks pass: 2,618 Hypercurve tests, 24 downstream tests, Clippy, docs and WASM compilation. The current primary counterfactual reproduces the undecided pair defined by f and f - 2^-600. Thirty native pairs preserve 26,880 Certified samples / 1,680 artifacts and reduce targeted overlap cost, but general performance admission fails, including one simultaneously adverse control. Costs are disclosed and measured on the private pre-R23 stack. Shared-certificate factoring, cancellation and broader R15/P06 remain open. |
 | R16 | Capture the actual remaining algebraic stall before choosing a solver | captured and evaluated; both private quotient consumers rejected. Independent exact proofs establish different rational and quadratic coefficient fields and maximal common factors. The first stall follows a 26 ms GCD; the second spends about 192 diagnostic seconds in general coefficient arithmetic. The rational-only shortcut completes the first original workflow, but the second still times out and eight simultaneous protected timing intervals regress. Only eight predicate tests and corrected documentation are retained; all eight targeted checks pass (78 tests). Multi-source leaves, complete Pell outcomes and internal resource bounds remain open. See the [cost and capture record](../crates/hypercurve/PERFORMANCE.md#selected-fiber-quotient-rejection-r16-2026-10-25). |
 | R17 | Reduce retained scalar accelerators at their actual owner | ownership reproduced; private lazy-slot layout rejected. Complete trace replay and a separate census locate held storage, with no decline-only evaluation cells. The candidate lowers Nano report payload by 5.3% and release peak by 4.6%, but a protected warm query regresses and all 64 latency upper bounds exceed 1. Only three retention/source-drop/concurrency tests are retained; all eight final primary checks pass (1,776 tests). Internal resource bounds remain open. See the [owner's evidence](../crates/hyperreal/PERFORMANCE.md#retained-scalar-ownership-and-rejected-layout-r17-2026-10-25). |
@@ -199,7 +199,7 @@ claim and discloses its measured runtime cost separately.
 | P10 local offset/fillet fields | Pending; R03 gate reproduced without a replacement solver. |
 | P11 lazy signs and modular filters | In progress: historical inputs recovered; current-stage benefit must still be established. |
 | P12 modular GCD and root counts | In progress: degree-164 selected factor checked; independent root-count and solver work remain open. |
-| P13 filter order and compaction | R12 rejected; R14 two-variant evaluation complete with no production adoption. The scalar midpoint kernel already exists, and preparation-only latency benefit remains unproved. Other filter/compaction hypotheses stay open. |
+| P13 filter order and compaction | R12 rejected; R14 historical variants declined. The December storage repair shares prepared coefficients. The scalar midpoint kernel already exists, and preparation-only latency benefit remains unproved. Other filter/compaction hypotheses stay open. |
 | P14 exact containment | Rational and selected-span milestone kept after independent oracles, full owner/downstream checks, a real Alumina consumer, paired costs and final primary validation. Published witness locations and derivative domains beyond the unit source chart remain open. |
 | P15 distance and curvature | Pending; operation domains and independent checks must be frozen first. |
 | P16 offset/stroke completion | In progress: existing hard composition gates reproduced; no broad new domain admitted. |
@@ -688,6 +688,23 @@ enclosure checks, original failed diagnostic assumptions and corrections,
 completions are retained. One candidate run at 161.61 s and baseline at
 173.70 s are correctness completions only, not a paired speedup claim.
 
+
+### R14 checked integer enclosures (27 December 2026)
+
+The [storage audit](research/rustdoc-audit.md#integer-bracket-signs-27-december-2026)
+found three allocation failures that aborted a retained-root sign query.
+The repair reserves the scaled coefficients and two reusable rows.
+Incremental powers replace the triangular table. Sharing the checked
+coefficient row within one proof removes the second conversion when
+Horner bounds meet zero. No cache survives the proof. The midpoint
+predicate, refinement schedule and caller fallback remain unchanged.
+
+Both archived degree-27 inputs preserved their bounded outcomes in
+both policies. The first certified positivity at 1,024 bisections.
+The second reached 4,096 without a sign, leaving replay to its caller.
+The [cost record](research/feature-tradeoffs.md#integer-bracket-signs-27-december-2026)
+separates small enclosure measurements from refilleting completion.
+The October results above still apply to the two original experiments.
 
 ### R23 exact rational containment milestone
 

@@ -1074,6 +1074,13 @@ Four leaves with 63,500-bit coefficients took 101–137 s each in the second
 row; the third row is the same with or without the H14 changes. The
 chamfered case took 13.3 s in the same final run.
 
+The [December enclosure review](../../docs/research/feature-tradeoffs.md#integer-bracket-signs-27-december-2026)
+checks the same integer sign identities after switching to three linear
+rows. A proof can reuse the scaled coefficients on a narrower bracket.
+The row count bounds coefficient slots only. The bit lengths of the
+current powers, products and sums still depend on the polynomial and
+the endpoint denominators. The October timings above are historical.
+
 **H15: the degree-214 fillet centre factors.** The centre that reaches
 `selected_parallel_normal_parallel_intersections` in
 `round_stroke_of_a_filleted_nurbs_pair_completes` is a root of a square-free

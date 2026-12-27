@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Retained Bézier sign tests report a storage failure if the integer
+  coefficient or enclosure rows cannot be reserved. Successive brackets
+  in one proof share the coefficient scale and reuse two scratch rows.
 - A refused affine restriction, Bernstein control row or sign-test
   column stops the enclosure query with a storage failure. The
   square and cube tests reuse their coefficient columns.

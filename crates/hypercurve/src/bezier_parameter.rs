@@ -47,6 +47,9 @@ use hypersolve::exact_factor::write_linear_quotient;
 use hypersolve::represented_root::scalar_in_open_interval;
 use hypersolve::work_budget::{self, WorkKind};
 
+mod bracket_sign;
+use bracket_sign::BracketSign;
+
 mod represented_roots;
 use represented_roots::exact_low_degree_root_candidates;
 pub(crate) use represented_roots::selected_quadratic_scalar;
@@ -3368,6 +3371,8 @@ const COPRIME_FILTER_REFINEMENT_STEPS: usize = 4096;
 /// refined, so it builds no Sturm sequence of its own. `None` when the
 /// isolator lacks a strict sign change or the local search reaches its cap.
 /// Each midpoint costs one shared refinement. Its refusal stops sign replay.
+/// Share the filter's scaled coefficients and scratch rows across brackets.
+/// An exact midpoint still bypasses enclosure and evaluates the filter directly.
 fn coprime_filter_sign_by_bisection(
     coefficients: &[Real],
     defining: &[Real],
@@ -3383,12 +3388,7 @@ fn coprime_filter_sign_by_bisection(
     if lower_sign == RealSign::Zero || upper_sign == RealSign::Zero || lower_sign == upper_sign {
         return Ok(Classification::Decided(None));
     }
-    let enclosure_sign = |lower: &Real, upper: &Real| -> CurveResult<Option<RealSign>> {
-        if let Some(sign) = rational_horner_interval_strict_sign(coefficients, lower, upper) {
-            return Ok(Some(sign));
-        }
-        interval_strict_bernstein_sign(coefficients, lower, upper, policy)
-    };
+    let mut filter = BracketSign::new(coefficients);
     let mut completed = 0_usize;
     let mut target = 8_usize;
     while target <= COPRIME_FILTER_REFINEMENT_STEPS {
@@ -3412,7 +3412,7 @@ fn coprime_filter_sign_by_bisection(
             }
             completed += 1;
         }
-        if let Some(sign) = enclosure_sign(&lower, &upper)? {
+        if let Some(sign) = filter.on_interval(&lower, &upper, policy)? {
             return Ok(Classification::Decided(Some(sign)));
         }
         target *= 2;
@@ -3658,6 +3658,7 @@ fn strict_polynomial_sign_on_refined_parameter_interval(
     // continuous value. A true zero cannot be misclassified because every
     // Bernstein control would have to acquire the same strict sign.
     let mut refinement = BezierParameterRefinement2::new(parameter, policy);
+    let mut filter = BracketSign::new(coefficients);
     for target_steps in [0, 1, 2, 4, 8, 16, 32] {
         let parameter = decided!(refinement.refine_to(target_steps)?, Ok);
         if work_budget::exhaustion().is_some() {
@@ -3665,9 +3666,7 @@ fn strict_polynomial_sign_on_refined_parameter_interval(
                 UncertaintyReason::BudgetExhausted,
             ));
         }
-        if let Some(sign) =
-            strict_coefficients_sign_on_parameter_interval(coefficients, parameter, policy)?
-        {
+        if let Some(sign) = filter.at_parameter(parameter, policy)? {
             return Ok(Classification::Decided(Some(sign)));
         }
     }
@@ -3767,203 +3766,7 @@ pub(crate) fn strict_coefficients_sign_on_parameter_interval(
     parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Option<RealSign>> {
-    if let Some(value) = parameter.scalar() {
-        return Ok(real_sign(&Real::eval_poly(coefficients, value), policy));
-    }
-    let BezierParameter2::Algebraic(parameter) = parameter else {
-        unreachable!("an exact parameter always has a scalar view");
-    };
-    let interval = parameter.interval();
-    if let Some(sign) =
-        rational_horner_interval_strict_sign(coefficients, interval.start(), interval.end())
-    {
-        return Ok(Some(sign));
-    }
-    interval_strict_bernstein_sign(coefficients, interval.start(), interval.end(), policy)
-}
-
-/// The strict sign of a polynomial on `[lower, upper]` from its Bernstein
-/// coefficients there: every coefficient strictly positive or every one
-/// strictly negative. `None` when a coefficient is zero or the signs mix.
-fn interval_strict_bernstein_sign(
-    coefficients: &[Real],
-    lower: &Real,
-    upper: &Real,
-    policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
-    if let Some(decision) = rational_interval_strict_bernstein_sign(coefficients, lower, upper) {
-        return Ok(decision);
-    }
-    univariate_unit_interval_strict_bernstein_sign(
-        &polynomial_restrict_to_interval(coefficients, lower, upper)?,
-        policy,
-    )
-}
-
-/// [`interval_strict_bernstein_sign`] for exact rational coefficients and
-/// endpoints, in integer arithmetic.
-///
-/// Write `f(x) = sum c_i x^i` of nominal degree `n`, `D` for the common
-/// denominator of the `c_i`, and `lower = p/q`, `upper = r/q` over a common
-/// positive denominator. With `g(t) = f(lower + (upper - lower) t)`, the
-/// Bernstein coefficients `b_k` of `g` on `[0, 1]` satisfy
-/// `(1 + x)^n g(x / (1 + x)) = sum_k b_k binom(n, k) x^k`, and
-/// `D q^n (1 + x)^n g(x / (1 + x)) = sum_i (D c_i) (p + r x)^i (q + q x)^(n - i)`,
-/// an integer polynomial evaluated by homogeneous Horner. Its coefficients are
-/// positive multiples of the `b_k`, so they decide exactly as the Bernstein
-/// coefficients do, without normalizing a rational at every step of the basis
-/// change. `None` when an input is not an exact rational.
-fn rational_interval_strict_bernstein_sign(
-    coefficients: &[Real],
-    lower: &Real,
-    upper: &Real,
-) -> Option<Option<RealSign>> {
-    use num::{BigInt, One, Zero};
-    let form = IntegerBracketPolynomial::new(coefficients, lower, upper)?;
-    let degree = form.coefficients.len() - 1;
-    // powers[m] holds (q + q x)^m.
-    let mut powers: Vec<Vec<BigInt>> = vec![vec![BigInt::one()]];
-    for _ in 0..degree {
-        let previous = powers.last().expect("the zeroth power is present");
-        let mut next = vec![BigInt::zero(); previous.len() + 1];
-        for (power, value) in previous.iter().enumerate() {
-            let scaled = value * &form.scale;
-            next[power] += &scaled;
-            next[power + 1] += scaled;
-        }
-        powers.push(next);
-    }
-    let (leading, rest) = form
-        .coefficients
-        .split_last()
-        .expect("a nominal polynomial has a leading coefficient");
-    let mut value = vec![leading.clone()];
-    for (index, coefficient) in rest.iter().enumerate().rev() {
-        let mut next = vec![BigInt::zero(); value.len() + 1];
-        for (power, entry) in value.iter().enumerate() {
-            next[power] += entry * &form.start;
-            next[power + 1] += entry * &form.end;
-        }
-        if !coefficient.is_zero() {
-            for (power, entry) in powers[degree - index].iter().enumerate() {
-                next[power] += coefficient * entry;
-            }
-        }
-        value = next;
-    }
-    Some(strict_common_sign(&value))
-}
-
-/// An exact rational polynomial and bracket over common denominators:
-/// `coefficients[i] = D c_i`, `lower = start / scale` and
-/// `upper = end / scale`, with `D` and `scale` positive integers. Positive
-/// scalings preserve every enclosure sign, so the integer forms decide as
-/// the rational ones do without normalizing a fraction at each operation.
-struct IntegerBracketPolynomial {
-    /// Ascending coefficients scaled by the positive common coefficient denominator.
-    coefficients: Vec<num::BigInt>,
-    /// Numerator of the lower endpoint in units of 1/scale.
-    start: num::BigInt,
-    /// Numerator of the upper endpoint in the same units.
-    end: num::BigInt,
-    /// Positive common denominator of the two endpoints.
-    scale: num::BigInt,
-}
-
-impl IntegerBracketPolynomial {
-    /// Clear coefficient and endpoint denominators independently. An empty slice
-    /// or an input without an exact rational view declines this integer filter.
-    fn new(coefficients: &[Real], lower: &Real, upper: &Real) -> Option<Self> {
-        use num::{BigInt, BigUint, Integer, One};
-        let rationals = coefficients
-            .iter()
-            .map(Real::exact_rational_ref)
-            .collect::<Option<Vec<_>>>()?;
-        if rationals.is_empty() {
-            return None;
-        }
-        let (lower, upper) = (lower.exact_rational_ref()?, upper.exact_rational_ref()?);
-        let integer = |value: &HyperRational, scale: &BigUint| {
-            let magnitude = BigInt::from(value.numerator() * (scale / value.denominator()));
-            if value.is_negative() {
-                -magnitude
-            } else {
-                magnitude
-            }
-        };
-        let mut common = BigUint::one();
-        for value in &rationals {
-            if !value.denominator().is_one() {
-                common = common.lcm(value.denominator());
-            }
-        }
-        let scale = lower.denominator().lcm(upper.denominator());
-        Some(Self {
-            coefficients: rationals
-                .iter()
-                .map(|value| integer(value, &common))
-                .collect(),
-            start: integer(lower, &scale),
-            end: integer(upper, &scale),
-            scale: BigInt::from(scale),
-        })
-    }
-}
-
-/// The sign shared by every entry, or `None` when an entry is zero or the
-/// signs differ.
-fn strict_common_sign(values: &[num::BigInt]) -> Option<RealSign> {
-    use num::Signed;
-    let mut strict_sign = None;
-    for entry in values {
-        let sign = if entry.is_positive() {
-            RealSign::Positive
-        } else if entry.is_negative() {
-            RealSign::Negative
-        } else {
-            return None;
-        };
-        match strict_sign {
-            Some(previous) if previous != sign => return None,
-            Some(_) => {}
-            None => strict_sign = Some(sign),
-        }
-    }
-    strict_sign
-}
-
-/// A strict sign of a rational polynomial over a rational interval from an
-/// exact interval Horner enclosure. It is looser than the Bernstein hull but
-/// needs no basis change, so it settles comfortably separated values without
-/// restricting wide coefficients to the interval. `None` when the enclosure
-/// meets zero or an input is not an exact rational.
-///
-/// In the integer form of [`IntegerBracketPolynomial`], the running
-/// enclosure after the coefficient of `x^i` is `D q^(n - i)` times the
-/// rational one: each step multiplies by `[p, r] = q [lower, upper]` and adds
-/// `(D c_i) q^(n - i)`, so both decide alike.
-fn rational_horner_interval_strict_sign(
-    coefficients: &[Real],
-    lower: &Real,
-    upper: &Real,
-) -> Option<RealSign> {
-    let form = IntegerBracketPolynomial::new(coefficients, lower, upper)?;
-    let (leading, rest) = form.coefficients.split_last()?;
-    let (mut low, mut high) = (leading.clone(), leading.clone());
-    let mut power = num::BigInt::from(1_u8);
-    for coefficient in rest.iter().rev() {
-        power *= &form.scale;
-        let products = [
-            &low * &form.start,
-            &low * &form.end,
-            &high * &form.start,
-            &high * &form.end,
-        ];
-        let term = coefficient * &power;
-        low = products.iter().min().expect("four products") + &term;
-        high = products.iter().max().expect("four products") + &term;
-    }
-    strict_common_sign(&[low, high])
+    BracketSign::new(coefficients).at_parameter(parameter, policy)
 }
 
 /// Encloses a polynomial value over one retained parameter interval with
@@ -10505,158 +10308,6 @@ mod finite_interval_import_regression {
                 ));
             }
         }
-    }
-}
-
-#[cfg(test)]
-/// Check the integer sign filter against direct rational basis conversion
-/// and interval Horner bounds on the same parameter bracket.
-mod rational_bernstein_sign_regression {
-    use super::*;
-
-    /// Form an exact signed endpoint or coefficient with a nonzero denominator.
-    fn fraction(numerator: i64, denominator: i64) -> Real {
-        (Real::from(numerator) / Real::from(denominator)).unwrap()
-    }
-
-    /// The Bernstein decision through the exact rational basis change.
-    fn reference(coefficients: &[Real], lower: &Real, upper: &Real) -> Option<RealSign> {
-        univariate_unit_interval_strict_bernstein_sign(
-            &polynomial_restrict_to_interval(coefficients, lower, upper).unwrap(),
-            &CurveContext::STRICT,
-        )
-        .unwrap()
-    }
-
-    /// Interval Horner in exact `Real` arithmetic.
-    fn horner_reference(coefficients: &[Real], lower: &Real, upper: &Real) -> Option<RealSign> {
-        let (leading, rest) = coefficients.split_last()?;
-        let (mut low, mut high) = (leading.clone(), leading.clone());
-        let strict = |left: &Real, right: &Real| {
-            compare_reals(left, right, &CurveContext::STRICT).expect("exact rationals")
-        };
-        for coefficient in rest.iter().rev() {
-            let products = [&low * lower, &low * upper, &high * lower, &high * upper];
-            let mut minimum = products[0].clone();
-            let mut maximum = products[0].clone();
-            for product in &products[1..] {
-                if strict(product, &minimum) == Ordering::Less {
-                    minimum = product.clone();
-                }
-                if strict(product, &maximum) == Ordering::Greater {
-                    maximum = product.clone();
-                }
-            }
-            low = minimum + coefficient;
-            high = maximum + coefficient;
-        }
-        if strict(&low, &Real::zero()) == Ordering::Greater {
-            Some(RealSign::Positive)
-        } else if strict(&high, &Real::zero()) == Ordering::Less {
-            Some(RealSign::Negative)
-        } else {
-            None
-        }
-    }
-
-    /// Compare the integer sign filter with rational basis conversion over varied brackets
-    /// and check nonrational fallback.
-    #[test]
-    fn integer_bernstein_sign_decides_as_the_rational_basis_change() {
-        // Small rational polynomials, including zero and vanishing leading
-        // coefficients, on wide, narrow, negative and root-containing
-        // brackets with unrelated denominators.
-        let brackets = [
-            (fraction(-3, 2), fraction(5, 3)),
-            (fraction(0, 1), fraction(1, 1)),
-            (fraction(1, 3), fraction(1, 2)),
-            (fraction(-7, 5), fraction(-1, 7)),
-            (fraction(63, 64), fraction(127, 128)),
-            (
-                fraction(1_000_001, 1_000_000),
-                fraction(1_000_003, 1_000_000),
-            ),
-        ];
-        let mut decided = [0_usize; 2];
-        let mut horner_decided = [0_usize; 2];
-        for degree in 0..=7_i64 {
-            for salt in 0..24_i64 {
-                let coefficients: Vec<_> = (0..=degree)
-                    .map(|index| {
-                        let numerator = ((index * 7 + salt * 5 + 3) % 13) - 6;
-                        if (index + salt) % 5 == 0 {
-                            Real::zero()
-                        } else {
-                            fraction(numerator, (index + salt) % 4 + 1)
-                        }
-                    })
-                    .collect();
-                for (lower, upper) in &brackets {
-                    let expected = reference(&coefficients, lower, upper);
-                    let actual =
-                        rational_interval_strict_bernstein_sign(&coefficients, lower, upper)
-                            .expect("rational inputs take the integer route");
-                    assert_eq!(actual, expected, "{coefficients:?} on [{lower}, {upper}]");
-                    decided[usize::from(actual.is_some())] += 1;
-                    let horner = rational_horner_interval_strict_sign(&coefficients, lower, upper);
-                    assert_eq!(
-                        horner,
-                        horner_reference(&coefficients, lower, upper),
-                        "Horner {coefficients:?} on [{lower}, {upper}]"
-                    );
-                    horner_decided[usize::from(horner.is_some())] += 1;
-                }
-            }
-        }
-        // Both outcomes are exercised.
-        assert!(decided[0] > 0 && decided[1] > 0, "{decided:?}");
-        assert!(
-            horner_decided[0] > 0 && horner_decided[1] > 0,
-            "{horner_decided:?}"
-        );
-        // (x - 1/3)^2 + 2^-200 is positive near 1/3, but only a narrow bracket
-        // separates it; the zero polynomial never has a strict sign.
-        let tiny = Real::from(2_i8).powi_i64(-200).unwrap();
-        let near_square = [&fraction(1, 9) + &tiny, fraction(-2, 3), Real::one()];
-        for (lower, upper) in [
-            (fraction(0, 1), fraction(1, 1)),
-            (fraction(1, 3) - &tiny, fraction(1, 3) + &tiny),
-        ] {
-            assert_eq!(
-                rational_interval_strict_bernstein_sign(&near_square, &lower, &upper),
-                Some(reference(&near_square, &lower, &upper)),
-            );
-        }
-        assert_eq!(
-            rational_interval_strict_bernstein_sign(&near_square, &fraction(1, 3), &fraction(1, 3)),
-            Some(Some(RealSign::Positive)),
-        );
-        assert_eq!(
-            rational_interval_strict_bernstein_sign(
-                &[Real::zero(), Real::zero()],
-                &fraction(0, 1),
-                &fraction(1, 1)
-            ),
-            Some(None),
-        );
-        // Nonrational inputs decline to the exact basis change.
-        let root = Real::from(2_i8).sqrt().unwrap();
-        assert_eq!(
-            rational_interval_strict_bernstein_sign(
-                &[root.clone(), Real::one()],
-                &fraction(0, 1),
-                &fraction(1, 1)
-            ),
-            None,
-        );
-        assert_eq!(
-            rational_interval_strict_bernstein_sign(
-                &[Real::one(), Real::one()],
-                &fraction(0, 1),
-                &root
-            ),
-            None,
-        );
     }
 }
 

@@ -14,6 +14,57 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Integer bracket signs (27 December 2026)
+
+**Keep checked storage for the two sign filters.** The
+[bracket audit](rustdoc-audit.md#integer-bracket-signs-27-december-2026)
+compares Hypercurve with `883b2147f`. Clearing coefficient denominators
+once and generating powers incrementally bounds the workspace to
+three linear rows of integers. The previous Bernstein test kept
+all powers through the degree. Both use quadratic integer operations.
+
+| Retained bracket query | Allocation requests before → after | Requested bytes before → after |
+| --- | ---: | ---: |
+| Horner separates 1 + 2t + 3t² | 28 → 27 | 360 → 304 |
+| Bernstein separates 4 − 6t + 6t² | 71 → 44 | 1,256 → 616 |
+| Same polynomial padded through degree 16 | 530 → 291 | 17,176 → 3,936 |
+| Inconclusive (1 − 2t)² padded through degree 32 | 1,525 → 811 | 54,552 → 9,632 |
+
+The release probes call the library without test configuration.
+Each sample includes the completed query and output. Allocation
+counts include scalar traffic and count resizes at their full
+requested size. The two policy passes gave the same counts.
+Two separate archived leaf replays preserved the 1,024 and 4,096
+refinement receipts. The larger replay remained inconclusive.
+
+Eight balanced warm runs on CPU 15 used 101 samples each. The
+median paired change from the parent for the positive quadratic
+was −43.18% under strict policy and −42.84% under approximate
+policy. The degree-16 and inconclusive degree-32 probes changed
+by −41.86% and −50.51% under strict policy, −41.75% and −50.50%
+under approximate policy. Horner alone changed by −4.68% and
+−4.26%. The archive also retains six earlier runs of 51 samples
+during other builds. These measurements apply to the probes only.
+
+Direct basis conversion is policy independent. Comparing
+`210b6219e` with `883b2147f` reproduced the earlier cost for
+small degrees outside the test harness. The first pass showed
++18.52%, +15.00% and +12.78% for constant, linear and quadratic
+inputs and −16.56% for degree eight. This repair moved quadratic
+conversion by less than 1% in both passes. Inlining the shared
+`require_projection` helper in a separate build saved less than
+1% on quadratics and added about 2% to the degree-32 sign probe.
+The shared helper remains unchanged. The small-degree cost is open.
+
+The strict refilleting test passed once per revision in 357.81
+and 337.47 seconds with peak RSS of 71,692 and 72,232 KiB.
+Concurrent builds limit the comparison. The test checks completion
+and endpoints when a solution exists. It does not require two
+nonempty solutions. Its executable grew from 23,806,576 to
+23,824,496 bytes. The release probe shrank from 4,985,760 to
+4,980,952 bytes. Both are development artifacts. Shipped size
+and overall modeling throughput remain unmeasured here.
+
 ### Affine restriction and Bernstein enclosures (27 December 2026)
 
 **Retain the checked rows and reusable columns.** The
