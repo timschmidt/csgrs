@@ -1248,23 +1248,23 @@ pub(super) fn rational_parametric_tangent_numerator(
 }
 
 /// Remove a nonconstant exact polynomial GCD only when division succeeds in both coordinates.
-/// Preserve the original pair otherwise. Callers retain responsibility for the original
-/// denominator guards.
+/// Preserve both rows on an ordinary decline and stop on a resource
+/// failure. Callers retain the original denominator guards.
 pub(super) fn reduce_exact_rational_parameter_map(
     numerator: Vec<Real>,
     denominator: Vec<Real>,
-) -> (Vec<Real>, Vec<Real>) {
+) -> CurveResult<(Vec<Real>, Vec<Real>)> {
     if let Some(gcd) =
-        greatest_common_divisor_univariate_polynomials_exact(&numerator, &denominator)
+        greatest_common_divisor_univariate_polynomials_exact(&numerator, &denominator)?
         && gcd.len() > 1
         && let (Some(numerator), Some(denominator)) = (
-            divide_univariate_polynomial_exact(&numerator, &gcd),
-            divide_univariate_polynomial_exact(&denominator, &gcd),
+            divide_univariate_polynomial_exact(&numerator, &gcd)?,
+            divide_univariate_polynomial_exact(&denominator, &gcd)?,
         )
     {
-        return (numerator, denominator);
+        return Ok((numerator, denominator));
     }
-    (numerator, denominator)
+    Ok((numerator, denominator))
 }
 
 /// For an algebraic source parameter, select unit-range roots of yD − N in that fiber. The

@@ -335,8 +335,7 @@ fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_di
         };
         let expected = normalize().unwrap().unwrap();
         let denied_kind = || {
-            let crate::trivariate_arithmetic::AxisFactorError::BudgetExceeded(receipt) =
-                normalize().unwrap_err()
+            let crate::PolynomialProofError::BudgetExceeded(receipt) = normalize().unwrap_err()
             else {
                 panic!("expected the denied work receipt");
             };
@@ -375,7 +374,7 @@ fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_di
             assert!(consume(WorkKind::RootRefinement, 1).is_err());
             assert_eq!(denied_kind(), WorkKind::RootRefinement);
             assert!(
-                matches!(trivariate_divide_linear_axis_factor(&polynomial, axis, &factor), Err(AxisFactorError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::RootRefinement)
+                matches!(trivariate_divide_linear_axis_factor(&polynomial, axis, &factor), Err(PolynomialProofError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::RootRefinement)
             );
             assert!(
                 trivariate_quadratic_axis_factorizations(&polynomial, axis, Default::default())

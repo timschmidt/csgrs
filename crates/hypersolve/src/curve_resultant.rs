@@ -24,7 +24,7 @@ use crate::resultant::{
 };
 use crate::root_isolation::{
     SturmError, UnivariateSturmPoint, UnivariateSturmSequence, gcd_for_proof,
-    polynomial_div_rem_borrowed_divisor, polynomial_gcd,
+    polynomial_div_rem_borrowed_divisor,
 };
 
 /// Recover rational maps or primitive implicit factors and certify their residuals.
@@ -103,6 +103,10 @@ impl BivariatePolynomial {
 
     /// Recover an exact quotient over the coefficient field under STRICT.
     ///
+    /// Use lexicographic long division on ragged ascending rows.
+    /// Certify a shared leading reciprocal, trying ordinary inversion
+    /// before a strict nonzero proof. Each leading term cancels by
+    /// construction. Certify the entire remainder before publication.
     /// A nonzero divisor of zero gives the canonical zero polynomial.
     /// A nonzero remainder, zero divisor or uncertified inverse gives
     /// `Predicate`. A refused coefficient row gives `StorageUnavailable`.
@@ -518,7 +522,7 @@ pub struct BivariatePolynomialAxisFactorReport {
 /// [`BivariatePolynomialAxisFactorReport`].
 /// A nonzero system charges one promotion before factor discovery and another
 /// before an independently scaled retry, if needed. A zero system is free.
-/// A refused checked content row returns
+/// A refused content, quotient or normalization row returns
 /// [`BivariatePolynomialAxisFactorStatus::StorageUnavailable`] without
 /// attempting a differently scaled system or publishing a partial factor.
 pub fn extract_bivariate_polynomial_system_axis_factors(
@@ -633,10 +637,22 @@ fn retry_bivariate_polynomial_system_axis_factors(
             BivariatePolynomialAxisFactorStatus::BudgetExhausted,
         ));
     }
-    let (Some((first_normalized, first_scale)), Some((second_normalized, second_scale))) = (
-        normalize_bivariate_projective_scale(first_equation),
-        normalize_bivariate_projective_scale(second_equation),
-    ) else {
+    let normalize = |equation| {
+        normalize_bivariate_projective_scale(equation).map_err(|_| {
+            axis_factor_failure(BivariatePolynomialAxisFactorStatus::StorageUnavailable)
+        })
+    };
+    let first = match normalize(first_equation) {
+        Ok(value) => value,
+        Err(failure) => return Some(failure),
+    };
+    let second = match normalize(second_equation) {
+        Ok(value) => value,
+        Err(failure) => return Some(failure),
+    };
+    let (Some((first_normalized, first_scale)), Some((second_normalized, second_scale))) =
+        (first, second)
+    else {
         return None;
     };
     let mut retried = extract_bivariate_polynomial_system_axis_factors_once(
@@ -691,21 +707,14 @@ fn extract_bivariate_polynomial_system_axis_factors_once(
     }
 
     let mut reduced_equations = if first_parameter_factor.len() > 1 {
-        let (Some(first), Some(second)) = (
-            divide_bivariate_by_axis(
-                first_equation,
-                &first_parameter_factor,
-                CurveResultantParameter::First,
-            ),
-            divide_bivariate_by_axis(
-                second_equation,
-                &first_parameter_factor,
-                CurveResultantParameter::First,
-            ),
-        ) else {
-            return axis_factor_failure(BivariatePolynomialAxisFactorStatus::DivisionFailed);
-        };
-        Some([first, second])
+        match divide_axis_pair(
+            equations,
+            &first_parameter_factor,
+            CurveResultantParameter::First,
+        ) {
+            Ok(pair) => Some(pair),
+            Err(status) => return axis_factor_failure(status),
+        }
     } else {
         None
     };
@@ -728,21 +737,14 @@ fn extract_bivariate_polynomial_system_axis_factors_once(
             Some(reduced) => [&reduced[0], &reduced[1]],
             None => equations,
         };
-        let (Some(first), Some(second)) = (
-            divide_bivariate_by_axis(
-                sources[0],
-                &second_parameter_factor,
-                CurveResultantParameter::Second,
-            ),
-            divide_bivariate_by_axis(
-                sources[1],
-                &second_parameter_factor,
-                CurveResultantParameter::Second,
-            ),
-        ) else {
-            return axis_factor_failure(BivariatePolynomialAxisFactorStatus::DivisionFailed);
+        reduced_equations = match divide_axis_pair(
+            sources,
+            &second_parameter_factor,
+            CurveResultantParameter::Second,
+        ) {
+            Ok(pair) => Some(pair),
+            Err(status) => return axis_factor_failure(status),
         };
-        reduced_equations = Some([first, second]);
     }
 
     let status = if reduced_equations.is_some() {
@@ -758,47 +760,48 @@ fn extract_bivariate_polynomial_system_axis_factors_once(
     }
 }
 
-/// Divide all coefficients by the lexicographically leading stored term and return its
-/// scale for reconstruction. Return None if no usable term or exact inverse is available.
+/// Divide every coefficient by the lexicographically leading stored
+/// term and retain the scale for reconstruction. A missing pivot or
+/// unproved inverse gives `Ok(None)`. A refused row stops both routes.
 pub(crate) fn normalize_bivariate_projective_scale(
     polynomial: &BivariatePolynomial,
-) -> Option<(BivariatePolynomial, Real)> {
-    let (_, _, scale) = leading_bivariate_term(&polynomial.coefficients)?;
-    let coefficients = polynomial
-        .coefficients
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|coefficient| (coefficient / &scale).ok())
-                .collect::<Option<Vec<_>>>()
-        })
-        .collect::<Option<Vec<_>>>();
-    let coefficients = match coefficients {
-        Some(coefficients) => coefficients,
-        None => normalize_bivariate_projective_scale_policy_fallback(polynomial, &scale)?,
+) -> Result<Option<(BivariatePolynomial, Real)>, TryReserveError> {
+    let Some((_, _, scale)) = leading_bivariate_term(&polynomial.coefficients) else {
+        return Ok(None);
     };
-    Some((canonical_exact_bivariate(coefficients), scale))
+    let mut coefficients = reserved_row(polynomial.coefficients.len())?;
+    for row in &polynomial.coefficients {
+        let mut normalized = reserved_row(row.len())?;
+        for coefficient in row {
+            let Ok(ratio) = coefficient / &scale else {
+                drop(normalized);
+                drop(coefficients);
+                return normalize_bivariate_projective_scale_policy_fallback(polynomial, scale);
+            };
+            normalized.push(ratio);
+        }
+        coefficients.push(normalized);
+    }
+    Ok(Some((finish_bivariate(coefficients)?, scale)))
 }
 
-/// Retry normalization using one strict reciprocal of the candidate scale shared across
-/// all stored terms.
+/// Retry a failed ordinary division with one certified strict inverse.
+/// Preserve the original scale and stop on any unavailable output row.
 #[cold]
 fn normalize_bivariate_projective_scale_policy_fallback(
     polynomial: &BivariatePolynomial,
-    scale: &Real,
-) -> Option<Vec<Vec<Real>>> {
-    let reciprocal = strict_reciprocal_after_inverse_failure(scale)?;
-    Some(
-        polynomial
-            .coefficients
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|coefficient| coefficient * &reciprocal)
-                    .collect()
-            })
-            .collect(),
-    )
+    scale: Real,
+) -> Result<Option<(BivariatePolynomial, Real)>, TryReserveError> {
+    let Some(reciprocal) = strict_reciprocal_after_inverse_failure(&scale) else {
+        return Ok(None);
+    };
+    let mut coefficients = reserved_row(polynomial.coefficients.len())?;
+    for row in &polynomial.coefficients {
+        coefficients.push(collect_row(
+            row.iter().map(|coefficient| coefficient * &reciprocal),
+        )?);
+    }
+    Ok(Some((finish_bivariate(coefficients)?, scale)))
 }
 
 /// Restore an equation scale by multiplying each stored coefficient, retaining its two
@@ -3824,53 +3827,96 @@ pub fn primitive_bivariate_fiber_component_exact(
     .ok()
 }
 
-/// Returns the monic exact GCD of two univariate polynomials.
+/// Resource failure during exact polynomial division, GCD or factor discovery.
+/// Exact division can reject a candidate without failing the search.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum PolynomialProofError {
+    /// A shared work scope declined the attempt. Preserve its original receipt.
+    BudgetExceeded(
+        /// First denied work or growth request in the enclosing operation.
+        crate::work_budget::BudgetExceeded,
+    ),
+    /// A checked proposal, slice, division, content or reconstruction buffer was refused.
+    StorageUnavailable,
+}
+
+impl From<TryReserveError> for PolynomialProofError {
+    /// Preserve a refused coefficient buffer across the factor search.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
+impl From<crate::work_budget::BudgetExceeded> for PolynomialProofError {
+    /// Preserve the first refusal from the enclosing work scope.
+    fn from(receipt: crate::work_budget::BudgetExceeded) -> Self {
+        Self::BudgetExceeded(receipt)
+    }
+}
+
+impl PolynomialProofError {
+    /// Classify a blocked polynomial proof without permitting geometric fallback.
+    pub const fn reason(self) -> UncertaintyReason {
+        match self {
+            PolynomialProofError::BudgetExceeded(_) => UncertaintyReason::BudgetExhausted,
+            PolynomialProofError::StorageUnavailable => UncertaintyReason::StorageUnavailable,
+        }
+    }
+}
+
+/// Keep an unavailable division or GCD row distinct from a declined
+/// arithmetic proof. Neither can certify a new factor.
+pub(crate) fn factor_row(
+    proof: Result<Vec<Real>, SturmError>,
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
+    crate::work_budget::check_work()?;
+    match proof {
+        Ok(row) => Ok(Some(row)),
+        Err(SturmError::StorageUnavailable) => Err(PolynomialProofError::StorageUnavailable),
+        Err(
+            SturmError::Undecided
+            | SturmError::ZeroPolynomial
+            | SturmError::EmptyPolynomial
+            | SturmError::ReversedInterval,
+        ) => Ok(None),
+    }
+}
+
+/// Find a monic common divisor of greatest degree under `STRICT`.
 ///
-/// Coefficients are in ascending power order. The Euclidean/subresultant
-/// package uses exact `Real` arithmetic and the `STRICT` zero predicate.
-/// `None` includes both undecided coefficients and unavailable work rows.
+/// Inputs use ascending powers. Empty rows denote zero. Two zeros
+/// give the single coefficient zero. Try a primitive rational GCD
+/// before field division and normalize the surviving factor. An
+/// unresolved degree or inverse gives `Ok(None)`. A refused row or
+/// work denial stops the proof. Scalar arithmetic can still allocate.
 pub fn greatest_common_divisor_univariate_polynomials_exact(
     left: &[Real],
     right: &[Real],
-) -> Option<Vec<Real>> {
-    polynomial_gcd(
-        crate::root_isolation::copy_row(left).ok()?,
-        crate::root_isolation::copy_row(right).ok()?,
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
+    crate::work_budget::check_work()?;
+    factor_row(gcd_for_proof(
+        crate::root_isolation::copy_row(left)?,
+        crate::root_isolation::copy_row(right)?,
         hyperlimit::PredicatePolicy::STRICT,
-    )
+    ))
 }
 
-/// Returns the exact quotient when one univariate polynomial divides another.
+/// Return an exact quotient of ascending coefficients under `STRICT`.
 ///
-/// Coefficients are in ascending power order. Division uses the canonical
-/// exact `Real` field and accepts the quotient only when every remainder
-/// coefficient is certified zero under `STRICT`. A zero divisor,
-/// undecided or nonzero remainder, or unavailable row gives `None`.
+/// Empty input denotes zero. Require a nonzero divisor and a proof
+/// that every remainder coefficient vanishes. A zero divisor, nonzero
+/// remainder or undecided proof gives `Ok(None)`. An unavailable
+/// coefficient row or denied work returns an error without a partial
+/// quotient. Scalar payloads have separate allocation costs.
 pub fn divide_univariate_polynomial_exact(
     dividend: &[Real],
     divisor: &[Real],
-) -> Option<Vec<Real>> {
-    divide_polynomial_exact(crate::root_isolation::copy_row(dividend).ok()?, divisor)
-}
-
-/// Returns the exact quotient when one bivariate polynomial divides another.
-///
-/// The divisor and dividend are canonicalized first. Multivariate long
-/// division proceeds over the exact `Real` field and succeeds only when every
-/// remainder coefficient is certified zero. One shared reciprocal uses the
-/// ordinary inverse first, then a `STRICT` nonzero proof when needed. Each
-/// leading coefficient cancels by construction, so long division cannot
-/// repeatedly expand the same exact zero. A zero divisor is rejected; a zero
-/// dividend has the canonical zero quotient. An unavailable input or
-/// work row also gives `None`. To test a multiple without collecting
-/// a quotient, use [`BivariatePolynomial::certify_multiple_of`].
-/// To retain the reason for an unavailable quotient, use
-/// [`BivariatePolynomial::exact_quotient`].
-pub fn divide_bivariate_polynomial_exact(
-    dividend: &BivariatePolynomial,
-    divisor: &BivariatePolynomial,
-) -> Option<BivariatePolynomial> {
-    divide_bivariate_for_proof(dividend, divisor).ok().flatten()
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
+    crate::work_budget::check_work()?;
+    factor_row(divide_polynomial_for_proof(
+        crate::root_isolation::copy_row(dividend)?,
+        divisor,
+    ))
 }
 
 /// Keep resource refusal distinct from absence of a divisibility
@@ -4263,13 +4309,35 @@ fn exact_polynomial_gcd(left: &[Real], right: &[Real]) -> Result<Vec<Real>, Stur
     gcd_for_proof(a, b, hyperlimit::PredicatePolicy::STRICT)
 }
 
-/// Divide each column or row by the supplied single-variable factor and restore the
-/// original axis order only when all remainders vanish.
+/// Try both equations in order. Ordinary arithmetic declines retain the
+/// second proof attempt. A refused row stops immediately and prevents
+/// a projectively scaled retry even if the other equation was undecided.
+fn divide_axis_pair(
+    equations: [&BivariatePolynomial; 2],
+    factor: &[Real],
+    parameter: CurveResultantParameter,
+) -> Result<[BivariatePolynomial; 2], BivariatePolynomialAxisFactorStatus> {
+    let divide = |equation| match divide_bivariate_by_axis(equation, factor, parameter) {
+        Ok(value) => Ok(Some(value)),
+        Err(SturmError::StorageUnavailable) => {
+            Err(BivariatePolynomialAxisFactorStatus::StorageUnavailable)
+        }
+        Err(_) => Ok(None),
+    };
+    match (divide(equations[0])?, divide(equations[1])?) {
+        (Some(first), Some(second)) => Ok([first, second]),
+        _ => Err(BivariatePolynomialAxisFactorStatus::DivisionFailed),
+    }
+}
+
+/// Divide every column or row by the indicated axis factor. Restore
+/// the original order and canonical zero only after all proofs succeed.
+/// A refused transpose, division or result row discards all quotients.
 fn divide_bivariate_by_axis(
     polynomial: &BivariatePolynomial,
     factor: &[Real],
     parameter: CurveResultantParameter,
-) -> Option<BivariatePolynomial> {
+) -> Result<BivariatePolynomial, SturmError> {
     let coefficients = match parameter {
         CurveResultantParameter::First => {
             let column_count = polynomial
@@ -4278,19 +4346,20 @@ fn divide_bivariate_by_axis(
                 .map(Vec::len)
                 .max()
                 .unwrap_or(0);
-            let mut quotient_columns = Vec::with_capacity(column_count);
+            let mut quotient_columns = reserved_row(column_count)?;
             let mut row_count = 0;
             for second_power in 0..column_count {
-                let column = polynomial
-                    .coefficients
-                    .iter()
-                    .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero))
-                    .collect::<Vec<_>>();
-                let quotient = divide_polynomial_exact(column, factor)?;
+                let column = collect_row(
+                    polynomial
+                        .coefficients
+                        .iter()
+                        .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero)),
+                )?;
+                let quotient = divide_polynomial_for_proof(column, factor)?;
                 row_count = row_count.max(quotient.len());
                 quotient_columns.push(quotient);
             }
-            let mut coefficients = vec![vec![Real::zero(); column_count]; row_count];
+            let mut coefficients = zero_grid(row_count, column_count)?;
             for (second_power, column) in quotient_columns.into_iter().enumerate() {
                 for (first_power, coefficient) in column.into_iter().enumerate() {
                     coefficients[first_power][second_power] = coefficient;
@@ -4298,18 +4367,18 @@ fn divide_bivariate_by_axis(
             }
             coefficients
         }
-        CurveResultantParameter::Second => polynomial
-            .coefficients
-            .iter()
-            .map(|row| divide_polynomial_exact(row.clone(), factor))
-            .collect::<Option<Vec<_>>>()?,
+        CurveResultantParameter::Second => {
+            let mut rows = reserved_row(polynomial.coefficients.len())?;
+            for row in &polynomial.coefficients {
+                rows.push(divide_polynomial_for_proof(
+                    crate::root_isolation::copy_row(row)?,
+                    factor,
+                )?);
+            }
+            rows
+        }
     };
-    Some(canonical_exact_bivariate(coefficients))
-}
-
-/// Return the strict field quotient only after the full remainder has a zero proof.
-fn divide_polynomial_exact(dividend: Vec<Real>, divisor: &[Real]) -> Option<Vec<Real>> {
-    divide_polynomial_for_proof(dividend, divisor).ok()
+    Ok(finish_bivariate(coefficients)?)
 }
 
 /// Divide in ascending powers, preserving a refused quotient row for

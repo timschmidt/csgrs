@@ -3989,23 +3989,30 @@ fn count_fiber_roots(
 /// Keep a nonzero scalar equation factor out of a selected-field GCD when
 /// the original arithmetic did not decide. Every coefficient ratio must have
 /// an exact rational proof; a declined projection leaves the original outcome.
+/// Missing normalization storage stops the local count before retry.
 fn rational_projective_fiber_equation(
     polynomial: &BivariatePolynomial,
-) -> Option<Cow<'_, BivariatePolynomial>> {
+) -> Result<Option<Cow<'_, BivariatePolynomial>>, LocalFieldError> {
     if polynomial
         .coefficients
         .iter()
         .flatten()
         .all(|coefficient| coefficient.exact_rational_ref().is_some())
     {
-        return Some(Cow::Borrowed(polynomial));
+        return Ok(Some(Cow::Borrowed(polynomial)));
     }
-    let (mut normalized, _) =
-        crate::curve_resultant::normalize_bivariate_projective_scale(polynomial)?;
+    let Some((mut normalized, _)) =
+        crate::curve_resultant::normalize_bivariate_projective_scale(polynomial)?
+    else {
+        return Ok(None);
+    };
     for coefficient in normalized.coefficients.iter_mut().flatten() {
-        *coefficient = coefficient.exact_rational_normal_form()?.into();
+        let Some(value) = coefficient.exact_rational_normal_form() else {
+            return Ok(None);
+        };
+        *coefficient = value.into();
     }
-    Some(Cow::Owned(normalized))
+    Ok(Some(Cow::Owned(normalized)))
 }
 
 /// Count on the selected sheet first. Retry an undecided GCD only when exact constant-scale
@@ -4032,8 +4039,8 @@ fn count_common_fiber_roots(
         return outcome;
     }
     let (Some(first), Some(second)) = (
-        rational_projective_fiber_equation(first),
-        rational_projective_fiber_equation(second),
+        rational_projective_fiber_equation(first)?,
+        rational_projective_fiber_equation(second)?,
     ) else {
         return outcome;
     };

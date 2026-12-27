@@ -625,14 +625,16 @@ fn axis_content_divides_every_fiber_exactly() {
             (r(1), exponents(1, 0, 2)),
         ]);
         let polynomial = mul3(&content, &cofactor);
-        let found = trivariate_axis_content(&polynomial, axis).unwrap();
+        let found = trivariate_axis_content(&polynomial, axis).unwrap().unwrap();
         // A quadratic vanishing at both content roots is a nonzero multiple
         // of the content.
         assert_eq!(found.len(), 3);
         assert!(rational(&found[2]) != Rational::zero());
         assert_equal(&eval1(&found, &r(2)), &Real::zero());
         assert_equal(&eval1(&found, &q(-1, 2)), &Real::zero());
-        let quotient = trivariate_divide_axis_content(&polynomial, axis, &found).unwrap();
+        let quotient = trivariate_divide_axis_content(&polynomial, axis, &found)
+            .unwrap()
+            .unwrap();
         let content_tensor = tri(&found
             .iter()
             .enumerate()
@@ -643,16 +645,32 @@ fn axis_content_divides_every_fiber_exactly() {
             })
             .collect::<Vec<_>>());
         assert_product3(&quotient, &content_tensor, &polynomial);
-        assert!(trivariate_axis_content(&cofactor, axis).is_none());
-        assert!(trivariate_divide_axis_content(&polynomial, axis, &[r(2)]).is_none());
+        assert!(trivariate_axis_content(&cofactor, axis).unwrap().is_none());
+        assert!(
+            trivariate_divide_axis_content(&polynomial, axis, &[r(2)])
+                .unwrap()
+                .is_none()
+        );
         let too_long = vec![r(1); extents(&polynomial)[axis] + 1];
-        assert!(trivariate_divide_axis_content(&polynomial, axis, &too_long).is_none());
+        assert!(
+            trivariate_divide_axis_content(&polynomial, axis, &too_long)
+                .unwrap()
+                .is_none()
+        );
         // 1 + u is not divisible by t - 2.
-        assert!(trivariate_divide_axis_content(&cofactor, axis, &[r(-2), r(1)]).is_none());
+        assert!(
+            trivariate_divide_axis_content(&cofactor, axis, &[r(-2), r(1)])
+                .unwrap()
+                .is_none()
+        );
     }
     let polynomial = sample_polynomial();
-    assert!(trivariate_axis_content(&polynomial, 3).is_none());
-    assert!(trivariate_divide_axis_content(&polynomial, 3, &[r(1), r(1)]).is_none());
+    assert!(trivariate_axis_content(&polynomial, 3).unwrap().is_none());
+    assert!(
+        trivariate_divide_axis_content(&polynomial, 3, &[r(1), r(1)])
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// A zero dividend still requires a nonconstant divisor. Zero padding cannot
@@ -664,16 +682,24 @@ fn axis_content_division_certifies_the_divisor_even_for_zero_fibers() {
         powers[axis] = 2;
         let zero = tri(&[(r(0), powers)]);
         for divisor in [[r(0), r(0)], [r(1), r(0)], [r(0), undecided_zero()]] {
-            assert!(trivariate_divide_axis_content(&zero, axis, &divisor).is_none());
+            assert!(
+                trivariate_divide_axis_content(&zero, axis, &divisor)
+                    .unwrap()
+                    .is_none()
+            );
         }
         let source = tri(&[(r(-1), [0; 3]), (r(1), powers)]);
         let factor = [r(-1), r(1), r(0), r(0)];
-        let quotient = trivariate_divide_axis_content(&source, axis, &factor).unwrap();
+        let quotient = trivariate_divide_axis_content(&source, axis, &factor)
+            .unwrap()
+            .unwrap();
         assert_polynomial3(&quotient, powers.map(|power| power / 2), |point| {
             point[axis] + r(1)
         });
         for input in [zero, tri(&[])] {
-            let quotient = trivariate_divide_axis_content(&input, axis, &factor).unwrap();
+            let quotient = trivariate_divide_axis_content(&input, axis, &factor)
+                .unwrap()
+                .unwrap();
             assert_polynomial3(&quotient, [0; 3], |_| r(0));
         }
     }
@@ -689,10 +715,16 @@ fn axis_content_requires_evidence_of_nonconstant_dependence() {
         linear[axis] = 1;
         let unknown = undecided_zero();
         let inconclusive = tri(&[(r(1), [0; 3]), (unknown.clone(), linear)]);
-        assert!(trivariate_axis_content(&inconclusive, axis).is_none());
+        assert!(
+            trivariate_axis_content(&inconclusive, axis)
+                .unwrap()
+                .is_none()
+        );
         let quadratic = linear.map(|power| 2 * power);
         let nonconstant = tri(&[(r(2), linear), (unknown, quadratic)]);
-        let content = trivariate_axis_content(&nonconstant, axis).unwrap();
+        let content = trivariate_axis_content(&nonconstant, axis)
+            .unwrap()
+            .unwrap();
         assert_eq!(content.len(), 3);
         assert_equal(&content[1], &r(2));
         assert_eq!(

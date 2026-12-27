@@ -109,7 +109,7 @@ fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> Geometr
 /// a high-degree selection. Accept only a proved match to the original
 /// root, including at a possible axis contact. A missing match leaves
 /// the parameter unrepresentable. Preserve solver exhaustion and
-/// propagate refused coefficient or candidate storage before deciding.
+/// propagate refused GCD, quotient or candidate storage before deciding.
 fn recover_radial_turn(
     radial: &RationalBezier2,
     root: hypercurve::BezierAlgebraicParameter2,
@@ -129,12 +129,12 @@ fn recover_radial_turn(
         for (factor, axis) in [(radial.weights(), false), (numerator.as_slice(), true)] {
             let polynomial = bernstein_power_series(factor)?;
             let Some(gcd) =
-                greatest_common_divisor_univariate_polynomials_exact(&residual, &polynomial)
+                greatest_common_divisor_univariate_polynomials_exact(&residual, &polynomial)?
             else {
                 break;
             };
             if gcd.len() > 1 {
-                let Some(quotient) = divide_univariate_polynomial_exact(&residual, &gcd) else {
+                let Some(quotient) = divide_univariate_polynomial_exact(&residual, &gcd)? else {
                     break;
                 };
                 // A zero of the numerator can be an axis crossing.

@@ -39894,6 +39894,7 @@ fn opaque_retracing_line_uses_constant_direction_rank_component() {
             &differential.tangent_x,
             &differential.tangent_y,
         )
+        .unwrap()
         .is_none(),
         "the unresolved leading coefficient must make monic GCD normalization unsupported",
     );
@@ -63341,4 +63342,69 @@ fn represented_projective_basis_preserves_denial() {
         let retry = import();
         assert!(crate::test_support::decided(retry).unwrap().is_empty());
     }
+}
+
+/// A refused power-basis row must reach the public GCD caller as
+/// a blocker. The same failure cannot authorize an unreduced map.
+#[test]
+fn quotient_storage_parameter_map() {
+    use crate::bezier_offset::refuse_matching_row;
+    let numerator = [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1].map(Real::from);
+    let denominator = [-1, 1].map(Real::from);
+    let left = BezierParameterPolynomial::try_new_power_basis(numerator.to_vec()).unwrap();
+    let right = BezierParameterPolynomial::try_new_power_basis(denominator.to_vec()).unwrap();
+    let gcd = || left.greatest_common_divisor(&right);
+    assert!(
+        matches!(refuse_matching_row::<Real,_>(13,0,gcd),Err(crate::ExactCurveError::Blocked(blocker)) if blocker.reason()==UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(gcd().unwrap().unwrap().coefficients(), denominator);
+    for skip in 0..2 {
+        let (n, d) = (numerator.to_vec(), denominator.to_vec());
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(13, skip, || reduce_exact_rational_parameter_map(n, d)),
+            Err(CurveError::StorageUnavailable)
+        ));
+    }
+    assert_eq!(
+        reduce_exact_rational_parameter_map(numerator.to_vec(), denominator.to_vec()).unwrap(),
+        (vec![Real::one(); 12], vec![Real::one()])
+    );
+}
+
+/// For z¹²−1 + y(z−1), a zero content sign suffices at z=1.
+/// At zero recover the negative multiplier and both quotient fibers.
+/// Refusing either the fiber or the quotient precludes a primitive answer.
+#[test]
+fn quotient_storage_selected_sign() {
+    use crate::bezier_offset::refuse_matching_row;
+    let source = TrivariatePolynomial {
+        coefficients: vec![vec![
+            [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+                .map(Real::from)
+                .to_vec(),
+            [-1, 1].map(Real::from).to_vec(),
+        ]],
+    };
+    let zero = BezierParameter2::Exact(Real::zero());
+    let one = BezierParameter2::Exact(Real::one());
+    let strip = || trivariate_strip_axis_contents(&source, &zero, &zero, &zero);
+    for len in [13, 12] {
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(len, 0, strip),
+            Err(CurveError::StorageUnavailable)
+        ));
+    }
+    let (primitive, sign) = strip().unwrap().unwrap();
+    assert_eq!(sign, Some(RealSign::Negative));
+    let mut unit = vec![Real::zero(); 12];
+    unit[0] = Real::one();
+    assert_eq!(
+        primitive.coefficients,
+        vec![vec![vec![Real::one(); 12], unit]]
+    );
+    let (original, sign) = trivariate_strip_axis_contents(&source, &zero, &zero, &one)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(original, std::borrow::Cow::Borrowed(_)));
+    assert_eq!(sign, Some(RealSign::Zero));
 }

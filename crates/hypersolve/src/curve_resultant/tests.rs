@@ -479,7 +479,7 @@ fn empty_elimination_determinant_can_coexist_with_a_shared_retained_root() {
         assert_eq!(report.degree_bound, 0);
     }
     assert_eq!(
-        greatest_common_divisor_univariate_polynomials_exact(&first, &second),
+        greatest_common_divisor_univariate_polynomials_exact(&first, &second).unwrap(),
         Some(vec![real(-1), real(1)])
     );
 }
@@ -1547,33 +1547,36 @@ fn exact_bivariate_division_replays_non_monic_ragged_products() {
     let dividend = multiply_bivariate(&divisor, &quotient);
 
     assert_eq!(
-        divide_bivariate_polynomial_exact(&dividend, &divisor),
-        Some(quotient.clone())
+        dividend.exact_quotient(&divisor),
+        Classification::Decided(quotient.clone())
     );
-    assert!(
-        divide_bivariate_polynomial_exact(
-            &dividend,
-            &BivariatePolynomial::new(vec![vec![real(1), real(1)], vec![real(1)],])
-        )
-        .is_none()
+    assert_eq!(
+        dividend.exact_quotient(&BivariatePolynomial::new(vec![
+            vec![real(1), real(1)],
+            vec![real(1)],
+        ])),
+        Classification::Uncertain(UncertaintyReason::Predicate)
     );
 
     let zero = BivariatePolynomial::new(vec![vec![real(0)]]);
     assert_eq!(
-        divide_bivariate_polynomial_exact(&zero, &divisor),
-        Some(zero.clone())
+        zero.exact_quotient(&divisor),
+        Classification::Decided(zero.clone())
     );
-    assert!(divide_bivariate_polynomial_exact(&dividend, &zero).is_none());
+    assert_eq!(
+        dividend.exact_quotient(&zero),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
 
     let alpha = real(2).sqrt().unwrap();
     let nonrational_divisor =
         BivariatePolynomial::new(vec![vec![alpha.clone(), real(1)], vec![real(1)]]);
     let nonrational_dividend = multiply_bivariate(&nonrational_divisor, &quotient);
-    assert_bivariate_exactly_equal(
-        &divide_bivariate_polynomial_exact(&nonrational_dividend, &nonrational_divisor)
-            .expect("the exact Real divisor must replay"),
-        &quotient,
-    );
+    let Classification::Decided(actual) = nonrational_dividend.exact_quotient(&nonrational_divisor)
+    else {
+        panic!("the exact Real divisor must replay");
+    };
+    assert_bivariate_exactly_equal(&actual, &quotient);
 
     let deep_scale = crate::test_support::exact_normal_positive();
     let half = (Real::from(1) / Real::from(2)).unwrap();
@@ -1582,11 +1585,10 @@ fn exact_bivariate_division_replays_non_monic_ragged_products() {
     // Keep the product cold: multiply_bivariate canonicalizes its
     // coefficients and retains the shared scale's exact nonzero proof.
     let deep_dividend = BivariatePolynomial::new(vec![vec![&deep_scale * &half; 2]]);
-    assert_bivariate_exactly_equal(
-        &divide_bivariate_polynomial_exact(&deep_dividend, &deep_divisor)
-            .expect("the strict nonzero divisor leading term should be reused"),
-        &deep_quotient,
-    );
+    let Classification::Decided(actual) = deep_dividend.exact_quotient(&deep_divisor) else {
+        panic!("the strict nonzero divisor leading term should be reused");
+    };
+    assert_bivariate_exactly_equal(&actual, &deep_quotient);
     assert_eq!(
         &deep_dividend.coefficients[0][1] / &deep_divisor.coefficients[0][1],
         Ok(half),
@@ -1594,6 +1596,7 @@ fn exact_bivariate_division_replays_non_monic_ragged_products() {
     );
 
     let normalized = normalize_bivariate_projective_scale(&deep_divisor)
+        .unwrap()
         .expect("the strict projective scale should normalize");
     assert_bivariate_exactly_equal(
         &normalized.0,
@@ -1604,6 +1607,7 @@ fn exact_bivariate_division_replays_non_monic_ragged_products() {
             crate::test_support::terminal_zero(),
             crate::test_support::terminal_zero(),
         ]]))
+        .unwrap()
         .is_none()
     );
 }
@@ -1623,8 +1627,9 @@ fn exact_bivariate_monomial_division_retains_nonrational_coefficients() {
             vec![],
             vec![Real::zero(), Real::zero(), numerator.clone()],
         ]);
-        let quotient = divide_bivariate_polynomial_exact(&dividend, &divisor)
-            .expect("a nonzero exact Real monomial coefficient can be inverted");
+        let Classification::Decided(quotient) = dividend.exact_quotient(&divisor) else {
+            panic!("a nonzero exact Real monomial coefficient can be inverted");
+        };
         let expected = BivariatePolynomial::new(vec![
             vec![],
             vec![],
@@ -1640,7 +1645,10 @@ fn exact_bivariate_monomial_division_retains_nonrational_coefficients() {
 fn zero_dividend_still_requires_a_certified_nonzero_divisor() {
     let zero = BivariatePolynomial::new(vec![vec![Real::zero()]]);
     let unresolved = BivariatePolynomial::new(vec![vec![crate::test_support::terminal_zero()]]);
-    assert!(divide_bivariate_polynomial_exact(&zero, &unresolved).is_none());
+    assert_eq!(
+        zero.exact_quotient(&unresolved),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
 }
 
 /// Recover 1+x from two rational polynomials and certify each coefficient after long division of
@@ -1650,14 +1658,19 @@ fn exact_univariate_gcd_and_division_replay_axis_content() {
     let left = vec![real(2), real(3), real(1)];
     let right = vec![real(1), real(1), real(1), real(1)];
     let factor = greatest_common_divisor_univariate_polynomials_exact(&left, &right)
+        .unwrap()
         .expect("the exact common axis factor must be recovered");
 
     assert_eq!(factor, vec![real(1), real(1)]);
     assert_eq!(
-        divide_univariate_polynomial_exact(&left, &factor),
+        divide_univariate_polynomial_exact(&left, &factor).unwrap(),
         Some(vec![real(2), real(1)])
     );
-    assert!(divide_univariate_polynomial_exact(&left, &right).is_none());
+    assert!(
+        divide_univariate_polynomial_exact(&left, &right)
+            .unwrap()
+            .is_none()
+    );
 
     let sqrt_two = real(2).sqrt().expect("positive square root");
     let exact_real_divisor = vec![Real::one(), sqrt_two.clone()];
@@ -1669,6 +1682,7 @@ fn exact_univariate_gcd_and_division_replay_axis_content() {
     let exact_real_dividend =
         multiply_exact_polynomials(&exact_real_divisor, &exact_real_quotient).unwrap();
     let recovered = divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor)
+        .unwrap()
         .expect("exact-real long division should reuse its leading proof");
     assert_eq!(recovered.len(), exact_real_quotient.len());
     for (actual, expected) in recovered.iter().zip(&exact_real_quotient) {
@@ -2851,13 +2865,13 @@ fn exact_division_distinguishes_an_empty_constant_row_from_a_nonzero_remainder()
     let divisor = BivariatePolynomial::new(vec![vec![], vec![real(1)]]);
     let dividend = BivariatePolynomial::new(vec![vec![], vec![real(-1)]]);
     assert_eq!(
-        divide_bivariate_polynomial_exact(&dividend, &divisor),
-        Some(BivariatePolynomial::new(vec![vec![real(-1)]]))
+        dividend.exact_quotient(&divisor),
+        Classification::Decided(BivariatePolynomial::new(vec![vec![real(-1)]]))
     );
     let perturbed = BivariatePolynomial::new(vec![vec![real(1)], vec![real(-1)]]);
     assert_eq!(
-        divide_bivariate_polynomial_exact(&perturbed, &divisor),
-        None
+        perturbed.exact_quotient(&divisor),
+        Classification::Uncertain(UncertaintyReason::Predicate)
     );
 }
 
@@ -2927,8 +2941,8 @@ proptest! {
 
         prop_assert_eq!(dividend.certify_multiple_of(&divisor), Classification::Decided(()));
         prop_assert_eq!(
-            divide_bivariate_polynomial_exact(&dividend, &divisor),
-            Some(quotient)
+            dividend.exact_quotient(&divisor),
+            Classification::Decided(quotient)
         );
     }
 
@@ -2966,7 +2980,7 @@ proptest! {
             perturbed.certify_multiple_of(&divisor),
             Classification::Uncertain(UncertaintyReason::Predicate)
         );
-        prop_assert!(divide_bivariate_polynomial_exact(&perturbed, &divisor).is_none());
+        prop_assert_eq!(perturbed.exact_quotient(&divisor),Classification::Uncertain(UncertaintyReason::Predicate));
     }
 
     /// Project y=t² onto generated horizontal levels h and check the full coefficient sequence of

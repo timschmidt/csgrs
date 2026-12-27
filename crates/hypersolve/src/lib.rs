@@ -649,6 +649,8 @@ pub use curve_resultant::CurveResultantParameter;
 /// Stores planar coordinates as polynomials in ascending powers of one parameter.
 ///
 pub use curve_resultant::PolynomialParametricCurve2;
+/// Retains denied work and refused storage across polynomial proofs.
+pub use curve_resultant::PolynomialProofError;
 /// Records the projection that removes a constrained fourth coordinate.
 ///
 pub use curve_resultant::QuadrivariateConstraintResultantReport;
@@ -682,9 +684,6 @@ pub use curve_resultant::TrivariatePolynomialSystemSubresultantReport;
 /// Reports order, degree and determinant failures separately from successful reconstruction.
 ///
 pub use curve_resultant::TrivariatePolynomialSystemSubresultantStatus;
-/// Returns a bivariate quotient only when exact division succeeds.
-///
-pub use curve_resultant::divide_bivariate_polynomial_exact;
 /// Checks divisibility of ascending univariate coefficient lists before returning a quotient.
 ///
 pub use curve_resultant::divide_univariate_polynomial_exact;

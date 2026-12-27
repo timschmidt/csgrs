@@ -80,8 +80,8 @@ pub(crate) fn certified_scalar_point(
 /// attempting exact division. Try radicals on the remaining polynomial.
 /// Work denial, cancellation or a refused candidate buffer discards
 /// the list. A refused rational search table stops the query before radical proposals.
-/// If the separate quotient step returns no proof, including when it
-/// cannot reserve a row, deflation stops with the proposals found so far.
+/// A declined divisibility proof leaves the proposals found so far.
+/// A refused quotient row discards them all.
 pub(super) fn exact_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec<Real>> {
     use hypersolve::curve_resultant::divide_univariate_polynomial_exact;
     use hypersolve::exact_factor::exact_rational_polynomial_root;
@@ -105,7 +105,7 @@ pub(super) fn exact_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec
             break;
         };
         push_geometry(&mut candidates, root.clone())?;
-        let Some(quotient) = divide_univariate_polynomial_exact(polynomial, &[-root, Real::one()])
+        let Some(quotient) = divide_univariate_polynomial_exact(polynomial, &[-root, Real::one()])?
         else {
             break;
         };
@@ -120,8 +120,8 @@ pub(super) fn exact_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec
 /// remaining degree is at most four or the bounded search fails. Keep
 /// only the current quotient, independent of the number of factors.
 /// An undecided family contributes no proposals. Propagated domain
-/// and resource errors end the entire search. A missed quadratic
-/// division can still hide a refused quotient row.
+/// and resource errors end the entire search, including refused
+/// quotient storage while testing a quadratic.
 fn radical_root_candidates(coefficients: &[Real]) -> GeometryResult<Vec<Real>> {
     let proposals = |result: GeometryResult<Vec<Real>>| match result {
         Err(error) if error.allows_alternative_proof() => Ok(Vec::new()),
@@ -197,7 +197,8 @@ fn factor_samples(
 /// and −1. Search only nonzero samples of magnitude at most 10⁶.
 /// Accept a triple only after exact division. A search miss leaves
 /// the polynomial unresolved. Refused sample and divisor tables propagate
-/// exhaustion. An unavailable division row skips that proposal.
+/// exhaustion. An unavailable division row stops the search before
+/// another triple can be tried.
 fn rational_quadratic_factor(
     polynomial: &[Real],
 ) -> GeometryResult<Option<([Real; 3], Vec<Real>)>> {
@@ -241,7 +242,8 @@ fn rational_quadratic_factor(
                 }
                 let b = half(at_one - at_minus)?;
                 let quadratic = [Real::from(c), b, a];
-                if let Some(quotient) = divide_univariate_polynomial_exact(polynomial, &quadratic) {
+                if let Some(quotient) = divide_univariate_polynomial_exact(polynomial, &quadratic)?
+                {
                     return Ok(Some((quadratic, quotient)));
                 }
             }
@@ -379,7 +381,7 @@ fn cubic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
 /// `y² + s y + m − q/(2s)`. Missing the split yields no candidates.
 /// The caller still proves equality with the selected parameter.
 /// A refused rational table ends the resolvent search with exhaustion.
-/// An unavailable quotient row ends it without a split.
+/// A refused quotient row also stops the search with exhaustion.
 fn quartic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
     use hypersolve::exact_factor::exact_rational_polynomial_root;
     let divide = |a: Real, b: &Real| (a / b).map_err(GeometryError::Numeric);
@@ -457,7 +459,8 @@ fn quartic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
             let Some(quotient) = hypersolve::curve_resultant::divide_univariate_polynomial_exact(
                 resolvent,
                 &[-m, Real::one()],
-            ) else {
+            )?
+            else {
                 break;
             };
             divided = quotient;
@@ -545,6 +548,25 @@ fn low_degree_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
 /// Bounded rational factor proposals and radical candidates for selected spatial contacts.
 mod quartic_tests {
     use super::*;
+
+    /// The only real root of (x−1)¹² occurs twelve times. Refuse
+    /// the dividend and quotient after the first candidate and again
+    /// when another division would reuse the preceding quotient length.
+    #[test]
+    fn quotient_storage_root_deflation() {
+        let power = [
+            1, -12, 66, -220, 495, -792, 924, -792, 495, -220, 66, -12, 1,
+        ]
+        .map(Real::from);
+        let run = || exact_root_candidates(&power);
+        for (length, skip) in [(13, 0), (12, 0), (12, 1)] {
+            let row = std::alloc::Layout::array::<Real>(length).unwrap();
+            let error = crate::test_allocation::refuse(Some(row), skip, run).unwrap_err();
+            assert_eq!(error, GeometryError::Numeric(hyperreal::Problem::Exhausted));
+            assert!(!error.allows_alternative_proof());
+        }
+        assert_eq!(run().unwrap(), vec![Real::one(); 12]);
+    }
 
     /// Repeated zeros produce one proposal, whereas two accepted divisions
     /// by x−1 retain both ones. No prefix may escape if the final pair

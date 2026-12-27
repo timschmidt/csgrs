@@ -8,6 +8,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use hyperreal::{Real, RealSign};
+use hypersolve::PolynomialProofError;
 use hypersolve::classification::{Classification, UncertaintyReason};
 use hypersolve::root_isolation::{SturmError, prove_univariate_nonnegativity};
 use hypersolve::{PredicatePolicy, UnivariateSturmPoint, UnivariateSturmSequence};
@@ -942,7 +943,7 @@ fn refused_axis_content_reaches_topology_and_tensor_callers() {
         bivariate_topology::{BivariateTopologyError, bivariate_polynomial_gcd},
         extract_bivariate_polynomial_system_axis_factors,
         trivariate_arithmetic::{
-            AxisFactorError, trivariate_from_axis_bivariate_coefficients,
+            trivariate_from_axis_bivariate_coefficients,
             trivariate_normalize_and_divide_linear_axis_factor,
         },
     };
@@ -991,14 +992,14 @@ fn refused_axis_content_reaches_topology_and_tensor_callers() {
     };
     assert_eq!(
         refuse_row::<&hyperreal::Rational, _>(11, normalize),
-        Err(AxisFactorError::StorageUnavailable)
+        Err(PolynomialProofError::StorageUnavailable)
     );
     let (actual, quotient) = normalize().unwrap().unwrap();
     // Refuse reconstruction after the raw proposal declined and the
     // primitive quotient was proved. No normalized pair may escape.
     assert_eq!(
         refuse_final_row::<Real, _>(1, normalize),
-        Err(AxisFactorError::StorageUnavailable)
+        Err(PolynomialProofError::StorageUnavailable)
     );
     assert_eq!(
         normalize().unwrap().unwrap(),
@@ -1556,12 +1557,24 @@ fn ratio_relation_exact_division_rows() {
     let right = ints(&[1, 1]);
     let gcd = || hypersolve::greatest_common_divisor_univariate_polynomials_exact(&left, &right);
     let divide = || hypersolve::divide_univariate_polynomial_exact(&left, &right);
-    assert_eq!(refuse_row::<Real, _>(6, gcd), None);
-    assert_eq!(refuse_row::<Real, _>(2, gcd), None);
-    assert_eq!(refuse_row::<Real, _>(6, divide), None);
-    assert_eq!(refuse_row::<Real, _>(5, divide), None);
-    assert_eq!(gcd(), Some(right.clone()));
-    assert_eq!(divide(), Some(ints(&[0, 0, 0, 0, 1])));
+    assert_eq!(
+        refuse_row::<Real, _>(6, gcd),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(2, gcd),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(6, divide),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(5, divide),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
+    assert_eq!(gcd().unwrap(), Some(right.clone()));
+    assert_eq!(divide().unwrap(), Some(ints(&[0, 0, 0, 0, 1])));
     let sources = [sqrt2()];
     let numerator = on_axis(2, 0, left);
     let denominator = on_axis(2, 0, right);
@@ -1690,7 +1703,7 @@ fn checked_bivariate_rows() {
 /// constant or a zero divisor cannot certify incidence.
 #[test]
 fn ratio_relation_multiple_proof() {
-    use hypersolve::{BivariatePolynomial, divide_bivariate_polynomial_exact};
+    use hypersolve::BivariatePolynomial;
     let factor = BivariatePolynomial::new(vec![ints(&[0, 0, 0, 1]), ints(&[1])]);
     let mut product =
         BivariatePolynomial::new(vec![ints(&[0, 0, 0, 0, 0, 0, -1]), vec![], ints(&[1])]);
@@ -1724,11 +1737,9 @@ fn ratio_relation_multiple_proof() {
             refuse_row::<Real, _>(slots, proof),
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         );
-        assert!(
-            refuse_row::<Real, _>(slots, || divide_bivariate_polynomial_exact(
-                &product, &factor
-            ))
-            .is_none()
+        assert_eq!(
+            refuse_final_row::<Real, _>(slots, || product.exact_quotient(&factor)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         );
     }
     assert_eq!(proof(), Classification::Decided(()));
@@ -1738,8 +1749,12 @@ fn ratio_relation_multiple_proof() {
         Classification::Decided(quotient.clone())
     );
     assert_eq!(
-        divide_bivariate_polynomial_exact(&product, &factor),
-        Some(quotient)
+        factor.product(&quotient).unwrap().coefficients,
+        vec![
+            ints(&[0, 0, 0, 0, 0, 0, -1]),
+            ints(&[0, 0, 0, 0, 0, 0, 0]),
+            ints(&[1, 0, 0, 0, 0, 0, 0]),
+        ]
     );
     let zero = BivariatePolynomial::new(vec![]);
     assert_eq!(
@@ -1754,11 +1769,14 @@ fn ratio_relation_multiple_proof() {
         product.exact_quotient(&zero),
         Classification::Uncertain(UncertaintyReason::Predicate)
     );
-    let zero_quotient = || divide_bivariate_polynomial_exact(&zero, &factor);
-    assert!(refuse_final_row::<Real, _>(1, zero_quotient).is_none());
+    let zero_quotient = || zero.exact_quotient(&factor);
+    assert_eq!(
+        refuse_row::<Real, _>(1, zero_quotient),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
     assert_eq!(
         zero_quotient(),
-        Some(BivariatePolynomial::new(vec![ints(&[0])]))
+        Classification::Decided(BivariatePolynomial::new(vec![ints(&[0])]))
     );
     assert_eq!(
         zero.certify_multiple_of(&factor),
@@ -6432,19 +6450,19 @@ fn axis_division_storage_preserves_raw_content() {
     let pair = raw.clone();
     assert_eq!(
         refuse_row::<P, _>(3, || normalize(pair)),
-        Err(AxisFactorError::StorageUnavailable)
+        Err(PolynomialProofError::StorageUnavailable)
     );
     for skip in 0..2 {
         let pair = raw.clone();
         assert_eq!(
             refuse_matching_row::<Real, _>(13, skip, || normalize(pair)),
-            Err(AxisFactorError::StorageUnavailable)
+            Err(PolynomialProofError::StorageUnavailable)
         );
     }
     let divide = || trivariate_divide_linear_axis_factor(&source, 2, &raw);
     assert_eq!(
         refuse_final_row::<Real, _>(2, divide),
-        Err(AxisFactorError::StorageUnavailable)
+        Err(PolynomialProofError::StorageUnavailable)
     );
     use hypersolve::work_budget::{
         CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
@@ -6453,10 +6471,10 @@ fn axis_division_storage_preserves_raw_content() {
     cancel.cancel();
     let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
         assert!(
-            matches!(divide(), Err(AxisFactorError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::Cancellation)
+            matches!(divide(), Err(PolynomialProofError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::Cancellation)
         );
         assert!(
-            matches!(normalize(raw.clone()), Err(AxisFactorError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::Cancellation)
+            matches!(normalize(raw.clone()), Err(PolynomialProofError::BudgetExceeded(receipt)) if receipt.kind() == WorkKind::Cancellation)
         );
     });
     assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
@@ -6494,7 +6512,7 @@ fn axis_division_storage_discriminant_and_slices() {
     for skip in 0..4 {
         assert_eq!(
             refuse_matching_row::<Real, _>(25, skip, split),
-            Err(AxisFactorError::StorageUnavailable)
+            Err(PolynomialProofError::StorageUnavailable)
         );
     }
     let square = slices[1].product(&slices[1]).unwrap();
@@ -6522,7 +6540,6 @@ fn bilinear_storage_discards_partial_proposals() {
     use hypersolve::{
         BivariatePolynomial as P,
         exact_factor::bivariate_bilinear_factorizations_bounded,
-        trivariate_arithmetic::AxisFactorError,
         work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
     };
     let padded = P::new(vec![
@@ -6536,18 +6553,18 @@ fn bilinear_storage_discards_partial_proposals() {
     for skip in [0, 1] {
         assert_eq!(
             refuse_matching_row::<Real, _>(13, skip, first),
-            Err(AxisFactorError::StorageUnavailable)
+            Err(PolynomialProofError::StorageUnavailable)
         );
     }
     assert_eq!(
         refuse_matching_row::<Real, _>(13, 2, || search(8, 256)),
-        Err(AxisFactorError::StorageUnavailable)
+        Err(PolynomialProofError::StorageUnavailable)
     );
     let cancel = CancellationToken::new();
     cancel.cancel();
     let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
         assert!(
-            matches!(first(), Err(AxisFactorError::BudgetExceeded(denied)) if denied.kind() == WorkKind::Cancellation)
+            matches!(first(), Err(PolynomialProofError::BudgetExceeded(denied)) if denied.kind() == WorkKind::Cancellation)
         );
     });
     assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
@@ -6591,9 +6608,7 @@ fn bilinear_storage_rational_root_tables() {
 /// or skip a retained coordinate while proposing the lift scale.
 #[test]
 fn bilinear_storage_lift_rows() {
-    use hypersolve::{
-        BivariatePolynomial as P, exact_factor::*, trivariate_arithmetic::AxisFactorError,
-    };
+    use hypersolve::{BivariatePolynomial as P, exact_factor::*};
     let top = P::new(vec![ints(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])]);
     let coefficients = std::slice::from_ref(&top);
     let one = Real::one();
@@ -6616,7 +6631,7 @@ fn bilinear_storage_lift_rows() {
     let scale = || rational_multi_affine_lift_scale(&derivative, &linear, &top, &unit);
     assert_eq!(
         refuse_row::<Real, _>(13, scale),
-        Err(AxisFactorError::StorageUnavailable)
+        Err(PolynomialProofError::StorageUnavailable)
     );
     use hypersolve::work_budget::{
         CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
@@ -6624,7 +6639,7 @@ fn bilinear_storage_lift_rows() {
     let cancel = CancellationToken::new();
     let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
         cancel.cancel();
-        let Err(AxisFactorError::BudgetExceeded(denied)) = scale() else {
+        let Err(PolynomialProofError::BudgetExceeded(denied)) = scale() else {
             panic!("a cancelled lift must preserve its denial");
         };
         assert_eq!(denied.kind(), WorkKind::Cancellation);
@@ -6637,4 +6652,127 @@ fn bilinear_storage_lift_rows() {
     let [constant, slope] = propose().unwrap().unwrap();
     assert_eq!(constant.coefficients, vec![ints(&[-13, 0]), ints(&[12, 0])]);
     assert_eq!(slope.coefficients, vec![ints(&[1, 0]), ints(&[0, 0])]);
+}
+
+/// Divide z¹²−1 and z−1 by their common content. Every missing
+/// input or output row must stop both the scalar and tensor paths.
+/// Recover the geometric sum and unit fiber on retry.
+#[test]
+fn quotient_storage_axis_content() {
+    use hypersolve::{
+        TrivariatePolynomial, divide_univariate_polynomial_exact,
+        greatest_common_divisor_univariate_polynomials_exact,
+        trivariate_arithmetic::{trivariate_axis_content, trivariate_divide_axis_content},
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let input = ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let factor = ints(&[-1, 1]);
+    let source = TrivariatePolynomial {
+        coefficients: vec![vec![input.clone(), factor.clone()]],
+    };
+    let divide = || divide_univariate_polynomial_exact(&input, &factor);
+    let common = || greatest_common_divisor_univariate_polynomials_exact(&input, &factor);
+    let content = || trivariate_axis_content(&source, 2);
+    let strip = || trivariate_divide_axis_content(&source, 2, &factor);
+    let storage = PolynomialProofError::StorageUnavailable;
+    assert_eq!(refuse_row::<Real, _>(13, divide), Err(storage));
+    assert_eq!(refuse_row::<Real, _>(12, divide), Err(storage));
+    assert_eq!(refuse_row::<Real, _>(13, common), Err(storage));
+    assert_eq!(refuse_row::<Real, _>(13, content), Err(storage));
+    assert_eq!(refuse_matching_row::<Real, _>(13, 1, content), Err(storage));
+    assert_eq!(refuse_row::<Real, _>(12, strip), Err(storage));
+    assert_eq!(refuse_matching_row::<Real, _>(13, 1, strip), Err(storage));
+    assert_eq!(refuse_final_row::<Real, _>(12, strip), Err(storage));
+    let cancel = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+        cancel.cancel();
+        let denied = divide().unwrap_err();
+        assert!(
+            matches!(denied,PolynomialProofError::BudgetExceeded(receipt) if receipt.kind()==WorkKind::Cancellation)
+        );
+        assert_eq!(common(), Err(denied));
+        assert_eq!(content(), Err(denied));
+        assert_eq!(strip(), Err(denied));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let sum = vec![Real::one(); 12];
+    assert_eq!(divide().unwrap(), Some(sum.clone()));
+    assert_eq!(common().unwrap(), Some(factor.clone()));
+    assert_eq!(content().unwrap(), Some(factor.clone()));
+    let mut unit = vec![Real::zero(); 12];
+    unit[0] = Real::one();
+    assert_eq!(
+        strip().unwrap().unwrap().coefficients,
+        vec![vec![sum, unit]]
+    );
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(|| (divide(), common(), content(), strip()), 4, 81, 2);
+}
+
+/// Empty input represents zero. Refuse the canonical constant
+/// slot, then distinguish zero divided by one from a zero divisor.
+#[test]
+fn quotient_storage_empty_rows() {
+    use hypersolve::{
+        divide_univariate_polynomial_exact, greatest_common_divisor_univariate_polynomials_exact,
+    };
+    let unit = ints(&[1]);
+    let gcd = || greatest_common_divisor_univariate_polynomials_exact(&[], &[]);
+    let divide = || divide_univariate_polynomial_exact(&[], &unit);
+    for skip in 0..2 {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(1, skip, divide),
+            Err(PolynomialProofError::StorageUnavailable)
+        );
+    }
+    assert_eq!(
+        refuse_row::<Real, _>(1, gcd),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
+    assert_eq!(gcd().unwrap(), Some(ints(&[0])));
+    assert_eq!(divide().unwrap(), Some(ints(&[0])));
+    assert_eq!(
+        divide_univariate_polynomial_exact(&unit, &[]).unwrap(),
+        None
+    );
+    assert_eq!(
+        divide_univariate_polynomial_exact(&unit, &ints(&[1, 1])).unwrap(),
+        None
+    );
+}
+
+/// First remove x−1 from both equations. A refused transpose or
+/// division by the subsequent y−1 must discard the first proof too.
+#[test]
+fn quotient_storage_bivariate_axes() {
+    use hypersolve::{
+        BivariatePolynomial as P, BivariatePolynomialAxisFactorStatus as Status,
+        extract_bivariate_polynomial_system_axis_factors,
+    };
+    let first = P::new(vec![
+        ints(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1]),
+        ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+    ]);
+    let second = P::new(vec![ints(&[1, -1]), ints(&[-1, 1])]);
+    let extract = || extract_bivariate_polynomial_system_axis_factors(&first, &second);
+    for denied in [
+        refuse_row::<Vec<Real>, _>(13, extract),
+        refuse_final_row::<Real, _>(12, extract),
+    ] {
+        assert_eq!(denied.status, Status::StorageUnavailable);
+        assert!(denied.first_parameter_factor.is_empty());
+        assert!(denied.second_parameter_factor.is_empty());
+        assert!(denied.reduced_equations.is_none());
+    }
+    let report = extract();
+    assert_eq!(report.status, Status::Reduced);
+    assert_eq!(report.first_parameter_factor, ints(&[-1, 1]));
+    assert_eq!(report.second_parameter_factor, ints(&[-1, 1]));
+    assert_eq!(
+        report.reduced_equations.unwrap(),
+        [
+            P::new(vec![vec![Real::one(); 12]]),
+            P::new(vec![ints(&[1])])
+        ]
+    );
 }

@@ -17,10 +17,10 @@ use crate::bivariate_arithmetic::*;
 use crate::curve_resultant::{
     BivariatePolynomial, divide_bivariate_for_proof, divide_polynomial_for_proof, zero_grid,
 };
+use crate::curve_resultant::{PolynomialProofError, factor_row};
 use crate::integer_interpolation::reserved_row;
 use crate::real_interval::strict_real_sign;
-use crate::root_isolation::{SturmError, copy_row, gcd_for_proof};
-use crate::trivariate_arithmetic::AxisFactorError;
+use crate::root_isolation::{copy_row, gcd_for_proof};
 use crate::work_budget::check_work;
 
 /// Search for a nonzero rational root using divisors of the primitive integer
@@ -340,22 +340,6 @@ struct RationalRootSearch {
     residual: Vec<Real>,
 }
 
-/// Keep an unavailable division or GCD row distinct from a declined
-/// arithmetic proof. Neither can certify a new factor.
-fn factor_row(proof: Result<Vec<Real>, SturmError>) -> Result<Option<Vec<Real>>, AxisFactorError> {
-    check_work().map_err(AxisFactorError::BudgetExceeded)?;
-    match proof {
-        Ok(row) => Ok(Some(row)),
-        Err(SturmError::StorageUnavailable) => Err(AxisFactorError::StorageUnavailable),
-        Err(
-            SturmError::Undecided
-            | SturmError::ZeroPolynomial
-            | SturmError::EmptyPolynomial
-            | SturmError::ReversedInterval,
-        ) => Ok(None),
-    }
-}
-
 /// Divide out each rational root found, retaining multiplicity and the undivided
 /// residual. The search can stop with rational roots still in that residual.
 /// A refused row discards all previously removed roots.
@@ -363,7 +347,7 @@ fn factor_row(proof: Result<Vec<Real>, SturmError>) -> Result<Option<Vec<Real>>,
 #[inline(never)]
 fn exact_rational_univariate_roots(
     mut polynomial: Vec<Real>,
-) -> Result<Option<RationalRootSearch>, AxisFactorError> {
+) -> Result<Option<RationalRootSearch>, PolynomialProofError> {
     let mut roots = reserved_row(polynomial.len().saturating_sub(1))?;
     loop {
         while polynomial.len() > 1 {
@@ -551,7 +535,7 @@ fn bivariate_bilinear_factor_matches_roots_at_sample(
 /// content or a declined exact GCD. A refused row stops the search.
 fn bivariate_second_parameter_content(
     polynomial: &BivariatePolynomial,
-) -> Result<Option<Vec<Real>>, AxisFactorError> {
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
     let mut content: Option<Vec<Real>> = None;
     for row in &polynomial.coefficients {
         let mut fiber = copy_row(row)?;
@@ -594,7 +578,7 @@ fn bivariate_attach_second_parameter_content(
     polynomial: &BivariatePolynomial,
     factor: &BivariatePolynomial,
     quotient: &BivariatePolynomial,
-) -> Result<Vec<(BivariatePolynomial, BivariatePolynomial)>, AxisFactorError> {
+) -> Result<Vec<(BivariatePolynomial, BivariatePolynomial)>, PolynomialProofError> {
     if factor.coefficients.iter().any(|row| {
         row.get(1)
             .is_some_and(|coefficient| strict_real_sign(coefficient) != Some(RealSign::Zero))
@@ -612,7 +596,7 @@ fn bivariate_attach_second_parameter_content(
         let mut grid = reserved_row(1)?;
         grid.push(copy_row(&[-root, Real::one()])?);
         let product = try_bivariate_multiply(factor, &BivariatePolynomial::new(grid))
-            .ok_or(AxisFactorError::StorageUnavailable)?;
+            .ok_or(PolynomialProofError::StorageUnavailable)?;
         let Some(expanded) = bivariate_trim_exact(product) else {
             continue;
         };
@@ -641,8 +625,8 @@ pub fn bivariate_bilinear_factorizations_bounded(
     polynomial: &BivariatePolynomial,
     maximum_factorizations: usize,
     maximum_proposals: usize,
-) -> Result<Vec<(BivariatePolynomial, BivariatePolynomial)>, AxisFactorError> {
-    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+) -> Result<Vec<(BivariatePolynomial, BivariatePolynomial)>, PolynomialProofError> {
+    check_work()?;
     if maximum_factorizations == 0 || maximum_proposals == 0 {
         return Ok(Vec::new());
     }
@@ -660,7 +644,7 @@ pub fn bivariate_bilinear_factorizations_bounded(
         let mut row = reserved_row(terms.len())?;
         row.extend(terms);
         *fiber = exact_rational_univariate_roots(row)?.unwrap_or_default();
-        check_work().map_err(AxisFactorError::BudgetExceeded)?;
+        check_work()?;
     }
     let mut factorizations = reserved_row(maximum_factorizations.min(3))?;
     let mut proposals = 0_usize;
@@ -668,7 +652,7 @@ pub fn bivariate_bilinear_factorizations_bounded(
         for first_root in &fibers[first].roots {
             for second_root in &fibers[second].roots {
                 for third_root in &fibers[third].roots {
-                    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+                    check_work()?;
                     if proposals >= maximum_proposals {
                         break 'triples;
                     }
@@ -722,7 +706,7 @@ pub fn bivariate_bilinear_factorizations_bounded(
             }
         }
     }
-    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+    check_work()?;
     Ok(factorizations)
 }
 
@@ -1135,8 +1119,8 @@ pub fn rational_multi_affine_lift_scale(
     anchor_factor: &BivariatePolynomial,
     top_factor: &BivariatePolynomial,
     anchor_quotient: &BivariatePolynomial,
-) -> Result<Option<Real>, AxisFactorError> {
-    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+) -> Result<Option<Real>, PolynomialProofError> {
+    check_work()?;
     let [constant_row, linear_row, higher_rows @ ..] = anchor_factor.coefficients.as_slice() else {
         return Ok(None);
     };
@@ -1145,11 +1129,11 @@ pub fn rational_multi_affine_lift_scale(
         .flatten()
         .any(|c| strict_real_sign(c) != Some(RealSign::Zero))
     {
-        check_work().map_err(AxisFactorError::BudgetExceeded)?;
+        check_work()?;
         return Ok(None);
     }
     let base = try_bivariate_multiply(top_factor, anchor_quotient)
-        .ok_or(AxisFactorError::StorageUnavailable)?;
+        .ok_or(PolynomialProofError::StorageUnavailable)?;
     for retained in [0_i8, 1, -1, 2, -2, 3, -3].map(Real::from) {
         let constant = Real::eval_poly(constant_row, &retained);
         let linear = Real::eval_poly(linear_row, &retained);
@@ -1177,11 +1161,11 @@ pub fn rational_multi_affine_lift_scale(
             strict_real_sign(&scale),
             Some(RealSign::Negative | RealSign::Positive)
         ) {
-            check_work().map_err(AxisFactorError::BudgetExceeded)?;
+            check_work()?;
             return Ok(Some(scale));
         }
     }
-    check_work().map_err(AxisFactorError::BudgetExceeded)?;
+    check_work()?;
     Ok(None)
 }
 

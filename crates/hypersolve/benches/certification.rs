@@ -58,8 +58,7 @@ use hypersolve::{
     count_descartes_univariate_polynomial_roots,
     deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter, determinant_bareiss,
     diagnose_failed_constraints, diagnose_sketch_failed_constraints,
-    divide_bivariate_polynomial_exact, divide_univariate_polynomial_exact,
-    eliminate_affine_rows_with_substitution_classes,
+    divide_univariate_polynomial_exact, eliminate_affine_rows_with_substitution_classes,
     enumerate_direct_univariate_quadratic_branches, equality_substitution_classes,
     evaluate_polynomial_at_algebraic_root, evaluate_rational_expression_at_algebraic_root,
     isolate_bivariate_fiber_roots_at_algebraic_parameter, isolate_univariate_polynomial_roots,
@@ -4832,10 +4831,14 @@ fn certification(c: &mut Criterion) {
         .map(|power| r((power * 3) % 7 + 1))
         .collect::<Vec<_>>();
     let dense_dividend = benchmark_polynomial_product(&dense_divisor, &dense_quotient);
-    assert!(divide_univariate_polynomial_exact(&dense_dividend, &dense_divisor).is_some());
+    assert!(
+        divide_univariate_polynomial_exact(&dense_dividend, &dense_divisor)
+            .unwrap()
+            .is_some()
+    );
     c.bench_function(
         "divide_univariate_polynomial_exact/dense_degree_48_by_16",
-        |b| b.iter(|| divide_univariate_polynomial_exact(&dense_dividend, &dense_divisor)),
+        |b| b.iter(|| divide_univariate_polynomial_exact(&dense_dividend, &dense_divisor).unwrap()),
     );
     let exact_real_divisor = vec![Real::one(), square_root_two.clone()];
     let exact_real_quotient = vec![
@@ -4846,12 +4849,17 @@ fn certification(c: &mut Criterion) {
     let exact_real_dividend =
         benchmark_polynomial_product(&exact_real_divisor, &exact_real_quotient);
     assert!(
-        divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor).is_some()
+        divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor)
+            .unwrap()
+            .is_some()
     );
     c.bench_function(
         "divide_univariate_polynomial_exact/exact_real_quadratic_by_linear",
         |b| {
-            b.iter(|| divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor))
+            b.iter(|| {
+                divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor)
+                    .unwrap()
+            })
         },
     );
     c.bench_function("subresultant_chain_univariate_polynomials", |b| {
@@ -4862,11 +4870,9 @@ fn certification(c: &mut Criterion) {
     let exact_bivariate_divisor = BivariatePolynomial::new(vec![vec![r(2), r(-3), r(1)]]);
     let exact_bivariate_dividend =
         BivariatePolynomial::new(vec![vec![r(-2), r(7), r(-7), r(8), r(-9), r(3)]]);
-    c.bench_function("divide_bivariate_polynomial_exact", |b| {
-        b.iter(|| {
-            divide_bivariate_polynomial_exact(&exact_bivariate_dividend, &exact_bivariate_divisor)
-        })
-    });
+    let divide = || exact_bivariate_dividend.exact_quotient(&exact_bivariate_divisor);
+    assert!(divide().is_decided());
+    c.bench_function("BivariatePolynomial::exact_quotient", |b| b.iter(divide));
     c.bench_function("schedule_univariate_resultant_pairs", |b| {
         b.iter(|| {
             schedule_univariate_resultant_pairs(

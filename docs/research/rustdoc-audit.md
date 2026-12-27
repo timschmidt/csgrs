@@ -62028,6 +62028,141 @@ Local evidence branch `rustdoc-bilinear-20261227` at
 `docs/evidence/2026-12-27-bilinear`
 (101 files, 580,821 bytes, digest `1a202304a20868f69e6e012543098ce27223d2e42e8766cde954a7a589aa65b6`).
 
+## Polynomial quotients and separable tensor content (27 December 2026)
+
+### Proof boundaries
+
+Continued [the bilinear review](#bilinear-proposals-and-tensor-lifts-27-december-2026)
+from `b74c35d89a6bb3e32df57305eb8d01e1e090912a`.
+This pass covers the changed paths and their callers under P5, P6,
+P8–P11, P14, P17–P20 and P35–P37. It distinguishes a declined exact
+proof from an unavailable coefficient row or a denied work request.
+
+In `crates/hypersolve/src/root_isolation.rs` and
+`crates/hypersolve/src/curve_resultant.rs`, empty ascending rows
+denote zero. Reserve the canonical constant slot before trimming.
+GCD uses the primitive rational route before field division and
+normalizes the surviving row in place. Both zero inputs give zero.
+Require a nonzero divisor and a certified zero remainder for an exact
+quotient. A failed proof permits another strategy. A refused row or
+a work denial stops the attempt.
+
+The four changed public functions return a result around an optional
+proof. `PolynomialProofError` also carries the existing factor search
+failures. Checked the common conversion in
+`crates/hypersolve/src/exact_factor.rs` and exports in
+`crates/hypersolve/src/lib.rs`. Bivariate division now has a single
+public entry point, `BivariatePolynomial::exact_quotient`. Migrated
+the 18 free-function calls, including one duplicate success check
+that now verifies the complete rectangular product. No Rust references
+to either retired name remain. The migration is in `docs/MIGRATIONS.md`.
+
+For a system of two equations, check both axes in order. A refused
+transpose, quotient or reconstruction invalidates the entire report,
+including any factor on the preceding axis. Preserve the original
+ordinary and strict inverse routes through projective normalization.
+In `crates/hypersolve/src/algebraic_fiber.rs`, a failed reservation
+during normalization stops the selected-sheet retry.
+
+In `crates/hypersolve/src/trivariate_arithmetic.rs`, treat missing
+entries as zero and skip only proved zero fibers. Keep the original
+scale of a lone fiber. Pass owned rows into the strict GCD and division
+kernels. A nonconstant divisor needs a certified degree for division.
+The quotient grid retains a constant slot even for a stored zero
+tensor divided by a higher-degree polynomial. Check every nonzero
+fiber before publishing the grid.
+
+### Downstream decisions
+
+Reviewed the GCD boundary in `crates/hypercurve/src/bezier_parameter.rs`,
+the error conversion in `crates/hypercurve/src/error.rs` and selected
+constraints in `crates/hypercurve/src/bezier_offset.rs`. In the
+`crates/hypercurve/src/bezier_offset/` directory, checked
+`parallel.rs`, `parallel_construction.rs`, `parallel/rational_kernel.rs`
+and `multivariate_sign.rs`. A resource failure cannot authorize a
+constant tangent, an unreduced map or a sign retry. Map cancellation
+requires both divisions and leaves the original denominator guards
+with the caller. Borrow the input tensor until a quotient is needed.
+A zero factor suffices for a zero product. Ordinary uncertainty in
+another sign leaves the multiplier unknown.
+
+In `crates/hyperbrep/src/geometry/root_candidates.rs` and
+`crates/hyperbrep/src/geometry/curve_revolution.rs`, propagate the
+failure through linear deflation, quadratic interpolation, resolvent
+division and radial residual reduction. The conversion in
+`crates/hyperbrep/src/error.rs` preserves a shared budget receipt or
+reports numeric exhaustion. Neither permits another proposal route.
+
+### Regression evidence and limits
+
+For `x¹²−1` and `x−1`, the parent returned no answer on refusal of
+either dividend copy or the quotient row. On `z¹²−1 + y(z−1)` it
+returned no answer for a refused quotient grid and aborted for a
+refused 624-byte fiber. All five now report unavailable storage.
+Tests refuse early and late rows, check cancellation and require
+successful retries. The quotient coefficients are twelve ones and
+the GCD is the linear divisor. Stripping the tensor gives the same
+sum plus y. The multiplier is negative at zero and zero at one.
+For `(x−1)¹²` the BREP retry returns all twelve proposals.
+
+Checked the new and migrated assertions in
+`crates/hypersolve/tests/tensor_sign_storage.rs`,
+`crates/hypersolve/tests/trivariate_arithmetic.rs`,
+`crates/hypersolve/tests/bivariate_gcd.rs`,
+`crates/hypersolve/src/curve_resultant/tests.rs`,
+`crates/hypersolve/src/curve_resultant/tests/component_budget.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` and
+`crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs`.
+The successful four-proof control kept four common-scale calls,
+81 zero and two one constructors. The full dispatch snapshots and
+exact outputs matched the parent for 36 additional products.
+The independent checks use geometric sums, the planted linear
+divisors and padded unit fibers. Warm scalar division and GCD used
+128 allocation requests on both revisions. Tensor extraction and
+division used 135 versus 139. Live requested bytes stayed at 800
+and 1,224 respectively and returned to baseline after drop. These
+measurements do not bound peak memory, runtime or scalar allocation.
+
+The three division cases in `crates/hypersolve/benches/certification.rs`
+passed Criterion test mode. The quick runs from
+`crates/hypersolve/examples/perf_atlas.rs` reported success for 30
+univariate divisions, 24 bivariate divisions and 30 GCD samples.
+Only a completed proof counts as a successful sample. All 14 example
+tests passed. Native filters passed 470 solver, eight curve and 20
+BREP tests. Optimized runs passed 156 curve unit tests, 150 curve
+and 147 BREP integration tests. Filters overlap. All 49 doctests
+passed, including seven compile-fail cases. Rust 1.95 defaults passed
+16 targeted tests and all-feature WASI passed 17. Formatting,
+all-target all-feature Clippy for these crates, 11 registration tests
+and 99 repository tests passed.
+
+The three all-feature inventories covered 6,947, 13,057 and 5,089
+declarations and 2,276, 3,450 and 1,655 fields. Checked 12 glob
+sources and 26 private and eight public contract descriptions.
+Checked links across 8,243 private, 2,130 public, 9,877 test-mode
+and 217 benchmark and example pages. The standalone benchmark
+Rustdoc command lacked development dependencies. Replayed Cargo's
+check arguments for both supporting targets. Matched expansions
+against 723 solver, 3,338 curve and 795 BREP unit registrations,
+170 storage, 21 arithmetic, 20 factor, three bivariate GCD and 14
+atlas tests. Removing the six new test comments in memory exposed
+exactly those gaps. Default and WASI expansions matched their own
+lists. The tracked source scan found 100,827 literal declarations,
+1,776 inner module docs, three README inclusions and all 1,253
+block-local declarations. Semantic review remains incomplete.
+
+A separate refusal of the 12-entry derivative of `x¹²−1` reached
+`square_free_for_proof` as unavailable storage. `square_free_part`
+returned `None`. Refusing a 13-entry row of
+`primitive_bivariate_fiber_component_exact` also returned `None`.
+Both fresh attempts recovered the expected polynomials. The optional
+interfaces and their remaining callers need separate review.
+
+Local evidence branch `rustdoc-quotient-20261227` at
+`da7eb47143ea970b0709f6fc1aa854c8f6623181` retains
+`docs/evidence/2026-12-27-quotient`
+(110 files, 697,242 bytes, digest `a6c6ec8069c767ecd391639edac04176d83af5ed07b2e74548f9493b9e8cb95b`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62042,11 +62177,11 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Follow [bilinear proposals](#bilinear-proposals-and-tensor-lifts-27-december-2026)
-into the refused univariate GCD and quotient rows. Start with the
-`x¹²−1` witness. Exercise HyperBREP root deflation and revolution
-residuals, selected parameters, primitive tangents, rational maps,
-separable axis content, the initial tensor copy and selected signs.
+Follow [quotient proofs](#polynomial-quotients-and-separable-tensor-content-27-december-2026)
+into the optional square-free and primitive fiber interfaces. Start
+with the refused derivative of `x¹²−1` and the refused 13-entry
+retained row. Check selected-root restriction, interval counting and
+fallback with unresolved or refused polynomial normalization.
 Check linear and quadratic constraint resultants, interval composition
 and weight deflation buffers. Check the sum and product substitutions, embedding
 of bivariate axes, rectangularization, defining-polynomial reduction,

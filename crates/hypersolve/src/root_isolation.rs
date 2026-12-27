@@ -2675,13 +2675,13 @@ pub(crate) fn derivative_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserv
     Ok(row)
 }
 
-/// Run the Euclidean algorithm over the admitted exact coefficients and normalize the surviving factor to monic form.
-pub(crate) fn polynomial_gcd(
-    left: Vec<Real>,
-    right: Vec<Real>,
-    policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
-    gcd_for_proof(left, right, policy).ok()
+/// Reserve the constant zero slot before canonicalizing an empty row.
+/// A nonempty row already owns this space, even after high zeros are removed.
+fn trim_for_proof(mut row: Vec<Real>, policy: PredicatePolicy) -> Result<Vec<Real>, SturmError> {
+    if row.is_empty() {
+        row.try_reserve_exact(1)?;
+    }
+    trim_polynomial(row, policy).ok_or(SturmError::Undecided)
 }
 
 /// Preserve unavailable row storage separately from a nonrational coefficient
@@ -2692,8 +2692,8 @@ pub(crate) fn gcd_for_proof(
     policy: PredicatePolicy,
 ) -> Result<Vec<Real>, SturmError> {
     let policy = policy.certified_only();
-    left = trim_polynomial(left, policy).ok_or(SturmError::Undecided)?;
-    right = trim_polynomial(right, policy).ok_or(SturmError::Undecided)?;
+    left = trim_for_proof(left, policy)?;
+    right = trim_for_proof(right, policy)?;
     if let Some(gcd) = primitive_gcd_rows(&left, &right)? {
         return monic_normalize(gcd, policy).ok_or(SturmError::Undecided);
     }
@@ -3658,8 +3658,8 @@ pub(crate) fn divide_for_proof(
     policy: PredicatePolicy,
 ) -> Result<(Vec<Real>, Vec<Real>), SturmError> {
     let policy = policy.certified_only();
-    let divisor = trim_polynomial(copy_row(divisor)?, policy).ok_or(SturmError::Undecided)?;
-    let dividend = trim_polynomial(dividend, policy).ok_or(SturmError::Undecided)?;
+    let divisor = trim_for_proof(copy_row(divisor)?, policy)?;
+    let dividend = trim_for_proof(dividend, policy)?;
     divide_trimmed(dividend, &divisor, policy)
 }
 
@@ -3674,7 +3674,7 @@ pub(crate) fn polynomial_div_rem_borrowed_divisor(
 ) -> Result<(Vec<Real>, Vec<Real>), SturmError> {
     let policy = policy.certified_only();
     let divisor = trim_polynomial_slice(divisor, policy).ok_or(SturmError::Undecided)?;
-    let dividend = trim_polynomial(dividend, policy).ok_or(SturmError::Undecided)?;
+    let dividend = trim_for_proof(dividend, policy)?;
     divide_trimmed(dividend, divisor, policy)
 }
 
@@ -3887,27 +3887,28 @@ fn trimmed_polynomial_is_zero(polynomial: &[Real], policy: PredicatePolicy) -> O
 /// Monic-normalizes a polynomial whose producing kernel has already
 /// returned canonical coefficient storage. The root set is preserved;
 /// callers needing the polynomial's sign must restore its leading sign.
-pub(crate) fn monic_normalize(polynomial: Vec<Real>, policy: PredicatePolicy) -> Option<Vec<Real>> {
+/// Reuse the input allocation, including for the canonical scalar zero.
+pub(crate) fn monic_normalize(
+    mut polynomial: Vec<Real>,
+    policy: PredicatePolicy,
+) -> Option<Vec<Real>> {
     let policy = policy.certified_only();
     if polynomial.len() == 1 {
-        return Some(if trimmed_polynomial_is_zero(&polynomial, policy)? {
-            vec![Real::zero()]
+        polynomial[0] = if trimmed_polynomial_is_zero(&polynomial, policy)? {
+            Real::zero()
         } else {
-            vec![Real::one()]
-        });
+            Real::one()
+        };
+    } else {
+        let (leading, lower) = polynomial.split_last_mut()?;
+        let inverse = reciprocal_real(leading, policy).value()?.ok()?;
+        for coefficient in lower {
+            *coefficient = &*coefficient * &inverse;
+        }
+        // The certified nonzero leading term normalizes to one exactly.
+        *leading = Real::one();
     }
-    let leading = polynomial.last()?.clone();
-    let inverse = reciprocal_real(&leading, policy).value()?.ok()?;
-    let degree = polynomial.len() - 1;
-    let mut normalized = polynomial
-        .into_iter()
-        .take(degree)
-        .map(|coefficient| coefficient * &inverse)
-        .collect::<Vec<_>>();
-    // The leading coefficient is certified nonzero above. Its normalization
-    // is exactly one; retain that fact without rebuilding a * (1 / a).
-    normalized.push(Real::one());
-    Some(normalized)
+    Some(polynomial)
 }
 
 /// Count consecutive zero coefficients starting at power zero. A count equal to the storage length

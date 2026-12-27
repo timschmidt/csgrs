@@ -46,9 +46,9 @@ use hypersolve::{
     compose_univariate_polynomial_linear_fractional, context_from_problem,
     count_bernstein_univariate_polynomial_interval_expr,
     count_descartes_univariate_polynomial_expr, determinant_bareiss,
-    divide_bivariate_polynomial_exact, divide_univariate_polynomial_exact,
-    evaluate_polynomial_at_algebraic_root, greatest_common_divisor_univariate_polynomials_exact,
-    isolate_univariate_polynomial_expr, isolate_univariate_polynomial_expr_with_config,
+    divide_univariate_polynomial_exact, evaluate_polynomial_at_algebraic_root,
+    greatest_common_divisor_univariate_polynomials_exact, isolate_univariate_polynomial_expr,
+    isolate_univariate_polynomial_expr_with_config,
     polynomial_has_one_distinct_root_in_open_interval, project_origin_onto_simplex,
     refine_isolated_univariate_polynomial_interval, refined_represented_root,
     replay_sparse_linear_residuals, represent_univariate_algebraic_roots,
@@ -1179,6 +1179,14 @@ fn univariate_operations(atlas: &mut Atlas) {
     }
 }
 
+/// Count only a completed polynomial proof as a successful sample.
+/// Keep resource errors separate from an ordinary decline in the atlas.
+fn polynomial_outcome<T>(
+    proof: Result<Option<T>, hypersolve::PolynomialProofError>,
+) -> Result<T, Option<hypersolve::PolynomialProofError>> {
+    proof.map_err(Some)?.ok_or(None)
+}
+
 /// Measure exact polynomial reduction, elimination and composition across degree and coefficient-size sweeps.
 fn polynomial_algebra(atlas: &mut Atlas) {
     let degrees = DEGREES.to_vec();
@@ -1214,7 +1222,7 @@ fn polynomial_algebra(atlas: &mut Atlas) {
                     }
                 }
             },
-            |(a, b)| divide_univariate_polynomial_exact(a, b),
+            |(a, b)| polynomial_outcome(divide_univariate_polynomial_exact(a, b)),
         );
     }
 
@@ -1233,14 +1241,14 @@ fn polynomial_algebra(atlas: &mut Atlas) {
             kind,
             &degrees,
             |m, rng| shared_factor_pair(kind, m as usize, rng),
-            |(a, b)| greatest_common_divisor_univariate_polynomials_exact(a, b),
+            |(a, b)| polynomial_outcome(greatest_common_divisor_univariate_polynomials_exact(a, b)),
         );
     }
     atlas.fuzz(
         "random pair, degree ≤ m",
         &powers_of_two(1, 6),
         |m, rng| (fuzz_poly(m, rng), fuzz_poly(m, rng)),
-        |(a, b)| greatest_common_divisor_univariate_polynomials_exact(a, b),
+        |(a, b)| polynomial_outcome(greatest_common_divisor_univariate_polynomials_exact(a, b)),
     );
 
     atlas.operation(
@@ -1815,7 +1823,10 @@ fn elimination(atlas: &mut Atlas) {
                 let g = bivariate_dense(rng, m as usize, |rng| rand_int(rng, bits));
                 (bivariate_mul(&f, &g), g)
             },
-            |(product, g)| divide_bivariate_polynomial_exact(product, g),
+            |(product, g)| match product.exact_quotient(g) {
+                hypersolve::classification::Classification::Decided(value) => Ok(value),
+                hypersolve::classification::Classification::Uncertain(reason) => Err(reason),
+            },
         );
     }
 

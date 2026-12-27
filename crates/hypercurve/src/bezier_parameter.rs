@@ -635,7 +635,9 @@ impl BezierParameterPolynomial {
         }
     }
 
-    /// Returns the nonconstant monic GCD when the polynomials share roots.
+    /// Return the nonconstant monic common divisor of greatest degree.
+    /// Coprime inputs give `Ok(None)`. An unresolved strict proof, a
+    /// refused coefficient row or denied work blocks the construction.
     pub fn greatest_common_divisor(&self, other: &Self) -> crate::ExactCurveResult<Option<Self>> {
         self.greatest_common_divisor_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -655,13 +657,16 @@ impl BezierParameterPolynomial {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Self>>> {
-        let Some(coefficients) = policy.strict_predicate_pass(|| {
+        let proof = policy.strict_predicate_pass(|| {
             greatest_common_divisor_univariate_polynomials_exact(
                 &self.coefficients,
                 &other.coefficients,
             )
-        }) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+        });
+        let coefficients = match proof {
+            Ok(Some(row)) => row,
+            Ok(None) => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            Err(error) => return Ok(Classification::Uncertain(error.reason())),
         };
         Ok(Classification::Decided(
             (coefficients.len() > 1).then_some(Self { coefficients }),

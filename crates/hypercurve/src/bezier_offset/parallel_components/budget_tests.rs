@@ -1495,7 +1495,7 @@ fn selector_boundary_storage() {
 #[test]
 fn axis_division_storage_repeated_factor_sign() {
     use crate::bezier_offset::{matching_rows, refuse_matching_row};
-    use hypersolve::trivariate_arithmetic::AxisFactorError;
+    use hypersolve::PolynomialProofError;
     let source =
         TrivariatePolynomial::from_axis_polynomial(&[1, 3, 3, 1].map(Real::from), 0).unwrap();
     let split = || trivariate_repeated_cubic_axis_factorizations(&source, 0);
@@ -1504,7 +1504,7 @@ fn axis_division_storage_repeated_factor_sign() {
     });
     assert_eq!(
         refuse_matching_row::<(TrivariatePolynomial, TrivariatePolynomial), _>(1, pairs - 1, split),
-        Err(AxisFactorError::StorageUnavailable)
+        Err(PolynomialProofError::StorageUnavailable)
     );
     let parameter = BezierParameter2::Exact(r!(1 / 4));
     let sign = || {

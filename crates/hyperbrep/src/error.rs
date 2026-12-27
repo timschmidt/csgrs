@@ -492,6 +492,19 @@ impl std::error::Error for GeometryError {
     }
 }
 
+impl From<hypersolve::PolynomialProofError> for GeometryError {
+    /// Preserve a shared work receipt. A refused coefficient buffer
+    /// ends the construction with numeric exhaustion.
+    fn from(error: hypersolve::PolynomialProofError) -> Self {
+        match error {
+            hypersolve::PolynomialProofError::BudgetExceeded(receipt) => Self::WorkBudget(receipt),
+            hypersolve::PolynomialProofError::StorageUnavailable => {
+                Self::Numeric(Problem::Exhausted)
+            }
+        }
+    }
+}
+
 impl From<std::collections::TryReserveError> for GeometryError {
     /// Report an unavailable collection as numeric exhaustion. The solver
     /// can refuse a coefficient table or any of its rows. Neither failure

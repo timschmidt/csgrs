@@ -31,7 +31,7 @@ fn common_supports_keep_multiplicities_and_nonaxis_factors() {
             let found = bivariate_polynomial_gcd(&first, &second, Default::default()).unwrap();
             assert_eq!(found, common);
             for input in [&first, &second] {
-                assert!(hypersolve::divide_bivariate_polynomial_exact(input, &found).is_some());
+                assert!(input.exact_quotient(&found).is_decided());
             }
             assert_eq!(
                 bivariate_polynomial_gcd(&second, &first, Default::default()).unwrap(),

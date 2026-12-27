@@ -2,7 +2,7 @@
 //! bivariate, trivariate and quadrivariate parameter polynomials.
 
 use super::*;
-use hypersolve::trivariate_arithmetic::AxisFactorError;
+use hypersolve::PolynomialProofError;
 
 /// Test whether every stored coefficient signs as zero under the supplied policy.
 /// An empty tensor passes. An undecided coefficient prevents a zero result.
@@ -108,19 +108,21 @@ pub(super) fn trivariate_reduce_selected_root_relations(
 /// Removes separable univariate tensor content and returns its selected sign.
 /// An inconclusive factor sign leaves the multiplier unknown. A proved zero
 /// factor suffices immediately. No outer result means no content was removed
-/// or the division could not be constructed.
-pub(super) fn trivariate_strip_axis_contents(
-    polynomial: &TrivariatePolynomial,
+/// or the division could not be proved. Borrow the original until a
+/// quotient is needed. A refused row or sign budget discards every
+/// intermediate quotient and precludes fallback on the original tensor.
+pub(super) fn trivariate_strip_axis_contents<'a>(
+    polynomial: &'a TrivariatePolynomial,
     first: &BezierParameter2,
     second: &BezierParameter2,
     third: &BezierParameter2,
-) -> CurveResult<Option<(TrivariatePolynomial, Option<RealSign>)>> {
+) -> CurveResult<Option<(std::borrow::Cow<'a, TrivariatePolynomial>, Option<RealSign>)>> {
     let parameters = [first, second, third];
-    let mut reduced = polynomial.clone();
+    let mut reduced = std::borrow::Cow::Borrowed(polynomial);
     let mut factor_sign = Some(RealSign::Positive);
     let mut changed = false;
     for (axis, parameter) in parameters.into_iter().enumerate() {
-        let Some(content) = trivariate_axis_content(&reduced, axis) else {
+        let Some(content) = trivariate_axis_content(&reduced, axis)? else {
             continue;
         };
         changed = true;
@@ -131,12 +133,15 @@ pub(super) fn trivariate_strip_axis_contents(
             Classification::Decided(sign) => {
                 factor_sign = factor_sign.map(|accumulator| product_sign(accumulator, sign));
             }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(CurveError::UncertainFiniteCurveProjection { reason });
+            }
             Classification::Uncertain(_) => factor_sign = None,
         }
-        let Some(quotient) = trivariate_divide_axis_content(&reduced, axis, &content) else {
+        let Some(quotient) = trivariate_divide_axis_content(&reduced, axis, &content)? else {
             return Ok(None);
         };
-        reduced = quotient;
+        reduced = std::borrow::Cow::Owned(quotient);
     }
     Ok(changed.then_some((reduced, factor_sign)))
 }
@@ -421,9 +426,9 @@ pub(super) fn trivariate_affinely_related_parameter_sign(
 pub(super) fn trivariate_repeated_cubic_axis_factorizations(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Result<Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>, AxisFactorError> {
+) -> Result<Option<Vec<(TrivariatePolynomial, TrivariatePolynomial)>>, PolynomialProofError> {
     if let Some(exceeded) = hypersolve::work_budget::exhaustion() {
-        return Err(AxisFactorError::BudgetExceeded(exceeded));
+        return Err(PolynomialProofError::BudgetExceeded(exceeded));
     }
     let Some((raw, remaining)) = trivariate_repeated_cubic_factor_coefficients(polynomial, axis)?
     else {
@@ -459,7 +464,7 @@ pub(super) fn trivariate_repeated_cubic_axis_factorizations(
 fn trivariate_repeated_cubic_factor_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Result<Option<([BivariatePolynomial; 2], [usize; 2])>, AxisFactorError> {
+) -> Result<Option<([BivariatePolynomial; 2], [usize; 2])>, PolynomialProofError> {
     let Some((coefficients, remaining)) = trivariate_axis_bivariate_coefficients(polynomial, axis)?
     else {
         return Ok(None);
@@ -475,12 +480,12 @@ fn trivariate_repeated_cubic_factor_coefficients(
     }
 
     let product = |first: &BivariatePolynomial, second: &BivariatePolynomial| {
-        try_bivariate_multiply(first, second).ok_or(AxisFactorError::StorageUnavailable)
+        try_bivariate_multiply(first, second).ok_or(PolynomialProofError::StorageUnavailable)
     };
     let quadratic_square = product(&quadratic, &quadratic)?;
     let cubic_linear = product(&cubic, &linear)?;
     let Classification::Decided(copy) = crate::storage::copy_bivariate(&cubic_linear) else {
-        return Err(AxisFactorError::StorageUnavailable);
+        return Err(PolynomialProofError::StorageUnavailable);
     };
     let delta_zero = quadratic_square.difference(&bivariate_scale(copy, &Real::from(3_i8)))?;
     let Some(delta_support) = bivariate_exact_nonzero_metadata(&delta_zero) else {
@@ -1003,16 +1008,7 @@ pub(super) fn trivariate_bounded_factor_sign_with_budget(
         let factorizations = match factorizations {
             Ok(Some(factorizations)) => factorizations,
             Ok(None) => continue,
-            Err(AxisFactorError::StorageUnavailable) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::StorageUnavailable,
-                ));
-            }
-            Err(AxisFactorError::BudgetExceeded(_)) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
-            }
+            Err(error) => return Ok(Classification::Uncertain(error.reason())),
         };
         for (factor, quotient) in factorizations {
             let next_budget = remaining_splits.saturating_sub(1);
@@ -1353,7 +1349,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
             }
             let factor_source = stripped
                 .as_ref()
-                .map(|(primitive, _)| primitive)
+                .map(|(primitive, _)| primitive.as_ref())
                 .unwrap_or(symbolic);
             // A quadratic exact-square discriminant or a cubic repeated-root
             // invariant can propose a linear-axis factor. Split only after

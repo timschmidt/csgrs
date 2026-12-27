@@ -403,7 +403,8 @@ impl BezierParallel2 {
     /// Reuse an exact hodograph factorization across signed offsets of this source.
     /// A nonconstant common factor selects the forward or reversed primitive field at
     /// the interior sample. If monic GCD normalization is unavailable, try a certified
-    /// constant tangent direction. An unresolved factorization remains retryable.
+    /// constant tangent direction. A refused GCD or quotient row stops
+    /// the attempt before publishing a primitive tangent or trying a fallback.
     pub(super) fn source_oriented_regularized_tangent_field_at_interior(
         &self,
         interior: &Real,
@@ -414,7 +415,8 @@ impl BezierParallel2 {
             let Some(common_factor) = greatest_common_divisor_univariate_polynomials_exact(
                 &differential.tangent_x,
                 &differential.tangent_y,
-            ) else {
+            )?
+            else {
                 // Unavailable monic normalization does not prove absence of
                 // a common factor. Keep the independent exact rank-one
                 // fallback available and allow later queries to retry.
@@ -438,8 +440,8 @@ impl BezierParallel2 {
                 None
             } else {
                 let (Some(x), Some(y)) = (
-                    divide_univariate_polynomial_exact(&differential.tangent_x, &common_factor),
-                    divide_univariate_polynomial_exact(&differential.tangent_y, &common_factor),
+                    divide_univariate_polynomial_exact(&differential.tangent_x, &common_factor)?,
+                    divide_univariate_polynomial_exact(&differential.tangent_y, &common_factor)?,
                 ) else {
                     return Err(CurveError::Topology(
                         "source hodograph gcd did not divide both coordinates".into(),

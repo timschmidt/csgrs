@@ -420,10 +420,11 @@ impl BezierParallel2 {
         let Some(parameter_map_coefficients) = decided!(maps, Ok) else {
             return Ok(no_fast_path());
         };
-        let parameter_map_coefficients =
-            parameter_map_coefficients.map(|(numerator, denominator)| {
-                reduce_exact_rational_parameter_map(numerator, denominator)
-            });
+        let [(start_n, start_d), (end_n, end_d)] = parameter_map_coefficients;
+        let parameter_map_coefficients = [
+            reduce_exact_rational_parameter_map(start_n, start_d)?,
+            reduce_exact_rational_parameter_map(end_n, end_d)?,
+        ];
 
         let authored_conic: RationalBezier2 = conic.into();
         let rational_conic: RationalBezier2 = canonical_conic.into();

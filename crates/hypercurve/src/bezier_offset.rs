@@ -8068,7 +8068,8 @@ fn selected_parameter_simple_constraint(
 /// The proposal is accepted only after exact GCD construction, exact
 /// square-free reduction, and a STRICT singleton root count in the original
 /// isolating interval. Failure to find a smaller carrier is only a scheduling
-/// miss; the original parameter remains authoritative.
+/// miss. The original parameter remains authoritative. Unavailable
+/// GCD storage stops the attempt before square-free reduction.
 fn selected_parameter_reduced_by_constraint(
     parameter: &BezierParameter2,
     constraint: &[Real],
@@ -8077,7 +8078,7 @@ fn selected_parameter_reduced_by_constraint(
         return Ok(parameter.clone());
     };
     let original = parameter.polynomial().coefficients();
-    let Some(common) = greatest_common_divisor_univariate_polynomials_exact(original, constraint)
+    let Some(common) = greatest_common_divisor_univariate_polynomials_exact(original, constraint)?
     else {
         return Ok(BezierParameter2::Algebraic(parameter.clone()));
     };

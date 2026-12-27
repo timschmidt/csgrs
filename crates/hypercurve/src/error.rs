@@ -688,6 +688,21 @@ impl std::error::Error for CurveError {
     }
 }
 
+impl From<hypersolve::PolynomialProofError> for CurveError {
+    /// A refused row stops construction. A shared work denial blocks
+    /// the projection and keeps its receipt in the enclosing work scope.
+    fn from(error: hypersolve::PolynomialProofError) -> Self {
+        match error {
+            hypersolve::PolynomialProofError::BudgetExceeded(_) => {
+                Self::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted,
+                }
+            }
+            hypersolve::PolynomialProofError::StorageUnavailable => Self::StorageUnavailable,
+        }
+    }
+}
+
 impl From<std::collections::TryReserveError> for CurveError {
     /// A refused coefficient grid prevents construction. Keep it
     /// distinct from a geometric rejection or an undecided sign.

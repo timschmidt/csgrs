@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Exact polynomial proofs (2026-12-27)
+
+Handle `hypersolve::PolynomialProofError` wherever a factor search
+previously returned `trivariate_arithmetic::AxisFactorError`. Match
+`BudgetExceeded(receipt)` to retain the work denial and
+`StorageUnavailable` for a refused row. Use `reason()` at a
+classification boundary.
+
+`divide_univariate_polynomial_exact`,
+`greatest_common_divisor_univariate_polynomials_exact`,
+`trivariate_axis_content` and `trivariate_divide_axis_content` now
+return a result around the optional proof. Only `Ok(None)` permits
+a different proof strategy. A resource failure invalidates the
+attempt, including earlier deflations and completed tensor fibers.
+
+Replace `divide_bivariate_polynomial_exact(&p, &q)` with
+`p.exact_quotient(&q)`. Match the returned `Classification`.
+A predicate decline leaves divisibility open. Propagate work or
+storage refusals before trying any other strategy.
+
 ## Bilinear proposals and tensor lifts (2026-12-27)
 
 Handle `AxisFactorError` from `bivariate_bilinear_factorizations_bounded`
