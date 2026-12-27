@@ -59955,20 +59955,82 @@ Local evidence branch `rustdoc-exterior-20261226` at
 `docs/evidence/2026-12-26-exterior`
 (49 files, 138,336 bytes, digest `401230f918ec3af6c71892a50b2f3a180d3279e73922bcd373fb8efcb5d4755f`).
 
+## Known probe incidence (26 December 2026)
+
+**Reproduction.** On `0a6af665f`, the vertical probe from (8,−3)
+to (8,2) still completed when the first three-slot allocation for
+the known source derivative failed. The clockwise quadratic lens
+has upper chart (6+4t, 8t(1−t)) and lower chart (10−4t, −8t(1−t)).
+The probe ends at t=1/2 on the upper chart. At the same source
+parameter the lower chart crosses at (8,−2). P4, P6, P14–15,
+P17–20 and P35–37 apply.
+
+**Repair.** Distinguish an optional geometric proof from refused
+resources. Use the strict cross product of probe direction and
+source derivative, retaining the source parameter only for a simple
+root. The probe tables now reserve slots fallibly. Failure to
+allocate the contact or append it after residual discovery blocks
+the line and source pair. Check shared work before scheduling and
+before building the report.
+
+Both policies exercise six refused derivative rows, contact storage,
+the three probe tables and cancellation at the box. A retry in the
+same context certifies the two points with negative upper and
+positive lower crossing signs. A horizontal probe to the apex
+has a double root and returns one nontransverse contact. Empty
+boundaries check refusal, work denial and successful empty reports.
+The existing cubic test also retains multiple finite roots on one
+chart in either traversal.
+
+**Reading.** Reviewed probe setup and pair handoff in
+`crates/hypercurve/src/curve_region_boolean.rs`, the known endpoint
+branch in `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`
+and probe regressions in
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`.
+Checked how the boundary-side caller applies traversal reversal.
+The separate cross-operand endpoint discovery path, residual result
+vectors and internal scalar allocations need further review.
+
+**Documentation.** The default and all-feature Hypercurve private
+inventories found prose on 12,399 and 13,032 declarations and on
+13,447 and 14,142 with test helpers. Matched 3,154 and 3,256
+documented registrations to the corresponding executables. All 24
+source files absent from the default test view appeared with all
+features. Checked links on 6,887 Hypercurve and HyperBREP pages
+and inspected both probe methods in the private rendering. Removing
+the endpoint helper prose, the probe setup prose or the lens retry
+registration triggered diagnostics. Checked 2,320 private and 671
+public rendered derived methods.
+
+**Checks.** Passed 343 distinct all-feature units, 28 default cases,
+66 Hypercurve integration cases, 16 HyperBREP face charts, 13 doctests
+and ten inventory tests. Workspace formatting, stable all-target
+Clippy for both crates, WASI test compilation and warning-denied
+public and private Rustdoc passed. Cargo still reports unused
+`curvo` and `i_overlay` dependencies and three nightly tests warn
+about trait depth. Full CI was waived.
+
+Local evidence branch `rustdoc-probe-20261226` at
+`76d5af1e770cbdcb04c822ae4b53db999e217823` retains
+`docs/evidence/2026-12-26-probe`
+(50 files, 158,022 bytes, digest `21c066ff0a65b494adb39f3afa8e71c690514e756b879564925819a549096c0b`).
+
 ## Next work
 
-Follow [exterior winding seeds](#exterior-winding-seed-refusals-26-december-2026)
-into `intersect_algebraic_probe_carriers` in
-`crates/hypercurve/src/curve_region_boolean.rs`. Check the source
-derivative, sign, boxed contact, carrier and curve tables and
-candidate pairs for resource loss, including refusal and same-context
-retry at a known Bézier endpoint. Exercise the separate comparison
-and blocker-ordering paths at an exterior seed. Follow split actions
-into the reconstruction vectors. Exercise cold line fits on tied
-rays with an unresolved geometric certificate.
+Follow [known probe incidence](#known-probe-incidence-26-december-2026)
+into `regularized_fragment_decision_by_boundary_probe` and
+`regularized_algebraic_cusp_fragment_decision_by_probe` in
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`.
+Check crossing and winding storage, grouped endpoint roles,
+deltas and consumed flags under refusal and retry. Exercise the
+separate comparison and blocker-ordering paths at an exterior
+seed. Follow split actions into the reconstruction vectors.
+Exercise cold line fits on tied rays with an unresolved geometric
+certificate.
 Continue [circle tangency](#finite-endpoint-isolation-and-circle-tangency-26-december-2026)
-through the remaining vectors and endpoint append for linear Bézier,
-rational and circle pairs in `curve_region_boolean/pair_kernels.rs`,
+through the remaining vectors for linear Bézier, rational and circle
+pairs and the cross-operand owned contact append in
+`curve_region_boolean/pair_kernels.rs`,
 including geometric blocker lists and the circle/rational bounds check.
 Continue from the [worker receipt review](#boundary-intersections-and-worker-receipts-26-december-2026)
 when investigating compiler trait depth.

@@ -297,6 +297,62 @@ struct RegionCarrier {
 }
 
 impl RegionCarrier {
+    /// The caller constructed the probe end at this source parameter. A
+    /// nonzero strict cross product with the increasing source tangent
+    /// proves a simple root, independent of the loop's traversal direction.
+    /// Other charts, unavailable coordinates, tangency and undecided geometry
+    /// leave the entire intersection to discovery. Resource refusals stop it.
+    fn probe_endpoint_contact(
+        &self,
+        probe: &crate::BezierAlgebraicChord2,
+        parameter: &CurveParameter2,
+    ) -> ExactCurveResult<Option<Box<RegionPairContactEvidence>>> {
+        let CurveSupport2::Bezier(_) = &self.geometry else {
+            return Ok(None);
+        };
+        let Some(scalar) = parameter.as_bezier_parameter().and_then(|p| p.scalar()) else {
+            return Ok(None);
+        };
+        let Some(line) = probe.exact_line() else {
+            return Ok(None);
+        };
+        let operation = CurveOperation2::Boolean;
+        let Some(derivative) = ExactCurveError::decided_for(
+            operation,
+            self.family,
+            crate::policy::optional_coordinate_proof(
+                self.geometry.derivative_at(scalar, &CurveContext::STRICT),
+            ),
+        )?
+        else {
+            return Ok(None);
+        };
+        let (dx, dy) = line.delta();
+        let cross = dx * derivative.dy() - dy * derivative.dx();
+        let blocked = |reason| {
+            ExactCurveError::blocked_pair(operation, CurveFamily2::Line, self.family, reason)
+        };
+        let sign = match crate::policy::optional_predicate(crate::classify::classified_real_sign(
+            &cross,
+            &CurveContext::STRICT,
+        )) {
+            Classification::Decided(Some(sign @ (RealSign::Negative | RealSign::Positive))) => sign,
+            Classification::Decided(_) => return Ok(None),
+            Classification::Uncertain(reason) => return Err(blocked(reason)),
+        };
+        let contact = crate::storage::boxed(RegionPairContactEvidence::direct(
+            CurveParameter2::from_algebraic_chord(probe.end_parameter()),
+            parameter.clone(),
+            Some(probe.end().clone()),
+            true,
+            Some(sign),
+        ));
+        match crate::policy::classification_after_work(contact) {
+            Classification::Decided(contact) => Ok(Some(contact)),
+            Classification::Uncertain(reason) => Err(blocked(reason)),
+        }
+    }
+
     /// Borrow the unrefined support box. A geometric decline can be reused
     /// during this arrangement. A denied attempt leaves the cell available.
     fn coarse_bounds(&self, policy: &CurveContext) -> Classification<&Aabb2> {
@@ -2219,7 +2275,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Make the probe the first carrier and retain each boundary chart as a second-operand
     /// carrier. A strictly transverse Bézier endpoint can supply known incidence.
-    /// The report retains pair blockers and clips contacts to the finite charts.
+    /// Solve for residual contacts even when reusing that incidence. The
+    /// report retains pair blockers and clips contacts to the finite charts.
+    /// Failure to reserve the carrier, curve or candidate table blocks the
+    /// whole query, including a probe against an empty boundary.
     fn intersect_algebraic_probe_carriers(
         &self,
         probe: crate::BezierAlgebraicChord2,
@@ -2231,43 +2290,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
         if let Some(reason) = certified_successor_tests::INJECTED_PROBE_FAILURE.take() {
             return Err(self.blocked(0, reason));
         }
+        Self::check_reconstruction_work()?;
         let start = probe.start_parameter();
         let end = probe.end_parameter();
-        // The caller evaluated this source chart to construct the probe end.
-        // Retain that incidence; a strict transverse derivative makes it a
-        // simple factor, so replay can solve the residual contacts separately.
-        let mut endpoint_incidence_contact = endpoint_incidence.and_then(|(index, parameter)| {
-            let carrier = boundary_carriers.get(index)?;
-            let CurveSupport2::Bezier(_) = &carrier.geometry else {
-                return None;
-            };
-            let scalar = parameter.as_bezier_parameter()?.scalar()?;
-            let line = probe.exact_line()?;
-            let Classification::Decided(derivative) = carrier
-                .geometry
-                .derivative_at(scalar, &CurveContext::STRICT)
-                .ok()?
-            else {
-                return None;
-            };
-            let (dx, dy) = line.delta();
-            let cross = dx * derivative.dy() - dy * derivative.dx();
-            let sign = real_sign(&cross, &CurveContext::STRICT)?;
-            if sign == RealSign::Zero {
-                return None;
-            }
-            Some((
-                index + 1,
-                Box::new(RegionPairContactEvidence::direct(
-                    CurveParameter2::from_algebraic_chord(end.clone()),
-                    parameter.clone(),
-                    Some(probe.end().clone()),
-                    true,
-                    Some(sign),
-                )),
-            ))
-        });
-        let mut carriers = Vec::with_capacity(boundary_carriers.len().saturating_add(1));
+        let mut known_contact = if let Some((index, parameter)) = endpoint_incidence
+            && let Some(carrier) = boundary_carriers.get(index)
+        {
+            carrier.probe_endpoint_contact(&probe, parameter)?
+        } else {
+            None
+        };
+        let mut carriers = boolean_workspace(boundary_carriers.len().saturating_add(1))?;
         carriers.push(RegionCarrier {
             operand: CurveRegionBooleanOperand2::First,
             loop_index: 0,
@@ -2291,10 +2324,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // Chord-specific kernels consume the probe directly. A retained
         // polynomial boundary uses the common context and fills both slots
         // on demand, reusing the probe across subsequent polynomial pairs.
-        let mut curves = vec![None; carriers.len()];
-        let mut pairs = Vec::with_capacity(boundary_carriers.len());
+        let mut curves = boolean_workspace(carriers.len())?;
+        curves.resize_with(carriers.len(), || None);
+        let mut pairs = boolean_workspace(boundary_carriers.len())?;
         let mut intersection_cache = CurveIntersectionBatchCache::default();
         for second_carrier_index in 1..carriers.len() {
+            Self::check_reconstruction_work()?;
             if let Some(mut pair) = build_candidate_carrier_pair(
                 &carriers,
                 &mut curves,
@@ -2303,21 +2338,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 &self.data.policy,
                 &mut intersection_cache,
             )? {
-                if let Some((index, _)) = &endpoint_incidence_contact
-                    && *index == second_carrier_index
+                if endpoint_incidence.is_some_and(|(index, _)| index == second_carrier_index - 1)
                     && let RegionCarrierPairContext::AlgebraicChordPair { endpoint_contact } =
                         &mut pair.context
                 {
-                    *endpoint_contact = Some(
-                        endpoint_incidence_contact
-                            .take()
-                            .expect("the matching probe incidence is present")
-                            .1,
-                    );
+                    *endpoint_contact = known_contact.take();
                 }
                 pairs.push(pair);
             }
         }
+        Self::check_reconstruction_work()?;
         CurveRegionBooleanContext {
             data: CurveRegionBooleanContextData {
                 first: boundary_region,
@@ -4084,7 +4114,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
     }
 
-    /// Respect the shared scope before changing a loop or publishing its
+    /// Respect the shared scope before probing a loop or publishing its
     /// replacement. The refusal may come from a different input carrier.
     fn check_reconstruction_work() -> ExactCurveResult<()> {
         match crate::policy::decided_after_work(()) {

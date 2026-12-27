@@ -4006,7 +4006,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             None,
                             Some(parameter),
                         )? {
-                            result.contacts.push((**contact).clone());
+                            let appended =
+                                crate::storage::push(&mut result.contacts, (**contact).clone());
+                            if let Classification::Uncertain(reason) =
+                                crate::policy::classification_after_work(appended)
+                            {
+                                return Err(self.blocked_pair(pair, reason));
+                            }
                             return Ok(result);
                         }
                     }

@@ -11034,3 +11034,153 @@ fn nested_parallel_overlap_refusal_and_retry() {
         assert_eq!(seen, [true, true]);
     }
 }
+
+/// At t=1/2 the two parabolas meet the vertical probe at (8,±2).
+/// The upper contact is a known endpoint and the lower one still needs
+/// discovery. Refusing the derivative must not drop endpoint evidence.
+#[test]
+fn boundary_probe_endpoint_storage_retry() {
+    let operation = CurveOperation2::Boolean;
+    let reason = UncertaintyReason::StorageUnavailable;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let lens = crate::region_pipeline_tests::quadratic_lens_path(6, 10, 4);
+        let raw = CurveRegion2::try_from_boundary_paths_raw(&[lens], &policy).unwrap();
+        let context = CurveRegionBooleanContext::try_new_unary(&raw, &policy).unwrap();
+        let endpoint = CurvePoint2::from(pt!(8, 2));
+        let probe = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(8, -3).into(), endpoint.clone(), &policy)
+                .unwrap(),
+        );
+        let half = carrier_parameter(BezierParameter2::Exact(
+            (Real::one() / Real::from(2)).unwrap(),
+        ));
+        let query = || context.intersect_algebraic_probe_boundary(probe.clone(), Some((0, &half)));
+        let family = CurveFamily2::QuadraticBezier;
+        let blocked =
+            |reason| ExactCurveError::blocked_pair(operation, CurveFamily2::Line, family, reason);
+        // Three control rows followed by the three homogeneous power rows.
+        for skip in 0..6 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(3, skip, query).unwrap_err(),
+                ExactCurveError::blocked(operation, family, reason),
+                "derivative row {skip}"
+            );
+        }
+        // The endpoint box, then its insertion after residual discovery.
+        for skip in 0..2 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, skip, query).unwrap_err(),
+                blocked(reason),
+                "contact {skip}"
+            );
+        }
+        // Carrier and lazy curve slots include the probe. Pairs exclude it.
+        for (len, skip) in [(3, 6), (3, 7), (2, 0)] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(len, skip, query).unwrap_err(),
+                ExactCurveError::blocked_unattributed(operation, reason),
+                "table length {len}, row {skip}"
+            );
+        }
+        let token = crate::CancellationToken::new();
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let result = crate::storage::interrupt_workspace(1, 0, Some(token.clone()), query);
+                assert_eq!(
+                    result.unwrap_err(),
+                    blocked(UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let outcome = crate::policy::resolve_certified_operation(&policy, |_| query()).unwrap();
+        assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
+        let report = outcome.value;
+        assert!(report.is_complete());
+        assert!(report.overlaps().is_empty());
+        assert_eq!(report.contacts().len(), 2);
+        for (index, positive) in [(0, false), (1, true)] {
+            let contact = report
+                .contacts()
+                .iter()
+                .find(|c| c.second().fragment_index() == index)
+                .unwrap();
+            assert_eq!(
+                contact.second_parameter().same_value(&half, &policy),
+                Ok(Classification::Decided(true))
+            );
+            assert!(contact.is_certified_transverse());
+            assert_eq!(contact.evidence.tangent_cross_is_positive(), Some(positive));
+            if index == 0 {
+                assert_eq!(
+                    contact.first_parameter(),
+                    &CurveParameter2::from_algebraic_chord(probe.end_parameter())
+                );
+                assert_eq!(contact.point(), Some(&endpoint));
+            } else {
+                assert_eq!(contact.point(), Some(&CurvePoint2::from(pt!(8, -2))));
+            }
+        }
+
+        // Horizontal at the apex gives a double root. Reusing the endpoint
+        // as a simple crossing would invent a winding change.
+        let tangent = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(5, 2).into(), endpoint, &policy).unwrap(),
+        );
+        assert!(
+            context.data.carriers[0]
+                .probe_endpoint_contact(&tangent, &half)
+                .unwrap()
+                .is_none()
+        );
+        let report = context
+            .intersect_algebraic_probe_boundary(tangent, Some((0, &half)))
+            .unwrap();
+        assert!(report.is_complete());
+        assert!(report.overlaps().is_empty());
+        assert_eq!(report.contacts().len(), 1);
+        assert!(!report.contacts()[0].is_certified_transverse());
+    }
+}
+
+/// A query with an empty boundary still needs a probe chart and must
+/// observe a denied work scope before publishing an empty report.
+#[test]
+fn boundary_probe_empty_requires_work() {
+    let square = square_region(0, 0, 2, 2);
+    let policy = CurveContext::STRICT;
+    let context = CurveRegionBooleanContext::try_new_unary(&square, &policy).unwrap();
+    let empty = CurveRegion2::empty();
+    let probe = decided(
+        crate::BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(1, 0).into(), &policy).unwrap(),
+    );
+    let query = || context.intersect_algebraic_probe_carriers(probe.clone(), &empty, &[], None);
+    for (len, skip) in [(1, 0), (1, 1), (0, 0)] {
+        assert_eq!(
+            crate::storage::with_refused_workspace(len, skip, query).unwrap_err(),
+            ExactCurveError::blocked_unattributed(
+                CurveOperation2::Boolean,
+                UncertaintyReason::StorageUnavailable
+            )
+        );
+    }
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            query().unwrap_err(),
+            ExactCurveError::blocked_unattributed(
+                CurveOperation2::Boolean,
+                UncertaintyReason::BudgetExhausted
+            )
+        )
+    });
+    let report = query().unwrap();
+    assert!(report.is_complete());
+    assert!(report.contacts().is_empty());
+    assert!(report.overlaps().is_empty());
+}
