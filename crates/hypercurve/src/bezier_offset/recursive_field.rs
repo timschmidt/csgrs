@@ -4157,15 +4157,14 @@ impl BezierRecursiveProjectiveParameter2 {
     /// Signs a polynomial at this retained root after embedding foreign
     /// coefficients into a compatible recursive tower.
     ///
-    /// A locally isolated polynomial root must remain correlated with its
-    /// defining coefficient field.  Promoting that root to an independent
-    /// dense axis discards precisely the relation needed by small tangent and
-    /// incidence determinants.  When the query coefficients live in an
-    /// ancestor, descendant, or divergent branch of the same recursive base,
-    /// replay the defining polynomial in the joined field and reuse the same
-    /// isolating bracket instead. A foreign base can replay when all its selected
-    /// sources occur in the root's base. A missing source leaves that path
-    /// unsupported. Formula parameters use a separate equivalent-tower check.
+    /// For polynomial roots, try ancestor lifts and existing radical
+    /// correspondences first. If the query needs additional selected axes,
+    /// transport both coefficient rows over their union. The original
+    /// isolator, endpoint signs and positive normalization select the same
+    /// root in the enlarged coefficient field. No independent axis for
+    /// the root is introduced. Refused work or row storage stops replay.
+    /// Formula parameters require a compatible tower. A mixed query row
+    /// without a common coefficient field can still be unsupported.
     pub(super) fn recursive_polynomial_sign_joined(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -4317,7 +4316,32 @@ impl BezierRecursiveProjectiveParameter2 {
                     })
                     .collect::<Option<Vec<_>>>()
                 else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                    // At least one query axis is absent. Let the selected-field
+                    // join transport both towers, including their speed radicals.
+                    use crate::selected_field as field;
+                    let (defining, query) = decided!(
+                        field::finish(|| {
+                            let root = field::Field::from_recursive(authority.field.clone());
+                            let foreign = field::Field::from_recursive(coefficient_field);
+                            let join = field::decided(root.joined_with(&foreign, policy)?)?;
+                            let embed = |row: &[RecursiveQuadraticValue]| {
+                                field::decided(crate::storage::collect_exact(
+                                    row.iter()
+                                        .map(|coefficient| join.embed_recursive(coefficient)),
+                                )?)
+                            };
+                            Ok((embed(&authority.coefficients)?, embed(coefficients)?))
+                        })?,
+                        Ok
+                    );
+                    #[cfg(feature = "dispatch-trace")]
+                    hyperreal::dispatch_trace::record(
+                        "hypercurve",
+                        "recursive-polynomial-sign",
+                        "joined-source-rows",
+                    );
+                    // The query was checked nonempty before choosing its field.
+                    return sign_in_field(query[0].field(), defining, query);
                 };
                 let (joined, embedding) = match recursive_embed_foreign_field(
                     &coefficient_field,

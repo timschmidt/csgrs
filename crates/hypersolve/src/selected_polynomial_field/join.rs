@@ -306,6 +306,44 @@ impl SelectedPolynomialJoin {
         &self.field
     }
 
+    /// Transport a native coefficient from either operand or a native ancestor.
+    ///
+    /// The image belongs to the common recursive quadratic field beneath any
+    /// polynomial extensions. This keeps coefficient rows usable by native
+    /// polynomial predicates without introducing a denominator or selecting
+    /// the polynomial root again. The maps preserve the original source axes
+    /// and the selected nonnegative square roots.
+    ///
+    /// An unrelated field gives [`SelectedPolynomialArithmeticError::IncompatibleField`].
+    /// A missing arithmetic image gives [`SelectedPolynomialArithmeticError::ConstructionUnavailable`].
+    pub fn embed_recursive(
+        &self,
+        value: &RecursiveQuadraticValue,
+    ) -> ArithmeticResult<RecursiveQuadraticValue> {
+        let mut field = &self.field;
+        let target = loop {
+            match field.0.as_ref() {
+                FieldData::Recursive(native) => break native,
+                FieldData::Extension { parent, .. } => field = parent,
+            }
+        };
+        if recursive_ancestor(target, &value.field()) {
+            return unavailable(target.lift(value));
+        }
+        unavailable(self.native_embedding(value)?.value(value))
+    }
+
+    /// Select the recorded transport for a coefficient outside the target's ancestry.
+    fn native_embedding(
+        &self,
+        value: &RecursiveQuadraticValue,
+    ) -> ArithmeticResult<&NativeEmbedding> {
+        self.native
+            .iter()
+            .find(|map| recursive_ancestor(&map.source, &value.field()))
+            .ok_or(SelectedPolynomialArithmeticError::IncompatibleField)
+    }
+
     /// Transports a value from either input or an ancestor through the retained
     /// generator correspondences. Original finite-denominator proofs are
     /// preserved by these exact real-field embeddings; they are not inferred
@@ -341,11 +379,7 @@ impl SelectedPolynomialJoin {
         }
         let mapped = match &value.0.coordinates {
             Coordinates::Recursive(scalar) => {
-                let embedding = self
-                    .native
-                    .iter()
-                    .find(|map| recursive_ancestor(&map.source, &scalar.numerator.field()))
-                    .ok_or(SelectedPolynomialArithmeticError::IncompatibleField)?;
+                let embedding = self.native_embedding(&scalar.numerator)?;
                 let numerator = self
                     .field
                     .import_recursive(&unavailable(embedding.value(&scalar.numerator))?)?;

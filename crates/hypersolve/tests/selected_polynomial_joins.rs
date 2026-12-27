@@ -182,6 +182,13 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
     .unwrap();
     let a_native = first_native.retained_root_value(&cube_root_two()).unwrap();
     let first = SelectedPolynomialField::from_recursive(first_native);
+    let retained = decided(first.joined_with(&first, &TestContext::strict()).unwrap());
+    assert!(
+        retained
+            .embed_recursive(&a_native)
+            .unwrap()
+            .shares_storage(&a_native)
+    );
     let a = first.import_recursive(&a_native).unwrap();
     let b = root(&first, &a, 3);
 
@@ -204,6 +211,36 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
     let s = second.import_recursive(&s_native).unwrap();
     let c = root(&second, &r, 3);
     let join = decided(b.joined_with(&c, &TestContext::strict()).unwrap());
+    // Direct coefficient transport stays below both polynomial generators.
+    // It must preserve the two native selections and the positive radical.
+    let native_a = join.embed_recursive(&a_native).unwrap();
+    let native_s = join.embed_recursive(&s_native).unwrap();
+    let native_r = join.embed_recursive(&r_native).unwrap();
+    let native = native_a.field();
+    assert!(native_s.field().same_field(&native));
+    assert!(native_r.field().same_field(&native));
+    for value in [&native_a, &native_s, &native_r] {
+        assert_sign(value.sign(&TestContext::strict()), RealSign::Positive);
+    }
+    let check = |value: &hypersolve::recursive_quadratic_field::RecursiveQuadraticValue, n: i64| {
+        assert_sign(
+            value
+                .subtract(&native.constant(real(n)).unwrap())
+                .unwrap()
+                .sign(&TestContext::strict()),
+            RealSign::Zero,
+        );
+    };
+    check(&native_a.square().unwrap().multiply(&native_a).unwrap(), 2);
+    check(&native_s.square().unwrap(), 2);
+    check(&native_r.square().unwrap().subtract(&native_s).unwrap(), 1);
+    let unrelated = RecursiveQuadraticField::base(
+        Vec::new(),
+        constant_tensor(0, real(1)),
+        constant_tensor(0, real(1)),
+    )
+    .unwrap();
+    assert!(matches!(join.embed_recursive(&unrelated.constant(real(1)).unwrap()), Err(hypersolve::selected_polynomial_field::SelectedPolynomialArithmeticError::IncompatibleField)));
     let x = join.embed(&b.generator().unwrap()).unwrap();
     let y = join.embed(&c.generator().unwrap()).unwrap();
     let mapped_s = join.embed(&s).unwrap();

@@ -524,13 +524,15 @@ impl BezierAnalyticParallelPoint2 {
     /// field replay precedes deep independent interval refinement.
     /// A terminal on-line decision requires an admitted finite source,
     /// a regular displaced frame and an enclosure containing zero.
-    /// Missing evidence makes this optional proof decline.
+    /// Missing geometric evidence permits another proof. Work and storage
+    /// refusals stop the query before fallback or an approximate terminal.
     pub(in crate::bezier_offset) fn retained_parameter_oriented_side_to_chord(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Option<crate::classify::LineSide>> {
-        if !self.consume_policy(policy).is_decided()
+        use crate::policy::{optional_specialization, require_projection};
+        if !admit_optional_projection(self.consume_policy(policy))?
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
@@ -547,8 +549,8 @@ impl BezierAnalyticParallelPoint2 {
         }
         if let Some(direction) = chord.certified_axis_direction() {
             let point = CurvePoint2::from(self.clone());
-            if let Some(Classification::Decided(side)) =
-                chord.axis_oriented_side(&point, direction, policy)
+            if let Some(side) = chord.axis_oriented_side(&point, direction, policy)
+                && let Some(side) = require_projection(optional_predicate(side))?
             {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
@@ -606,16 +608,15 @@ impl BezierAnalyticParallelPoint2 {
                         "monotone shared endpoint displacement query-end={query_at_end} authored-end={authored_at_end} order={displacement_order:?}"
                     );
                 }
-                let displacement_sign = match displacement_order {
-                    Classification::Decided(std::cmp::Ordering::Equal) => {
-                        return Ok(Some(crate::classify::LineSide::On));
-                    }
-                    Classification::Decided(std::cmp::Ordering::Less) => Some(RealSign::Negative),
-                    Classification::Decided(std::cmp::Ordering::Greater) => {
-                        Some(RealSign::Positive)
-                    }
-                    Classification::Uncertain(_) => None,
-                };
+                let displacement_sign =
+                    match require_projection(optional_predicate(displacement_order))? {
+                        Some(std::cmp::Ordering::Equal) => {
+                            return Ok(Some(crate::classify::LineSide::On));
+                        }
+                        Some(std::cmp::Ordering::Less) => Some(RealSign::Negative),
+                        Some(std::cmp::Ordering::Greater) => Some(RealSign::Positive),
+                        None => None,
+                    };
                 if let Some(displacement_sign) = displacement_sign {
                     let query_other = if query_at_end {
                         query.start()
@@ -655,7 +656,7 @@ impl BezierAnalyticParallelPoint2 {
                     if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
                         eprintln!("monotone shared endpoint cross={cross:?}");
                     }
-                    if let Classification::Decided(cross) = cross {
+                    if let Some(cross) = require_projection(optional_predicate(cross))? {
                         let mut side = crate::classify::LineSide::from_real_sign(product_sign(
                             cross,
                             displacement_sign,
@@ -679,16 +680,18 @@ impl BezierAnalyticParallelPoint2 {
             }
         }
         let support = chord.retained_support();
-        let system = match policy.strict_predicate_pass(|| {
-            support.recursive_projective_parallel_system_with_frame(
-                &self.data.parallel,
-                self.data.frame_tangent.as_deref(),
-                false,
-                policy,
-            )
-        })? {
-            Classification::Decided(Some(system)) => system,
-            Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
+        let Some(system) = require_projection(optional_specialization(
+            policy.strict_predicate_pass(|| {
+                support.recursive_projective_parallel_system_with_frame(
+                    &self.data.parallel,
+                    self.data.frame_tangent.as_deref(),
+                    false,
+                    policy,
+                )
+            })?,
+        ))?
+        else {
+            return Ok(None);
         };
         let to_side = |mut sign, _lane: &'static str| {
             if chord.retained_support_orientation_is_reversed() {
@@ -699,19 +702,17 @@ impl BezierAnalyticParallelPoint2 {
             crate::classify::LineSide::from_real_sign(sign)
         };
         if let BezierAnalyticParallelPointParameter2::Bezier(parameter) = &self.data.parameter {
-            let evaluation = match policy
-                .strict_predicate_pass(|| system.candidate_evaluation(parameter, policy))?
-            {
-                Classification::Decided(Some(evaluation)) => evaluation,
-                Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
+            let Some(evaluation) = require_projection(optional_specialization(
+                policy.strict_predicate_pass(|| system.candidate_evaluation(parameter, policy))?,
+            ))?
+            else {
+                return Ok(None);
             };
-            let sign = match policy.strict_predicate_pass(|| {
-                system.expression_sign(&system.incidence, &evaluation, policy)
-            })? {
-                Classification::Decided(sign) => sign,
-                Classification::Uncertain(_) => return Ok(None),
-            };
-            return Ok(Some(to_side(sign, "retained-bezier-incidence-sign")));
+            let sign =
+                require_projection(optional_predicate(policy.strict_predicate_pass(|| {
+                    system.expression_sign(&system.incidence, &evaluation, policy)
+                })?))?;
+            return Ok(sign.map(|sign| to_side(sign, "retained-bezier-incidence-sign")));
         }
         let BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) =
             &self.data.parameter
@@ -727,27 +728,22 @@ impl BezierAnalyticParallelPoint2 {
         let mut refined = parameter.clone();
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if refinement_steps == 16 {
-                match classification_after_work(policy.bounded_exact_predicate_pass(native_side)?) {
-                    Classification::Decided(sign) => {
-                        return Ok(Some(to_side(sign, "retained-recursive-incidence-sign")));
-                    }
-                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                        return Ok(None);
-                    }
-                    Classification::Uncertain(_) => {}
+                if let Some(sign) = require_projection(optional_predicate(
+                    policy.bounded_exact_predicate_pass(native_side)?,
+                ))? {
+                    return Ok(Some(to_side(sign, "retained-recursive-incidence-sign")));
                 }
                 if policy.has_bounded_exact_predicate_budget() {
                     return Ok(None);
                 }
             }
-            refined =
-                match policy.strict_predicate_pass(|| refined.refined(refinement_steps, policy))? {
-                    Classification::Decided(parameter) => parameter,
-                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                        return Ok(None);
-                    }
-                    Classification::Uncertain(_) => continue,
-                };
+            let Some(next) = require_projection(optional_predicate(
+                policy.strict_predicate_pass(|| refined.refined(refinement_steps, policy))?,
+            ))?
+            else {
+                continue;
+            };
+            refined = next;
             let parameter_interval = RealInterval {
                 lower: refined.data.lower.clone(),
                 upper: refined.data.upper.clone(),
@@ -763,17 +759,13 @@ impl BezierAnalyticParallelPoint2 {
                 }
                 Classification::Decided(None) => terminal_overlap = refinement_steps == 512,
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Ok(None);
+                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
                 }
                 Classification::Uncertain(_) => {}
             }
         }
-        match classification_after_work(native_side()?) {
-            Classification::Decided(sign) => {
-                return Ok(Some(to_side(sign, "retained-recursive-incidence-sign")));
-            }
-            Classification::Uncertain(reason) if reason.is_resource_failure() => return Ok(None),
-            Classification::Uncertain(_) => {}
+        if let Some(sign) = require_projection(optional_predicate(native_side()?))? {
+            return Ok(Some(to_side(sign, "retained-recursive-incidence-sign")));
         }
         if terminal_overlap && policy.permits_approximate_512() {
             policy.observe_approximate_512();

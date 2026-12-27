@@ -1208,18 +1208,18 @@ chamfered case took 631 s against 559 s for the local test, and each of the
 nine equalities took 62–82 s either way. The local root's promotion itself
 took 0.13 s; the native comparison with the degree-192 root is the cost.
 
-**Not kept: two-sided coefficient-field joins (H09).** The internal
-regression reproduces: `t^2 = 2 + alpha` over a field with only
-`alpha = +sqrt 2`, queried over an independent field that adjoins
-`beta = +sqrt 3`, returns `Unsupported`, in both source orders, with no
-fallback inside `recursive_polynomial_sign_joined`. A join over the union of
-both source tuples, factored from `recursive_merge_projective_point_fields`,
-decides all of its queries in a bounded pass without promotion. In the traced
-release suite, before and after the certificate, and in the four open-path
-workflows, the only queries that reached that case came from the new
-regression, so the join and the refactor were removed. The regression stays
-as the ignored test
-`recursive_polynomial_root_signs_queries_over_an_independent_source`.
+**Original two-sided coefficient-field experiment (H09).** The query
+at `t² = 2 + √2` returned `Unsupported` when the query field also
+contained an independently selected `√3`, in both source orders.
+Factoring a union from `recursive_merge_projective_point_fields` decided
+all queries in a bounded pass without promotion. The traced release suite
+before and after the certificate and the four open-path workflows reached
+the case only from the regression. The experiment was removed.
+
+The [December review](../../docs/research/rustdoc-audit.md#independent-coefficient-fields-27-december-2026)
+enabled `recursive_polynomial_root_signs_queries_over_an_independent_source`
+as an ordinary test and measured a separate selected-field implementation
+on prepared cubic incidence. The workflow timings below predate that change.
 
 The historical workflows at `916e1e5f41`, same host and limit:
 

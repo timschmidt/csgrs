@@ -27026,16 +27026,10 @@ fn monotone_contact_order_distinguishes_a_root_just_outside_the_bracket() {
     );
 }
 
-/// A retained polynomial root `t` with `t^2 = 2 + alpha`, `alpha = +sqrt 2`,
-/// whose field knows only `alpha`, should sign queries over an independently
-/// built field that also adjoins `beta = +sqrt 3`, in either source order,
-/// by replaying its defining relation and isolating bracket over the union
-/// of both selected sources. `recursive_polynomial_sign_joined` returns
-/// `Unsupported` when a query source is absent from the root's base. No
-/// supported operation in the test suite or the open-path workflows reaches
-/// that case, so the join is not implemented; see `FUTURE_WORK.md`.
+/// Sign queries at the positive root of t² = 2 + √2 with √3 introduced
+/// in either source order or in a disjoint field. A multiple of the
+/// defining relation must still vanish without global projection.
 #[test]
-#[ignore = "open: a query source absent from a retained root's base is not joined"]
 fn recursive_polynomial_root_signs_queries_over_an_independent_source() {
     // alpha = 2 sqrt(1/2) and beta = 2 sqrt(3/4) are selected unit roots.
     let alpha_source = selected_square_root_source(r!(1 / 2));
@@ -62587,6 +62581,8 @@ mod cusp_contact;
 mod lazy_endpoint;
 
 mod overlap_replay;
+
+mod independent_sources;
 
 mod parallel_point;
 

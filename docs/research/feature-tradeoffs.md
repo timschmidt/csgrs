@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Independent coefficient fields (27 December 2026)
+
+**Keep the selected-field join for missing source axes.** The
+[incidence and order regressions](rustdoc-audit.md#independent-coefficient-fields-27-december-2026)
+need both sets of coefficient relations. The previous successful chord
+control kept its complete dispatch trace. For 48 certified signs on
+prepared cubic frames, the debug probe measured 17.94–24.38 ms per sign
+(median 22.31 ms), 21,749–24,995 allocation or reallocation requests
+and 1,296,176–1,484,664 requested bytes on the test thread. The solver
+charged 128–264 refinements and zero promotions. These totals exclude
+setup and intersection. The parent declined this sign, so there is no
+completed time comparison. Measure peak storage, linked size and growth
+with more axes before extending the join to formula roots.
+
 ### Native Bézier refinement (27 December 2026)
 
 **Keep the explicit outcome and retryable base cache.** The

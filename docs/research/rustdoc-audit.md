@@ -63240,6 +63240,88 @@ Local evidence branch `rustdoc-parameter-refinement-20261227` at
 `docs/evidence/2026-12-27-parameter-refinement`
 (88 files, 672,645 bytes, digest `6c6493c53e743ab5407c3aaef3a55136f3be66b59eab6db2ad3223475694db76`).
 
+## Independent coefficient fields (27 December 2026)
+
+At `dd0d9eca753833a05b36840e9072e6a0d8c78a46` the ignored H09
+regression reported `Uncertain(Unsupported)` for a zero sign at the
+positive root of `t² = 2 + √2`. A query with an independent `√3`
+coefficient needs the original defining relation. The prepared cubic
+incidence predicate also reported `Unsupported`. A separate cold bounded
+attempt declined during frame preparation. The regression prepares the
+frame in a full pass and then bounds the sign query. Cold bounded frame
+construction remains a separate limitation.
+
+**Manual review.** P4, P6, P9–P11, P14, P17–P20, P35–P37 and P39
+apply to proof reuse, sign and order, retained contact and resource
+handling. Reviewed the following files and portions.
+
+- All of `crates/hypersolve/src/selected_polynomial_field/join.rs` and
+  `crates/hypersolve/tests/selected_polynomial_joins.rs`. The public
+  `SelectedPolynomialJoin::embed_recursive` uses an ancestor lift or the
+  stored native map beneath the polynomial generators. The solver test
+  checks shared storage on retention, positive images with the original
+  cube and square relations, and rejection of an unrelated field.
+- In `crates/hypercurve/src/bezier_offset/recursive_field.rs`, followed
+  `recursive_polynomial_sign_joined` through the lifts, tower maps and
+  polynomial sign replay. Only an absent query axis takes the new path.
+  Both rows enter the same field. Positive normalization and exact
+  transport keep the bracket, endpoint signs and selected root valid.
+  Formula parameters still require compatible towers. Coefficients from
+  different fields within one query row can still be unsupported.
+- In `crates/hypercurve/src/bezier_offset/parallel/point.rs`, reviewed
+  the retained chord side predicate. With the new join and the original
+  side consumer, refusal of a four-element row failed to surface as
+  `StorageUnavailable`. The consumer now propagates work and storage
+  failures through `UncertainFiniteCurveProjection`. Missing geometric
+  evidence can still let another proof run.
+- In `crates/hypercurve/src/bezier_offset/conversion_tests.rs`, enabled
+  the original independent-source regression. Reviewed all of
+  `crates/hypercurve/src/bezier_offset/conversion_tests/independent_sources.rs`.
+  After dropping local handles, compare two selections of the same root
+  in both directions and after refinement. Exercise refusal and cancellation
+  at each row, retry and count the successful join. For positive
+  `α³ = 1/2` and `β³ = 1/3`, the chord from `(α,0)` to `(β,1)`
+  meets `(t³,0)` at `t⁹ = 1/2`. Restrict to `[1/2,1]`, reverse the
+  chord and check one final-endpoint contact, both parameters and tangent
+  signs. Both policies certify the side for zero and ±2⁻⁶⁰⁰ horizontal
+  shifts with weights 1 and −2. The checks also guard against projection.
+
+The [tradeoff record](feature-tradeoffs.md#independent-coefficient-fields-27-december-2026)
+covers 48 completed prepared signs and an unchanged dispatch trace on
+the previous successful chord case. The historical H09 experiment
+remains a separate control. Source union, tower paths, origin sets,
+embedding maps, memo tables and shared owners still contain infallible
+allocations. The two checked row reservations alone cannot bound total
+work or memory.
+
+**Focused checks.** Passed 141 solver integration tests, 11 debug and
+310 release curve tests, 21 release path tests and 52 doctests. Rust
+1.95 defaults and all-feature WASI each passed 6 solver, 44 curve and
+10 path tests. Formatting, all-target all-feature Clippy with warnings
+denied for those three crates and downstream checks of Hyperpath,
+Hyperbrep and csgrs passed. The root manifest still warned about unused
+`csgrs-wasm-docs` and `doc-image-embed`. Full CI was waived.
+
+**Automated coverage.** All-feature public and private nightly Rustdoc,
+private JSON, link, field, derived method and crate checks passed for
+Hypersolve, Hypercurve and Hyperpath. The inventories counted 6,954,
+13,059 and 3,437 documented declarations respectively. Checked public
+visibility of the new method and private visibility of its map lookup.
+Expanded solver join, curve and path tests matched libtest with docs
+for 6/3,359/21 on stable, 6/3,263/21 on 1.95 and 6/3,354/21 on WASI.
+Removing each of four test comments independently exposed just that gap.
+The repository scan found literal docs on 100,888 of 102,668 declarations
+and all 1,253 block locals. It resolved the rest to 1,777 inner module
+comments and three README inclusions. Passed 11 registration, 13 interval
+and 99 repository checks. Refreshed 65 lexical interval rows in three
+owners without replacing unrelated history. Inventories do not establish
+semantic coverage of the remaining files and configurations.
+
+Local evidence branch `rustdoc-independent-query-20261227` at
+`fbc1e83e2b355838865698585ac799d90681514d` retains
+`docs/evidence/2026-12-27-independent-query`
+(67 files, 501,850 bytes, digest `b0a6d2b4ce1feb8b9d9c7400bc666ada68eae857f4941f3fd896f914057b1257`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63257,8 +63339,8 @@ into shared authority allocation, selected abscissa and map buffers.
 Follow [native refinement](#native-bézier-refinement-27-december-2026)
 into fallible ownership of the certified interval, the retained Sturm chain
 and callers of the optional tangent and projection tests. Follow [scalar witnesses](#recursive-scalar-witnesses-27-december-2026)
-into extension radicands and embedding authority. Check independent-source
-field joins separately. Exercise the isolated parameter row, exact linear
+into extension radicands and embedding authority. Follow [independent coefficient fields](#independent-coefficient-fields-27-december-2026)
+into source tuple and map reservations, tower replay and formula roots. Exercise the isolated parameter row, exact linear
 witness lookup and retained evidence clones.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
