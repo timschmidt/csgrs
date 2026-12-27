@@ -467,13 +467,13 @@ fn quartic_roots(polynomial: &[Real]) -> GeometryResult<Vec<Real>> {
 /// The exact resultant of `F` and `dF/d(other)` eliminating the other
 /// coordinate. Its roots propose critical projection values. Domain ends and
 /// intersections with horizontal box boundaries can contribute other events.
-/// Work and storage failures preserve the solver status. An inconclusive
-/// or constant resultant supplies no coordinate candidates.
+/// A refused derivative returns numeric exhaustion before elimination.
+/// The resultant retains its own work and storage statuses. An
+/// inconclusive or constant resultant supplies no coordinate candidates.
 fn event_polynomial(
     defining: &hypersolve::BivariatePolynomial,
     known: usize,
 ) -> GeometryResult<Option<Vec<Real>>> {
-    use hypersolve::bivariate_arithmetic::bivariate_parameter_derivative;
     use hypersolve::curve_resultant::resultant_bivariate_polynomial_system_complete;
     use hypersolve::{
         CurveIntersectionResultantConfig, CurveIntersectionResultantStatus, CurveResultantParameter,
@@ -489,7 +489,7 @@ fn event_polynomial(
             CurveResultantParameter::First,
         )
     };
-    let derivative = bivariate_parameter_derivative(defining, eliminated);
+    let derivative = defining.partial_derivative(eliminated)?;
     let report = resultant_bivariate_polynomial_system_complete(
         defining,
         &derivative,
@@ -735,13 +735,19 @@ mod quartic_tests {
     }
 
     /// Eliminating y from y²-x and 2y gives a nonconstant multiple of x.
-    /// A refused elimination must survive inside the enclosing budget receipt.
+    /// A refused derivative stops the projection before elimination. A denied
+    /// elimination must survive inside the enclosing budget receipt.
     #[test]
     fn event_projection_retains_a_denied_elimination() {
         let graph = hypersolve::BivariatePolynomial::new(vec![
             vec![0.into(), 0.into(), 1.into()],
             vec![(-1).into()],
         ]);
+        let row = std::alloc::Layout::array::<Real>(2).unwrap();
+        assert_eq!(
+            crate::test_allocation::refuse(Some(row), 0, || event_polynomial(&graph, 0)),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
         let mut inner = None;
         let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
             .evaluate(|| inner = Some(event_polynomial(&graph, 0)));

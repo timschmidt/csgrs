@@ -5244,8 +5244,8 @@ impl Surface {
     /// two planes through the line and keep selected rational-form parameters.
     /// A refused phase or contact buffer in a scalar conic section
     /// returns numeric exhaustion before publishing any contacts. Line
-    /// and tensor-image sections also check local projection copies,
-    /// intersection tables and cone apex cuts. When a planar span report
+    /// and tensor-image sections also check projection copies, residual
+    /// products, Jacobian or gradient rows, contact tables and cone apex cuts. When a planar span report
     /// is required, resource failures take precedence over explicit
     /// undefined predicates, then the first remaining blocker determines
     /// the diagnosis. Solver and scalar storage
@@ -5454,9 +5454,11 @@ impl Surface {
     /// rational atlas of the cylinder's bounded relevant height range; ring tori
     /// against off-axis spheres and cones use an exact rational torus atlas,
     /// and cones against off-axis spheres an exact atlas of the cone.
-    /// Tensor sections check the local coefficient copies, axis-factor
-    /// cuts, selected branches and mixed point and curve tables before
-    /// publishing the result. A refused table returns numeric exhaustion.
+    /// Tensor sections check the homogeneous pullback, including the
+    /// quartic products for a torus, before testing containment. A refused
+    /// coefficient grid returns numeric exhaustion. Axis-factor cuts,
+    /// selected branches and mixed point and curve tables must also
+    /// complete before publication.
     /// The configured solver work context participates where instrumented,
     /// but these limits
     /// do not bound all coefficient growth, heap use, elapsed time or cancellation.

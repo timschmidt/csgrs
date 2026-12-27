@@ -57,8 +57,9 @@ impl Surface {
     ///
     /// For a selected tensor with homogeneous numerator X and weight W,
     /// each component uses `(X′W − XW′) / W²` at that same UV selection.
-    /// Refusal of a local grid, derivative buffer, denominator copy or vector definition
-    /// returns numeric exhaustion before either partial is published.
+    /// Refusal of a local grid, derivative buffer, quotient-rule product
+    /// or difference, denominator copy or vector definition returns numeric
+    /// exhaustion before either partial is published.
     pub fn partials_at(
         &self,
         parameter: &hypercurve::CurvePoint2,

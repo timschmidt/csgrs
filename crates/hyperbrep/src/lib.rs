@@ -23,6 +23,9 @@ pub use geometry::interval_ranges;
 mod parameter;
 mod persistence;
 mod reservation;
+#[cfg(test)]
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
 mod topology;
 
 mod boolean_kernel;

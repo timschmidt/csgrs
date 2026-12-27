@@ -489,6 +489,15 @@ impl std::error::Error for GeometryError {
     }
 }
 
+impl From<std::collections::TryReserveError> for GeometryError {
+    /// Report an unavailable collection as numeric exhaustion. The solver
+    /// can refuse a coefficient table or any of its rows. Neither failure
+    /// permits an alternate geometric proof.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::Numeric(Problem::Exhausted)
+    }
+}
+
 impl From<Problem> for GeometryError {
     /// Retain the scalar cause in the numeric error variant.
     fn from(value: Problem) -> Self {

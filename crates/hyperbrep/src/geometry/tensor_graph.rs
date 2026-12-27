@@ -12,7 +12,7 @@ use super::*;
 use crate::reservation::{collect_geometry, geometry_table, geometry_vec, push_geometry};
 use hypercurve::{Axis2, RationalMap2};
 use hypersolve::BivariatePolynomial;
-use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 
 /// The frame-coordinate pullbacks `(A, B, C)` of a tensor: numerators over
 /// `W` of `a`, `b` and `c`, scaled by the frame determinant.
@@ -23,29 +23,6 @@ struct FramePullbacks {
     weight: BivariatePolynomial,
     /// Signed triple product of the ordered frame vectors.
     determinant: Real,
-}
-
-impl FramePullbacks {
-    /// Signed determinant Aᵤ Bᵥ − Aᵥ Bᵤ for the two scaled frame numerators.
-    /// With constant weight the area and volume integrals divide out
-    /// the square of the common scale. This omits derivatives of W.
-    fn projection_jacobian(&self) -> BivariatePolynomial {
-        use hypersolve::CurveResultantParameter;
-        use hypersolve::bivariate_arithmetic::{
-            bivariate_multiply, bivariate_parameter_derivative,
-        };
-        let [a, b, _] = &self.coordinates;
-        bivariate_subtract(
-            &bivariate_multiply(
-                &bivariate_parameter_derivative(a, CurveResultantParameter::First),
-                &bivariate_parameter_derivative(b, CurveResultantParameter::Second),
-            ),
-            &bivariate_multiply(
-                &bivariate_parameter_derivative(a, CurveResultantParameter::Second),
-                &bivariate_parameter_derivative(b, CurveResultantParameter::First),
-            ),
-        )
-    }
 }
 
 /// Express a patch in the supplied frame without dividing its homogeneous coordinates.
@@ -207,6 +184,7 @@ impl Surface {
     /// zero of the pullbacks `A - a det W` and `B - b det W`.
     /// Keep the first witness by injectivity, but finish both point
     /// scans and every crossing so later failures still propagate.
+    /// Failure to store either equation cannot prove absence.
     pub(crate) fn tensor_graph_height_order(
         &self,
         frame: (&Point3, &Vector3, &Vector3, &Vector3),
@@ -220,14 +198,10 @@ impl Surface {
         let (origin, u, v, d) = frame;
         let pullbacks = frame_pullbacks(patch, origin, u, v, d)?;
         let scaled_weight = bivariate_scale(pullbacks.weight, &pullbacks.determinant);
-        let first = bivariate_subtract(
-            &pullbacks.coordinates[0],
-            &bivariate_scale(copy_pullback(&scaled_weight)?, a),
-        );
-        let second = bivariate_subtract(
-            &pullbacks.coordinates[1],
-            &bivariate_scale(copy_pullback(&scaled_weight)?, b),
-        );
+        let first = pullbacks.coordinates[0]
+            .difference(&bivariate_scale(copy_pullback(&scaled_weight)?, a))?;
+        let second = pullbacks.coordinates[1]
+            .difference(&bivariate_scale(copy_pullback(&scaled_weight)?, b))?;
         let first_zeros = implicit_tensor::unit_square_zeros(&first)?;
         let second_zeros = implicit_tensor::unit_square_zeros(&second)?;
         let vanishes = tensor::pullback_zero_test();
@@ -843,6 +817,8 @@ impl Surface {
     /// `C J`; the integrand has one sign (positive heights, injective
     /// projection), so the volume is the absolute value. `None` for rational
     /// tensors with unequal weights or when a boundary integral declines.
+    /// Failure to store the signed Jacobian or height product stops the
+    /// integral before any trim contributes to the result.
     pub(crate) fn tensor_graph_volume(
         &self,
         frame: (&Point3, &Vector3, &Vector3, &Vector3),
@@ -866,10 +842,9 @@ impl Surface {
         }
         let (origin, u, v, d) = frame;
         let pullbacks = frame_pullbacks(patch, origin, u, v, d)?;
-        use hypersolve::bivariate_arithmetic::bivariate_multiply;
-        let c = &pullbacks.coordinates[2];
-        let jacobian = pullbacks.projection_jacobian();
-        let integrand = bivariate_multiply(c, &jacobian);
+        let [a, b, c] = &pullbacks.coordinates;
+        let jacobian = tensor::jacobian(a, b)?;
+        let integrand = c.product(&jacobian)?;
         let Some(signed) = green_boundary_integral(&integrand, loops)? else {
             return Ok(None);
         };
@@ -887,6 +862,8 @@ impl Surface {
     /// theorem), carried by the plane frame's area element.
     /// A proven degenerate control net has no frame. An unresolved
     /// squared length cannot establish a direction or plane normal.
+    /// A refused Jacobian grid is an error even if a sign test would
+    /// otherwise decline this area formula.
     pub(crate) fn planar_tensor_area(
         &self,
         loops: &[Vec<GraphTrim>],
@@ -934,7 +911,8 @@ impl Surface {
         let u = first;
         let v = normal.cross(&u);
         let pullbacks = frame_pullbacks(patch, origin, &u, &v, &normal)?;
-        let jacobian = pullbacks.projection_jacobian();
+        let [a, b, _] = &pullbacks.coordinates;
+        let jacobian = tensor::jacobian(a, b)?;
         // Surface area integrates |J|; a Jacobian of one certified sign on
         // the whole patch makes that |integral J|.
         let negated = bivariate_scale(copy_pullback(&jacobian)?, &-Real::one());

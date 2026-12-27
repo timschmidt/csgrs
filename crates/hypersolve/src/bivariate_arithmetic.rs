@@ -40,25 +40,6 @@ pub fn bivariate_compose(
     result
 }
 
-/// Reserve every power from zero through the requested degree. The
-/// caller has checked that the table length is representable and positive.
-/// Each power keeps the original storage shape, including padding.
-fn homogeneous_powers(
-    value: &BivariatePolynomial,
-    count: usize,
-) -> Result<Vec<BivariatePolynomial>, TryReserveError> {
-    let mut powers = reserved_row(count)?;
-    let mut grid = reserved_row(1)?;
-    let mut row = reserved_row(1)?;
-    row.push(Real::one());
-    grid.push(row);
-    powers.push(BivariatePolynomial::new(grid));
-    for i in 1..count {
-        powers.push(powers[i - 1].product(value)?);
-    }
-    Ok(powers)
-}
-
 /// Apply the homogeneous substitution in ascending source power order.
 /// After checking i+j ≤ degree, both indices and the remaining weight
 /// exponent are inside the three power tables. A missing exponent
@@ -66,21 +47,18 @@ fn homogeneous_powers(
 fn homogeneous_terms(
     polynomial: &BivariatePolynomial,
     [x, y, w]: [&BivariatePolynomial; 3],
-    count: usize,
+    degree: usize,
 ) -> Result<Option<BivariatePolynomial>, TryReserveError> {
-    let xs = homogeneous_powers(x, count)?;
-    let ys = homogeneous_powers(y, count)?;
-    let ws = homogeneous_powers(w, count)?;
+    let xs = x.powers(degree)?;
+    let ys = y.powers(degree)?;
+    let ws = w.powers(degree)?;
     let mut result = BivariatePolynomial::new(Vec::new());
     for (i, row) in polynomial.coefficients.iter().enumerate() {
         for (j, coefficient) in row.iter().enumerate() {
             if coefficient.definitely_zero() {
                 continue;
             }
-            let Some(k) = i
-                .checked_add(j)
-                .and_then(|power| (count - 1).checked_sub(power))
-            else {
+            let Some(k) = i.checked_add(j).and_then(|power| degree.checked_sub(power)) else {
                 return Ok(None);
             };
             let term = bivariate_scale(xs[i].product(&ys[j])?.product(&ws[k])?, coefficient);
@@ -589,10 +567,7 @@ impl BivariatePolynomial {
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
-        let Some(count) = degree.checked_add(1) else {
-            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
-        };
-        let image = homogeneous_terms(self, [x, y, w], count);
+        let image = homogeneous_terms(self, [x, y, w], degree);
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
@@ -615,6 +590,26 @@ impl BivariatePolynomial {
     pub fn difference(&self, other: &Self) -> Result<Self, TryReserveError> {
         let (rows, columns) = combined_shape(self, other);
         Ok(combine_into(self, other, true, zero_grid(rows, columns)?))
+    }
+
+    /// Return the power table from the constant one through `self^maximum`
+    /// in ascending order. Successive convolutions preserve padding.
+    /// A polynomial with no coefficient slots has empty positive powers.
+    ///
+    /// Reserve the table before constructing the unit. A count beyond
+    /// the addressable range or a refused product grid discards the
+    /// entire table. Scalar operations have separate allocation costs.
+    pub fn powers(&self, maximum: usize) -> Result<Vec<Self>, TryReserveError> {
+        let mut powers = reserved_row(maximum.saturating_add(1))?;
+        let mut grid = reserved_row(1)?;
+        let mut row = reserved_row(1)?;
+        row.push(Real::one());
+        grid.push(row);
+        powers.push(Self::new(grid));
+        for i in 1..=maximum {
+            powers.push(powers[i - 1].product(self)?);
+        }
+        Ok(powers)
     }
 
     /// Convolve both axes exactly, including stored padding. A grid

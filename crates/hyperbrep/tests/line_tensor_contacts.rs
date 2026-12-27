@@ -283,3 +283,25 @@ fn coplanar_tensors_and_budgets_remain_typed() {
     assert_eq!(denied.result.unwrap_err().limit(), 0);
     assert_eq!(contacts(&paraboloid(), &curve).len(), 1);
 }
+
+/// The z-axis pierces the flat patch (u,v,0) at its corner. With
+/// d=(0,0,2) the first plane pair gives −4u+2v and −4u−8v. Only
+/// the origin zeros the second on the square, yet the Jacobian is 40.
+#[test]
+fn isolated_corner_of_one_pullback_can_be_transverse() {
+    let square = Surface::rational_bezier(
+        vec![
+            vec![pi(0, 0, 0), pi(1, 0, 0)],
+            vec![pi(0, 1, 0), pi(1, 1, 0)],
+        ],
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap();
+    for sign in [-1, 1] {
+        let axis = line(pi(0, 0, sign), pi(0, 0, -sign));
+        assert_contacts(
+            &contacts(&square, &axis),
+            &[(q(1, 2), Point3::origin(), Simple)],
+        );
+    }
+}

@@ -447,12 +447,7 @@ mod tests {
             .affine_point(1.into(), 0.into(), 0.into(), 0.into())
             .unwrap();
         let t = tensor::u_pullback().unwrap();
-        let quotient = point
-            .rational_form(
-                hypersolve::bivariate_arithmetic::bivariate_multiply(&t, &t),
-                t,
-            )
-            .unwrap();
+        let quotient = point.rational_form(t.product(&t).unwrap(), t).unwrap();
         GeometricVector3::from_forms([-3, 4, 0].map(|c| quotient.scaled(&c.into()).unwrap()))
             .unwrap()
     }

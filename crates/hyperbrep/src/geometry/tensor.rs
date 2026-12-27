@@ -276,7 +276,7 @@ pub(super) fn v_pullback() -> GeometryResult<BivariatePolynomial> {
 /// positive denominator W serves both graph frames and inverse queries.
 /// Return the three numerators and the unmodified weight. Discard the
 /// original coordinate grids before the caller starts the topology query.
-/// Each scale consumes a checked copy. The solver owns the differences.
+/// A refused weight copy or difference grid discards all three numerators.
 pub(super) fn displacement(
     patch: &RationalBezierSurface,
     point: &Point3,
@@ -287,18 +287,15 @@ pub(super) fn displacement(
 
 /// Subtract the homogeneous origin from each coordinate in X, Y, Z
 /// order. Section queries can retain the original power basis for
-/// projection proofs. Each scale consumes one checked weight copy.
+/// projection proofs. Both the weight copy and the difference grid can fail before publication.
 pub(super) fn displaced_coordinates(
     [x, y, z]: [&BivariatePolynomial; 3],
     weight: &BivariatePolynomial,
     point: &Point3,
 ) -> GeometryResult<[BivariatePolynomial; 3]> {
-    use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_subtract};
+    use hypersolve::bivariate_arithmetic::bivariate_scale;
     let shift = |coordinate: &BivariatePolynomial, offset: &Real| -> GeometryResult<_> {
-        Ok(bivariate_subtract(
-            coordinate,
-            &bivariate_scale(copy_pullback(weight)?, offset),
-        ))
+        Ok(coordinate.difference(&bivariate_scale(copy_pullback(weight)?, offset))?)
     };
     Ok([
         shift(x, &point.x)?,
@@ -308,21 +305,38 @@ pub(super) fn displaced_coordinates(
 }
 
 /// Contract the three homogeneous numerators with a spatial direction.
-/// Preserve the coefficient order and propagate refusal of a component
-/// copy before the caller uses a partial sum. The solver owns sum storage.
+/// Visit X, Y, Z in order. A refused component copy or sum grid
+/// discards the partial projection.
 pub(super) fn projection(
     coordinates: &[BivariatePolynomial; 3],
     direction: &Vector3,
 ) -> GeometryResult<BivariatePolynomial> {
-    use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale};
+    use hypersolve::bivariate_arithmetic::bivariate_scale;
     let mut sum = BivariatePolynomial::new(Vec::new());
     for (i, component) in coordinates.iter().enumerate() {
-        sum = bivariate_add(
-            &sum,
-            &bivariate_scale(copy_pullback(component)?, &direction[i]),
-        );
+        sum = sum.sum(&bivariate_scale(copy_pullback(component)?, &direction[i]))?;
     }
     Ok(sum)
+}
+
+/// Signed Jacobian determinant of two polynomials in the same UV chart.
+/// For a pair of contact equations this tests transversality. For frame
+/// numerators with a constant common denominator the caller must still
+/// divide by the square of that scale. This does not differentiate a
+/// rational denominator. A refused derivative, product or difference
+/// cannot establish tangency or a degenerate frame.
+pub(super) fn jacobian(
+    a: &BivariatePolynomial,
+    b: &BivariatePolynomial,
+) -> GeometryResult<BivariatePolynomial> {
+    use hypersolve::CurveResultantParameter::{First, Second};
+    let positive = a
+        .partial_derivative(First)?
+        .product(&b.partial_derivative(Second)?)?;
+    let negative = a
+        .partial_derivative(Second)?
+        .product(&b.partial_derivative(First)?)?;
+    Ok(positive.difference(&negative)?)
 }
 
 /// Prepare the constant one once for a sequence of exact zero tests.
@@ -438,4 +452,39 @@ fn loft_bilinear_corner_evidence() {
     )
     .unwrap();
     assert!(wide.bilinear_corners().unwrap().is_none());
+}
+
+/// A=u⁴+v and B=v⁵+u give 20u³v⁴−1. Deny a derivative row,
+/// both ends of the first product and both ends of the difference.
+/// A retry must preserve the negative orientation at the origin.
+#[cfg(test)]
+#[test]
+fn tensor_jacobian_storage() {
+    let a = BivariatePolynomial::new(vec![
+        vec![0.into(), 1.into()],
+        vec![],
+        vec![],
+        vec![],
+        vec![1.into()],
+    ]);
+    let b = BivariatePolynomial::new(vec![
+        vec![0.into(), 0.into(), 0.into(), 0.into(), 0.into(), 1.into()],
+        vec![1.into()],
+    ]);
+    let layout = std::alloc::Layout::array::<Real>(5).unwrap();
+    let run = || jacobian(&a, &b);
+    for skip in [0, 1, 5, 6, 10] {
+        assert_eq!(
+            crate::test_allocation::refuse(Some(layout), skip, run),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+    }
+    let mut expected = vec![vec![Real::zero(); 5]; 5];
+    expected[0][0] = (-1).into();
+    expected[3][4] = 20.into();
+    assert_eq!(run().unwrap().coefficients, expected);
+    assert_eq!(
+        jacobian(&b, &a).unwrap(),
+        hypersolve::bivariate_arithmetic::bivariate_scale(run().unwrap(), &(-1).into())
+    );
 }

@@ -5676,6 +5676,35 @@ fn determinant_row_component() {
 #[path = "tensor_sign_storage/components.rs"]
 mod components;
 
+/// For P = s + t, refusal of the outer table, a late grid or a
+/// coefficient row leaves no prefix. Check every coefficient of the
+/// fourth power and distinguish the unit from an empty positive power.
+#[test]
+fn bivariate_power_table_storage() {
+    use hypersolve::BivariatePolynomial;
+    let p = BivariatePolynomial::new(vec![ints(&[0, 1]), ints(&[1])]);
+    let run = || p.powers(4);
+    assert!(refuse_row::<BivariatePolynomial, _>(5, run).is_err());
+    assert!(refuse_final_row::<Vec<Real>, _>(5, run).is_err());
+    assert!(refuse_final_row::<Real, _>(5, run).is_err());
+    assert!(p.powers(usize::MAX).is_err());
+    let powers = run().unwrap();
+    let unit = BivariatePolynomial::new(vec![ints(&[1])]);
+    assert_eq!(powers.len(), 5);
+    assert_eq!(powers[0], unit);
+    let mut expected = vec![vec![Real::zero(); 5]; 5];
+    for (i, c) in [1, 4, 6, 4, 1].into_iter().enumerate() {
+        expected[i][4 - i] = c.into();
+    }
+    assert_eq!(powers[4].coefficients, expected);
+    let empty = BivariatePolynomial::new(vec![vec![]]);
+    assert_eq!(empty.powers(0).unwrap(), std::slice::from_ref(&unit));
+    assert_eq!(
+        empty.powers(1).unwrap(),
+        [unit, BivariatePolynomial::new(vec![])]
+    );
+}
+
 /// The six-degree substitution needs three seven-entry power tables,
 /// x⁶ and three further seven-row grids for the final term and sum.
 /// Each refusal must discard the constant already accumulated.

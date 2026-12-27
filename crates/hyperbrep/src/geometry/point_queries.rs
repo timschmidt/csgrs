@@ -54,8 +54,9 @@ impl GeometricPoint3 {
 
     /// Exact affine projection into a nonsingular plane frame, retaining the
     /// whole joint point and the source's original denominator guards.
-    /// Both dual projections use the same original weight. Refusal of a
-    /// numerator or denominator table discards the entire projected point.
+    /// Both dual projections of a rational surface point use the same UV
+    /// source and weight. A refused numerator sum or denominator table
+    /// discards the entire projected point.
     /// On a native curve the dual coordinates share a single planar
     /// control image, with both original parameter and weights retained.
     /// Propagate storage and projection errors before evaluating it.
@@ -87,15 +88,12 @@ impl GeometricPoint3 {
                     image.linear_form(point, &dual[0])?,
                     image.linear_form(point, &dual[1])?,
                 ];
-                use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale};
+                use hypersolve::bivariate_arithmetic::bivariate_scale;
                 let numerator = |i: usize| -> GeometryResult<BivariatePolynomial> {
-                    Ok(bivariate_add(
-                        forms[i].numerator(),
-                        &bivariate_scale(
-                            tensor::copy_pullback(forms[i].denominator())?,
-                            &constants[i],
-                        ),
-                    ))
+                    Ok(forms[i].numerator().sum(&bivariate_scale(
+                        tensor::copy_pullback(forms[i].denominator())?,
+                        &constants[i],
+                    ))?)
                 };
                 let map = hypercurve::RationalMap2::new(
                     [numerator(0)?, numerator(1)?],

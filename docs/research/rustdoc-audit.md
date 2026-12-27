@@ -61543,6 +61543,100 @@ Local evidence branch `rustdoc-diagonal-20261227` at
 `docs/evidence/2026-12-27-diagonal`
 (109 files, 745,443 bytes, digest `cfaf7347138698eafc458d9456ed3485ec313299e35a29957a4fcf2ec4ac4868`).
 
+## Tensor pullbacks and polynomial powers (27 December 2026)
+
+**Failure and contract.** P6, P8–9, P11, P14–15, P17–20 and P35–37.
+On `a5247cf962dd55e881de159c932857671dbe246e` a refused square,
+sum, quartic table, last product row or last difference row aborted
+five separate torus pullback processes. Each now returns numeric exhaustion
+before classifying the zero set. The same error stops a search for
+another proof. An unavailable derivative cannot establish tangency.
+
+**Arithmetic.** Reviewed homogeneous substitution, power construction
+and their tests in `crates/hypersolve/src/bivariate_arithmetic.rs`
+and `crates/hypersolve/tests/tensor_sign_storage.rs`. The public
+`BivariatePolynomial::powers` takes the largest exponent. It reserves
+the complete table before building the unit and preserves padding
+in successive convolutions. The similarity fallback in
+`crates/hyperbrep/src/geometry/planar_image.rs` uses that same table.
+Tests refuse the table, grid and row, force an impossible count,
+check the entire fourth power of s + t and distinguish the unit from
+positive powers of an empty grid.
+
+**Contact and orientation.** Read through
+`crates/hyperbrep/src/geometry/tensor.rs`,
+`crates/hyperbrep/src/geometry/line_tensor.rs`,
+`crates/hyperbrep/src/geometry/curve_tensor_image.rs` and
+`crates/hyperbrep/src/geometry/surface_point/rational.rs`.
+The shared signed Jacobian preserves derivative order. In
+`crates/hyperbrep/src/geometry/tensor_graph.rs` the area and volume
+formulas still require constant weight and account for the common
+scale. At a singular UV a zero determinant need not identify a
+tangent plane. A line can meet a regular patch transversely where
+one plane cuts only the corner of the closed chart. The two equations
+−4u + 2v and −4u − 8v have determinant 40. Both line orientations
+give a simple contact at parameter 1/2 in
+`crates/hyperbrep/tests/line_tensor_contacts.rs`.
+An overlap alone still needs no residual gradient. Tests check the
+oriented determinant 20u³v⁴ − 1 and both quotient-rule partials
+at a joint UV after storage refusals.
+
+Reviewed the affected contracts and call paths in
+`crates/hyperbrep/src/error.rs`,
+`crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/geometry/surface_point.rs`,
+`crates/hyperbrep/src/geometry/vector/algebra.rs`,
+`crates/hyperbrep/src/geometry/point_queries.rs` and
+`crates/hyperbrep/src/geometry/root_candidates.rs`.
+The event projection test distinguishes refused derivative storage
+from a work limit at elimination and checks the retried polynomial.
+`crates/hyperbrep/src/lib.rs` uses the shared test allocator.
+
+**Composition and cost.** In
+`crates/hyperbrep/src/geometry/tests/contact_storage.rs` both operand
+orders refuse seven successive tables for a sphere and paraboloid.
+Retry recovers the isolated origin and reuses the section curves
+in containment queries. In
+`crates/hyperbrep/src/geometry/implicit_tensor.rs` the torus test
+checks all 357 coefficients of
+(u⁸ + v¹⁰ + (u + v)² + 32)² − 144(u⁸ + v¹⁰).
+For both policies the parent and revised dumps and traces matched,
+with certified results, 11,528 zero constructions, no one constructions
+and no approximation. After eight warmups each requested 171 allocations,
+held 21 extra blocks totaling 17,664 bytes and returned to baseline
+after drop. These counts cover this fixture only. Peak memory, scalar
+allocation and throughput remain separate questions.
+
+**Checks.** Passed 102 HyperBREP and 165 Hypersolve native cases,
+30 doctests, 224 optimized HyperBREP tests across 22 targets,
+116 optimized Hypercurve cases and 26 optimized HyperBREP IO cases.
+The focused default Rust 1.95, stable all-feature and WASI groups
+passed seven, nine and nine tests. Formatting and all-feature,
+all-target Clippy passed for both edited crates. Full CI was waived.
+
+Warning-denied public and private docs passed. Checked 4,126 private
+and 1,525 public pages for links, 22 changed contracts in private
+output and all five public ones, including the surface methods
+through both surface types. Verified 6,936 and 5,089 declarations,
+2,276 and 1,655 fields, named re-exports and trait members in
+Hypersolve and HyperBREP respectively. Inspected wildcard bindings
+separately and checked rendered derived methods and crate-specific
+contracts. Test-mode docs covered both libraries and two integration
+targets. Expanded lists matched 722, 153, 792 and six documented
+tests. Removing the six new test comments in memory flagged precisely
+those tests. HyperBREP also matched 755 default and 791 WASI names.
+
+The source inventory found 1,253 documented local items and resolved
+the other literal-doc exceptions to 1,776 inner module docs and three
+README inclusions. All 3,500 tracked Rust paths have ledger references.
+These inventories do not establish repository-wide semantic review.
+The 99 repository checks passed.
+
+Local evidence branch `rustdoc-tensor-20261227` at
+`6eca771a613c59a324e6e4be107ad01c342bb4ee` retains
+`docs/evidence/2026-12-27-tensor`
+(111 files, 430,284 bytes, digest `7d63d84a7654226e241d7d91b1eb7f6b3ef6d27d1f39a6f5a4a33fc55308d752`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61557,8 +61651,12 @@ native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
 Follow [parameter reversal](#diagonal-restrictions-and-parameter-reversal-27-december-2026)
 into shared authority allocation, selected abscissa and map buffers.
-Trace component supports, outer products and tensor pullbacks after
+Trace component supports after
 [chart exchange](#polynomial-chart-storage-and-axis-exchange-27-december-2026).
+Follow [tensor pullbacks](#tensor-pullbacks-and-polynomial-powers-27-december-2026)
+into NURBS span bases, profile expansion and separable products.
+Distinguish the zero-initialized outer product from the direct
+tensor product used in cusp calculations when checking dispatch.
 Preserve the distinction between exact division failure and a refused
 quotient in component deflation.
 Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)

@@ -16,9 +16,7 @@ use crate::reservation::{geometry_vec, push_geometry, reserve_geometry_slot};
 use hypercurve::{CurveParameterSet2, CurvePointLocations2};
 use hypersolve::BivariatePolynomial;
 use hypersolve::CurveResultantParameter::{First, Second};
-use hypersolve::bivariate_arithmetic::{
-    bivariate_add, bivariate_parameter_derivative, bivariate_scale,
-};
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 
 /// Complete exact contacts of a tensor-image curve with a plane, sphere,
 /// cylinder, cone or ring torus. Returns `None` for other surface families.
@@ -60,7 +58,9 @@ pub(super) fn intersect_tensor_image(
 /// Transport contacts from the restricted UV source to the spatial chart.
 /// A zero polynomial covers the patch before any cone height restriction.
 /// Closed spline spans need a unique value at each knot before assembly.
-/// A refused contact, overlap or apex-event table discards the attempt.
+/// Build the residual gradient at the first point contact. Pure
+/// overlaps need no gradient. A refused derivative, contact, overlap
+/// or apex-event table discards the attempt.
 fn intersect(
     curve: &Curve3,
     image: &TensorCurve3,
@@ -99,9 +99,13 @@ fn intersect(
         Parameter::from(source.clone()).affine_image(&inverse, &offset)
     };
     let source = &image.source;
-    let gradient = std::cell::LazyCell::new(|| {
-        [First, Second].map(|axis| bivariate_parameter_derivative(equation, axis))
+    let gradient = std::cell::LazyCell::new(|| -> GeometryResult<_> {
+        Ok([
+            equation.partial_derivative(First)?,
+            equation.partial_derivative(Second)?,
+        ])
     });
+    let gradient = || gradient.as_ref().map_err(Clone::clone);
     let mut points = Vec::new();
     let mut overlaps = Vec::new();
     let push = |parameter: Parameter,
@@ -144,7 +148,7 @@ fn intersect(
                 &visit,
                 contact.point(),
                 equation,
-                &gradient,
+                gradient()?,
                 transverse,
             )?;
             push(spatial(&visit)?, kind, &mut points)?;
@@ -195,7 +199,7 @@ fn intersect(
     }
     for isolated in &set.points {
         let mut add_visit = |visit: hypercurve::CurveParameter2| -> GeometryResult<()> {
-            let kind = contact_kind(source, &visit, isolated, equation, &gradient, false)?;
+            let kind = contact_kind(source, &visit, isolated, equation, gradient()?, false)?;
             push(spatial(&visit)?, kind, &mut points)
         };
         match source.point_locations(isolated)? {
@@ -375,7 +379,8 @@ fn vanishes(
 /// An isolated zero on the chart boundary can also have nonzero gradient.
 /// At a smooth vertical event use the regular implicit tangent if the
 /// retained graph derivative is unsupported. Singular events without a
-/// certified tangent stay blocked. Other failures propagate unchanged.
+/// certified tangent stay blocked. A refused directional derivative sum
+/// cannot be classified as a stationary contact. Other failures propagate.
 fn contact_kind(
     source: &Curve2,
     visit: &hypercurve::CurveParameter2,
@@ -465,10 +470,8 @@ fn contact_kind(
             tangent[0].compare_linear_form(&a, &b, &Real::zero())? == Ordering::Equal
         } else if let Some((dx, dy)) = tangent[0].represented_coordinates() {
             vanishes(
-                &bivariate_add(
-                    &bivariate_scale(tensor::copy_pullback(gu)?, dx),
-                    &bivariate_scale(tensor::copy_pullback(gv)?, dy),
-                ),
+                &bivariate_scale(tensor::copy_pullback(gu)?, dx)
+                    .sum(&bivariate_scale(tensor::copy_pullback(gv)?, dy))?,
                 point,
             )?
         } else {

@@ -12,17 +12,17 @@
 use super::curve_plane::{assemble, is_zero};
 use super::*;
 use hypercurve::CurvePointLocations2;
-use hypersolve::bivariate_arithmetic::{
-    bivariate_multiply, bivariate_parameter_derivative, bivariate_scale, bivariate_subtract,
-};
-use hypersolve::{BivariatePolynomial, CurveResultantParameter};
+use hypersolve::BivariatePolynomial;
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 
 /// Isolate point contacts in the finite line domain. A zero pullback or a
 /// shared UV component can indicate an entire contact range and declines
 /// this point solver. A nonzero pullback Jacobian gives a simple contact
 /// and a vanishing one is reported as repeated. Work refusals propagate.
 /// Check homogeneous copies and each new contact before assembly. A
-/// refused auxiliary calculation stops the entire query.
+/// refused auxiliary calculation or Jacobian grid stops the entire query.
+/// At a singular parameter the Jacobian can vanish even without a
+/// regular tangent plane. Repeated here describes the pullback root.
 pub(super) fn intersect_line_tensor(
     curve: &Curve3,
     start: &Point3,
@@ -86,19 +86,9 @@ pub(super) fn intersect_line_tensor(
     }
     // At a contact X = W P with P on the line, so n·(X_u - A W_u) = W n·S_u
     // and det d(g1, g2)/d(u, v) = W^2 (n1 x n2)·(S_u x S_v). With n1 x n2
-    // parallel to d, it vanishes exactly when the line is tangent; an
-    // isolated zero of either pullback also has a vanishing Jacobian.
-    let derivative = |p: &BivariatePolynomial, axis| bivariate_parameter_derivative(p, axis);
-    let jacobian = bivariate_subtract(
-        &bivariate_multiply(
-            &derivative(&g1, CurveResultantParameter::First),
-            &derivative(&g2, CurveResultantParameter::Second),
-        ),
-        &bivariate_multiply(
-            &derivative(&g1, CurveResultantParameter::Second),
-            &derivative(&g2, CurveResultantParameter::First),
-        ),
-    );
+    // parallel to d, a zero determinant means tangency at a regular UV.
+    // A zero isolated by the chart boundary alone can be transverse.
+    let jacobian = tensor::jacobian(&g1, &g2)?;
     let vanishes = tensor::pullback_zero_test();
     let domain = curve.domain();
     let mut points = Vec::new();

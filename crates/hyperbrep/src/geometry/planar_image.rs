@@ -373,12 +373,12 @@ impl PlanarCurve3 {
     /// point of a polynomial-branch source whose image is a certified
     /// similarity view is certified exactly against the branch's defining
     /// polynomial carried into the image chart, then lifted. Other selected
-    /// points have no scalar view.
+    /// points can still succeed via a certified lift from the original
+    /// branch. In the similarity fallback a refused inverse coordinate,
+    /// power table, product or sum stops the whole scalar certification.
     pub(super) fn certified_point(&self, s: &Parameter) -> GeometryResult<Point3> {
         use hypersolve::BivariatePolynomial;
-        use hypersolve::bivariate_arithmetic::{
-            bivariate_add, bivariate_multiply, bivariate_scale,
-        };
+        use hypersolve::bivariate_arithmetic::bivariate_scale;
         if let Some(value) = s.try_real() {
             match self.point_at(value) {
                 // A scalar parameter can still select a point without a
@@ -422,36 +422,22 @@ impl PlanarCurve3 {
             let q2 = inverse(a.clone())?;
             let r1 = -(&p1 * x + &q1 * y);
             let r2 = -(&p2 * x + &q2 * y);
-            let first = BivariatePolynomial::new(vec![vec![r1, q1], vec![p1]]);
-            let second = BivariatePolynomial::new(vec![vec![r2, q2], vec![p2]]);
-            let powers = |base: &BivariatePolynomial, count: usize| {
-                let mut powers = vec![BivariatePolynomial::new(vec![vec![Real::one()]])];
-                for _ in 1..count {
-                    let next = bivariate_multiply(powers.last().expect("nonempty"), base);
-                    powers.push(next);
-                }
-                powers
-            };
-            let rows = defining.coefficients.len().max(1);
+            let first = tensor::affine_pullback(r1, p1, q1)?;
+            let second = tensor::affine_pullback(r2, p2, q2)?;
+            let rows = defining.coefficients.len();
             let columns = defining
                 .coefficients
                 .iter()
                 .map(Vec::len)
                 .max()
-                .unwrap_or(1)
-                .max(1);
-            let first_powers = powers(&first, rows);
-            let second_powers = powers(&second, columns);
+                .unwrap_or(0);
+            let first_powers = first.powers(rows.saturating_sub(1))?;
+            let second_powers = second.powers(columns.saturating_sub(1))?;
             let mut composed = BivariatePolynomial::new(Vec::new());
             for (i, row) in defining.coefficients.iter().enumerate() {
                 for (j, coefficient) in row.iter().enumerate() {
-                    composed = bivariate_add(
-                        &composed,
-                        &bivariate_scale(
-                            bivariate_multiply(&first_powers[i], &second_powers[j]),
-                            coefficient,
-                        ),
-                    );
+                    let term = first_powers[i].product(&second_powers[j])?;
+                    composed = composed.sum(&bivariate_scale(term, coefficient))?;
                 }
             }
             composed

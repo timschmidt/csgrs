@@ -13,9 +13,7 @@ use crate::reservation::{
     collect_geometry, geometry_table, geometry_vec, push_geometry, reserve_geometry_slot,
 };
 use hypercurve::{PolynomialCurveSet2, RationalMap2};
-use hypersolve::bivariate_arithmetic::{
-    bivariate_add, bivariate_multiply, bivariate_scale, bivariate_subtract,
-};
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
 };
@@ -174,56 +172,49 @@ pub(super) fn tensor_image_sections(
 
 /// Form `W^k F(X/W)` from homogeneous tensor coordinates. Spheres,
 /// cylinders and cones use k=2 and a torus uses k=4. The caller must
-/// check the cone nappe separately. Local coefficient copies are checked
-/// before use, while polynomial multiplication belongs to the solver.
+/// check the cone nappe separately and establish W ≠ 0 to interpret
+/// zeros as contacts. All sums and products retain their stored padding.
+/// A refused copy, table or row returns numeric exhaustion before any
+/// zero test. Individual scalar operations can still allocate.
 pub(super) fn pullback(
     carrier: ImplicitCarrier<'_>,
     coordinates: [&BivariatePolynomial; 3],
     weight: &BivariatePolynomial,
 ) -> GeometryResult<BivariatePolynomial> {
     let displacement = tensor::displaced_coordinates(coordinates, weight, carrier.origin())?;
-    let square = |p: &BivariatePolynomial| bivariate_multiply(p, p);
-    let squared_norm = bivariate_add(
-        &bivariate_add(&square(&displacement[0]), &square(&displacement[1])),
-        &square(&displacement[2]),
-    );
+    let square = |p: &BivariatePolynomial| p.product(p);
+    let squared_norm = square(&displacement[0])?
+        .sum(&square(&displacement[1])?)?
+        .sum(&square(&displacement[2])?)?;
     let axial = tensor::projection(&displacement, carrier.axis())?;
-    let weight_squared = square(weight);
-    let radial_squared = || bivariate_subtract(&squared_norm, &square(&axial));
+    let weight_squared = square(weight)?;
+    let radial_squared = || squared_norm.difference(&square(&axial)?);
     Ok(match carrier {
-        ImplicitCarrier::Sphere(surface) => bivariate_subtract(
-            &squared_norm,
-            &bivariate_scale(weight_squared, &(&surface.radius * &surface.radius)),
-        ),
-        ImplicitCarrier::Cylinder(surface) => bivariate_subtract(
-            &radial_squared(),
-            &bivariate_scale(weight_squared, &(&surface.radius * &surface.radius)),
-        ),
+        ImplicitCarrier::Sphere(surface) => squared_norm.difference(&bivariate_scale(
+            weight_squared,
+            &(&surface.radius * &surface.radius),
+        ))?,
+        ImplicitCarrier::Cylinder(surface) => radial_squared()?.difference(&bivariate_scale(
+            weight_squared,
+            &(&surface.radius * &surface.radius),
+        ))?,
         ImplicitCarrier::Cone(surface) => {
             let sin = surface.semi_angle.clone().sin();
             let cos = surface.semi_angle.clone().cos();
-            bivariate_subtract(
-                &bivariate_scale(radial_squared(), &(&cos * &cos)),
-                &bivariate_scale(square(&axial), &(&sin * &sin)),
-            )
+            bivariate_scale(radial_squared()?, &(&cos * &cos))
+                .difference(&bivariate_scale(square(&axial)?, &(&sin * &sin)))?
         }
         ImplicitCarrier::Torus(surface) => {
             let major_squared = &surface.major_radius * &surface.major_radius;
             let minor_squared = &surface.minor_radius * &surface.minor_radius;
-            let shifted = bivariate_add(
-                &squared_norm,
-                &bivariate_scale(
-                    tensor::copy_pullback(&weight_squared)?,
-                    &(&major_squared - minor_squared),
-                ),
-            );
-            bivariate_subtract(
-                &square(&shifted),
-                &bivariate_scale(
-                    bivariate_multiply(&weight_squared, &radial_squared()),
-                    &(Real::from(4) * major_squared),
-                ),
-            )
+            let shifted = squared_norm.sum(&bivariate_scale(
+                tensor::copy_pullback(&weight_squared)?,
+                &(&major_squared - minor_squared),
+            ))?;
+            square(&shifted)?.difference(&bivariate_scale(
+                weight_squared.product(&radial_squared()?)?,
+                &(Real::from(4) * major_squared),
+            ))?
         }
     })
 }
@@ -582,7 +573,6 @@ fn power_to_bernstein(power: &[Real]) -> GeometryResult<Vec<Real>> {
 /// Axis-factor decomposition, exact mutual cuts and retry after exhaustion.
 mod axis_factor_tests {
     use super::*;
-    use hypersolve::bivariate_arithmetic::bivariate_multiply;
 
     /// Form an exact fixture ratio with a nonzero denominator.
     fn q(n: i64, d: i64) -> Real {
@@ -773,7 +763,7 @@ mod axis_factor_tests {
             vec![(-1).into()],
             vec![1.into()],
         ]);
-        let zeros = unit_square_zeros(&bivariate_multiply(&lines, &circle)).unwrap();
+        let zeros = unit_square_zeros(&lines.product(&circle).unwrap()).unwrap();
         assert_eq!(zeros.curves.len(), 12);
         assert!(zeros.points.is_empty());
     }
@@ -790,7 +780,7 @@ mod axis_factor_tests {
             vec![8.into()],
         ]);
         let horizontal = poly(vec![vec![(-1).into(), 2.into()]]);
-        let equation = bivariate_multiply(&cubic, &horizontal);
+        let equation = cubic.product(&horizontal).unwrap();
         let outcome = hypercurve::evaluate_under(hypercurve::PredicatePolicy::STRICT, || {
             unit_square_zeros(&equation)
         });
@@ -896,5 +886,121 @@ mod axis_factor_tests {
             }
             assert_eq!(contacts, 1);
         }
+    }
+}
+
+/// Homogeneous X=u⁴, Y=v⁵, Z=u+v, W=2 in the frame of a ring torus.
+#[cfg(test)]
+fn torus_grid() -> (Surface, [BivariatePolynomial; 4]) {
+    let torus = Surface::torus(
+        Point3::new(0.into(), 0.into(), 0.into()),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        3.into(),
+        1.into(),
+    )
+    .unwrap();
+    let x = BivariatePolynomial::new(vec![vec![], vec![], vec![], vec![], vec![1.into()]]);
+    let y = BivariatePolynomial::new(vec![vec![
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+    ]]);
+    (
+        torus,
+        [
+            x,
+            y,
+            tensor::affine_pullback(0.into(), 1.into(), 1.into()).unwrap(),
+            tensor::constant_pullback(2.into()).unwrap(),
+        ],
+    )
+}
+
+/// Squaring the shifted norm yields 17 rows of length 21. Both its
+/// last row and the last subtraction must succeed before the section
+/// can be classified. Retry from the same homogeneous coordinates.
+#[cfg(test)]
+#[test]
+fn torus_pullback_storage() {
+    use crate::test_allocation::refuse;
+    use std::alloc::Layout;
+    let (torus, [x, y, z, w]) = torus_grid();
+    let carrier = ImplicitCarrier::from_surface(&torus.data.geometry).unwrap();
+    let run = || pullback(carrier, [&x, &y, &z], &w);
+    for (layout, skip) in [
+        (Layout::array::<Real>(11), 0),
+        (Layout::array::<Real>(11), 1),
+        (Layout::array::<Vec<Real>>(17), 0),
+        (Layout::array::<Real>(21), 16),
+        (Layout::array::<Real>(21), 33),
+    ] {
+        let error = refuse(Some(layout.unwrap()), skip, run).unwrap_err();
+        assert_eq!(error, GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        assert!(error.is_resource_failure());
+        assert!(!error.allows_alternative_proof());
+    }
+    let result = run().unwrap();
+    assert_eq!(result.coefficients.len(), 17);
+    assert!(result.coefficients.iter().all(|row| row.len() == 21));
+    // (u⁸ + v¹⁰ + (u+v)² + 32)² − 144(u⁸ + v¹⁰).
+    let mut expected = vec![vec![0_i32; 21]; 17];
+    for (i, j, c) in [
+        (0, 0, 1024),
+        (8, 0, -80),
+        (0, 10, -80),
+        (2, 0, 64),
+        (1, 1, 128),
+        (0, 2, 64),
+        (16, 0, 1),
+        (8, 10, 2),
+        (0, 20, 1),
+        (10, 0, 2),
+        (9, 1, 4),
+        (8, 2, 2),
+        (2, 10, 2),
+        (1, 11, 4),
+        (0, 12, 2),
+        (4, 0, 1),
+        (3, 1, 4),
+        (2, 2, 6),
+        (1, 3, 4),
+        (0, 4, 1),
+    ] {
+        expected[i][j] = c;
+    }
+    for (row, values) in result.coefficients.iter().zip(expected) {
+        for (actual, value) in row.iter().zip(values) {
+            assert_eq!(actual, &Real::from(value));
+        }
+    }
+}
+
+/// Pin scalar construction and the absence of terminal decisions for
+/// the quartic residual under both enclosing planar policies.
+#[cfg(all(test, feature = "dispatch-trace"))]
+#[test]
+fn torus_pullback_dispatch() {
+    use hyperreal::dispatch_trace;
+    let (torus, [x, y, z, w]) = torus_grid();
+    let carrier = ImplicitCarrier::from_surface(&torus.data.geometry).unwrap();
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        dispatch_trace::reset();
+        let measured = hypercurve::evaluate_under(policy, || {
+            dispatch_trace::with_recording(|| pullback(carrier, [&x, &y, &z], &w))
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(trace.path_count("real", "constructor", "zero"), 11528);
+        assert_eq!(trace.path_count("real", "constructor", "one"), 0);
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
+        let result = measured.certified().unwrap().unwrap();
+        assert_eq!(result.coefficients[8][10], Real::from(2));
     }
 }

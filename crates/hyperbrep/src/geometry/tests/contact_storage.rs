@@ -565,6 +565,15 @@ fn tensor_mixed_section_storage_retry() {
         Surface::sphere(p(0, 0, 1), Vector3::x(), Vector3::y(), Vector3::z(), r(1)).unwrap();
     for (a, b) in [(&patch, &sphere), (&sphere, &patch)] {
         let run = || a.intersect_surface(b);
+        // X², Y², their sum, Z², the squared norm, W² and the final
+        // difference each need five rows before topology can run.
+        let table = std::alloc::Layout::array::<Vec<Real>>(5).unwrap();
+        for skip in 0..7 {
+            assert!(matches!(
+                crate::test_allocation::refuse(Some(table), skip, run),
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ));
+        }
         exhausted::<Curve2, _>(0, run);
         exhausted::<hypercurve::CurvePoint2, _>(0, run);
         exhausted::<SurfaceIntersectionCurve, _>(0, run);

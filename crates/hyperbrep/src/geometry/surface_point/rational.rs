@@ -3,9 +3,7 @@
 use super::super::*;
 use crate::reservation::geometry_vec;
 use hypersolve::BivariatePolynomial;
-use hypersolve::bivariate_arithmetic::{
-    bivariate_add, bivariate_multiply, bivariate_outer_product, bivariate_scale,
-};
+use hypersolve::bivariate_arithmetic::{bivariate_outer_product, bivariate_scale};
 use hypersolve::curve_substitution::{bspline_span_basis_power_basis, write_bernstein_power_basis};
 
 /// Prepared coefficient maps share one checked UV source at the point owner.
@@ -22,29 +20,28 @@ pub(in crate::geometry) struct RationalSurfacePoint {
 impl RationalSurfacePoint {
     /// Form both quotient-rule partials at the original joint UV. Each component
     /// has denominator W². At a knot the polynomials differentiate the selected span.
-    /// Each partial moves its squared weight into the last form. A failed copy
-    /// for either preceding component prevents publication of both partials.
+    /// Each partial moves its squared weight into the last form. Refusal
+    /// of any derivative, product, difference or denominator copy prevents
+    /// publication of both partials.
     #[inline(always)]
     pub(in crate::geometry) fn partials(
         &self,
         uv: &hypercurve::CurvePoint2,
     ) -> GeometryResult<SurfacePartials> {
-        use hypersolve::bivariate_arithmetic::{
-            bivariate_parameter_derivative as derivative, bivariate_subtract,
-        };
         let partial = |axis| -> GeometryResult<GeometricVector3> {
-            let weight_derivative = derivative(&self.weight, axis);
-            let denominator = bivariate_multiply(&self.weight, &self.weight);
+            let weight_derivative = self.weight.partial_derivative(axis)?;
+            let denominator = self.weight.product(&self.weight)?;
             let numerator = |i: usize| {
-                bivariate_subtract(
-                    &bivariate_multiply(&derivative(&self.coordinates[i], axis), &self.weight),
-                    &bivariate_multiply(&self.coordinates[i], &weight_derivative),
-                )
+                let coordinate = &self.coordinates[i];
+                coordinate
+                    .partial_derivative(axis)?
+                    .product(&self.weight)?
+                    .difference(&coordinate.product(&weight_derivative)?)
             };
             GeometricVector3::from_forms([
-                uv.rational_form(numerator(0), tensor::copy_pullback(&denominator)?)?,
-                uv.rational_form(numerator(1), tensor::copy_pullback(&denominator)?)?,
-                uv.rational_form(numerator(2), denominator)?,
+                uv.rational_form(numerator(0)?, tensor::copy_pullback(&denominator)?)?,
+                uv.rational_form(numerator(1)?, tensor::copy_pullback(&denominator)?)?,
+                uv.rational_form(numerator(2)?, denominator)?,
             ])
         };
         Ok(SurfacePartials {
@@ -126,7 +123,8 @@ impl RationalSurfacePoint {
 /// Expand one positive-length native knot cell into homogeneous X, Y, Z and W
 /// in the original knot coordinates. Both indices identify active spans.
 /// Scale a checked basis copy for each spatial numerator, then consume
-/// the original basis for W. Refusal discards the whole cell.
+/// the original basis for W. A refused copy or sum discards the whole
+/// cell. Construction of the separable basis has its own allocation cost.
 pub(in crate::geometry) fn nurbs_span_coefficients(
     surface: &NurbsSurface,
     u_span: usize,
@@ -141,15 +139,12 @@ pub(in crate::geometry) fn nurbs_span_coefficients(
             let point = &surface.homogeneous_controls()?[v_span - surface.v_degree + j]
                 [u_span - surface.u_degree + i];
             for (component, coefficient) in coefficients[..3].iter_mut().enumerate() {
-                *coefficient = bivariate_add(
-                    coefficient,
-                    &bivariate_scale(
-                        tensor::copy_pullback(&basis)?,
-                        &homogeneous_component(point, component),
-                    ),
-                );
+                *coefficient = coefficient.sum(&bivariate_scale(
+                    tensor::copy_pullback(&basis)?,
+                    &homogeneous_component(point, component),
+                ))?;
             }
-            coefficients[3] = bivariate_add(&coefficients[3], &bivariate_scale(basis, &point.w));
+            coefficients[3] = coefficients[3].sum(&bivariate_scale(basis, &point.w))?;
         }
     }
     Ok(coefficients)
@@ -243,7 +238,8 @@ fn span_basis(knots: &[Real], degree: usize, span: usize) -> GeometryResult<Vec<
 
 /// Lift the homogeneous profile in u by v·W(u) times the sweep
 /// direction. Finish the temporary profile and displacement tables
-/// before performing the joint weight test in the caller.
+/// before performing the joint weight test in the caller. A refused
+/// displacement product or sum discards all four lifted coordinates.
 #[inline(never)]
 fn extrusion_coefficients(
     surface: &ExtrusionSurface,
@@ -253,14 +249,11 @@ fn extrusion_coefficients(
     let mut coefficients = profile.map(|p| bivariate_outer_product(&p, &[Real::one()]));
     for i in 0..3 {
         let direction = &surface.direction[i];
-        let displacement = bivariate_multiply(
-            &coefficients[3],
-            &BivariatePolynomial::new(geometry_vec([geometry_vec([
-                Real::zero(),
-                direction.clone(),
-            ])?])?),
-        );
-        coefficients[i] = bivariate_add(&coefficients[i], &displacement);
+        let displacement =
+            coefficients[3].product(&BivariatePolynomial::new(geometry_vec([geometry_vec(
+                [Real::zero(), direction.clone()],
+            )?])?))?;
+        coefficients[i] = coefficients[i].sum(&displacement)?;
     }
     Ok(coefficients)
 }
@@ -396,5 +389,47 @@ fn profile_power_storage_retry() {
         .zip([[0, 2, 0], [0, 2, -2], [0, 0, 0], [1, 0, 0]])
     {
         assert_eq!(map.as_slice(), expected.map(Real::from));
+    }
+}
+
+/// For (u,v,u+v)/(1+u+v⁵), W² needs three rows of length eleven.
+/// Refuse both ends of that grid, then check the two derivatives
+/// independently at (1,1) where W=3, Wᵤ=1 and Wᵥ=5.
+#[cfg(test)]
+#[test]
+fn tensor_partial_storage() {
+    let surface = RationalSurfacePoint {
+        coordinates: [
+            tensor::u_pullback().unwrap(),
+            tensor::v_pullback().unwrap(),
+            tensor::affine_pullback(0.into(), 1.into(), 1.into()).unwrap(),
+        ],
+        weight: BivariatePolynomial::new(vec![
+            vec![1.into(), 0.into(), 0.into(), 0.into(), 0.into(), 1.into()],
+            vec![1.into()],
+        ]),
+    };
+    let uv = CurvePoint2::from_values(1, 1).into();
+    let layout = std::alloc::Layout::array::<Real>(11).unwrap();
+    let run = || surface.partials(&uv);
+    for skip in [0, 2] {
+        assert!(matches!(
+            crate::test_allocation::refuse(Some(layout), skip, run),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        ));
+    }
+    let partials = run().unwrap();
+    for (derivative, expected) in [(&partials.u, [2, -1, 1]), (&partials.v, [-5, -2, -7])] {
+        for (axis, value) in [Vector3::x(), Vector3::y(), Vector3::z()]
+            .iter()
+            .zip(expected)
+        {
+            assert_eq!(
+                derivative
+                    .compare_linear_form(axis, &(Real::from(value) / Real::from(9)).unwrap())
+                    .unwrap(),
+                Ordering::Equal
+            );
+        }
     }
 }
