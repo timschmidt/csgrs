@@ -600,8 +600,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// recursively offset descendant can instead retain the same endpoint and
     /// tangent through pair provenance after that companion wrapper is gone;
     /// exact point equality plus zero cross and nonzero dot is the equivalent
-    /// certificate.  Unresolved cases continue through the authoritative
-    /// circle-pair kernel under the active predicate policy.
+    /// certificate. An ordinary geometric decline permits the full
+    /// circle-pair kernel. Denied work or storage stops this proof.
     pub(crate) fn unique_shared_tangent_endpoint_contact(
         &self,
         other: &Self,
@@ -616,42 +616,41 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     > {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
-        let radius_difference = self.data.semicircle.radial_distance()
-            * self.data.semicircle.radial_distance()
-            - other.data.semicircle.radial_distance() * other.data.semicircle.radial_distance();
-        let supports_are_distinct = match real_sign(&radius_difference, policy) {
-            Some(RealSign::Positive | RealSign::Negative) => true,
-            Some(RealSign::Zero) => {
-                let first_center = match self.data.semicircle.center_point_evidence(policy)? {
-                    Classification::Decided(center) => center,
-                    Classification::Uncertain(_) => {
+        crate::policy::classify_result_with_work(|| {
+            let radius_difference = self.data.semicircle.radial_distance()
+                * self.data.semicircle.radial_distance()
+                - other.data.semicircle.radial_distance() * other.data.semicircle.radial_distance();
+            let supports_are_distinct = match real_sign(&radius_difference, policy) {
+                Some(RealSign::Positive | RealSign::Negative) => true,
+                Some(RealSign::Zero) => {
+                    let Some(first_center) = decided!(
+                        optional_predicate(self.data.semicircle.center_point_evidence(policy)?),
+                        Ok
+                    ) else {
                         return Ok(Classification::Decided(None));
-                    }
-                };
-                let second_center = match other.data.semicircle.center_point_evidence(policy)? {
-                    Classification::Decided(center) => center,
-                    Classification::Uncertain(_) => {
+                    };
+                    let Some(second_center) = decided!(
+                        optional_predicate(other.data.semicircle.center_point_evidence(policy)?),
+                        Ok
+                    ) else {
                         return Ok(Classification::Decided(None));
-                    }
-                };
-                match first_center.same_point(&second_center, policy) {
-                    Classification::Decided(same) => !same,
-                    Classification::Uncertain(_) => {
-                        return Ok(Classification::Decided(None));
-                    }
+                    };
+                    decided!(
+                        optional_predicate(first_center.same_point(&second_center, policy)),
+                        Ok
+                    ) == Some(false)
                 }
+                None => return Ok(Classification::Decided(None)),
+            };
+            if !supports_are_distinct {
+                return Ok(Classification::Decided(None));
             }
-            None => return Ok(Classification::Decided(None)),
-        };
-        if !supports_are_distinct {
-            return Ok(Classification::Decided(None));
-        }
 
-        // Round construction stores the companion fragment and endpoint in
-        // the mapped angular parameter. That authored tangent certificate is
-        // stronger and cheaper than rebuilding two tangent witness chords.
-        for owner_start in [true, false] {
-            if let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) =
+            // Round construction stores the companion fragment and endpoint in
+            // the mapped angular parameter. That authored tangent certificate is
+            // stronger and cheaper than rebuilding two tangent witness chords.
+            for owner_start in [true, false] {
+                if let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) =
                 self.endpoint_parameter(owner_start)
                 && let BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedCircularTangentContact {
                     companion,
@@ -665,7 +664,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     other.endpoint_parameter(*companion_at_start).clone(),
                 ))));
             }
-            if let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) =
+                if let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) =
                 other.endpoint_parameter(owner_start)
                 && let BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedCircularTangentContact {
                     companion,
@@ -679,55 +678,61 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     other.endpoint_parameter(owner_start).clone(),
                 ))));
             }
-        }
+            }
 
-        // Concentric offsetting can preserve the pair-authored endpoint and
-        // tangent while replacing the direct companion wrapper.  Ask the
-        // retained pair map first; only its unique zero-cross endpoint needs
-        // a point-equality predicate.
-        for first_start in [true, false] {
-            for second_start in [true, false] {
-                let tangent = match self.endpoint_pair_tangent_cross_and_dot(
-                    first_start,
-                    other,
-                    second_start,
-                    policy,
-                )? {
-                    Classification::Decided(Some((RealSign::Zero, Some(dot))))
-                        if dot != RealSign::Zero =>
-                    {
-                        true
+            // Concentric offsetting can preserve the pair-authored endpoint and
+            // tangent while replacing the direct companion wrapper.  Ask the
+            // retained pair map first; only its unique zero-cross endpoint needs
+            // a point-equality predicate.
+            for first_start in [true, false] {
+                for second_start in [true, false] {
+                    let Some(Some((RealSign::Zero, Some(dot)))) = decided!(
+                        optional_predicate(self.endpoint_pair_tangent_cross_and_dot(
+                            first_start,
+                            other,
+                            second_start,
+                            policy
+                        )?),
+                        Ok
+                    ) else {
+                        continue;
+                    };
+                    if dot == RealSign::Zero {
+                        continue;
                     }
-                    Classification::Decided(Some(_)) | Classification::Decided(None) => false,
-                    Classification::Uncertain(_) => false,
-                };
-                if !tangent {
-                    continue;
-                }
-                let first_point = match self.endpoint_point_evidence(first_start, policy)? {
-                    Classification::Decided(Some(point)) => point,
-                    Classification::Decided(None) | Classification::Uncertain(_) => continue,
-                };
-                let second_point = match other.endpoint_point_evidence(second_start, policy)? {
-                    Classification::Decided(Some(point)) => point,
-                    Classification::Decided(None) | Classification::Uncertain(_) => continue,
-                };
-                if first_point.same_point(&second_point, policy) == Classification::Decided(true) {
-                    #[cfg(feature = "dispatch-trace")]
-                    hyperreal::dispatch_trace::record(
-                        "hypercurve",
-                        "algebraic-circle-pair-kernel",
-                        "retained-pair-endpoint-tangent",
-                    );
-                    return Ok(Classification::Decided(Some((
-                        self.endpoint_parameter(first_start).clone(),
-                        other.endpoint_parameter(second_start).clone(),
-                    ))));
+                    let Some(Some(first_point)) = decided!(
+                        optional_predicate(self.endpoint_point_evidence(first_start, policy)?),
+                        Ok
+                    ) else {
+                        continue;
+                    };
+                    let Some(Some(second_point)) = decided!(
+                        optional_predicate(other.endpoint_point_evidence(second_start, policy)?),
+                        Ok
+                    ) else {
+                        continue;
+                    };
+                    if decided!(
+                        optional_predicate(first_point.same_point(&second_point, policy)),
+                        Ok
+                    ) == Some(true)
+                    {
+                        #[cfg(feature = "dispatch-trace")]
+                        hyperreal::dispatch_trace::record(
+                            "hypercurve",
+                            "algebraic-circle-pair-kernel",
+                            "retained-pair-endpoint-tangent",
+                        );
+                        return Ok(Classification::Decided(Some((
+                            self.endpoint_parameter(first_start).clone(),
+                            other.endpoint_parameter(second_start).clone(),
+                        ))));
+                    }
                 }
             }
-        }
 
-        Ok(Classification::Decided(None))
+            Ok(Classification::Decided(None))
+        })
     }
 
     /// Returns the exact traversal-tangent relation against the retained

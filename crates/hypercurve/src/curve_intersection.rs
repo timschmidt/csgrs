@@ -450,7 +450,7 @@ pub(crate) enum CurveOverlapCorrespondence2 {
     /// Relate a selected chord to a rational span on its line.
     ChordRational {
         /// Line incidence and source chart for this cell.
-        source: Arc<crate::bezier_offset::BezierAlgebraicChordRationalOverlap2>,
+        source: triomphe::Arc<crate::bezier_offset::BezierAlgebraicChordRationalOverlap2>,
         /// True for transport from chord to rational span in public forward
         /// order.
         chord_first: bool,
@@ -484,6 +484,27 @@ pub(crate) enum CurveOverlapCorrespondence2 {
 }
 
 impl CurveOverlapCorrespondence2 {
+    /// Share the exact source chart and the selected chord interval for
+    /// replay in either direction. Keep the ordered pair in diagnostics
+    /// if storage is unavailable or cancellation interrupts publication.
+    pub(crate) fn chord_rational(
+        source: crate::bezier_offset::BezierAlgebraicChordRationalOverlap2,
+        chord_first: bool,
+        operation: CurveOperation2,
+        [first, second]: [CurveFamily2; 2],
+    ) -> ExactCurveResult<Self> {
+        let blocked = |reason| ExactCurveError::blocked_pair(operation, first, second, reason);
+        let source = crate::storage::share(source)
+            .map_err(|_| blocked(UncertaintyReason::StorageUnavailable))?;
+        match crate::policy::decided_after_work(Self::ChordRational {
+            source,
+            chord_first,
+        }) {
+            Classification::Decided(map) => Ok(map),
+            Classification::Uncertain(reason) => Err(blocked(reason)),
+        }
+    }
+
     /// Transports one exact parameter through the retained correspondence.
     /// Both curve intersection and family selection use this same authority.
     pub(crate) fn map_parameter(

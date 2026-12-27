@@ -60921,6 +60921,82 @@ Local evidence branch `rustdoc-pairs-20261226` at
 `docs/evidence/2026-12-26-pairs`
 (102 files, 328,978 bytes, digest `ace568e664ef3dc6a37f91c1b1839c99dbb5bb0c1720812294e47ccd3278420a`).
 
+## Boolean pair lists and shared overlap maps (26 December 2026)
+
+**Contract.** On `51051f726`, followed P6, P8–9, P14–15, P17–20 and
+P35–37 through the remaining Boolean pair list builders. Reviewed
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests/pair_storage.rs`
+and `crates/hypercurve/src/storage.rs` in full. Other review
+covers the affected predicates, storage and consumers below. No public signature changed.
+
+**Reproduction.** In a scratch checkout of the parent, nine cases
+failed with test changes alone. A square selected the chord dispatch.
+A quadratic lens reached the common kernel and its warm result exposed
+the unchecked copy. Two copies of a unit disk exercise corresponding
+and complementary halves. Refusing work at coincident centers returned
+an ordinary decline. A failed control copy for a lens against a parallel
+named the parallel when it came first. An unchecked neighbor list let
+a fault reach a later intersection instead of the original Boolean pair.
+Applied the shared owner fault around public intersection since preparing
+the retained spans already computes their overlap maps.
+
+**Pair discovery.** In `curve_region_boolean/pair_kernels.rs` checked
+the outer lists for native contacts, neighboring endpoints, common
+reports, line tangencies, signed parallel roots, circle contacts and
+overlaps. Preserve the point-image blocker before incomplete replay,
+including when both occur. Check extra capacity for multiple parameter
+maps on one interval. A scratch build bypassing the blocker and extra
+map reservations failed both targeted tests. For the nonlinear map
+u = t², repeated a witness only to force growth. Checked each copy
+through exact clipping in both directions and retained the independent
+selected-cut expectations. Kept the control copy on the quadratic and
+used the participating line or parallel for local projection errors.
+
+**Evidence.** `bezier_offset/cusp_semicircle/fragment.rs` preserves
+work denial across endpoint tangency and keeps geometric fallback.
+In `curve_intersection.rs` and `curve_support_intersection.rs`, both
+Boolean and standalone intersection now use one fallible shared owner
+for a chord's correspondence with a rational branch. Refused either
+branch of a retraced source before checking certified replay and
+clipping. The test-only selector in `storage.rs` distinguishes fresh
+vectors by element type and count when an earlier kernel requests the
+same number of slots. The scope excludes allocations inside individual
+scalars, other correspondence variants and total resource bounds.
+
+**Test isolation.** A caught panic before the matching reservation
+left its fault active for the next query on that thread. Verified the
+leak on the intermediate patch. An unwind guard clears the pending
+request. A rejected nested request restores the original selection.
+The test requires unwinding and is excluded on the WASI abort target.
+
+**Verification.** Passed 215 all-feature units, including fourth
+generation fillets and recursive offsets, 82 integration cases plus
+six carrier and worker tests, 19 doctests and 16 HyperBREP face cases.
+The 25 focused cases passed with Rust 1.95.0 defaults and all-feature
+WASI. Rust 1.95.0 also passed the unwind test. Verified all eleven
+regression names against the parent or the two targeted negative
+controls. After the test-only cleanup, reran all eleven and 63 storage
+and retry cases on stable, for 263 distinct all-feature unit cases
+across the two stages. The unoptimized test harness grew from 118,353,264
+to 118,507,832 bytes with six new registrations. No shipped size or
+speed claim.
+
+Matched 3,293 documented tests to the executable. Verified 13,049
+library and 14,183 test-build declarations, 3,450 and 3,470 fields,
+11 private methods in HTML and JSON, and the test-only module, selector
+and helper in JSON. Removing individual descriptions failed the checks.
+Checked 2,320 private and 671 public derived methods and links on
+6,890 all-feature pages across both crates, 3,752 default Hypercurve
+pages and 4,104 WASI pages. The repository block-local inventory found
+1,253 documented declarations. Formatting and strict all-feature,
+all-target Clippy on both crates passed. Full CI was waived. These
+inventories leave the stack-wide semantic review open.
+
+Local evidence branch `rustdoc-discovery-20261226` at
+`61076be0b1f863f44a915b5664179301cf0d6962` retains
+`docs/evidence/2026-12-26-discovery`
+(108 files, 390,296 bytes, digest `d36dee3439d839d9e650b5f83bfdf5ae7c95067b77bfac189cb0ad0a676fd1d6`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -60928,12 +61004,12 @@ into fragment payloads, native segment and path buffers, compact line
 reconstruction, signed integrals and nesting caches. Check separate comparison and
 blocker-ordering paths at an exterior seed. Exercise cold
 line fits on tied rays with an unresolved geometric certificate.
-Continue [pair discovery](#owned-chord-contacts-and-circle-bounds-26-december-2026)
-through common and parallel/native lists, chord/parallel support rows
-and direct contacts, multiple blockers and circle/circle output in
-`curve_region_boolean/pair_kernels.rs`. Check allocation of the shared
-overlap records separately from their vector slots. Check carrier
-attribution on the remaining conversion and incidence errors.
+Follow [the pair converters](#boolean-pair-lists-and-shared-overlap-maps-26-december-2026)
+into tangent and dot-product proofs, component payloads and
+the selected-circle pair kernel. Check failures in nested
+native and analytic intersection calls, including order and
+attribution when a prepared kernel reports its own support families.
+Check other shared correspondence variants and their constructors.
 Follow [carrier bounds](#thread-and-unwind-bounds-on-retained-curves-26-december-2026)
 through additional consumers and the remaining WASI worker tests.
 

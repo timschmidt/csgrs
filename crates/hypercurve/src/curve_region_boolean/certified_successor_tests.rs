@@ -1,6 +1,7 @@
 //! Split contacts and reconstruct outgoing branches under Boolean and unary fill rules.
 
 mod chord_shortcuts;
+mod pair_storage;
 
 use super::*;
 use crate::bezier_offset::{
@@ -385,6 +386,32 @@ fn selected_parameter_component_overlap_clips_in_both_boolean_orders() {
                 second_range,
                 orientation: source.overlap().orientation(),
             };
+            // Repeat the same witness to exercise a second correspondence
+            // for one interval without changing the clipping oracle.
+            let components = [source.clone(), source.clone()];
+            let convert = || {
+                context.analytic_component_overlaps(
+                    &pair,
+                    &components,
+                    std::slice::from_ref(source.overlap()),
+                    swapped,
+                )
+            };
+            for skip in 0..2 {
+                assert_eq!(
+                    storage::with_refused_workspace(1, skip, convert).unwrap_err(),
+                    context.blocked_pair(&pair, UncertaintyReason::StorageUnavailable)
+                );
+            }
+            let entries = convert().unwrap();
+            assert_eq!(entries.len(), 2);
+            for entry in &entries {
+                assert_eq!(entry, &overlap);
+                assert_eq!(
+                    context.clipped_overlap_ranges(&pair, entry).unwrap(),
+                    context.clipped_overlap_ranges(&pair, &overlap).unwrap()
+                );
+            }
             context
                 .clipped_overlap_ranges(&pair, &overlap)
                 .expect("selected component clipping must decide")
@@ -2878,6 +2905,15 @@ fn algebraic_chord_exact_linear_bezier_pair_replays_all_line_relations() {
                     context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
                 );
             }
+            if !result.overlaps.is_empty() {
+                assert_eq!(
+                    storage::interrupt_owner::<BezierAlgebraicChordRationalOverlap2, _>(
+                        0, None, query
+                    )
+                    .unwrap_err(),
+                    context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+                );
+            }
             result
         };
 
@@ -3683,6 +3719,10 @@ fn chord_parallel_support_refusal_is_terminal_for_pair_discovery() {
             );
         });
         assert!(refused.result.is_err());
+        assert_eq!(
+            storage::refuse_workspace_for::<RegionPairContactEvidence, _>(2, support).unwrap_err(),
+            context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+        );
         let retry = rational().unwrap().unwrap();
         assert!(retry.blockers.is_empty() && retry.overlaps.is_empty());
         assert_eq!(retry.contacts.len(), 2);
@@ -8602,8 +8642,8 @@ fn native_affine_parallel_pairs_retain_selected_trim_parameters() {
                         second_carrier_index: second_index,
                         context: RegionCarrierPairContext::ParallelRational { parallel_is_first },
                     };
-                    let result = context
-                        .affine_parallel_native_pair_result(
+                    let discover = || {
+                        context.affine_parallel_native_pair_result(
                             &pair,
                             &parallel,
                             parallel_index,
@@ -8611,6 +8651,25 @@ fn native_affine_parallel_pairs_retain_selected_trim_parameters() {
                             parallel_is_first,
                             &range,
                         )
+                    };
+                    if gap == Real::zero() {
+                        // The neighboring line supplies the exact endpoint
+                        // before native intersection allocates its report.
+                        if !circle {
+                            assert_eq!(
+                                storage::with_refused_workspace(1, 0, discover).unwrap_err(),
+                                context.blocked_pair(&pair, UncertaintyReason::StorageUnavailable)
+                            );
+                        }
+                        assert_eq!(
+                            storage::refuse_workspace_for::<RegionPairContactEvidence, _>(
+                                1, discover
+                            )
+                            .unwrap_err(),
+                            context.blocked_pair(&pair, UncertaintyReason::StorageUnavailable)
+                        );
+                    }
+                    let result = discover()
                         .unwrap()
                         .expect("the exact affine/native pair must complete");
                     assert!(result.blockers.is_empty() && result.overlaps.is_empty());
@@ -11115,6 +11174,12 @@ fn nested_parallel_overlap_refusal_and_retry() {
             )
         });
         assert!(overlap().unwrap().is_some());
+        assert_eq!(
+            storage::refuse_workspace_for::<CurveIntersectionOverlap2, _>(1, || context
+                .pair_result(pair))
+            .unwrap_err(),
+            context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+        );
         let report = context.build_intersection_evidence().unwrap();
         assert!(report.is_complete());
         assert_eq!(report.overlaps().len(), 2);

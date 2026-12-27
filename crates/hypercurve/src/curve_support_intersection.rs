@@ -365,10 +365,12 @@ impl Pair<'_> {
                         ranges,
                         overlap.orientation(),
                         [true, true],
-                        CurveOverlapCorrespondence2::ChordRational {
-                            source: Arc::new(overlap),
+                        CurveOverlapCorrespondence2::chord_rational(
+                            overlap,
                             chord_first,
-                        },
+                            CurveOperation2::Intersection,
+                            self.families(),
+                        )?,
                     )?],
                 )?;
             } else {
@@ -5106,7 +5108,8 @@ mod analytic_dispatch_tests {
     }
 
     /// Recover both retraced chord overlaps or the single fold contact as the chord
-    /// moves. Check transport after clipping either branch.
+    /// moves. Refuse each shared source map in turn before retrying
+    /// the same query. Check transport after clipping either branch.
     #[test]
     fn finite_chord_rational_retracing_keeps_all_overlap_branches() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5127,6 +5130,22 @@ mod analytic_dispatch_tests {
                     for reversed in [false, true] {
                         let source = oriented(&source, reversed, &policy);
                         for (a, b) in [(&source, &chord), (&chord, &source)] {
+                            if overlaps == 2 && start == 1 && !selected_bounds && !reversed {
+                                use crate::bezier_offset::BezierAlgebraicChordRationalOverlap2;
+                                let discover = || a.intersect_curve_with_policy(b, &policy);
+                                for skip in 0..2 {
+                                    let denied = crate::storage::interrupt_owner::<
+                                        BezierAlgebraicChordRationalOverlap2,
+                                        _,
+                                    >(
+                                        skip, None, discover
+                                    );
+                                    assert_eq!(
+                                        denied.unwrap_err(),
+                                        span_pair_storage_error([a.family(), b.family()])
+                                    );
+                                }
+                            }
                             let result = query(a, b, &policy);
                             assert_eq!(result.contacts().len(), contacts);
                             assert_eq!(result.overlaps().len(), overlaps);

@@ -53,6 +53,10 @@ pub(crate) fn boxed<T>(value: T) -> Classification<Box<T>> {
 /// Reserve all slots before forming any values. An unaddressable element
 /// layout and a refused allocation both prevent publication of the result.
 pub(crate) fn workspace<T>(len: usize) -> Classification<Vec<T>> {
+    #[cfg(test)]
+    if refuse(Allocation::Workspace(std::any::type_name::<T>(), len)) {
+        return Classification::Uncertain(StorageUnavailable);
+    }
     let mut values = Vec::new();
     decided!(reserve(len, |count| values.try_reserve_exact(count)));
     Classification::Decided(values)
@@ -203,6 +207,13 @@ enum Allocation {
         /// Requested element count, independent of element size.
         usize,
     ),
+    /// Reserve a fresh vector of a particular element type and length.
+    Workspace(
+        /// Local element type name, used only for matching in this process.
+        &'static str,
+        /// Number of slots requested before insertion.
+        usize,
+    ),
     /// Publish one immutable shared value.
     Owner(
         /// Diagnostic type name used only within this test binary.
@@ -254,6 +265,20 @@ pub(crate) fn with_refused_workspace<T>(len: usize, skip: usize, query: impl FnO
     interrupt_workspace(len, skip, None, query)
 }
 
+/// Refuse the first workspace with this element type and slot count.
+/// A workspace of the same length for another element type cannot
+/// consume the fault. The selector does not distinguish callers that
+/// request identical workspaces.
+#[cfg(test)]
+pub(crate) fn refuse_workspace_for<T, R>(len: usize, query: impl FnOnce() -> R) -> R {
+    interrupt(
+        Allocation::Workspace(std::any::type_name::<T>(), len),
+        0,
+        None,
+        query,
+    )
+}
+
 /// At one matching reservation, either signal cancellation and let the
 /// allocation proceed, or refuse the allocation when no token is supplied.
 #[cfg(test)]
@@ -282,7 +307,20 @@ pub(crate) fn interrupt_owner<T, R>(
     )
 }
 
+/// Remove a pending fault if a query unwinds before reaching its target.
+#[cfg(test)]
+struct InterruptScope;
+
+#[cfg(test)]
+impl Drop for InterruptScope {
+    /// Leave the next query on this thread free of the previous fault.
+    fn drop(&mut self) {
+        INTERRUPT.take();
+    }
+}
+
 /// Require the query to reach the specified allocation on this thread.
+/// Reject a second pending fault without disarming the first one.
 #[cfg(test)]
 fn interrupt<T>(
     target: Allocation,
@@ -290,19 +328,40 @@ fn interrupt<T>(
     cancel: Option<crate::CancellationToken>,
     query: impl FnOnce() -> T,
 ) -> T {
-    assert!(
-        INTERRUPT
-            .replace(Some(WorkspaceInterrupt {
-                target,
-                skip,
-                cancel
-            }))
-            .is_none()
-    );
+    if let Some(outer) = INTERRUPT.replace(Some(WorkspaceInterrupt {
+        target,
+        skip,
+        cancel,
+    })) {
+        INTERRUPT.set(Some(outer));
+        panic!("a storage fault is already pending");
+    }
+    let _scope = InterruptScope;
     let value = query();
     assert!(
         INTERRUPT.take().is_none(),
         "query missed the intended reservation"
     );
     value
+}
+
+/// A caught panic before allocation must not leak a fault into a later
+/// query. Rejecting a nested request must leave the outer one armed.
+#[cfg(all(test, panic = "unwind"))]
+#[test]
+fn workspace_fault_scope_survives_unwinding() {
+    use std::panic::catch_unwind;
+    let aborted = catch_unwind(|| {
+        refuse_workspace_for::<u8, _>(1, || panic!("before reservation"));
+    });
+    assert!(aborted.is_err());
+    assert!(matches!(workspace::<u8>(1), Classification::Decided(_)));
+    let refused = refuse_workspace_for::<u8, _>(1, || {
+        let nested = catch_unwind(|| with_refused_workspace(2, 0, || workspace::<u16>(2)));
+        assert!(nested.is_err());
+        assert!(matches!(workspace::<u16>(2), Classification::Decided(_)));
+        workspace::<u8>(1)
+    });
+    assert_eq!(refused, Classification::Uncertain(StorageUnavailable));
+    assert!(matches!(workspace::<u8>(1), Classification::Decided(_)));
 }
