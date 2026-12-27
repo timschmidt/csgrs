@@ -272,7 +272,8 @@ fn contact(
     }
 }
 
-/// Clip a certified common line to both active domains, including a single shared endpoint.
+/// Clip a certified common line to both active domains. Only a positive-length
+/// overlap needs a shared map. A singleton uses the local chart for incidence.
 fn shared(
     branch_curve: &Curve2,
     line_curve: &Curve2,
@@ -305,15 +306,15 @@ fn shared(
     } else {
         (line_curve, branch_curve)
     };
-    let source = Arc::new(PolynomialChordCorrespondence2 {
+    let source = PolynomialChordCorrespondence2 {
         branch: branch_curve.clone(),
         chord: chord.clone(),
         source_x,
         chord_first: !branch_first,
         chord_range,
-    });
-    let correspondence = CurveOverlapCorrespondence2::PolynomialChord(source.clone());
-    if let Some((mut first, mut second)) = decided(correspondence.clipped_ranges(
+    };
+    let families = section_families(line_curve, branch_first);
+    if let Some((mut first, mut second)) = decided(source.clipped_ranges(
         first_curve.parameter_domain(),
         second_curve.parameter_domain(),
         policy,
@@ -333,12 +334,17 @@ fn shared(
         let reversed = (direction == Ordering::Greater)
             ^ branch_curve.source_traversal_is_reversed()
             ^ line_curve.source_traversal_is_reversed();
+        let source = CurveOverlapCorrespondence2::share_source(
+            source,
+            CurveOperation2::Intersection,
+            families,
+        )?;
         return publish_complete_intersection(
-            section_families(line_curve, branch_first),
+            families,
             1,
             Vec::new(),
             singleton_intersection_entry(
-                section_families(line_curve, branch_first),
+                families,
                 CurveIntersectionOverlap2 {
                     first_span_index: 0,
                     second_span_index: 0,
@@ -350,7 +356,7 @@ fn shared(
                         CurveOverlapOrientation2::Same
                     },
                     endpoint_inclusion: [true, true],
-                    parameter_correspondence: correspondence,
+                    parameter_correspondence: CurveOverlapCorrespondence2::PolynomialChord(source),
                 },
             )?,
         );
@@ -385,10 +391,10 @@ fn shared(
                     .point_at_with_policy(parameter, policy)?
                     .into_value();
                 return publish_complete_intersection(
-                    section_families(line_curve, branch_first),
+                    families,
                     1,
                     singleton_intersection_entry(
-                        section_families(line_curve, branch_first),
+                        families,
                         contact(
                             parameter.clone(),
                             boundary.clone(),
@@ -402,12 +408,7 @@ fn shared(
             }
         }
     }
-    publish_complete_intersection(
-        section_families(line_curve, branch_first),
-        1,
-        Vec::new(),
-        Vec::new(),
-    )
+    publish_complete_intersection(families, 1, Vec::new(), Vec::new())
 }
 
 /// Run chord predicates strictly while retaining the caller's authority for replaying selected points.

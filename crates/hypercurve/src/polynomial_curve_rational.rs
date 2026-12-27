@@ -255,7 +255,11 @@ pub(super) fn intersect(
     };
     let strict = policy.strict_counterpart();
     let policy = &strict;
-    let spans = curve.source_spans(policy, CurveOperation2::Intersection)?;
+    let spans = pair_decision(
+        first,
+        second,
+        curve.source_span_table(policy, CurveOperation2::Intersection)?,
+    )?;
     let mut contacts = Vec::new();
     let mut overlaps = Vec::new();
     let mut components = Vec::new();

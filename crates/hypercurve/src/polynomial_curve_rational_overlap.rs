@@ -190,7 +190,8 @@ type Sections = (
 /// identifies the branch. Other components may still contribute isolated endpoint hits.
 /// With a constant abscissa, require the entire rational image to be a
 /// point before pairing its span with the matching selected graph visit.
-/// A nonconstant vertical trace still declines this chart.
+/// A nonconstant vertical trace still declines this chart. Each accepted
+/// monotone visit needs its own inverse. If sharing one fails, drop all visits.
 pub(super) fn intersect(
     families: [CurveFamily2; 2],
     branch: &Curve2,
@@ -373,6 +374,11 @@ pub(super) fn intersect(
                 let reversed = decreasing
                     ^ branch.source_traversal_is_reversed()
                     ^ input.span.fragment.source_is_reversed();
+                let source = CurveOverlapCorrespondence2::share_source(
+                    source,
+                    CurveOperation2::Intersection,
+                    families,
+                )?;
                 append_intersection_entries(
                     families,
                     &mut overlaps,
@@ -388,7 +394,7 @@ pub(super) fn intersect(
                         },
                         endpoint_inclusion: [true, true],
                         parameter_correspondence: CurveOverlapCorrespondence2::PolynomialRational(
-                            Arc::new(source),
+                            source,
                         ),
                     }],
                 )?;

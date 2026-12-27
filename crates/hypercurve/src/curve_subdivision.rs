@@ -363,11 +363,26 @@ impl Curve2 {
         policy: &CurveContext,
         operation: CurveOperation2,
     ) -> ExactCurveResult<std::borrow::Cow<'_, [CurveSourceSpan2]>> {
+        ExactCurveError::decided_for(
+            operation,
+            self.family(),
+            self.source_span_table(policy, operation)?,
+        )
+    }
+
+    /// Borrow a cached restriction or build the caller's span table.
+    /// Keep projection errors on this operand. Return a refused table
+    /// as a classification so a pair operation can name both operands.
+    pub(crate) fn source_span_table(
+        &self,
+        policy: &CurveContext,
+        operation: CurveOperation2,
+    ) -> ExactCurveResult<Classification<std::borrow::Cow<'_, [CurveSourceSpan2]>>> {
         if let Some(spans) = self.restricted_source_spans(policy, operation)? {
-            return Ok(std::borrow::Cow::Borrowed(spans));
+            return Ok(Classification::Decided(std::borrow::Cow::Borrowed(spans)));
         }
         let spans = self.map_uncached_source_spans(policy, operation, std::convert::identity)?;
-        ExactCurveError::decided_for(operation, self.family(), spans).map(std::borrow::Cow::Owned)
+        Ok(spans.map(std::borrow::Cow::Owned))
     }
 
     /// Lower a curve without a cached range to its source spans. Project

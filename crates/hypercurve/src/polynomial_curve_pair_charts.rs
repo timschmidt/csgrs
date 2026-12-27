@@ -115,7 +115,8 @@ fn location(parameter: CurveParameter2) -> CurveLocation2 {
 /// Return no dispatch result for retained rational maps or unavailable coefficient normal forms.
 /// A resultant supplies candidates. Common components additionally require transported endpoint cuts
 /// and branch selection on each intervening interval. Both retained curves determine contact parameters
-/// and traversal contributes to the reported tangent sign.
+/// and traversal contributes to the reported tangent sign. Both charts remain
+/// available for inversion. A refused shared map stops the whole pair.
 pub(super) fn intersect(
     first: &Curve2,
     second: &Curve2,
@@ -245,26 +246,30 @@ pub(super) fn intersect(
             let same = increasing.is_lt()
                 ^ first.source_traversal_is_reversed()
                 ^ second.source_traversal_is_reversed();
+            let families = [first.family(), second.family()];
+            let source = CurveOverlapCorrespondence2::share_source(
+                PolynomialPairCorrespondence2 {
+                    curves: [first.clone(), second.clone()],
+                    ranges: [first_range.clone(), second_range.clone()],
+                },
+                CurveOperation2::Intersection,
+                families,
+            )?;
             append_intersection_entries(
-                [first.family(), second.family()],
+                families,
                 &mut overlaps,
                 [CurveIntersectionOverlap2 {
                     first_span_index: 0,
                     second_span_index: 0,
-                    first_range: first_range.clone(),
-                    second_range: second_range.clone(),
+                    first_range,
+                    second_range,
                     orientation: if same {
                         CurveOverlapOrientation2::Same
                     } else {
                         CurveOverlapOrientation2::Reversed
                     },
                     endpoint_inclusion: [true, true],
-                    parameter_correspondence: CurveOverlapCorrespondence2::PolynomialPair(
-                        Arc::new(PolynomialPairCorrespondence2 {
-                            curves: [first.clone(), second.clone()],
-                            ranges: [first_range, second_range],
-                        }),
-                    ),
+                    parameter_correspondence: CurveOverlapCorrespondence2::PolynomialPair(source),
                 }],
             )?;
             covered.push([ends[0].clone(), ends[1].clone()]);

@@ -60997,6 +60997,79 @@ Local evidence branch `rustdoc-discovery-20261226` at
 `docs/evidence/2026-12-26-discovery`
 (108 files, 390,296 bytes, digest `d36dee3439d839d9e650b5f83bfdf5ae7c95067b77bfac189cb0ad0a676fd1d6`).
 
+## Polynomial overlap storage and span diagnostics (27 December 2026)
+
+**Scope.** Reviewed the following Hypercurve sources line by line
+at `e9aa96181` and checked the changed paths after repair.
+
+- `crates/hypercurve/src/polynomial_curve_pair_charts.rs`
+- `crates/hypercurve/src/polynomial_curve_chord.rs`
+- `crates/hypercurve/src/polynomial_curve_section.rs`
+- `crates/hypercurve/src/polynomial_curve_rational.rs`
+- `crates/hypercurve/src/polynomial_curve_rational_overlap.rs`
+
+In `curve_intersection.rs` followed pair preparation, report publication,
+parameter lookup and clipping. In `curve_subdivision.rs` followed cached
+and uncached span preparation. P6, P8–9, P14–15, P17–20 and P35–37
+require a refusal to stop publication and leave the original operands
+available for retry. The public signatures and wire format are unchanged.
+
+**Shared maps.** The parent allocated all three polynomial correspondence
+records with infallible shared owners. Four new cases missed the requested
+owner refusal there. The same fallible allocator and cancellation check
+now guard polynomial and chord/rational maps. A common chord support is
+clipped locally before sharing the map. A disjoint chord and a singleton
+contact leave the refusal armed until an overlap actually needs storage.
+
+The selected diagonal and its half turn have opposite traversal.
+A descending generated chord uses point parameters. A quadratic with
+x = y = (2t − 1)² visits the positive half twice. Refused and cancelled
+each map separately under both policies and both operand orders.
+On certified retry checked both directions at x = 1/4, including the
+distinct parameters 1/4 and 3/4. A failure on the second visit cannot
+publish the first. Existing cases exercise nonrational selected cuts,
+restriction, reversal, cold replay, filled boundaries and further edits.
+
+**Attribution.** Two more tests on the parent returned only the chord
+or quadratic family when a section table was refused. A first attempt
+to fill in every missing counterpart failed the existing cold rational
+projection test. Kept that assertion unchanged. The subdivision layer
+now separates errors preparing one operand from the classification of
+its span table. Both polynomial section dispatchers consume the latter
+as an ordered pair decision. The existing endpoint comparison already
+blocked a denied exact scalar query in the parent control.
+
+**Checks.** Verified all six failures with only the final tests applied
+to the parent. The unoptimized all-feature harness grew from 118,507,832
+to 118,662,272 bytes with six new registrations. This measures a development
+artifact. The checks give no shipped size, speed or total memory bound.
+They leave separate allocations for chart cuts, candidate lists, retained
+fragments and scalar work outside the shared map guarantee.
+
+All 319 selected native units, 186 Hypercurve integration tests, 19
+doctests and 16 HyperBREP face cases passed. Rust 1.95 defaults and
+all-feature WASI each passed 53 cases. Matched documented registrations
+against 3,299 all-feature and 3,204 default native tests by name and
+source location and 3,294 WASI tests by name. Three layout tests,
+one depth test and the unwind guard account for the native-only cases.
+Removing the six descriptions in a copy of the expansion exposed
+exactly those gaps.
+
+Checked 13,051 library and 14,186 test declarations, 3,450 and 3,470
+fields, seven changed items in HTML and JSON and two more test helpers
+in JSON. Removing their descriptions failed the checks. Verified 2,320
+private and 671 public derived methods, 6,890 native all-feature pages
+across both crates, 3,752 default and 4,104 WASI Hypercurve pages and
+1,253 block-local declarations. Workspace formatting and all-feature,
+all-target Clippy with warnings denied passed on the two affected crates.
+The owner waived full CI. Every tracked Rust path has a ledger reference.
+Stack-wide semantic review and configuration coverage remain open.
+
+Local evidence branch `rustdoc-maps-20261227` at
+`1b21725ab3b213c6169044e1944a08e0ff47e379` retains
+`docs/evidence/2026-12-27-maps`
+(126 files, 407,720 bytes, digest `5d05221ac0ac74417305a25a10ad85cb51a855f5f357f79b22ae61ccb873d9e1`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -61009,7 +61082,10 @@ into tangent and dot-product proofs, component payloads and
 the selected-circle pair kernel. Check failures in nested
 native and analytic intersection calls, including order and
 attribution when a prepared kernel reports its own support families.
-Check other shared correspondence variants and their constructors.
+Follow [polynomial overlaps](#polynomial-overlap-storage-and-span-diagnostics-27-december-2026)
+into the chart cut, candidate and coverage vectors, rational derivative
+breaks and retained branch boxes. Check resource refusal during
+endpoint fallback, including selected scalar and chord orders.
 Follow [carrier bounds](#thread-and-unwind-bounds-on-retained-curves-26-december-2026)
 through additional consumers and the remaining WASI worker tests.
 

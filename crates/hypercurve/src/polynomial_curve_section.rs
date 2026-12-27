@@ -308,7 +308,11 @@ pub(super) fn polynomial_line_section(
             (None, Some(branch)) => (branch, first, false),
             _ => return Ok(None),
         };
-    let spans = line_curve.source_spans(policy, CurveOperation2::Intersection)?;
+    let spans = pair_decision(
+        first,
+        second,
+        line_curve.source_span_table(policy, CurveOperation2::Intersection)?,
+    )?;
     let [span] = &spans[..] else {
         return Ok(None);
     };
@@ -426,20 +430,17 @@ pub(super) fn polynomial_line_section(
 }
 
 #[cfg(test)]
-/// Source-chart subdivision checks for ordered cuts on forward and reversed branches.
+/// Check original source charts through subdivision and overlap transport.
 mod tests {
     use super::*;
     use hypersolve::bivariate_topology::{
         BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
     };
 
-    /// Build the unique ordinate of y⁵ + 5y + 5 = x over the interval from −1 to 1.
-    fn quintic() -> Curve2 {
+    /// Select the only graph in the box for each test equation.
+    fn graph(rows: Vec<Vec<Real>>) -> Curve2 {
         let topology = decompose_bivariate_curve(
-            &hypersolve::BivariatePolynomial::new(vec![
-                vec![5.into(), 5.into(), 0.into(), 0.into(), 0.into(), 1.into()],
-                vec![(-1).into()],
-            ]),
+            &hypersolve::BivariatePolynomial::new(rows),
             &BivariateCurveDomain {
                 first: [(-1).into(), 1.into()],
                 second: [(-2).into(), 2.into()],
@@ -456,6 +457,207 @@ mod tests {
             .clone()
     }
 
+    /// Refuse each shared map in turn, then check both directions at x = 1/4
+    /// on the diagonal. The second visit of a retracing span must survive retry.
+    fn check_overlap_owners<T>(other: &Curve2, expected: &[CurveOverlapOrientation2]) {
+        use crate::test_support::{assert_same_point, certified, ratio};
+        let branch = graph(vec![vec![0.into(), 1.into()], vec![(-1).into()]]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (a, b, swapped) in [(&branch, other, false), (other, &branch, true)] {
+                let query = || a.intersect_curve_with_policy(b, &policy);
+                let families = [a.family(), b.family()];
+                for skip in 0..expected.len() {
+                    let denied = crate::storage::interrupt_owner::<T, _>(skip, None, query);
+                    assert_eq!(denied.unwrap_err(), span_pair_storage_error(families));
+                    let token = crate::CancellationToken::new();
+                    let attempt = crate::evaluate_with_cancellable_budget(
+                        policy.predicate_policy(),
+                        crate::WorkBudget::UNLIMITED,
+                        &token,
+                        || {
+                            let stopped = crate::storage::interrupt_owner::<T, _>(
+                                skip,
+                                Some(token.clone()),
+                                query,
+                            );
+                            assert_eq!(
+                                stopped.unwrap_err(),
+                                ExactCurveError::blocked_pair(
+                                    CurveOperation2::Intersection,
+                                    families[0],
+                                    families[1],
+                                    UncertaintyReason::BudgetExhausted,
+                                )
+                            );
+                        },
+                    );
+                    assert_eq!(
+                        attempt.result.unwrap_err().kind(),
+                        crate::WorkKind::Cancellation
+                    );
+                }
+                let result = certified(query().unwrap());
+                assert!(result.is_complete() && result.contacts().is_empty());
+                assert_eq!(result.overlaps().len(), expected.len());
+                for (overlap, orientation) in result.overlaps().iter().zip(expected) {
+                    assert_eq!(overlap.orientation(), *orientation);
+                    let x = CurveParameter2::from(ratio(1, 4));
+                    let mapped = overlap.paired_parameter(&x, !swapped).unwrap().unwrap();
+                    let inverse = overlap.paired_parameter(&mapped, swapped).unwrap().unwrap();
+                    if expected.len() == 2 {
+                        // The two inverse branches at 1/4 have distinct parameters.
+                        let t = match orientation {
+                            CurveOverlapOrientation2::Reversed => ratio(1, 4),
+                            CurveOverlapOrientation2::Same => ratio(3, 4),
+                        };
+                        assert_eq!(mapped.compare(&t.into()).unwrap(), Ordering::Equal);
+                    }
+                    assert_eq!(inverse.compare(&x).unwrap(), Ordering::Equal);
+                    let image = certified(other.point_at_with_policy(&mapped, &policy).unwrap());
+                    assert_same_point(
+                        &image,
+                        &Point2::new(ratio(1, 4), ratio(1, 4)).into(),
+                        &policy,
+                    );
+                }
+            }
+        }
+    }
+
+    /// A refused span table precedes the overlap map. Attribute that
+    /// failure to the same ordered pair even when the chord comes first.
+    #[test]
+    fn polynomial_section_span_refusal_and_retry() {
+        use crate::test_support::{certified, point};
+        let branch = graph(vec![vec![0.into(), 1.into()], vec![(-1).into()]]);
+        let chord = Curve2::try_line(point(1, 1).into(), point(-1, -1).into()).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (a, b) in [(&branch, &chord), (&chord, &branch)] {
+                let query = || a.intersect_curve_with_policy(b, &policy);
+                let denied = crate::storage::refuse_workspace_for::<
+                    crate::curve::CurveSourceSpan2,
+                    _,
+                >(1, query);
+                assert_eq!(
+                    denied.unwrap_err(),
+                    span_pair_storage_error([a.family(), b.family()])
+                );
+                let report = certified(query().unwrap());
+                assert!(report.is_complete());
+                assert_eq!(report.overlaps().len(), 1);
+            }
+        }
+    }
+
+    /// The rational section builds a second table after line dispatch
+    /// declines the quadratic. Refuse that table directly in both orders.
+    #[test]
+    fn polynomial_rational_span_refusal_and_retry() {
+        use crate::test_support::point;
+        let branch = graph(vec![vec![0.into(), 1.into()], vec![(-1).into()]]);
+        let span = Curve2::from(crate::QuadraticBezier2::new(
+            point(1, 1),
+            point(-1, -1),
+            point(1, 1),
+        ));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (a, b) in [(&span, &branch), (&branch, &span)] {
+                let query = || polynomial_curve_rational::intersect(a, b, &policy);
+                let denied = crate::storage::refuse_workspace_for::<
+                    crate::curve::CurveSourceSpan2,
+                    _,
+                >(1, query);
+                assert_eq!(
+                    denied.unwrap_err(),
+                    span_pair_storage_error([a.family(), b.family()])
+                );
+                let report = query().unwrap().unwrap();
+                assert!(report.is_complete());
+                assert_eq!(report.overlaps().len(), 2);
+            }
+        }
+    }
+
+    /// A half turn maps the diagonal back onto itself with opposite traversal.
+    #[test]
+    fn polynomial_pair_owner_retry() {
+        let source = graph(vec![vec![0.into(), 1.into()], vec![(-1).into()]]);
+        let turn = crate::Similarity2::try_from_real_affine(
+            (-1).into(),
+            0.into(),
+            0.into(),
+            (-1).into(),
+            0.into(),
+            0.into(),
+        )
+        .unwrap();
+        check_overlap_owners::<polynomial_curve_pair::PolynomialPairCorrespondence2>(
+            &source.transform_similarity(&turn).unwrap(),
+            &[CurveOverlapOrientation2::Reversed],
+        );
+    }
+
+    /// A generated chord uses point parameters even on the rational diagonal.
+    #[test]
+    fn polynomial_chord_owner_retry() {
+        use crate::test_support::point;
+        let chord = Curve2::try_line(point(1, 1).into(), point(-1, -1).into()).unwrap();
+        check_overlap_owners::<PolynomialChordCorrespondence2>(
+            &chord,
+            &[CurveOverlapOrientation2::Reversed],
+        );
+    }
+
+    /// A shared support alone needs no retained map. Keep the denial armed
+    /// through disjoint and singleton sections until a proper overlap occurs.
+    #[test]
+    fn polynomial_chord_owner_requires_positive_length() {
+        use crate::test_support::{assert_same_point, certified, point};
+        let branch = graph(vec![vec![0.into(), 1.into()], vec![(-1).into()]]);
+        let chord = |x| Curve2::try_line(point(x, x).into(), point(3, 3).into()).unwrap();
+        let [outside, touching, crossing] = [2, 1, 0].map(chord);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = |line| branch.intersect_curve_with_policy(line, &policy);
+            let denied = crate::storage::interrupt_owner::<PolynomialChordCorrespondence2, _>(
+                0,
+                None,
+                || {
+                    assert!(certified(query(&outside).unwrap()).is_disjoint());
+                    let hit = certified(query(&touching).unwrap());
+                    assert!(hit.is_complete() && hit.overlaps().is_empty());
+                    let [contact] = hit.contacts() else {
+                        panic!("one endpoint")
+                    };
+                    assert_same_point(contact.point(), &point(1, 1).into(), &policy);
+                    query(&crossing)
+                },
+            );
+            assert_eq!(
+                denied.unwrap_err(),
+                span_pair_storage_error([branch.family(), crossing.family()])
+            );
+            assert_eq!(certified(query(&crossing).unwrap()).overlaps().len(), 1);
+        }
+    }
+
+    /// The quadratic x = y = (2t − 1)² covers the positive half twice.
+    #[test]
+    fn polynomial_rational_owner_retry() {
+        use crate::test_support::point;
+        let other = Curve2::from(crate::QuadraticBezier2::new(
+            point(1, 1),
+            point(-1, -1),
+            point(1, 1),
+        ));
+        check_overlap_owners::<polynomial_curve_rational::PolynomialRationalCorrespondence2>(
+            &other,
+            &[
+                CurveOverlapOrientation2::Reversed,
+                CurveOverlapOrientation2::Same,
+            ],
+        );
+    }
+
     /// Make a rational cut abscissa from an integer numerator and a nonzero denominator.
     fn q(numerator: i32, denominator: i32) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
@@ -464,7 +666,11 @@ mod tests {
     /// Check repeated, boundary and out-of-range cuts against the original source chart.
     #[test]
     fn polynomial_cuts_stay_in_the_source_chart() {
-        let source = quintic();
+        // The unique ordinate of y⁵ + 5y + 5 = x on [−1, 1].
+        let source = graph(vec![
+            vec![5.into(), 5.into(), 0.into(), 0.into(), 0.into(), 1.into()],
+            vec![(-1).into()],
+        ]);
         let policy = CurveContext::STRICT;
         for curve in [source.clone(), source.reversed().unwrap()] {
             let cut = |cuts: &[(usize, Real)]| {

@@ -19,7 +19,6 @@ mod polynomial_curve_section;
 
 use once_cell::sync::OnceCell;
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use hyperreal::Real;
 
@@ -458,17 +457,17 @@ pub(crate) enum CurveOverlapCorrespondence2 {
     /// Relate two selected polynomial branches.
     PolynomialPair(
         /// Shared branch correspondence for restriction and inversion.
-        Arc<polynomial_curve_pair::PolynomialPairCorrespondence2>,
+        triomphe::Arc<polynomial_curve_pair::PolynomialPairCorrespondence2>,
     ),
     /// Relate a selected polynomial branch and a line segment.
     PolynomialChord(
         /// Section map including the chord coordinate.
-        Arc<polynomial_curve_section::PolynomialChordCorrespondence2>,
+        triomphe::Arc<polynomial_curve_section::PolynomialChordCorrespondence2>,
     ),
     /// Relate a selected polynomial branch and a rational chart.
     PolynomialRational(
         /// Source correspondence retaining the branch selection.
-        Arc<polynomial_curve_rational::PolynomialRationalCorrespondence2>,
+        triomphe::Arc<polynomial_curve_rational::PolynomialRationalCorrespondence2>,
     ),
     /// Transport between two collinear directed chords.
     Chords {
@@ -484,25 +483,35 @@ pub(crate) enum CurveOverlapCorrespondence2 {
 }
 
 impl CurveOverlapCorrespondence2 {
-    /// Share the exact source chart and the selected chord interval for
-    /// replay in either direction. Keep the ordered pair in diagnostics
-    /// if storage is unavailable or cancellation interrupts publication.
+    /// Allocate the immutable evidence for one overlap. A refused owner
+    /// or cancellation during allocation blocks the operation on the
+    /// ordered pair before this map can enter an intersection report.
+    fn share_source<T>(
+        source: T,
+        operation: CurveOperation2,
+        [first, second]: [CurveFamily2; 2],
+    ) -> ExactCurveResult<triomphe::Arc<T>> {
+        let blocked = |reason| ExactCurveError::blocked_pair(operation, first, second, reason);
+        let source = crate::storage::share(source)
+            .map_err(|_| blocked(UncertaintyReason::StorageUnavailable))?;
+        match decided_after_work(source) {
+            Classification::Decided(source) => Ok(source),
+            Classification::Uncertain(reason) => Err(blocked(reason)),
+        }
+    }
+
+    /// Share the exact source chart and selected chord interval for replay
+    /// in either direction. Attribute any refusal to the caller's operation.
     pub(crate) fn chord_rational(
         source: crate::bezier_offset::BezierAlgebraicChordRationalOverlap2,
         chord_first: bool,
         operation: CurveOperation2,
-        [first, second]: [CurveFamily2; 2],
+        families: [CurveFamily2; 2],
     ) -> ExactCurveResult<Self> {
-        let blocked = |reason| ExactCurveError::blocked_pair(operation, first, second, reason);
-        let source = crate::storage::share(source)
-            .map_err(|_| blocked(UncertaintyReason::StorageUnavailable))?;
-        match crate::policy::decided_after_work(Self::ChordRational {
-            source,
+        Ok(Self::ChordRational {
+            source: Self::share_source(source, operation, families)?,
             chord_first,
-        }) {
-            Classification::Decided(map) => Ok(map),
-            Classification::Uncertain(reason) => Err(blocked(reason)),
-        }
+        })
     }
 
     /// Transports one exact parameter through the retained correspondence.
@@ -2910,6 +2919,11 @@ impl Curve2 {
     /// participating supports in operand order and stops publication.
     /// This includes a refused bounding-box corner on a rational pair,
     /// a nonparallel line crossing or a shared slice of rational contacts.
+    /// A refused span table for a polynomial section identifies both
+    /// operands. A failure projecting an individual curve names that curve.
+    /// Each shared polynomial overlap map retains its selected branch
+    /// and the opposite chart. Failure to allocate even the last map of
+    /// a retracing span withholds the entire report.
     /// The report takes ownership of the evidence vectors. Failure to grow
     /// the report lists or allocate their shared owner withholds all visits.
     /// Scalar arithmetic and other result storage can allocate separately.
