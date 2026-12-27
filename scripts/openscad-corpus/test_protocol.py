@@ -125,8 +125,8 @@ class ProtocolTests(unittest.TestCase):
         self.envelope({"status": "represented_sets_different", "continuation_identity_empty": True})
         original = json.loads(self.receipt.read_text())
         for native in (None, {}, {"failures": [{"part": 1}], "parts": []},
-                       {"failures": [], "parts": [{"dimension": 3}]},
-                       {"failures": [], "parts": [{"dimension": 2.0}]}):
+                       {"failures": [], "parts": [{"part": 1, "dimension": 3}]},
+                       {"failures": [], "parts": [{"part": 1, "dimension": 2.0}]}):
             with self.subTest(native=native):
                 if native is None:
                     original["result"].pop("native")
@@ -151,6 +151,32 @@ class ProtocolTests(unittest.TestCase):
                 status = "represented_sets_equal" if certainty == "Certified" else "native_receipt_invalid"
                 self.assertEqual(self.classify()["status"], status)
 
+    def test_part_order_and_certainty_cannot_contradict_a_planar_claim(self):
+        """The worker emits consecutive part numbers and consumes only strict decisions."""
+        for status in ("represented_sets_equal", "represented_sets_different"):
+            self.envelope({"status": status, "continuation_identity_empty": True})
+            value = json.loads(self.receipt.read_text())
+            result = value["result"]
+            native = result["native"]
+            native["parts"] = [{"part": 1, "dimension": 2, "empty": False},
+                               {"part": 2, "dimension": 2, "empty": True}]
+            self.receipt.write_text(json.dumps(value))
+            self.assertEqual(self.classify()["status"], status)
+            for index in (True, 1.0, 0, 2, None):
+                with self.subTest(status=status, first=index):
+                    native["parts"][0]["part"] = index
+                    self.receipt.write_text(json.dumps(value))
+                    self.assertEqual(self.classify()["status"], "native_receipt_invalid")
+            native["parts"][0]["part"] = 1
+            for key in ("scene_principal_certainty", "principal_certainty",
+                        "continuation_certainty", "continuation_identity_certainty"):
+                with self.subTest(status=status, key=key):
+                    record = native if key == "scene_principal_certainty" else result["comparison"]
+                    record[key] = "Approximate512Consumed"
+                    self.receipt.write_text(json.dumps(value))
+                    self.assertEqual(self.classify()["status"], "native_receipt_invalid")
+                    del record[key]
+
     def test_dimensionless_empty_scene_has_no_mesh_union(self):
         self.envelope({"status": "represented_sets_different", "dimension": 3,
                        "continuation_identity_empty": True, "principal_certainty": "Certified",
@@ -170,7 +196,7 @@ class ProtocolTests(unittest.TestCase):
                        "continuation_identity_empty": True, "principal_certainty": "Certified",
                        "continuation_certainty": "Certified", "continuation_identity_certainty": "Certified"})
         value = json.loads(self.receipt.read_text())
-        value["result"]["native"].update(parts=[{"dimension": 3}], scene_principal_certainty="Certified")
+        value["result"]["native"].update(parts=[{"part": 1, "dimension": 3}], scene_principal_certainty="Certified")
         self.receipt.write_text(json.dumps(value))
         self.assertEqual(self.classify()["status"],
                          "native_receipt_invalid")
@@ -179,7 +205,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_incomplete_reference_campaign_cannot_feed_native(self):
         item = {"path": self.source.name, "sha256": NATIVE.digest(self.source)}
-        row = dict(item, status="reference_reported_empty")
+        row = dict(item, status="reference_reported_empty", source_unchanged=True,
+                   attempts=[dict(exit_code=1, external_containment_reached=False, output=None)])
         report = json.dumps({"count": 1, "cancelled": False, "rows": [row]})
         self.receipt.write_text(report)
         self.assertEqual(NATIVE.reference_outcomes(self.receipt, [item]),
@@ -231,6 +258,54 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(result["status"], "reference_process_failed")
         self.assertEqual(len(result["attempts"]), 1)
         self.assertEqual(result["attempts"][0]["exit_code"], 137)
+        self.assertEqual(self.replay_reference(result), result["status"])
+        result["status"] = "reference_reported_empty"
+        with self.assertRaises(ValueError):
+            self.replay_reference(result)
+
+    def replay_reference(self, row):
+        """Feed the persisted producer row through the native campaign admission path."""
+        item = {"path": self.source.name, "sha256": NATIVE.digest(self.source)}
+        self.receipt.write_text(json.dumps({"count": 1, "cancelled": False, "rows": [row]}))
+        return NATIVE.reference_outcomes(self.receipt, [item])[item["path"]]["audited_status"]
+
+    def test_completed_obj_takes_precedence_over_diagnostic_text(self):
+        """A completed OBJ ends collection and cannot later become an empty reference."""
+        row = self.reference_case(
+            'import sys\nfrom pathlib import Path\n'
+            'print("Current top level object is not a 3D object.")\n'
+            'Path(sys.argv[sys.argv.index("-o") + 1]).write_text("v 0 0 0")\n', "obj")
+        self.assertEqual(self.replay_reference(row), "reference_emitted_model")
+        self.assertEqual(row["dimension"], 3)
+        attempt, = row["attempts"]
+        for changed in (dict(external_containment_reached=True), dict(exit_code=137),
+                        dict(output=False), dict(output=""), dict(exit_code=1)):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.replay_reference(dict(row, attempts=[dict(attempt, **changed)]))
+        del row["dimension"], row["reference"]
+        row["status"] = "reference_reported_empty"
+        with self.assertRaises(ValueError):
+            self.replay_reference(row)
+
+    def test_only_a_completed_final_export_supplies_the_reference(self):
+        """The SVG branch requires a normal OBJ attempt and a successful SVG export."""
+        result = self.reference_case(
+            'import sys\nfrom pathlib import Path\n'
+            'output = Path(sys.argv[sys.argv.index("-o") + 1])\n'
+            'if output.suffix == ".obj":\n'
+            '    print("Current top level object is not a 3D object.")\n'
+            '    raise SystemExit(1)\n'
+            'output.write_text("<svg/>")\n', "export")
+        self.assertEqual(self.replay_reference(result), "reference_emitted_model")
+        obj, svg = result["attempts"]
+        for invalid in (dict(source_unchanged=False), dict(attempts=[]), dict(dimension=3),
+                        dict(reference="other.svg"), dict(status="reference_reported_empty"),
+                        dict(attempts=[dict(obj, exit_code=137), svg]),
+                        dict(attempts=[obj, dict(svg, external_containment_reached=True)]),
+                        dict(attempts=[obj, dict(svg, exit_code=False)]),
+                        dict(attempts=[obj, dict(svg, exit_code=1)])):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.replay_reference(dict(result, **invalid))
 
     def test_reference_crash_overrides_svg_empty_marker(self):
         result = self.reference_case(
@@ -266,6 +341,7 @@ class ProtocolTests(unittest.TestCase):
                     result = self.reference_case(body, f"normal-{stage}-{code}")
                     self.assertEqual(result["status"], "reference_reported_empty")
                     self.assertEqual(len(result["attempts"]), 1 if stage == "obj" else 2)
+                    self.assertEqual(self.replay_reference(result), result["status"])
 
     def test_native_address_space_limit_is_enforced_before_evaluation(self):
         self.check_address_space_limit(reference=False)

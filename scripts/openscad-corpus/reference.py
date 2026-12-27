@@ -128,7 +128,29 @@ def attempt(source, folder, suffix, remaining):
     return result, text
 
 
+def attempt_status(record):
+    """Return a terminal process or export status, or None to inspect diagnostics.
+
+    Only ordinary exits 0 and 1 can support an empty or dimension marker.
+    Exit 1 may leave a partial output, which cannot be adopted as a model.
+    """
+    if (not isinstance(record, dict) or type(record.get("external_containment_reached")) is not bool
+            or type(record.get("exit_code")) is not int or "output" not in record):
+        raise ValueError("invalid reference attempt")
+    output = record["output"]
+    if output is not None and (not isinstance(output, str) or not output):
+        raise ValueError("invalid reference output path")
+    if record["external_containment_reached"]:
+        return "reference_external_containment"
+    if record["exit_code"] not in (0, 1):
+        return "reference_process_failed"
+    if record["exit_code"] == 0 and output is not None:
+        return "reference_emitted_model"
+    return None
+
+
 def case(item):
+    """Try OBJ first and request SVG only on the producer's explicit dimension marker."""
     source = Path(MANIFEST["root"]) / item["path"]
     folder = OUT / item["path"]
     folder.mkdir(parents=True, exist_ok=False)
@@ -139,29 +161,19 @@ def case(item):
             raise ValueError("source hash differs from pinned manifest")
         if STOP.is_set():
             raise RuntimeError("campaign cancelled before attempt")
-        obj, text = attempt(source, folder, "obj", CASE_SECONDS)
-        row["attempts"].append(obj)
-        if obj["external_containment_reached"]:
-            row["status"] = "reference_external_containment"
-        elif obj["exit_code"] not in (0, 1):
-            # The producer uses ordinary exit 1 for empty/dimension diagnostics.
-            # A crash or other unexpected exit cannot authenticate that marker.
-            row["status"] = "reference_process_failed"
-        elif obj["exit_code"] == 0 and obj["output"]:
-            row.update(status="reference_emitted_model", reference=obj["output"], dimension=3)
-        elif "Current top level object is not a 3D object." in text.splitlines():
-            svg, text = attempt(source, folder, "svg", CASE_SECONDS - (time.monotonic() - start))
-            row["attempts"].append(svg)
-            if svg["external_containment_reached"]:
-                row["status"] = "reference_external_containment"
-            elif svg["exit_code"] not in (0, 1):
-                row["status"] = "reference_process_failed"
-            elif svg["exit_code"] == 0 and svg["output"]:
-                row.update(status="reference_emitted_model", reference=svg["output"], dimension=2)
-            elif "Current top level object is empty." in text.splitlines():
-                row["status"] = "reference_reported_empty"
-            else:
-                row["status"] = "reference_export_failed"
+        result, text = attempt(source, folder, "obj", CASE_SECONDS)
+        row["attempts"].append(result)
+        status = attempt_status(result)
+        dimension = 3
+        if status is None and "Current top level object is not a 3D object." in text.splitlines():
+            result, text = attempt(source, folder, "svg", CASE_SECONDS - (time.monotonic() - start))
+            row["attempts"].append(result)
+            status = attempt_status(result)
+            dimension = 2
+        if status == "reference_emitted_model":
+            row.update(status=status, reference=result["output"], dimension=dimension)
+        elif status is not None:
+            row["status"] = status
         elif "Current top level object is empty." in text.splitlines():
             # This is a pinned-producer observation, NOT independent proof that
             # the source denotes empty geometry. Diagnostics remain attached.

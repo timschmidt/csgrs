@@ -14,6 +14,11 @@ manifest, reference report and worker receipts require unique JSON keys
 and finite numbers. The native run requires an uncancelled reference
 report with one outcome per pinned source, including any failures. A
 malformed worker receipt cannot establish agreement.
+Before adopting a reference, the collector checks the unchanged-source
+flag, the OBJ and optional SVG process outcomes, and the final export
+path and dimension. It relies on the producer's interpretation of the
+diagnostic text. A completed comparison requires consecutive one-based
+native part numbers and rejects contradictory certainty receipts.
 
 Supply an OpenSCAD executable with the Manifold backend, Python 3.11 or newer,
 Linux `/usr/bin/prlimit`, and GNU `time` on `PATH`. The runner resolves the

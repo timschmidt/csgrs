@@ -60182,6 +60182,89 @@ Local evidence branch `rustdoc-nested-20261226` at
 `docs/evidence/2026-12-26-nested`
 (56 files, 257,733 bytes, digest `2575df877406ef088adfcf8ba1a0a60298cd19959680b00791c97ba28e951fac`).
 
+## Demo startup, projection and worker receipts (26 December 2026)
+
+**Review on `a3fada9d4`.** P6, P8–P9, P19–P20 and P35–P37.
+Read the shared bootstrap in `crates/demo-support/web.rs`, the
+browser check in `crates/demo-support/browser.html` and all three
+entry points throughout. Traced the host canvas and loading elements,
+eframe's event borrow, animation frame and destruction paths, and
+Hypermesh's camera and GL consumers. The entry points are
+
+- `crates/hypercurve/examples/hypercurve_ui/src/main.rs`
+- `crates/hypermesh/examples/hypermesh_ui/src/main.rs`
+- `crates/hypertri/examples/hypertri_ui/src/main.rs`
+
+The prior browser test credited a WebGL startup diagnostic even when
+Wasm aborted. A missing canvas left the loading message and a forced
+context loss failed the shutdown check in Hypertri. Startup now
+returns errors to the browser task, which reports them to the console
+and displays an alert when the page allows it. On context loss the
+app asks for a reload and schedules destruction after eframe releases
+its event borrow. Reload can discard unsaved state. All three debug
+Wasm binaries passed real draws, startup without WebGL or an overlay,
+missing canvas and `WEBGL_lose_context` in Chromium with software
+rendering. The test checks the reload message and watches for frame
+requests. Injecting a continuing request loop failed the test.
+Used the locked wasm-bindgen versions directly. Hosted deployment,
+automatic recovery and other graphics drivers remain unverified.
+
+In `crates/hypermesh/examples/hypermesh_ui/src/app.rs`, an injected
+NaN yaw still queued a paint callback because conversion substituted
+zero. Normal orbit updates cap elapsed time and start at zero.
+The regression injects invalid private state. NaN and either infinity
+now propagate arithmetic failure, display a projection diagnostic
+and skip paint without losing the solved result or certainty. Half a
+radian imports exactly and resumes paint. Updated the GL fixture in
+`crates/hypermesh/examples/hypermesh_ui/src/gl_tests.rs`.
+
+**Compiler evidence.** Checked all three packages with all features
+on Linux and wasm32-unknown-unknown. Native test listings matched
+expanded registrations. All 86 Hypercurve, 16 Hypermesh and 15
+Hypertri cases ran successfully including three software EGL cases.
+Stable formatting and all-target Clippy passed, as did nightly
+private Rustdoc, local links and separate hidden inventories.
+
+| Views | Direct item docs | Fields inspected | Rendered ordinary derives | Hidden Eq gaps |
+| --- | ---: | ---: | ---: | ---: |
+| Three native binaries and their harnesses | 1,715 | 554 | 317 | 7 |
+| Three browser binaries | 883 | 285 | 171 | 3 |
+
+Counts repeat shared sources per compiler configuration. Verified
+the ten hidden field assertions in supplementary copies and indexes.
+They still lack direct prose. This inventory adds no line review
+credit for the rest of the demo modules.
+
+**OpenSCAD collection.** Reviewed the reference attempt selection,
+report replay and comparison checks in
+`scripts/openscad-corpus/reference.py` and
+`scripts/openscad-corpus/native.py` against the producer fields in
+`scripts/openscad-corpus/src/main.rs`. On the parent, 28 new cases
+accepted invalid records, including a killed producer reclassified as
+empty and a strict comparison with a noncertified decision.
+Live collection and replay share the terminal process and export
+check. Adoption requires an unchanged source, consistent attempt
+order and matching final path and dimension for an export. Successful
+native comparisons require consecutive one-based resolved parts and
+reject contradictory certainty. The 42 manifest and protocol tests
+passed with GNU time, including real fixture processes in
+`scripts/openscad-corpus/test_protocol.py`. The producer still owns
+the interpretation of diagnostic text.
+
+SynapsCAD `a63c4c95` expects standalone dependencies and Hyperlimit
+0.4.1. Adjusting only that scratch manifest resolved the locked
+595-package Linux graph with openscad-rs `c0d92e6e`. None of the
+three available SynapsCAD branch tips contains the required
+`PartEvidence`, `ShapeFailure` or `Csg3D` definitions. Full worker
+compilation and Rustdoc remain open. No replacement evaluator,
+new corpus agreement, performance or source-fidelity claim. The
+owner waived full CI.
+
+Local evidence branch `rustdoc-worker-20261226` at
+`865058f847f9c0473563ef3bdda02504b43fdd5c` retains
+`docs/evidence/2026-12-26-worker`
+(68 files, 198,342 bytes, digest `ef8ce1dd4efef34b67575e5eec4b68981ee58500e33bea092db1f547dbdb3b4a`).
+
 ## Next work
 
 Follow [probe crossing storage](#probe-crossing-storage-and-loop-references-26-december-2026)
@@ -60203,7 +60286,9 @@ Check private and generated bindings separately from the named item
 inventory. Extend the [workspace checks](#workspace-test-registrations-and-non-library-rustdoc-26-december-2026)
 beyond the [standalone tools](#standalone-tools-and-coverage-inputs-26-december-2026)
 and [nested workspaces](#nested-rustdoc-and-voxelis-import-26-december-2026)
-to the OpenSCAD worker, demos and remaining fuzz harnesses. Check other feature sets and cross targets.
+to remaining fuzz harnesses and other feature and cross-target configurations.
+See [demo and worker checks](#demo-startup-projection-and-worker-receipts-26-december-2026)
+for the missing SynapsCAD API needed to compile the OpenSCAD worker.
 Resolve the nightly dependency and trait diagnostics while preserving
 the default recursion tests. For [field type comparisons](#field-types-in-generated-equality-notes-26-december-2026),
 investigate how to verify build provenance when external types
@@ -60795,8 +60880,8 @@ sequences, two-axis coordinate copies and the puncture census.
 Check the integer sequence fallback in `root_sign.rs` and storage
 in the two sample specializations before the coprimality filter. Continue with mixed selected-fiber and recursive parameter order. Check refusal
 during projection replay and opposite-direction comparison. Follow other consumers
-of PCB geometry as their owning modules are audited. Review the other interactive demo
-entry points and their handling of startup, projection and context loss.
+of PCB geometry as their owning modules are audited. Follow the demo startup review into
+runtime draw and export errors and deferred paint resource lifetimes.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain
