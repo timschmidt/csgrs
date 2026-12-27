@@ -3043,20 +3043,20 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     &start_point,
                     self.data.semicircle.cusp_parameter(),
                     policy,
-                );
+                )?;
                 end = algebraic_constant_point_image(
                     &end_point,
                     self.data.semicircle.cusp_parameter(),
                     policy,
-                );
+                )?;
             } else if let (Some(point), Some(parameter)) =
                 (start.exact_point(policy), end.retained_parameter())
             {
-                start = algebraic_constant_point_image(&point, parameter, policy);
+                start = algebraic_constant_point_image(&point, parameter, policy)?;
             } else if let (Some(point), Some(parameter)) =
                 (end.exact_point(policy), start.retained_parameter())
             {
-                end = algebraic_constant_point_image(&point, parameter, policy);
+                end = algebraic_constant_point_image(&point, parameter, policy)?;
             }
         }
         let (start, end) = if self.data.reversed {

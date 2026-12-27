@@ -17,7 +17,7 @@ fn source(square_denominator: i32, lower: Real, upper: Real) -> AlgebraicRootRep
         BezierParameterInterval::try_new(lower, upper).unwrap(),
     )
     .unwrap();
-    parameter_representation(&parameter, &CurveContext::STRICT)
+    parameter_representation(&parameter, &CurveContext::STRICT).unwrap()
 }
 
 /// Compare ascending rational coefficients up to a nonzero factor using

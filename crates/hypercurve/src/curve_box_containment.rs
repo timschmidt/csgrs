@@ -638,7 +638,7 @@ fn span_axis_extrema(
                                 curve.clone(),
                                 parameter,
                                 policy,
-                            )
+                            )?
                             .into(),
                         );
                     }

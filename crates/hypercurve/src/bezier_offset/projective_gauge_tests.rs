@@ -20,7 +20,7 @@ pub(super) fn gauged_point(x_offset: i8, y: i8, gauge: i8) -> CurvePoint2 {
     // with weight g*t so the sign is selected-field data, not a flag.
     let image = RationalBezierAlgebraicPointImage2::from_retained_expression(
         parameter.clone(),
-        parameter_representation(&parameter, &CurveContext::STRICT),
+        parameter_representation(&parameter, &CurveContext::STRICT).unwrap(),
         vec![Real::zero(), &g * Real::from(x_offset), g.clone()],
         vec![Real::zero(), &g * Real::from(y)],
         vec![Real::zero(), g],

@@ -6251,16 +6251,16 @@ fn add_power_polynomials(left: &[Real], right: &[Real]) -> Vec<Real> {
 
 /// Use a direct scalar representation for a known value or retain the polynomial and
 /// isolating interval of a selected root.
-/// Refusing the point equation stops the current selection.
+/// Work denial or a refused point or isolated equation stops the selection.
 fn parameter_root_representation(
     parameter: &BezierParameter2,
     policy: &CurveContext,
-) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
+) -> CurveResult<AlgebraicRootRepresentation> {
     match parameter {
         BezierParameter2::Exact(parameter) => {
-            AlgebraicRootRepresentation::from_exact_value(parameter)
+            Ok(AlgebraicRootRepresentation::from_exact_value(parameter)?)
         }
-        BezierParameter2::Algebraic(parameter) => Ok(parameter_representation(parameter, policy)),
+        BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, policy),
     }
 }
 
@@ -9826,7 +9826,8 @@ mod tests {
             curve.clone(),
             parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         let resolved = crate::tests::decided(
             curve
                 .point_at_algebraic_parameter(&parameter, &policy)
@@ -11285,6 +11286,20 @@ mod tests {
                     ),
                 ]
             };
+            // Refusing the selected quadratic equation must preempt
+            // the ordinary unsupported-scalar outcome on the unbounded map.
+            let stopped = crate::storage::refuse_workspace_for::<Real, _>(3, || {
+                rational_parameter_image_unbounded(
+                    &source,
+                    &coefficients.0,
+                    &coefficients.1,
+                    &policy,
+                )
+            });
+            assert_eq!(
+                stopped.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
             let denied = hypersolve::work_budget::with_budget(
                 hypersolve::work_budget::WorkBudget::ZERO,
                 || {

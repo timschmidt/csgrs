@@ -3072,7 +3072,7 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
     {
         let selected = algebraic_selected_parameters_from_norm(
             &first_projection,
-            &parameter_representation(second_parameter, policy),
+            &parameter_representation(second_parameter, policy)?,
             polynomial,
             &CurveParameterRange2::unit(),
             policy,

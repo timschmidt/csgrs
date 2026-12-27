@@ -20,7 +20,8 @@ fn resolved_image() {
             quadratic().into(),
             sqrt_half_parameter(),
             &policy,
-        );
+        )
+        .unwrap();
         let query = || image.resolved(&policy);
         let warm = decided(query()).unwrap();
         assert_eq!(warm.exact_point(&policy), Some(pt!(1, 2)));
@@ -372,7 +373,7 @@ fn retained_velocity_needs_a_shared_scalar_parameter() {
             (sqrt_half_parameter(), None),
         ] {
             let tangent = RationalBezierAlgebraicTangentImage2::new(
-                parameter_representation(&parameter, &policy),
+                parameter_representation(&parameter, &policy).unwrap(),
                 RationalTangentDefinition::Expression(RetainedRationalTangentExpression {
                     parameter,
                     dx_numerator: vec![r!(1), r!(2)],

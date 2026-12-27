@@ -475,7 +475,7 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
     max_quotient_degree: usize,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-    let cusp_root = parameter_representation(cusp, policy);
+    let cusp_root = parameter_representation(cusp, policy)?;
     let report = project_bivariate_fiber_at_algebraic_parameter(
         incidence,
         CurveResultantParameter::First,
@@ -628,7 +628,7 @@ pub(super) fn selected_fiber_root_intervals_in_interval(
         Ok
     );
     let retained_root = match refined_retained {
-        BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy),
+        BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy)?,
         BezierParameter2::Exact(parameter) => {
             AlgebraicRootRepresentation::from_exact_value(&parameter)?
         }
@@ -829,7 +829,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         Ok
     );
     let retained_root = match refined_retained {
-        BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy),
+        BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, policy)?,
         BezierParameter2::Exact(parameter) => {
             AlgebraicRootRepresentation::from_exact_value(&parameter)?
         }
@@ -959,7 +959,7 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
         CurveParameterDomain2::new(range, None).finite_envelope(policy)?,
         Ok
     );
-    let cusp_root = parameter_representation(cusp, policy);
+    let cusp_root = parameter_representation(cusp, policy)?;
     let defining = BivariatePolynomial::new(
         cusp.polynomial()
             .coefficients()
@@ -1504,7 +1504,7 @@ pub(super) fn algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-    let cusp_root = parameter_representation(cusp, policy);
+    let cusp_root = parameter_representation(cusp, policy)?;
     let projection = algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
         incidence,
         &cusp_root,
@@ -1635,7 +1635,7 @@ pub(super) fn algebraic_selected_fiber_contains_parameter(
         let report = count_bivariate_fiber_roots_at_algebraic_parameter(
             incidence,
             CurveResultantParameter::First,
-            &parameter_representation(&cusp, policy),
+            &parameter_representation(&cusp, policy)?,
             other.interval().start(),
             other.interval().end(),
             policy.predicate_policy(),
@@ -1756,7 +1756,7 @@ pub(crate) fn algebraic_selected_correlated_predicate_sign(
             incidence,
             predicate,
             CurveResultantParameter::First,
-            &parameter_representation(cusp, policy),
+            &parameter_representation(cusp, policy)?,
             other.interval().start(),
             other.interval().end(),
             policy.predicate_policy(),
@@ -1917,7 +1917,7 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
             },
         }));
     };
-    let retained = parameter_representation(&retained_parameter, policy);
+    let retained = parameter_representation(&retained_parameter, policy)?;
     // All roots and point images sharing this incidence reuse the same exact
     // coefficient field and lazy Sturm authority during refinement.
     let report = (|| {
@@ -2153,7 +2153,7 @@ pub(super) fn sign_at_admitted_fiber_root(
             policy,
         );
     }
-    let retained_root = parameter_representation(refined_retained, policy);
+    let retained_root = parameter_representation(refined_retained, policy)?;
     let mut latest = root.clone();
     let mut refinement_steps = 0_usize;
     let mut exact_nonzero = false;
@@ -2514,7 +2514,7 @@ pub(super) fn selected_fiber_rebind_incidence(
             Ok
         );
         let retained_root = match retained_refined {
-            BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, strict),
+            BezierParameter2::Algebraic(parameter) => parameter_representation(&parameter, strict)?,
             BezierParameter2::Exact(parameter) => {
                 AlgebraicRootRepresentation::from_exact_value(&parameter)?
             }
@@ -2946,7 +2946,7 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     let retained_root =
-        parameter_representation(&source.data.authority.data.retained_parameter, &strict);
+        parameter_representation(&source.data.authority.data.retained_parameter, &strict)?;
     for order in 0..=maximum_order {
         let coefficients = match hypersolve::subresultant_in_algebraic_fiber(
             &image_coefficients,

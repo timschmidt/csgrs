@@ -301,7 +301,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         },
                     ));
                 }
-                let representation = parameter_representation(self.cusp_parameter(), policy);
+                let representation = parameter_representation(self.cusp_parameter(), policy)?;
                 if let Some(parameter) =
                     hypersolve::compact_algebraic_root_low_degree_witness(&representation)
                         .and_then(|root| root.exact_point_witness().cloned())
@@ -428,7 +428,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         {
             return Ok(true);
         }
-        let representation = parameter_representation(self.cusp_parameter(), policy);
+        let representation = parameter_representation(self.cusp_parameter(), policy)?;
         Ok(
             hypersolve::compact_algebraic_root_low_degree_witness(&representation)
                 .and_then(|root| root.exact_point_witness().cloned())
@@ -805,7 +805,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let Some(frame) = self.data.frame.rational() else {
             return Ok(Classification::Decided(None));
         };
-        let source = parameter_representation(&frame.data.parameter, policy);
+        let source = parameter_representation(&frame.data.parameter, policy)?;
         let sources = decided!(crate::storage::singleton(source), Ok);
         let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
             #[cfg(feature = "dispatch-trace")]
@@ -849,7 +849,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             let Some(frame) = self.data.frame.rational() else {
                 return Ok(Classification::Decided(None));
             };
-            let source = parameter_representation(&frame.data.parameter, policy);
+            let source = parameter_representation(&frame.data.parameter, policy)?;
             let (base, _) = field.base_and_extension_path();
             let exact = source.exact_point_witness().cloned();
             let mut relation = None;

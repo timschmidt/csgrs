@@ -87,7 +87,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                             curve,
                             parameter.clone(),
                             policy,
-                        )
+                        )?
                         .scalar_point_witness(&CurveContext::STRICT)
                     }
                     None => Ok(Classification::Decided(None)),

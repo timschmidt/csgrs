@@ -78,7 +78,7 @@ pub(super) fn parallel_overlap_parameter_for_exact_cusp(
         reduce_algebraic_cusp_bivariate(incidence, cusp_parameter, policy)?,
         Ok
     );
-    let cusp_root = parameter_representation(cusp_parameter, policy);
+    let cusp_root = parameter_representation(cusp_parameter, policy)?;
     let quotient = algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
         &incidence,
         &cusp_root,

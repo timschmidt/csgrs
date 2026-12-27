@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Isolated Bézier parameter transfer (2026-12-27)
+
+When evaluating or replaying a rational point, retain its source
+definition until the operation succeeds. Transferring an isolated
+parameter into a solver proof can now report `StorageUnavailable`
+for the defining equation or `BudgetExhausted` for interrupted work.
+Retry from that source with fresh resources. Neither failure proves
+that the parameter has no exact witness or that the point is a pole.
+
+An admitted isolator can still identify an exact root without a
+standalone scalar. A linear witness, when available, supplements
+the equation and bounds. The original denominator guard still applies.
+
 ## VTM header flags (2026-12-27)
 
 With Voxelis's `vtm` feature, use `voxelis::io::Flags` for the header

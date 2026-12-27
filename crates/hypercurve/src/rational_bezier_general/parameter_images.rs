@@ -1319,7 +1319,7 @@ pub(crate) fn rational_parameter_image_matches(
             {
                 let target_interval = decided!(target.known_interval_with_policy(policy)?, Ok);
                 let evidence = candidate.map.transform_in_interval(
-                    &parameter_representation(source, policy),
+                    &parameter_representation(source, policy)?,
                     &AlgebraicPolynomialValueInterval {
                         lower: target_interval.start().clone(),
                         upper: target_interval.end().clone(),
@@ -1485,13 +1485,16 @@ pub(super) fn exact_rational_parameter_image(
 }
 
 /// Map a scalar or selected algebraic parameter to the finite affine line. Keep the authored
-/// pole check while allowing values outside the unit interval.
+/// pole check while allowing values outside the unit interval. Report denied
+/// work and refused equation storage on the same classification channel as
+/// the rational image proof.
 pub(super) fn rational_parameter_image_unbounded(
     source: &BezierParameter2,
     numerator: &[Real],
     denominator: &[Real],
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierParameter2>>> {
+    decided!(decided_after_work(()), Ok);
     let BezierParameter2::Algebraic(source) = source else {
         return exact_rational_parameter_image(
             source
@@ -1509,7 +1512,18 @@ pub(super) fn rational_parameter_image_unbounded(
         denominator,
         policy.predicate_policy(),
     );
-    let evidence = map.transform(&parameter_representation(source, policy));
+    let root = match parameter_representation(source, policy) {
+        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            return Ok(Classification::Uncertain(reason));
+        }
+        Err(CurveError::StorageUnavailable) => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
+        result => result?,
+    };
+    let evidence = map.transform(&root);
     if evidence.status == AlgebraicRootRationalImageStatus::CertifiedZeroDenominator {
         return Ok(Classification::Decided(None));
     }

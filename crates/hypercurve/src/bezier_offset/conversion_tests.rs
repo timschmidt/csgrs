@@ -5,6 +5,23 @@
 
 use hypersolve::algebraic_root_affine_relation;
 
+/// The linear and quadratic selectors both pick 1/2. Refusing the other
+/// axis's defining equation stops common-root replay in either orientation.
+#[test]
+fn parameter_row_common_root_refusal() {
+    use crate::test_support::{bivariate, strict_parameter};
+
+    let half = strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
+    let positive = strict_parameter(vec![r!(-1), r!(0), r!(4)], r!(0), r!(1));
+    let diagonal = bivariate(&[&[0, -1], &[1]]);
+    for (first, second, rows) in [(&half, &positive, 1), (&positive, &half, 3)] {
+        let check = || bivariate_parameter_pair_is_exact_common_root(&diagonal, first, second);
+        let stopped = crate::storage::refuse_workspace_for::<Vec<Real>, _>(rows, check);
+        assert_eq!(stopped.unwrap_err(), CurveError::StorageUnavailable);
+        assert!(check().unwrap());
+    }
+}
+
 /// A quadratic with weights 1, −1, 1 has a double weight zero at 1/2.
 /// Retain the boundary refusal even when an alternate point evaluator exists.
 #[test]
@@ -3958,7 +3975,8 @@ fn recursive_bounds_refine_each_shared_source_once() {
     let source = certified_parameter_representation(
         &selected.data.authority.data.retained_parameter,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
     let mut field = crate::test_support::decided(RecursiveQuadraticField::base(
         vec![source.clone()],
@@ -4065,7 +4083,8 @@ fn recursive_source_refinement_keeps_its_equation_after_an_exact_midpoint() {
     let source = certified_parameter_representation(
         &selected.data.authority.data.retained_parameter,
         &policy,
-    );
+    )
+    .unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
     let field = crate::test_support::decided(RecursiveQuadraticField::base(
         vec![source.clone()],
@@ -7270,7 +7289,7 @@ fn selected_fiber_quartile_parameters(
     let report = hypersolve::isolate_bivariate_fiber_roots_at_algebraic_parameter(
         &incidence,
         CurveResultantParameter::First,
-        &parameter_representation(&retained, policy),
+        &parameter_representation(&retained, policy).unwrap(),
         &Real::zero(),
         &Real::one(),
         AlgebraicFiberRootIsolationConfig {
@@ -11230,7 +11249,11 @@ fn general_algebraic_cusp_semicircle_is_exact_shared_and_oriented() {
         assert!(semicircle.is_clockwise());
         assert_eq!(semicircle.radial_distance(), &quarter);
         assert_eq!(semicircle.cusp_parameter(), &parameter);
-        assert!(parameter_representation(&parameter, &policy).is_valid());
+        assert!(
+            parameter_representation(&parameter, &policy)
+                .unwrap()
+                .is_valid()
+        );
 
         let zero = Real::zero();
         let one = Real::one();
@@ -11317,7 +11340,7 @@ fn retained_rational_image_coordinate_order_uses_the_shared_root_field() {
             let scale = Real::from(denominator_sign);
             let image = RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, &policy),
+                parameter_representation(&parameter, &policy).unwrap(),
                 vec![Real::zero(), Real::zero(), scale.clone()],
                 vec![Real::zero()],
                 vec![scale],
@@ -11576,7 +11599,7 @@ fn direct_algebraic_circle_similarities_retain_center_and_cardinal_evidence() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, &policy),
+                parameter_representation(&parameter, &policy).unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::from(2_i8)],
                 vec![Real::one()],
@@ -11733,7 +11756,7 @@ fn selected_chord_normal_contact_accepts_complementary_radial_sign() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, &policy),
+                parameter_representation(&parameter, &policy).unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -11846,7 +11869,7 @@ fn direct_algebraic_circle_left_offsets_cover_collapse_crossing_and_reversal() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, &policy),
+                parameter_representation(&parameter, &policy).unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -11949,7 +11972,7 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, &policy),
+                parameter_representation(&parameter, &policy).unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -12134,7 +12157,7 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(&parameter, &policy),
+                    parameter_representation(&parameter, &policy).unwrap(),
                     x,
                     y,
                     vec![Real::one()],
@@ -12790,7 +12813,7 @@ fn algebraic_cusp_semicircle_intersects_exact_oblique_chords_exactly() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, &policy),
+                parameter_representation(&parameter, &policy).unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -12899,7 +12922,7 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(parameter, &policy),
+                    parameter_representation(parameter, &policy).unwrap(),
                     x,
                     y,
                     vec![Real::one()],
@@ -13191,7 +13214,7 @@ fn independent_cusp_chord_contacts_order_on_the_shared_axis() {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(parameter, &policy),
+                    parameter_representation(parameter, &policy).unwrap(),
                     x,
                     y,
                     vec![Real::one()],
@@ -23681,7 +23704,8 @@ fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
             query_line(0, 1),
             query_parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         assert!(inside.exact_point(&policy).is_none());
         assert_eq!(
             region
@@ -23694,7 +23718,8 @@ fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
             query_line(2, 3),
             query_parameter,
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             region
                 .classify_algebraic_point_raw(&outside, &policy)
@@ -23867,7 +23892,8 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
             query_line(0, 1),
             query_parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             region
                 .classify_algebraic_point_raw(&inside, &policy)
@@ -23878,7 +23904,8 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
             query_line(2, 3),
             query_parameter,
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             region
                 .classify_algebraic_point_raw(&outside, &policy)
@@ -23894,7 +23921,8 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
             rational_quarter.clone(),
             boundary_parameter,
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             region
                 .classify_algebraic_point_raw(&boundary, &policy)
@@ -23929,7 +23957,7 @@ fn independent_field_collinear_chord_side(
             };
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, policy),
+                parameter_representation(&parameter, policy).unwrap(),
                 x,
                 y,
                 vec![Real::one()],
@@ -24867,7 +24895,8 @@ fn analytic_point_equality_replays_algebraic_source_and_normal_sheet() {
                         parameter.clone(),
                         crate::bezier_algebraic_image::parameter_representation(
                             &parameter, &policy,
-                        ),
+                        )
+                        .unwrap(),
                         x,
                         y,
                         weight,
@@ -27702,7 +27731,7 @@ fn dense_chord_normal_point(
     CurvePoint2::from(
         RationalBezierAlgebraicPointImage2::from_retained_expression(
             parameter.clone(),
-            parameter_representation(&parameter, policy),
+            parameter_representation(&parameter, policy).unwrap(),
             x,
             y,
             vec![Real::one()],
@@ -28755,7 +28784,7 @@ fn algebraic_image_incidence_retains_a_collapsed_parallel_domain() {
         let point = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 alpha.clone(),
-                parameter_representation(&alpha, &policy),
+                parameter_representation(&alpha, &policy).unwrap(),
                 vec![Real::zero(), Real::zero(), Real::from(2)],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -28915,7 +28944,7 @@ fn recursive_incidence_preserves_selected_point_fields() {
                     CurvePoint2::from(
                         RationalBezierAlgebraicPointImage2::from_retained_expression(
                             alpha.clone(),
-                            parameter_representation(&alpha, &policy),
+                            parameter_representation(&alpha, &policy).unwrap(),
                             vec![x, Real::from(sign)],
                             vec![y],
                             vec![Real::one()],
@@ -29189,7 +29218,7 @@ fn retained_point_membership_preserves_domains_and_regular_barriers() {
         };
         let query: CurvePoint2 = RationalBezierAlgebraicPointImage2::from_retained_expression(
             alpha.clone(),
-            parameter_representation(&alpha, &policy),
+            parameter_representation(&alpha, &policy).unwrap(),
             vec![Real::one(), Real::one()],
             vec![-Real::one(), Real::from(-2)],
             vec![Real::one(), Real::from(2)],
@@ -29288,7 +29317,7 @@ fn retained_point_incidence_visits_all_preimages_and_can_stop_at_one() {
         for sign in [-1, 1] {
             let query: CurvePoint2 = RationalBezierAlgebraicPointImage2::from_retained_expression(
                 alpha.clone(),
-                parameter_representation(&alpha, &policy),
+                parameter_representation(&alpha, &policy).unwrap(),
                 vec![Real::zero(), Real::from(sign)],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -29569,7 +29598,7 @@ fn zero_distance_retained_point_membership_keeps_stationary_sources() {
         for sign in [-1, 1] {
             let query: CurvePoint2 = RationalBezierAlgebraicPointImage2::from_retained_expression(
                 alpha.clone(),
-                parameter_representation(&alpha, &policy),
+                parameter_representation(&alpha, &policy).unwrap(),
                 vec![Real::zero(), Real::from(sign)],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -35436,7 +35465,7 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
     else {
         unreachable!("the cubic fixture retains an algebraic parameter")
     };
-    let root = parameter_representation(&parameter, &CurveContext::STRICT);
+    let root = parameter_representation(&parameter, &CurveContext::STRICT).unwrap();
     let mut factored = root.clone();
     factored.polynomial_coefficients = polynomial_multiply(
         &root.polynomial_coefficients,
@@ -36805,7 +36834,7 @@ fn pair_radial_circle_intersects_independent_field_chord_exactly() {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(parameter, &policy),
+                    parameter_representation(parameter, &policy).unwrap(),
                     x,
                     y,
                     vec![Real::one()],
@@ -37108,7 +37137,7 @@ fn pair_radial_circle_retains_independent_field_chord_tangency() {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(parameter, &policy),
+                    parameter_representation(parameter, &policy).unwrap(),
                     x,
                     y,
                     vec![Real::one()],
@@ -37212,7 +37241,7 @@ fn pair_radial_circle_rejects_disjoint_and_finitely_clipped_four_field_chords() 
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(parameter, &policy),
+                    parameter_representation(parameter, &policy).unwrap(),
                     x,
                     y,
                     vec![Real::one()],
@@ -40267,7 +40296,7 @@ fn opaque_retracing_line_uses_constant_direction_rank_component() {
         else {
             panic!("the unit normal must remain algebraic")
         };
-        let normal_representation = parameter_representation(&normal_parameter, &policy);
+        let normal_representation = parameter_representation(&normal_parameter, &policy).unwrap();
         let endpoint = |q: Real, label| {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
@@ -41425,7 +41454,7 @@ fn general_algebraic_cusp_points_are_exact_rational_images() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let source_point = RationalBezierAlgebraicPointImage2::from_retained_expression(
             cusp.clone(),
-            parameter_representation(cusp, &policy),
+            parameter_representation(cusp, &policy).unwrap(),
             source.x_numerator.to_vec(),
             source.y_numerator.to_vec(),
             source
@@ -44217,7 +44246,7 @@ fn represented_point_bounds_preserve_refinement_refusal_and_retry() {
     else {
         panic!("the positive root is irrational")
     };
-    let x = parameter_representation(&root, &CurveContext::STRICT);
+    let x = parameter_representation(&root, &CurveContext::STRICT).unwrap();
     let y = AlgebraicRootRepresentation::from_exact_value(&Real::from(3)).unwrap();
     let mut bounds = None;
     let denied = with_budget(WorkBudget::ZERO, || {
@@ -45342,7 +45371,7 @@ fn chord_normal_recursive_frame_retains_center_and_oriented_unit_normal() {
             let center = CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(&parameter, &policy),
+                    parameter_representation(&parameter, &policy).unwrap(),
                     vec![Real::zero(), gauge.clone()],
                     vec![gauge.clone(), gauge.clone()],
                     vec![gauge],
@@ -46249,7 +46278,7 @@ fn selected_norm_isolation_preserves_exterior_exact_and_algebraic_roots() {
                     let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
                         algebraic_selected_parameters_from_norm(
                             &incidence,
-                            &parameter_representation(&retained, attempt),
+                            &parameter_representation(&retained, attempt).unwrap(),
                             norm.clone(),
                             &CurveParameterRange2::from_bezier_range(range.clone()),
                             attempt,
@@ -46698,6 +46727,7 @@ fn finite_one_field_point_inverse_preserves_analytic_domain_and_sheet() {
                             selected_alpha.clone(),
                             &policy,
                         )
+                        .unwrap()
                         .into();
                     let expected = if normal_sign == 1 {
                         vec![
@@ -46757,6 +46787,7 @@ fn finite_one_field_point_inverse_handles_folds_poles_and_constant_fibers() {
             alpha.clone(),
             &policy,
         )
+        .unwrap()
         .into();
         for shift in [0, 2, -2] {
             let h = Real::from(shift);
@@ -46818,6 +46849,7 @@ fn finite_one_field_point_inverse_handles_folds_poles_and_constant_fibers() {
                 alpha.clone(),
                 &policy,
             )
+            .unwrap()
             .into();
             let expected = if y == -1 {
                 vec![Real::one() + &root]
@@ -46877,6 +46909,7 @@ fn finite_one_field_point_inverse_handles_folds_poles_and_constant_fibers() {
                 alpha.clone(),
                 &policy,
             )
+            .unwrap()
             .into();
         for distance in [1, -1] {
             let target = quarter.parallel_left(Real::from(distance)).unwrap();
@@ -47909,7 +47942,7 @@ fn selected_fiber_root_isolation_rejoins_uncapped_depth() {
         vec![Real::zero(), Real::one()],
         vec![Real::from(-1_i8)],
     ]);
-    let retained_root = parameter_representation(&retained, &CurveContext::STRICT);
+    let retained_root = parameter_representation(&retained, &CurveContext::STRICT).unwrap();
     let bounded = AlgebraicFiberRootIsolationConfig {
         max_subdivision_depth: 0,
         refinement_steps: 8,
@@ -48624,7 +48657,7 @@ fn selected_norm_carriers_exclude_foreign_endpoint_roots() {
         BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         policy.strict_predicate_pass(|| {
-            let source = parameter_representation(&retained, &policy);
+            let source = parameter_representation(&retained, &policy).unwrap();
             // Use the very same discovery seed as the projection, so
             // extra carrier roots lie exactly at its excluded bounds.
             let seed = isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(
@@ -48739,7 +48772,7 @@ fn selected_norm_carriers_preserve_repeated_interior_roots() {
         BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         policy.strict_predicate_pass(|| {
-            let source = parameter_representation(retained, &policy);
+            let source = parameter_representation(retained, &policy).unwrap();
             let seed = isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(
                 &incidence,
                 CurveResultantParameter::First,
@@ -48867,7 +48900,7 @@ fn selected_fiber_norm_isolation_refines_past_the_old_limit() {
         vec![Real::zero(), Real::one()],
         vec![Real::from(-1_i8)],
     ]);
-    let retained_root = parameter_representation(&retained, &CurveContext::STRICT);
+    let retained_root = parameter_representation(&retained, &CurveContext::STRICT).unwrap();
     let seed = isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(
         &incidence,
         CurveResultantParameter::First,
@@ -48899,7 +48932,7 @@ fn selected_fiber_norm_isolation_refines_past_the_old_limit() {
             crate::policy::resolve_certified_value(&policy, |attempt| {
                 let projection = algebraic_selected_parameters_from_norm(
                     &incidence,
-                    &parameter_representation(&retained, attempt),
+                    &parameter_representation(&retained, attempt).unwrap(),
                     norm.clone(),
                     &CurveParameterRange2::unit(),
                     attempt,
@@ -48986,8 +49019,8 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     else {
         panic!("the second positive square root must remain algebraic");
     };
-    let first = parameter_representation(&first_parameter, &CurveContext::STRICT);
-    let second = parameter_representation(&second_parameter, &CurveContext::STRICT);
+    let first = parameter_representation(&first_parameter, &CurveContext::STRICT).unwrap();
+    let second = parameter_representation(&second_parameter, &CurveContext::STRICT).unwrap();
     // These axes have no rational affine relation. A proved relation over
     // the richer exact Real coefficient field does not make them equal.
     assert!(
@@ -49301,7 +49334,8 @@ fn correlated_degree_fifteen_selected_square_speed_points_reduce_locally() {
             Classification::Uncertain(_)
         ));
         let retained_root =
-            parameter_representation(&parameter.data.authority.data.retained_parameter, &policy);
+            parameter_representation(&parameter.data.authority.data.retained_parameter, &policy)
+                .unwrap();
         for (distance, tangent_distance, translation_x, translation_y) in [
             (Real::zero(), Real::zero(), Real::zero(), Real::zero()),
             (r!(2 / 7), r!(1 / 3), r!(1 / 11), r!(-1 / 13)),

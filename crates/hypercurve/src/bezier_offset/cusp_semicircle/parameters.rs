@@ -5816,19 +5816,16 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                         map.data.curve.clone(),
                         parameter.clone(),
                         policy,
-                    ),
+                    )?,
                 )),
-                BezierParameter2::Exact(parameter) => map
-                    .data
-                    .curve
-                    .point_at_classified(parameter, policy)
-                    .map(|point| {
-                        Some(algebraic_constant_point_image(
-                            &point,
-                            semicircle.cusp_parameter(),
-                            policy,
-                        ))
-                    }),
+                BezierParameter2::Exact(parameter) => {
+                    let point = decided!(map.data.curve.point_at_classified(parameter, policy), Ok);
+                    Classification::Decided(Some(algebraic_constant_point_image(
+                        &point,
+                        semicircle.cusp_parameter(),
+                        policy,
+                    )?))
+                }
             });
         }
         if let Some((source, start, source_policy)) = data.coincident_pair_endpoint_source() {
@@ -5849,15 +5846,10 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
             ..
         }) = data.coincident_tangent_source()
         {
-            return Ok(parallel
-                .point_at_with_policy(parameter, policy)?
-                .map(|point| {
-                    Some(algebraic_constant_point_image(
-                        &point,
-                        semicircle.cusp_parameter(),
-                        policy,
-                    ))
-                }));
+            let point = decided!(parallel.point_at_with_policy(parameter, policy)?, Ok);
+            return Ok(Classification::Decided(Some(
+                algebraic_constant_point_image(&point, semicircle.cusp_parameter(), policy)?,
+            )));
         }
         Ok(Classification::Decided(None))
     }

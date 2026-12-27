@@ -251,21 +251,23 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
         let source_steps = target_steps.saturating_add(source_lead);
         let mut refined_sources = decided!(crate::storage::workspace(sources.len()));
         for source in &mut source_refinements {
-            refined_sources.push(decided!(coefficient_storage(
+            refined_sources.push(decided!(
                 bezier_parameter_root_representation(decided!(
                     source
                         .refine_to(source_steps)
                         .unwrap_or_else(crate::policy::projection_failure)
                 ))
-            )));
+                .map_or_else(crate::policy::projection_failure, Classification::Decided)
+            ));
         }
-        let refined_candidate = decided!(crate::storage::coefficient_storage(
+        let refined_candidate = decided!(
             bezier_parameter_root_representation(decided!(
                 candidate_refinement
                     .refine_to(target_steps)
                     .unwrap_or_else(crate::policy::projection_failure)
             ))
-        ));
+            .map_or_else(crate::policy::projection_failure, Classification::Decided)
+        );
         if previous
             .as_ref()
             .is_some_and(|(old_sources, old_candidate)| {

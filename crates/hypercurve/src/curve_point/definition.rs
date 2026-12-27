@@ -296,8 +296,9 @@ impl CurvePointDefinition2 {
     /// original denominator and root selectors, requires a regular tangent
     /// for a nonzero normal displacement, and tests uniqueness for a line
     /// intersection. Stored root counts cannot supply those proofs.
-    /// If the table of replayed sources cannot grow, construction returns
-    /// `StorageUnavailable`. Retain a copy of the definition to retry.
+    /// A refused source table or isolated parameter equation blocks replay
+    /// with `StorageUnavailable`. Interrupted parameter transfer reports
+    /// `BudgetExhausted`. Retain a copy of the definition to retry.
     pub fn into_point(self) -> ExactCurveResult<CurvePoint2> {
         self.replay(false)
     }
@@ -436,7 +437,8 @@ impl CurvePointDefinition2 {
                             parameter.clone(),
                             crate::bezier_algebraic_image::parameter_representation(
                                 &parameter, policy,
-                            ),
+                            )
+                            .map_err(invalid)?,
                             x_numerator,
                             y_numerator,
                             denominator,
@@ -694,6 +696,13 @@ mod tests {
         assert_eq!(x_numerator, &[r!(7), r!(-2)]);
         assert_eq!(y_numerator, &[r!(3), r!(0), r!(1)]);
         assert_eq!(denominator, &[r!(1)]);
+        let replay = source.definition().unwrap();
+        let stopped =
+            crate::storage::refuse_workspace_for::<crate::Real, _>(3, || replay.into_point());
+        assert!(matches!(stopped, Err(ExactCurveError::Blocked(b))
+            if b.reason() == UncertaintyReason::StorageUnavailable
+                && b.operation() == CurveOperation2::Evaluation
+                && b.family() == Some(CurveFamily2::RationalBezier)));
         let restored = definition.into_point().unwrap();
         assert!(
             restored

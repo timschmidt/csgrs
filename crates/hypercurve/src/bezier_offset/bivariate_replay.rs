@@ -1021,7 +1021,7 @@ pub(super) fn parameter_pair_matches_specialized_fiber(
         first,
         second,
         retained_axis,
-        &parameter_representation(retained_parameter, policy),
+        &parameter_representation(retained_parameter, policy)?,
         fiber_parameter.interval().start(),
         fiber_parameter.interval().end(),
         policy.predicate_policy(),
@@ -1111,47 +1111,14 @@ pub(super) fn signed_bivariate_on_parameter_lift(
 /// Try to certify vanishing at independent algebraic selectors by counting common roots
 /// with the other coordinate’s defining equation in its isolator. Prefer the lower-degree
 /// base. A false return means this route supplied no positive certificate.
+/// A refused equation or failed resource request stops both orientations.
 pub(super) fn bivariate_parameter_pair_is_exact_common_root(
     polynomial: &BivariatePolynomial,
     first: &BezierAlgebraicParameter2,
     second: &BezierAlgebraicParameter2,
-) -> bool {
+) -> CurveResult<bool> {
+    use crate::storage::{bivariate_rows, first_variable, require_slots};
     let policy = &CurveContext::STRICT;
-    let attempt = |retained_axis| {
-        let (retained, fiber_lower, fiber_upper, defining) = match retained_axis {
-            CurveResultantParameter::First => (
-                parameter_representation(first, policy),
-                second.interval().start(),
-                second.interval().end(),
-                BivariatePolynomial::new(vec![second.polynomial().coefficients().to_vec()]),
-            ),
-            CurveResultantParameter::Second => (
-                parameter_representation(second, policy),
-                first.interval().start(),
-                first.interval().end(),
-                BivariatePolynomial::new(
-                    first
-                        .polynomial()
-                        .coefficients()
-                        .iter()
-                        .map(|coefficient| vec![coefficient.clone()])
-                        .collect(),
-                ),
-            ),
-        };
-        let report = count_bivariate_common_fiber_roots_at_algebraic_parameter(
-            polynomial,
-            &defining,
-            retained_axis,
-            &retained,
-            fiber_lower,
-            fiber_upper,
-            hypersolve::PredicatePolicy::STRICT,
-        );
-        (report.status == AlgebraicFiberRootCountStatus::Counted
-            && report.certainty == PredicateCertainty::Exact)
-            .then_some(report.distinct_root_count.is_some_and(|count| count > 0))
-    };
     let orientations = if first.polynomial().degree() <= second.polynomial().degree() {
         [
             CurveResultantParameter::First,
@@ -1163,7 +1130,44 @@ pub(super) fn bivariate_parameter_pair_is_exact_common_root(
             CurveResultantParameter::First,
         ]
     };
-    orientations.into_iter().find_map(attempt).unwrap_or(false)
+    for retained_axis in orientations {
+        let (source, fiber) = match retained_axis {
+            CurveResultantParameter::First => (first, second),
+            CurveResultantParameter::Second => (second, first),
+        };
+        let retained = parameter_representation(source, policy)?;
+        let coefficients = fiber.polynomial().coefficients();
+        let defining = require_slots(match retained_axis {
+            CurveResultantParameter::First => bivariate_rows(std::iter::once(coefficients)),
+            CurveResultantParameter::Second => first_variable(coefficients),
+        })?;
+        let report = count_bivariate_common_fiber_roots_at_algebraic_parameter(
+            polynomial,
+            &defining,
+            retained_axis,
+            &retained,
+            fiber.interval().start(),
+            fiber.interval().end(),
+            hypersolve::PredicatePolicy::STRICT,
+        );
+        match report.status {
+            AlgebraicFiberRootCountStatus::Counted
+                if report.certainty == PredicateCertainty::Exact =>
+            {
+                return Ok(report.distinct_root_count.is_some_and(|count| count > 0));
+            }
+            AlgebraicFiberRootCountStatus::StorageUnavailable => {
+                return Err(CurveError::StorageUnavailable);
+            }
+            AlgebraicFiberRootCountStatus::BudgetExhausted => {
+                return Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 /// Evaluate a bivariate query at represented or isolated parameters. Specialize represented
@@ -1316,7 +1320,7 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 }
                 Classification::Uncertain(reason) => blocker = reason,
             }
-            if let Some((scale, offset)) = exact_parameter_affine_relation(first, second) {
+            if let Some((scale, offset)) = exact_parameter_affine_relation(first, second)? {
                 return signed_coefficients_at_parameter(
                     &decided!(
                         coefficient_storage(bivariate_substitute_second_equal_affine_first(

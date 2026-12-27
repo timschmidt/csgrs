@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Isolated Bézier parameter transfer (27 December 2026)
+
+**Keep the checked equation copy and work polls.** The
+[parameter audit](rustdoc-audit.md#isolated-bézier-parameter-transfer-27-december-2026)
+compared strict and approximation-permitting transfers of positive
+roots of 2t − 1, 2t² − 1 and t³ + t − 1 on [0,1]. Each debug process
+made one cold and two warm transfers per case. All 54 paired
+observations matched the parent in coefficient values, retained
+intervals, allocation counts and requested bytes. The quadratic
+needed one 144-byte request. The first linear query in a fresh
+process needed four requests totaling 264 bytes, then one of 96 bytes.
+
+The debug test executable with the matched probe and new regressions
+grew by 104,960 bytes on this host. This is a development target.
+The counters cover the calling thread. They do not measure peak
+memory, scalar growth in general, or elapsed time. Revisit the
+extra work polls when measuring whole point and contact workloads.
+
 ### VTM flag descriptions (27 December 2026)
 
 **Keep the documented word and trait implementation.** Callers can

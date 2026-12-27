@@ -29,7 +29,7 @@ fn cuts(
         };
         RationalBezierAlgebraicPointImage2::from_retained_expression(
             parameter.clone(),
-            parameter_representation(&parameter, policy),
+            parameter_representation(&parameter, policy).unwrap(),
             vec![Real::from(x), Real::one()],
             vec![y.clone()],
             vec![Real::one()],

@@ -339,7 +339,7 @@ fn a_quotient_degree_limit_preserves_the_general_incidence_projection() {
         vec![-Real::one()],
     ]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let root = parameter_representation(&alpha, &policy);
+        let root = parameter_representation(&alpha, &policy).unwrap();
         assert!(matches!(
             algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
                 &equation, &root, 1, &range, &policy

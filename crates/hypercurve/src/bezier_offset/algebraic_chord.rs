@@ -1918,7 +1918,7 @@ impl BezierAlgebraicChord2 {
             };
             let point = RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(&parameter, policy),
+                parameter_representation(&parameter, policy)?,
                 x_numerator,
                 y_numerator,
                 start_weight,
@@ -1996,7 +1996,7 @@ impl BezierAlgebraicChord2 {
         };
         let point = RationalBezierAlgebraicPointImage2::from_retained_expression(
             parameter.clone(),
-            parameter_representation(&parameter, policy),
+            parameter_representation(&parameter, policy)?,
             x_numerator,
             y_numerator,
             denominator,
@@ -3311,7 +3311,7 @@ impl BezierAlgebraicChord2 {
                 );
                 let translated = RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    parameter_representation(&parameter, policy),
+                    parameter_representation(&parameter, policy)?,
                     polynomial_add(&x, &polynomial_scale(&denominator, delta_x)),
                     polynomial_add(&y, &polynomial_scale(&denominator, delta_y)),
                     denominator,
@@ -3376,7 +3376,7 @@ impl BezierAlgebraicChord2 {
                 Ok(Classification::Decided(CurvePoint2::from(
                     RationalBezierAlgebraicPointImage2::from_retained_expression(
                         parameter.clone(),
-                        parameter_representation(&parameter, policy),
+                        parameter_representation(&parameter, policy)?,
                         scale_coordinate(x, origin.x()),
                         scale_coordinate(y, origin.y()),
                         denominator,
@@ -3470,7 +3470,7 @@ impl BezierAlgebraicChord2 {
                 Ok(Classification::Decided(CurvePoint2::from(
                     RationalBezierAlgebraicPointImage2::from_retained_expression(
                         parameter.clone(),
-                        parameter_representation(&parameter, policy),
+                        parameter_representation(&parameter, policy)?,
                         coordinate(m00, m01, tx),
                         coordinate(m10, m11, ty),
                         denominator,
@@ -4902,7 +4902,7 @@ impl BezierAlgebraicChord2 {
             self.source_incidence_system(source, source_parameter, policy)?,
             Ok
         );
-        let retained_root = parameter_representation(source_parameter, policy);
+        let retained_root = parameter_representation(source_parameter, policy)?;
         let deflated = deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
             &system.incidence,
             CurveResultantParameter::First,

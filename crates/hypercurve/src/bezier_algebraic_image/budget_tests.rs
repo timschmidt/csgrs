@@ -44,7 +44,8 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
             curve.clone(),
             parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         // Request the scalar view through a circle while the point is
         // still cold. Denial must survive both layers before the budget
         // wrapper returns, and the retained image must remain reusable.
@@ -247,4 +248,78 @@ fn root_order_coordinate_refusal() {
             Classification::Decided(Ordering::Greater)
         );
     }
+}
+
+/// Refuse the actual coefficient allocation for the positive root of
+/// 2t² − 1. A retry must preserve the full isolator and its equation.
+#[test]
+fn parameter_row_refusal_preserves_the_isolator() {
+    let owner = crate::test_support::strict_parameter(vec![r!(-1), r!(0), r!(2)], r!(0), r!(1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let transfer = || certified_parameter_representation(&owner, &policy);
+        let error = crate::bezier_offset::refuse_matching_row::<Real, _>(3, 0, transfer);
+        assert_eq!(error.unwrap_err(), CurveError::StorageUnavailable);
+        let root = transfer().unwrap();
+        assert_eq!(root.polynomial_coefficients, [r!(-1), r!(0), r!(2)]);
+        assert_eq!(
+            (root.interval.lower.clone(), root.interval.upper.clone()),
+            (r!(0), r!(1))
+        );
+        assert_eq!(root.interval.distinct_root_count, 1);
+        assert_eq!(root.exact_point_witness(), None);
+        assert_eq!(parameter_representation(&owner, &policy).unwrap(), root);
+    }
+}
+
+/// A denied linear proof used to publish a valid interval with a missing
+/// witness. Neither a cold lookup nor a cache hit can override denial.
+#[test]
+fn parameter_row_denial_preserves_linear_witness_state() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let owner = crate::test_support::strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
+        let transfer = || certified_parameter_representation(&owner, &policy);
+        for expected in [None, Some(r!(1 / 2))] {
+            assert_eq!(owner.scalar(), expected.as_ref());
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    transfer().unwrap_err(),
+                    CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted,
+                    }
+                );
+            });
+            assert_eq!(owner.scalar(), expected.as_ref());
+            let root = transfer().unwrap();
+            assert_eq!(root.exact_point_witness(), Some(&r!(1 / 2)));
+            assert_eq!(root.polynomial_coefficients, [r!(-1), r!(2)]);
+        }
+    }
+}
+
+/// A cancellation during row allocation must stop publication even though
+/// the allocation succeeds. The source is still available for exact retry.
+#[test]
+fn parameter_row_cancellation_stops_publication() {
+    let owner = crate::test_support::sqrt_half_parameter();
+    let token = crate::CancellationToken::new();
+    let transfer = || certified_parameter_representation(&owner, &CurveContext::STRICT);
+    let report = crate::evaluate_with_cancellable_budget(
+        CurveContext::STRICT.predicate_policy(),
+        WorkBudget::UNLIMITED,
+        &token,
+        || {
+            let stopped = crate::storage::interrupt_workspace(3, 0, Some(token.clone()), transfer);
+            assert_eq!(
+                stopped.unwrap_err(),
+                CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted,
+                }
+            );
+        },
+    );
+    assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(
+        transfer().unwrap().polynomial_coefficients,
+        owner.polynomial().coefficients()
+    );
 }

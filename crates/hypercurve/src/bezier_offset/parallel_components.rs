@@ -3415,7 +3415,7 @@ pub(super) fn implicit_parameter_fiber_root_count(
     if lifted_lower.exact_rational_ref().is_none() || lifted_upper.exact_rational_ref().is_none() {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
     }
-    let representation = parameter_representation(retained_parameter, policy);
+    let representation = parameter_representation(retained_parameter, policy)?;
     let report = count_bivariate_fiber_roots_at_algebraic_parameter_closed(
         component,
         CurveResultantParameter::First,
@@ -3937,7 +3937,7 @@ pub(super) fn parameter_component_point_root_rank(
     let BezierParameter2::Algebraic(retained_parameter) = &point.parallel_parameter else {
         unreachable!("exact retained parameters returned above")
     };
-    let retained_representation = parameter_representation(retained_parameter, policy);
+    let retained_representation = parameter_representation(retained_parameter, policy)?;
     let rank = match &point.other_parameter {
         BezierParameter2::Exact(lifted_parameter) => {
             match compare_reals(lifted_parameter, &Real::zero(), policy) {

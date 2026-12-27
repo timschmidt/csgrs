@@ -3412,7 +3412,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     AlgebraicRootRepresentation::from_exact_value(parameter)?
                 }
                 BezierParameter2::Algebraic(parameter) => {
-                    parameter_representation(parameter, policy)
+                    parameter_representation(parameter, policy)?
                 }
             });
             match dense_polynomial_tuple_sign(&system.incidence, &selected_tuple, policy)? {
@@ -4322,7 +4322,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 let report = deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
                     &system.incidence,
                     CurveResultantParameter::First,
-                    &parameter_representation(self.cusp_parameter(), policy),
+                    &parameter_representation(self.cusp_parameter(), policy)?,
                     policy.predicate_policy(),
                 );
                 if report.certainty == PredicateCertainty::Approximate {

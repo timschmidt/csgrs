@@ -3970,7 +3970,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                 curve,
                 parameter.clone(),
                 policy,
-            ),
+            )?,
         ))
     }
 
@@ -4052,7 +4052,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                                 curve.clone(),
                                 parameter.clone(),
                                 policy,
-                            )
+                            )?
                             .represented_coordinates(policy)
                         }
                     }
@@ -8522,7 +8522,7 @@ impl BezierParallelAlgebraicCuspFrame2 {
                     crate::bezier_algebraic_image::parameter_representation(
                         &self.data.parameter,
                         &policy.strict_counterpart(),
-                    ),
+                    )?,
                     x_numerator,
                     y_numerator,
                     denominator,

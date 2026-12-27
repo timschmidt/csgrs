@@ -4721,7 +4721,7 @@ impl BezierParallel2 {
                     crate::bezier_algebraic_image::parameter_representation(
                         algebraic_parameter,
                         &policy.strict_counterpart(),
-                    ),
+                    )?,
                     x_numerator,
                     y_numerator,
                     denominator,

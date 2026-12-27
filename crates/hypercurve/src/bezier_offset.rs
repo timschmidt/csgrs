@@ -2518,7 +2518,7 @@ pub(crate) fn degree_nine_selected_fiber_parameter_for_test(
     let report = hypersolve::isolate_bivariate_fiber_roots_at_algebraic_parameter(
         &incidence,
         CurveResultantParameter::First,
-        &parameter_representation(&retained, policy),
+        &parameter_representation(&retained, policy).unwrap(),
         &Real::zero(),
         &Real::one(),
         AlgebraicFiberRootIsolationConfig {
@@ -2923,7 +2923,7 @@ impl BezierRepresentedCircleRationalComponentSystem2 {
             BezierParameter2::Exact(parameter) => {
                 AlgebraicRootRepresentation::from_exact_value(parameter)?
             }
-            BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, policy),
+            BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, policy)?,
         });
         dense_polynomial_tuple_sign(polynomial, &selected, policy)
     }
@@ -7354,18 +7354,21 @@ impl PartialEq for BezierAlgebraicCuspChordDerivedPoint2 {
 
 /// Embed a Cartesian point as constant numerators over weight one in the selected cusp
 /// parameter’s field, retaining the root authority for subsequent joint predicates.
+/// A refused source equation stops embedding before constructing the numerators.
 fn algebraic_constant_point_image(
     point: &Point2,
     parameter: &BezierAlgebraicParameter2,
     policy: &CurveContext,
-) -> RationalBezierAlgebraicPointImage2 {
-    RationalBezierAlgebraicPointImage2::from_retained_expression(
-        parameter.clone(),
-        parameter_representation(parameter, policy),
-        vec![point.x().clone()],
-        vec![point.y().clone()],
-        vec![Real::one()],
-        "embedded an exact cusp endpoint in a retained local field",
+) -> CurveResult<RationalBezierAlgebraicPointImage2> {
+    Ok(
+        RationalBezierAlgebraicPointImage2::from_retained_expression(
+            parameter.clone(),
+            parameter_representation(parameter, policy)?,
+            vec![point.x().clone()],
+            vec![point.y().clone()],
+            vec![Real::one()],
+            "embedded an exact cusp endpoint in a retained local field",
+        ),
     )
 }
 
@@ -8459,18 +8462,17 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
 
 /// Supply an exact scalar or a strictly certified isolated root to predicates that must
 /// preserve the parameter selection.
-/// Refusing the point equation stops the current selection.
+/// Work denial or a refused point or isolated equation stops the selection.
 fn bezier_parameter_root_representation(
     parameter: &BezierParameter2,
-) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
+) -> CurveResult<AlgebraicRootRepresentation> {
     match parameter {
         BezierParameter2::Exact(parameter) => {
-            AlgebraicRootRepresentation::from_exact_value(parameter)
+            Ok(AlgebraicRootRepresentation::from_exact_value(parameter)?)
         }
-        BezierParameter2::Algebraic(parameter) => Ok(certified_parameter_representation(
-            parameter,
-            &CurveContext::STRICT,
-        )),
+        BezierParameter2::Algebraic(parameter) => {
+            certified_parameter_representation(parameter, &CurveContext::STRICT)
+        }
     }
 }
 
@@ -8775,9 +8777,10 @@ fn sources_with_target<T: std::borrow::Borrow<BezierParameter2>>(
         roots.push(decided!(hypersolve::refine_source_bounds(source, steps)));
     }
     let target = decided!(crate::policy::classification_after_work(target()));
-    roots.push(decided!(coefficient_storage(
+    roots.push(decided!(
         bezier_parameter_root_representation(target.borrow())
-    )));
+            .map_or_else(crate::policy::projection_failure, Classification::Decided)
+    ));
     crate::policy::decided_after_work(roots)
 }
 
@@ -10056,7 +10059,7 @@ fn rational_point_evidence_at_parameter(
                         source.clone(),
                         parameter.clone(),
                         policy,
-                    ),
+                    )?,
                 )))
             }
             BezierParameter2::Exact(_) => Ok(Classification::Uncertain(reason)),
@@ -12907,9 +12910,10 @@ fn represented_parallel_chord_parameter_coordinates(
         translation_y,
         direction,
     } = parallel;
-    let parameter = decided!(coefficient_storage(bezier_parameter_root_representation(
-        parameter
-    )));
+    let parameter = decided!(
+        bezier_parameter_root_representation(parameter)
+            .map_or_else(crate::policy::projection_failure, Classification::Decided)
+    );
     let represented = coordinates
         .into_iter()
         .chain(std::iter::once(parameter))
@@ -15192,7 +15196,7 @@ fn algebraic_chord_endpoint_images(
         (Some(start), None, None, Some(end)) => {
             let parameter = decided!(algebraic_chord_image_parameter(&end, policy)?, Ok);
             Ok(Classification::Decided([
-                algebraic_constant_point_image(&start, &parameter, policy),
+                algebraic_constant_point_image(&start, &parameter, policy)?,
                 end,
             ]))
         }
@@ -15200,7 +15204,7 @@ fn algebraic_chord_endpoint_images(
             let parameter = decided!(algebraic_chord_image_parameter(&start, policy)?, Ok);
             Ok(Classification::Decided([
                 start,
-                algebraic_constant_point_image(&end, &parameter, policy),
+                algebraic_constant_point_image(&end, &parameter, policy)?,
             ]))
         }
         (Some(_), None, Some(_), None) => {
@@ -15260,7 +15264,7 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         let parameter = decided!(algebraic_chord_image_parameter(&self.start, policy)?, Ok);
         Ok(Classification::Decided(algebraic_constant_point_image(
             point, &parameter, policy,
-        )))
+        )?))
     }
 
     /// Prepare endpoint predicates in traversal order, propagating the first unresolved evaluator.

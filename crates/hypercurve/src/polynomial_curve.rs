@@ -2170,7 +2170,9 @@ impl PolynomialCurveBranch2 {
             BezierParameter2::Exact(value) => {
                 AlgebraicRootRepresentation::from_exact_value(value).map_err(row_failure)?
             }
-            BezierParameter2::Algebraic(value) => parameter_representation(value, policy),
+            BezierParameter2::Algebraic(value) => {
+                parameter_representation(value, policy).map_err(invalid)?
+            }
         };
         let domain = &self.topology().domain().second;
         let report = isolate_bivariate_fiber_roots_at_algebraic_parameter(

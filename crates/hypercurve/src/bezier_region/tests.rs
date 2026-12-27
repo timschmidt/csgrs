@@ -313,7 +313,8 @@ fn parabola_circle_contact() -> (
 fn selected_radial_image(scale: &Real) -> CurvePoint2 {
     let root = crate::test_support::sqrt_half_parameter();
     let representation =
-        crate::bezier_algebraic_image::parameter_representation(&root, &CurveContext::STRICT);
+        crate::bezier_algebraic_image::parameter_representation(&root, &CurveContext::STRICT)
+            .unwrap();
     crate::RationalBezierAlgebraicPointImage2::from_retained_expression(
         root,
         representation,
@@ -725,7 +726,8 @@ fn algebraic_ray_queries_keep_exterior_roots_and_denominator_orientation() {
                             parameter.clone(),
                             crate::bezier_algebraic_image::parameter_representation(
                                 &parameter, &policy,
-                            ),
+                            )
+                            .unwrap(),
                             vec![Real::from(-4)],
                             vec![q(-44, 5)],
                             vec![Real::one()],
@@ -18056,7 +18058,8 @@ fn retained_ray_winding_preserves_an_identically_zero_incidence_fiber() {
         // The query height is 1 - 16t². One refinement in the predicate
         // evaluator leaves t=1/4 isolated, so the winding path sees a selected fiber.
         let image =
-            RationalBezierAlgebraicPointImage2::from_parametric_source(carrier, root, &policy);
+            RationalBezierAlgebraicPointImage2::from_parametric_source(carrier, root, &policy)
+                .unwrap();
         let query = crate::tests::decided(image.predicate_evaluator(&policy).unwrap());
         assert!(matches!(
             query.retained_parameter(),

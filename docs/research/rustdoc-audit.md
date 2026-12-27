@@ -63843,6 +63843,120 @@ Local evidence branch `rustdoc-flag-members-20261227` at
 `docs/evidence/2026-12-27-flag-members`
 (57 files, 473,481 bytes, digest `6bc16d3996b85c646ae7f7df7a26e26c40e36cfd94867c8340f2ac196a3ab2b3`).
 
+## Isolated Bézier parameter transfer (27 December 2026)
+
+Revisited the [point selection finding](#exact-point-equations-and-selected-tuples-27-december-2026)
+on `43faca101`. The Hypercurve bridge passed the positive root
+of 2t² − 1 on [0,1] to Hypersolve by copying three coefficients.
+Refusing that 144-byte allocation aborted the test process. For
+2t − 1 on the same interval, a denied lookup published a valid
+report without the witness under both policies. Retry recovered ½.
+P4, P6, P10, P14, P19 and P35–P37 govern the evidence, resource
+failure and coverage claims.
+
+### Transfer and callers
+
+Reviewed the affected functions and call sites in the 41 Rust
+paths recorded in `paths.txt` in the evidence archive. This review
+covers transfer, propagation and retry in those sections. It gives
+no new whole-file credit for unrelated kernels.
+
+- In `crates/hypercurve/src/bezier_algebraic_image.rs`, preserve
+  the polynomial, isolator, count and available point. A strict
+  linear search can still decline a geometric proof. Refused slots,
+  denied work and cancellation prevent publication. The trusted
+  route relies on the constructor's singleton certificate. The
+  validating route refreshes the report under the requested policy.
+- Followed the result into parameter order, polynomial queries, point
+  and tangent images, replay, curve evaluation, offset contacts,
+  selected fields and dense tuples. Reviewed affine substitutions
+  and both orientations of common-root replay. A refused defining
+  row or reported count resource failure stops the search. An exact
+  count of zero still terminates the first orientation. Other
+  geometric declines can leave the second orientation available.
+- The [caller guidance](../MIGRATIONS.md#isolated-bézier-parameter-transfer-2026-12-27)
+  describes the public replay boundary. The new fallible signatures
+  are internal. A refused point definition reports its operation
+  and family. The selected equation reservation covers the vector
+  slots. Shared owners, scalar arithmetic and evidence clones still
+  require independent review.
+
+### Regressions and qualification
+
+The three new tests in
+`crates/hypercurve/src/bezier_algebraic_image/budget_tests.rs`
+preserve the original allocator refusal, cold and warm linear
+lookups, cancellation during successful allocation and exact retry.
+The common-root test in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` selects
+½ with two different equations and refuses each orientation's
+defining grid. Point replay tests retain the original coordinate
+equations, family, exact ordinate 7/2 and coincidence on retry.
+
+The first broad run exposed two different problems. A nonlinear
+rational parameter image had moved work denial from classification
+to the construction error channel. Restored the expected uncertainty
+and added an equation refusal before the unsupported scalar retry.
+The corner winding test in
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+also failed on the parent. Its two-slot faults hit projective source
+and point rows for a line pair. Traced both policies, asserted both
+pair attributions and targeted the later role and pairing rows by
+element type. Refusing either still gives an unattributed Boolean
+blocker. The three-crossing refusal and winding retry remain covered.
+
+The [paired probes](feature-tradeoffs.md#isolated-bézier-parameter-transfer-27-december-2026)
+matched in all 54 observations after isolating the first query in
+each process. The original mixed test runs differed on the first
+linear allocation count. No wall-time or peak memory claim follows.
+
+The final release run passed 764 Hypercurve tests, including the
+separate ignored selected-fiber Boolean fixture, and 21 Hyperpath
+tests. All 65 tests selected by the changed-section scan passed.
+Also passed 27 doctests, formatting, both crates' all-target
+all-feature Clippy with warnings denied and downstream compilation
+through Hyperbrep and csgrs. The root check warned about the two
+documentation dependencies `csgrs-wasm-docs` and `doc-image-embed`.
+Rust 1.95 defaults and all-feature WASI each passed 28 selected
+Hypercurve tests. Node reported its experimental WASI API.
+
+### Documentation evidence
+
+- Private JSON and public and private HTML passed the field,
+  derived member, link and crate checks for Hypersolve, Hypercurve
+  and Hyperpath. Hypercurve had 13,063 directly documented
+  declarations, 177 documented non-derived trait members and 314
+  documented named exports. The 1,669 remaining named direct gaps
+  were derived methods. Checked seven private signatures and the
+  public and private replay descriptions against the rendered pages.
+- Of 313 Hypercurve source paths, 109 were absent in ordinary
+  library JSON. All appeared with the test configuration. Checked
+  3,472 fields and 5,162 pages there. The native expansion matched
+  all 3,364 Hypercurve and 21 Hyperpath registrations. Removing
+  each new comment in isolation exposed precisely its test.
+  Hypercurve counts were 3,268 on Rust 1.95 and 3,359 on WASI.
+- The repository scan found 100,965 literal descriptions among
+  102,745 declarations. Resolved 1,777 inner module descriptions
+  and three README includes separately. All 1,253 block-local
+  declarations had literal docs. Refreshed 259 lexical interval
+  candidates across 27 owners. Interval, registration, budget,
+  property, field, scope and evidence checks passed. Automated
+  coverage leaves whole-repository semantic review open. Full CI
+  was waived.
+
+**Open affine proof issue.** Selected the roots of x⁶ − 2 and
+64((x − ½)⁶ − 2) on [1,2]. On the parent and after changing the
+input transfer, refusing either seven-slot proof row immediately
+after the two input equations still returned scale one and shift ½.
+The answer is geometrically correct, but the later optional solver
+projection discards the refusal and permits another proof. The
+archive retains the fixture and observations separately.
+
+Local evidence branch `rustdoc-parameter-row-20261227` at
+`cd976cb1c8e03bc382cb6664f00b88522fbeb4f5` retains
+`docs/evidence/2026-12-27-parameter-row`
+(102 files, 804,659 bytes, digest `eb0028949d1c79e579bb85c2c70faf0e791cf03b75da45f334756fee962167a0`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -63868,8 +63982,10 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Exercise the isolated parameter row, exact linear
-witness lookup and retained evidence clones.
+Follow [isolated parameter transfer](#isolated-bézier-parameter-transfer-27-december-2026)
+into translation and affine proof storage, the public optional solver
+projections and retained evidence clones. Preserve both seven-slot
+failures and check for propagation past the first fallback.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

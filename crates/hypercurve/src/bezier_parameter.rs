@@ -4498,7 +4498,7 @@ fn compare_parameters_by_exact_difference(
 /// Describe the selected value for represented-root comparison. A refined
 /// scalar takes priority. A refined isolator replaces only the bounds and
 /// singleton metadata. Invalid algebraic evidence declines the proof.
-/// A refused scalar equation stops comparison before any fallback.
+/// A refused equation or denied work stops comparison before any fallback.
 fn parameter_algebraic_representation(
     parameter: &BezierParameter2,
     refined: Option<&RefinedParameter<'_>>,
@@ -4516,8 +4516,10 @@ fn parameter_algebraic_representation(
         )
         .map(Some),
         BezierParameter2::Algebraic(parameter) => {
-            let mut representation =
-                crate::bezier_algebraic_image::parameter_representation(parameter, policy);
+            let mut representation = decided!(
+                crate::bezier_algebraic_image::parameter_representation(parameter, policy)
+                    .map_or_else(crate::policy::projection_failure, Classification::Decided)
+            );
             if let Some(RefinedParameter::Algebraic { interval, .. }) = refined {
                 representation.interval.lower = interval.start().clone();
                 representation.interval.upper = interval.end().clone();
@@ -9724,7 +9726,8 @@ mod conversion_tests {
                 );
                 let replay = crate::bezier_algebraic_image::certified_parameter_representation(
                     owner, &policy,
-                );
+                )
+                .unwrap();
                 assert_eq!(
                     compare_reals(
                         replay

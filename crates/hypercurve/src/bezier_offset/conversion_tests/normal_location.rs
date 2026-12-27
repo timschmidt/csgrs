@@ -239,11 +239,14 @@ fn mapped_inverse() {
 #[test]
 fn deferred_coordinates() {
     let policy = CurveContext::STRICT;
-    let point = CurvePoint2::from(RationalBezierAlgebraicPointImage2::from_parametric_source(
-        finite_chart_unit_quarter(),
-        sqrt_half_parameter(),
-        &policy,
-    ));
+    let point = CurvePoint2::from(
+        RationalBezierAlgebraicPointImage2::from_parametric_source(
+            finite_chart_unit_quarter(),
+            sqrt_half_parameter(),
+            &policy,
+        )
+        .unwrap(),
+    );
     for _ in 0..2 {
         let query = || represented_point_evidence_coordinates(&point, &policy);
         after_denial(|| {
@@ -296,11 +299,14 @@ fn deferred_pole() {
     let curve = RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 0)], vec![r!(1), -r!(1)]).unwrap();
     let parameter = crate::test_support::strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let point = CurvePoint2::from(RationalBezierAlgebraicPointImage2::from_parametric_source(
-            curve.clone(),
-            parameter.clone(),
-            &policy,
-        ));
+        let point = CurvePoint2::from(
+            RationalBezierAlgebraicPointImage2::from_parametric_source(
+                curve.clone(),
+                parameter.clone(),
+                &policy,
+            )
+            .unwrap(),
+        );
         assert!(matches!(
             represented_point_evidence_coordinates(&point, &policy).unwrap(),
             Classification::Uncertain(UncertaintyReason::Boundary)

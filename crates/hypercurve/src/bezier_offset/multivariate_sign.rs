@@ -159,30 +159,31 @@ pub(super) fn parameter_bounds(parameter: &BezierParameter2) -> (&Real, &Real) {
 
 /// Returns `(scale, offset)` only after exact evidence proves
 /// `second = scale * first + offset`.
+/// Failure to reserve either source equation stops the search.
 pub(super) fn exact_parameter_affine_relation(
     first: &BezierParameter2,
     second: &BezierParameter2,
-) -> Option<(Real, Real)> {
-    match (first, second) {
+) -> CurveResult<Option<(Real, Real)>> {
+    Ok(match (first, second) {
         (BezierParameter2::Exact(first), BezierParameter2::Exact(second)) => {
             Some((Real::one(), second - first))
         }
         (BezierParameter2::Algebraic(first), BezierParameter2::Algebraic(second)) => {
-            let first = parameter_representation(first, &CurveContext::STRICT);
-            let second = parameter_representation(second, &CurveContext::STRICT);
+            let first = parameter_representation(first, &CurveContext::STRICT)?;
+            let second = parameter_representation(second, &CurveContext::STRICT)?;
             if let Some(difference) = hypersolve::translated_algebraic_root_difference(
                 &first,
                 &second,
                 hypersolve::PredicatePolicy::STRICT,
             ) {
-                return Some((Real::one(), -difference));
+                return Ok(Some((Real::one(), -difference)));
             }
-            let relation = hypersolve::algebraic_root_affine_relation(&first, &second)?;
-            Some((relation.scale, relation.offset))
+            hypersolve::algebraic_root_affine_relation(&first, &second)
+                .map(|relation| (relation.scale, relation.offset))
         }
         (BezierParameter2::Exact(_), BezierParameter2::Algebraic(_))
         | (BezierParameter2::Algebraic(_), BezierParameter2::Exact(_)) => None,
-    }
+    })
 }
 
 /// Proves `result = left op right` for the three selected parameter values.
@@ -389,7 +390,8 @@ pub(super) fn trivariate_affinely_related_parameter_sign(
         let Some((scale, offset)) = exact_parameter_affine_relation(
             parameters[retained_axis],
             parameters[substituted_axis],
-        ) else {
+        )?
+        else {
             continue;
         };
         let remaining_axis = 3 - retained_axis - substituted_axis;
@@ -560,7 +562,7 @@ pub(super) fn signed_bivariate_at_parameter_pair_exact_first(
     }
     if let (BezierParameter2::Algebraic(first), BezierParameter2::Algebraic(second)) =
         (first, second)
-        && bivariate_parameter_pair_is_exact_common_root(polynomial, first, second)
+        && bivariate_parameter_pair_is_exact_common_root(polynomial, first, second)?
     {
         return Ok(Classification::Decided(RealSign::Zero));
     }
@@ -1130,7 +1132,7 @@ pub(super) fn trivariate_exceeds_bounded_symbolic_schedule(
 
 /// Build strict root representations in input order, preserving the defining
 /// equation and interval of each isolated parameter for dense sign replay.
-/// A refused scalar equation drops the prefix before tuple replay.
+/// A refused scalar or isolated equation drops the prefix before tuple replay.
 pub(super) fn selected_parameter_representations<const N: usize>(
     parameters: [&BezierParameter2; N],
 ) -> CurveResult<[AlgebraicRootRepresentation; N]> {
@@ -1139,7 +1141,7 @@ pub(super) fn selected_parameter_representations<const N: usize>(
     for (slot, parameter) in roots.iter_mut().zip(parameters) {
         *slot = Some(match parameter {
             BezierParameter2::Exact(value) => AlgebraicRootRepresentation::from_exact_value(value)?,
-            BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, &strict),
+            BezierParameter2::Algebraic(parameter) => parameter_representation(parameter, &strict)?,
         });
     }
     Ok(roots.map(|root| root.expect("every input supplied one root")))

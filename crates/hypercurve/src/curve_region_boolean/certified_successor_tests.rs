@@ -1163,7 +1163,8 @@ fn isolated_circle_endpoint_contacts_retain_transverse_signs() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                crate::bezier_algebraic_image::parameter_representation(&parameter, &policy),
+                crate::bezier_algebraic_image::parameter_representation(&parameter, &policy)
+                    .unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -1231,7 +1232,8 @@ fn cusp_chord_pair_retains_an_interior_axis_contact() {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    crate::bezier_algebraic_image::parameter_representation(&parameter, &policy),
+                    crate::bezier_algebraic_image::parameter_representation(&parameter, &policy)
+                        .unwrap(),
                     x,
                     y,
                     vec![Real::one()],
@@ -1346,7 +1348,8 @@ fn cusp_chord_pair_retains_an_interior_exact_oblique_contact() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                crate::bezier_algebraic_image::parameter_representation(&parameter, &policy),
+                crate::bezier_algebraic_image::parameter_representation(&parameter, &policy)
+                    .unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -1467,7 +1470,8 @@ fn cusp_chord_pair_retains_an_independent_field_oblique_contact() {
         let center = CurvePoint2::from(
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 center_parameter.clone(),
-                crate::bezier_algebraic_image::parameter_representation(&center_parameter, &policy),
+                crate::bezier_algebraic_image::parameter_representation(&center_parameter, &policy)
+                    .unwrap(),
                 vec![Real::zero(), Real::one()],
                 vec![Real::zero()],
                 vec![Real::one()],
@@ -1588,7 +1592,8 @@ fn shared_chord_splits_contacts_from_independent_selected_circles_in_order() {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
                     parameter.clone(),
-                    crate::bezier_algebraic_image::parameter_representation(parameter, &policy),
+                    crate::bezier_algebraic_image::parameter_representation(parameter, &policy)
+                        .unwrap(),
                     vec![Real::zero(), Real::one()],
                     vec![Real::zero()],
                     vec![Real::one()],
@@ -4653,7 +4658,8 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
         let end_q = opaque_source.end().x().clone();
         let normal_parameter = sqrt_half_parameter(&policy);
         let normal_representation =
-            crate::bezier_algebraic_image::parameter_representation(&normal_parameter, &policy);
+            crate::bezier_algebraic_image::parameter_representation(&normal_parameter, &policy)
+                .unwrap();
         let endpoint = |q: Real, label| {
             CurvePoint2::from(
                 RationalBezierAlgebraicPointImage2::from_retained_expression(
@@ -5642,7 +5648,7 @@ fn regularization_orders_all_branches_at_a_pinched_algebraic_corner() {
         );
         let chord_midpoint = RationalBezierAlgebraicPointImage2::from_retained_expression(
             cut_root.clone(),
-            crate::bezier_algebraic_image::parameter_representation(&cut_root, &policy),
+            crate::bezier_algebraic_image::parameter_representation(&cut_root, &policy).unwrap(),
             vec![q(-1, 2), q(1, 2)],
             vec![q(1, 2), -Real::one(), q(1, 2)],
             vec![Real::one()],
@@ -6625,7 +6631,8 @@ fn boolean_topology_seeds_a_general_cusp_run_from_an_adjacent_carrier() {
             rational_line(100, 101),
             sqrt_half_parameter(&policy),
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             region
                 .classify_algebraic_point_raw(&distant_algebraic_point, &policy)
@@ -6706,7 +6713,8 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
             rational_line(0, 1),
             parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             square_region(0, 0, 2, 2)
                 .classify_algebraic_point_raw(&boundary, &policy)
@@ -6722,7 +6730,8 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
             parabola.clone(),
             parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         let parabola_region =
             CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
                 &[CurvePath2::try_new(vec![
@@ -6752,7 +6761,8 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
             rational_line(0, 1),
             parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         let lower_left = pt!(-2, -1);
         let lower_right = pt!(2, -1);
         let upper_right = pt!(2, 1);
@@ -6819,7 +6829,8 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
             rational_line(2, 4),
             parameter.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             square_region(0, 0, 2, 2)
                 .classify_algebraic_point_raw(&line_extension, &policy)
@@ -6829,7 +6840,7 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
 
         let negative_denominator = RationalBezierAlgebraicPointImage2::from_retained_expression(
             parameter.clone(),
-            crate::bezier_algebraic_image::parameter_representation(&parameter, &policy),
+            crate::bezier_algebraic_image::parameter_representation(&parameter, &policy).unwrap(),
             vec![Real::zero(), Real::from(-1_i8)],
             vec![Real::zero(), Real::from(-1_i8)],
             vec![Real::from(-1_i8)],
@@ -8265,16 +8276,22 @@ fn contact_point_bounds_reject_disjoint_lazy_sources() {
     let parameter = sqrt_half_parameter(&policy);
     let first_curve = rational_line(0, 1);
     let second_curve = rational_line(2, 3);
-    let first = CurvePoint2::from(RationalBezierAlgebraicPointImage2::from_parametric_source(
-        first_curve.clone(),
-        parameter.clone(),
-        &policy,
-    ));
-    let second = CurvePoint2::from(RationalBezierAlgebraicPointImage2::from_parametric_source(
-        second_curve.clone(),
-        parameter.clone(),
-        &policy,
-    ));
+    let first = CurvePoint2::from(
+        RationalBezierAlgebraicPointImage2::from_parametric_source(
+            first_curve.clone(),
+            parameter.clone(),
+            &policy,
+        )
+        .unwrap(),
+    );
+    let second = CurvePoint2::from(
+        RationalBezierAlgebraicPointImage2::from_parametric_source(
+            second_curve.clone(),
+            parameter.clone(),
+            &policy,
+        )
+        .unwrap(),
+    );
 
     assert!(
         parameter
@@ -8309,16 +8326,22 @@ fn identical_injective_source_parameters_compare_without_materialization() {
     let policy = CurveContext::STRICT;
     let parameter = sqrt_half_parameter(&policy);
     let curve = rational_line(0, 1);
-    let first = CurvePoint2::from(RationalBezierAlgebraicPointImage2::from_parametric_source(
-        curve.clone(),
-        parameter.clone(),
-        &policy,
-    ));
-    let second = CurvePoint2::from(RationalBezierAlgebraicPointImage2::from_parametric_source(
-        curve.clone(),
-        parameter.clone(),
-        &policy,
-    ));
+    let first = CurvePoint2::from(
+        RationalBezierAlgebraicPointImage2::from_parametric_source(
+            curve.clone(),
+            parameter.clone(),
+            &policy,
+        )
+        .unwrap(),
+    );
+    let second = CurvePoint2::from(
+        RationalBezierAlgebraicPointImage2::from_parametric_source(
+            curve.clone(),
+            parameter.clone(),
+            &policy,
+        )
+        .unwrap(),
+    );
 
     assert_eq!(
         first.same_point(&second, &policy),
@@ -11464,18 +11487,38 @@ fn boundary_probe_corner_winding_retry() {
                 Some(&half),
             )
         };
-        // The contact slice precedes the three crossing slots. The
-        // entry group at (0,0) needs two roles and two pairing flags.
-        for (len, skip) in [(3, 1), (2, 0), (2, 1)] {
+        let operation = CurveOperation2::Boolean;
+        let reason = UncertaintyReason::StorageUnavailable;
+        // The first two length-two buffers belong to a line pair's
+        // projective sources and points, before grouping the crossings.
+        for skip in 0..2 {
             assert_eq!(
-                crate::storage::with_refused_workspace(len, skip, query).unwrap_err(),
-                ExactCurveError::blocked_unattributed(
-                    CurveOperation2::Boolean,
-                    UncertaintyReason::StorageUnavailable
+                crate::storage::with_refused_workspace(2, skip, query).unwrap_err(),
+                ExactCurveError::blocked_pair(
+                    operation,
+                    CurveFamily2::Line,
+                    CurveFamily2::Line,
+                    reason
                 ),
-                "length {len}, row {skip}"
+                "projective row {skip}"
             );
         }
+        // The contact slice precedes the three crossing slots. Select
+        // the two roles and pairing flags at (0,0) by type so earlier
+        // projective buffers cannot intercept either refusal.
+        let group_blocker = ExactCurveError::blocked_unattributed(operation, reason);
+        assert_eq!(
+            crate::storage::with_refused_workspace(3, 1, query).unwrap_err(),
+            group_blocker
+        );
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<[bool; 2], _>(2, query).unwrap_err(),
+            group_blocker
+        );
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<bool, _>(2, query).unwrap_err(),
+            group_blocker
+        );
         // The incoming counts and one delta row at each event.
         check_probe_winding_retry(
             &policy,

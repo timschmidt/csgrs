@@ -1421,7 +1421,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 let report = deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
                     &incidence,
                     CurveResultantParameter::First,
-                    &parameter_representation(&center_parameter, policy),
+                    &parameter_representation(&center_parameter, policy)?,
                     policy.predicate_policy(),
                 );
                 if report.certainty == PredicateCertainty::Approximate {
@@ -3453,7 +3453,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             let report = deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
                 &incidence,
                 CurveResultantParameter::First,
-                &parameter_representation(self.cusp_parameter(), policy),
+                &parameter_representation(self.cusp_parameter(), policy)?,
                 policy.predicate_policy(),
             );
             if report.certainty == PredicateCertainty::Approximate {

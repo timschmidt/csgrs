@@ -559,7 +559,7 @@ mod policy_tests {
         };
         let (_, parameter) = selected_quadratic_root();
         let tangent = RationalBezierAlgebraicTangentImage2::new(
-            parameter_representation(&parameter, &CurveContext::STRICT),
+            parameter_representation(&parameter, &CurveContext::STRICT).unwrap(),
             RationalTangentDefinition::Expression(RetainedRationalTangentExpression {
                 parameter: parameter.clone(),
                 dx_numerator: vec![Real::zero(), Real::one()],
@@ -618,7 +618,7 @@ mod policy_tests {
         let retained = |x, y, weight| {
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
-                parameter_representation(parameter, &strict),
+                parameter_representation(parameter, &strict).unwrap(),
                 x,
                 y,
                 weight,
@@ -678,7 +678,8 @@ mod policy_tests {
                 curve,
                 parameter.clone(),
                 &policy,
-            );
+            )
+            .unwrap();
             assert_eq!(
                 image.exact_coordinate(false, &policy),
                 Some(point.y().clone())
@@ -981,14 +982,16 @@ impl RationalBezierAlgebraicPointImage2 {
 
     /// The caller owns the source's finite-domain proof at this parameter.
     /// Retain that source without forcing its Cartesian coordinate images.
+    /// A refused equation or interrupted witness lookup stops construction
+    /// before the unresolved coordinate cache can be shared.
     pub(crate) fn from_parametric_source(
         curve: RationalBezier2,
         parameter: BezierAlgebraicParameter2,
         policy: &CurveContext,
-    ) -> Self {
-        Self {
+    ) -> CurveResult<Self> {
+        Ok(Self {
             data: Arc::new(RationalBezierAlgebraicPointImageData {
-                parameter: parameter_representation(&parameter, policy),
+                parameter: parameter_representation(&parameter, policy)?,
                 definition: RationalPointDefinition::Parametric(
                     RetainedRationalPointParametricSource {
                         curve,
@@ -997,7 +1000,7 @@ impl RationalBezierAlgebraicPointImage2 {
                     },
                 ),
             }),
-        }
+        })
     }
 
     /// Borrow the joint coordinate expression when it is the stored definition.
@@ -2004,7 +2007,7 @@ fn shared_image_parameter<'a>(
                 first
             }
             (Some(first), None) => {
-                let representation = parameter_representation(first, policy);
+                let representation = parameter_representation(first, policy)?;
                 if decided!(
                     crate::bezier_arrangement::represented_roots_equal(
                         &representation,
@@ -2019,7 +2022,7 @@ fn shared_image_parameter<'a>(
                 first
             }
             (None, Some(second)) => {
-                let representation = parameter_representation(second, policy);
+                let representation = parameter_representation(second, policy)?;
                 if decided!(
                     crate::bezier_arrangement::represented_roots_equal(
                         first_root,
@@ -2675,7 +2678,7 @@ fn rational_point_image(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
     let strict = policy.strict_counterpart();
-    let parameter_root = parameter_representation(parameter, &strict);
+    let parameter_root = parameter_representation(parameter, &strict)?;
     rational_point_image_with_parameter_representation(
         parameter,
         parameter_root,
@@ -2734,7 +2737,7 @@ pub(crate) fn rational_point_image_from_power_basis(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
     let strict = policy.strict_counterpart();
-    let mut parameter_root = parameter_representation(parameter, &strict);
+    let mut parameter_root = parameter_representation(parameter, &strict)?;
     let x_numerator = decided!(
         reduce_algebraic_image_polynomial(parameter, x_numerator, &strict)?,
         Ok
@@ -2831,7 +2834,7 @@ fn rational_tangent_image(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
     let strict = policy.strict_counterpart();
-    let parameter_root = parameter_representation(parameter, &strict);
+    let parameter_root = parameter_representation(parameter, &strict)?;
     let definition = match rational_coordinate_image_pair(
         parameter,
         &parameter_root,
@@ -2983,40 +2986,46 @@ fn rational_coordinate_image_pair(
     }
 }
 
-/// Copy the curve's certified root selection into solver form and refresh its local validation
-/// report.
+/// Copy a certified selection and replay its local validation under the
+/// supplied policy. A blocked copy or interrupted validation returns no
+/// evidence. The report still distinguishes invalid or undecided inputs.
 pub(crate) fn parameter_representation(
     parameter: &BezierAlgebraicParameter2,
     policy: &CurveContext,
-) -> AlgebraicRootRepresentation {
-    let mut representation = certified_parameter_representation(parameter, policy);
+) -> CurveResult<AlgebraicRootRepresentation> {
+    let mut representation = certified_parameter_representation(parameter, policy)?;
     validate_parameter_representation(&mut representation, policy);
-    representation
+    crate::policy::check_curve_work()?;
+    Ok(representation)
 }
 
-/// Bridges an internally certified singleton parameter into Hypersolve root
-/// evidence without replaying its complete Sturm proof. The Bezier parameter
-/// constructor has already certified this exact polynomial/interval pair, and
-/// refined clones share that same certificate and retained Sturm sequence.
+/// Transfer an internally certified singleton without recounting its Sturm
+/// roots. Keep the complete equation and isolator, including when an optional
+/// strict linear proof supplies no scalar. Higher degrees reuse only a
+/// cached scalar. A denied work scope or refused row stops the transfer.
+/// The reservation covers coefficient slots, excluding scalar internals.
 pub(crate) fn certified_parameter_representation(
     parameter: &BezierAlgebraicParameter2,
     policy: &CurveContext,
-) -> AlgebraicRootRepresentation {
+) -> CurveResult<AlgebraicRootRepresentation> {
+    use crate::storage::{copy, require_slots};
+
+    crate::policy::check_curve_work()?;
     let interval = parameter.interval();
-    let exact_root = parameter.scalar().cloned().or_else(|| {
-        if parameter.polynomial().degree() != 1 {
-            return None;
-        }
-        match parameter.represented_exact_point_with_policy(&policy.strict_counterpart()) {
-            Ok(Classification::Decided(root)) => root,
-            Ok(Classification::Uncertain(_)) | Err(_) => None,
-        }
-    });
-    AlgebraicRootRepresentation {
+    let exact_root = match parameter.scalar() {
+        Some(point) => Some(point.clone()),
+        None if parameter.polynomial().degree() == 1 => require_slots(optional_specialization(
+            parameter.represented_exact_point_with_policy(&policy.strict_counterpart())?,
+        ))?,
+        None => None,
+    };
+    let polynomial_coefficients = require_slots(copy(parameter.polynomial().coefficients()))?;
+    crate::policy::check_curve_work()?;
+    Ok(AlgebraicRootRepresentation {
         constraint_index: 0,
         symbol: SymbolId(0),
         interval_index: 0,
-        polynomial_coefficients: parameter.polynomial().coefficients().to_vec(),
+        polynomial_coefficients,
         interval: IsolatedRootInterval {
             lower: interval.start().clone(),
             upper: interval.end().clone(),
@@ -3027,7 +3036,7 @@ pub(crate) fn certified_parameter_representation(
             status: AlgebraicRootValidationStatus::Valid,
             message: None,
         },
-    }
+    })
 }
 
 /// Replace the stored validation status by replaying the current polynomial, bounds and optional

@@ -1083,7 +1083,7 @@ impl RationalBezier2 {
                                 other.clone(),
                                 parameter.clone(),
                                 policy,
-                            ),
+                            )?,
                         ),
                     };
                     contacts.push(RationalBezierIntersectionContact2 {

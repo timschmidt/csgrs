@@ -26,7 +26,7 @@ pub(super) fn normal_cut(
     let image = |x, y| {
         RationalBezierAlgebraicPointImage2::from_retained_expression(
             root.clone(),
-            parameter_representation(&root, &strict),
+            parameter_representation(&root, &strict).unwrap(),
             x,
             y,
             vec![Real::one()],

@@ -569,7 +569,8 @@ pub(crate) fn rational_point(
                     source.clone(),
                     parameter.clone(),
                     policy,
-                ),
+                )
+                .map_err(|cause| evaluation_error(family, cause))?,
             )),
         };
     }

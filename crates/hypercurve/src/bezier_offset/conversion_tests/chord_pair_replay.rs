@@ -646,7 +646,7 @@ fn descending_secant(policy: &CurveContext) -> (BezierAlgebraicChord2, [CurvePoi
     };
     let start = RationalBezierAlgebraicPointImage2::from_retained_expression(
         u.clone(),
-        parameter_representation(&u, policy),
+        parameter_representation(&u, policy).unwrap(),
         vec![Real::zero(), Real::from(-1)],
         vec![r!(21 / 10), Real::from(2)],
         vec![Real::one()],

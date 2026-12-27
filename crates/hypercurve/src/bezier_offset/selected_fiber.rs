@@ -330,7 +330,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 CurveResultantParameter::First,
                 numerator,
                 denominator,
-                &parameter_representation(retained, &strict),
+                &parameter_representation(retained, &strict)?,
                 AlgebraicFiberPolynomialImageProjectionConfig {
                     max_fiber_degree: usize::MAX,
                     max_retained_degree: usize::MAX,
@@ -469,7 +469,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         roots: &[IsolatedRootInterval],
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<Self>>> {
-        let root = parameter_representation(&retained_parameter, policy);
+        let root = parameter_representation(&retained_parameter, policy)?;
         let mut refiner = match hypersolve::AlgebraicFiberRootRefiner::try_new(
             &incidence,
             CurveResultantParameter::First,
@@ -630,7 +630,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             let source = certified_parameter_representation(
                 &self.data.authority.data.retained_parameter,
                 policy,
-            );
+            )?;
             let sources = require_slots(singleton(source))?;
             let Some(field) = require_slots(recursive_rational_base(sources))? else {
                 return Ok(None);
@@ -735,7 +735,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         self.validate_policy(policy)?;
         let retained_root = policy.strict_predicate_pass(|| {
             parameter_representation(&self.data.authority.data.retained_parameter, policy)
-        });
+        })?;
         let report = policy.strict_predicate_pass(|| -> CurveResult<_> {
             Ok(reduce_bivariate_rational_function_at_algebraic_parameter(
                 &self.data.authority.data.incidence,
@@ -796,7 +796,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         self.validate_policy(policy)?;
         let retained_root = policy.strict_predicate_pass(|| {
             parameter_representation(&self.data.authority.data.retained_parameter, policy)
-        });
+        })?;
         let report = policy.strict_predicate_pass(|| {
             project_algebraic_fiber_polynomial_image(
                 &self.data.authority.data.incidence,
@@ -879,7 +879,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         self.validate_policy(policy)?;
         let retained_root = policy.strict_predicate_pass(|| {
             parameter_representation(&self.data.authority.data.retained_parameter, policy)
-        });
+        })?;
         let fiber_degree = self
             .data
             .authority

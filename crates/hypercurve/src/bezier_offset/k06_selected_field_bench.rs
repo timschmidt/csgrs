@@ -141,7 +141,7 @@ fn sqrt_center(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
     let center = CurvePoint2::from(
         RationalBezierAlgebraicPointImage2::from_retained_expression(
             parameter.clone(),
-            parameter_representation(&parameter, policy),
+            parameter_representation(&parameter, policy).unwrap(),
             vec![Real::zero(), Real::one()],
             vec![Real::zero()],
             vec![Real::one()],

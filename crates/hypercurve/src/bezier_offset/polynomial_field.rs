@@ -6,6 +6,8 @@ use crate::selected_scalar::SelectedScalar2;
 
 /// Embed an exact value as a constant or import the axis of a certified native
 /// base root. The latter keeps the polynomial and its root selection together.
+/// Failure to transfer the selected equation reaches the field caller as
+/// a curve context error before any new field is constructed.
 pub(crate) fn selected_field_bezier(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -13,7 +15,7 @@ pub(crate) fn selected_field_bezier(
     let sources = match parameter {
         BezierParameter2::Exact(_) => Vec::new(),
         BezierParameter2::Algebraic(root) => field::decided(crate::storage::singleton(
-            certified_parameter_representation(root, policy),
+            certified_parameter_representation(root, policy).map_err(field::FieldError::Context)?,
         ))?,
     };
     let native = field::available(field::decided(recursive_rational_base(sources))?)?;
