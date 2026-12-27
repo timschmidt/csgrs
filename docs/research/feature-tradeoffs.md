@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bernstein subdivision work (27 December 2026)
+
+**Retain the shared split charge.** The [subdivision audit](rustdoc-audit.md#bernstein-subdivision-work-27-december-2026)
+paired a depth stop, a split with real controls and three splits
+with integer controls across both policies. All 18 pairs matched
+in reports, allocation requests, exact rational comparisons and
+primitive scalings. The optimized certification executable grew
+from 17,110,296 to 17,113,088 bytes.
+
+In two pinned pairs of 17 Criterion cases (20 samples each),
+individual expression medians changed by −1.4% to +3.5%.
+The batch case rose by 12.8% then 0.4%. Two longer pairs
+(50 samples, opposite run order) gave −7.9% and +1.5%.
+The larger batch change did not repeat. The individual cases
+include intentional depth stops and complete partitions.
+No shipped size or peak memory measurement was made.
+
 ### Root isolation and signed square roots (27 December 2026)
 
 **Retain the work checks at entry and publication.** The

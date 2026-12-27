@@ -10,8 +10,8 @@
 //! whole-solver resource bound. Callers must not infer a hard time limit from
 //! the counters. Work outside a budget keeps its existing behavior.
 //!
-//! Current instrumentation includes native univariate Sturm isolation and
-//! singleton refinement, represented-root sign-change refinement, tensor-image
+//! Current instrumentation includes native univariate Sturm isolation,
+//! Bernstein subdivision, singleton and represented-root sign-change refinement, tensor-image
 //! promotion, and Hypercurve's Bernstein/Sturm parameter subdivisions, native
 //! recursive-field refinements, and selected-fiber/local-field promotions.
 //! The shared ordered-field Bernstein isolator, selected-fiber Sturm isolator,

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Bernstein subdivision work (2026-12-27)
+
+Handle `BernsteinSubdivisionStatus::BudgetExhausted` on the
+single-expression and active-equality subdivision paths. Each
+attempted midpoint split costs one `RootRefinement` unit.
+`max_depth` counts splits on a single branch. The work receipt
+counts them across all branches and rows in the scope.
+
+A depth stop retains a partition with unresolved leaves. A denied
+split or observed cancellation clears the interrupted row, including
+endpoint witnesses. Retry the original interval in a fresh scope.
+An empty cell excludes interior roots only. Check separate point
+witnesses before excluding its endpoints.
+
 ## Root isolation and signed square roots (2026-12-27)
 
 Handle `BudgetExhausted` in `RootIsolationStatus`,

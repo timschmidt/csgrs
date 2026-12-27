@@ -655,12 +655,13 @@ pub struct BernsteinRootCountReport {
 /// Terminal status for one interval in recursive Bernstein subdivision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BernsteinSubdivisionIntervalStatus {
-    /// The interval has no certified root evidence.
+    /// No roots lie strictly inside. Either endpoint can still have a
+    /// separate point witness.
     Empty,
     /// A root was certified exactly at an interval endpoint.
     EndpointRoot,
-    /// The interval has Bernstein variation one and therefore isolates at most
-    /// one root. Endpoint roots are reported separately.
+    /// Exactly one simple interior root. Variation one bounds the count
+    /// with multiplicity and forces odd parity. Neither endpoint is a root.
     Isolating,
     /// The interval still has multiple-root variation, or an interior root has
     /// not yet been separated from an endpoint root, at the configured depth.
@@ -702,6 +703,9 @@ pub enum BernsteinSubdivisionStatus {
     /// Expression extraction, affine composition or the initial Bernstein
     /// control row needed storage that could not be reserved.
     StorageUnavailable,
+    /// A work refusal or observed cancellation stopped the row. Retry
+    /// from the original interval. No partial partition is published.
+    BudgetExhausted,
 }
 
 /// Configuration for recursive Bernstein subdivision.
@@ -709,7 +713,8 @@ pub enum BernsteinSubdivisionStatus {
 pub struct BernsteinSubdivisionConfig {
     /// Exact comparison policy used by `hyperlimit`.
     pub policy: PredicatePolicy,
-    /// Maximum recursive bisection depth.
+    /// Maximum splits along any one branch. The shared work budget
+    /// separately counts attempted splits across the entire tree.
     pub max_depth: usize,
 }
 
@@ -725,12 +730,13 @@ impl Default for BernsteinSubdivisionConfig {
 
 /// Recursive Bernstein subdivision report for one univariate row.
 ///
-/// This report is the subdivision-facing companion to
-/// [`BernsteinRootCountReport`]. It repeatedly bisects intervals whose
-/// Bernstein sign variation is greater than one and stops only when intervals
-/// are empty, have an exact endpoint root, have variation one, or reach the
-/// configured depth limit. It follows the Bernstein subdivision literature of
-/// the Bernstein-form construction while preserving the exact proof boundary.
+/// Endpoint witnesses are emitted once per point. Open cells with
+/// variation zero are empty. A variation-one cell isolates a simple
+/// root once both endpoints are clear. Other cells require subdivision.
+/// A depth-limited partition retains unresolved leaves. An undecided
+/// sign can leave a diagnostic prefix. Only
+/// [`BernsteinSubdivisionStatus::Completed`] certifies a complete
+/// partition without unresolved leaves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BernsteinSubdivisionReport {
     /// Source constraint index.
@@ -2043,6 +2049,9 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
 /// This produces terminal interval evidence over a caller-supplied exact
 /// interval. It is useful as a finite-interval algebraic filter before a
 /// stronger Sturm proof or future algebraic-number construction.
+/// Active equalities share the enclosing work scope in source order.
+/// Completed rows survive a later denial. The interrupted row and all
+/// remaining rows report [`BernsteinSubdivisionStatus::BudgetExhausted`].
 pub fn subdivide_bernstein_univariate_polynomial_interval_roots(
     analysis: &ProblemAnalysis<'_>,
     lower: Real,
@@ -2067,6 +2076,13 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_roots(
 }
 
 /// Recursively subdivide one expression with Bernstein root-count bounds.
+///
+/// Charge one [`RootRefinement`](crate::work_budget::WorkKind::RootRefinement)
+/// unit before each midpoint split. A terminal cell or a depth stop
+/// needs no split. Denial or cancellation discards all cells and endpoint
+/// witnesses for the row, including those from completed siblings.
+/// The step count does not bound control storage, coefficient growth
+/// or the cost of scalar operations inside one split.
 pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
     constraint_index: usize,
     expression: &Expr,
@@ -2076,6 +2092,18 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
     mut config: BernsteinSubdivisionConfig,
 ) -> BernsteinSubdivisionReport {
     config.policy = config.policy.certified_only();
+    if crate::work_budget::check_work().is_err() {
+        return bernstein_subdivision_report(
+            constraint_index,
+            None,
+            None,
+            lower,
+            upper,
+            BernsteinSubdivisionStatus::BudgetExhausted,
+            Vec::new(),
+            None,
+        );
+    }
     let first = count_bernstein_univariate_polynomial_interval_expr(
         constraint_index,
         expression,
@@ -2134,7 +2162,7 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
     let mut intervals = Vec::new();
     let mut hit_depth_limit = false;
     let mut undecided = None;
-    subdivide_bernstein_interval(
+    let subdivision = subdivide_bernstein_interval(
         BernsteinSubdivisionNode {
             lower: lower.clone(),
             upper: upper.clone(),
@@ -2149,7 +2177,9 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
         &mut hit_depth_limit,
         &mut undecided,
     );
-    let status = if undecided.is_some() {
+    let status = if subdivision.is_err() {
+        BernsteinSubdivisionStatus::BudgetExhausted
+    } else if undecided.is_some() {
         BernsteinSubdivisionStatus::Undecided
     } else if hit_depth_limit {
         BernsteinSubdivisionStatus::DepthLimit
@@ -4166,6 +4196,7 @@ fn midpoint_subdivide_bernstein(coefficients: &[Real]) -> Option<(Vec<Real>, Vec
 
 /// Emit endpoint roots and terminal intervals depth first. Record an unresolved control sign
 /// or a depth-limited leaf when the requested partition cannot be certified.
+/// Propagate the first denied split before visiting another child.
 fn subdivide_bernstein_interval(
     node: BernsteinSubdivisionNode,
     config: BernsteinSubdivisionConfig,
@@ -4173,9 +4204,10 @@ fn subdivide_bernstein_interval(
     intervals: &mut Vec<BernsteinSubdivisionInterval>,
     hit_depth_limit: &mut bool,
     undecided: &mut Option<String>,
-) {
+) -> Result<(), crate::work_budget::BudgetExceeded> {
+    crate::work_budget::check_work()?;
     if undecided.is_some() {
-        return;
+        return Ok(());
     }
     let BernsteinSubdivisionNode {
         lower,
@@ -4222,29 +4254,30 @@ fn subdivide_bernstein_interval(
                     variation_bound: Some(variation),
                     status: BernsteinSubdivisionIntervalStatus::DepthLimit,
                 });
-                return;
+                return Ok(());
             }
+            crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)?;
             let Some(midpoint) = ((lower.clone() + upper.clone()) / Real::from(2)).ok() else {
                 *undecided = Some("could not bisect Bernstein interval".to_owned());
-                return;
+                return Ok(());
             };
             let Some((left_coefficients, right_coefficients)) = coefficients.split_midpoint(depth)
             else {
                 *undecided = Some("could not subdivide exact Bernstein coefficients".to_owned());
-                return;
+                return Ok(());
             };
             let Some(midpoint_sign) = right_coefficients.first_sign(config.policy) else {
                 *undecided = Some("could not decide Bernstein midpoint sign".to_owned());
-                return;
+                return Ok(());
             };
             let midpoint_is_root = midpoint_sign == Ordering::Equal;
             let Some(left_variation) = left_coefficients.variations(config.policy) else {
                 *undecided = Some("could not decide left Bernstein coefficient signs".to_owned());
-                return;
+                return Ok(());
             };
             let Some(right_variation) = right_coefficients.variations(config.policy) else {
                 *undecided = Some("could not decide right Bernstein coefficient signs".to_owned());
-                return;
+                return Ok(());
             };
             subdivide_bernstein_interval(
                 BernsteinSubdivisionNode {
@@ -4260,7 +4293,7 @@ fn subdivide_bernstein_interval(
                 intervals,
                 hit_depth_limit,
                 undecided,
-            );
+            )?;
             subdivide_bernstein_interval(
                 BernsteinSubdivisionNode {
                     lower: midpoint,
@@ -4275,9 +4308,10 @@ fn subdivide_bernstein_interval(
                 intervals,
                 hit_depth_limit,
                 undecided,
-            );
+            )?;
         }
     }
+    Ok(())
 }
 
 /// Emit a point witness once when adjacent subdivision nodes share the same endpoint.
@@ -4372,6 +4406,18 @@ fn bernstein_subdivision_report(
     intervals: Vec<BernsteinSubdivisionInterval>,
     message: Option<String>,
 ) -> BernsteinSubdivisionReport {
+    if let Some(error) = crate::work_budget::exhaustion() {
+        return BernsteinSubdivisionReport {
+            constraint_index,
+            symbol,
+            degree,
+            lower,
+            upper,
+            status: BernsteinSubdivisionStatus::BudgetExhausted,
+            intervals: Vec::new(),
+            message: Some(error.to_string()),
+        };
+    }
     BernsteinSubdivisionReport {
         constraint_index,
         symbol,
@@ -6025,6 +6071,207 @@ mod tests {
             reports[2].status,
             BernsteinRootCountStatus::UnsupportedCoefficient
         );
+    }
+
+    /// On [−2,2], x²−2 has variation two and each half has one simple
+    /// root. A depth stop is free. The split requires one unit and an
+    /// earlier denial or cancellation blocks even a depth-zero query.
+    #[test]
+    fn bernstein_work_distinguishes_depth_denial_and_cancellation() {
+        use crate::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_budget, with_cancellable_budget,
+        };
+        let mut problem = Problem::default();
+        let x = Expr::anonymous_symbol(problem.add_variable("x", real(0)).into());
+        let equation = x.powi(2) - Expr::int(2);
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let run = |max_depth| {
+                subdivide_bernstein_univariate_polynomial_interval_expr(
+                    7,
+                    &equation,
+                    &problem,
+                    real(-2),
+                    real(2),
+                    BernsteinSubdivisionConfig { policy, max_depth },
+                )
+            };
+            let stopped = |depth| {
+                let report = run(depth);
+                assert_eq!(report.status, BernsteinSubdivisionStatus::BudgetExhausted);
+                assert_eq!(report.constraint_index, 7);
+                assert_eq!((report.lower, report.upper), (real(-2), real(2)));
+                assert!(report.intervals.is_empty());
+                assert!(report.message.is_some());
+            };
+            let short = with_budget(WorkBudget::ZERO, || {
+                let limited = run(0);
+                assert_eq!(limited.status, BernsteinSubdivisionStatus::DepthLimit);
+                assert_eq!(limited.intervals.len(), 1);
+                assert_eq!(limited.intervals[0].variation_bound, Some(2));
+                stopped(1);
+                stopped(0);
+            });
+            assert_eq!(short.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(short.usage.refinements, 0);
+            let token = CancellationToken::new();
+            let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                token.cancel();
+                stopped(1);
+                stopped(0);
+            });
+            assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(cancelled.usage.refinements, 0);
+            let retry = with_budget(
+                WorkBudget {
+                    refinements: 1,
+                    promotions: 0,
+                },
+                || run(1),
+            );
+            assert_eq!(retry.usage.refinements, 1);
+            let complete = retry.result.unwrap();
+            assert_eq!(complete.status, BernsteinSubdivisionStatus::Completed);
+            assert_eq!(complete.intervals.len(), 2);
+            for (cell, (a, b)) in complete.intervals.iter().zip([(-2, 0), (0, 2)]) {
+                assert_eq!(cell.status, BernsteinSubdivisionIntervalStatus::Isolating);
+                assert_eq!(cell.variation_bound, Some(1));
+                assert_eq!((&cell.lower, &cell.upper), (&real(a), &real(b)));
+            }
+            #[cfg(feature = "dispatch-trace")]
+            for (depth, comparisons) in [(0, 7), (1, 14)] {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                let _report = dispatch_trace::with_recording(|| run(depth));
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    comparisons
+                );
+                assert_eq!(
+                    trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                    0
+                );
+            }
+        }
+    }
+
+    /// The midpoint split of (x−1)(x−2)(x−3) on [0,4] discovers 2.
+    /// Each half needs one more split beside that endpoint. A refusal
+    /// on the right must discard both previously discovered witnesses.
+    #[test]
+    fn bernstein_work_discards_partial_witnesses_and_stops_later_rows() {
+        use crate::work_budget::{WorkBudget, WorkKind, with_budget};
+        let mut problem = Problem::default();
+        let x = Expr::anonymous_symbol(problem.add_variable("x", real(0)).into());
+        let cubic =
+            (x.clone() - Expr::int(1)) * (x.clone() - Expr::int(2)) * (x.clone() - Expr::int(3));
+        problem.add_constraint(Constraint::equality("no root", x.clone() + Expr::int(1)));
+        problem.add_constraint(Constraint::equality("three roots", cubic.clone()));
+        problem.add_constraint(Constraint::equality("linear", x - Expr::int(1)));
+        let analysis = problem.analyze();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let config = BernsteinSubdivisionConfig {
+                policy,
+                max_depth: 2,
+            };
+            let run = || {
+                subdivide_bernstein_univariate_polynomial_interval_roots(
+                    &analysis,
+                    real(0),
+                    real(4),
+                    config,
+                )
+            };
+            let short = with_budget(
+                WorkBudget {
+                    refinements: 2,
+                    promotions: 0,
+                },
+                || {
+                    let rows = run();
+                    assert_eq!(rows.len(), 3);
+                    assert_eq!(rows[0].status, BernsteinSubdivisionStatus::Completed);
+                    assert_eq!(
+                        rows[0].intervals[0].status,
+                        BernsteinSubdivisionIntervalStatus::Empty
+                    );
+                    for row in &rows[1..] {
+                        assert_eq!(row.status, BernsteinSubdivisionStatus::BudgetExhausted);
+                        assert!(row.intervals.is_empty());
+                    }
+                    assert_eq!(rows[1].degree, Some(3));
+                    assert_eq!(rows[2].degree, None);
+                },
+            );
+            assert_eq!(short.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(short.usage.refinements, 2);
+            let retry = with_budget(
+                WorkBudget {
+                    refinements: 3,
+                    promotions: 0,
+                },
+                run,
+            );
+            assert_eq!(retry.usage.refinements, 3);
+            let rows = retry.result.unwrap();
+            assert_eq!(rows.len(), 3);
+            assert!(
+                rows.iter()
+                    .all(|r| r.status == BernsteinSubdivisionStatus::Completed)
+            );
+            assert_eq!(
+                rows[2].intervals[0].status,
+                BernsteinSubdivisionIntervalStatus::Isolating
+            );
+            let cells = &rows[1].intervals;
+            assert_eq!(cells.len(), 7);
+            for value in 1..=3 {
+                assert_eq!(
+                    cells
+                        .iter()
+                        .filter(|cell| cell.status
+                            == BernsteinSubdivisionIntervalStatus::EndpointRoot
+                            && cell.exact_root.as_ref() == Some(&real(value)))
+                        .count(),
+                    1
+                );
+            }
+            let mut empty = cells
+                .iter()
+                .filter(|cell| cell.status == BernsteinSubdivisionIntervalStatus::Empty);
+            for i in 0..4 {
+                let cell = empty.next().unwrap();
+                assert_eq!(cell.lower, real(i));
+                assert_eq!(cell.upper, real(i + 1));
+                assert_eq!(cell.variation_bound, Some(0));
+            }
+            assert!(empty.next().is_none());
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                let replay = dispatch_trace::with_recording(|| {
+                    subdivide_bernstein_univariate_polynomial_interval_expr(
+                        1,
+                        &cubic,
+                        &problem,
+                        real(0),
+                        real(4),
+                        config,
+                    )
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(replay, rows[1]);
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    8
+                );
+                assert_eq!(
+                    trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                    1
+                );
+            }
+        }
     }
 
     /// Check that partition leaves distinguish proved empty cells, endpoint roots, isolated and unresolved cells.

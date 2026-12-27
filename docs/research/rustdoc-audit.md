@@ -64290,6 +64290,67 @@ Local evidence branch `rustdoc-root-isolation-20261227` at
 `docs/evidence/2026-12-27-root-isolation`
 (126 files, 1,202,508 bytes, digest `7c2d97fdaa17ac1fab2fac8a0ad05c7fc6117509f53a940468158bf26509c2e5`).
 
+## Bernstein subdivision work (27 December 2026)
+
+**P6, P8, P10, P11, P14, P19, P35–P37.** Reproduced the
+[subdivision finding](#root-isolation-and-signed-square-roots-27-december-2026)
+on `2c6759e10`. With x² − 2 over [−2,2], both policies returned
+two isolating cells at depth one despite prior denial or cancellation.
+An otherwise fresh zero allowance also succeeded without charging a
+split. The callers in the certification bench and performance atlas
+require completed partitions on their conformance inputs.
+
+Reviewed the [Bernstein subdivision](../../crates/hypersolve/src/root_isolation.rs)
+entry points, node controls, real and integer midpoint tableaux,
+endpoint handling, traversal and report construction. Checked the
+[shared counter](../../crates/hypersolve/src/work_budget.rs) against
+both kinds of split. Entry and publication poll the work scope.
+A split charges one refinement unit after the depth gate and before
+constructing the midpoint. Denial unwinds the traversal before a
+sibling can be visited. No cell or witness escapes the interrupted
+row. The original domain and available source identifiers survive.
+
+Variation counts ignore endpoint roots. Zero excludes interior roots.
+One bounds the interior count with multiplicity and forces odd parity,
+hence one simple root. The isolating leaf requires clear endpoints.
+Depth zero can retain a leaf of variation two with no charge.
+
+Two regressions cover the quadratic under zero and one unit and
+the cubic (x−1)(x−2)(x−3) on [0,4]. With two units the right split
+is denied. The preceding equation stays complete and the next stops
+before extraction. Three units recover each witness exactly once and
+four empty open cells. Pinned rational comparisons and primitive
+scalings at 7/0 for the depth stop, 14/0 for the quadratic split
+and 8/1 for the three cubic splits.
+
+Passed 728 native unit tests, 233 integration tests, 25 doctests,
+74 selected release tests, 74 Rust 1.95 and 69 WASI tests.
+Expanded registrations matched all 728, 719 and 723 unit tests
+on the native, Rust 1.95 and WASI builds respectively. Both
+omission controls detected just the selected regression. Checked
+6,967 solver declarations, public and private links, fields,
+derived members, test-only sources and the rendered work contract.
+
+Formatting, all-feature solver Clippy across targets and downstream
+checks through csgrs passed. Cargo again warned of unused
+`csgrs-wasm-docs` and `doc-image-embed`. The repository scan found
+100,990 literal descriptions in 102,770 declarations, 1,777 inner
+module descriptions, three README inclusions and all 1,253 local
+descriptions. Updated 180 interval candidates. The full workflow
+matrix was waived. See the [retention record](feature-tradeoffs.md#bernstein-subdivision-work-27-december-2026)
+for paired costs and the longer repeat of the batch benchmark.
+
+Counting splits does not bound recursion depth independently of
+the caller, total arithmetic, integer growth or storage. The child
+control buffers and terminal pushes still allocate outside the
+initial checked reservations. This review leaves the rest of the
+module and repository-wide semantic audit open.
+
+Local evidence branch `rustdoc-bernstein-work-20261227` at
+`3763a505e2bc41a569df5270e6b1609fe4312b0f` retains
+`docs/evidence/2026-12-27-bernstein-work`
+(76 files, 648,483 bytes, digest `1394dd1ad65b0038aba339ae4659ebde9826267da8373cfba647db147631f2a2`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64315,11 +64376,12 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [Sturm isolation](#root-isolation-and-signed-square-roots-27-december-2026)
-into recursive Bernstein subdivision, including endpoint ownership,
-partial rows, depth limits, cancellation and retry. Check retained
-evidence clones, optional sign and basis queries, and the rational
-witness replacement copy for line contacts.
+Follow [Bernstein subdivision](#bernstein-subdivision-work-27-december-2026)
+into control and terminal buffer reservation, including shared
+integer splits and point deduplication. Review the recursive stack
+bounds separately. Check retained evidence clones, optional sign
+and basis queries, and the rational witness replacement copy for
+line contacts.
 Inspect polynomial sections for the remaining gradient, product and
 sum buffers and check algebraic transport diagnostics after work denial.
 Check linear and quadratic constraint resultants, interval composition

@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Bernstein subdivision charges one root-refinement unit per split.
+  Handle `BernsteinSubdivisionStatus::BudgetExhausted` separately
+  from `DepthLimit`. A work denial leaves no partial partition.
 - Handle `BudgetExhausted` in Sturm isolation, interval refinement,
   represented-root conversion and signed square-root reports.
   Interrupted refinements keep the original interval and accepted
